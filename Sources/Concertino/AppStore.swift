@@ -176,34 +176,32 @@ extension Quota {
     }
 }
 
-extension Agent {
-    var shortName: String { self == .codex ? "Codex" : "Antigravity" }
-}
-
 func displayPath(_ path: String) -> String { (path as NSString).abbreviatingWithTildeInPath }
 
 struct AgentIcon: View {
     let agent: Agent
     var size: CGFloat = 24
-    private static let marks: [Agent: NSImage] = Dictionary(uniqueKeysWithValues: Agent.allCases.map { agent in
-        let name = agent == .codex ? "ChatGPT" : "Antigravity"
-        // Preserve the official clients' menu glyphs, including their native optical margins.
-        let side: CGFloat = agent == .codex ? 18 : 22
-        let image = NSImage(size: NSSize(width: side, height: side))
+
+    private static func markURL(_ name: String, _ ext: String) -> URL? {
+        Bundle.main.url(forResource: name, withExtension: ext, subdirectory: "Marks")
+            ?? Bundle.module.url(forResource: name, withExtension: ext, subdirectory: "Marks")
+    }
+
+    private static let codex = markURL("ChatGPT", "pdf").flatMap { NSImage(contentsOf: $0) } ?? NSImage()
+    private static let antigravity: NSImage = {
+        let image = NSImage(size: NSSize(width: 22, height: 22))
         for suffix in ["", "@2x"] {
-            let filename = name + suffix
-            let url = Bundle.main.url(forResource: filename, withExtension: "png", subdirectory: "Marks")
-                ?? Bundle.module.url(forResource: filename, withExtension: "png", subdirectory: "Marks")
-            if let url, let data = try? Data(contentsOf: url), let rep = NSBitmapImageRep(data: data) {
+            if let url = markURL("Antigravity" + suffix, "png"),
+               let data = try? Data(contentsOf: url), let rep = NSBitmapImageRep(data: data) {
                 rep.size = image.size
                 image.addRepresentation(rep)
             }
         }
-        image.isTemplate = true
-        return (agent, image)
-    })
+        return image
+    }()
+
     var body: some View {
-        Image(nsImage: Self.marks[agent]!).renderingMode(.template)
+        Image(nsImage: agent == .codex ? Self.codex : Self.antigravity).renderingMode(.template)
             .resizable().interpolation(.high).scaledToFit().foregroundStyle(.primary)
             .frame(width: size, height: size)
             .accessibilityHidden(true)

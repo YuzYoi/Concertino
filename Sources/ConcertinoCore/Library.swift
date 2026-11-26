@@ -3,7 +3,7 @@ import Foundation
 public enum Agent: String, CaseIterable, Codable, Sendable {
     case codex, antigravity
 
-    public var name: String { self == .codex ? "ChatGPT (Codex)" : "Antigravity" }
+    public var name: String { self == .codex ? "Codex" : "Antigravity" }
 }
 
 public struct Session: Identifiable, Hashable, Sendable {
@@ -114,8 +114,10 @@ public struct Profile: Sendable {
     public var available = false
     public var unattributed = 0
 
-    public func tokens(since start: Date, through end: Date) -> Int {
-        events.lazy.filter { $0.date > start && $0.date <= end }.reduce(0) { $0 + $1.tokens }
+    public func tokens(since start: Date, through end: Date, includingStart: Bool = false) -> Int {
+        events.lazy.filter { event in
+            event.date <= end && (includingStart ? event.date >= start : event.date > start)
+        }.reduce(0) { $0 + $1.tokens }
     }
 
 }

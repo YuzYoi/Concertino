@@ -25,9 +25,10 @@ struct ProfileView: View {
                             .foregroundStyle(.secondary)
                     }
                     HStack(spacing: 24) {
-                        metric(profile, hours: 5, label: "Last 5 hours", now: now)
+                        metric(profile, label: "Today", since: Calendar.current.startOfDay(for: now),
+                               through: now, includingStart: true)
                         Rectangle().fill(Surface.rule).frame(width: 1, height: 45)
-                        metric(profile, hours: 168, label: "Last 7 days", now: now)
+                        metric(profile, label: "Last 7 Days", since: now.addingTimeInterval(-7 * 86_400), through: now)
                     }.padding(.vertical, 5)
                     Divider()
                     VStack(alignment: .leading, spacing: 10) {
@@ -82,9 +83,9 @@ struct ProfileView: View {
         .sheet(isPresented: $recording) { QuotaForm { store.record($0) } }
     }
 
-    private func metric(_ profile: Profile, hours: Int, label: String, now: Date) -> some View {
-        let start = now.addingTimeInterval(Double(-hours * 3600))
-        let tokens = profile.tokens(since: start, through: now)
+    private func metric(_ profile: Profile, label: String, since start: Date, through now: Date,
+                        includingStart: Bool = false) -> some View {
+        let tokens = profile.tokens(since: start, through: now, includingStart: includingStart)
         let unknown = !profile.available || (tokens == 0 && (!profile.issues.isEmpty || profile.unattributed > 0))
         return VStack(alignment: .leading, spacing: 9) {
             Text(label).font(.callout).foregroundStyle(.secondary)

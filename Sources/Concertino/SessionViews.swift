@@ -10,7 +10,7 @@ struct SessionRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(session.title).lineLimit(1)
                 if showAgent {
-                    Text([session.agent.shortName, session.isChild ? "Subagent" : nil, session.archived ? "Archived" : nil]
+                    Text([session.agent.name, session.isChild ? "Subagent" : nil, session.archived ? "Archived" : nil]
                         .compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -93,7 +93,7 @@ struct ProjectView: View {
             }
             HStack(spacing: 9) {
                 ForEach(Agent.allCases.filter(project.agents.contains), id: \.self) { agent in
-                    HStack(spacing: 4) { AgentIcon(agent: agent, size: 13); Text(agent.shortName) }
+                    HStack(spacing: 4) { AgentIcon(agent: agent, size: 13); Text(agent.name) }
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -235,7 +235,7 @@ struct SessionDetail: View {
                         ForEach(showingAll ? messages[...] : messages.suffix(20)) { message in
                             VStack(alignment: .leading, spacing: 5) {
                                 if !message.isUser {
-                                    Text(session.agent.shortName).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                    Text(session.agent.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                                 }
                                 Text(verbatim: message.text).textSelection(.enabled).lineSpacing(2)
                             }.padding(.horizontal, message.isUser ? 14 : 0).padding(.vertical, message.isUser ? 10 : 3)

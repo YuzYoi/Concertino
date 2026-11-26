@@ -24,7 +24,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
             let readings = store.readings(for: agent).filter { [300, 10080].contains($0.minutes) }
             let groups = Set(readings.map(\.displayGroup))
             for group in groups.isEmpty ? [""] : groups.sorted() {
-                let heading = group.isEmpty ? agent.shortName : "\(agent.shortName) · \(group)"
+                let heading = group.isEmpty ? agent.name : "\(agent.name) · \(group)"
                 menu.addItem(.sectionHeader(title: heading))
                 for minutes in [300, 10080] {
                     let q = readings.first { $0.displayGroup == group && $0.minutes == minutes }

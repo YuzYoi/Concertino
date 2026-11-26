@@ -188,6 +188,14 @@ private enum LibraryChecks {
         let repeatedHour = iso.date(from: "2026-11-01T09:30:00Z")!
         var seen: Set<String> = []
         let event = UsageEvent(date: repeatedHour, tokens: 19, requestID: "same-request")
+        var profile = Profile()
+        profile.events = [UsageEvent(date: beforeMidnight, tokens: 2, requestID: nil),
+                          UsageEvent(date: midnight, tokens: 3, requestID: nil), event,
+                          UsageEvent(date: repeatedHour.addingTimeInterval(1), tokens: 7, requestID: nil)]
+        let dayStart = pacific.startOfDay(for: repeatedHour)
+        try check(profile.tokens(since: dayStart, through: repeatedHour, includingStart: true) == 22 &&
+                  profile.tokens(since: dayStart, through: midnight, includingStart: true) == 3,
+                  "Today includes local midnight and the refresh instant, even on a DST change")
         days.add([UsageEvent(date: days.dates[0], tokens: 1, requestID: nil),
                   UsageEvent(date: days.dates[0].addingTimeInterval(-1), tokens: 100, requestID: nil),
                   UsageEvent(date: beforeMidnight, tokens: 2, requestID: nil),
@@ -243,8 +251,9 @@ private enum LibraryChecks {
                   let session = library.sessions.first(where: { $0.agent == agent && !$0.isChild }) else { throw CheckFailed("missing local adapter \(agent)") }
             let messages = try LocalIndex.messages(for: session)
             let week = profile.tokens(since: library.refreshed.addingTimeInterval(-604800), through: library.refreshed)
-            let five = profile.tokens(since: library.refreshed.addingTimeInterval(-18000), through: library.refreshed)
-            print("\(agent.rawValue): \(profile.sessions) conversations, \(profile.events.count) usage events, 5h=\(five), 7d=\(week), quota windows=\(profile.quotas.map(\.minutes)), transcript messages=\(messages.count), warnings=\(profile.issues.count)")
+            let today = profile.tokens(since: Calendar.current.startOfDay(for: library.refreshed),
+                                       through: library.refreshed, includingStart: true)
+            print("\(agent.rawValue): \(profile.sessions) conversations, \(profile.events.count) usage events, today=\(today), 7d=\(week), quota windows=\(profile.quotas.map(\.minutes)), transcript messages=\(messages.count), warnings=\(profile.issues.count)")
             try check(Session.id(from: session.link) == session.id && !messages.isEmpty, "open local conversation")
         }
         print("Shared projects: \(library.projects.filter { !$0.path.isEmpty && $0.agents.count == 2 }.count), initial scan: \(Date().timeIntervalSince(start)) s")

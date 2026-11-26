@@ -1,6 +1,6 @@
 # Concertino
 
-Concertino is a native macOS menu bar app for ChatGPT (Codex) and Antigravity. Click the white score to see each agent’s five-hour and weekly quota percentages. Open the main window for reset times, local token totals, activity and project sessions. Closing the window leaves Concertino in the menu bar.
+Concertino is a native macOS menu bar app for Codex and Antigravity. Click the white score to see each agent’s five-hour and weekly quota percentages. Open the main window for local token totals since midnight and over the last seven days, quota reset times, activity and project sessions. Closing the window leaves Concertino in the menu bar.
 
 ## Build
 
@@ -27,4 +27,4 @@ Set each agent’s base color under **Settings → Profile colors**. The 26-week
 
 The black-on-white app icon and white menu bar glyph use the same angled staff and treble clef. The engraving proportions follow Bravura’s staff-space measurements, with a small optical weight adjustment for menu bar sizes. [Bravura engraving metadata](https://github.com/steinbergmedia/bravura/blob/master/redist/Bravura.json)
 
-The sidebar uses the original monochrome template images shipped in the official ChatGPT and Antigravity Mac clients. Their trademarks belong to their respective owners. [OpenAI brand](https://openai.com/brand/) · [Antigravity press assets](https://antigravity.google/press)
+The Codex icon uses the monochrome vector mark from the ChatGPT Mac client. The Antigravity icon uses its Mac client’s template image. Their trademarks belong to their respective owners. [OpenAI brand](https://openai.com/brand/) · [Antigravity press assets](https://antigravity.google/press)
