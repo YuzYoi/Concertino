@@ -42,18 +42,18 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         status = item
-        let mark = ScoreMark.image(size: NSSize(width: 21, height: 19), white: true)
-        // AppKit adds its own side insets around the optical bounds of a status image.
-        // A narrower alignment rect uses that space while drawing the full-size score.
+        // The 19 pt score stays centered. The canvas and AppKit's button insets
+        // together leave 10 pt of space on either side of the visible mark.
+        let mark = ScoreMark.image(size: NSSize(width: 25, height: 19), white: true)
         mark.alignmentRect = NSRect(origin: .zero, size: mark.size).insetBy(dx: 1.5, dy: 0)
         item.button?.image = mark
         item.button?.imagePosition = .imageOnly
         item.button?.toolTip = "Concertino"
         item.button?.setAccessibilityLabel("Concertino")
-        usageMenu = UsageMenu(store: store, open: { [weak self] agent in
+        usageMenu = UsageMenu(store: store) { [weak self] agent in
             if let agent { self?.store.select(.profile(agent)) }
             self?.openLibrary()
-        }, settings: { [weak self] in self?.openSettings() })
+        }
         item.menu = usageMenu?.menu
         languageObserver = store.$language.removeDuplicates().sink { [weak self] language in
             self?.installMenus(language)
@@ -126,7 +126,6 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationDidBecomeActive(_ notification: Notification) { store.refresh(ifOlderThan: 45) }
-    @objc private func openSettings() { openLibrary(); store.settingsPresented = true }
     @objc private func openAbout() {
         if aboutWindow == nil {
             let host = NSHostingController(rootView: AboutView())

@@ -19,7 +19,6 @@ struct ProfileView: View {
     @Environment(\.appLanguage) private var lang
     let agent: Agent
     @EnvironmentObject private var store: AppStore
-    @State private var recording = false
 
     var body: some View {
         DetailScrollView {
@@ -47,13 +46,7 @@ struct ProfileView: View {
                     }.padding(.vertical, 5)
                     Divider()
                     VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text(lang.text("Usage windows")).font(.headline)
-                            Spacer()
-                            if agent == .antigravity {
-                                Button(lang.text("Record usage…")) { recording = true }.buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
+                        Text(lang.text("Usage windows")).font(.headline)
                         let quotas = store.readings(for: agent)
                         if quotas.isEmpty {
                             ForEach(["5-hour", "Weekly"], id: \.self) { window in
@@ -95,7 +88,6 @@ struct ProfileView: View {
                 .padding(.horizontal, 36).padding(.top, 20).padding(.bottom, 32).frame(maxWidth: .infinity)
             }
         }
-        .sheet(isPresented: $recording) { QuotaForm { store.record($0) } }
     }
 
     private func metric(_ profile: Profile, label: String, since start: Date, through now: Date,
@@ -140,41 +132,5 @@ private struct QuotaRow: View {
                 }
             }.font(.caption).foregroundStyle(.secondary)
         }
-    }
-}
-
-private struct QuotaForm: View {
-    @Environment(\.appLanguage) private var lang
-    let save: (Quota) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var group = "Gemini"
-    @State private var minutes = 300
-    @State private var percent = ""
-    @State private var hasReset = false
-    @State private var reset = Date()
-    private var value: Double? { Double(percent.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")) }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(lang.text("Record Antigravity usage")).font(.title2.weight(.semibold))
-            Form {
-                TextField(lang.text("Model group"), text: $group)
-                Picker(lang.text("Usage window"), selection: $minutes) { Text(lang.text("5-hour")).tag(300); Text(lang.text("Weekly")).tag(10080) }
-                TextField(lang.text("Percent used"), text: $percent, prompt: Text("0–100"))
-                Toggle(lang.text("Include reset time"), isOn: $hasReset)
-                if hasReset { DatePicker(lang.text("Resets at"), selection: $reset) }
-            }
-            HStack {
-                Spacer()
-                Button(lang.text("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(lang.text("Save")) {
-                    guard let value, (0...100).contains(value) else { return }
-                    save(Quota(minutes: minutes, usedPercent: value, resets: hasReset ? reset : nil,
-                               observed: Date(), group: group.trimmingCharacters(in: .whitespacesAndNewlines), source: "Manual"))
-                    dismiss()
-                }.keyboardShortcut(.defaultAction)
-                    .disabled(value.map { !(0...100).contains($0) } ?? true)
-            }
-        }.padding(24).frame(width: 380)
     }
 }

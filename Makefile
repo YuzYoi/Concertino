@@ -1,4 +1,9 @@
 SWIFT_FLAGS = --disable-sandbox --cache-path .build/cache --config-path .build/config --security-path .build/security
+ifneq ($(filter %/CommandLineTools/usr/bin/swiftc,$(shell xcrun --find swiftc)),)
+# The standalone Swift Build backend records the deployment target as the linked SDK.
+# Use SwiftPM's native backend with the active macOS SDK for the correct AppKit appearance.
+SWIFT_FLAGS += --build-system native --sdk "$(shell xcrun --sdk macosx --show-sdk-path)"
+endif
 export CLANG_MODULE_CACHE_PATH := $(CURDIR)/.build/clang
 export SWIFTPM_MODULECACHE_OVERRIDE := $(CURDIR)/.build/clang
 APP = build/Concertino.app

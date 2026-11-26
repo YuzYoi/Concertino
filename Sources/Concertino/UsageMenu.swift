@@ -7,12 +7,10 @@ final class UsageMenu: NSObject, NSMenuDelegate {
     let menu = NSMenu(title: "Concertino")
     private let store: AppStore
     private let open: (Agent?) -> Void
-    private let settings: () -> Void
 
-    init(store: AppStore, open: @escaping (Agent?) -> Void, settings: @escaping () -> Void) {
+    init(store: AppStore, open: @escaping (Agent?) -> Void) {
         self.store = store
         self.open = open
-        self.settings = settings
         super.init()
         menu.delegate = self
         menu.autoenablesItems = false
@@ -53,7 +51,6 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         }
         action("Open Concertino", symbol: "house", selector: #selector(openWindow), key: "1")
         action("Refresh", symbol: "arrow.clockwise", selector: #selector(refresh), key: "r")
-        action("Settings…", symbol: "gearshape", selector: #selector(showSettings), key: ",")
         menu.addItem(.separator())
         action("Quit Concertino", symbol: "power", selector: #selector(quit), key: "q")
     }
@@ -66,7 +63,6 @@ final class UsageMenu: NSObject, NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) { store.refresh(ifOlderThan: 30) }
     @objc private func openAgent(_ item: NSMenuItem) { open((item.representedObject as? String).flatMap(Agent.init(rawValue:))) }
     @objc private func openWindow() { open(nil) }
-    @objc private func showSettings() { settings() }
     @objc private func refresh() { store.refresh() }
     @objc private func quit() { NSApp.terminate(nil) }
 }
@@ -76,7 +72,7 @@ private struct UsageMenuRow: View {
     let value: String
     let description: String
     let action: () -> Void
-    @State private var hovered = false
+    @ViewState private var hovered = false
 
     var body: some View {
         Button(action: action) {

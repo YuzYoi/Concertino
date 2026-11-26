@@ -17,7 +17,7 @@ extension View {
 
 private struct HeaderIconStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
-    @State private var hovered = false
+    @ViewState private var hovered = false
 
     func makeBody(configuration: Configuration) -> some View {
         let active = enabled && (hovered || configuration.isPressed)
@@ -58,7 +58,7 @@ struct RailButton<Content: View>: View {
     var selected = false
     let action: () -> Void
     @ViewBuilder let content: () -> Content
-    @State private var hovered = false
+    @ViewState private var hovered = false
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) { content(); Spacer(minLength: 0) }
@@ -76,10 +76,10 @@ struct LibraryView: View {
     let windowControlsCenterY: CGFloat
     @EnvironmentObject private var store: AppStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var searching = ""
-    @State private var enteringLink = false
-    @State private var enteredLink = ""
-    @State private var sidebar = true
+    @ViewState private var searching = ""
+    @ViewState private var enteringLink = false
+    @ViewState private var enteredLink = ""
+    @ViewState private var sidebar = true
     @FocusState private var searchFocus: Bool
     private let railWidth: CGFloat = 214
     private let toggleWidth: CGFloat = 24

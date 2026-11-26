@@ -21,9 +21,9 @@ final class AppStore: ObservableObject {
         didSet { defaults.set(language.rawValue, forKey: "interfaceLanguage") }
     }
     @Published private(set) var pairs: Set<SessionPair>
-    @Published private(set) var notes: [Quota]
+    private let savedManualQuotas: [Quota]
     @Published private var cliQuotas: [Quota]
-    @Published private var profileColors: [String: Int]
+    @Published private var profileAccents: [Agent: ProfileAccent]
     @Published private(set) var activity: [Agent: TokenActivity] = [:]
     private var readingActivity: Set<Agent> = []
     private var quotaRefreshInFlight = false
@@ -40,23 +40,23 @@ final class AppStore: ObservableObject {
         let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
             .appendingPathComponent("io.github.idealstarry.concertino/activity-v1", isDirectory: true)
         index = LocalIndex(codexHome: home, activityCacheDirectory: cache)
-        profileColors = defaults.dictionary(forKey: "profileColors") as? [String: Int] ?? [:]
+        profileAccents = Dictionary(uniqueKeysWithValues: Agent.allCases.map {
+            ($0, ProfileAccent.load(for: $0, from: defaults))
+        })
         pairs = SessionLinks.pairs(in: defaults)
-        notes = defaults.data(forKey: "antigravityQuota").flatMap { try? JSONDecoder().decode([Quota].self, from: $0) } ?? []
+        savedManualQuotas = defaults.data(forKey: "antigravityQuota").flatMap { try? JSONDecoder().decode([Quota].self, from: $0) } ?? []
         cliQuotas = defaults.data(forKey: "antigravityCLIQuota").flatMap { try? JSONDecoder().decode([Quota].self, from: $0) } ?? []
     }
-    func profileColor(for agent: Agent) -> Color {
-        let rgb = profileColors[agent.rawValue] ?? (agent == .codex ? 0x3A83F7 : 0x34A853)
-        return Color(.sRGB, red: Double((rgb >> 16) & 255) / 255,
-                     green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255)
+    func profileAccent(for agent: Agent) -> ProfileAccent {
+        profileAccents[agent] ?? ProfileAccent()
     }
-    func setProfileColor(_ color: Color, for agent: Agent) {
-        guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return }
-        func byte(_ component: CGFloat) -> Int { Int((min(1, max(0, component)) * 255).rounded()) }
-        let value = byte(rgb.redComponent) << 16 | byte(rgb.greenComponent) << 8 | byte(rgb.blueComponent)
-        guard profileColors[agent.rawValue] != value else { return }
-        profileColors[agent.rawValue] = value
-        defaults.set(profileColors, forKey: "profileColors")
+    func profileColor(for agent: Agent) -> Color {
+        Color(profileRGB: profileAccent(for: agent).rgb(for: agent))
+    }
+    func setProfileAccent(_ accent: ProfileAccent, for agent: Agent) {
+        guard profileAccents[agent] != accent else { return }
+        profileAccents[agent] = accent
+        accent.save(for: agent, in: defaults)
     }
 
     func loadActivity(for agent: Agent) {
@@ -147,13 +147,9 @@ final class AppStore: ObservableObject {
         let ids = Set(pairs.compactMap { $0.partner(of: session.id) })
         return library.sessions.filter { ids.contains($0.id) }
     }
-    func record(_ quota: Quota) {
-        notes.append(quota)
-        defaults.set(try? JSONEncoder().encode(notes), forKey: "antigravityQuota")
-    }
     func readings(for agent: Agent) -> [Quota] {
         var latest: [String: Quota] = [:]
-        let recorded = (library.profiles[agent]?.quotas ?? []) + (agent == .antigravity ? notes + cliQuotas : [])
+        let recorded = (library.profiles[agent]?.quotas ?? []) + (agent == .antigravity ? savedManualQuotas + cliQuotas : [])
         for item in recorded {
             let key = "\(item.minutes)/\(item.displayGroup.lowercased())"
             if let existing = latest[key], existing.observed > item.observed { continue }

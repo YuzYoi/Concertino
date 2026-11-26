@@ -5,7 +5,7 @@ struct TokenActivityGrid: View {
     @Environment(\.appLanguage) private var lang
     let activity: TokenActivity
     let tint: Color
-    @State private var hovered: Int?
+    @ViewState private var hovered: Int?
 
     private let side: CGFloat = 10
     private let gap: CGFloat = 3

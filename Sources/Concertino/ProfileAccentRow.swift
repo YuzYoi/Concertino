@@ -1,0 +1,228 @@
+import SwiftUI
+import ConcertinoCore
+
+private extension NSColor {
+    convenience init(profileRGB rgb: Int) {
+        self.init(srgbRed: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                  blue: CGFloat(rgb & 255) / 255, alpha: 1)
+    }
+}
+
+extension Color {
+    init(profileRGB rgb: Int) { self.init(nsColor: NSColor(profileRGB: rgb)) }
+}
+
+struct ProfileAccentRow: View {
+    @Environment(\.appLanguage) private var lang
+    let agent: Agent
+    @Binding var accent: ProfileAccent
+    @Binding var editingPalette: Agent?
+    @FocusState private var hexFocused: Bool
+    @ViewState private var draft: String?
+    @ViewState private var showHexError = false
+
+    private var rgb: Int { accent.rgb(for: agent) }
+    private var hex: String { ProfileAccent.hex(rgb) }
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            HStack(spacing: 8) {
+                AgentIcon(agent: agent, size: 16)
+                Text(agent.name).lineLimit(1)
+                Spacer(minLength: 10)
+                presetMenu
+                hexControl
+            }
+            if showHexError {
+                Text(lang.text("Enter six hex digits, such as #A67DF2."))
+                    .font(.caption).foregroundStyle(.red)
+            }
+            if editingPalette == agent {
+                AccentSpectrum(rgb: Binding(get: { rgb }, set: { value in
+                    draft = nil
+                    showHexError = false
+                    accent.setCustom(value)
+                }))
+                .frame(width: 204)
+            }
+        }
+    }
+
+    private var presetMenu: some View {
+        Menu {
+            Picker(lang.text("%@ profile color", agent.name), selection: Binding(
+                get: { accent.preset },
+                set: { preset in
+                    hexFocused = false
+                    draft = nil
+                    showHexError = false
+                    accent.select(preset, for: agent)
+                    editingPalette = preset == .custom ? agent : nil
+                }
+            )) {
+                ForEach(ProfileAccent.Preset.allCases, id: \.self) { preset in
+                    if let value = preset.rgb(for: agent) {
+                        Label { Text(lang.text(preset.rawValue)) } icon: { Self.menuDot(value) }.tag(preset)
+                    } else {
+                        Text(lang.text(preset.rawValue)).tag(preset)
+                    }
+                }
+            }.pickerStyle(.inline).labelsHidden()
+        } label: {
+            HStack(spacing: 6) {
+                Text(lang.text(accent.preset.rawValue)).lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)
+            }
+            .font(.system(size: 12))
+            .frame(width: 88, height: 27)
+            .background(Surface.selection.opacity(0.65), in: Capsule())
+            .overlay { Capsule().strokeBorder(Surface.rule) }
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .accessibilityLabel(lang.text("%@ profile color", agent.name))
+        .accessibilityValue(lang.text(accent.preset.rawValue))
+    }
+
+    private var hexControl: some View {
+        HStack(spacing: 5) {
+            Button {
+                hexFocused = false
+                editingPalette = editingPalette == agent ? nil : agent
+            } label: {
+                Circle().fill(Color(profileRGB: rgb))
+                    .overlay { Circle().strokeBorder(.primary.opacity(0.14), lineWidth: 0.6) }
+                    .frame(width: 14, height: 14)
+                    .frame(width: 19, height: 24).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(lang.text("Choose a color for %@", agent.name))
+            .accessibilityLabel(lang.text("Choose a color for %@", agent.name))
+            TextField("", text: Binding(get: { draft ?? hex }, set: { text in
+                draft = text
+                showHexError = false
+                if let value = ProfileAccent.parseHex(text) { accent.setCustom(value) }
+            }))
+            .font(.system(size: 12, design: .monospaced))
+            .textFieldStyle(.plain).focused($hexFocused)
+            .accessibilityLabel(lang.text("%@ hex color", agent.name))
+            .onSubmit {
+                if ProfileAccent.parseHex(draft ?? hex) == nil { showHexError = true }
+                else { hexFocused = false }
+            }
+            .onChange(of: hexFocused) { _, focused in
+                if !focused { draft = nil; showHexError = false }
+            }
+        }
+        .padding(.horizontal, 8).frame(width: 106, height: 27)
+        .background(Surface.paper, in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(showHexError ? Color.red : hexFocused ? Color.accentColor : Surface.rule,
+                                   lineWidth: hexFocused ? 1.5 : 1)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private static func menuDot(_ rgb: Int) -> Image {
+        let dot = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
+            let circle = NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
+            NSColor(profileRGB: rgb).setFill()
+            circle.fill()
+            return true
+        }
+        return Image(nsImage: dot).renderingMode(.original)
+    }
+}
+
+private struct AccentSpectrum: View {
+    private struct HSB {
+        var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0
+        init(rgb: Int) {
+            NSColor(profileRGB: rgb).getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: nil)
+        }
+        var rgb: Int {
+            let color = NSColor(colorSpace: .sRGB, hue: hue, saturation: saturation, brightness: brightness, alpha: 1)
+            func byte(_ component: CGFloat) -> Int { Int((component * 255).rounded()) }
+            return byte(color.redComponent) << 16 | byte(color.greenComponent) << 8 | byte(color.blueComponent)
+        }
+    }
+    @Environment(\.appLanguage) private var lang
+    @Binding private var rgb: Int
+    @ViewState private var selection: HSB
+
+    init(rgb: Binding<Int>) {
+        _rgb = rgb
+        _selection = State(initialValue: HSB(rgb: rgb.wrappedValue))
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            GeometryReader { area in
+                ZStack {
+                    Color(hue: selection.hue, saturation: 1, brightness: 1)
+                    LinearGradient(colors: [.white, .white.opacity(0)], startPoint: .leading, endPoint: .trailing)
+                    LinearGradient(colors: [.black.opacity(0), .black], startPoint: .top, endPoint: .bottom)
+                    marker.position(x: position(selection.saturation, in: area.size.width),
+                                    y: position(1 - selection.brightness, in: area.size.height))
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { gesture in
+                    var next = selection
+                    next.saturation = fraction(gesture.location.x, in: area.size.width)
+                    next.brightness = 1 - fraction(gesture.location.y, in: area.size.height)
+                    apply(next)
+                })
+            }
+            .frame(height: 84)
+            .accessibilityRepresentation {
+                VStack {
+                    Slider(value: component(\.saturation)) { Text(lang.text("Saturation")) }
+                    Slider(value: component(\.brightness)) { Text(lang.text("Brightness")) }
+                }
+            }
+            GeometryReader { area in
+                let colors = (0...6).map { Color(hue: Double($0) / 6, saturation: 1, brightness: 1) }
+                ZStack {
+                    Capsule().fill(LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing))
+                        .frame(height: 8)
+                    marker.position(x: position(selection.hue, in: area.size.width), y: area.size.height / 2)
+                }
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { gesture in
+                    component(\.hue).wrappedValue = fraction(gesture.location.x, in: area.size.width)
+                })
+            }
+            .frame(height: 16)
+            .accessibilityRepresentation { Slider(value: component(\.hue)) { Text(lang.text("Hue")) } }
+        }
+        .padding(8)
+        .background(Surface.selection.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
+        .onChange(of: rgb) { _, value in
+            // An achromatic color has no hue; preserve the position the user chose on the hue strip.
+            if value != selection.rgb {
+                var next = HSB(rgb: value)
+                if next.saturation == 0 { next.hue = selection.hue }
+                selection = next
+            }
+        }
+    }
+
+    private var marker: some View {
+        Circle().strokeBorder(.white, lineWidth: 2).frame(width: 11, height: 11)
+            .shadow(color: .black.opacity(0.65), radius: 1)
+    }
+    private func position(_ value: CGFloat, in length: CGFloat) -> CGFloat { 5.5 + value * (length - 11) }
+    private func fraction(_ position: CGFloat, in length: CGFloat) -> CGFloat {
+        min(1, max(0, (position - 5.5) / max(1, length - 11)))
+    }
+    private func component(_ key: WritableKeyPath<HSB, CGFloat>) -> Binding<CGFloat> {
+        Binding(get: { selection[keyPath: key] }, set: { value in
+            var next = selection
+            next[keyPath: key] = value
+            apply(next)
+        })
+    }
+    private func apply(_ next: HSB) {
+        selection = next
+        rgb = next.rgb
+    }
+}

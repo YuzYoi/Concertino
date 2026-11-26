@@ -2,7 +2,7 @@ import SwiftUI
 
 struct DetailScrollView<Content: View>: View {
     @ViewBuilder let content: Content
-    @State private var destination = ScrollDestination()
+    @ViewState private var destination = ScrollDestination()
 
     var body: some View {
         ScrollView {
@@ -65,10 +65,10 @@ private struct ScrollThumb: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.appLanguage) private var lang
-    @State private var hovering = false
-    @State private var dragStart: CGFloat?
-    @State private var scrolling = false
-    @State private var alwaysVisible = NSScroller.preferredScrollerStyle == .legacy
+    @ViewState private var hovering = false
+    @ViewState private var dragStart: CGFloat?
+    @ViewState private var scrolling = false
+    @ViewState private var alwaysVisible = NSScroller.preferredScrollerStyle == .legacy
 
     let progress: CGFloat
     let visibleHeight: CGFloat

@@ -36,6 +36,39 @@ private func blob(_ data: Data) -> String { "X'" + data.map { String(format: "%0
 private func sqlString(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: "''") + "'" }
 
 private enum LibraryChecks {
+    static func profileAccents() throws {
+        let suite = "io.github.idealstarry.concertino.tests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var codex = ProfileAccent.load(for: .codex, from: defaults)
+        try check(codex.preset == .agentDefault && codex.rgb(for: .codex) == 0x3A83F7 &&
+                  ProfileAccent().rgb(for: .antigravity) == 0x34A853, "agent default colors")
+        defaults.set(["codex": 0x00428A, "antigravity": 0x34A853], forKey: "profileColors")
+        codex = ProfileAccent.load(for: .codex, from: defaults)
+        try check(codex.preset == .custom && ProfileAccent.hex(codex.rgb(for: .codex)) == "#00428A",
+                  "preserve existing colors and leading zeroes")
+        var agy = ProfileAccent.load(for: .antigravity, from: defaults)
+        try check(agy.preset == .agentDefault, "the old brand color retains its default")
+        agy.select(.green, for: .antigravity)
+        let green = agy.rgb(for: .antigravity)
+        agy.select(.custom, for: .antigravity)
+        try check(agy.rgb(for: .antigravity) == green && agy.preset == .custom, "first custom starts at the visible color")
+        agy.setCustom(0)
+        agy.select(.agentDefault, for: .antigravity)
+        agy.save(for: .antigravity, in: defaults)
+        codex.select(.purple, for: .codex)
+        codex.save(for: .codex, in: defaults)
+        agy = ProfileAccent.load(for: .antigravity, from: defaults)
+        codex = ProfileAccent.load(for: .codex, from: defaults)
+        try check(agy.preset == .agentDefault && codex.preset == .purple, "independent saved presets")
+        agy.select(.custom, for: .antigravity)
+        codex.select(.custom, for: .codex)
+        try check(agy.rgb(for: .antigravity) == 0 && codex.rgb(for: .codex) == 0x00428A, "remember each custom after reopening")
+        try check(ProfileAccent.parseHex(" #a67df2\n") == 0xA67DF2 && ProfileAccent.parseHex("000001") == 1 &&
+                  ["", "#abc", "##123456", "+12345", "FFFFFF00", "00xx00"].allSatisfy { ProfileAccent.parseHex($0) == nil },
+                  "normalize six-digit RGB and reject incomplete, signed or alpha values")
+    }
+
     static func adapters() async throws {
         let fm = FileManager.default
         let home = fm.temporaryDirectory.appendingPathComponent("concertino-check-" + UUID().uuidString)
@@ -317,6 +350,7 @@ private enum LibraryChecks {
 @main enum CheckRunner {
     static func main() async {
         do {
+            try LibraryChecks.profileAccents()
             try await LibraryChecks.adapters()
             try LibraryChecks.linksAndHistory()
             try await LibraryChecks.localSmoke()
@@ -329,6 +363,7 @@ private enum LibraryChecks {
 }
 #else
 final class LibraryTests: XCTestCase {
+    func testProfileAccents() throws { try LibraryChecks.profileAccents() }
     func testAdapters() async throws { try await LibraryChecks.adapters() }
     func testLinksAndHistory() throws { try LibraryChecks.linksAndHistory() }
 }

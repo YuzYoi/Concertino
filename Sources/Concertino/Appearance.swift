@@ -1,6 +1,9 @@
 import SwiftUI
 import ConcertinoCore
 
+// The standalone 27.2 Command Line Tools ship the State property wrapper but omit the same-named macro plugin.
+typealias ViewState<Value> = SwiftUI.State<Value>
+
 struct NativeGlass: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         // Use the public AppKit glass view when installed, including builds made with an older SDK.
@@ -24,6 +27,7 @@ struct SettingsView: View {
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @ViewState private var editingPalette: Agent?
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text(lang.text("Settings")).font(.title2.weight(.semibold))
@@ -34,19 +38,13 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text(lang.text("Profile colors")).font(.headline)
                 ForEach(Agent.allCases, id: \.self) { agent in
-                    HStack(spacing: 8) {
-                        AgentIcon(agent: agent, size: 16)
-                        Text(agent.name)
-                        Spacer()
-                        ColorPicker(lang.text("%@ profile color", agent.name),
-                                    selection: Binding(get: { store.profileColor(for: agent) },
-                                                       set: { store.setProfileColor($0, for: agent) }),
-                                    supportsOpacity: false)
-                            .labelsHidden()
-                    }
+                    ProfileAccentRow(agent: agent, accent: Binding(
+                        get: { store.profileAccent(for: agent) },
+                        set: { store.setProfileAccent($0, for: agent) }
+                    ), editingPalette: $editingPalette)
                 }
             }
             HStack { Spacer(); Button(lang.text("Done")) { dismiss() }.keyboardShortcut(.defaultAction) }
-        }.padding(24).frame(width: 310)
+        }.padding(24).frame(width: 404)
     }
 }

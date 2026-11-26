@@ -27,10 +27,10 @@ struct ProjectView: View {
     @Environment(\.appLanguage) private var lang
     let project: Project
     @EnvironmentObject private var store: AppStore
-    @State private var search = ""
+    @ViewState private var search = ""
     @FocusState private var searchFocused: Bool
-    @State private var git: GitTree?
-    @State private var showingGit = false
+    @ViewState private var git: GitTree?
+    @ViewState private var showingGit = false
     private var filter: Binding<SessionFilter> {
         Binding(get: {
             var current = store.projectFilters[project.path] ?? SessionFilter()
@@ -133,9 +133,9 @@ struct ProjectView: View {
 private struct GitBrowser: View {
     @Environment(\.appLanguage) private var lang
     let tree: GitTree
-    @State private var stack: [GitTree.Item] = []
-    @State private var items: [GitTree.Item] = []
-    @State private var isWorktrees = false
+    @ViewState private var stack: [GitTree.Item] = []
+    @ViewState private var items: [GitTree.Item] = []
+    @ViewState private var isWorktrees = false
     private var object: String { stack.last?.object ?? "HEAD" }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -178,10 +178,10 @@ struct SessionDetail: View {
     @Environment(\.appLanguage) private var lang
     let session: Session
     @EnvironmentObject private var store: AppStore
-    @State private var messages: [Message]?
-    @State private var readError: String?
-    @State private var choosing = false
-    @State private var showingAll = false
+    @ViewState private var messages: [Message]?
+    @ViewState private var readError: String?
+    @ViewState private var choosing = false
+    @ViewState private var showingAll = false
 
     var body: some View {
         DetailScrollView {
@@ -266,7 +266,7 @@ private struct PairPicker: View {
     let session: Session
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
-    @State private var search = ""
+    @ViewState private var search = ""
     private var options: [Session] {
         let roots = Set(session.roots)
         return store.library.sessions.filter {
