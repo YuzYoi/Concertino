@@ -19,9 +19,13 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let item = NSStatusBar.system.statusItem(withLength: 30)
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         status = item
-        item.button?.image = ScoreMark.image(size: NSSize(width: 21, height: 19), white: true)
+        let mark = ScoreMark.image(size: NSSize(width: 21, height: 19), white: true)
+        // AppKit adds its own side insets around the optical bounds of a status image.
+        // A narrower alignment rect uses that space while drawing the full-size score.
+        mark.alignmentRect = NSRect(origin: .zero, size: mark.size).insetBy(dx: 5.5, dy: 0)
+        item.button?.image = mark
         item.button?.imagePosition = .imageOnly
         item.button?.toolTip = "Concertino"
         item.button?.setAccessibilityLabel("Concertino")
@@ -43,8 +47,9 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func openLibrary() {
         if libraryWindow == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1020, height: 720),
-                                  styleMask: [.titled, .resizable, .closable, .miniaturizable, .fullSizeContentView],
+            let size = NSSize(width: 640, height: 720)
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                                  styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                                   backing: .buffered, defer: false)
             window.title = "Concertino"
             window.titleVisibility = .hidden
@@ -52,16 +57,16 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.titlebarSeparatorStyle = .none
             window.isOpaque = false
             window.backgroundColor = .clear
-            window.minSize = NSSize(width: 760, height: 510)
+            window.collectionBehavior = [.fullScreenNone]
             window.isReleasedWhenClosed = false
             window.delegate = self
-            window.contentViewController = NSHostingController(rootView: LibraryView().environmentObject(store).environment(\.locale, Interface.locale))
-            if !window.setFrameUsingName("Concertino.MainWindow") {
-                let screen = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1020, height: 720)
-                window.setContentSize(NSSize(width: min(1020, screen.width - 32), height: min(720, screen.height - 36)))
-                window.center()
-            }
-            window.setFrameAutosaveName("Concertino.MainWindow")
+            let host = NSHostingController(rootView: LibraryView().environmentObject(store).environment(\.locale, Interface.locale))
+            host.sizingOptions = []
+            window.contentViewController = host
+            window.setContentSize(size)
+            window.contentMinSize = size
+            window.contentMaxSize = size
+            window.center()
             libraryWindow = window
         }
         NSApp.setActivationPolicy(.regular)

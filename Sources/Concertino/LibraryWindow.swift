@@ -52,8 +52,10 @@ struct LibraryView: View {
                 Text("Concertino").font(.system(size: 16, weight: .semibold))
             }.padding(.horizontal, 17).padding(.top, 7).padding(.bottom, 16)
             HStack(spacing: 7) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search projects or sessions", text: $searching).textFieldStyle(.plain).focused($searchFocus)
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                TextField("", text: $searching)
+                    .textFieldStyle(.plain).focused($searchFocus)
+                    .accessibilityLabel("Search projects or sessions")
                 if !searching.isEmpty { Button { searching = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain) }
             }.font(.system(size: 12)).padding(.horizontal, 9).frame(height: 30)
                 .background(Surface.selection.opacity(0.55), in: RoundedRectangle(cornerRadius: 8)).padding(.horizontal, 11)

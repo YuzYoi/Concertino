@@ -40,8 +40,13 @@ struct ProfileView: View {
                         }
                         let quotas = store.readings(for: agent)
                         if quotas.isEmpty {
-                            Text(agent == .antigravity ? "No provider reading yet. You can record the limits shown in Antigravity." : "No provider limits were reported in recent sessions.")
-                                .font(.callout).foregroundStyle(.secondary)
+                            ForEach(["5-hour", "Weekly"], id: \.self) { window in
+                                HStack {
+                                    Text(window)
+                                    Spacer()
+                                    Text("–").foregroundStyle(.secondary)
+                                }.font(.callout)
+                            }
                         } else {
                             ForEach(quotas, id: \.self) { quota in
                                 QuotaRow(quota: quota, tint: agent.tint, now: now)
@@ -103,12 +108,12 @@ private struct QuotaRow: View {
     let tint: Color
     let now: Date
     var body: some View {
-        let expired = quota.resets.map { $0 <= now } ?? false
+        let expired = quota.hasEnded(at: now)
         let window = quota.minutes == 10080 ? "Weekly" : quota.minutes == 300 ? "5-hour" : "\(quota.minutes) minutes"
         let used = quota.usedPercent.formatted(.number.precision(.fractionLength(0...1)).locale(Interface.locale))
         VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Text(quota.group.isEmpty ? window : "\(quota.group) · \(window)").font(.callout.weight(.medium))
+                Text(quota.displayGroup.isEmpty ? window : "\(quota.displayGroup) · \(window)").font(.callout.weight(.medium))
                 Spacer()
                 Text("\(expired ? "Previous window" : "Used") \(used)%").font(.callout).monospacedDigit()
             }
@@ -153,8 +158,7 @@ private struct ActivityGrid: View {
                 Spacer()
                 Text("\(counts.values.reduce(0, +)) new sessions in 26 weeks").font(.caption).foregroundStyle(.secondary)
             }
-            GeometryReader { geometry in
-                let width = max(6, (geometry.size.width - 18 - CGFloat(weeks - 1) * 3) / CGFloat(weeks))
+            Group {
                 let size: CGFloat = 10
                 HStack(alignment: .top, spacing: 3) {
                     VStack(spacing: 3) {
@@ -171,7 +175,7 @@ private struct ActivityGrid: View {
                                 let base = Color(nsColor: .quaternaryLabelColor).opacity(0.44)
                                 RoundedRectangle(cornerRadius: 2.2)
                                     .fill(future ? .clear : count == 0 ? base : tint.opacity(min(1, 0.25 + 0.19 * Double(count))))
-                                    .frame(width: width, height: size)
+                                    .frame(width: size, height: size)
                                     .help(future ? "" : "\(date.formatted(.dateTime.year().month().day().locale(Interface.locale))) · \(count) new sessions")
                             }
                         }
@@ -182,7 +186,7 @@ private struct ActivityGrid: View {
                 Text(dates[0].formatted(.dateTime.month().day().locale(Interface.locale)))
                 Spacer()
                 Text(now.formatted(.dateTime.month().day().locale(Interface.locale)))
-            }.font(.caption2).foregroundStyle(.secondary)
+            }.font(.caption2).foregroundStyle(.secondary).frame(width: 353)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Session activity over 26 weeks")

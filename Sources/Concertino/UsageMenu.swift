@@ -14,7 +14,6 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         self.settings = settings
         super.init()
         menu.delegate = self
-        menu.minimumWidth = 340
         menu.autoenablesItems = false
     }
 
@@ -22,23 +21,21 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         menu.removeAllItems()
         for agent in Agent.allCases {
             let readings = store.readings(for: agent).filter { [300, 10080].contains($0.minutes) }
-            let groups = Set(readings.map(\.group))
+            let groups = Set(readings.map(\.displayGroup))
             for group in groups.isEmpty ? [""] : groups.sorted() {
                 let heading = group.isEmpty ? agent.shortName : "\(agent.shortName) · \(group)"
                 menu.addItem(.sectionHeader(title: heading))
                 for minutes in [300, 10080] {
-                    let q = readings.first { $0.group == group && $0.minutes == minutes }
+                    let q = readings.first { $0.displayGroup == group && $0.minutes == minutes }
                     let window = minutes == 300 ? "5-hour" : "Weekly"
-                    let ended = q.map { ($0.resets ?? $0.observed.addingTimeInterval(Double(minutes) * 60)) <= Date() } ?? false
-                    let current = ended ? nil : q
+                    let current = q.flatMap { $0.hasEnded(at: Date()) ? nil : $0 }
                     let value = current.map { $0.usedPercent.formatted(.number.precision(.fractionLength(0...1)).locale(Interface.locale)) + "% used" } ?? "–"
-                    let reset = current?.resets.map { "Resets " + Interface.timestamp($0) }
-                    let text = [window, value, reset].compactMap { $0 }.joined(separator: "\t")
+                    let text = "\(window)\t\(value)"
                     let row = NSMenuItem(title: text, action: #selector(openAgent(_:)), keyEquivalent: "")
                     row.attributedTitle = Self.columns(text)
                     row.target = self
                     row.representedObject = agent.rawValue
-                    row.setAccessibilityLabel([heading, window, value, reset].compactMap { $0 }.joined(separator: ", "))
+                    row.setAccessibilityLabel("\(heading), \(window), \(value)")
                     if let q { row.toolTip = "\(q.source) · \(Interface.timestamp(q.observed))" }
                     menu.addItem(row)
                 }
@@ -46,7 +43,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
             menu.addItem(.separator())
         }
         action("Open Concertino", symbol: "macwindow", selector: #selector(openWindow), key: "1")
-        action("Refresh Usage", symbol: "arrow.clockwise", selector: #selector(refresh), key: "r")
+        action("Refresh", symbol: "arrow.clockwise", selector: #selector(refresh), key: "r")
         action("Settings…", symbol: "gearshape", selector: #selector(showSettings), key: ",")
         menu.addItem(.separator())
         action("Quit Concertino", symbol: "power", selector: #selector(quit), key: "q")
@@ -54,8 +51,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
 
     private static func columns(_ text: String) -> NSAttributedString {
         let style = NSMutableParagraphStyle()
-        style.tabStops = [NSTextTab(textAlignment: .right, location: 118),
-                          NSTextTab(textAlignment: .left, location: 137)]
+        style.tabStops = [NSTextTab(textAlignment: .right, location: 108)]
         return NSAttributedString(string: text, attributes: [.paragraphStyle: style,
             .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)])
     }

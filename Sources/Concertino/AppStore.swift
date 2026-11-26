@@ -18,6 +18,9 @@ final class AppStore: ObservableObject {
     @Published var settingsPresented = false
     @Published private(set) var pairs: Set<SessionPair>
     @Published private(set) var notes: [Quota]
+    @Published private var cliQuotas: [Quota]
+    private var quotaRefreshInFlight = false
+    private var lastQuotaAttempt: Date?
     let index: LocalIndex
     private var pendingID: String?
     private var toastTask: Task<Void, Never>?
@@ -28,9 +31,11 @@ final class AppStore: ObservableObject {
         index = LocalIndex(codexHome: home)
         pairs = defaults.data(forKey: "sessionPairs").flatMap { try? JSONDecoder().decode(Set<SessionPair>.self, from: $0) } ?? []
         notes = defaults.data(forKey: "antigravityQuota").flatMap { try? JSONDecoder().decode([Quota].self, from: $0) } ?? []
+        cliQuotas = defaults.data(forKey: "antigravityCLIQuota").flatMap { try? JSONDecoder().decode([Quota].self, from: $0) } ?? []
     }
 
     func refresh(ifOlderThan age: TimeInterval = 0) {
+        refreshAntigravityQuota(force: age == 0)
         guard !loading, !ready || Date().timeIntervalSince(library.refreshed) >= age else { return }
         loading = true
         Task {
@@ -41,6 +46,20 @@ final class AppStore: ObservableObject {
             ready = true
             loading = false
             if let id = pendingID { pendingID = nil; openIncoming(id) }
+        }
+    }
+    private func refreshAntigravityQuota(force: Bool) {
+        guard !quotaRefreshInFlight,
+              force || lastQuotaAttempt.map({ Date().timeIntervalSince($0) >= 300 }) != false else { return }
+        quotaRefreshInFlight = true
+        lastQuotaAttempt = Date()
+        Task {
+            let readings = await Task.detached(priority: .utility) { AntigravityCLI.fetch() }.value
+            if let readings {
+                cliQuotas = readings
+                defaults.set(try? JSONEncoder().encode(readings), forKey: "antigravityCLIQuota")
+            }
+            quotaRefreshInFlight = false
         }
     }
     func select(_ new: Route?) {
@@ -98,9 +117,9 @@ final class AppStore: ObservableObject {
     }
     func readings(for agent: Agent) -> [Quota] {
         var latest: [String: Quota] = [:]
-        let recorded = (library.profiles[agent]?.quotas ?? []) + (agent == .antigravity ? notes : [])
+        let recorded = (library.profiles[agent]?.quotas ?? []) + (agent == .antigravity ? notes + cliQuotas : [])
         for item in recorded {
-            let key = "\(item.minutes)/\(item.group.lowercased())"
+            let key = "\(item.minutes)/\(item.displayGroup.lowercased())"
             if let existing = latest[key], existing.observed > item.observed { continue }
             latest[key] = item
         }
@@ -108,9 +127,21 @@ final class AppStore: ObservableObject {
     }
 }
 
+extension Quota {
+    var displayGroup: String {
+        switch group.lowercased() {
+        case "gemini models": return "Gemini"
+        case "claude and gpt models", "claude and gpt": return "Claude & GPT"
+        default: return group
+        }
+    }
+    func hasEnded(at date: Date) -> Bool {
+        (resets ?? observed.addingTimeInterval(Double(minutes) * 60)) <= date
+    }
+}
+
 extension Agent {
     var tint: Color { .primary.opacity(0.8) }
-    var icon: String { self == .codex ? "terminal" : "triangle" }
     var shortName: String { self == .codex ? "Codex" : "Antigravity" }
 }
 
@@ -119,10 +150,26 @@ func displayPath(_ path: String) -> String { (path as NSString).abbreviatingWith
 struct AgentIcon: View {
     let agent: Agent
     var size: CGFloat = 24
+    private static let marks: [Agent: NSImage] = Dictionary(uniqueKeysWithValues: Agent.allCases.map { agent in
+        let name = agent == .codex ? "ChatGPT" : "Antigravity"
+        // Preserve the official clients' menu glyphs, including their native optical margins.
+        let side: CGFloat = agent == .codex ? 18 : 22
+        let image = NSImage(size: NSSize(width: side, height: side))
+        for suffix in ["", "@2x"] {
+            let filename = name + suffix
+            let url = Bundle.main.url(forResource: filename, withExtension: "png", subdirectory: "Marks")
+                ?? Bundle.module.url(forResource: filename, withExtension: "png", subdirectory: "Marks")
+            if let url, let data = try? Data(contentsOf: url), let rep = NSBitmapImageRep(data: data) {
+                rep.size = image.size
+                image.addRepresentation(rep)
+            }
+        }
+        image.isTemplate = true
+        return (agent, image)
+    })
     var body: some View {
-        Image(systemName: agent.icon)
-            .font(.system(size: size * 0.65, weight: .medium))
-            .foregroundStyle(.primary)
+        Image(nsImage: Self.marks[agent]!).renderingMode(.template)
+            .resizable().interpolation(.high).scaledToFit().foregroundStyle(.primary)
             .frame(width: size, height: size)
             .accessibilityHidden(true)
     }
