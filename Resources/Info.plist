@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
-    <key>CFBundleLocalizations</key><array><string>en</string></array>
+    <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string><string>zh-Hant</string><string>ja</string></array>
     <key>CFBundleExecutable</key><string>Concertino</string>
     <key>CFBundleIdentifier</key><string>io.github.idealstarry.concertino</string>
     <key>CFBundleName</key><string>Concertino</string>

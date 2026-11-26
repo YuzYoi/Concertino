@@ -2,20 +2,21 @@ import SwiftUI
 import ConcertinoCore
 
 struct SessionRow: View {
+    @Environment(\.appLanguage) private var lang
     let session: Session
     var showAgent = true
     var body: some View {
         HStack(spacing: 10) {
             if showAgent { AgentIcon(agent: session.agent, size: 25) }
             VStack(alignment: .leading, spacing: 3) {
-                Text(session.title).lineLimit(1)
+                Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title).lineLimit(1)
                 if showAgent {
-                    Text([session.agent.name, session.isChild ? "Subagent" : nil, session.archived ? "Archived" : nil]
+                    Text([session.agent.name, session.isChild ? lang.text("Subagent") : nil, session.archived ? lang.text("Archived") : nil]
                         .compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
                 }
             }
             Spacer()
-            Text(Interface.timestamp(session.updated))
+            Text(lang.timestamp(session.updated))
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             Image(systemName: "chevron.forward").font(.caption2).foregroundStyle(.tertiary)
         }.padding(.vertical, 5).contentShape(Rectangle())
@@ -23,6 +24,7 @@ struct SessionRow: View {
 }
 
 struct ProjectView: View {
+    @Environment(\.appLanguage) private var lang
     let project: Project
     @EnvironmentObject private var store: AppStore
     @State private var search = ""
@@ -45,33 +47,33 @@ struct ProjectView: View {
     }
     private var filterMenu: some View {
         Menu {
-            Section("Agent") {
-                Picker("Agent", selection: filter.agent) {
-                    Text("All agents").tag(nil as Agent?)
+            Section(lang.text("Agent")) {
+                Picker(lang.text("Agent"), selection: filter.agent) {
+                    Text(lang.text("All agents")).tag(nil as Agent?)
                     ForEach(Agent.allCases.filter(project.agents.contains), id: \.self) { agent in
                         Text(agent.name).tag(Optional(agent))
                     }
                 }.pickerStyle(.inline).labelsHidden()
             }
-            Section("Status") {
-                Picker("Status", selection: filter.status) {
+            Section(lang.text("Status")) {
+                Picker(lang.text("Status"), selection: filter.status) {
                     ForEach(SessionFilter.Status.allCases, id: \.self) { status in
-                        Text(status.rawValue).tag(status)
+                        Text(lang.text(status.rawValue)).tag(status)
                     }
                 }.pickerStyle(.inline).labelsHidden()
             }
-            Toggle("Include subagents", isOn: filter.includesSubagents)
+            Toggle(lang.text("Include subagents"), isOn: filter.includesSubagents)
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: filter.wrappedValue == SessionFilter() ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
-                Text("Filter")
+                Text(lang.text("Filter"))
             }.font(.system(size: 12))
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .libraryControlSurface()
-        .accessibilityLabel("Filter")
-        .accessibilityValue([filter.wrappedValue.agent?.name ?? "All agents", filter.wrappedValue.status.rawValue,
-                             filter.wrappedValue.includesSubagents ? "Including subagents" : "Main sessions"].joined(separator: ", "))
+        .accessibilityLabel(lang.text("Filter"))
+        .accessibilityValue([filter.wrappedValue.agent?.name ?? lang.text("All agents"), lang.text(filter.wrappedValue.status.rawValue),
+                             lang.text(filter.wrappedValue.includesSubagents ? "Including subagents" : "Main sessions")].joined(separator: ", "))
     }
 
     var body: some View {
@@ -82,7 +84,7 @@ struct ProjectView: View {
                     Text(project.name).font(.system(size: 27, weight: .semibold))
                     Spacer()
                     if let git {
-                        Button("Git tree") { showingGit = true }.controlSize(.small)
+                        Button(lang.text("Git tree")) { showingGit = true }.controlSize(.small)
                             .popover(isPresented: $showingGit) { GitBrowser(tree: git) }
                     }
                 }
@@ -103,7 +105,7 @@ struct ProjectView: View {
             }
             Divider()
             if visible.isEmpty {
-                ContentUnavailableView("No matching sessions", systemImage: "bubble.left.and.bubble.right")
+                ContentUnavailableView(lang.text("No matching sessions"), systemImage: "bubble.left.and.bubble.right")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
@@ -112,7 +114,7 @@ struct ProjectView: View {
                             Button { store.show(session) } label: { SessionRow(session: session) }
                                 .buttonStyle(.plain)
                                 .contextMenu {
-                                    Button("Copy session link") { store.copy(session.link.absoluteString, feedback: "Session link copied") }
+                                    Button(lang.text("Copy session link")) { store.copy(session.link.absoluteString, feedback: "Session link copied") }
                                 }
                             Divider()
                         }
@@ -129,6 +131,7 @@ struct ProjectView: View {
 }
 
 private struct GitBrowser: View {
+    @Environment(\.appLanguage) private var lang
     let tree: GitTree
     @State private var stack: [GitTree.Item] = []
     @State private var items: [GitTree.Item] = []
@@ -136,9 +139,9 @@ private struct GitBrowser: View {
     private var object: String { stack.last?.object ?? "HEAD" }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Picker("Git tree", selection: $isWorktrees) {
-                Text("Files at HEAD").tag(false)
-                Text("Worktrees").tag(true)
+            Picker(lang.text("Git tree"), selection: $isWorktrees) {
+                Text(lang.text("Files at HEAD")).tag(false)
+                Text(lang.text("Worktrees")).tag(true)
             }.labelsHidden().pickerStyle(.segmented)
             if isWorktrees {
                 List(tree.worktrees, id: \.self) { worktree in
@@ -153,7 +156,7 @@ private struct GitBrowser: View {
                     Text((["HEAD"] + stack.map(\.name)).joined(separator: " / ")).lineLimit(1).truncationMode(.head)
                 }.font(.caption)
                 if items.isEmpty {
-                    ContentUnavailableView("No committed files", systemImage: "folder")
+                    ContentUnavailableView(lang.text("No committed files"), systemImage: "folder")
                 } else {
                     List(items, id: \.self) { item in
                         if item.isFolder {
@@ -172,6 +175,7 @@ private struct GitBrowser: View {
 }
 
 struct SessionDetail: View {
+    @Environment(\.appLanguage) private var lang
     let session: Session
     @EnvironmentObject private var store: AppStore
     @State private var messages: [Message]?
@@ -185,12 +189,12 @@ struct SessionDetail: View {
                 HStack(spacing: 7) {
                     AgentIcon(agent: session.agent, size: 23)
                     Text(session.agent.name)
-                    if session.isChild { Text("· Subagent") }
-                    if session.archived { Text("· Archived") }
+                    if session.isChild { Text("· " + lang.text("Subagent")) }
+                    if session.archived { Text("· " + lang.text("Archived")) }
                     Spacer()
-                    Text(Interface.timestamp(session.updated))
+                    Text(lang.timestamp(session.updated))
                 }.font(.callout).foregroundStyle(.secondary)
-                Text(session.title).font(.system(size: 24, weight: .semibold)).textSelection(.enabled)
+                Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title).font(.system(size: 24, weight: .semibold)).textSelection(.enabled)
                 if !session.roots.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(session.roots, id: \.self) { path in
@@ -201,20 +205,19 @@ struct SessionDetail: View {
                         }
                     }
                 }
-                ViewThatFits(in: .horizontal) {
-                    HStack { actions }
-                    VStack(alignment: .leading) { actions }
-                }
+                Button { store.copy(session.link.absoluteString, feedback: "Session link copied") } label: {
+                    Label(lang.text("Copy session link"), systemImage: "link")
+                }.controlSize(.small)
                 if !session.roots.isEmpty || !store.linked(to: session).isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text("Linked sessions").font(.headline)
+                            Text(lang.text("Linked sessions")).font(.headline)
                             Spacer()
-                            Button("Link a session…") { choosing = true }.controlSize(.small)
+                            Button(lang.text("Link a session…")) { choosing = true }.controlSize(.small)
                         }
                         let linked = store.linked(to: session)
                         if linked.isEmpty {
-                            Text("Link a session from the other agent in this project.").font(.callout).foregroundStyle(.secondary)
+                            Text(lang.text("Link a conversation to share its title and link with the other agent.")).font(.callout).foregroundStyle(.secondary)
                         } else {
                             ForEach(linked) { other in
                                 Button { store.show(other) } label: { SessionRow(session: other) }.buttonStyle(.plain)
@@ -223,13 +226,13 @@ struct SessionDetail: View {
                     }
                 }
                 Divider()
-                Text("Conversation").font(.headline)
+                Text(lang.text("Conversation")).font(.headline)
                 if let readError {
-                    Label(readError, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
+                    Label(lang.diagnostic(readError), systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
                 } else if let messages {
-                    if messages.isEmpty { Text("No local messages to display.").foregroundStyle(.secondary) }
+                    if messages.isEmpty { Text(lang.text("No local messages to display.")).foregroundStyle(.secondary) }
                     if !showingAll && messages.count > 20 {
-                        Button("Show \(messages.count - 20) earlier messages") { showingAll = true }.controlSize(.small)
+                        Button(lang.text("Show %@ earlier messages", lang.number(messages.count - 20))) { showingAll = true }.controlSize(.small)
                     }
                     LazyVStack(alignment: .leading, spacing: 16) {
                         ForEach(showingAll ? messages[...] : messages.suffix(20)) { message in
@@ -246,6 +249,7 @@ struct SessionDetail: View {
                 } else { ProgressView().controlSize(.small) }
             }.frame(maxWidth: 650, alignment: .leading).padding(.horizontal, 34).padding(.vertical, 22)
                 .frame(maxWidth: .infinity)
+                .background { SessionScrollIndicator().allowsHitTesting(false).accessibilityHidden(true) }
         }
         .sheet(isPresented: $choosing) { PairPicker(session: session) }
         .task(id: session.id) {
@@ -256,30 +260,10 @@ struct SessionDetail: View {
         }
     }
 
-    @ViewBuilder private var actions: some View {
-        if session.originalLink != nil {
-            Button { store.openOriginal(session) } label: {
-                Label(session.agent == .codex ? "Open in ChatGPT" : "Open project in Antigravity", systemImage: "arrow.up.forward.app")
-            }
-        }
-        Button { store.copy(session.link.absoluteString, feedback: "Session link copied") } label: {
-            Label("Copy session link", systemImage: "link")
-        }
-        if session.agent == .antigravity {
-            Menu {
-                Button("Copy CLI resume command") {
-                    store.copy("agy --conversation \(session.uuid)", feedback: "Resume command copied")
-                }
-            } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).fixedSize().help("More actions")
-        } else if let url = session.originalLink {
-            Menu {
-                Button("Copy Codex link") { store.copy(url.absoluteString, feedback: "Codex link copied") }
-            } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).fixedSize().help("More actions")
-        }
-    }
 }
 
 private struct PairPicker: View {
+    @Environment(\.appLanguage) private var lang
     let session: Session
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
@@ -294,10 +278,10 @@ private struct PairPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Link sessions in this project").font(.title2.weight(.semibold))
-            TextField("Search the other agent’s sessions", text: $search).textFieldStyle(.roundedBorder)
+            Text(lang.text("Link sessions in this project")).font(.title2.weight(.semibold))
+            TextField(lang.text("Search the other agent’s sessions"), text: $search).textFieldStyle(.roundedBorder)
             if options.isEmpty {
-                ContentUnavailableView("No matching sessions", systemImage: "link")
+                ContentUnavailableView(lang.text("No matching sessions"), systemImage: "link")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(options) { other in
@@ -312,7 +296,7 @@ private struct PairPicker: View {
                     }.buttonStyle(.plain)
                 }.listStyle(.inset)
             }
-            HStack { Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) }
+            HStack { Spacer(); Button(lang.text("Done")) { dismiss() }.keyboardShortcut(.defaultAction) }
         }.padding(20).frame(width: 460, height: 356)
     }
 }

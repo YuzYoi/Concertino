@@ -17,6 +17,9 @@ final class AppStore: ObservableObject {
     @Published var alert: String?
     @Published var toast: String?
     @Published var settingsPresented = false
+    @Published var language: AppLanguage {
+        didSet { defaults.set(language.rawValue, forKey: "interfaceLanguage") }
+    }
     @Published private(set) var pairs: Set<SessionPair>
     @Published private(set) var notes: [Quota]
     @Published private var cliQuotas: [Quota]
@@ -32,12 +35,13 @@ final class AppStore: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        language = defaults.string(forKey: "interfaceLanguage").flatMap(AppLanguage.init(rawValue:)) ?? .english
         let home = ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) }
         let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
             .appendingPathComponent("io.github.idealstarry.concertino/activity-v1", isDirectory: true)
         index = LocalIndex(codexHome: home, activityCacheDirectory: cache)
         profileColors = defaults.dictionary(forKey: "profileColors") as? [String: Int] ?? [:]
-        pairs = defaults.data(forKey: "sessionPairs").flatMap { try? JSONDecoder().decode(Set<SessionPair>.self, from: $0) } ?? []
+        pairs = SessionLinks.pairs(in: defaults)
         notes = defaults.data(forKey: "antigravityQuota").flatMap { try? JSONDecoder().decode([Quota].self, from: $0) } ?? []
         cliQuotas = defaults.data(forKey: "antigravityCLIQuota").flatMap { try? JSONDecoder().decode([Quota].self, from: $0) } ?? []
     }
@@ -76,6 +80,7 @@ final class AppStore: ObservableObject {
         loading = true
         Task {
             library = await index.scan()
+            SessionLinks.updateTitles(for: pairs, sessions: library.sessions, in: defaults)
             if case .project(let path) = route, !library.projects.contains(where: { $0.path == path }) {
                 select(.profile(.codex))
             }
@@ -131,17 +136,12 @@ final class AppStore: ObservableObject {
             if !Task.isCancelled { toast = nil }
         }
     }
-    func openOriginal(_ session: Session) {
-        guard let link = session.originalLink, NSWorkspace.shared.open(link) else {
-            alert = "macOS could not find an agent to open this link."
-            return
-        }
-    }
     func toggle(_ a: Session, _ b: Session) {
         guard a.agent != b.agent, !Set(a.roots).isDisjoint(with: b.roots) else { return }
         let pair = SessionPair(a.id, b.id)
         if !pairs.insert(pair).inserted { pairs.remove(pair) }
-        defaults.set(try? JSONEncoder().encode(pairs), forKey: "sessionPairs")
+        SessionLinks.updateTitles(for: pairs, sessions: library.sessions, in: defaults)
+        SessionLinks.save(pairs, in: defaults)
     }
     func linked(to session: Session) -> [Session] {
         let ids = Set(pairs.compactMap { $0.partner(of: session.id) })

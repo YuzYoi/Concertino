@@ -2,6 +2,7 @@ import SwiftUI
 import ConcertinoCore
 
 struct TokenActivityGrid: View {
+    @Environment(\.appLanguage) private var lang
     let activity: TokenActivity
     let tint: Color
     @State private var hovered: Int?
@@ -30,47 +31,47 @@ struct TokenActivityGrid: View {
     }
 
     private func dayLabel(_ day: Date) -> String {
-        day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().year().locale(Interface.locale))
+        day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().year().locale(lang.locale))
     }
 
     private func usageLabel(_ day: Date) -> String {
         let count = activity.tokens[day, default: 0]
-        let value = count.formatted(.number.locale(Interface.locale)) + (count == 1 ? " token" : " tokens")
+        let value = lang.tokens(count)
         switch activity.coverage(on: day) {
         case .complete: return value
-        case .loading: return count == 0 ? "Loading usage…" : "\(value) so far"
-        case .incomplete: return count == 0 ? "Usage unavailable" : "At least \(value)"
+        case .loading: return count == 0 ? lang.text("Loading usage…") : lang.text("%@ so far", value)
+        case .incomplete: return count == 0 ? lang.text("Usage unavailable") : lang.text("At least %@", value)
         }
     }
 
     private var summary: String {
-        if activity.isLoading { return "Reading history…" }
+        if activity.isLoading { return lang.text("Reading history…") }
         let total = activity.tokens.values.reduce(0, +)
-        if activity.isIncomplete && total == 0 { return "Usage unavailable" }
-        let value = total.formatted(.number.notation(.compactName).locale(Interface.locale))
-        return "\(activity.isIncomplete ? "≥ " : "")\(value) tokens in 26 weeks"
+        if activity.isIncomplete && total == 0 { return lang.text("Usage unavailable") }
+        let value = total.formatted(.number.notation(.compactName).locale(lang.locale))
+        return lang.text("%@ tokens in 26 weeks", (activity.isIncomplete ? "≥ " : "") + value)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Token activity").font(.headline)
+                Text(lang.text("Token activity")).font(.headline)
                 Spacer()
                 Text(summary).font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
             HStack(alignment: .top, spacing: gap) {
                 VStack(spacing: gap) {
                     ForEach(0..<7) { i in
-                        Text(["M", "", "W", "", "F", "", "S"][i]).font(.system(size: 8))
+                        Text(i.isMultiple(of: 2) ? activity.dates[i].formatted(.dateTime.weekday(.narrow).locale(lang.locale)) : "").font(.system(size: 8))
                             .frame(width: 15, height: side)
                     }
                 }.foregroundStyle(.tertiary).accessibilityHidden(true)
                 grid
             }
             HStack {
-                Text(activity.dates[0].formatted(.dateTime.month().day().locale(Interface.locale)))
+                Text(activity.dates[0].formatted(.dateTime.month().day().locale(lang.locale)))
                 Spacer()
-                Text(activity.today.formatted(.dateTime.month().day().locale(Interface.locale)))
+                Text(activity.today.formatted(.dateTime.month().day().locale(lang.locale)))
             }.font(.caption2).foregroundStyle(.secondary).frame(width: 15 + gap + gridWidth)
         }
         .onDisappear { hovered = nil }
@@ -108,7 +109,7 @@ struct TokenActivityGrid: View {
             if let hovered { tooltip(at: hovered).allowsHitTesting(false).accessibilityHidden(true) }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Daily token usage")
+        .accessibilityLabel(lang.text("Daily token usage"))
     }
 
     private func dayIndex(at point: CGPoint) -> Int? {

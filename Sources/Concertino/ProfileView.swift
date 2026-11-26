@@ -1,7 +1,22 @@
 import SwiftUI
 import ConcertinoCore
 
+struct ProfileTokenAmount: View {
+    let amount: String
+    let unit: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(verbatim: amount).font(.system(size: 32, weight: .medium)).monospacedDigit()
+                .lineLimit(1).allowsTightening(true).minimumScaleFactor(0.65)
+            Text(verbatim: unit).font(.callout).foregroundStyle(.secondary)
+                .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+        }
+    }
+}
+
 struct ProfileView: View {
+    @Environment(\.appLanguage) private var lang
     let agent: Agent
     @EnvironmentObject private var store: AppStore
     @State private var recording = false
@@ -17,11 +32,11 @@ struct ProfileView: View {
                 VStack(alignment: .leading, spacing: 25) {
                     VStack(alignment: .leading, spacing: 7) {
                         Text(agent.name).font(.system(size: 29, weight: .semibold))
-                        Text("\(profile.sessions) sessions  ·  \(projects.count) current projects")
+                        Text(lang.text("%@ sessions  ·  %@ current projects", lang.number(profile.sessions), lang.number(projects.count)))
                             .font(.system(size: 13)).foregroundStyle(.secondary)
                     }
                     if !profile.available {
-                        Label("No local session index is available for this agent.", systemImage: "tray")
+                        Label(lang.text("No local session index is available for this agent."), systemImage: "tray")
                             .foregroundStyle(.secondary)
                     }
                     HStack(spacing: 24) {
@@ -33,17 +48,17 @@ struct ProfileView: View {
                     Divider()
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Text("Usage windows").font(.headline)
+                            Text(lang.text("Usage windows")).font(.headline)
                             Spacer()
                             if agent == .antigravity {
-                                Button("Record usage…") { recording = true }.buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
+                                Button(lang.text("Record usage…")) { recording = true }.buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
                             }
                         }
                         let quotas = store.readings(for: agent)
                         if quotas.isEmpty {
                             ForEach(["5-hour", "Weekly"], id: \.self) { window in
                                 HStack {
-                                    Text(window)
+                                    Text(lang.text(window))
                                     Spacer()
                                     Text("–").foregroundStyle(.secondary)
                                 }.font(.callout)
@@ -59,7 +74,7 @@ struct ProfileView: View {
                         .task(id: now) { store.loadActivity(for: agent) }
                     if !recent.isEmpty {
                         VStack(alignment: .leading, spacing: 7) {
-                            Text("Recent sessions").font(.headline)
+                            Text(lang.text("Recent sessions")).font(.headline)
                             ForEach(recent.prefix(4)) { session in
                                 Button { store.show(session) } label: {
                                     SessionRow(session: session, showAgent: false)
@@ -68,10 +83,10 @@ struct ProfileView: View {
                         }
                     }
                     if !profile.issues.isEmpty || profile.unattributed > 0 {
-                        DisclosureGroup("Some usage records are incomplete") {
+                        DisclosureGroup(lang.text("Some usage records are incomplete")) {
                             VStack(alignment: .leading) {
-                                ForEach(profile.issues, id: \.self) { Text($0) }
-                                if profile.unattributed > 0 { Text("\(profile.unattributed.formatted(.number.locale(Interface.locale))) tokens have no timestamp.") }
+                                ForEach(profile.issues, id: \.self) { Text(lang.diagnostic($0)) }
+                                if profile.unattributed > 0 { Text(lang.text("%@ tokens have no timestamp.", lang.number(profile.unattributed))) }
                             }.font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
@@ -88,42 +103,40 @@ struct ProfileView: View {
         let tokens = profile.tokens(since: start, through: now, includingStart: includingStart)
         let unknown = !profile.available || (tokens == 0 && (!profile.issues.isEmpty || profile.unattributed > 0))
         return VStack(alignment: .leading, spacing: 9) {
-            Text(label).font(.callout).foregroundStyle(.secondary)
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(unknown ? "—" : tokens.formatted(.number.notation(.compactName).locale(Interface.locale)))
-                    .font(.system(size: 32, weight: .medium)).monospacedDigit()
-                Text("tokens").font(.callout).foregroundStyle(.secondary)
-            }
-            if unknown { Text("Unavailable").font(.caption).foregroundStyle(.secondary) }
+            Text(lang.text(label)).font(.callout).foregroundStyle(.secondary)
+            ProfileTokenAmount(amount: unknown ? "—" : tokens.formatted(.number.notation(.compactName).locale(lang.locale)),
+                               unit: lang.text("tokens"))
+            if unknown { Text(lang.text("Unavailable")).font(.caption).foregroundStyle(.secondary) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .help(unknown ? "No local records for this window" : "\(tokens.formatted(.number.locale(Interface.locale))) tokens · \(Interface.timestamp(start)) – \(Interface.timestamp(now))")
-        .accessibilityElement(children: .ignore).accessibilityLabel("\(label) usage")
-        .accessibilityValue(unknown ? "Unavailable" : "\(tokens) tokens")
+        .help(unknown ? lang.text("No local records for this window") : "\(lang.tokens(tokens)) · \(lang.timestamp(start)) – \(lang.timestamp(now))")
+        .accessibilityElement(children: .ignore).accessibilityLabel(lang.text("%@ usage", lang.text(label)))
+        .accessibilityValue(unknown ? lang.text("Unavailable") : lang.tokens(tokens))
     }
 }
 
 private struct QuotaRow: View {
+    @Environment(\.appLanguage) private var lang
     let quota: Quota
     let tint: Color
     let now: Date
     var body: some View {
         let expired = quota.hasEnded(at: now)
-        let window = quota.minutes == 10080 ? "Weekly" : quota.minutes == 300 ? "5-hour" : "\(quota.minutes) minutes"
-        let used = quota.usedPercent.formatted(.number.precision(.fractionLength(0...1)).locale(Interface.locale))
+        let window = quota.minutes == 10080 ? lang.text("Weekly") : quota.minutes == 300 ? lang.text("5-hour") : lang.text("%@ minutes", lang.number(quota.minutes))
+        let used = lang.percent(quota.usedPercent)
         VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text(quota.displayGroup.isEmpty ? window : "\(quota.displayGroup) · \(window)").font(.callout.weight(.medium))
                 Spacer()
-                Text("\(expired ? "Previous window" : "Used") \(used)%").font(.callout).monospacedDigit()
+                Text(lang.text(expired ? "Previous window %@" : "Used %@", used)).font(.callout).monospacedDigit()
             }
             ProgressView(value: quota.usedPercent, total: 100)
                 .progressViewStyle(.linear).tint(expired ? .secondary : tint)
             HStack {
-                Text("\(quota.source) · \(Interface.timestamp(quota.observed))")
+                Text("\(quota.source == "Manual" ? lang.text("Manual") : quota.source) · \(lang.timestamp(quota.observed))")
                 Spacer()
                 if let reset = quota.resets {
-                    Text("\(expired ? "Window ended" : "Resets") \(Interface.timestamp(reset))")
+                    Text(lang.text(expired ? "Window ended %@" : "Resets %@", lang.timestamp(reset)))
                 }
             }.font(.caption).foregroundStyle(.secondary)
         }
@@ -131,6 +144,7 @@ private struct QuotaRow: View {
 }
 
 private struct QuotaForm: View {
+    @Environment(\.appLanguage) private var lang
     let save: (Quota) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var group = "Gemini"
@@ -142,18 +156,18 @@ private struct QuotaForm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Record Antigravity usage").font(.title2.weight(.semibold))
+            Text(lang.text("Record Antigravity usage")).font(.title2.weight(.semibold))
             Form {
-                TextField("Model group", text: $group)
-                Picker("Usage window", selection: $minutes) { Text("5-hour").tag(300); Text("Weekly").tag(10080) }
-                TextField("Percent used", text: $percent, prompt: Text("0–100"))
-                Toggle("Include reset time", isOn: $hasReset)
-                if hasReset { DatePicker("Resets at", selection: $reset) }
+                TextField(lang.text("Model group"), text: $group)
+                Picker(lang.text("Usage window"), selection: $minutes) { Text(lang.text("5-hour")).tag(300); Text(lang.text("Weekly")).tag(10080) }
+                TextField(lang.text("Percent used"), text: $percent, prompt: Text("0–100"))
+                Toggle(lang.text("Include reset time"), isOn: $hasReset)
+                if hasReset { DatePicker(lang.text("Resets at"), selection: $reset) }
             }
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") {
+                Button(lang.text("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(lang.text("Save")) {
                     guard let value, (0...100).contains(value) else { return }
                     save(Quota(minutes: minutes, usedPercent: value, resets: hasReset ? reset : nil,
                                observed: Date(), group: group.trimmingCharacters(in: .whitespacesAndNewlines), source: "Manual"))

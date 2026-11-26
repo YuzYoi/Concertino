@@ -19,6 +19,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        let lang = store.language
         menu.removeAllItems()
         for agent in Agent.allCases {
             let readings = store.readings(for: agent).filter { [300, 10080].contains($0.minutes) }
@@ -28,9 +29,9 @@ final class UsageMenu: NSObject, NSMenuDelegate {
                 menu.addItem(.sectionHeader(title: heading))
                 for minutes in [300, 10080] {
                     let q = readings.first { $0.displayGroup == group && $0.minutes == minutes }
-                    let window = minutes == 300 ? "5-hour" : "Weekly"
+                    let window = lang.text(minutes == 300 ? "5-hour" : "Weekly")
                     let current = q.flatMap { $0.hasEnded(at: Date()) ? nil : $0 }
-                    let value = current.map { $0.usedPercent.formatted(.number.precision(.fractionLength(0...1)).locale(Interface.locale)) + "% used" } ?? "–"
+                    let value = current.map { lang.text("%@ used", lang.percent($0.usedPercent)) } ?? "–"
                     let row = NSMenuItem(title: window, action: #selector(openAgent(_:)), keyEquivalent: "")
                     row.target = self
                     row.representedObject = agent.rawValue
@@ -44,13 +45,13 @@ final class UsageMenu: NSObject, NSMenuDelegate {
                     view.frame = NSRect(x: 0, y: 0, width: 164, height: 24)
                     view.autoresizingMask = [.width]
                     row.view = view
-                    if let q { row.toolTip = "\(q.source) · \(Interface.timestamp(q.observed))" }
+                    if let q { row.toolTip = "\(q.source == "Manual" ? lang.text("Manual") : q.source) · \(lang.timestamp(q.observed))" }
                     menu.addItem(row)
                 }
             }
             menu.addItem(.separator())
         }
-        action("Open Concertino", symbol: "macwindow", selector: #selector(openWindow), key: "1")
+        action("Open Concertino", symbol: "house", selector: #selector(openWindow), key: "1")
         action("Refresh", symbol: "arrow.clockwise", selector: #selector(refresh), key: "r")
         action("Settings…", symbol: "gearshape", selector: #selector(showSettings), key: ",")
         menu.addItem(.separator())
@@ -58,7 +59,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
     }
 
     private func action(_ title: String, symbol: String, selector: Selector, key: String) {
-        let item = menu.addItem(withTitle: title, action: selector, keyEquivalent: key)
+        let item = menu.addItem(withTitle: store.language.text(title), action: selector, keyEquivalent: key)
         item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         item.target = self
     }

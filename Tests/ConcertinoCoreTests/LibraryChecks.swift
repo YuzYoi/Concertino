@@ -103,6 +103,7 @@ private enum LibraryChecks {
             """)
         let scanner = LocalIndex(home: home)
         let library = await scanner.scan(now: now)
+        try checkSessionHooks(library, home: home, codex: one, antigravity: two)
         try check(library.projects.count == 1 && library.projects[0].agents.count == 2, "path, escaped URI and symlink must join")
         try check(library.projects[0].sessions.count == 2, "both agents' sessions should be visible")
         var filter = SessionFilter()
@@ -127,6 +128,20 @@ private enum LibraryChecks {
         try check(ap.events.count == 1 && ap.events[0].tokens == 155, "model request duplication and token components")
         try check(ap.quotas.isEmpty && ap.available, "tokens do not imply quota")
         let codexDays = await scanner.tokenActivity(for: .codex, in: library)
+        let agLink = "concertino://session/antigravity/" + two
+        let firstPage = try SessionLinkReader.read(agLink, limit: 7, home: home)
+        try check(firstPage.agent == "antigravity" && firstPage.messages.map(\.text) == ["prompt "] &&
+                  firstPage.messages.first?.role == "user" && firstPage.nextOffset == 7, "read the addressed Antigravity transcript in pages")
+        let nextPage = try SessionLinkReader.read(agLink, offset: 7, home: home)
+        try check(nextPage.messages.map(\.text) == ["text", "reply"] && nextPage.messages.map(\.role) == ["user", "assistant"] &&
+                  nextPage.messages.first?.characterOffset == 7 && nextPage.nextOffset == nil,
+                  "preserve roles and continue the same message without internal step metadata")
+        let codexLink = try SessionLinkReader.read("concertino://session/codex/" + one, home: home)
+        try check(codexLink.messages.map(\.text) == ["question", "answer"] && codexLink.totalMessages == 2, "read the addressed Codex transcript")
+        try check((try? SessionLinkReader.read("file:///private/tmp", home: home)) == nil &&
+                  (try? SessionLinkReader.read(agLink, offset: 1000, home: home)) == nil &&
+                  (try? SessionLinkReader.read("concertino://session/antigravity/" + one, home: home)) == nil,
+                  "reject invalid links and offsets without substituting another agent's session")
         let antigravityDays = await scanner.tokenActivity(for: .antigravity, in: library)
         let earlyDay = Calendar.current.startOfDay(for: now.addingTimeInterval(-700000))
         try check(codexDays.tokens[earlyDay] == 100 && codexDays.tokens.values.reduce(0, +) == 205,
@@ -175,6 +190,41 @@ private enum LibraryChecks {
         try database(codex.deletingLastPathComponent().appendingPathComponent("state_5.sqlite"), "DELETE FROM projects;")
         let removed = await scanner.scan(now: now)
         try check(removed.projects.isEmpty && removed.sessions.count == 2 && removed.profiles[.codex]?.events.isEmpty == false, "removed projects stay hidden even while directory, orphan roots and historical sessions remain")
+    }
+
+    static func checkSessionHooks(_ library: Library, home: URL, codex: String, antigravity: String) throws {
+        let suite = "io.github.idealstarry.concertino.tests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let directory = home.appendingPathComponent("delivered")
+        func notice(_ agent: Agent, _ id: String) throws -> String? {
+            let event: [String: String] = agent == .codex ? ["session_id": id, "hook_event_name": "UserPromptSubmit"] : ["conversationId": id]
+            let result = try SessionLinkHook.response(agent: agent, input: JSONEncoder().encode(event),
+                                                     preferences: defaults, deliveryDirectory: directory)
+            if agent == .codex { return (result["hookSpecificOutput"] as? [String: String])?["additionalContext"] }
+            return (result["injectSteps"] as? [[String: [String: String]]])?.first?["systemMessage"]?["systemMessage"]
+        }
+        let pair = SessionPair("codex/" + codex, "antigravity/" + antigravity)
+        let before = try notice(.codex, codex)
+        try check(before == nil && !FileManager.default.fileExists(atPath: directory.path), "unlinked conversations are silent")
+        SessionLinks.save([pair], in: defaults)
+        SessionLinks.updateTitles(for: [pair], sessions: library.sessions, in: defaults)
+        let first = try notice(.codex, codex), second = try notice(.antigravity, antigravity)
+        try check(first?.contains("concertino://session/antigravity/" + antigravity) == true && first?.contains("Antigravity sample") == true,
+                  "Codex receives the linked conversation without a pasted URI")
+        try check(second?.contains("concertino://session/codex/" + codex) == true && second?.contains("Codex sample") == true &&
+                  second?.contains("question") == false, "Antigravity receives reference metadata without transcript text")
+        let duplicate = try notice(.antigravity, antigravity)
+        let unrelated = try notice(.codex, antigravity)
+        try check(duplicate == nil && unrelated == nil, "tool loops and unlinked siblings receive no extra context")
+        SessionLinks.save([], in: defaults)
+        let removed = try notice(.antigravity, antigravity), removedCodex = try notice(.codex, codex)
+        let alreadyRemoved = try notice(.antigravity, antigravity)
+        try check(removed?.contains("no linked sessions") == true && removedCodex?.contains("no linked sessions") == true &&
+                  alreadyRemoved == nil, "unlinking supersedes earlier notices in both conversations")
+        SessionLinks.save([pair], in: defaults)
+        let relinked = try notice(.antigravity, antigravity)
+        try check(relinked == second, "linking again after removal delivers a fresh reference")
     }
 
     static func linksAndHistory() throws {

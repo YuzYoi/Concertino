@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import ConcertinoCore
 
@@ -8,9 +9,29 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var status: NSStatusItem?
     private var usageMenu: UsageMenu?
     private var libraryWindow: NSWindow?
+    private var aboutWindow: NSWindow?
+    private var languageObserver: AnyCancellable?
     private var refreshTimer: Timer?
 
     static func main() {
+        let arguments = Array(CommandLine.arguments.dropFirst())
+        if arguments == ["--mcp"] {
+            SessionMCP.run()
+            return
+        }
+        if arguments.first == "--session-hook" {
+            var result: [String: Any] = [:]
+            if arguments.count == 2, let agent = Agent(rawValue: arguments[1]),
+               let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+                let domain = Bundle.main.bundleIdentifier ?? "io.github.idealstarry.concertino"
+                let directory = support.appendingPathComponent(domain).appendingPathComponent("DeliveredLinks", isDirectory: true)
+                result = (try? SessionLinkHook.response(agent: agent, input: FileHandle.standardInput.readDataToEndOfFile(),
+                    preferences: SessionLinks.preferences, deliveryDirectory: directory)) ?? [:]
+            }
+            let data = (try? JSONSerialization.data(withJSONObject: result)) ?? Data("{}".utf8)
+            FileHandle.standardOutput.write(data + Data([10]))
+            return
+        }
         let application = NSApplication.shared
         let delegate = ConcertinoApp()
         application.delegate = delegate
@@ -34,7 +55,10 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.openLibrary()
         }, settings: { [weak self] in self?.openSettings() })
         item.menu = usageMenu?.menu
-        installMenus()
+        languageObserver = store.$language.removeDuplicates().sink { [weak self] language in
+            self?.installMenus(language)
+            self?.aboutWindow?.title = language.text("About Concertino")
+        }
         store.refresh()
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.store.refresh(ifOlderThan: 45) }
@@ -54,6 +78,8 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.title = "Concertino"
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
+            window.toolbarStyle = .unifiedCompact
+            window.toolbar = NSToolbar(identifier: "LibraryToolbar")
             window.titlebarSeparatorStyle = .none
             window.isOpaque = false
             window.backgroundColor = .clear
@@ -61,7 +87,12 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.collectionBehavior = [.fullScreenNone]
             window.isReleasedWhenClosed = false
             window.delegate = self
-            let host = NSHostingController(rootView: LibraryView().environmentObject(store).environment(\.locale, Interface.locale))
+            window.contentView?.superview?.layoutSubtreeIfNeeded()
+            let controlsCenterY = window.standardWindowButton(.closeButton).map {
+                window.frame.height - $0.convert($0.bounds, to: nil).midY
+            } ?? (window.frame.height - window.contentLayoutRect.maxY) / 2
+            let host = NSHostingController(rootView: LibraryView(windowControlsCenterY: controlsCenterY)
+                .modifier(AppEnvironment(store: store)))
             host.sizingOptions = []
             window.contentViewController = host
             window.setContentSize(size)
@@ -88,50 +119,49 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return true
     }
     func windowWillClose(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
+        let closing = notification.object as? NSWindow
+        if ![libraryWindow, aboutWindow].compactMap({ $0 }).contains(where: { $0 !== closing && $0.isVisible }) {
+            NSApp.setActivationPolicy(.accessory)
+        }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationDidBecomeActive(_ notification: Notification) { store.refresh(ifOlderThan: 45) }
-    @objc private func refresh() { store.refresh() }
     @objc private func openSettings() { openLibrary(); store.settingsPresented = true }
-    @objc private func openSessionLink() {
-        openLibrary()
-        guard let window = libraryWindow else { return }
-        let dialog = NSAlert()
-        dialog.messageText = "Open Session Link"
-        let entry = NSTextField(frame: NSRect(x: 0, y: 0, width: 330, height: 24))
-        entry.placeholderString = "concertino://session/…"
-        dialog.accessoryView = entry
-        dialog.addButton(withTitle: "Open")
-        dialog.addButton(withTitle: "Cancel")
-        dialog.window.initialFirstResponder = entry
-        dialog.beginSheetModal(for: window) { response in
-            guard response == .alertFirstButtonReturn else { return }
-            guard let url = URL(string: entry.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)), Session.id(from: url) != nil else {
-                self.store.alert = "Enter a valid Concertino session link."
-                return
-            }
-            if !NSWorkspace.shared.open(url) { self.store.alert = "macOS could not open this session link." }
+    @objc private func openAbout() {
+        if aboutWindow == nil {
+            let host = NSHostingController(rootView: AboutView())
+            let window = NSWindow(contentViewController: host)
+            window.styleMask = [.titled, .closable]
+            window.title = store.language.text("About Concertino")
+            window.toolbarStyle = .unifiedCompact
+            window.toolbar = NSToolbar(identifier: "AboutToolbar")
+            window.titlebarSeparatorStyle = .line
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            window.center()
+            aboutWindow = window
         }
+        NSApp.setActivationPolicy(.regular)
+        aboutWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
-    private func installMenus() {
+    private func installMenus(_ lang: AppLanguage) {
         let bar = NSMenu(), appItem = NSMenuItem(), editItem = NSMenuItem(), windowItem = NSMenuItem()
         bar.addItem(appItem); bar.addItem(editItem); bar.addItem(windowItem)
         let app = NSMenu(title: "Concertino")
-        app.addItem(withTitle: "Open Concertino", action: #selector(openLibrary), keyEquivalent: "1").target = self
-        app.addItem(withTitle: "Open Session Link…", action: #selector(openSessionLink), keyEquivalent: "l").target = self
-        app.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
-        app.addItem(withTitle: "Refresh usage", action: #selector(refresh), keyEquivalent: "r").target = self
+        app.addItem(withTitle: lang.text("About Concertino"), action: #selector(openAbout), keyEquivalent: "").target = self
         app.addItem(.separator())
-        app.addItem(withTitle: "Quit Concertino", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        app.addItem(withTitle: lang.text("Open Concertino"), action: #selector(openLibrary), keyEquivalent: "1").target = self
+        app.addItem(.separator())
+        app.addItem(withTitle: lang.text("Quit Concertino"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = app
-        let edit = NSMenu(title: "Edit")
+        let edit = NSMenu(title: lang.text("Edit"))
         for (name, action, key) in [("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
-            edit.addItem(withTitle: name, action: NSSelectorFromString(action), keyEquivalent: key)
+            edit.addItem(withTitle: lang.text(name), action: NSSelectorFromString(action), keyEquivalent: key)
         }
         editItem.submenu = edit
-        let windows = NSMenu(title: "Window")
-        windows.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let windows = NSMenu(title: lang.text("Window"))
+        windows.addItem(withTitle: lang.text("Close Window"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         windowItem.submenu = windows
         NSApp.windowsMenu = windows
         NSApp.mainMenu = bar

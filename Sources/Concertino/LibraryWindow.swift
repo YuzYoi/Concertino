@@ -15,7 +15,28 @@ extension View {
     }
 }
 
+private struct HeaderIconStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let active = enabled && (hovered || configuration.isPressed)
+        configuration.label
+            .foregroundStyle(active ? Color.primary : Color.secondary)
+            .background {
+                if active {
+                    Circle().fill(Color.primary.opacity(configuration.isPressed ? 0.11 : 0.06))
+                        .frame(width: 28, height: 28)
+                        .shadow(color: .black.opacity(0.06), radius: 0.8, y: 0.4)
+                }
+            }
+            .contentShape(Rectangle())
+            .onHover { hovered = $0 }
+    }
+}
+
 struct LibrarySearchField: View {
+    @Environment(\.appLanguage) private var lang
     let label: String
     @Binding var text: String
     @FocusState.Binding var focused: Bool
@@ -24,10 +45,10 @@ struct LibrarySearchField: View {
         HStack(spacing: 7) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
             TextField("", text: $text)
-                .textFieldStyle(.plain).focused($focused).accessibilityLabel(label)
+                .textFieldStyle(.plain).focused($focused).accessibilityLabel(lang.text(label))
             if !text.isEmpty {
                 Button { text = ""; focused = true } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Clear search")
+                    .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(lang.text("Clear search"))
             }
         }.font(.system(size: 12)).libraryControlSurface()
     }
@@ -51,10 +72,19 @@ struct RailButton<Content: View>: View {
 }
 
 struct LibraryView: View {
+    @Environment(\.appLanguage) private var lang
+    let windowControlsCenterY: CGFloat
     @EnvironmentObject private var store: AppStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var searching = ""
+    @State private var enteringLink = false
+    @State private var enteredLink = ""
     @State private var sidebar = true
     @FocusState private var searchFocus: Bool
+    private let railWidth: CGFloat = 214
+    private let toggleWidth: CGFloat = 24
+    private let collapsedToggleLeading: CGFloat = 82
+    private let headerHeight: CGFloat = 45
 
     private var projects: [Project] {
         store.library.projects.filter { searching.isEmpty || $0.name.localizedCaseInsensitiveContains(searching) || $0.path.localizedCaseInsensitiveContains(searching) }
@@ -64,18 +94,39 @@ struct LibraryView: View {
         let ids = Set(store.library.projects.flatMap { $0.sessions.map(\.id) })
         return Array(store.library.sessions.lazy.filter { ids.contains($0.id) && $0.title.localizedCaseInsensitiveContains(searching) }.prefix(24))
     }
+    private func setSidebar(_ visible: Bool) {
+        if !visible { searchFocus = false }
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { sidebar = visible }
+    }
     private var sidebarToggle: some View {
-        Button { sidebar.toggle() } label: { Image(systemName: "sidebar.left").frame(width: 24, height: 26) }
-            .buttonStyle(.plain).foregroundStyle(.secondary).help(sidebar ? "Hide sidebar" : "Show sidebar")
-            .accessibilityLabel(sidebar ? "Hide sidebar" : "Show sidebar")
+        Button { setSidebar(!sidebar) } label: {
+            ZStack {
+                RoundedRectangle(cornerRadius: 2.2).strokeBorder(lineWidth: 1.1)
+                Path { path in
+                    path.move(to: CGPoint(x: 5.4, y: 0.8))
+                    path.addLine(to: CGPoint(x: 5.4, y: 11.2))
+                }.stroke(lineWidth: 1)
+                Path { path in
+                    for y in [3.5, 6.0, 8.5] {
+                        path.move(to: CGPoint(x: 2.0, y: y))
+                        path.addLine(to: CGPoint(x: 3.6, y: y))
+                    }
+                }.stroke(style: StrokeStyle(lineWidth: 0.85, lineCap: .round))
+                    .opacity(sidebar ? 0 : 1)
+            }
+                .frame(width: 15, height: 12)
+                .frame(width: toggleWidth, height: 2 * windowControlsCenterY)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(HeaderIconStyle()).help(lang.text(sidebar ? "Hide sidebar" : "Show sidebar"))
+        .accessibilityLabel(lang.text(sidebar ? "Hide sidebar" : "Show sidebar"))
     }
     private var rail: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack { Spacer(); sidebarToggle }.frame(height: 44).padding(.horizontal, 12)
             HStack(spacing: 8) {
                 Image(nsImage: ScoreMark.image(size: NSSize(width: 22, height: 22)))
                 Text("Concertino").font(.system(size: 16, weight: .semibold))
-            }.padding(.horizontal, 17).padding(.top, 7).padding(.bottom, 16)
+            }.padding(.horizontal, 17).padding(.top, 51).padding(.bottom, 16)
             LibrarySearchField(label: "Search projects or sessions", text: $searching, focused: $searchFocus)
                 .padding(.horizontal, 11)
             ScrollView {
@@ -101,7 +152,7 @@ struct LibraryView: View {
                             }
                         }.help(displayPath(project.path))
                     }
-                    if projects.isEmpty { Text(searching.isEmpty ? "No current local projects" : "No matching projects").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10) }
+                    if projects.isEmpty { Text(lang.text(searching.isEmpty ? "No current local projects" : "No matching projects")).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10) }
                     if !results.isEmpty {
                         section("Sessions")
                         ForEach(results) { session in
@@ -110,11 +161,15 @@ struct LibraryView: View {
                     }
                 }.padding(.horizontal, 8)
             }
-            Spacer(minLength: 0)
-        }.frame(width: 214).background(Surface.rail.opacity(0.19))
+            RailButton(action: { store.settingsPresented = true }) {
+                Image(systemName: "gearshape").frame(width: 18).accessibilityHidden(true)
+                Text(lang.text("Settings"))
+            }
+            .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 11)
+        }.frame(width: railWidth).background(Surface.rail.opacity(0.19))
     }
     private func section(_ title: String) -> some View {
-        Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+        Text(lang.text(title)).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
             .padding(.horizontal, 10).padding(.top, 21).padding(.bottom, 5)
     }
     private var crumb: String {
@@ -123,21 +178,29 @@ struct LibraryView: View {
     }
     var body: some View {
         HStack(spacing: 0) {
-            if sidebar { rail; Rectangle().fill(Surface.rule).frame(width: 1) }
+            HStack(spacing: 0) {
+                rail
+                Rectangle().fill(Surface.rule).frame(width: 1)
+            }
+            .frame(width: sidebar ? railWidth + 1 : 0, alignment: .trailing)
+            .clipped()
+            .disabled(!sidebar)
+            .accessibilityHidden(!sidebar)
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
-                    if !sidebar { sidebarToggle }
                     if !store.trail.isEmpty {
                         Button { store.back() } label: { Image(systemName: "chevron.backward") }
-                            .keyboardShortcut("[", modifiers: .command).buttonStyle(.plain).help("Back")
+                            .keyboardShortcut("[", modifiers: .command).buttonStyle(.plain).help(lang.text("Back"))
                     }
-                    Text(crumb).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                    Text(lang.text(crumb)).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                     Spacer()
                     Button { store.refresh() } label: { Image(systemName: "arrow.clockwise").frame(width: 24, height: 26) }
-                        .buttonStyle(.plain).foregroundStyle(.secondary).disabled(store.loading).help("Refresh usage ⌘R").accessibilityLabel("Refresh usage")
-                }.padding(.leading, sidebar ? 20 : 82).padding(.trailing, 18).frame(height: 45)
+                        .keyboardShortcut("r").buttonStyle(HeaderIconStyle()).disabled(store.loading).help(lang.text("Refresh usage") + " ⌘R").accessibilityLabel(lang.text("Refresh usage"))
+                }.padding(.leading, sidebar ? 20 : collapsedToggleLeading + toggleWidth + 10)
+                    .padding(.trailing, 18).frame(height: 2 * windowControlsCenterY)
+                    .frame(height: headerHeight, alignment: .top)
                 Group {
-                    if !store.ready { ProgressView("Reading local records…").controlSize(.small) }
+                    if !store.ready { ProgressView(lang.text("Reading local records…")).controlSize(.small) }
                     else if let id = store.trail.last, let session = store.library.sessions.first(where: { $0.id == id }) {
                         SessionDetail(session: session).id(session.id)
                     } else {
@@ -145,24 +208,38 @@ struct LibraryView: View {
                         case .profile(let agent): ProfileView(agent: agent).id(agent)
                         case .project(let path):
                             if let project = store.library.projects.first(where: { $0.path == path }) { ProjectView(project: project).id(path) }
-                        case nil: ContentUnavailableView("Select an agent or project", systemImage: "sidebar.left")
+                        case nil: ContentUnavailableView(lang.text("Select an agent or project"), systemImage: "sidebar.left")
                         }
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }.background(Surface.paper.opacity(0.88))
         }
+        .overlay(alignment: .topLeading) {
+            sidebarToggle.offset(x: sidebar ? railWidth - 12 - toggleWidth : collapsedToggleLeading)
+        }
         .background { NativeGlass().allowsHitTesting(false).accessibilityHidden(true) }
         .ignoresSafeArea(.container, edges: .top)
         .sheet(isPresented: $store.settingsPresented) { SettingsView() }
         .background {
-            Button("") { sidebar = true; searchFocus = true }.keyboardShortcut("f").hidden()
+            Button("") { setSidebar(true); searchFocus = true }.keyboardShortcut("f").hidden()
+            Button("") { store.settingsPresented = true }.keyboardShortcut(",").hidden()
+            Button("") { enteredLink = ""; enteringLink = true }.keyboardShortcut("l").hidden()
+        }
+        .alert(lang.text("Open Session Link"), isPresented: $enteringLink) {
+            TextField("concertino://session/…", text: $enteredLink)
+            Button(lang.text("Open")) {
+                if let url = URL(string: enteredLink.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                    store.receive(url)
+                } else { store.alert = "This Concertino session link is invalid." }
+            }
+            Button(lang.text("Cancel"), role: .cancel) {}
         }
         .alert("Concertino", isPresented: Binding(get: { store.alert != nil }, set: { if !$0 { store.alert = nil } })) {
-            Button("OK") { store.alert = nil }
-        } message: { Text(store.alert ?? "") }
+            Button(lang.text("OK")) { store.alert = nil }
+        } message: { Text(lang.text(store.alert ?? "")) }
         .overlay(alignment: .bottom) {
             if let toast = store.toast {
-                Label(toast, systemImage: "checkmark").padding(.horizontal, 14).padding(.vertical, 8)
+                Label(lang.text(toast), systemImage: "checkmark").padding(.horizontal, 14).padding(.vertical, 8)
                     .background(.regularMaterial, in: Capsule()).padding(.bottom, 14)
             }
         }

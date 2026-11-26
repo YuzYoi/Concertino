@@ -32,6 +32,10 @@ import Darwin
         let resources = bundle.appendingPathComponent("Contents/Resources")
         try fm.createDirectory(at: resources, withIntermediateDirectories: true)
         try fm.copyItem(at: URL(fileURLWithPath: "Sources/Concertino/Marks"), to: resources.appendingPathComponent("Marks"))
+        let localization = URL(fileURLWithPath: "Sources/Concertino/Localization")
+        for folder in try fm.contentsOfDirectory(at: localization, includingPropertiesForKeys: nil) where folder.pathExtension == "lproj" {
+            try fm.copyItem(at: folder, to: resources.appendingPathComponent(folder.lastPathComponent))
+        }
         try fm.copyItem(at: URL(fileURLWithPath: args[1]), to: bundle.appendingPathComponent("Contents/MacOS/Concertino"))
         try fm.copyItem(at: URL(fileURLWithPath: args[2]), to: bundle.appendingPathComponent("Contents/Info.plist"))
         guard ScoreMark.clef != nil else { throw CocoaError(.fileReadCorruptFile) }

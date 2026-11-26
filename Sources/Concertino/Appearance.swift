@@ -1,13 +1,6 @@
 import SwiftUI
 import ConcertinoCore
 
-enum Interface {
-    static let locale = Locale(identifier: "en_US")
-    static func timestamp(_ date: Date) -> String {
-        date.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(locale))
-    }
-}
-
 struct NativeGlass: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         // Use the public AppKit glass view when installed, including builds made with an older SDK.
@@ -28,22 +21,24 @@ struct NativeGlass: NSViewRepresentable {
 }
 
 struct SettingsView: View {
-    @AppStorage("interfaceLanguage") private var language = "en"
+    @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text("Settings").font(.title2.weight(.semibold))
-            Picker("Language", selection: $language) { Text("English").tag("en") }
+            Text(lang.text("Settings")).font(.title2.weight(.semibold))
+            Picker(lang.text("Language"), selection: $store.language) {
+                ForEach(AppLanguage.allCases, id: \.self) { language in Text(verbatim: language.name).tag(language) }
+            }
             Divider()
             VStack(alignment: .leading, spacing: 12) {
-                Text("Profile colors").font(.headline)
+                Text(lang.text("Profile colors")).font(.headline)
                 ForEach(Agent.allCases, id: \.self) { agent in
                     HStack(spacing: 8) {
                         AgentIcon(agent: agent, size: 16)
                         Text(agent.name)
                         Spacer()
-                        ColorPicker("\(agent.name) profile color",
+                        ColorPicker(lang.text("%@ profile color", agent.name),
                                     selection: Binding(get: { store.profileColor(for: agent) },
                                                        set: { store.setProfileColor($0, for: agent) }),
                                     supportsOpacity: false)
@@ -51,8 +46,7 @@ struct SettingsView: View {
                     }
                 }
             }
-            HStack { Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) }
+            HStack { Spacer(); Button(lang.text("Done")) { dismiss() }.keyboardShortcut(.defaultAction) }
         }.padding(24).frame(width: 310)
-            .onAppear { if language != "en" { language = "en" } }
     }
 }

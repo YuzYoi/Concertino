@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Connect the installed Concertino executable to the two clients' session hooks."""
+import argparse
+from contextlib import contextmanager
+import fcntl
+import json
+import os
+from pathlib import Path
+import shlex
+import stat
+import tempfile
+
+
+NAME = "concertino-linked-sessions"
+CODEX_LABEL = "Check Concertino session links"
+
+
+def configure(document, agent, executable, remove):
+    command = shlex.quote(str(executable)) + " --session-hook " + agent
+    handler = {"type": "command", "command": command, "timeout": 5}
+    if agent == "antigravity":
+        existing = document.get(NAME)
+        if existing is not None:
+            entries = existing.get("PreInvocation", [])
+            if len(entries) != 1 or not owned(entries[0], agent):
+                raise ValueError("Another Antigravity hook uses the Concertino name.")
+        if remove:
+            document.pop(NAME, None)
+        else:
+            group = dict(existing or {})
+            group["PreInvocation"] = [handler]
+            document[NAME] = group
+        return
+
+    if remove and "hooks" not in document:
+        return
+    events = document.setdefault("hooks", {})
+    groups = []
+    for group in events.get("UserPromptSubmit", []):
+        remaining = [item for item in group["hooks"] if not (
+            item.get("statusMessage") == CODEX_LABEL and owned(item, agent))]
+        if remaining or not group["hooks"]:
+            groups.append(dict(group, hooks=remaining))
+    if not remove:
+        groups.append({"hooks": [dict(handler, statusMessage=CODEX_LABEL)]})
+    if groups:
+        events["UserPromptSubmit"] = groups
+    else:
+        events.pop("UserPromptSubmit", None)
+
+
+def owned(handler, agent):
+    parts = shlex.split(handler.get("command", ""))
+    return (handler.get("type", "command") == "command" and len(parts) == 3
+            and parts[0].endswith("/Concertino.app/Contents/MacOS/Concertino")
+            and parts[1:] == ["--session-hook", agent])
+
+
+def update(path, agent, executable, remove):
+    if remove and not path.exists():
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with directory_lock(path.parent):
+        target = path.resolve()
+        original = target.read_bytes() if target.exists() else b""
+        document = json.loads(original) if original.strip() else {}
+        before = json.dumps(document, sort_keys=True)
+        configure(document, agent, executable, remove)
+        if json.dumps(document, sort_keys=True) == before:
+            return
+        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as output:
+            temporary = Path(output.name)
+            try:
+                if target.exists():
+                    os.fchmod(output.fileno(), stat.S_IMODE(target.stat().st_mode))
+                output.write((json.dumps(document, indent=2, ensure_ascii=False) + "\n").encode())
+                output.flush()
+                os.fsync(output.fileno())
+                if (target.read_bytes() if target.exists() else b"") != original:
+                    raise RuntimeError(f"{path} changed while editing. Retry the command.")
+                os.replace(temporary, target)
+            finally:
+                temporary.unlink(missing_ok=True)
+
+
+@contextmanager
+def directory_lock(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("app", type=Path, help="path to Concertino.app")
+    parser.add_argument("--remove", action="store_true", help="remove only the Concertino session hooks")
+    args = parser.parse_args()
+    executable = args.app.resolve() / "Contents/MacOS/Concertino"
+    if not args.remove and (args.app.name != "Concertino.app" or not os.access(executable, os.X_OK)):
+        parser.error("Choose a built Concertino.app.")
+    codex = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    for path, agent in [(codex / "hooks.json", "codex"), (Path.home() / ".gemini/config/hooks.json", "antigravity")]:
+        update(path, agent, executable, args.remove)
+        print(f"{agent}: {path}")
+
+
+if __name__ == "__main__":
+    main()
