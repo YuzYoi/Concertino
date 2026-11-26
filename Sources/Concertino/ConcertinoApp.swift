@@ -133,9 +133,12 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let window = NSWindow(contentViewController: host)
             window.styleMask = [.titled, .closable]
             window.title = store.language.text("About Concertino")
+            window.appearance = NSAppearance(named: .aqua)
+            window.backgroundColor = .white
+            window.titlebarAppearsTransparent = true
             window.toolbarStyle = .unifiedCompact
             window.toolbar = NSToolbar(identifier: "AboutToolbar")
-            window.titlebarSeparatorStyle = .line
+            window.titlebarSeparatorStyle = .none
             window.isReleasedWhenClosed = false
             window.delegate = self
             window.center()
@@ -150,8 +153,6 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         bar.addItem(appItem); bar.addItem(editItem); bar.addItem(windowItem)
         let app = NSMenu(title: "Concertino")
         app.addItem(withTitle: lang.text("About Concertino"), action: #selector(openAbout), keyEquivalent: "").target = self
-        app.addItem(.separator())
-        app.addItem(withTitle: lang.text("Open Concertino"), action: #selector(openLibrary), keyEquivalent: "1").target = self
         app.addItem(.separator())
         app.addItem(withTitle: lang.text("Quit Concertino"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = app

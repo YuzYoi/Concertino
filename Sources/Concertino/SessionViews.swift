@@ -108,7 +108,7 @@ struct ProjectView: View {
                 ContentUnavailableView(lang.text("No matching sessions"), systemImage: "bubble.left.and.bubble.right")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
+                DetailScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(visible) { session in
                             Button { store.show(session) } label: { SessionRow(session: session) }
@@ -184,7 +184,7 @@ struct SessionDetail: View {
     @State private var showingAll = false
 
     var body: some View {
-        ScrollView {
+        DetailScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: 7) {
                     AgentIcon(agent: session.agent, size: 23)
@@ -249,7 +249,6 @@ struct SessionDetail: View {
                 } else { ProgressView().controlSize(.small) }
             }.frame(maxWidth: 650, alignment: .leading).padding(.horizontal, 34).padding(.vertical, 22)
                 .frame(maxWidth: .infinity)
-                .background { SessionScrollIndicator().allowsHitTesting(false).accessibilityHidden(true) }
         }
         .sheet(isPresented: $choosing) { PairPicker(session: session) }
         .task(id: session.id) {

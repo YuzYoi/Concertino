@@ -22,7 +22,7 @@ struct ProfileView: View {
     @State private var recording = false
 
     var body: some View {
-        ScrollView {
+        DetailScrollView {
             if let profile = store.library.profiles[agent] {
                 let now = store.library.refreshed
                 let sessions = store.library.sessions.filter { $0.agent == agent && !$0.isChild }

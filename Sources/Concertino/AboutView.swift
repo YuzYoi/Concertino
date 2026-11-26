@@ -15,6 +15,6 @@ struct AboutView: View {
             }.font(.system(size: 12)).foregroundStyle(.secondary).padding(.top, 18)
         }
         .padding(.vertical, 36).frame(width: 380)
-        .background(Color(nsColor: .textBackgroundColor))
+        .overlay(alignment: .top) { Divider() }
     }
 }

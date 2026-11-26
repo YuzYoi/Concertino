@@ -111,3 +111,4 @@
 "Reading the session file was interrupted." = "セッションファイルの読み込みが中断されました。";
 "This version does not contain a conversation_summaries.db index." = "このバージョンには conversation_summaries.db の会話索引がありません。";
 "Open Session Link" = "セッションリンクを開く";
+"Scroll position" = "スクロール位置";
