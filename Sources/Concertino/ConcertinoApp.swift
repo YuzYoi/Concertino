@@ -57,6 +57,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.titlebarSeparatorStyle = .none
             window.isOpaque = false
             window.backgroundColor = .clear
+            window.acceptsMouseMovedEvents = true
             window.collectionBehavior = [.fullScreenNone]
             window.isReleasedWhenClosed = false
             window.delegate = self

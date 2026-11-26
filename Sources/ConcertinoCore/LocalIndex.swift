@@ -1,26 +1,29 @@
 import Foundation
 
-public actor LocalIndex {
-    private struct Stamp: Equatable {
-        let file: Date
-        let size: Int
-        let wal: Date?
-        let walSize: Int?
+struct UsageFileStamp: Codable, Equatable, Sendable {
+    let file: Date
+    let size: Int
+    let wal: Date?
+    let walSize: Int?
 
-        init?(_ url: URL) {
-            let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
-            guard let values = try? url.resourceValues(forKeys: keys),
-                  let date = values.contentModificationDate, let bytes = values.fileSize else { return nil }
-            file = date
-            size = bytes
-            let sidecar = URL(fileURLWithPath: url.path + "-wal")
-            let walValues = url.pathExtension == "db" ? try? sidecar.resourceValues(forKeys: keys) : nil
-            wal = walValues?.contentModificationDate
-            walSize = walValues?.fileSize
-        }
+    init?(_ url: URL) {
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
+        var fileURL = url
+        fileURL.removeAllCachedResourceValues()
+        guard let values = try? fileURL.resourceValues(forKeys: keys),
+              let date = values.contentModificationDate, let bytes = values.fileSize else { return nil }
+        file = date
+        size = bytes
+        let sidecar = URL(fileURLWithPath: url.path + "-wal")
+        let walValues = url.pathExtension == "db" ? try? sidecar.resourceValues(forKeys: keys) : nil
+        wal = walValues?.contentModificationDate
+        walSize = walValues?.fileSize
     }
+}
+
+public actor LocalIndex {
     private struct Entry {
-        let stamp: Stamp
+        let stamp: UsageFileStamp
         let meter: Metering?
         let created: Date?
     }
@@ -28,15 +31,19 @@ public actor LocalIndex {
     private let codex: URL
     private let antigravity: URL
     private let quotaHistory: URL
+    private let activityFiles: ActivityFileCache
 
-    public init(home: URL = FileManager.default.homeDirectoryForCurrentUser, codexHome: URL? = nil) {
+    public init(home: URL = FileManager.default.homeDirectoryForCurrentUser, codexHome: URL? = nil,
+                activityCacheDirectory: URL? = nil) {
         codex = codexHome ?? home.appendingPathComponent(".codex")
         antigravity = home.appendingPathComponent(".gemini/antigravity")
         quotaHistory = home.appendingPathComponent("Library/Application Support/com.steipete.codexbar/history/antigravity.json")
+        activityFiles = ActivityFileCache(directory: activityCacheDirectory)
     }
 
     public func scan(now: Date = Date()) -> Library {
         let since = now.addingTimeInterval(-7 * 86400)
+        let historyStart = now.addingTimeInterval(-183 * 86400)
         var library = Library(refreshed: now), registered: [String: Set<Agent>] = [:]
         var retained: Set<URL> = []
         for agent in Agent.allCases {
@@ -48,10 +55,10 @@ public actor LocalIndex {
             var combined = Metering()
             for var session in index.sessions {
                 let recent = session.updated >= since
-                // Older Antigravity conversations need only their first step for the activity calendar.
-                if recent || (agent == .antigravity && session.updated >= now.addingTimeInterval(-183 * 86400)) {
+                if session.updated >= historyStart, cache[session.sourceFile] != nil { retained.insert(session.sourceFile) }
+                if recent || (agent == .antigravity && session.updated >= historyStart) {
                     let file = session.sourceFile
-                    if let stamp = Stamp(file) {
+                    if let stamp = UsageFileStamp(file) {
                         retained.insert(file)
                         do {
                             let entry: Entry
@@ -93,6 +100,46 @@ public actor LocalIndex {
         library.sessions.sort { $0.updated == $1.updated ? $0.id < $1.id : $0.updated > $1.updated }
         library.projects = groupProjects(library.sessions, registered: registered)
         return library
+    }
+
+    public func tokenActivity(for agent: Agent, in library: Library, calendar: Calendar = .current,
+                              progress: @Sendable (TokenActivity) async -> Void = { _ in }) async -> TokenActivity {
+        var result = TokenActivity(asOf: library.refreshed, calendar: calendar)
+        // The library is newest first. A session cannot add usage after its last update.
+        let sessions = library.sessions.filter { $0.agent == agent && $0.updated >= result.dates[0] }
+        if library.profiles[agent]?.available != true {
+            result.markIncomplete(from: nil, through: result.today)
+        }
+        var seen: Set<String> = []
+        var lastReport = Date()
+        for (i, session) in sessions.enumerated() {
+            if Task.isCancelled { return result }
+            let file = session.sourceFile
+            do {
+                guard let stamp = UsageFileStamp(file) else { throw CocoaError(.fileNoSuchFile) }
+                let meter: Metering
+                if let entry = cache[file], entry.stamp == stamp, let readings = entry.meter {
+                    meter = readings
+                } else {
+                    let files = activityFiles
+                    meter = try await Task.detached(priority: .utility) { try files.read(session, stamp: stamp) }.value
+                    if UsageFileStamp(file) == stamp {
+                        cache[file] = Entry(stamp: stamp, meter: meter, created: session.created)
+                    }
+                }
+                result.add(meter.events, seen: &seen)
+                if meter.unattributed > 0 { result.markIncomplete(from: session.created, through: session.updated) }
+            } catch {
+                result.markIncomplete(from: session.created, through: session.updated)
+            }
+            if i + 1 < sessions.count, Date().timeIntervalSince(lastReport) >= 0.4 {
+                result.remaining(through: sessions[i + 1].updated)
+                await progress(result)
+                lastReport = Date()
+            }
+        }
+        result.remaining(through: nil)
+        return result
     }
 
     public static func messages(for session: Session) throws -> [Message] {

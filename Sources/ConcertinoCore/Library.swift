@@ -94,7 +94,7 @@ public struct Quota: Codable, Hashable, Sendable {
     }
 }
 
-struct Metering: Sendable {
+struct Metering: Codable, Sendable {
     var events: [UsageEvent] = []
     var quotas: [Int: Quota] = [:]
     var unattributed = 0

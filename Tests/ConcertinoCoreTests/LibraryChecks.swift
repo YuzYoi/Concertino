@@ -126,6 +126,13 @@ private enum LibraryChecks {
         try check(cp.quotas.count == 1 && cp.quotas[0].minutes == 10080 && cp.quotas[0].usedPercent == 19, "weekly primary is weekly")
         try check(ap.events.count == 1 && ap.events[0].tokens == 155, "model request duplication and token components")
         try check(ap.quotas.isEmpty && ap.available, "tokens do not imply quota")
+        let codexDays = await scanner.tokenActivity(for: .codex, in: library)
+        let antigravityDays = await scanner.tokenActivity(for: .antigravity, in: library)
+        let earlyDay = Calendar.current.startOfDay(for: now.addingTimeInterval(-700000))
+        try check(codexDays.tokens[earlyDay] == 100 && codexDays.tokens.values.reduce(0, +) == 205,
+                  "calendar includes usage before the seven-day cutoff, skips future events and repeated counters")
+        try check(antigravityDays.tokens.values.reduce(0, +) == 155 && !antigravityDays.isLoading,
+                  "deduplicate Antigravity requests when aggregating by day")
         for s in library.sessions {
             try check(Session.id(from: s.link) == s.id, "deep link round trip")
             let messages = try LocalIndex.messages(for: s)
@@ -138,9 +145,30 @@ private enum LibraryChecks {
         }
         let shifted = await scanner.scan(now: now.addingTimeInterval(8 * 86400))
         try check(shifted.profiles.values.allSatisfy { $0.events.isEmpty }, "refresh clears expired cached events")
+        let archiveCache = home.appendingPathComponent("daily-cache")
+        let historyIndex = LocalIndex(home: home, activityCacheDirectory: archiveCache)
+        let archived = await historyIndex.tokenActivity(for: .codex, in: shifted)
+        try check(archived.tokens.values.reduce(0, +) == 215, "read sessions last updated outside the rolling week")
+        try check((try? fm.contentsOfDirectory(atPath: archiveCache.path).count) == 1, "persist usage metadata for old logs")
+        let reopened = LocalIndex(home: home, activityCacheDirectory: archiveCache)
+        let cached = await reopened.tokenActivity(for: .codex, in: shifted)
+        try check(cached.tokens == archived.tokens, "daily totals survive a new index and an on-disk cache read")
+        let extra = meter(90, total: 232, last: 17)
+        try (log.joined(separator: "\n") + "\n" + extra + "\n").write(to: rollout, atomically: true, encoding: .utf8)
+        let updated = await reopened.tokenActivity(for: .codex, in: shifted)
+        try check(updated.tokens.values.reduce(0, +) == 232, "changed rollouts invalidate both history caches")
+        let undated = meter(100, total: 245, last: 13)
+            .replacingOccurrences(of: iso.string(from: now.addingTimeInterval(100)), with: "unknown")
+        let afterGap = log + [extra, undated, meter(110, total: 250, last: 5)]
+        try afterGap.joined(separator: "\n").write(to: rollout, atomically: true, encoding: .utf8)
+        let partial = await reopened.tokenActivity(for: .codex, in: shifted)
+        try check(partial.tokens.values.reduce(0, +) == 237 && partial.isIncomplete,
+                  "tokens without dates cannot inflate the next day or be reported as complete")
         try fm.removeItem(at: agFile)
         let missing = await scanner.scan(now: now)
         try check(missing.profiles[.antigravity]?.issues.isEmpty == false, "missing source must be distinguishable from zero")
+        let incomplete = await scanner.tokenActivity(for: .antigravity, in: missing)
+        try check(incomplete.coverage(on: incomplete.today) == .incomplete, "missing local usage is not a zero-token day")
         try fm.removeItem(at: registration)
         let oneRegistered = await scanner.scan(now: now)
         try check(oneRegistered.projects.first?.agents == [.codex] && oneRegistered.projects.first?.sessions.count == 1, "removed Antigravity registration must not be restored by its conversations")
@@ -150,6 +178,27 @@ private enum LibraryChecks {
     }
 
     static func linksAndHistory() throws {
+        var pacific = Calendar(identifier: .gregorian)
+        pacific.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let iso = ISO8601DateFormatter()
+        let now = iso.date(from: "2026-11-03T04:30:00Z")!
+        var days = TokenActivity(asOf: now, calendar: pacific)
+        let beforeMidnight = iso.date(from: "2026-11-01T06:59:59Z")!
+        let midnight = iso.date(from: "2026-11-01T07:00:00Z")!
+        let repeatedHour = iso.date(from: "2026-11-01T09:30:00Z")!
+        var seen: Set<String> = []
+        let event = UsageEvent(date: repeatedHour, tokens: 19, requestID: "same-request")
+        days.add([UsageEvent(date: days.dates[0], tokens: 1, requestID: nil),
+                  UsageEvent(date: days.dates[0].addingTimeInterval(-1), tokens: 100, requestID: nil),
+                  UsageEvent(date: beforeMidnight, tokens: 2, requestID: nil),
+                  UsageEvent(date: midnight, tokens: 3, requestID: nil), event, event,
+                  UsageEvent(date: now.addingTimeInterval(10), tokens: 200, requestID: nil)], seen: &seen)
+        days.remaining(through: nil)
+        try check(days.dates.count == 182 && pacific.component(.weekday, from: days.dates[0]) == 2, "26 local Monday-aligned weeks")
+        try check(days.tokens[pacific.startOfDay(for: beforeMidnight)] == 2 && days.tokens[midnight] == 22 &&
+                  days.tokens.values.reduce(0, +) == 25, "local midnight, DST, inclusive history start and request deduplication")
+        try check(days.coverage(on: days.today) == .complete && days.tokens[days.today, default: 0] == 0,
+                  "readable history can report a genuine zero-token day")
         let id = "00000000-0000-4000-8000-000000000001"
         for address in ["concertino://session/unknown/" + id, "concertino://session/codex/oops",
                         "concertino://session/antigravity/" + id + "/extra", "https://session/codex/" + id] {

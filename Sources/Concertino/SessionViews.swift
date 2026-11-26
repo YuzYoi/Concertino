@@ -307,7 +307,7 @@ private struct PairPicker: View {
                             Text(other.title).lineLimit(2)
                             Spacer()
                             Image(systemName: store.pairs.contains(SessionPair(session.id, other.id)) ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(other.agent.tint)
+                                .foregroundStyle(store.profileColor(for: other.agent))
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)
                 }.listStyle(.inset)

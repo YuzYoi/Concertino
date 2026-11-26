@@ -49,12 +49,13 @@ struct ProfileView: View {
                             }
                         } else {
                             ForEach(quotas, id: \.self) { quota in
-                                QuotaRow(quota: quota, tint: agent.tint, now: now)
+                                QuotaRow(quota: quota, tint: store.profileColor(for: agent), now: now)
                             }
                         }
                     }
                     Divider()
-                    ActivityGrid(sessions: sessions, tint: agent.tint, now: now)
+                    TokenActivityGrid(activity: store.activity[agent] ?? TokenActivity(asOf: now), tint: store.profileColor(for: agent))
+                        .task(id: now) { store.loadActivity(for: agent) }
                     if !recent.isEmpty {
                         VStack(alignment: .leading, spacing: 7) {
                             Text("Recent sessions").font(.headline)
@@ -99,8 +100,6 @@ struct ProfileView: View {
         .accessibilityElement(children: .ignore).accessibilityLabel("\(label) usage")
         .accessibilityValue(unknown ? "Unavailable" : "\(tokens) tokens")
     }
-
-
 }
 
 private struct QuotaRow: View {
@@ -127,70 +126,6 @@ private struct QuotaRow: View {
                 }
             }.font(.caption).foregroundStyle(.secondary)
         }
-    }
-}
-
-private struct ActivityGrid: View {
-    let tint: Color
-    let now: Date
-    private let calendar: Calendar
-    private let dates: [Date]
-    private let counts: [Date: Int]
-    private let weeks = 26
-
-    init(sessions: [Session], tint: Color, now: Date) {
-        self.tint = tint
-        self.now = now
-        let cal = Calendar.current
-        calendar = cal
-        let today = cal.startOfDay(for: now)
-        let daysSinceMonday = (cal.component(.weekday, from: today) + 5) % 7
-        let first = cal.date(byAdding: .day, value: -(25 * 7 + daysSinceMonday), to: today)!
-        dates = (0..<(26 * 7)).map { cal.date(byAdding: .day, value: $0, to: first)! }
-        counts = sessions.compactMap(\.created).filter { $0 >= first && $0 <= now }
-            .reduce(into: [:]) { $0[cal.startOfDay(for: $1), default: 0] += 1 }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Session activity").font(.headline)
-                Spacer()
-                Text("\(counts.values.reduce(0, +)) new sessions in 26 weeks").font(.caption).foregroundStyle(.secondary)
-            }
-            Group {
-                let size: CGFloat = 10
-                HStack(alignment: .top, spacing: 3) {
-                    VStack(spacing: 3) {
-                        ForEach(0..<7) { day in
-                            Text(["M", "", "W", "", "F", "", "S"][day]).font(.system(size: 8))
-                                .frame(width: 15, height: size)
-                        }
-                    }.foregroundStyle(.tertiary)
-                    ForEach(0..<weeks, id: \.self) { week in
-                        VStack(spacing: 3) {
-                            ForEach(0..<7) { day in
-                                let date = dates[week * 7 + day], count = counts[date, default: 0]
-                                let future = date > calendar.startOfDay(for: now)
-                                let base = Color(nsColor: .quaternaryLabelColor).opacity(0.44)
-                                RoundedRectangle(cornerRadius: 2.2)
-                                    .fill(future ? .clear : count == 0 ? base : tint.opacity(min(1, 0.25 + 0.19 * Double(count))))
-                                    .frame(width: size, height: size)
-                                    .help(future ? "" : "\(date.formatted(.dateTime.year().month().day().locale(Interface.locale))) · \(count) new sessions")
-                            }
-                        }
-                    }
-                }
-            }.frame(height: 88)
-            HStack {
-                Text(dates[0].formatted(.dateTime.month().day().locale(Interface.locale)))
-                Spacer()
-                Text(now.formatted(.dateTime.month().day().locale(Interface.locale)))
-            }.font(.caption2).foregroundStyle(.secondary).frame(width: 353)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Session activity over 26 weeks")
-        .accessibilityValue("\(counts.values.reduce(0, +)) new sessions")
     }
 }
 

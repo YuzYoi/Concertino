@@ -20,20 +20,55 @@ final class AppStore: ObservableObject {
     @Published private(set) var pairs: Set<SessionPair>
     @Published private(set) var notes: [Quota]
     @Published private var cliQuotas: [Quota]
+    @Published private var profileColors: [String: Int]
+    @Published private(set) var activity: [Agent: TokenActivity] = [:]
+    private var readingActivity: Set<Agent> = []
     private var quotaRefreshInFlight = false
     private var lastQuotaAttempt: Date?
     let index: LocalIndex
     private var pendingID: String?
     private var toastTask: Task<Void, Never>?
-    private let defaults = UserDefaults.standard
+    private let defaults: UserDefaults
 
-    init() {
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         let home = ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) }
-        index = LocalIndex(codexHome: home)
+        let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("io.github.idealstarry.concertino/activity-v1", isDirectory: true)
+        index = LocalIndex(codexHome: home, activityCacheDirectory: cache)
+        profileColors = defaults.dictionary(forKey: "profileColors") as? [String: Int] ?? [:]
         pairs = defaults.data(forKey: "sessionPairs").flatMap { try? JSONDecoder().decode(Set<SessionPair>.self, from: $0) } ?? []
         notes = defaults.data(forKey: "antigravityQuota").flatMap { try? JSONDecoder().decode([Quota].self, from: $0) } ?? []
         cliQuotas = defaults.data(forKey: "antigravityCLIQuota").flatMap { try? JSONDecoder().decode([Quota].self, from: $0) } ?? []
     }
+    func profileColor(for agent: Agent) -> Color {
+        let rgb = profileColors[agent.rawValue] ?? (agent == .codex ? 0x15846C : 0x7261C4)
+        return Color(.sRGB, red: Double((rgb >> 16) & 255) / 255,
+                     green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255)
+    }
+    func setProfileColor(_ color: Color, for agent: Agent) {
+        guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return }
+        func byte(_ component: CGFloat) -> Int { Int((min(1, max(0, component)) * 255).rounded()) }
+        let value = byte(rgb.redComponent) << 16 | byte(rgb.greenComponent) << 8 | byte(rgb.blueComponent)
+        guard profileColors[agent.rawValue] != value else { return }
+        profileColors[agent.rawValue] = value
+        defaults.set(profileColors, forKey: "profileColors")
+    }
+
+    func loadActivity(for agent: Agent) {
+        let snapshot = library
+        guard ready, activity[agent]?.asOf != snapshot.refreshed, readingActivity.insert(agent).inserted else { return }
+        let progressive = activity[agent]?.today != Calendar.current.startOfDay(for: snapshot.refreshed)
+        Task {
+            let result = await index.tokenActivity(for: agent, in: snapshot) { [weak self] partial in
+                if progressive { await self?.showActivity(partial, for: agent) }
+            }
+            showActivity(result, for: agent)
+            readingActivity.remove(agent)
+            if snapshot.refreshed != library.refreshed, route == .profile(agent), trail.isEmpty { loadActivity(for: agent) }
+        }
+    }
+    private func showActivity(_ result: TokenActivity, for agent: Agent) { activity[agent] = result }
 
     func refresh(ifOlderThan age: TimeInterval = 0) {
         refreshAntigravityQuota(force: age == 0)
@@ -142,7 +177,6 @@ extension Quota {
 }
 
 extension Agent {
-    var tint: Color { .primary.opacity(0.8) }
     var shortName: String { self == .codex ? "Codex" : "Antigravity" }
 }
 

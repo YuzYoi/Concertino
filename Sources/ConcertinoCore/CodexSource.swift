@@ -175,14 +175,17 @@ enum CodexSource {
             let prefix = line.prefix(512)
             guard prefix.range(of: eventMarker) != nil, prefix.range(of: usageMarker) != nil,
                   let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any], obj["type"] as? String == "event_msg",
-                  let payload = obj["payload"] as? [String: Any], payload["type"] as? String == "token_count",
-                  let stamp = obj["timestamp"] as? String, let at = clock.read(stamp) else { return true }
+                  let payload = obj["payload"] as? [String: Any], payload["type"] as? String == "token_count" else { return true }
             let info = payload["info"] as? [String: Any]
             let total = (info?["total_token_usage"] as? [String: Any])?["total_tokens"] as? Int
             let last = (info?["last_token_usage"] as? [String: Any])?["total_tokens"] as? Int
             var delta = last ?? total ?? 0
             if let total, let previous, total >= previous { delta = total - previous }
             if let total { previous = total }
+            guard let stamp = obj["timestamp"] as? String, let at = clock.read(stamp) else {
+                meter.unattributed += max(0, delta)
+                return true
+            }
             // Forks can carry earlier messages and the parent's cumulative baseline.
             guard at >= (session.created ?? .distantPast) else { return true }
             if delta > 0 {

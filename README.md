@@ -14,6 +14,8 @@ make test
 
 You can move the built app to Applications. The interface is in English. Its language preference is under **Settings → Language**. The menu uses the system’s native material. The main window uses AppKit Liquid Glass on macOS 26 or later, with a visual-effect material on earlier systems.
 
+Set each agent’s base color under **Settings → Profile colors**. The 26-week activity grid uses deeper shades for days with more recorded tokens. Hover over a square to see its local date and exact token count. Older logs are indexed in the background when you open a profile, and Concertino caches their usage metadata for later visits.
+
 ## Usage and projects
 
 - The menu displays service-reported allowance percentages or explicitly recorded observations. A single dash marks a window without a current reading. Token totals belong to the main window.
