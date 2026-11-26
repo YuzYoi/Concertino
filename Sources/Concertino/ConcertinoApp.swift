@@ -24,7 +24,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let mark = ScoreMark.image(size: NSSize(width: 21, height: 19), white: true)
         // AppKit adds its own side insets around the optical bounds of a status image.
         // A narrower alignment rect uses that space while drawing the full-size score.
-        mark.alignmentRect = NSRect(origin: .zero, size: mark.size).insetBy(dx: 3.5, dy: 0)
+        mark.alignmentRect = NSRect(origin: .zero, size: mark.size).insetBy(dx: 1.5, dy: 0)
         item.button?.image = mark
         item.button?.imagePosition = .imageOnly
         item.button?.toolTip = "Concertino"

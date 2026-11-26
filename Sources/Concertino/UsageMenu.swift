@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import ConcertinoCore
 
 @MainActor
@@ -30,12 +31,19 @@ final class UsageMenu: NSObject, NSMenuDelegate {
                     let window = minutes == 300 ? "5-hour" : "Weekly"
                     let current = q.flatMap { $0.hasEnded(at: Date()) ? nil : $0 }
                     let value = current.map { $0.usedPercent.formatted(.number.precision(.fractionLength(0...1)).locale(Interface.locale)) + "% used" } ?? "–"
-                    let text = "\(window)\t\(value)"
-                    let row = NSMenuItem(title: text, action: #selector(openAgent(_:)), keyEquivalent: "")
-                    row.attributedTitle = Self.columns(text)
+                    let row = NSMenuItem(title: window, action: #selector(openAgent(_:)), keyEquivalent: "")
                     row.target = self
                     row.representedObject = agent.rawValue
-                    row.setAccessibilityLabel("\(heading), \(window), \(value)")
+                    let description = "\(heading), \(window), \(value)"
+                    row.setAccessibilityLabel(description)
+                    let view = NSHostingView(rootView: UsageMenuRow(window: window, value: value, description: description) { [weak self, weak menu] in
+                        menu?.cancelTracking()
+                        self?.open(agent)
+                    })
+                    view.sizingOptions = []
+                    view.frame = NSRect(x: 0, y: 0, width: 164, height: 24)
+                    view.autoresizingMask = [.width]
+                    row.view = view
                     if let q { row.toolTip = "\(q.source) · \(Interface.timestamp(q.observed))" }
                     menu.addItem(row)
                 }
@@ -49,12 +57,6 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         action("Quit Concertino", symbol: "power", selector: #selector(quit), key: "q")
     }
 
-    private static func columns(_ text: String) -> NSAttributedString {
-        let style = NSMutableParagraphStyle()
-        style.tabStops = [NSTextTab(textAlignment: .right, location: 108)]
-        return NSAttributedString(string: text, attributes: [.paragraphStyle: style,
-            .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)])
-    }
     private func action(_ title: String, symbol: String, selector: Selector, key: String) {
         let item = menu.addItem(withTitle: title, action: selector, keyEquivalent: key)
         item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
@@ -66,4 +68,31 @@ final class UsageMenu: NSObject, NSMenuDelegate {
     @objc private func showSettings() { settings() }
     @objc private func refresh() { store.refresh() }
     @objc private func quit() { NSApp.terminate(nil) }
+}
+
+private struct UsageMenuRow: View {
+    let window: String
+    let value: String
+    let description: String
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Text(window)
+                Spacer(minLength: 0)
+                Text(value).monospacedDigit()
+            }
+            .font(.system(size: NSFont.menuFont(ofSize: 0).pointSize))
+            .foregroundStyle(hovered ? Color(nsColor: .selectedMenuItemTextColor) : .primary)
+            .padding(.horizontal, 12).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(hovered ? Color(nsColor: .selectedContentBackgroundColor) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .onHover { hovered = $0 }
+        .padding(.horizontal, 4)
+        .accessibilityLabel(description)
+    }
 }
