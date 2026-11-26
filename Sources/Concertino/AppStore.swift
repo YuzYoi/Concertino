@@ -42,7 +42,7 @@ final class AppStore: ObservableObject {
         cliQuotas = defaults.data(forKey: "antigravityCLIQuota").flatMap { try? JSONDecoder().decode([Quota].self, from: $0) } ?? []
     }
     func profileColor(for agent: Agent) -> Color {
-        let rgb = profileColors[agent.rawValue] ?? (agent == .codex ? 0x15846C : 0x7261C4)
+        let rgb = profileColors[agent.rawValue] ?? (agent == .codex ? 0x3A83F7 : 0x34A853)
         return Color(.sRGB, red: Double((rgb >> 16) & 255) / 255,
                      green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255)
     }
