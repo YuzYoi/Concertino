@@ -1,0 +1,54 @@
+import AppKit
+import Darwin
+
+@main enum Packager {
+    static func chunk(_ type: String, _ payload: Data) -> Data {
+        var data = Data(type.utf8), size = UInt32(payload.count + 8).bigEndian
+        withUnsafeBytes(of: &size) { data.append(contentsOf: $0) }
+        data.append(payload)
+        return data
+    }
+    static func icon(at destination: URL) throws {
+        let codes = [(16, "icp4"), (32, "ic11"), (32, "icp5"), (64, "ic12"), (128, "ic07"),
+                     (256, "ic13"), (256, "ic08"), (512, "ic14"), (512, "ic09"), (1024, "ic10")]
+        var all = Data()
+        for (size, code) in codes {
+            let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ScoreMark.draw(in: CGRect(x: 0, y: 0, width: size, height: size), context: ctx,
+                           ink: CGColor(gray: 0.035, alpha: 1), tile: true)
+            let png = NSBitmapImageRep(cgImage: ctx.makeImage()!).representation(using: .png, properties: [:])!
+            all.append(chunk(code, png))
+        }
+        try chunk("icns", all).write(to: destination)
+    }
+    static func main() throws {
+        let args = CommandLine.arguments, fm = FileManager.default
+        let output = URL(fileURLWithPath: args[3]), parent = output.deletingLastPathComponent()
+        let temporary = parent.appendingPathComponent(".package-" + UUID().uuidString)
+        let bundle = temporary.appendingPathComponent("Concertino.app")
+        try fm.createDirectory(at: bundle.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: temporary) }
+        let resources = bundle.appendingPathComponent("Contents/Resources")
+        try fm.createDirectory(at: resources, withIntermediateDirectories: true)
+        try fm.copyItem(at: URL(fileURLWithPath: args[1]), to: bundle.appendingPathComponent("Contents/MacOS/Concertino"))
+        try fm.copyItem(at: URL(fileURLWithPath: args[2]), to: bundle.appendingPathComponent("Contents/Info.plist"))
+        guard ScoreMark.clef != nil else { throw CocoaError(.fileReadCorruptFile) }
+        try icon(at: resources.appendingPathComponent("AppIcon.icns"))
+        for flags in [["--force", "--sign", "-"], ["--verify", "--strict"]] {
+            let signer = Process()
+            signer.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+            signer.arguments = flags + [bundle.path]
+            try signer.run()
+            signer.waitUntilExit()
+            guard signer.terminationStatus == 0 else { throw CocoaError(.executableNotLoadable) }
+        }
+        if fm.fileExists(atPath: output.path) {
+            // Swap entire signed bundles so a running app never sees a partially copied executable.
+            guard renameatx_np(AT_FDCWD, bundle.path, AT_FDCWD, output.path, UInt32(RENAME_SWAP)) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        } else { try fm.moveItem(at: bundle, to: output) }
+        print(output.path)
+    }
+}

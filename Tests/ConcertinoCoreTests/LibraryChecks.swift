@@ -1,0 +1,194 @@
+import Foundation
+import SQLite3
+#if !CONCERTINO_PORTABLE_TEST
+import XCTest
+@testable import ConcertinoCore
+#endif
+
+private struct CheckFailed: Error, CustomStringConvertible {
+    let description: String
+    init(_ message: String) { description = message }
+}
+
+private func check(_ condition: @autoclosure () -> Bool, _ message: String) throws {
+    if !condition() { throw CheckFailed(message) }
+}
+
+private func database(_ file: URL, _ sql: String) throws {
+    var handle: OpaquePointer?
+    guard sqlite3_open(file.path, &handle) == SQLITE_OK else { throw CheckFailed("fixture database") }
+    defer { sqlite3_close(handle) }
+    guard sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK else {
+        throw CheckFailed(String(cString: sqlite3_errmsg(handle)))
+    }
+}
+
+private func varint(_ value: Int) -> Data {
+    var n = value, bytes = Data()
+    while n > 127 { bytes.append(UInt8(n & 127) | 128); n >>= 7 }
+    bytes.append(UInt8(n))
+    return bytes
+}
+private func integer(_ tag: Int, _ n: Int) -> Data { varint(tag * 8) + varint(n) }
+private func field(_ tag: Int, _ bytes: Data) -> Data { varint(tag * 8 + 2) + varint(bytes.count) + bytes }
+private func string(_ tag: Int, _ text: String) -> Data { field(tag, Data(text.utf8)) }
+private func blob(_ data: Data) -> String { "X'" + data.map { String(format: "%02x", $0) }.joined() + "'" }
+private func sqlString(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: "''") + "'" }
+
+private enum LibraryChecks {
+    static func adapters() async throws {
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent("concertino-check-" + UUID().uuidString)
+        try fm.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: home) }
+        let now = Date(timeIntervalSince1970: 1_750_000_000)
+        let sqlNow = Int(now.timeIntervalSince1970)
+        let iso = ISO8601DateFormatter()
+        let one = "00000000-0000-4000-8000-000000000001"
+        let two = "00000000-0000-4000-8000-000000000002"
+        let folder = home.appendingPathComponent("A '目录' #1")
+        let alias = home.appendingPathComponent("alias")
+        let codex = home.appendingPathComponent(".codex/sessions")
+        let ag = home.appendingPathComponent(".gemini/antigravity")
+        let agFiles = ag.appendingPathComponent("conversations")
+        for path in [folder, codex, agFiles] { try fm.createDirectory(at: path, withIntermediateDirectories: true) }
+        try fm.createSymbolicLink(at: alias, withDestinationURL: folder)
+        let rollout = codex.appendingPathComponent("rollout-" + one + ".jsonl")
+        func line(_ offset: Int, _ payload: String) -> String {
+            let date = iso.string(from: now.addingTimeInterval(Double(offset)))
+            return #"{"timestamp":"\#(date)","type":"event_msg","payload":\#(payload)}"#
+        }
+        func meter(_ offset: Int, total: Int, last: Int) -> String {
+            line(offset, #"{"type":"token_count","info":{"total_token_usage":{"total_tokens":\#(total)},"last_token_usage":{"total_tokens":\#(last)}}}"#)
+        }
+        let limits = #"{"type":"token_count","info":null,"rate_limits":{"limit_id":"codex","primary":{"window_minutes":10080,"used_percent":19,"resets_at":1750001000}}}"#
+        let log = [meter(-700000, total: 100, last: 100), meter(-500000, total: 160, last: 60),
+                   meter(-18000, total: 180, last: 20), meter(-3600, total: 205, last: 25),
+                   meter(-3500, total: 205, last: 25), line(-3400, limits),
+                   line(-3300, #"{"type":"user_message","message":"question"}"#),
+                   #"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"question"}]}}"#,
+                   #"{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]}}"#,
+                   meter(45, total: 215, last: 10)]
+        try (log.joined(separator: "\n") + "\n").write(to: rollout, atomically: true, encoding: .utf8)
+        try database(codex.deletingLastPathComponent().appendingPathComponent("state_5.sqlite"), """
+            CREATE TABLE threads (id TEXT,title TEXT,cwd TEXT,created_at INTEGER,updated_at INTEGER,rollout_path TEXT,source TEXT);
+            CREATE TABLE projects (id TEXT PRIMARY KEY);
+            CREATE TABLE project_roots (project_id TEXT,path TEXT,position INTEGER);
+            INSERT INTO projects VALUES ('registered');
+            INSERT INTO project_roots VALUES ('registered',\(sqlString(alias.path)),0);
+            INSERT INTO threads VALUES ('\(one)','Codex sample',\(sqlString(alias.path)),\(sqlNow-800000),\(sqlNow),\(sqlString(rollout.path)),'cli');
+            """)
+        let projectsDir = home.appendingPathComponent(".gemini/config/projects")
+        try fm.createDirectory(at: projectsDir, withIntermediateDirectories: true)
+        let registration = projectsDir.appendingPathComponent("project.json")
+        let agProject: [String: Any] = ["id": "project A", "projectResources": ["resources": [["folderUri": folder.absoluteString]]]]
+        try JSONSerialization.data(withJSONObject: agProject).write(to: registration)
+        let uri = String(decoding: try JSONEncoder().encode([folder.absoluteString]), as: UTF8.self)
+        let agIndex = ag.appendingPathComponent("conversation_summaries.db")
+        try database(agIndex, """
+            CREATE TABLE conversation_summaries (conversation_id TEXT,title TEXT,workspace_uris TEXT,last_modified_time TEXT,project_id TEXT,parent_conversation_id TEXT);
+            INSERT INTO conversation_summaries VALUES ('\(two)','Antigravity sample',\(sqlString(uri)),'\(iso.string(from: now))','project A','');
+            """)
+        let agFile = agFiles.appendingPathComponent(two + ".db")
+        let usage = integer(2, 100) + integer(3, 20) + integer(4, 5) + integer(5, 30) + integer(9, 10) + string(11, "synthetic-response")
+        let metadata = field(1, integer(1, sqlNow - 3600)) + field(8, integer(1, sqlNow - 3500)) + field(9, usage)
+        let user = field(19, field(3, string(1, "prompt text")))
+        let response = field(20, string(1, "reply") + string(3, "internal fixture value"))
+        try database(agFile, """
+            CREATE TABLE steps (idx INTEGER PRIMARY KEY, metadata BLOB, step_payload BLOB);
+            INSERT INTO steps VALUES (0,\(blob(metadata)),\(blob(user)));
+            INSERT INTO steps VALUES (1,\(blob(metadata)),\(blob(response)));
+            """)
+        let scanner = LocalIndex(home: home)
+        let library = await scanner.scan(now: now)
+        try check(library.projects.count == 1 && library.projects[0].agents.count == 2, "path, escaped URI and symlink must join")
+        try check(library.projects[0].sessions.count == 2, "both agents' sessions should be visible")
+        guard let cp = library.profiles[.codex], let ap = library.profiles[.antigravity] else { throw CheckFailed("two profiles") }
+        try check(cp.tokens(since: now.addingTimeInterval(-18000), through: now) == 25, "duplicate counters and exact boundary")
+        try check(cp.tokens(since: now.addingTimeInterval(-604800), through: now) == 105, "weekly delta excludes baseline and future events")
+        try check(cp.quotas.count == 1 && cp.quotas[0].minutes == 10080 && cp.quotas[0].usedPercent == 19, "weekly primary is weekly")
+        try check(ap.events.count == 1 && ap.events[0].tokens == 155, "model request duplication and token components")
+        try check(ap.quotas.isEmpty && ap.available, "tokens do not imply quota")
+        for s in library.sessions {
+            try check(Session.id(from: s.link) == s.id, "deep link round trip")
+            let messages = try LocalIndex.messages(for: s)
+            if s.agent == .codex {
+                try check(messages.map(\.text) == ["question", "answer"] && s.originalLink?.absoluteString == "codex://threads/" + one, "Codex messages and native link")
+            } else {
+                try check(messages.map(\.text) == ["prompt text", "reply"] && messages.map(\.isUser) == [true, false], "Antigravity user-visible messages")
+                try check(s.originalLink?.absoluteString == "antigravity://open?project=project%20A", "Antigravity project link encoding")
+            }
+        }
+        let shifted = await scanner.scan(now: now.addingTimeInterval(8 * 86400))
+        try check(shifted.profiles.values.allSatisfy { $0.events.isEmpty }, "refresh clears expired cached events")
+        try fm.removeItem(at: agFile)
+        let missing = await scanner.scan(now: now)
+        try check(missing.profiles[.antigravity]?.issues.isEmpty == false, "missing source must be distinguishable from zero")
+        try fm.removeItem(at: registration)
+        let oneRegistered = await scanner.scan(now: now)
+        try check(oneRegistered.projects.first?.agents == [.codex] && oneRegistered.projects.first?.sessions.count == 1, "removed Antigravity registration must not be restored by its conversations")
+        try database(codex.deletingLastPathComponent().appendingPathComponent("state_5.sqlite"), "DELETE FROM projects;")
+        let removed = await scanner.scan(now: now)
+        try check(removed.projects.isEmpty && removed.sessions.count == 2 && removed.profiles[.codex]?.events.isEmpty == false, "removed projects stay hidden even while directory, orphan roots and historical sessions remain")
+    }
+
+    static func linksAndHistory() throws {
+        let id = "00000000-0000-4000-8000-000000000001"
+        for address in ["concertino://session/unknown/" + id, "concertino://session/codex/oops",
+                        "concertino://session/antigravity/" + id + "/extra", "https://session/codex/" + id] {
+            try check(Session.id(from: URL(string: address)!) == nil, "invalid deep link")
+        }
+        let pair = SessionPair("codex/" + id, "antigravity/" + id)
+        try check(tryDecodedPair(pair) == pair && pair.partner(of: "codex/" + id) == "antigravity/" + id, "durable symmetric pairing")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let history = #"{"preferredAccountKey":"a","accounts":{"a":[{"name":"group A","windowMinutes":300,"entries":[{"capturedAt":"2025-01-01T00:00:00Z","usedPercent":15}]}],"b":[{"windowMinutes":300,"entries":[{"capturedAt":"2025-01-02T00:00:00Z","usedPercent":99}]}]}}"#
+        try Data(history.utf8).write(to: file)
+        let q = QuotaHistory.read(file, through: Date(timeIntervalSince1970: 1_750_000_000))
+        try check(q.count == 1 && q.first?.usedPercent == 15 && q.first?.group == "group A", "quota records preserve account and model")
+        try check(WireMessage(Data([0x12, 0xff, 0xff, 0xff, 0xff, 0x7f])).message(2) == nil, "truncated protobuf length")
+    }
+
+    private static func tryDecodedPair(_ pair: SessionPair) -> SessionPair? {
+        try? JSONDecoder().decode(SessionPair.self, from: JSONEncoder().encode(pair))
+    }
+
+    static func localSmoke() async throws {
+        guard ProcessInfo.processInfo.environment["CONCERTINO_CHECK_LOCAL"] == "1" else { return }
+        let start = Date(), index = LocalIndex(), library = await index.scan()
+        for agent in Agent.allCases {
+            guard let profile = library.profiles[agent], profile.available,
+                  let session = library.sessions.first(where: { $0.agent == agent && !$0.isChild }) else { throw CheckFailed("missing local adapter \(agent)") }
+            let messages = try LocalIndex.messages(for: session)
+            let week = profile.tokens(since: library.refreshed.addingTimeInterval(-604800), through: library.refreshed)
+            let five = profile.tokens(since: library.refreshed.addingTimeInterval(-18000), through: library.refreshed)
+            print("\(agent.rawValue): \(profile.sessions) conversations, \(profile.events.count) usage events, 5h=\(five), 7d=\(week), quota windows=\(profile.quotas.map(\.minutes)), transcript messages=\(messages.count), warnings=\(profile.issues.count)")
+            try check(Session.id(from: session.link) == session.id && !messages.isEmpty, "open local conversation")
+        }
+        print("Shared projects: \(library.projects.filter { !$0.path.isEmpty && $0.agents.count == 2 }.count), initial scan: \(Date().timeIntervalSince(start)) s")
+        let warm = Date()
+        _ = await index.scan()
+        print("Repeat scan: \(Date().timeIntervalSince(warm)) s")
+    }
+}
+
+#if CONCERTINO_PORTABLE_TEST
+@main enum CheckRunner {
+    static func main() async {
+        do {
+            try await LibraryChecks.adapters()
+            try LibraryChecks.linksAndHistory()
+            try await LibraryChecks.localSmoke()
+            print("Concertino checks passed.")
+        } catch {
+            FileHandle.standardError.write(Data("Concertino check failed: \(error)\n".utf8))
+            exit(1)
+        }
+    }
+}
+#else
+final class LibraryTests: XCTestCase {
+    func testAdapters() async throws { try await LibraryChecks.adapters() }
+    func testLinksAndHistory() throws { try LibraryChecks.linksAndHistory() }
+}
+#endif

@@ -1,0 +1,247 @@
+import Darwin
+import Foundation
+
+private let eventMarker = Data("event_msg".utf8)
+private let usageMarker = Data("token_count".utf8)
+private let metaMarker = Data("session_meta".utf8)
+
+private final class TimestampReader {
+    let fractional = ISO8601DateFormatter()
+    let whole = ISO8601DateFormatter()
+    init() { fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds] }
+    func read(_ string: String) -> Date? { fractional.date(from: string) ?? whole.date(from: string) }
+}
+
+// Reads one JSONL record at a time, including Codex's compressed archives.
+// Returning false lets the metadata reader stop immediately after the header.
+private func readLines(_ url: URL, _ visit: (Data) -> Bool) throws {
+    var stream: UnsafeMutablePointer<FILE>?
+    var decompressor: Process?
+    if url.pathExtension == "zst" {
+        let candidates = ["/usr/bin/zstd", "/opt/homebrew/bin/zstd", "/usr/local/bin/zstd"]
+        guard let binary = candidates.first(where: FileManager.default.isExecutableFile(atPath:)) else {
+            throw SourceError.unavailable("Some sessions are compressed. Install zstd to read them.")
+        }
+        let process = Process(), pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: binary)
+        process.arguments = ["-q", "-d", "-c", "--", url.path]
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        stream = fdopen(dup(pipe.fileHandleForReading.fileDescriptor), "r")
+        try? pipe.fileHandleForReading.close()
+        decompressor = process
+    } else { stream = fopen(url.path, "r") }
+    guard let stream else { throw SourceError.unavailable("The session file could not be opened.") }
+    var buffer: UnsafeMutablePointer<CChar>?, capacity = 0
+    var endedEarly = false
+    while true {
+        let count = getline(&buffer, &capacity, stream)
+        guard count > 0, let buffer else { break }
+        let line = Data(bytesNoCopy: buffer, count: count, deallocator: .none)
+        if !visit(line) { endedEarly = true; break }
+    }
+    let failed = ferror(stream) != 0
+    free(buffer)
+    fclose(stream)
+    if let process = decompressor {
+        if endedEarly && process.isRunning { process.terminate() }
+        process.waitUntilExit()
+        if !endedEarly && process.terminationStatus != 0 { throw SourceError.unavailable("The compressed session could not be read.") }
+    }
+    if failed { throw SourceError.unavailable("Reading the session file was interrupted.") }
+}
+
+struct SourceIndex {
+    var sessions: [Session] = []
+    var registered: Set<String> = []
+    var issues: [String] = []
+    var available = false
+}
+
+enum CodexSource {
+    static func index(at root: URL) -> SourceIndex {
+        var index = SourceIndex()
+        let fm = FileManager.default
+        let dbs = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        let state = dbs.filter { $0.lastPathComponent.range(of: #"^state_\d+\.sqlite$"#, options: .regularExpression) != nil }
+            .sorted { $0.lastPathComponent.compare($1.lastPathComponent, options: .numeric) == .orderedDescending }.first
+        var indexed: Set<String> = []
+        var hasProjectRegistry = false
+        if let state {
+            do {
+                let db = try ReadDatabase(state), columns = try db.columns("threads")
+                let title = columns.contains("name") ? "COALESCE(NULLIF(name, ''), title)" : "title"
+                let kind = columns.contains("thread_source") ? "COALESCE(thread_source, '')" : "''"
+                let archived = columns.contains("archived") ? "archived" : "0"
+                var projectPaths: [String: [String]] = [:]
+                if (try? db.columns("project_roots").contains("path")) == true {
+                    hasProjectRegistry = true
+                    try db.rows("SELECT r.project_id, r.path FROM project_roots AS r JOIN projects AS p ON p.id = r.project_id ORDER BY r.position") { row in
+                        if let path = canonicalRoot(row.string(1)) {
+                            projectPaths[row.string(0), default: []].append(path)
+                            index.registered.insert(path)
+                        }
+                    }
+                }
+                let project = columns.contains("project_id") ? "COALESCE(project_id, '')" : "''"
+                try db.rows("SELECT id, \(title), cwd, created_at, updated_at, rollout_path, \(archived), source, \(kind), \(project) FROM threads") { r in
+                    guard let uuid = UUID(uuidString: r.string(0))?.uuidString.lowercased() else { return }
+                    indexed.insert(uuid)
+                    // Automated approval reviews are internal system threads, separate from Agent conversations.
+                    guard r.string(8) != "guardian_review" else { return }
+                    var file = URL(fileURLWithPath: r.string(5))
+                    if file.pathExtension == "jsonl", !fm.fileExists(atPath: file.path),
+                       fm.fileExists(atPath: file.path + ".zst") { file = file.appendingPathExtension("zst") }
+                    let cwd = canonicalRoot(r.string(2))
+                    let roots = cwd.map { [$0] } ?? projectPaths[r.string(9)] ?? []
+                    index.sessions.append(Session(agent: .codex, uuid: uuid, title: titleOrFallback(r.string(1)),
+                        roots: roots, created: date(r.number(3)), updated: date(r.number(4)), archived: r.number(6) != 0,
+                        isChild: r.string(8) == "subagent" || r.string(7).contains("\"subagent\""),
+                        projectID: nil, sourceFile: file))
+                }
+                index.available = true
+            } catch { index.issues.append(error.localizedDescription) }
+        }
+        if !hasProjectRegistry { index.registered = legacyProjects(at: root) }
+        // CLI-only installs and just-created threads may not have a SQLite index entry.
+        var titles: [String: String] = [:]
+        for dir in ["sessions", "archived_sessions"] {
+            let folder = root.appendingPathComponent(dir)
+            guard fm.fileExists(atPath: folder.path), let files = fm.enumerator(at: folder, includingPropertiesForKeys: [.contentModificationDateKey], options: .skipsHiddenFiles) else { continue }
+            index.available = true
+            for case let file as URL in files {
+                var stem = file
+                if stem.pathExtension == "zst" { stem.deletePathExtension() }
+                guard stem.pathExtension == "jsonl" else { continue }
+                let id = String(stem.deletingPathExtension().lastPathComponent.suffix(36)).lowercased()
+                guard UUID(uuidString: id) != nil, !indexed.contains(id) else { continue }
+                if titles.isEmpty { titles = readTitles(root.appendingPathComponent("session_index.jsonl")) }
+                do {
+                    if let session = try header(file, id: id, title: titles[id], archived: dir == "archived_sessions") {
+                        index.sessions.append(session)
+                    }
+                    indexed.insert(id)
+                } catch { index.issues.append(error.localizedDescription) }
+            }
+        }
+        return index
+    }
+
+    private static func legacyProjects(at root: URL) -> Set<String> {
+        guard let data = try? Data(contentsOf: root.appendingPathComponent(".codex-global-state.json")),
+              let state = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+        if let order = state["project-order"] as? [String], let projects = state["local-projects"] as? [String: [String: Any]] {
+            return Set(order.flatMap { projects[$0]?["rootPaths"] as? [String] ?? [] }.compactMap(canonicalRoot))
+        }
+        return Set((state["electron-saved-workspace-roots"] as? [String] ?? []).compactMap(canonicalRoot))
+    }
+
+    private static func date(_ seconds: Int64) -> Date { Date(timeIntervalSince1970: TimeInterval(seconds)) }
+    private static func titleOrFallback(_ title: String) -> String { title.isEmpty ? "Untitled session" : title }
+
+    private static func readTitles(_ url: URL) -> [String: String] {
+        var titles: [String: String] = [:]
+        try? readLines(url) { line in
+            if let entry = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+               let id = entry["id"] as? String, let name = entry["thread_name"] as? String { titles[id.lowercased()] = name }
+            return true
+        }
+        return titles
+    }
+
+    private static func header(_ file: URL, id: String, title: String?, archived: Bool) throws -> Session? {
+        var result: Session?
+        try readLines(file) { line in
+            guard line.prefix(256).range(of: metaMarker) != nil,
+                  let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  let meta = obj["payload"] as? [String: Any] else { return false }
+            guard meta["thread_source"] as? String != "guardian_review" else { return false }
+            let created = TimestampReader().read(meta["timestamp"] as? String ?? "")
+            let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            let path = canonicalRoot(meta["cwd"] as? String ?? "")
+            result = Session(agent: .codex, uuid: id, title: titleOrFallback(title ?? ""), roots: path.map { [$0] } ?? [],
+                created: created, updated: modified ?? created ?? .distantPast, archived: archived,
+                isChild: meta["source"] is [String: Any], projectID: nil, sourceFile: file)
+            return false
+        }
+        return result
+    }
+
+    static func usage(in session: Session) throws -> Metering {
+        let clock = TimestampReader()
+        var meter = Metering(), previous: Int?
+        try readLines(session.sourceFile) { line in
+            let prefix = line.prefix(512)
+            guard prefix.range(of: eventMarker) != nil, prefix.range(of: usageMarker) != nil,
+                  let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any], obj["type"] as? String == "event_msg",
+                  let payload = obj["payload"] as? [String: Any], payload["type"] as? String == "token_count",
+                  let stamp = obj["timestamp"] as? String, let at = clock.read(stamp) else { return true }
+            let info = payload["info"] as? [String: Any]
+            let total = (info?["total_token_usage"] as? [String: Any])?["total_tokens"] as? Int
+            let last = (info?["last_token_usage"] as? [String: Any])?["total_tokens"] as? Int
+            var delta = last ?? total ?? 0
+            if let total, let previous, total >= previous { delta = total - previous }
+            if let total { previous = total }
+            // Forks can carry earlier messages and the parent's cumulative baseline.
+            guard at >= (session.created ?? .distantPast) else { return true }
+            if delta > 0 {
+                let key = "\(stamp)/\(total ?? -1)/\(delta)"
+                meter.events.append(UsageEvent(date: at, tokens: delta, requestID: key))
+            }
+            if let limits = payload["rate_limits"] as? [String: Any],
+               (limits["limit_id"] as? String ?? "codex") == "codex" {
+                for field in ["primary", "secondary"] {
+                    guard let window = limits[field] as? [String: Any], let minutes = window["window_minutes"] as? Int,
+                          let used = window["used_percent"] as? Double, (0...100).contains(used) else { continue }
+                    let resets = (window["resets_at"] as? Double).map(Date.init(timeIntervalSince1970:))
+                    meter.record(Quota(minutes: minutes, usedPercent: used, resets: resets, observed: at))
+                }
+            }
+            return true
+        }
+        return meter
+    }
+
+    static func messages(in session: Session) throws -> [Message] {
+        var messages: [Message] = []
+        var lastWasItem: Bool?
+        let item = Data("response_item".utf8), message = Data("\"message\"".utf8)
+        let user = Data("\"user\"".utf8), assistant = Data("\"assistant\"".utf8)
+        let userEvent = Data("user_message".utf8), agentEvent = Data("agent_message".utf8)
+        try readLines(session.sourceFile) { line in
+            let prefix = line.prefix(512)
+            let isItem = prefix.range(of: item) != nil && prefix.range(of: message) != nil &&
+                (prefix.range(of: user) != nil || prefix.range(of: assistant) != nil)
+            let isEvent = prefix.range(of: eventMarker) != nil && (prefix.range(of: userEvent) != nil || prefix.range(of: agentEvent) != nil)
+            guard isItem || isEvent, let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  let payload = obj["payload"] as? [String: Any], let type = payload["type"] as? String else { return true }
+            let text: String, isUser: Bool, fromItem: Bool
+            if obj["type"] as? String == "response_item", type == "message",
+               let role = payload["role"] as? String, ["user", "assistant"].contains(role),
+               let content = payload["content"] as? [[String: Any]] {
+                text = content.compactMap { block -> String? in
+                    guard let kind = block["type"] as? String, ["input_text", "output_text", "text"].contains(kind) else { return nil }
+                    return block["text"] as? String
+                }.joined(separator: "\n")
+                isUser = role == "user"
+                fromItem = true
+                if isUser && (text.hasPrefix("<environment_context>") || text.hasPrefix("# AGENTS.md instructions") || text.hasPrefix("<subagent_notification>")) { return true }
+            } else if obj["type"] as? String == "event_msg", ["user_message", "agent_message"].contains(type),
+                      let body = payload["message"] as? String {
+                text = body
+                isUser = type == "user_message"
+                fromItem = false
+            } else { return true }
+            guard !text.isEmpty else { return true }
+            if let origin = lastWasItem, origin != fromItem, let last = messages.last, last.isUser == isUser && last.text == text {
+                lastWasItem = nil
+                return true
+            }
+            messages.append(Message(id: messages.count, isUser: isUser, text: text))
+            lastWasItem = fromItem
+            return true
+        }
+        return messages
+    }
+}

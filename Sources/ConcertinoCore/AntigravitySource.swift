@@ -1,0 +1,181 @@
+import Foundation
+
+// A bounds-checked reader for the few scalar fields used in Antigravity's local
+// protobuf metadata. Length-delimited fields stay as slices of the original blob.
+struct WireMessage {
+    let data: Data
+    init(_ data: Data) { self.data = data }
+
+    private func varint(_ cursor: inout Int) -> UInt64? {
+        var value: UInt64 = 0
+        for shift in stride(from: 0, through: 63, by: 7) {
+            guard cursor < data.endIndex else { return nil }
+            let byte = data[cursor]
+            cursor += 1
+            if shift == 63 && byte > 1 { return nil }
+            value |= UInt64(byte & 0x7f) << shift
+            if byte < 128 { return value }
+        }
+        return nil
+    }
+
+    private func fields(_ visit: (Int, UInt64?, Data?) -> Bool) {
+        var cursor = data.startIndex
+        while cursor < data.endIndex {
+            guard let tag = varint(&cursor), tag > 0, tag >> 3 <= UInt64(Int32.max) else { return }
+            let number = Int(tag >> 3)
+            switch tag & 7 {
+            case 0:
+                guard let n = varint(&cursor) else { return }
+                if !visit(number, n, nil) { return }
+            case 2:
+                guard let length = varint(&cursor), length <= UInt64(data.endIndex - cursor) else { return }
+                let end = cursor + Int(length)
+                if !visit(number, nil, data[cursor..<end]) { return }
+                cursor = end
+            case 1, 5:
+                let length = tag & 7 == 1 ? 8 : 4
+                guard length <= data.endIndex - cursor else { return }
+                cursor += length
+            default: return
+            }
+        }
+    }
+    func integer(_ field: Int) -> Int? {
+        var result: Int?
+        fields { n, value, _ in
+            if n == field, let value { result = Int(exactly: value); return false }
+            return true
+        }
+        return result
+    }
+    func message(_ field: Int) -> WireMessage? {
+        var result: WireMessage?
+        fields { n, _, bytes in
+            if n == field, let bytes { result = WireMessage(bytes); return false }
+            return true
+        }
+        return result
+    }
+    func messages(_ field: Int) -> [WireMessage] {
+        var result: [WireMessage] = []
+        fields { n, _, bytes in
+            if n == field, let bytes { result.append(WireMessage(bytes)) }
+            return true
+        }
+        return result
+    }
+    func text(_ field: Int) -> String? {
+        guard let bytes = message(field)?.data else { return nil }
+        return String(data: bytes, encoding: .utf8)
+    }
+    var timestamp: Date? {
+        guard let seconds = integer(1), seconds > 0 else { return nil }
+        return Date(timeIntervalSince1970: Double(seconds) + Double(integer(2) ?? 0) / 1e9)
+    }
+}
+
+enum AntigravitySource {
+    struct FolderConfig: Decodable {
+        struct Resources: Decodable {
+            struct Resource: Decodable {
+                struct GitFolder: Decodable { let folderUri: String? }
+                let folderUri: String?
+                let gitFolder: GitFolder?
+            }
+            let resources: [Resource]?
+        }
+        let id: String
+        let projectResources: Resources?
+    }
+
+    static func index(at root: URL) -> SourceIndex {
+        var index = SourceIndex()
+        let fm = FileManager.default
+        let config = root.deletingLastPathComponent().appendingPathComponent("config/projects")
+        var projectPaths: [String: [String]] = [:]
+        for file in (try? fm.contentsOfDirectory(at: config, includingPropertiesForKeys: nil)) ?? [] {
+            guard let data = try? Data(contentsOf: file), let project = try? JSONDecoder().decode(FolderConfig.self, from: data) else { continue }
+            let roots = (project.projectResources?.resources ?? []).compactMap { canonicalRoot($0.folderUri ?? $0.gitFolder?.folderUri ?? "") }
+            index.registered.formUnion(roots)
+            projectPaths[project.id] = roots
+        }
+        let database = root.appendingPathComponent("conversation_summaries.db")
+        guard fm.fileExists(atPath: database.path) else {
+            if fm.fileExists(atPath: root.appendingPathComponent("conversations").path) {
+                index.issues.append("This version does not contain a conversation_summaries.db index.")
+            }
+            return index
+        }
+        do {
+            let db = try ReadDatabase(database)
+            let columns = try db.columns("conversation_summaries")
+            let parent = columns.contains("parent_conversation_id") ? "parent_conversation_id" : "''"
+            let project = columns.contains("project_id") ? "project_id" : "''"
+            try db.rows("SELECT conversation_id, title, workspace_uris, strftime('%s', last_modified_time), \(project), \(parent) FROM conversation_summaries") { row in
+                guard let uuid = UUID(uuidString: row.string(0))?.uuidString.lowercased() else { return }
+                let raw = row.string(2)
+                let uris = (try? JSONDecoder().decode([String].self, from: Data(raw.utf8))) ?? [raw]
+                let direct = uris.compactMap(canonicalRoot)
+                let pid = row.string(4), roots = direct.isEmpty ? projectPaths[pid] ?? [] : direct
+                let file = root.appendingPathComponent("conversations/\(uuid).db")
+                let updated = Date(timeIntervalSince1970: Double(row.number(3)))
+                index.sessions.append(Session(agent: .antigravity, uuid: uuid,
+                    title: row.string(1).isEmpty ? "Untitled session" : row.string(1), roots: roots,
+                    created: nil, updated: updated, archived: false,
+                    isChild: !row.string(5).isEmpty, projectID: pid, sourceFile: file))
+            }
+            index.available = true
+        } catch { index.issues.append(error.localizedDescription) }
+        return index
+    }
+
+    static func created(in db: ReadDatabase) throws -> Date? {
+        var date: Date?
+        try db.rows("SELECT metadata FROM steps WHERE metadata IS NOT NULL ORDER BY idx LIMIT 1") {
+            date = WireMessage($0.bytes(0)).message(1)?.timestamp
+        }
+        return date
+    }
+
+    static func usage(in db: ReadDatabase) throws -> Metering {
+        var meter = Metering()
+        // CortexStepMetadata.model_usage is the same request also stored in gen_metadata.
+        // Read once. Output already includes the thinking and response subtotals.
+        try db.rows("SELECT metadata FROM steps WHERE metadata IS NOT NULL ORDER BY idx") { row in
+            let meta = WireMessage(row.bytes(0))
+            guard let usage = meta.message(9) else { return }
+            let pieces = [2, 3, 4, 5].compactMap(usage.integer)
+            guard pieces.allSatisfy({ $0 <= Int(Int32.max) }) else { return }
+            let tokens = pieces.reduce(0, +)
+            guard tokens > 0 else { return }
+            guard let date = meta.message(8)?.timestamp ?? meta.message(7)?.timestamp ?? meta.message(1)?.timestamp else {
+                meter.unattributed += tokens
+                return
+            }
+            let key = [11, 12, 7].compactMap(usage.text).first { !$0.isEmpty }
+            meter.events.append(UsageEvent(date: date, tokens: tokens, requestID: key))
+        }
+        return meter
+    }
+
+    static func messages(in session: Session) throws -> [Message] {
+        let db = try ReadDatabase(session.sourceFile)
+        var messages: [Message] = []
+        try db.rows("SELECT idx, step_payload FROM steps WHERE step_payload IS NOT NULL ORDER BY idx") { r in
+            let step = WireMessage(r.bytes(1))
+            let text: String?
+            let isUser: Bool
+            if let input = step.message(19) {
+                let parts = input.messages(3).compactMap { $0.text(1) }.joined(separator: "\n")
+                text = parts.isEmpty ? input.text(1) ?? input.text(2) : parts
+                isUser = true
+            } else if let response = step.message(20) {
+                text = [response.text(8), response.text(1)].compactMap { $0 }.first { !$0.isEmpty }
+                isUser = false
+            } else { return }
+            if let text, !text.isEmpty { messages.append(Message(id: Int(r.number(0)), isUser: isUser, text: text)) }
+        }
+        return messages
+    }
+}

@@ -1,0 +1,157 @@
+import Foundation
+
+public enum Agent: String, CaseIterable, Codable, Sendable {
+    case codex, antigravity
+
+    public var name: String { self == .codex ? "ChatGPT (Codex)" : "Antigravity" }
+}
+
+public struct Session: Identifiable, Hashable, Sendable {
+    public let agent: Agent
+    public let uuid: String
+    public let title: String
+    public let roots: [String]
+    public internal(set) var created: Date?
+    public let updated: Date
+    public let archived: Bool
+    public let isChild: Bool
+    public let projectID: String?
+    public let sourceFile: URL
+    public var id: String { "\(agent.rawValue)/\(uuid)" }
+    public var link: URL { URL(string: "concertino://session/\(id)")! }
+
+    public var originalLink: URL? {
+        if agent == .codex { return URL(string: "codex://threads/\(uuid)") }
+        guard let projectID, !projectID.isEmpty else { return nil }
+        var link = URLComponents()
+        link.scheme = "antigravity"
+        link.host = "open"
+        link.queryItems = [URLQueryItem(name: "project", value: projectID)]
+        return link.url
+    }
+
+    public static func id(from link: URL) -> String? {
+        let parts = link.pathComponents.filter { $0 != "/" }
+        guard link.scheme?.lowercased() == "concertino", link.host?.lowercased() == "session",
+              link.user == nil, link.password == nil, link.port == nil,
+              link.query == nil, link.fragment == nil, parts.count == 2,
+              let agent = Agent(rawValue: parts[0]), let uuid = UUID(uuidString: parts[1])
+        else { return nil }
+        return "\(agent.rawValue)/\(uuid.uuidString.lowercased())"
+    }
+}
+
+public struct Project: Identifiable, Hashable, Sendable {
+    public let path: String
+    public let agents: Set<Agent>
+    public let sessions: [Session]
+    public var id: String { path }
+    public var name: String { path.isEmpty ? "No project" : URL(fileURLWithPath: path).lastPathComponent }
+}
+
+public struct UsageEvent: Codable, Hashable, Sendable {
+    public let date: Date
+    public let tokens: Int
+    let requestID: String?
+}
+
+public struct Quota: Codable, Hashable, Sendable {
+    public let minutes: Int
+    public let usedPercent: Double
+    public let resets: Date?
+    public let observed: Date
+    public let group: String
+    public let source: String
+
+    public init(minutes: Int, usedPercent: Double, resets: Date?, observed: Date, group: String = "", source: String = "Codex") {
+        self.minutes = minutes
+        self.usedPercent = usedPercent
+        self.resets = resets
+        self.observed = observed
+        self.group = group
+        self.source = source
+    }
+}
+
+struct Metering: Sendable {
+    var events: [UsageEvent] = []
+    var quotas: [Int: Quota] = [:]
+    var unattributed = 0
+
+    mutating func record(_ quota: Quota) {
+        if let previous = quotas[quota.minutes], previous.observed > quota.observed { return }
+        quotas[quota.minutes] = quota
+    }
+
+}
+
+public struct Profile: Sendable {
+    public var events: [UsageEvent] = []
+    public var quotas: [Quota] = []
+    public var sessions = 0
+    public var issues: [String] = []
+    public var available = false
+    public var unattributed = 0
+
+    public func tokens(since start: Date, through end: Date) -> Int {
+        events.lazy.filter { $0.date > start && $0.date <= end }.reduce(0) { $0 + $1.tokens }
+    }
+
+}
+
+public struct Library: Sendable {
+    public var profiles: [Agent: Profile] = [:]
+    public var sessions: [Session] = []
+    public var projects: [Project] = []
+    public var refreshed: Date
+    public init(refreshed: Date = Date()) { self.refreshed = refreshed }
+}
+
+public struct Message: Identifiable, Sendable {
+    public let id: Int
+    public let isUser: Bool
+    public let text: String
+}
+
+func canonicalRoot(_ value: String) -> String? {
+    let path: String
+    if value.hasPrefix("file:") {
+        guard let url = URL(string: value), url.isFileURL,
+              url.host == nil || url.host == "" || url.host == "localhost" else { return nil }
+        path = url.path
+    } else { path = (value as NSString).expandingTildeInPath }
+    guard path.hasPrefix("/") else { return nil }
+    return URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+}
+
+func groupProjects(_ sessions: [Session], registered: [String: Set<Agent>]) -> [Project] {
+    let agents = registered.filter { path, _ in
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+    var byPath: [String: [Session]] = [:]
+    for session in sessions {
+        for path in Set(session.roots) where agents[path]?.contains(session.agent) == true {
+            byPath[path, default: []].append(session)
+        }
+    }
+    return agents.map { Project(path: $0.key, agents: $0.value, sessions: byPath[$0.key] ?? []) }
+        .sorted { lhs, rhs in
+            if lhs.agents.count != rhs.agents.count { return lhs.agents.count > rhs.agents.count }
+            let a = lhs.sessions.first?.updated ?? .distantPast, b = rhs.sessions.first?.updated ?? .distantPast
+            return a == b ? lhs.path < rhs.path : a > b
+        }
+}
+
+public struct SessionPair: Codable, Hashable, Sendable {
+    public let first: String
+    public let second: String
+    public init(_ a: String, _ b: String) {
+        first = min(a, b)
+        second = max(a, b)
+    }
+    public func partner(of id: String) -> String? {
+        if id == first { return second }
+        return id == second ? first : nil
+    }
+}
