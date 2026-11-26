@@ -10,6 +10,7 @@ enum Route: Hashable {
 final class AppStore: ObservableObject {
     @Published var library = Library()
     @Published var route: Route? = .profile(.codex)
+    @Published var projectFilters: [String: SessionFilter] = [:]
     @Published private(set) var trail: [String] = []
     @Published private(set) var loading = false
     @Published private(set) var ready = false

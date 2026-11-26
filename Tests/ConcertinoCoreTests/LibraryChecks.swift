@@ -88,6 +88,8 @@ private enum LibraryChecks {
         try database(agIndex, """
             CREATE TABLE conversation_summaries (conversation_id TEXT,title TEXT,workspace_uris TEXT,last_modified_time TEXT,project_id TEXT,parent_conversation_id TEXT);
             INSERT INTO conversation_summaries VALUES ('\(two)','Antigravity sample',\(sqlString(uri)),'\(iso.string(from: now))','project A','');
+            CREATE VIRTUAL TABLE conversations_fts USING fts5(conversation_id UNINDEXED, archived UNINDEXED, body);
+            INSERT INTO conversations_fts VALUES ('\(two)',1,'first chunk'), ('\(two)',1,'second chunk');
             """)
         let agFile = agFiles.appendingPathComponent(two + ".db")
         let usage = integer(2, 100) + integer(3, 20) + integer(4, 5) + integer(5, 30) + integer(9, 10) + string(11, "synthetic-response")
@@ -103,6 +105,21 @@ private enum LibraryChecks {
         let library = await scanner.scan(now: now)
         try check(library.projects.count == 1 && library.projects[0].agents.count == 2, "path, escaped URI and symlink must join")
         try check(library.projects[0].sessions.count == 2, "both agents' sessions should be visible")
+        var filter = SessionFilter()
+        try check(library.sessions.filter(filter.matches).map(\.uuid) == [one], "projects default to active main sessions")
+        filter.status = .archived
+        try check(library.sessions.filter(filter.matches).map(\.uuid) == [two], "read archived Antigravity conversations without duplicating chunks")
+        filter.agent = .codex
+        try check(library.sessions.filter(filter.matches).isEmpty, "combine agent and archive filters")
+        filter.status = .all
+        try check(library.sessions.filter(filter.matches).map(\.uuid) == [one], "all statuses still respect the agent filter")
+        let child = Session(agent: .codex, uuid: UUID().uuidString, title: "Child", roots: [], created: now,
+                            updated: now, archived: true, isChild: true, projectID: nil, sourceFile: rollout)
+        try check(!filter.matches(child), "subagents are hidden by default")
+        filter.includesSubagents = true
+        try check(filter.matches(child), "subagents can be included alongside the other filters")
+        filter.status = .active
+        try check(!filter.matches(child), "an archived child does not leak into the active filter")
         guard let cp = library.profiles[.codex], let ap = library.profiles[.antigravity] else { throw CheckFailed("two profiles") }
         try check(cp.tokens(since: now.addingTimeInterval(-18000), through: now) == 25, "duplicate counters and exact boundary")
         try check(cp.tokens(since: now.addingTimeInterval(-604800), through: now) == 105, "weekly delta excludes baseline and future events")

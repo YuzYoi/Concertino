@@ -41,6 +41,27 @@ public struct Session: Identifiable, Hashable, Sendable {
     }
 }
 
+public struct SessionFilter: Equatable, Sendable {
+    public enum Status: String, CaseIterable, Sendable {
+        case active = "Active"
+        case archived = "Archived"
+        case all = "All sessions"
+    }
+    public var agent: Agent?
+    public var status: Status = .active
+    public var includesSubagents = false
+    public init() {}
+
+    public func matches(_ session: Session) -> Bool {
+        guard (agent == nil || agent == session.agent), (includesSubagents || !session.isChild) else { return false }
+        switch status {
+        case .active: return !session.archived
+        case .archived: return session.archived
+        case .all: return true
+        }
+    }
+}
+
 public struct Project: Identifiable, Hashable, Sendable {
     public let path: String
     public let agents: Set<Agent>

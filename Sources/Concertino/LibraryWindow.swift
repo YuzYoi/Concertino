@@ -8,6 +8,31 @@ enum Surface {
     static let rule = Color.primary.opacity(0.09)
 }
 
+extension View {
+    func libraryControlSurface() -> some View {
+        padding(.horizontal, 9).frame(height: 30)
+            .background(Surface.selection.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+struct LibrarySearchField: View {
+    let label: String
+    @Binding var text: String
+    @FocusState.Binding var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            TextField("", text: $text)
+                .textFieldStyle(.plain).focused($focused).accessibilityLabel(label)
+            if !text.isEmpty {
+                Button { text = ""; focused = true } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Clear search")
+            }
+        }.font(.system(size: 12)).libraryControlSurface()
+    }
+}
+
 struct RailButton<Content: View>: View {
     var selected = false
     let action: () -> Void
@@ -51,14 +76,8 @@ struct LibraryView: View {
                 Image(nsImage: ScoreMark.image(size: NSSize(width: 22, height: 22)))
                 Text("Concertino").font(.system(size: 16, weight: .semibold))
             }.padding(.horizontal, 17).padding(.top, 7).padding(.bottom, 16)
-            HStack(spacing: 7) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField("", text: $searching)
-                    .textFieldStyle(.plain).focused($searchFocus)
-                    .accessibilityLabel("Search projects or sessions")
-                if !searching.isEmpty { Button { searching = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain) }
-            }.font(.system(size: 12)).padding(.horizontal, 9).frame(height: 30)
-                .background(Surface.selection.opacity(0.55), in: RoundedRectangle(cornerRadius: 8)).padding(.horizontal, 11)
+            LibrarySearchField(label: "Search projects or sessions", text: $searching, focused: $searchFocus)
+                .padding(.horizontal, 11)
             ScrollView {
                 VStack(alignment: .leading, spacing: 3) {
                     if searching.isEmpty {

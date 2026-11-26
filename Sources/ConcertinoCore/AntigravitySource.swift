@@ -112,7 +112,18 @@ enum AntigravitySource {
             let columns = try db.columns("conversation_summaries")
             let parent = columns.contains("parent_conversation_id") ? "parent_conversation_id" : "''"
             let project = columns.contains("project_id") ? "project_id" : "''"
-            try db.rows("SELECT conversation_id, title, workspace_uris, strftime('%s', last_modified_time), \(project), \(parent) FROM conversation_summaries") { row in
+            let archiveFlag = columns.contains("archived") ? "archived" : "0"
+            var archivedIDs: Set<String> = []
+            // Antigravity 2.x stores the archive flag on the conversation's search chunks.
+            // Older local indexes can lack the search table entirely.
+            if !columns.contains("archived"), (try? db.columns("conversations_fts"))?.contains("archived") == true {
+                do {
+                    try db.rows("SELECT DISTINCT conversation_id FROM conversations_fts WHERE archived = 1") {
+                        archivedIDs.insert($0.string(0).lowercased())
+                    }
+                } catch { index.issues.append("The Antigravity archive index could not be read.") }
+            }
+            try db.rows("SELECT conversation_id, title, workspace_uris, strftime('%s', last_modified_time), \(project), \(parent), \(archiveFlag) FROM conversation_summaries") { row in
                 guard let uuid = UUID(uuidString: row.string(0))?.uuidString.lowercased() else { return }
                 let raw = row.string(2)
                 let uris = (try? JSONDecoder().decode([String].self, from: Data(raw.utf8))) ?? [raw]
@@ -122,7 +133,7 @@ enum AntigravitySource {
                 let updated = Date(timeIntervalSince1970: Double(row.number(3)))
                 index.sessions.append(Session(agent: .antigravity, uuid: uuid,
                     title: row.string(1).isEmpty ? "Untitled session" : row.string(1), roots: roots,
-                    created: nil, updated: updated, archived: false,
+                    created: nil, updated: updated, archived: row.number(6) != 0 || archivedIDs.contains(uuid),
                     isChild: !row.string(5).isEmpty, projectID: pid, sourceFile: file))
             }
             index.available = true

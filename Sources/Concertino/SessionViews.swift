@@ -26,15 +26,52 @@ struct ProjectView: View {
     let project: Project
     @EnvironmentObject private var store: AppStore
     @State private var search = ""
-    @State private var filter: Agent?
-    @State private var children = false
+    @FocusState private var searchFocused: Bool
     @State private var git: GitTree?
     @State private var showingGit = false
+    private var filter: Binding<SessionFilter> {
+        Binding(get: {
+            var current = store.projectFilters[project.path] ?? SessionFilter()
+            if let agent = current.agent, !project.agents.contains(agent) { current.agent = nil }
+            return current
+        }, set: { store.projectFilters[project.path] = $0 })
+    }
     private var visible: [Session] {
-        project.sessions.filter { s in
-            (children || !s.isChild) && (filter == nil || s.agent == filter)
+        let criteria = filter.wrappedValue
+        return project.sessions.filter { s in
+            criteria.matches(s)
                 && (search.isEmpty || s.title.localizedCaseInsensitiveContains(search) || s.uuid.localizedCaseInsensitiveContains(search))
         }
+    }
+    private var filterMenu: some View {
+        Menu {
+            Section("Agent") {
+                Picker("Agent", selection: filter.agent) {
+                    Text("All agents").tag(nil as Agent?)
+                    ForEach(Agent.allCases.filter(project.agents.contains), id: \.self) { agent in
+                        Text(agent.name).tag(Optional(agent))
+                    }
+                }.pickerStyle(.inline).labelsHidden()
+            }
+            Section("Status") {
+                Picker("Status", selection: filter.status) {
+                    ForEach(SessionFilter.Status.allCases, id: \.self) { status in
+                        Text(status.rawValue).tag(status)
+                    }
+                }.pickerStyle(.inline).labelsHidden()
+            }
+            Toggle("Include subagents", isOn: filter.includesSubagents)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: filter.wrappedValue == SessionFilter() ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                Text("Filter")
+            }.font(.system(size: 12))
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .libraryControlSurface()
+        .accessibilityLabel("Filter")
+        .accessibilityValue([filter.wrappedValue.agent?.name ?? "All agents", filter.wrappedValue.status.rawValue,
+                             filter.wrappedValue.includesSubagents ? "Including subagents" : "Main sessions"].joined(separator: ", "))
     }
 
     var body: some View {
@@ -56,18 +93,13 @@ struct ProjectView: View {
             }
             HStack(spacing: 9) {
                 ForEach(Agent.allCases.filter(project.agents.contains), id: \.self) { agent in
-                    HStack(spacing: 4) { Circle().fill(agent.tint).frame(width: 6, height: 6); Text(agent.shortName) }
+                    HStack(spacing: 4) { AgentIcon(agent: agent, size: 13); Text(agent.shortName) }
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Spacer()
-                Toggle("Show subagents", isOn: $children).toggleStyle(.checkbox).font(.caption)
             }
-            HStack {
-                TextField("Search by session title or ID", text: $search).textFieldStyle(.roundedBorder)
-                Picker("Agent", selection: $filter) {
-                    Text("All agents").tag(nil as Agent?)
-                    ForEach(Agent.allCases, id: \.self) { Text($0.shortName).tag(Optional($0)) }
-                }.labelsHidden().fixedSize()
+            HStack(spacing: 7) {
+                LibrarySearchField(label: "Search sessions by title or ID", text: $search, focused: $searchFocused)
+                filterMenu
             }
             Divider()
             if visible.isEmpty {
