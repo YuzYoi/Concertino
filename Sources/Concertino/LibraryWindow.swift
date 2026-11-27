@@ -88,7 +88,7 @@ struct LibraryView: View {
 
     private struct Arrival: Equatable {
         let page: Page
-        let offset: CGSize
+        let offsetX: CGFloat
     }
 
     @Environment(\.appLanguage) private var lang
@@ -100,13 +100,14 @@ struct LibraryView: View {
     @ViewState private var enteredLink = ""
     @ViewState private var sidebar = true
     @ViewState private var narrowDetail = true
-    @ViewState private var refreshTurn = 0
+    @ViewState private var refreshSpinStart = -TimeInterval.infinity
     @ViewState private var arrival: Arrival?
     @FocusState private var searchFocus: Bool
     private let railWidth: CGFloat = 214
     private let toggleWidth: CGFloat = 24
     private let collapsedToggleLeading: CGFloat = 82
     private let headerHeight: CGFloat = 45
+    private static let refreshSpinDuration: TimeInterval = 0.56
 
     private var projects: [Project] {
         store.library.projects.filter { searching.isEmpty || $0.name.localizedCaseInsensitiveContains(searching) || $0.path.localizedCaseInsensitiveContains(searching) }
@@ -134,19 +135,22 @@ struct LibraryView: View {
     }
 
     private func refresh() {
-        if !reduceMotion { refreshTurn += 1 }
+        let now = ProcessInfo.processInfo.systemUptime
+        if !reduceMotion, now - refreshSpinStart >= Self.refreshSpinDuration { refreshSpinStart = now }
         store.refresh()
     }
 
     private var refreshGlyph: some View {
-        RefreshArrow()
-            .stroke(style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round))
+        Image(systemName: "arrow.clockwise")
             .frame(width: 18, height: 18)
-            .keyframeAnimator(initialValue: 0.0, trigger: refreshTurn) { arrow, angle in
-                arrow.rotationEffect(.degrees(angle))
+            .keyframeAnimator(initialValue: 0.0, trigger: refreshSpinStart) { arrow, angle in
+                // Rotate about the center of the SF Symbol's arc, below the arrowhead.
+                arrow.rotationEffect(.degrees(angle), anchor: UnitPoint(x: 0.49, y: 0.56))
             } keyframes: { _ in
-                LinearKeyframe(60, duration: 0.23, timingCurve: .easeInOut)
-                LinearKeyframe(0, duration: 0.22, timingCurve: .easeInOut)
+                MoveKeyframe(0.0)
+                LinearKeyframe(360.0, duration: Self.refreshSpinDuration,
+                               timingCurve: .bezier(startControlPoint: .init(x: 0.52, y: 0),
+                                                    endControlPoint: .init(x: 0.26, y: 1)))
             }
     }
 
@@ -301,7 +305,7 @@ struct LibraryView: View {
 
     private var detailPane: some View {
         let activePage = arrival?.page ?? page
-        let offset = reduceMotion ? CGSize.zero : arrival?.offset ?? .zero
+        let offsetX = reduceMotion ? 0 : arrival?.offsetX ?? 0
         return ZStack {
             detail(for: activePage)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -309,21 +313,14 @@ struct LibraryView: View {
                 .transition(.identity)
         }
         .keyframeAnimator(initialValue: 0.0, trigger: arrival) { content, amount in
-            content.offset(x: offset.width * amount, y: offset.height * amount)
+            content.offset(x: offsetX * amount)
         } keyframes: { _ in
             MoveKeyframe(1.0)
             LinearKeyframe(0.0, duration: 0.18, timingCurve: .easeOut)
         }
         .onChange(of: page, initial: true) { old, new in
-            let offset: CGSize
-            if old == new {
-                offset = .zero
-            } else if old.depth == new.depth {
-                offset = CGSize(width: 0, height: 5)
-            } else {
-                offset = CGSize(width: new.depth > old.depth ? 8 : -8, height: 0)
-            }
-            arrival = Arrival(page: new, offset: offset)
+            let depthChange = new.depth - old.depth
+            arrival = Arrival(page: new, offsetX: CGFloat(depthChange.signum()) * 8)
         }
     }
 
@@ -348,22 +345,5 @@ struct LibraryView: View {
             if let project = store.library.projects.first(where: { $0.path == path }) { ProjectView(project: project) }
         case nil: ContentUnavailableView(lang.text("Select an agent or project"), systemImage: "sidebar.left")
         }
-    }
-}
-
-private struct RefreshArrow: Shape {
-    func path(in rect: CGRect) -> Path {
-        let side = min(rect.width, rect.height)
-        let center = CGPoint(x: rect.midX, y: rect.midY)
-        let radius = side * 0.38
-        let diagonal = radius / CGFloat(2).squareRoot()
-        let tip = CGPoint(x: center.x + diagonal, y: center.y - diagonal)
-        let wing = side * 0.15
-        var path = Path()
-        path.addArc(center: center, radius: radius, startAngle: .degrees(8), endAngle: .degrees(315), clockwise: false)
-        path.move(to: CGPoint(x: tip.x - wing, y: tip.y))
-        path.addLine(to: tip)
-        path.addLine(to: CGPoint(x: tip.x, y: tip.y - wing))
-        return path
     }
 }
