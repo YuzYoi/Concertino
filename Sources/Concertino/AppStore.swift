@@ -4,13 +4,15 @@ import ConcertinoCore
 enum Route: Hashable {
     case profile(Agent)
     case project(String)
+    case chats
 }
 
 @MainActor
 final class AppStore: ObservableObject {
     @Published var library = Library()
     @Published var route: Route? = .profile(.codex)
-    @Published var projectFilters: [String: SessionFilter] = [:]
+    @Published var sessionFilters: [Route: SessionFilter] = [:]
+    @Published var sessionSearches: [Route: String] = [:]
     @Published private(set) var trail: [String] = []
     @Published private(set) var loading = false
     @Published private(set) var ready = false
@@ -125,7 +127,9 @@ final class AppStore: ObservableObject {
             alert = "This session could not be found on this Mac."
             return
         }
-        if let project = library.projects.first(where: { $0.sessions.contains(session) }) {
+        if session.isProjectless {
+            select(.chats)
+        } else if let project = library.projects.first(where: { $0.sessions.contains(session) }) {
             select(.project(project.path))
         } else { select(.profile(session.agent)) }
         show(session)

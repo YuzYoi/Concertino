@@ -15,6 +15,11 @@
 - Browse both agents’ chats in one project. Active hides archived chats and Codex side chats. Filters can show all sessions or include subagents.
 - Concertino matches registered folders by their resolved paths and indexes Codex conversations by thread ID. The parent-thread field identifies side chats.
 
+### Chats
+
+- Browse conversations outside projects in order of recent activity. Search by title or session ID and filter by agent, status, or subagent.
+- Concertino uses the Codex desktop app’s projectless thread list and Antigravity’s `outside-of-project` marker to identify these conversations.
+
 ### Linked sessions
 
 - Pair a Codex chat with an Antigravity chat in the same project. Either agent can look up the other conversation.

@@ -253,6 +253,16 @@ private enum LibraryChecks {
         try line(-1, noWindows).write(to: otherLog, atomically: true, encoding: .utf8)
         let cleared = await scanner.scan(now: now)
         try check(cleared.profiles[.codex]?.quotas.isEmpty == true, "an explicit empty report clears earlier windows across sessions")
+
+        let chat = UUID().uuidString.lowercased()
+        let orphan = UUID().uuidString.lowercased()
+        try database(agIndex, """
+            INSERT INTO conversation_summaries VALUES ('\(chat)','Chat',\(sqlString(uri)),'\(iso.string(from: now))','outside-of-project','');
+            INSERT INTO conversation_summaries VALUES ('\(orphan)','Old project','[]','\(iso.string(from: now))','removed-project','');
+            """)
+        let standalone = AntigravitySource.index(at: ag)
+        try check(standalone.sessions.filter(\.isProjectless).map(\.uuid) == [chat], "only the native Antigravity marker identifies a chat")
+        try check(standalone.sessions.first { $0.uuid == chat }?.roots == [], "a chat's working directory must not create a project membership")
     }
 
     static func codexSessionVisibility() throws {
@@ -292,13 +302,16 @@ private enum LibraryChecks {
             filter.status = .archived
             try check(index.sessions.filter(filter.matches).isEmpty, "hiding a side chat does not archive it")
         }
+        try JSONEncoder().encode(["projectless-thread-ids": [side, fork.uppercased()]]).write(to: root.appendingPathComponent(".codex-global-state.json"))
         try checkFilters() // Rollout-only installation.
+        try check(Set(CodexSource.index(at: root).sessions.filter(\.isProjectless).map(\.uuid)) == [side, fork], "match explicitly marked rollout-only chats by UUID")
         let state = root.appendingPathComponent("state_5.sqlite")
         try database(state, """
             CREATE TABLE threads (id TEXT,title TEXT,cwd TEXT,created_at INTEGER,updated_at INTEGER,rollout_path TEXT,source TEXT);
             INSERT INTO threads VALUES ('\(side)','Side','',0,0,\(sqlString(sideLog.path)),'vscode');
             """)
         try checkFilters() // Older SQLite schema uses the rollout marker.
+        try check(CodexSource.index(at: root).sessions.filter(\.isProjectless).map(\.uuid) == [side], "a leftover log and old projectless ID cannot restore a chat removed from the desktop index")
         try database(state, """
             ALTER TABLE threads ADD COLUMN attached_thread_parent_id TEXT;
             UPDATE threads SET attached_thread_parent_id = '\(parent)' WHERE id = '\(side)';
@@ -313,6 +326,15 @@ private enum LibraryChecks {
         let active = CodexSource.index(at: root).sessions.filter(SessionFilter().matches)
         try check(active.map(\.uuid).sorted() == [fork, other].sorted(),
                   "distinct threads with the same title and timestamp remain visible")
+        try database(state, """
+            ALTER TABLE threads ADD COLUMN project_id TEXT;
+            UPDATE threads SET cwd=\(sqlString(root.path));
+            UPDATE threads SET project_id='new-project' WHERE id='\(side)';
+            """)
+        let classified = CodexSource.index(at: root).sessions
+        try check(classified.filter(\.isProjectless).map(\.uuid) == [fork], "honor current project assignment over a stale chat marker")
+        let projects = groupProjects(classified, registered: [root.path: [.codex]])
+        try check(!projects.flatMap(\.sessions).contains(where: \.isProjectless), "a projectless chat cannot also appear under its working directory")
     }
 
     static func checkSessionHooks(_ library: Library, home: URL, codex: String, antigravity: String) throws {

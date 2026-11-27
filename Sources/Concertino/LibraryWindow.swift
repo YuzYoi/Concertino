@@ -115,7 +115,11 @@ struct LibraryView: View {
     private var results: [Session] {
         guard !searching.isEmpty else { return [] }
         let ids = Set(store.library.projects.flatMap { $0.sessions.map(\.id) })
-        return Array(store.library.sessions.lazy.filter { ids.contains($0.id) && $0.title.localizedCaseInsensitiveContains(searching) }.prefix(24))
+        let chatsFilter = store.sessionFilters[.chats] ?? SessionFilter()
+        return Array(store.library.sessions.lazy.filter {
+            (ids.contains($0.id) || ($0.isProjectless && chatsFilter.matches($0)))
+                && ($0.title.localizedCaseInsensitiveContains(searching) || $0.uuid.localizedCaseInsensitiveContains(searching))
+        }.prefix(24))
     }
     private func setSidebar(_ visible: Bool) {
         guard sidebar != visible else { return }
@@ -195,6 +199,10 @@ struct LibraryView: View {
                                 AgentIcon(agent: agent, size: 18); Text(agent.name)
                             }
                         }
+                        RailButton(selected: store.route == .chats, action: { store.select(.chats) }) {
+                            Image(systemName: "bubble.left.and.bubble.right").frame(width: 18)
+                            Text(lang.text("Chats"))
+                        }.padding(.top, 12)
                     }
                     section("Projects")
                     ForEach(projects) { project in
@@ -212,7 +220,10 @@ struct LibraryView: View {
                     if !results.isEmpty {
                         section("Sessions")
                         ForEach(results) { session in
-                            RailButton(action: { store.show(session) }) { Image(systemName: "bubble.left"); Text(session.title).lineLimit(1) }
+                            RailButton(action: {
+                                if session.isProjectless { store.select(.chats) }
+                                store.show(session)
+                            }) { Image(systemName: "bubble.left"); Text(session.title).lineLimit(1) }
                         }
                     }
                 }.padding(.horizontal, 8)
@@ -230,7 +241,7 @@ struct LibraryView: View {
     }
     private var crumb: String {
         if !store.trail.isEmpty { return "Sessions" }
-        switch store.route { case .project: return "Projects"; default: return "Usage" }
+        switch store.route { case .project: return "Projects"; case .chats: return "Sessions"; default: return "Usage" }
     }
     private func columns(windowWidth: CGFloat) -> some View {
         HStack(spacing: 0) {
@@ -341,8 +352,9 @@ struct LibraryView: View {
     @ViewBuilder private func rootPage(_ route: Route?) -> some View {
         switch route {
         case .profile(let agent): ProfileView(agent: agent)
+        case .chats: SessionListView(project: nil)
         case .project(let path):
-            if let project = store.library.projects.first(where: { $0.path == path }) { ProjectView(project: project) }
+            if let project = store.library.projects.first(where: { $0.path == path }) { SessionListView(project: project) }
         case nil: ContentUnavailableView(lang.text("Select an agent or project"), systemImage: "sidebar.left")
         }
     }

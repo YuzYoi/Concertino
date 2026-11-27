@@ -18,6 +18,7 @@ public struct Session: Identifiable, Hashable, Sendable {
     public let isSideChat: Bool
     public let projectID: String?
     public let sourceFile: URL
+    public internal(set) var isProjectless = false
     public var id: String { "\(agent.rawValue)/\(uuid)" }
     public var link: URL { URL(string: "concertino://session/\(id)")! }
 
