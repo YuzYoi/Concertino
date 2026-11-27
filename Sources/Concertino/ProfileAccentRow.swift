@@ -21,7 +21,7 @@ struct ProfileAccentRow: View {
     @ViewState private var draft: String?
     @ViewState private var showHexError = false
 
-    private var rgb: Int { accent.rgb(for: agent) }
+    private var rgb: Int { accent.rgb }
     private var hex: String { ProfileAccent.hex(rgb) }
 
     var body: some View {
@@ -56,12 +56,12 @@ struct ProfileAccentRow: View {
                     hexFocused = false
                     draft = nil
                     showHexError = false
-                    accent.select(preset, for: agent)
+                    accent.select(preset)
                     editingPalette = preset == .custom ? agent : nil
                 }
             )) {
                 ForEach(ProfileAccent.Preset.allCases, id: \.self) { preset in
-                    if let value = preset.rgb(for: agent) {
+                    if let value = preset.rgb {
                         Label { Text(lang.text(preset.rawValue)) } icon: { Self.menuDot(value) }.tag(preset)
                     } else {
                         Text(lang.text(preset.rawValue)).tag(preset)
@@ -70,15 +70,19 @@ struct ProfileAccentRow: View {
             }.pickerStyle(.inline).labelsHidden()
         } label: {
             HStack(spacing: 6) {
-                Text(lang.text(accent.preset.rawValue)).lineLimit(1)
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)
+                    .frame(width: 11)
+                Text(lang.text(accent.preset.rawValue)).lineLimit(1)
             }
             .font(.system(size: 12))
-            .frame(width: 88, height: 27)
+            .padding(.horizontal, 9)
+            .frame(width: 88, height: 27, alignment: .leading)
             .background(Surface.selection.opacity(0.65), in: Capsule())
             .overlay { Capsule().strokeBorder(Surface.rule) }
+            .contentShape(Capsule())
         }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        .frame(width: 88, height: 27)
         .accessibilityLabel(lang.text("%@ profile color", agent.name))
         .accessibilityValue(lang.text(accent.preset.rawValue))
     }

@@ -40,30 +40,44 @@ private enum LibraryChecks {
         let suite = "io.github.idealstarry.concertino.tests." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        var codex = ProfileAccent.load(for: .codex, from: defaults)
-        try check(codex.preset == .agentDefault && codex.rgb(for: .codex) == 0x3A83F7 &&
-                  ProfileAccent().rgb(for: .antigravity) == 0x34A853, "agent default colors")
+        for agent in Agent.allCases {
+            let fresh = ProfileAccent.load(for: agent, from: defaults)
+            try check(fresh.preset == .blue && fresh.rgb == 0x3566F0, "new profiles select the named Blue preset")
+        }
         defaults.set(["codex": 0x00428A, "antigravity": 0x34A853], forKey: "profileColors")
-        codex = ProfileAccent.load(for: .codex, from: defaults)
-        try check(codex.preset == .custom && ProfileAccent.hex(codex.rgb(for: .codex)) == "#00428A",
-                  "preserve existing colors and leading zeroes")
+        var codex = ProfileAccent.load(for: .codex, from: defaults)
+        try check(codex.preset == .custom && ProfileAccent.hex(codex.rgb) == "#00428A", "preserve legacy custom RGB")
+        try check(ProfileAccent.load(for: .antigravity, from: defaults).preset == .blue, "migrate legacy default green to Blue")
+
+        let legacy = Data(#"{"preset":"Default","customRGB":34192}"#.utf8)
+        defaults.set(legacy, forKey: "profileAccent.antigravity")
         var agy = ProfileAccent.load(for: .antigravity, from: defaults)
-        try check(agy.preset == .agentDefault, "the old brand color retains its default")
-        agy.select(.green, for: .antigravity)
-        let green = agy.rgb(for: .antigravity)
-        agy.select(.custom, for: .antigravity)
-        try check(agy.rgb(for: .antigravity) == green && agy.preset == .custom, "first custom starts at the visible color")
-        agy.setCustom(0)
-        agy.select(.agentDefault, for: .antigravity)
+        try check(agy.preset == .blue, "migrate explicit Default to Blue")
+        agy.select(.custom)
+        try check(agy.preset == .custom && agy.rgb == 34192, "migration retains the previous custom choice")
         agy.save(for: .antigravity, in: defaults)
-        codex.select(.purple, for: .codex)
+
+        codex.select(.purple)
         codex.save(for: .codex, in: defaults)
-        agy = ProfileAccent.load(for: .antigravity, from: defaults)
         codex = ProfileAccent.load(for: .codex, from: defaults)
-        try check(agy.preset == .agentDefault && codex.preset == .purple, "independent saved presets")
-        agy.select(.custom, for: .antigravity)
-        codex.select(.custom, for: .codex)
-        try check(agy.rgb(for: .antigravity) == 0 && codex.rgb(for: .codex) == 0x00428A, "remember each custom after reopening")
+        try check(codex.preset == .purple && codex.rgb == 0xA25BFF, "reopening keeps the selected Purple preset")
+        codex.select(.custom)
+        try check(codex.preset == .custom && codex.rgb == 0x00428A, "switching back recalls the custom color")
+
+        defaults.set(Data(#"{"preset":"Custom","customRGB":10640383}"#.utf8), forKey: "profileAccent.codex")
+        try check(ProfileAccent.load(for: .codex, from: defaults).preset == .purple, "recognize an existing Custom #A25BFF")
+        for preset in ProfileAccent.Preset.allCases {
+            guard let value = preset.rgb else { continue }
+            codex.setCustom(value)
+            codex.save(for: .codex, in: defaults)
+            try check(codex.preset == preset && ProfileAccent.load(for: .codex, from: defaults).preset == preset,
+                      "picker and hex input recognize each exact preset before and after reopening")
+        }
+        codex.setCustom(0xA25BFE)
+        codex.save(for: .codex, in: defaults)
+        codex = ProfileAccent.load(for: .codex, from: defaults)
+        try check(codex.preset == .custom && codex.rgb == 0xA25BFE &&
+                  ProfileAccent.load(for: .antigravity, from: defaults) == agy, "keep distinct custom colors per agent")
         try check(ProfileAccent.parseHex(" #a67df2\n") == 0xA67DF2 && ProfileAccent.parseHex("000001") == 1 &&
                   ["", "#abc", "##123456", "+12345", "FFFFFF00", "00xx00"].allSatisfy { ProfileAccent.parseHex($0) == nil },
                   "normalize six-digit RGB and reject incomplete, signed or alpha values")

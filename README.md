@@ -27,5 +27,5 @@
 
 ### Settings
 
-- Choose English, Simplified Chinese, Traditional Chinese or Japanese, and a preset or custom color for each agent.
+- Choose English, Simplified Chinese, Traditional Chinese or Japanese. Both agents start with Blue and can use their own preset or custom color.
 - The app loads localized strings for the selected language and saves these choices in macOS preferences.
