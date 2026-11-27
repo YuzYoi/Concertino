@@ -43,7 +43,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
                     view.frame = NSRect(x: 0, y: 0, width: 164, height: 24)
                     view.autoresizingMask = [.width]
                     row.view = view
-                    if let q { row.toolTip = "\(q.source == "Manual" ? lang.text("Manual") : q.source) · \(lang.timestamp(q.observed))" }
+                    row.toolTip = q?.observationLabel(in: lang)
                     menu.addItem(row)
                 }
             }

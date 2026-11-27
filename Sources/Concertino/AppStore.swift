@@ -171,6 +171,11 @@ final class AppStore: ObservableObject {
 }
 
 extension Quota {
+    func observationLabel(in lang: AppLanguage) -> String {
+        let name = source == AntigravityDesktop.source ? Agent.antigravity.name : lang.text(source)
+        return "\(name) · \(lang.timestamp(observed))"
+    }
+
     var displayGroup: String {
         switch group.lowercased() {
         case "gemini models": return "Gemini"

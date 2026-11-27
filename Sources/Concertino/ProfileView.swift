@@ -128,7 +128,7 @@ private struct QuotaRow: View {
             ProgressView(value: quota.usedPercent, total: 100)
                 .progressViewStyle(.linear).tint(expired || cached ? .secondary : tint)
             HStack {
-                Text("\(quota.source == "Manual" ? lang.text("Manual") : quota.source) · \(lang.timestamp(quota.observed))")
+                Text(verbatim: quota.observationLabel(in: lang))
                 Spacer()
                 if let reset = quota.resets {
                     Text(lang.text(expired ? "Window ended %@" : "Resets %@", lang.timestamp(reset)))
