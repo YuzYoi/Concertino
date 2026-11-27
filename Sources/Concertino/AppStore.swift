@@ -54,7 +54,7 @@ final class AppStore: ObservableObject {
         profileAccents[agent] ?? ProfileAccent()
     }
     func profileColor(for agent: Agent) -> Color {
-        Color(profileRGB: profileAccent(for: agent).rgb(for: agent))
+        Color(profileRGB: profileAccent(for: agent).rgb)
     }
     func setProfileAccent(_ accent: ProfileAccent, for agent: Agent) {
         guard profileAccents[agent] != accent else { return }

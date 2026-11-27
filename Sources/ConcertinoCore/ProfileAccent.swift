@@ -1,14 +1,15 @@
 import Foundation
 
 public struct ProfileAccent: Codable, Equatable, Sendable {
+    private static let blueRGB = 0x3566F0
+
     public enum Preset: String, CaseIterable, Codable, Sendable {
-        case agentDefault = "Default", blue = "Blue", green = "Green", yellow = "Yellow"
+        case blue = "Blue", green = "Green", yellow = "Yellow"
         case pink = "Pink", orange = "Orange", purple = "Purple", black = "Black", custom = "Custom"
 
-        public func rgb(for agent: Agent) -> Int? {
+        public var rgb: Int? {
             switch self {
-            case .agentDefault: return ProfileAccent.defaultRGB(for: agent)
-            case .blue: return 0x3566F0
+            case .blue: return ProfileAccent.blueRGB
             case .green: return 0x03BB9F
             case .yellow: return 0xFFCC39
             case .pink: return 0xFA70AB
@@ -20,24 +21,31 @@ public struct ProfileAccent: Codable, Equatable, Sendable {
         }
     }
 
-    public private(set) var preset: Preset = .agentDefault
+    public private(set) var preset: Preset = .blue
     private var customRGB: Int?
 
     public init() {}
 
-    public func rgb(for agent: Agent) -> Int {
-        preset.rgb(for: agent) ?? customRGB ?? Self.defaultRGB(for: agent)
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let saved = try values.decode(String.self, forKey: .preset)
+        let custom = try values.decodeIfPresent(Int.self, forKey: .customRGB)
+        customRGB = custom.flatMap { (0...0xFFFFFF).contains($0) ? $0 : nil }
+        preset = saved == "Default" ? .blue : try values.decode(Preset.self, forKey: .preset)
+        if preset == .custom { setCustom(customRGB ?? Self.blueRGB) }
     }
 
-    public mutating func select(_ next: Preset, for agent: Agent) {
-        if next == .custom, customRGB == nil { customRGB = rgb(for: agent) }
-        preset = next
+    public var rgb: Int { preset.rgb ?? customRGB ?? Self.blueRGB }
+
+    public mutating func select(_ next: Preset) {
+        if next == .custom { setCustom(customRGB ?? rgb) }
+        else { preset = next }
     }
 
     public mutating func setCustom(_ rgb: Int) {
         guard (0...0xFFFFFF).contains(rgb) else { return }
         customRGB = rgb
-        preset = .custom
+        preset = Preset.allCases.first { $0.rgb == rgb } ?? .custom
     }
 
     public static func hex(_ rgb: Int) -> String { String(format: "#%06X", rgb) }
@@ -55,8 +63,8 @@ public struct ProfileAccent: Codable, Equatable, Sendable {
             return stored
         }
         var accent = Self()
-        if let old = defaults.dictionary(forKey: "profileColors")?[agent.rawValue] as? Int,
-           old != Self.defaultRGB(for: agent) {
+        let oldDefault = agent == .codex ? 0x3A83F7 : 0x34A853
+        if let old = defaults.dictionary(forKey: "profileColors")?[agent.rawValue] as? Int, old != oldDefault {
             accent.setCustom(old)
         }
         return accent
@@ -66,5 +74,4 @@ public struct ProfileAccent: Codable, Equatable, Sendable {
         defaults.set(try? JSONEncoder().encode(self), forKey: "profileAccent." + agent.rawValue)
     }
 
-    private static func defaultRGB(for agent: Agent) -> Int { agent == .codex ? 0x3A83F7 : 0x34A853 }
 }
