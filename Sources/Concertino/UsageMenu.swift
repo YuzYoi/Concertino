@@ -49,17 +49,12 @@ final class UsageMenu: NSObject, NSMenuDelegate {
             }
             menu.addItem(.separator())
         }
-        action("Open Concertino", symbol: "house", selector: #selector(openWindow), key: "1")
-        action("Refresh", symbol: "arrow.clockwise", selector: #selector(refresh), key: "r")
+        menu.addItem(withTitle: lang.text("Open Concertino"), action: #selector(openWindow), keyEquivalent: "1").target = self
+        menu.addItem(withTitle: lang.text("Refresh"), action: #selector(refresh), keyEquivalent: "r").target = self
         menu.addItem(.separator())
-        action("Quit Concertino", symbol: "power", selector: #selector(quit), key: "q")
+        menu.addItem(withTitle: lang.text("Quit Concertino"), action: #selector(quit), keyEquivalent: "q").target = self
     }
 
-    private func action(_ title: String, symbol: String, selector: Selector, key: String) {
-        let item = menu.addItem(withTitle: store.language.text(title), action: selector, keyEquivalent: key)
-        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        item.target = self
-    }
     func menuWillOpen(_ menu: NSMenu) { store.refresh(ifOlderThan: 30) }
     @objc private func openAgent(_ item: NSMenuItem) { open((item.representedObject as? String).flatMap(Agent.init(rawValue:))) }
     @objc private func openWindow() { open(nil) }
