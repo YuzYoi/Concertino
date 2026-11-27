@@ -80,7 +80,9 @@ public actor LocalIndex {
                                     if let key = event.requestID, !seen.insert(key).inserted { continue }
                                     combined.events.append(event)
                                 }
-                                for quota in meter.quotas.values where quota.observed <= now { combined.record(quota) }
+                                if let observed = meter.latestQuotaReport, observed <= now {
+                                    combined.recordQuotas(meter.quotas.values.filter { $0.observed == observed }, observed: observed)
+                                }
                                 combined.unattributed += meter.unattributed
                             }
                         } catch { profile.issues.append(error.localizedDescription) }

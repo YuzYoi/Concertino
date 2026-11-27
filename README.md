@@ -2,7 +2,7 @@
 
 ### Menu bar quotas
 
-- See five-hour and weekly usage for Codex and each Antigravity model group. A dash marks an unavailable reading.
+- The menu and profile show weekly usage for Codex. Its five-hour window appears when the latest quota report includes a current reading, even at 0% used. Antigravity shows both windows by model group. A dash marks an unavailable menu reading.
 - Codex reports limits in its session logs. Concertino reads Antigravity’s quota summary from the running desktop app in the background. If the app is unavailable, its profile keeps the last reading and observation time.
 
 ### Token profiles

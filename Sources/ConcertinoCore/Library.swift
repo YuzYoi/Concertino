@@ -98,13 +98,18 @@ public struct Quota: Codable, Hashable, Sendable {
 struct Metering: Codable, Sendable {
     var events: [UsageEvent] = []
     var quotas: [Int: Quota] = [:]
+    private var quotaReportDate: Date?
     var unattributed = 0
 
-    mutating func record(_ quota: Quota) {
-        if let previous = quotas[quota.minutes], previous.observed > quota.observed { return }
-        quotas[quota.minutes] = quota
-    }
+    // Older activity caches stored individual windows without a report timestamp.
+    var latestQuotaReport: Date? { quotaReportDate ?? quotas.values.map(\.observed).max() }
 
+    mutating func recordQuotas(_ windows: [Quota], observed: Date) {
+        if let previous = latestQuotaReport, previous > observed { return }
+        quotaReportDate = observed
+        quotas.removeAll(keepingCapacity: true)
+        for window in windows { quotas[window.minutes] = window }
+    }
 }
 
 public struct Profile: Sendable {

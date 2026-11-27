@@ -199,11 +199,14 @@ enum CodexSource {
             }
             if let limits = payload["rate_limits"] as? [String: Any],
                (limits["limit_id"] as? String ?? "codex") == "codex" {
-                for field in ["primary", "secondary"] {
+                let windows = ["primary", "secondary"].compactMap { field -> Quota? in
                     guard let window = limits[field] as? [String: Any], let minutes = window["window_minutes"] as? Int,
-                          let used = window["used_percent"] as? Double, (0...100).contains(used) else { continue }
+                          let used = window["used_percent"] as? Double, (0...100).contains(used) else { return nil }
                     let resets = (window["resets_at"] as? Double).map(Date.init(timeIntervalSince1970:))
-                    meter.record(Quota(minutes: minutes, usedPercent: used, resets: resets, observed: at))
+                    return Quota(minutes: minutes, usedPercent: used, resets: resets, observed: at)
+                }
+                if !windows.isEmpty || (limits["primary"] is NSNull && limits["secondary"] is NSNull) {
+                    meter.recordQuotas(windows, observed: at)
                 }
             }
             return true

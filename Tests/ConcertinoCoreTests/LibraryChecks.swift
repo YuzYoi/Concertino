@@ -109,9 +109,10 @@ private enum LibraryChecks {
             line(offset, #"{"type":"token_count","info":{"total_token_usage":{"total_tokens":\#(total)},"last_token_usage":{"total_tokens":\#(last)}}}"#)
         }
         let limits = #"{"type":"token_count","info":null,"rate_limits":{"limit_id":"codex","primary":{"window_minutes":10080,"used_percent":19,"resets_at":1750001000}}}"#
+        let bothWindows = #"{"type":"token_count","rate_limits":{"primary":{"window_minutes":300,"used_percent":0},"secondary":{"window_minutes":10080,"used_percent":18}}}"#
         let log = [meter(-700000, total: 100, last: 100), meter(-500000, total: 160, last: 60),
                    meter(-18000, total: 180, last: 20), meter(-3600, total: 205, last: 25),
-                   meter(-3500, total: 205, last: 25), line(-3400, limits),
+                   meter(-3500, total: 205, last: 25), line(-3450, bothWindows), line(-3400, limits),
                    line(-3300, #"{"type":"user_message","message":"question"}"#),
                    #"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"question"}]}}"#,
                    #"{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]}}"#,
@@ -237,6 +238,21 @@ private enum LibraryChecks {
         try database(codex.deletingLastPathComponent().appendingPathComponent("state_5.sqlite"), "DELETE FROM projects;")
         let removed = await scanner.scan(now: now)
         try check(removed.projects.isEmpty && removed.sessions.count == 2 && removed.profiles[.codex]?.events.isEmpty == false, "removed projects stay hidden even while directory, orphan roots and historical sessions remain")
+
+        let otherLog = codex.appendingPathComponent("other.jsonl")
+        try database(codex.deletingLastPathComponent().appendingPathComponent("state_5.sqlite"), """
+            INSERT INTO threads VALUES ('\(UUID().uuidString)','Quota fixture','',\(sqlNow-800000),\(sqlNow-10),\(sqlString(otherLog.path)),'cli');
+            """)
+        try line(-3500, bothWindows).write(to: otherLog, atomically: true, encoding: .utf8)
+        let weeklyOnly = await scanner.scan(now: now)
+        try check(weeklyOnly.profiles[.codex]?.quotas.map(\.minutes) == [10080], "an older session cannot restore a removed five-hour window")
+        try line(-10, bothWindows).write(to: otherLog, atomically: true, encoding: .utf8)
+        let restored = await scanner.scan(now: now)
+        try check(restored.profiles[.codex]?.quotas.first { $0.minutes == 300 }?.usedPercent == 0, "a newly reported five-hour window is visible at zero usage")
+        let noWindows = #"{"type":"token_count","rate_limits":{"primary":null,"secondary":null}}"#
+        try line(-1, noWindows).write(to: otherLog, atomically: true, encoding: .utf8)
+        let cleared = await scanner.scan(now: now)
+        try check(cleared.profiles[.codex]?.quotas.isEmpty == true, "an explicit empty report clears earlier windows across sessions")
     }
 
     static func codexSessionVisibility() throws {

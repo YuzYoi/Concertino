@@ -151,7 +151,7 @@ final class AppStore: ObservableObject {
         let ids = Set(pairs.compactMap { $0.partner(of: session.id) })
         return library.sessions.filter { ids.contains($0.id) }
     }
-    func readings(for agent: Agent) -> [Quota] {
+    func readings(for agent: Agent, at date: Date) -> [Quota] {
         var latest: [String: Quota] = [:]
         var recorded = library.profiles[agent]?.quotas ?? []
         if agent == .antigravity {
@@ -162,11 +162,20 @@ final class AppStore: ObservableObject {
             if let existing = latest[key], existing.observed > item.observed { continue }
             latest[key] = item
         }
-        return latest.values.sorted { ($0.group, $0.minutes) < ($1.group, $1.minutes) }
+        return latest.values.filter { quota in
+            agent != .codex || quota.minutes != 300 || !quota.hasEnded(at: date)
+        }.sorted { ($0.group, $0.minutes) < ($1.group, $1.minutes) }
     }
 
     func isCachedObservation(_ quota: Quota) -> Bool {
         liveDesktopQuotas == nil && (quota.source == AntigravityDesktop.source || quota.source == "Antigravity CLI")
+    }
+}
+
+extension Agent {
+    func usageWindowMinutes(for readings: [Quota]) -> [Int] {
+        if self == .codex && !readings.contains(where: { $0.minutes == 300 }) { return [10080] }
+        return [300, 10080]
     }
 }
 
