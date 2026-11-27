@@ -78,7 +78,23 @@ struct RailButton<Content: View>: View {
 struct LibraryView: View {
     private enum Page: Hashable {
         case root(Route?)
-        case session(String)
+        case session(String, depth: Int)
+
+        var depth: Int {
+            if case .session(_, let depth) = self { return depth }
+            return 0
+        }
+    }
+
+    private struct PageTurn: Equatable {
+        static let duration = 0.24
+        let from: Page
+        let to: Page
+        let entersFromRight: Bool
+        let start: TimeInterval
+
+        var elapsed: TimeInterval { ProcessInfo.processInfo.systemUptime - start }
+        var fraction: Double { min(1, max(0, elapsed / Self.duration)) }
     }
 
     @Environment(\.appLanguage) private var lang
@@ -90,6 +106,8 @@ struct LibraryView: View {
     @ViewState private var enteredLink = ""
     @ViewState private var sidebar = true
     @ViewState private var refreshTurn = 0
+    @ViewState private var displayedPage: Page?
+    @ViewState private var turn: PageTurn?
     @FocusState private var searchFocus: Bool
     private let railWidth: CGFloat = 214
     private let toggleWidth: CGFloat = 24
@@ -109,7 +127,7 @@ struct LibraryView: View {
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { sidebar = visible }
     }
     private var page: Page {
-        store.trail.last.map(Page.session) ?? .root(store.route)
+        store.trail.last.map { .session($0, depth: store.trail.count) } ?? .root(store.route)
     }
 
     private func refresh() {
@@ -117,15 +135,17 @@ struct LibraryView: View {
         store.refresh()
     }
 
-    @ViewBuilder private var refreshGlyph: some View {
-        let arrow = Image(systemName: "arrow.clockwise")
-        if #available(macOS 15, *) {
-            arrow.symbolEffect(.rotate.clockwise, options: .nonRepeating, value: refreshTurn)
-        } else {
-            arrow.frame(width: 18, height: 18)
-                .rotationEffect(.degrees(Double(refreshTurn) * 360))
-                .animation(.easeOut(duration: 0.36), value: refreshTurn)
-        }
+    private var refreshGlyph: some View {
+        Image(systemName: "arrow.clockwise")
+            .frame(width: 18, height: 18)
+            .keyframeAnimator(initialValue: 0.0, trigger: refreshTurn) { arrow, angle in
+                // The arrowhead extends above the circular stroke.
+                arrow.rotationEffect(.degrees(angle), anchor: UnitPoint(x: 0.49, y: 0.56))
+            } keyframes: { _ in
+                LinearKeyframe(Double(refreshTurn) * 360, duration: 0.56,
+                               timingCurve: .bezier(startControlPoint: .init(x: 0.52, y: 0),
+                                                    endControlPoint: .init(x: 0.26, y: 1)))
+            }
     }
 
     private var sidebarToggle: some View {
@@ -234,17 +254,7 @@ struct LibraryView: View {
                 }.padding(.leading, sidebar ? 20 : collapsedToggleLeading + toggleWidth + 10)
                     .padding(.trailing, 18).frame(height: 2 * windowControlsCenterY)
                     .frame(height: headerHeight, alignment: .top)
-                detail
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .id(page)
-                    .transition(.identity)
-                    .keyframeAnimator(initialValue: 1.0, trigger: page) { content, opacity in
-                        content.opacity(opacity)
-                    } keyframes: { _ in
-                        MoveKeyframe(reduceMotion ? 1.0 : 0.76)
-                        CubicKeyframe(1.0, duration: reduceMotion ? 0 : 0.14)
-                    }
-                    .clipped()
+                detailPane
             }.background(Surface.paper.opacity(0.88))
         }
         .overlay(alignment: .topLeading) {
@@ -278,22 +288,84 @@ struct LibraryView: View {
         }
     }
 
-    @ViewBuilder private var detail: some View {
-        if !store.ready {
-            ProgressView(lang.text("Reading local records…")).controlSize(.small)
-        } else if case .session(let id) = page, let session = store.library.sessions.first(where: { $0.id == id }) {
-            SessionDetail(session: session)
-        } else {
-            rootPage
+    private var detailPane: some View {
+        let layers = turn.map { [$0.from, $0.to] } ?? [displayedPage ?? page]
+        return TimelineView(.animation(paused: turn == nil)) { _ in
+            let t = turn?.fraction ?? 1
+            let eased = t * t * (3 - 2 * t)
+            let boundary = turn?.entersFromRight == true ? 1 - eased : eased
+            ZStack {
+                ForEach(layers, id: \.self) { layer in
+                    let trailing = turn.map { (layer == $0.to) == $0.entersFromRight } ?? false
+                    detail(for: layer)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipShape(PageSlice(boundary: boundary, trailing: trailing), style: FillStyle(antialiased: false))
+                        .allowsHitTesting(layer == page)
+                        .accessibilityHidden(layer != page)
+                }
+            }
+        }
+        .onChange(of: page, initial: true) { _, target in navigate(to: target) }
+        .onChange(of: reduceMotion) { _, _ in navigate(to: page) }
+        .task(id: turn) { [turn] in
+            guard let turn else { return }
+            do { try await Task.sleep(for: .seconds(max(0, PageTurn.duration - turn.elapsed))) }
+            catch { return }
+            guard self.turn == turn else { return }
+            displayedPage = turn.to
+            self.turn = nil
+            navigate(to: page)
         }
     }
 
-    @ViewBuilder private var rootPage: some View {
-        switch store.route {
+    private func navigate(to target: Page) {
+        guard store.ready, !reduceMotion, let displayedPage else {
+            self.displayedPage = target
+            turn = nil
+            return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let turn {
+            // Retrace the same boundary on reversal. Other clicks resolve to the latest page at completion.
+            if target == turn.from {
+                self.turn = PageTurn(from: turn.to, to: target, entersFromRight: !turn.entersFromRight,
+                                     start: now - (1 - turn.fraction) * PageTurn.duration)
+            }
+        } else if displayedPage != target {
+            turn = PageTurn(from: displayedPage, to: target, entersFromRight: target.depth > displayedPage.depth, start: now)
+        }
+    }
+
+    @ViewBuilder private func detail(for layer: Page) -> some View {
+        if !store.ready {
+            ProgressView(lang.text("Reading local records…")).controlSize(.small)
+        } else {
+            switch layer {
+            case .session(let id, _):
+                if let session = store.library.sessions.first(where: { $0.id == id }) {
+                    SessionDetail(session: session)
+                } else { rootPage(store.route) }
+            case .root(let route): rootPage(route)
+            }
+        }
+    }
+
+    @ViewBuilder private func rootPage(_ route: Route?) -> some View {
+        switch route {
         case .profile(let agent): ProfileView(agent: agent)
         case .project(let path):
             if let project = store.library.projects.first(where: { $0.path == path }) { ProjectView(project: project) }
         case nil: ContentUnavailableView(lang.text("Select an agent or project"), systemImage: "sidebar.left")
         }
+    }
+}
+
+private struct PageSlice: Shape {
+    let boundary: CGFloat
+    let trailing: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let halves = rect.divided(atDistance: rect.width * boundary, from: .minXEdge)
+        return Path(trailing ? halves.remainder : halves.slice)
     }
 }
