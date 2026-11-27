@@ -134,7 +134,7 @@ enum AntigravitySource {
                 index.sessions.append(Session(agent: .antigravity, uuid: uuid,
                     title: row.string(1).isEmpty ? "Untitled session" : row.string(1), roots: roots,
                     created: nil, updated: updated, archived: row.number(6) != 0 || archivedIDs.contains(uuid),
-                    isChild: !row.string(5).isEmpty, projectID: pid, sourceFile: file))
+                    isChild: !row.string(5).isEmpty, isSideChat: false, projectID: pid, sourceFile: file))
             }
             index.available = true
         } catch { index.issues.append(error.localizedDescription) }

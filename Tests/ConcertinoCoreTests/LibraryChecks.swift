@@ -148,7 +148,7 @@ private enum LibraryChecks {
         filter.status = .all
         try check(library.sessions.filter(filter.matches).map(\.uuid) == [one], "all statuses still respect the agent filter")
         let child = Session(agent: .codex, uuid: UUID().uuidString, title: "Child", roots: [], created: now,
-                            updated: now, archived: true, isChild: true, projectID: nil, sourceFile: rollout)
+                            updated: now, archived: true, isChild: true, isSideChat: false, projectID: nil, sourceFile: rollout)
         try check(!filter.matches(child), "subagents are hidden by default")
         filter.includesSubagents = true
         try check(filter.matches(child), "subagents can be included alongside the other filters")
@@ -223,6 +223,66 @@ private enum LibraryChecks {
         try database(codex.deletingLastPathComponent().appendingPathComponent("state_5.sqlite"), "DELETE FROM projects;")
         let removed = await scanner.scan(now: now)
         try check(removed.projects.isEmpty && removed.sessions.count == 2 && removed.profiles[.codex]?.events.isEmpty == false, "removed projects stay hidden even while directory, orphan roots and historical sessions remain")
+    }
+
+    static func codexSessionVisibility() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let logs = root.appendingPathComponent("sessions")
+        try fm.createDirectory(at: logs, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let parent = UUID().uuidString.lowercased()
+        let side = UUID().uuidString.lowercased()
+        let fork = UUID().uuidString.lowercased()
+        func writeLog(_ id: String, metadata: [String: Any]) throws -> URL {
+            let file = logs.appendingPathComponent("rollout-" + id + ".jsonl")
+            let header: [String: Any] = ["type": "session_meta", "payload": metadata]
+            try JSONSerialization.data(withJSONObject: header).write(to: file)
+            return file
+        }
+        let sideLog = try writeLog(side, metadata: ["id": side, "attached_thread": true, "forked_from_id": parent])
+        let forkLog = try writeLog(fork + "_" + UUID().uuidString, metadata: ["id": fork, "forked_from_id": parent])
+        // A second rollout for the same thread must not create another conversation.
+        _ = try writeLog(fork + "_" + UUID().uuidString, metadata: ["id": fork])
+        let titleEntry = ["id": fork, "thread_name": "Independent fork"]
+        try JSONEncoder().encode(titleEntry).write(to: root.appendingPathComponent("session_index.jsonl"))
+        func checkFilters() throws {
+            let index = CodexSource.index(at: root)
+            try check(index.issues.isEmpty, "read the side chat fixture")
+            var filter = SessionFilter()
+            let active = index.sessions.filter(filter.matches)
+            try check(active.map(\.uuid) == [fork] && active.first?.title == "Independent fork",
+                      "only one named row for the independent fork is active")
+            filter.includesSubagents = true
+            try check(index.sessions.filter(filter.matches).map(\.uuid) == [fork], "showing subagents does not expose side chats in Active")
+            filter.status = .all
+            filter.includesSubagents = false
+            try check(Set(index.sessions.filter(filter.matches).map(\.uuid)) == [side, fork], "side chats remain indexed as user conversations")
+            filter.status = .archived
+            try check(index.sessions.filter(filter.matches).isEmpty, "hiding a side chat does not archive it")
+        }
+        try checkFilters() // Rollout-only installation.
+        let state = root.appendingPathComponent("state_5.sqlite")
+        try database(state, """
+            CREATE TABLE threads (id TEXT,title TEXT,cwd TEXT,created_at INTEGER,updated_at INTEGER,rollout_path TEXT,source TEXT);
+            INSERT INTO threads VALUES ('\(side)','Side','',0,0,\(sqlString(sideLog.path)),'vscode');
+            """)
+        try checkFilters() // Older SQLite schema uses the rollout marker.
+        try database(state, """
+            ALTER TABLE threads ADD COLUMN attached_thread_parent_id TEXT;
+            UPDATE threads SET attached_thread_parent_id = '\(parent)' WHERE id = '\(side)';
+            INSERT INTO threads VALUES ('\(fork)','Independent fork','',0,0,\(sqlString(forkLog.path)),'vscode',NULL);
+            """)
+        try fm.removeItem(at: sideLog)
+        try checkFilters() // Current SQLite index is sufficient even if the log is missing.
+        let other = UUID().uuidString.lowercased()
+        try database(state, """
+            INSERT INTO threads VALUES ('\(other)','Independent fork','',0,0,'','vscode',NULL);
+            """)
+        let active = CodexSource.index(at: root).sessions.filter(SessionFilter().matches)
+        try check(active.map(\.uuid).sorted() == [fork, other].sorted(),
+                  "distinct threads with the same title and timestamp remain visible")
     }
 
     static func checkSessionHooks(_ library: Library, home: URL, codex: String, antigravity: String) throws {
@@ -303,22 +363,28 @@ private enum LibraryChecks {
         try Data(history.utf8).write(to: file)
         let q = QuotaHistory.read(file, through: Date(timeIntervalSince1970: 1_750_000_000))
         try check(q.count == 1 && q.first?.usedPercent == 15 && q.first?.group == "group A", "quota records preserve account and model")
-        let report = """
-        Gemini Models\tWeekly Limit Remaining\t100%\t2025-07-03T11:00:00Z
-        Gemini Models\tFive Hour Limit Remaining\t96%\t2025-06-26T15:00:00.500Z
-        Claude and GPT models\tWeekly Limit Remaining\t8%\t2025-07-01T12:00:00Z
-        Claude and GPT models\tFive Hour Limit Remaining\t16%\t2025-06-26T11:30:00Z
-        Other\tFive Hour Limit Remaining\t105%
-        Other\tAI credits\t60%
-        """
+        let report = #"""
+        {"response":{"groups":[
+          {"displayName":"Gemini Models","buckets":[
+            {"window":"weekly","remainingFraction":0.97831,"resetTime":"2025-07-03T11:00:00Z"},
+            {"window":"5h","remainingFraction":1,"resetTime":"2025-06-26T15:00:00.500Z"}]},
+          {"displayName":"Claude and GPT models","buckets":[
+            {"window":"weekly","remainingFraction":0},{"window":"5h","remainingFraction":1},
+            {"window":"credits","remainingFraction":0},{"window":"5h","disabled":true,"remainingFraction":0},
+            {"window":"weekly"},{"window":"weekly","remainingFraction":1.1}]}]}}
+        """#
         let observed = Date()
-        let live = AntigravityCLI.readings(from: report, observed: observed)
-        try check(live.map(\.usedPercent) == [0, 4, 92, 84] && live.map(\.minutes) == [10080, 300, 10080, 300],
-                  "convert remaining quota into used percentage, preserving model windows")
-        try check(Set(live.map(\.group)).count == 2 && live.allSatisfy { $0.resets != nil && $0.observed == observed },
-                  "preserve both model pools, reset times and observation time")
-        try check(AntigravityCLI.readings(from: "Sign in to continue", observed: observed).isEmpty,
-                  "an unavailable CLI supplies no quota")
+        guard let live = AntigravityDesktop.readings(from: Data(report.utf8), observed: observed), live.count == 4
+        else { throw CheckFailed("read the four desktop windows and skip buckets without usable readings") }
+        try check(live.map(\.minutes) == [10080, 300, 10080, 300] && abs(live[0].usedPercent - 2.169) < 0.00001 &&
+                  live[1].usedPercent == 0 && live[2].usedPercent == 100 && live[3].usedPercent == 0,
+                  "convert measured remaining fractions and distinguish zero from missing")
+        try check(live[0].resets != nil && live[1].resets != nil && live[3].resets == nil &&
+                  Set(live.map(\.group)).count == 2 && live.allSatisfy { $0.observed == observed && $0.source == AntigravityDesktop.source },
+                  "preserve model groups, optional reset time and desktop provenance")
+        try check(AntigravityDesktop.readings(from: Data(#"{"response":{"groups":[]}}"#.utf8), observed: observed)?.isEmpty == true &&
+                  AntigravityDesktop.readings(from: Data("{}".utf8), observed: observed) == nil,
+                  "an empty desktop summary replaces old windows and an invalid response is unavailable")
         try check(WireMessage(Data([0x12, 0xff, 0xff, 0xff, 0xff, 0x7f])).message(2) == nil, "truncated protobuf length")
     }
 
@@ -352,6 +418,7 @@ private enum LibraryChecks {
         do {
             try LibraryChecks.profileAccents()
             try await LibraryChecks.adapters()
+            try LibraryChecks.codexSessionVisibility()
             try LibraryChecks.linksAndHistory()
             try await LibraryChecks.localSmoke()
             print("Concertino checks passed.")
@@ -365,6 +432,7 @@ private enum LibraryChecks {
 final class LibraryTests: XCTestCase {
     func testProfileAccents() throws { try LibraryChecks.profileAccents() }
     func testAdapters() async throws { try await LibraryChecks.adapters() }
+    func testCodexSessionVisibility() throws { try LibraryChecks.codexSessionVisibility() }
     func testLinksAndHistory() throws { try LibraryChecks.linksAndHistory() }
 }
 #endif

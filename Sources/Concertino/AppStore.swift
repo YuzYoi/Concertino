@@ -22,7 +22,8 @@ final class AppStore: ObservableObject {
     }
     @Published private(set) var pairs: Set<SessionPair>
     private let savedManualQuotas: [Quota]
-    @Published private var cliQuotas: [Quota]
+    @Published private var liveDesktopQuotas: [Quota]?
+    private var lastAntigravityQuotas: [Quota]
     @Published private var profileAccents: [Agent: ProfileAccent]
     @Published private(set) var activity: [Agent: TokenActivity] = [:]
     private var readingActivity: Set<Agent> = []
@@ -45,7 +46,9 @@ final class AppStore: ObservableObject {
         })
         pairs = SessionLinks.pairs(in: defaults)
         savedManualQuotas = defaults.data(forKey: "antigravityQuota").flatMap { try? JSONDecoder().decode([Quota].self, from: $0) } ?? []
-        cliQuotas = defaults.data(forKey: "antigravityCLIQuota").flatMap { try? JSONDecoder().decode([Quota].self, from: $0) } ?? []
+        lastAntigravityQuotas = ["antigravityDesktopQuota", "antigravityCLIQuota"].lazy.compactMap { key in
+            defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([Quota].self, from: $0) }
+        }.first ?? []
     }
     func profileAccent(for agent: Agent) -> ProfileAccent {
         profileAccents[agent] ?? ProfileAccent()
@@ -95,11 +98,12 @@ final class AppStore: ObservableObject {
         quotaRefreshInFlight = true
         lastQuotaAttempt = Date()
         Task {
-            let readings = await Task.detached(priority: .utility) { AntigravityCLI.fetch() }.value
+            let readings = await Task.detached(priority: .utility) { await AntigravityDesktop.fetch() }.value
             if let readings {
-                cliQuotas = readings
-                defaults.set(try? JSONEncoder().encode(readings), forKey: "antigravityCLIQuota")
+                lastAntigravityQuotas = readings
+                defaults.set(try? JSONEncoder().encode(readings), forKey: "antigravityDesktopQuota")
             }
+            liveDesktopQuotas = readings
             quotaRefreshInFlight = false
         }
     }
@@ -149,7 +153,10 @@ final class AppStore: ObservableObject {
     }
     func readings(for agent: Agent) -> [Quota] {
         var latest: [String: Quota] = [:]
-        let recorded = (library.profiles[agent]?.quotas ?? []) + (agent == .antigravity ? savedManualQuotas + cliQuotas : [])
+        var recorded = library.profiles[agent]?.quotas ?? []
+        if agent == .antigravity {
+            recorded = liveDesktopQuotas ?? (recorded + savedManualQuotas + lastAntigravityQuotas)
+        }
         for item in recorded {
             let key = "\(item.minutes)/\(item.displayGroup.lowercased())"
             if let existing = latest[key], existing.observed > item.observed { continue }
@@ -157,9 +164,18 @@ final class AppStore: ObservableObject {
         }
         return latest.values.sorted { ($0.group, $0.minutes) < ($1.group, $1.minutes) }
     }
+
+    func isCachedObservation(_ quota: Quota) -> Bool {
+        liveDesktopQuotas == nil && (quota.source == AntigravityDesktop.source || quota.source == "Antigravity CLI")
+    }
 }
 
 extension Quota {
+    func observationLabel(in lang: AppLanguage) -> String {
+        let name = source == AntigravityDesktop.source ? Agent.antigravity.name : lang.text(source)
+        return "\(name) · \(lang.timestamp(observed))"
+    }
+
     var displayGroup: String {
         switch group.lowercased() {
         case "gemini models": return "Gemini"

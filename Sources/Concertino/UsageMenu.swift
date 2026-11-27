@@ -28,7 +28,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
                 for minutes in [300, 10080] {
                     let q = readings.first { $0.displayGroup == group && $0.minutes == minutes }
                     let window = lang.text(minutes == 300 ? "5-hour" : "Weekly")
-                    let current = q.flatMap { $0.hasEnded(at: Date()) ? nil : $0 }
+                    let current = q.flatMap { $0.hasEnded(at: Date()) || store.isCachedObservation($0) ? nil : $0 }
                     let value = current.map { lang.text("%@ used", lang.percent($0.usedPercent)) } ?? "–"
                     let row = NSMenuItem(title: window, action: #selector(openAgent(_:)), keyEquivalent: "")
                     row.target = self
@@ -43,7 +43,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
                     view.frame = NSRect(x: 0, y: 0, width: 164, height: 24)
                     view.autoresizingMask = [.width]
                     row.view = view
-                    if let q { row.toolTip = "\(q.source == "Manual" ? lang.text("Manual") : q.source) · \(lang.timestamp(q.observed))" }
+                    row.toolTip = q?.observationLabel(in: lang)
                     menu.addItem(row)
                 }
             }
