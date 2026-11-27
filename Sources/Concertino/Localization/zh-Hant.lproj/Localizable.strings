@@ -39,7 +39,7 @@
 "Hide sidebar" = "收合側邊欄";
 "Show sidebar" = "展開側邊欄";
 "Back" = "返回";
-"Search projects or sessions" = "搜尋專案或對話";
+"Search all projects and chats" = "搜尋所有專案和對話";
 "Clear search" = "清除搜尋";
 "No current local projects" = "目前沒有本機專案";
 "No matching projects" = "沒有符合的專案";
@@ -88,7 +88,8 @@
 "Main sessions" = "主要對話";
 "Subagent" = "子代理程式";
 "Filter" = "篩選";
-"Search sessions by title or ID" = "依標題或 ID 搜尋對話";
+"Search this project by session title or ID" = "依標題或 ID 搜尋此專案的對話";
+"Search Chats by title or ID" = "依標題或 ID 搜尋專案外對話";
 "No matching sessions" = "沒有符合的對話";
 "Git tree" = "Git 檔案樹";
 "Files at HEAD" = "HEAD 中的檔案";
@@ -100,6 +101,7 @@
 "Link a session…" = "連結對話…";
 "Unlink session" = "解除對話連結";
 "Link a conversation to share its title and link with the other agent." = "連結後，兩個代理程式都能看到對方對話的標題和連結。";
+"No active main sessions from the other agent in this project." = "另一個代理程式在此專案中沒有進行中的主要對話。";
 "Link sessions in this project" = "連結此專案的對話";
 "Search the other agent’s sessions" = "搜尋另一個代理程式的對話";
 "Conversation" = "對話內容";

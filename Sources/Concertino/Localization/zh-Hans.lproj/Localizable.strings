@@ -39,7 +39,7 @@
 "Hide sidebar" = "收起侧栏";
 "Show sidebar" = "展开侧栏";
 "Back" = "返回";
-"Search projects or sessions" = "搜索项目或会话";
+"Search all projects and chats" = "搜索所有项目和聊天";
 "Clear search" = "清除搜索";
 "No current local projects" = "当前没有本地项目";
 "No matching projects" = "没有匹配的项目";
@@ -88,7 +88,8 @@
 "Main sessions" = "主会话";
 "Subagent" = "子智能体";
 "Filter" = "筛选";
-"Search sessions by title or ID" = "按标题或 ID 搜索会话";
+"Search this project by session title or ID" = "按标题或 ID 搜索此项目的会话";
+"Search Chats by title or ID" = "按标题或 ID 搜索项目外聊天";
 "No matching sessions" = "没有匹配的会话";
 "Git tree" = "Git 文件树";
 "Files at HEAD" = "HEAD 中的文件";
@@ -100,6 +101,7 @@
 "Link a session…" = "关联会话…";
 "Unlink session" = "解除会话关联";
 "Link a conversation to share its title and link with the other agent." = "关联后，两个智能体都可以看到对方会话的标题和链接。";
+"No active main sessions from the other agent in this project." = "另一位智能体在此项目中没有活跃的主会话。";
 "Link sessions in this project" = "关联此项目中的会话";
 "Search the other agent’s sessions" = "搜索另一个智能体的会话";
 "Conversation" = "对话内容";

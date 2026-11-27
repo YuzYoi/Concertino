@@ -108,7 +108,8 @@ struct SessionListView: View {
                 }
             }
             HStack(spacing: 7) {
-                LibrarySearchField(label: "Search sessions by title or ID", text: search, focused: $searchFocused)
+                LibrarySearchField(label: project == nil ? "Search Chats by title or ID" : "Search this project by session title or ID",
+                                   symbol: "text.magnifyingglass", text: search, focused: $searchFocused)
                 filterMenu
             }
             Divider()
@@ -219,16 +220,19 @@ struct SessionDetail: View {
                 }.controlSize(.small)
                 let linked = store.linked(to: session)
                 if session.canLink || !linked.isEmpty {
+                    let hasCandidates = !store.library.linkCandidates(for: session.id).isEmpty
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Text(lang.text("Linked sessions")).font(.headline)
                             Spacer()
-                            if session.canLink {
+                            if hasCandidates {
                                 Button(lang.text("Link a session…")) { choosing = true }.controlSize(.small)
                             }
                         }
                         if linked.isEmpty {
-                            Text(lang.text("Link a conversation to share its title and link with the other agent.")).font(.callout).foregroundStyle(.secondary)
+                            Text(lang.text(hasCandidates ? "Link a conversation to share its title and link with the other agent." :
+                                           "No active main sessions from the other agent in this project."))
+                                .font(.callout).foregroundStyle(.secondary)
                         } else {
                             ForEach(linked) { other in
                                 Button { store.show(other) } label: { SessionRow(session: other) }.buttonStyle(.plain)
@@ -261,15 +265,23 @@ struct SessionDetail: View {
                         }
                     }
                 } else { ProgressView().controlSize(.small) }
-            }.frame(maxWidth: 650, alignment: .leading).padding(.horizontal, 34).padding(.vertical, 22)
+            }.frame(maxWidth: 650, alignment: .leading).padding(.horizontal, 22).padding(.vertical, 22)
                 .frame(maxWidth: .infinity)
         }
         .sheet(isPresented: $choosing) { PairPicker(session: session) }
-        .task(id: session.id) {
+        // Navigation gives each session its own view. A completed scan also reloads
+        // the visible transcript, including edits that keep the index timestamp.
+        .task(id: store.library.refreshed) {
             do {
                 let result = try await Task.detached(priority: .userInitiated) { try LocalIndex.messages(for: session) }.value
-                if !Task.isCancelled { messages = result }
-            } catch { if !Task.isCancelled { readError = error.localizedDescription } }
+                guard !Task.isCancelled else { return }
+                messages = result
+                readError = nil
+            } catch {
+                guard !Task.isCancelled else { return }
+                messages = nil
+                readError = error.localizedDescription
+            }
         }
     }
 

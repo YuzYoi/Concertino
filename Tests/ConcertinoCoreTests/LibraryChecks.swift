@@ -376,6 +376,53 @@ private enum LibraryChecks {
                   "a subagent identified only by rollout thread_source is still a child")
     }
 
+    static func projectMembershipAndRecents() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let root = home.appendingPathComponent(".codex")
+        let a = home.appendingPathComponent("A"), b = a.appendingPathComponent("B")
+        for dir in [root, b] { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+        let nested = b.appendingPathComponent("src").path
+        let state = root.appendingPathComponent("state_5.sqlite")
+        try database(state, """
+            CREATE TABLE threads (id TEXT, title TEXT, cwd TEXT, created_at INTEGER, updated_at INTEGER, rollout_path TEXT, source TEXT, project_id TEXT, attached_thread_parent_id TEXT);
+            CREATE TABLE projects (id TEXT);
+            CREATE TABLE project_roots (project_id TEXT, path TEXT, position INTEGER);
+            INSERT INTO projects VALUES ('a'),('b');
+            INSERT INTO project_roots VALUES ('a',\(sqlString(a.path)),0),('b',\(sqlString(b.path)),0);
+            """)
+        func add(_ title: String, cwd: String, project: String) throws -> String {
+            let id = UUID().uuidString.lowercased()
+            try database(state, """
+                INSERT INTO threads VALUES ('\(id)',\(sqlString(title)),\(sqlString(cwd)),1,1,'','cli',\(sqlString(project)),NULL);
+                """)
+            return id
+        }
+        _ = try add("nested", cwd: nested, project: "a")
+        _ = try add("moved", cwd: a.path, project: "b")
+        _ = try add("inferred", cwd: nested, project: "")
+        _ = try add("removed", cwd: a.path, project: "deleted")
+        _ = try add("similar prefix", cwd: a.path + "-other", project: "")
+        let old = try add("legacy assignment", cwd: a.path, project: "")
+        let desktop: [String: Any] = ["thread-project-assignments": [old: ["projectId": "old-b"]],
+                                     "app-server-project-id-by-legacy-project-id-by-host": ["local:" + root.path: ["old-b": "b"]]]
+        try JSONSerialization.data(withJSONObject: desktop).write(to: root.appendingPathComponent(".codex-global-state.json"))
+        let index = CodexSource.index(at: root)
+        let projects = groupProjects(index.sessions, registered: index.registered.reduce(into: [:]) { $0[$1] = [.codex] })
+        try check(Set(projects.first { $0.name == "A" }?.sessions.map(\.title) ?? []) == ["nested"], "an explicit project wins over a nested project")
+        try check(Set(projects.first { $0.name == "B" }?.sessions.map(\.title) ?? []) == ["moved", "inferred", "legacy assignment"],
+                  "use reassignment, current legacy mapping and deepest directory boundary")
+        var library = Library()
+        library.projects = projects
+        var chat = index.sessions.first { $0.title == "similar prefix" }!
+        chat.isProjectless = true
+        let projectSession = index.sessions.first { $0.title == "moved" }!
+        let orphan = index.sessions.first { $0.title == "removed" }!
+        library.sessions = [orphan, chat, projectSession]
+        try check(library.recentSessions(for: .codex) == [chat, projectSession] && library.recentSessions(for: .antigravity).isEmpty,
+                  "recent sessions preserve activity order across chats and projects and skip orphaned sessions")
+    }
+
     static func linkCandidates() throws {
         func session(_ agent: Agent, roots: [String] = ["/project"], archived: Bool = false,
                      child: Bool = false, side: Bool = false) -> Session {
@@ -531,6 +578,7 @@ private enum LibraryChecks {
             try LibraryChecks.profileAccents()
             try await LibraryChecks.adapters()
             try LibraryChecks.codexSessionVisibility()
+            try LibraryChecks.projectMembershipAndRecents()
             try LibraryChecks.linkCandidates()
             try LibraryChecks.linksAndHistory()
             try await LibraryChecks.localSmoke()
@@ -546,6 +594,7 @@ final class LibraryTests: XCTestCase {
     func testProfileAccents() throws { try LibraryChecks.profileAccents() }
     func testAdapters() async throws { try await LibraryChecks.adapters() }
     func testCodexSessionVisibility() throws { try LibraryChecks.codexSessionVisibility() }
+    func testProjectMembershipAndRecents() throws { try LibraryChecks.projectMembershipAndRecents() }
     func testLinkCandidates() throws { try LibraryChecks.linkCandidates() }
     func testLinksAndHistory() throws { try LibraryChecks.linksAndHistory() }
 }
