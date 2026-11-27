@@ -98,6 +98,7 @@
 "Session link copied" = "已复制会话链接";
 "Linked sessions" = "关联会话";
 "Link a session…" = "关联会话…";
+"Unlink session" = "解除会话关联";
 "Link a conversation to share its title and link with the other agent." = "关联后，两个智能体都可以看到对方会话的标题和链接。";
 "Link sessions in this project" = "关联此项目中的会话";
 "Search the other agent’s sessions" = "搜索另一个智能体的会话";

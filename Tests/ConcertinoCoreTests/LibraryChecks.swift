@@ -370,6 +370,31 @@ private enum LibraryChecks {
         let chats = CodexSource.index(at: root).sessions.filter(\.isProjectless)
         try check(Set(chats.map(\.uuid)) == [main, attached, closed], "use Codex workspace metadata even with a stale desktop list")
         try check(chats.filter(SessionFilter().matches).map(\.uuid) == [main], "only the independent main chat is active, regardless of its title")
+        let child = UUID().uuidString.lowercased()
+        _ = try writeLog(child, metadata: ["id": child, "cwd": root.path, "thread_source": "subagent", "source": "vscode"])
+        try check(CodexSource.index(at: root).sessions.first { $0.uuid == child }?.isChild == true,
+                  "a subagent identified only by rollout thread_source is still a child")
+    }
+
+    static func linkCandidates() throws {
+        func session(_ agent: Agent, roots: [String] = ["/project"], archived: Bool = false,
+                     child: Bool = false, side: Bool = false) -> Session {
+            Session(agent: agent, uuid: UUID().uuidString, title: "Same title", roots: roots, created: nil, updated: .distantPast,
+                    archived: archived, isChild: child, isSideChat: side, projectID: nil, sourceFile: URL(fileURLWithPath: "/unused"))
+        }
+        let codex = session(.codex), antigravity = session(.antigravity, roots: ["/another", "/project"])
+        let otherProject = session(.codex, roots: ["/unrelated"])
+        let ineligible = [session(.codex, archived: true), session(.antigravity, archived: true),
+                          session(.codex, child: true), session(.antigravity, child: true),
+                          session(.codex, side: true), session(.antigravity, roots: [])]
+        var library = Library()
+        library.sessions = [codex, antigravity, otherProject] + ineligible
+        try check(library.linkCandidates(for: codex.id) == [antigravity] && library.linkCandidates(for: antigravity.id) == [codex],
+                  "both agents can link only an active main session from the other agent sharing a project")
+        try check(ineligible.allSatisfy { library.linkCandidates(for: $0.id).isEmpty }, "ineligible sessions cannot start links")
+        library.sessions.removeAll { $0.id == antigravity.id }
+        try check(library.linkCandidates(for: antigravity.id).isEmpty && library.linkCandidates(for: codex.id).isEmpty,
+                  "a session removed during refresh cannot be either endpoint")
     }
 
     static func checkSessionHooks(_ library: Library, home: URL, codex: String, antigravity: String) throws {
@@ -506,6 +531,7 @@ private enum LibraryChecks {
             try LibraryChecks.profileAccents()
             try await LibraryChecks.adapters()
             try LibraryChecks.codexSessionVisibility()
+            try LibraryChecks.linkCandidates()
             try LibraryChecks.linksAndHistory()
             try await LibraryChecks.localSmoke()
             print("Concertino checks passed.")
@@ -520,6 +546,7 @@ final class LibraryTests: XCTestCase {
     func testProfileAccents() throws { try LibraryChecks.profileAccents() }
     func testAdapters() async throws { try await LibraryChecks.adapters() }
     func testCodexSessionVisibility() throws { try LibraryChecks.codexSessionVisibility() }
+    func testLinkCandidates() throws { try LibraryChecks.linkCandidates() }
     func testLinksAndHistory() throws { try LibraryChecks.linksAndHistory() }
 }
 #endif

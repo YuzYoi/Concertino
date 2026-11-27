@@ -22,5 +22,5 @@
 
 ### Linked sessions
 
-- Pair a Codex chat with an Antigravity chat in the same project. Either agent can look up the other conversation.
+- Pair active main conversations from Codex and Antigravity in the same project. Either agent can look up the other conversation.
 - With hooks configured, each agent receives the linked title and `concertino://session/…` address. The local MCP tool `read_session` retrieves the transcript on request.

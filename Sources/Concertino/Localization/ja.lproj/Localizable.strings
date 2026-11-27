@@ -98,6 +98,7 @@
 "Session link copied" = "セッションリンクをコピーしました";
 "Linked sessions" = "関連セッション";
 "Link a session…" = "セッションを関連付ける…";
+"Unlink session" = "セッションの関連付けを解除";
 "Link a conversation to share its title and link with the other agent." = "関連付けると、互いのセッション名とリンクが両方のエージェントに伝わります。";
 "Link sessions in this project" = "このプロジェクト内のセッションを関連付ける";
 "Search the other agent’s sessions" = "別のエージェントのセッションを検索";

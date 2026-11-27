@@ -144,10 +144,14 @@ final class AppStore: ObservableObject {
             if !Task.isCancelled { toast = nil }
         }
     }
-    func toggle(_ a: Session, _ b: Session) {
-        guard a.agent != b.agent, !Set(a.roots).isDisjoint(with: b.roots) else { return }
+    func setLinked(_ linked: Bool, between a: Session, and b: Session) {
         let pair = SessionPair(a.id, b.id)
-        if !pairs.insert(pair).inserted { pairs.remove(pair) }
+        if linked {
+            guard library.linkCandidates(for: a.id).contains(where: { $0.id == b.id }),
+                  pairs.insert(pair).inserted else { return }
+        } else {
+            guard pairs.remove(pair) != nil else { return }
+        }
         SessionLinks.updateTitles(for: pairs, sessions: library.sessions, in: defaults)
         SessionLinks.save(pairs, in: defaults)
     }

@@ -158,7 +158,8 @@ enum CodexSource {
                     let path = isProjectless || (state != nil && projectless.contains(id)) ? nil : cwd
                     index.sessions.append(Session(agent: .codex, uuid: id, title: titleOrFallback(titles[id] ?? ""),
                         roots: path.map { [$0] } ?? [], created: created, updated: modified ?? created ?? .distantPast,
-                        archived: dir == "archived_sessions", isChild: meta["source"] is [String: Any],
+                        archived: dir == "archived_sessions",
+                        isChild: meta["thread_source"] as? String == "subagent" || meta["source"] is [String: Any],
                         isSideChat: meta["attached_thread"] as? Bool == true, projectID: nil, sourceFile: file,
                         isProjectless: isProjectless))
                 } catch { index.issues.append(error.localizedDescription) }

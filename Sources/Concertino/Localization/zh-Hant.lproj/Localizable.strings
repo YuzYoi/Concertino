@@ -98,6 +98,7 @@
 "Session link copied" = "已拷貝對話連結";
 "Linked sessions" = "已連結的對話";
 "Link a session…" = "連結對話…";
+"Unlink session" = "解除對話連結";
 "Link a conversation to share its title and link with the other agent." = "連結後，兩個代理程式都能看到對方對話的標題和連結。";
 "Link sessions in this project" = "連結此專案的對話";
 "Search the other agent’s sessions" = "搜尋另一個代理程式的對話";

@@ -217,19 +217,24 @@ struct SessionDetail: View {
                 Button { store.copy(session.link.absoluteString, feedback: "Session link copied") } label: {
                     Label(lang.text("Copy session link"), systemImage: "link")
                 }.controlSize(.small)
-                if !session.roots.isEmpty || !store.linked(to: session).isEmpty {
+                let linked = store.linked(to: session)
+                if session.canLink || !linked.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Text(lang.text("Linked sessions")).font(.headline)
                             Spacer()
-                            Button(lang.text("Link a session…")) { choosing = true }.controlSize(.small)
+                            if session.canLink {
+                                Button(lang.text("Link a session…")) { choosing = true }.controlSize(.small)
+                            }
                         }
-                        let linked = store.linked(to: session)
                         if linked.isEmpty {
                             Text(lang.text("Link a conversation to share its title and link with the other agent.")).font(.callout).foregroundStyle(.secondary)
                         } else {
                             ForEach(linked) { other in
                                 Button { store.show(other) } label: { SessionRow(session: other) }.buttonStyle(.plain)
+                                    .contextMenu {
+                                        Button(lang.text("Unlink session")) { store.setLinked(false, between: session, and: other) }
+                                    }
                             }
                         }
                     }
@@ -276,15 +281,10 @@ private struct PairPicker: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @ViewState private var search = ""
-    private var options: [Session] {
-        let roots = Set(session.roots)
-        return store.library.sessions.filter {
-            $0.agent != session.agent && !roots.isDisjoint(with: $0.roots)
-                && (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search))
-        }
-    }
-
     var body: some View {
+        let options = store.library.linkCandidates(for: session.id).filter {
+            search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)
+        }
         VStack(alignment: .leading, spacing: 12) {
             Text(lang.text("Link sessions in this project")).font(.title2.weight(.semibold))
             TextField(lang.text("Search the other agent’s sessions"), text: $search).textFieldStyle(.roundedBorder)
@@ -293,12 +293,13 @@ private struct PairPicker: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(options) { other in
-                    Button { store.toggle(session, other) } label: {
+                    let linked = store.pairs.contains(SessionPair(session.id, other.id))
+                    Button { store.setLinked(!linked, between: session, and: other) } label: {
                         HStack {
                             AgentIcon(agent: other.agent, size: 22)
                             Text(other.title).lineLimit(2)
                             Spacer()
-                            Image(systemName: store.pairs.contains(SessionPair(session.id, other.id)) ? "checkmark.circle.fill" : "circle")
+                            Image(systemName: linked ? "checkmark.circle.fill" : "circle")
                                 .foregroundStyle(store.profileColor(for: other.agent))
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)
