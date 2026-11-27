@@ -6,6 +6,7 @@ import ConcertinoCore
 @main @MainActor
 final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let store = AppStore()
+    private let statusMotion = ScoreMotion()
     private var status: NSStatusItem?
     private var usageMenu: UsageMenu?
     private var libraryWindow: NSWindow?
@@ -42,15 +43,11 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         status = item
-        // The 19 pt score stays centered. The canvas and AppKit's button insets
-        // together leave 10 pt of space on either side of the visible mark.
-        let mark = ScoreMark.image(size: NSSize(width: 25, height: 19), white: true)
-        mark.alignmentRect = NSRect(origin: .zero, size: mark.size).insetBy(dx: 1.5, dy: 0)
-        item.button?.image = mark
+        if let button = item.button { statusMotion.attach(to: button) }
         item.button?.imagePosition = .imageOnly
         item.button?.toolTip = "Concertino"
         item.button?.setAccessibilityLabel("Concertino")
-        usageMenu = UsageMenu(store: store) { [weak self] agent in
+        usageMenu = UsageMenu(store: store, onOpenMenu: statusMotion.play) { [weak self] agent in
             if let agent { self?.store.select(.profile(agent)) }
             self?.openLibrary()
         }

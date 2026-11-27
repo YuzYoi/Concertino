@@ -58,13 +58,17 @@ struct RailButton<Content: View>: View {
     var selected = false
     let action: () -> Void
     @ViewBuilder let content: () -> Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var hovered = false
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) { content(); Spacer(minLength: 0) }
                 .font(.system(size: 13)).padding(.horizontal, 10).frame(minHeight: 33)
-                .background(selected ? Surface.selection : hovered ? Color.primary.opacity(0.04) : .clear,
-                            in: RoundedRectangle(cornerRadius: 8))
+                .background {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(selected ? Surface.selection : hovered ? Color.primary.opacity(0.04) : .clear)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selected)
+                }
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).onHover { hovered = $0 }
             .accessibilityAddTraits(selected ? .isSelected : [])
@@ -72,6 +76,21 @@ struct RailButton<Content: View>: View {
 }
 
 struct LibraryView: View {
+    private enum Page: Hashable {
+        case root(Route?)
+        case session(String, depth: Int)
+
+        var depth: Int {
+            if case .session(_, let depth) = self { return depth }
+            return 0
+        }
+    }
+
+    private struct Arrival: Equatable {
+        let page: Page
+        let offsetX: CGFloat
+    }
+
     @Environment(\.appLanguage) private var lang
     let windowControlsCenterY: CGFloat
     @EnvironmentObject private var store: AppStore
@@ -80,11 +99,15 @@ struct LibraryView: View {
     @ViewState private var enteringLink = false
     @ViewState private var enteredLink = ""
     @ViewState private var sidebar = true
+    @ViewState private var narrowDetail = true
+    @ViewState private var refreshSpinStart = -TimeInterval.infinity
+    @ViewState private var arrival: Arrival?
     @FocusState private var searchFocus: Bool
     private let railWidth: CGFloat = 214
     private let toggleWidth: CGFloat = 24
     private let collapsedToggleLeading: CGFloat = 82
     private let headerHeight: CGFloat = 45
+    private static let refreshSpinDuration: TimeInterval = 0.56
 
     private var projects: [Project] {
         store.library.projects.filter { searching.isEmpty || $0.name.localizedCaseInsensitiveContains(searching) || $0.path.localizedCaseInsensitiveContains(searching) }
@@ -95,11 +118,40 @@ struct LibraryView: View {
         return Array(store.library.sessions.lazy.filter { ids.contains($0.id) && $0.title.localizedCaseInsensitiveContains(searching) }.prefix(24))
     }
     private func setSidebar(_ visible: Bool) {
-        if !visible { searchFocus = false }
-        withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { sidebar = visible }
+        guard sidebar != visible else { return }
+        // Keep the document at the wider endpoint while the viewport moves.
+        if !visible {
+            searchFocus = false
+            narrowDetail = false
+        }
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.23), completionCriteria: .removed) {
+            sidebar = visible
+        } completion: {
+            if sidebar == visible { narrowDetail = visible }
+        }
     }
-    private func goBack() {
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) { store.back() }
+    private var page: Page {
+        store.trail.last.map { .session($0, depth: store.trail.count) } ?? .root(store.route)
+    }
+
+    private func refresh() {
+        let now = ProcessInfo.processInfo.systemUptime
+        if !reduceMotion, now - refreshSpinStart >= Self.refreshSpinDuration { refreshSpinStart = now }
+        store.refresh()
+    }
+
+    private var refreshGlyph: some View {
+        Image(systemName: "arrow.clockwise")
+            .frame(width: 18, height: 18)
+            .keyframeAnimator(initialValue: 0.0, trigger: refreshSpinStart) { arrow, angle in
+                // Rotate about the center of the SF Symbol's arc, below the arrowhead.
+                arrow.rotationEffect(.degrees(angle), anchor: UnitPoint(x: 0.49, y: 0.56))
+            } keyframes: { _ in
+                MoveKeyframe(0.0)
+                LinearKeyframe(360.0, duration: Self.refreshSpinDuration,
+                               timingCurve: .bezier(startControlPoint: .init(x: 0.52, y: 0),
+                                                    endControlPoint: .init(x: 0.26, y: 1)))
+            }
     }
 
     private var sidebarToggle: some View {
@@ -128,7 +180,7 @@ struct LibraryView: View {
     private var rail: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Image(nsImage: ScoreMark.image(size: NSSize(width: 22, height: 22)))
+                SidebarScore()
                 Text("Concertino").font(.system(size: 16, weight: .semibold))
             }.padding(.horizontal, 17).padding(.top, 51).padding(.bottom, 16)
             LibrarySearchField(label: "Search projects or sessions", text: $searching, focused: $searchFocus)
@@ -180,7 +232,7 @@ struct LibraryView: View {
         if !store.trail.isEmpty { return "Sessions" }
         switch store.route { case .project: return "Projects"; default: return "Usage" }
     }
-    var body: some View {
+    private func columns(windowWidth: CGFloat) -> some View {
         HStack(spacing: 0) {
             HStack(spacing: 0) {
                 rail
@@ -193,7 +245,7 @@ struct LibraryView: View {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
                     if !store.trail.isEmpty {
-                        Button(action: goBack) {
+                        Button(action: store.back) {
                             Image(systemName: "chevron.backward").frame(width: 24, height: 26)
                         }
                         .keyboardShortcut("[", modifiers: .command).buttonStyle(HeaderIconStyle())
@@ -201,21 +253,25 @@ struct LibraryView: View {
                     }
                     Text(lang.text(crumb)).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                     Spacer()
-                    Button { store.refresh() } label: { Image(systemName: "arrow.clockwise").frame(width: 24, height: 26) }
-                        .keyboardShortcut("r").buttonStyle(HeaderIconStyle()).disabled(store.loading).help(lang.text("Refresh usage") + " ⌘R").accessibilityLabel(lang.text("Refresh usage"))
+                    Button(action: refresh) {
+                        refreshGlyph.frame(width: 24, height: 26)
+                    }
+                    .keyboardShortcut("r").buttonStyle(HeaderIconStyle()).disabled(store.loading).help(lang.text("Refresh usage") + " ⌘R").accessibilityLabel(lang.text("Refresh usage"))
                 }.padding(.leading, sidebar ? 20 : collapsedToggleLeading + toggleWidth + 10)
                     .padding(.trailing, 18).frame(height: 2 * windowControlsCenterY)
                     .frame(height: headerHeight, alignment: .top)
-                ZStack {
-                    detail
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .id(store.trail.last)
-                        .transition(.asymmetric(insertion: .offset(x: -12).combined(with: .opacity),
-                                                removal: .offset(x: 16).combined(with: .opacity)))
-                        .zIndex(Double(store.trail.count))
+                GeometryReader { viewport in
+                    detailPane
+                        .frame(width: max(0, windowWidth - (narrowDetail ? railWidth + 1 : 0)),
+                               height: viewport.size.height)
+                        .animation(nil, value: narrowDetail)
                 }.clipped()
             }.background(Surface.paper.opacity(0.88))
         }
+    }
+
+    var body: some View {
+        GeometryReader { window in columns(windowWidth: window.size.width) }
         .overlay(alignment: .topLeading) {
             sidebarToggle.offset(x: sidebar ? railWidth - 12 - toggleWidth : collapsedToggleLeading)
         }
@@ -247,18 +303,47 @@ struct LibraryView: View {
         }
     }
 
-    @ViewBuilder private var detail: some View {
+    private var detailPane: some View {
+        let activePage = arrival?.page ?? page
+        let offsetX = reduceMotion ? 0 : arrival?.offsetX ?? 0
+        return ZStack {
+            detail(for: activePage)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .id(activePage)
+                .transition(.identity)
+        }
+        .keyframeAnimator(initialValue: 0.0, trigger: arrival) { content, amount in
+            content.offset(x: offsetX * amount)
+        } keyframes: { _ in
+            MoveKeyframe(1.0)
+            LinearKeyframe(0.0, duration: 0.18, timingCurve: .easeOut)
+        }
+        .onChange(of: page, initial: true) { old, new in
+            let depthChange = new.depth - old.depth
+            arrival = Arrival(page: new, offsetX: CGFloat(depthChange.signum()) * 8)
+        }
+    }
+
+    @ViewBuilder private func detail(for layer: Page) -> some View {
         if !store.ready {
             ProgressView(lang.text("Reading local records…")).controlSize(.small)
-        } else if let id = store.trail.last, let session = store.library.sessions.first(where: { $0.id == id }) {
-            SessionDetail(session: session)
         } else {
-            switch store.route {
-            case .profile(let agent): ProfileView(agent: agent).id(agent)
-            case .project(let path):
-                if let project = store.library.projects.first(where: { $0.path == path }) { ProjectView(project: project).id(path) }
-            case nil: ContentUnavailableView(lang.text("Select an agent or project"), systemImage: "sidebar.left")
+            switch layer {
+            case .session(let id, _):
+                if let session = store.library.sessions.first(where: { $0.id == id }) {
+                    SessionDetail(session: session)
+                } else { rootPage(store.route) }
+            case .root(let route): rootPage(route)
             }
+        }
+    }
+
+    @ViewBuilder private func rootPage(_ route: Route?) -> some View {
+        switch route {
+        case .profile(let agent): ProfileView(agent: agent)
+        case .project(let path):
+            if let project = store.library.projects.first(where: { $0.path == path }) { ProjectView(project: project) }
+        case nil: ContentUnavailableView(lang.text("Select an agent or project"), systemImage: "sidebar.left")
         }
     }
 }
