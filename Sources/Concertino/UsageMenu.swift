@@ -6,10 +6,12 @@ import ConcertinoCore
 final class UsageMenu: NSObject, NSMenuDelegate {
     let menu = NSMenu(title: "Concertino")
     private let store: AppStore
+    private let onOpenMenu: () -> Void
     private let open: (Agent?) -> Void
 
-    init(store: AppStore, open: @escaping (Agent?) -> Void) {
+    init(store: AppStore, onOpenMenu: @escaping () -> Void, open: @escaping (Agent?) -> Void) {
         self.store = store
+        self.onOpenMenu = onOpenMenu
         self.open = open
         super.init()
         menu.delegate = self
@@ -55,7 +57,10 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         menu.addItem(withTitle: lang.text("Quit Concertino"), action: #selector(quit), keyEquivalent: "q").target = self
     }
 
-    func menuWillOpen(_ menu: NSMenu) { store.refresh(ifOlderThan: 30) }
+    func menuWillOpen(_ menu: NSMenu) {
+        onOpenMenu()
+        store.refresh(ifOlderThan: 30)
+    }
     @objc private func openAgent(_ item: NSMenuItem) { open((item.representedObject as? String).flatMap(Agent.init(rawValue:))) }
     @objc private func openWindow() { open(nil) }
     @objc private func refresh() { store.refresh() }

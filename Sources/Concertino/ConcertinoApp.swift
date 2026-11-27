@@ -6,7 +6,7 @@ import ConcertinoCore
 @main @MainActor
 final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let store = AppStore()
-    private let scoreMotion = ScoreMotion()
+    private let statusMotion = ScoreMotion()
     private var status: NSStatusItem?
     private var usageMenu: UsageMenu?
     private var libraryWindow: NSWindow?
@@ -43,11 +43,11 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         status = item
-        if let button = item.button { scoreMotion.attach(to: button) }
+        if let button = item.button { statusMotion.attach(to: button) }
         item.button?.imagePosition = .imageOnly
         item.button?.toolTip = "Concertino"
         item.button?.setAccessibilityLabel("Concertino")
-        usageMenu = UsageMenu(store: store) { [weak self] agent in
+        usageMenu = UsageMenu(store: store, onOpenMenu: statusMotion.play) { [weak self] agent in
             if let agent { self?.store.select(.profile(agent)) }
             self?.openLibrary()
         }
@@ -88,7 +88,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let controlsCenterY = window.standardWindowButton(.closeButton).map {
                 window.frame.height - $0.convert($0.bounds, to: nil).midY
             } ?? (window.frame.height - window.contentLayoutRect.maxY) / 2
-            let host = NSHostingController(rootView: LibraryView(windowControlsCenterY: controlsCenterY, scoreMotion: scoreMotion)
+            let host = NSHostingController(rootView: LibraryView(windowControlsCenterY: controlsCenterY)
                 .modifier(AppEnvironment(store: store)))
             host.sizingOptions = []
             window.contentViewController = host

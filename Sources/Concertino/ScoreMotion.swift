@@ -1,7 +1,7 @@
 import SwiftUI
 
 @MainActor
-final class ScoreMotion: NSResponder, ObservableObject {
+final class ScoreMotion: NSObject, ObservableObject {
     @Published private(set) var phase: CGFloat = 0
     private weak var statusButton: NSButton?
     private var timer: Timer?
@@ -9,12 +9,8 @@ final class ScoreMotion: NSResponder, ObservableObject {
 
     func attach(to button: NSButton) {
         statusButton = button
-        button.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-                                              owner: self, userInfo: nil))
         drawStatusMark()
     }
-
-    override func mouseEntered(with event: NSEvent) { play() }
 
     func play() {
         guard timer == nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
@@ -38,15 +34,15 @@ final class ScoreMotion: NSResponder, ObservableObject {
 
     private func drawStatusMark() {
         guard let statusButton else { return }
-        // Keep the 19 pt score centered with the existing 10 pt optical insets.
-        let image = ScoreMark.image(size: NSSize(width: 25, height: 19), white: true, phase: phase)
+        // Give the score more height within the same status item width.
+        let image = ScoreMark.image(size: NSSize(width: 25, height: 21), white: true, phase: phase)
         image.alignmentRect = NSRect(origin: .zero, size: image.size).insetBy(dx: 1.5, dy: 0)
         statusButton.image = image
     }
 }
 
 struct SidebarScore: View {
-    @ObservedObject var motion: ScoreMotion
+    @StateObject private var motion = ScoreMotion()
 
     var body: some View {
         Image(nsImage: ScoreMark.image(size: NSSize(width: 22, height: 22), phase: motion.phase))

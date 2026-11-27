@@ -76,16 +76,20 @@ struct RailButton<Content: View>: View {
 }
 
 struct LibraryView: View {
+    private enum Page: Hashable {
+        case root(Route?)
+        case session(String)
+    }
+
     @Environment(\.appLanguage) private var lang
     let windowControlsCenterY: CGFloat
-    let scoreMotion: ScoreMotion
     @EnvironmentObject private var store: AppStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var searching = ""
     @ViewState private var enteringLink = false
     @ViewState private var enteredLink = ""
     @ViewState private var sidebar = true
-    @ViewState private var refreshAngle = 0.0
+    @ViewState private var refreshTurn = 0
     @FocusState private var searchFocus: Bool
     private let railWidth: CGFloat = 214
     private let toggleWidth: CGFloat = 24
@@ -104,15 +108,24 @@ struct LibraryView: View {
         if !visible { searchFocus = false }
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { sidebar = visible }
     }
-    private var pageAnimation: Animation? {
-        reduceMotion ? nil : .easeOut(duration: 0.20)
+    private var page: Page {
+        store.trail.last.map(Page.session) ?? .root(store.route)
     }
 
     private func refresh() {
-        if !reduceMotion {
-            withAnimation(.easeInOut(duration: 0.48)) { refreshAngle += 360 }
-        }
+        if !reduceMotion { refreshTurn += 1 }
         store.refresh()
+    }
+
+    @ViewBuilder private var refreshGlyph: some View {
+        let arrow = Image(systemName: "arrow.clockwise")
+        if #available(macOS 15, *) {
+            arrow.symbolEffect(.rotate.clockwise, options: .nonRepeating, value: refreshTurn)
+        } else {
+            arrow.frame(width: 18, height: 18)
+                .rotationEffect(.degrees(Double(refreshTurn) * 360))
+                .animation(.easeOut(duration: 0.36), value: refreshTurn)
+        }
     }
 
     private var sidebarToggle: some View {
@@ -141,7 +154,7 @@ struct LibraryView: View {
     private var rail: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                SidebarScore(motion: scoreMotion)
+                SidebarScore()
                 Text("Concertino").font(.system(size: 16, weight: .semibold))
             }.padding(.horizontal, 17).padding(.top, 51).padding(.bottom, 16)
             LibrarySearchField(label: "Search projects or sessions", text: $searching, focused: $searchFocus)
@@ -215,22 +228,23 @@ struct LibraryView: View {
                     Text(lang.text(crumb)).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                     Spacer()
                     Button(action: refresh) {
-                        Image(systemName: "arrow.clockwise").rotationEffect(.degrees(refreshAngle))
-                            .frame(width: 24, height: 26)
+                        refreshGlyph.frame(width: 24, height: 26)
                     }
                     .keyboardShortcut("r").buttonStyle(HeaderIconStyle()).disabled(store.loading).help(lang.text("Refresh usage") + " ⌘R").accessibilityLabel(lang.text("Refresh usage"))
-                }.animation(pageAnimation, value: store.trail.isEmpty)
-                    .padding(.leading, sidebar ? 20 : collapsedToggleLeading + toggleWidth + 10)
+                }.padding(.leading, sidebar ? 20 : collapsedToggleLeading + toggleWidth + 10)
                     .padding(.trailing, 18).frame(height: 2 * windowControlsCenterY)
                     .frame(height: headerHeight, alignment: .top)
-                ZStack {
-                    detail
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .id(store.route)
-                        .transition(.opacity)
-                }
-                .animation(pageAnimation, value: store.route)
-                .clipped()
+                detail
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .id(page)
+                    .transition(.identity)
+                    .keyframeAnimator(initialValue: 1.0, trigger: page) { content, opacity in
+                        content.opacity(opacity)
+                    } keyframes: { _ in
+                        MoveKeyframe(reduceMotion ? 1.0 : 0.76)
+                        CubicKeyframe(1.0, duration: reduceMotion ? 0 : 0.14)
+                    }
+                    .clipped()
             }.background(Surface.paper.opacity(0.88))
         }
         .overlay(alignment: .topLeading) {
@@ -264,27 +278,14 @@ struct LibraryView: View {
         }
     }
 
-    private var detail: some View {
-        let trail = store.trail
-        let session = trail.last.flatMap { id in store.library.sessions.first { $0.id == id } }
-        let underlay = AnyTransition.offset(x: -12).combined(with: .opacity)
-        return ZStack {
-            if !store.ready {
-                ProgressView(lang.text("Reading local records…")).controlSize(.small)
-            } else {
-                if session == nil { rootPage.transition(underlay) }
-                // A level enters from the right. Its page recedes left when a deeper level opens.
-                ForEach(trail.indices, id: \.self) { level in
-                    ZStack {
-                        if level == trail.indices.last, let session {
-                            SessionDetail(session: session).id(session.id).transition(underlay)
-                        }
-                    }
-                    .transition(.offset(x: 16).combined(with: .opacity))
-                    .zIndex(Double(level + 1))
-                }
-            }
-        }.animation(pageAnimation, value: trail)
+    @ViewBuilder private var detail: some View {
+        if !store.ready {
+            ProgressView(lang.text("Reading local records…")).controlSize(.small)
+        } else if case .session(let id) = page, let session = store.library.sessions.first(where: { $0.id == id }) {
+            SessionDetail(session: session)
+        } else {
+            rootPage
+        }
     }
 
     @ViewBuilder private var rootPage: some View {
