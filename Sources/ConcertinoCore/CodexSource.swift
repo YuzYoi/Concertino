@@ -63,12 +63,55 @@ enum CodexSource {
     static func index(at root: URL) -> SourceIndex {
         var index = SourceIndex()
         let fm = FileManager.default
+        let stateData = try? Data(contentsOf: root.appendingPathComponent(".codex-global-state.json"))
+        let desktopState = stateData.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        let projectless = Set((desktopState["projectless-thread-ids"] as? [String] ?? []).map { $0.lowercased() })
         let dbs = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
         let state = dbs.filter { $0.lastPathComponent.range(of: #"^state_\d+\.sqlite$"#, options: .regularExpression) != nil }
             .sorted { $0.lastPathComponent.compare($1.lastPathComponent, options: .numeric) == .orderedDescending }.first
         var indexed: Set<String> = []
         var indexedFiles: Set<URL> = []
         var hasProjectRegistry = false
+        var projectPaths: [String: [String]] = [:]
+        if let order = desktopState["project-order"] as? [String],
+           let projects = desktopState["local-projects"] as? [String: [String: Any]] {
+            for id in order {
+                projectPaths[id] = (projects[id]?["rootPaths"] as? [String] ?? []).compactMap(canonicalRoot)
+            }
+            index.registered = Set(projectPaths.values.joined())
+        } else {
+            index.registered = Set((desktopState["electron-saved-workspace-roots"] as? [String] ?? []).compactMap(canonicalRoot))
+        }
+        let assignments = desktopState["thread-project-assignments"] as? [String: [String: Any]] ?? [:]
+        let migrations = desktopState["app-server-project-id-by-legacy-project-id-by-host"] as? [String: [String: String]]
+        let migratedIDs = migrations?["local:" + root.path] ?? [:]
+        func enclosingRoot(_ cwd: String) -> String? {
+            index.registered.filter { cwd == $0 || cwd.hasPrefix($0 == "/" ? "/" : $0 + "/") }
+                .max { $0.count < $1.count }
+        }
+        func sessionRoots(_ id: String, project: String, cwd: String?) -> [String] {
+            if !project.isEmpty, hasProjectRegistry || !projectPaths.isEmpty { return projectPaths[project] ?? [] }
+            if let assigned = assignments[id]?["projectId"] as? String,
+               let paths = projectPaths[assigned] ?? migratedIDs[assigned].flatMap({ projectPaths[$0] }) {
+                return paths
+            }
+            return cwd.map { [enclosingRoot($0) ?? $0] } ?? []
+        }
+        func isChat(_ id: String, cwd: String?, project: String, kind: String, header: () -> [String: Any]?) -> Bool {
+            guard project.isEmpty, kind != "voice_chat", assignments[id]?["projectId"] as? String == nil else { return false }
+            if let cwd, enclosingRoot(cwd) != nil { return false }
+            if !hasProjectRegistry && projectless.contains(id) {
+                return !kind.isEmpty || header()?["thread_source"] as? String != "voice_chat"
+            }
+            // The desktop creates <workspace>/<date>/<chat> and records the workspace
+            // itself as a runtime root. The workspace can be outside Documents/Codex.
+            guard let cwd else { return false }
+            let day = URL(fileURLWithPath: cwd).deletingLastPathComponent()
+            guard day.lastPathComponent.range(of: #"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"#, options: .regularExpression) != nil,
+                  let meta = header(), meta["thread_source"] as? String != "voice_chat",
+                  let roots = meta["runtime_workspace_roots"] as? [String] else { return false }
+            return roots.compactMap(canonicalRoot).contains(day.deletingLastPathComponent().path)
+        }
         if let state {
             do {
                 let db = try ReadDatabase(state), columns = try db.columns("threads")
@@ -77,9 +120,10 @@ enum CodexSource {
                 let archived = columns.contains("archived") ? "archived" : "0"
                 let hasAttachmentColumn = columns.contains("attached_thread_parent_id")
                 let parent = hasAttachmentColumn ? "attached_thread_parent_id" : "NULL"
-                var projectPaths: [String: [String]] = [:]
                 if (try? db.columns("project_roots").contains("path")) == true {
                     hasProjectRegistry = true
+                    projectPaths.removeAll()
+                    index.registered.removeAll()
                     try db.rows("SELECT r.project_id, r.path FROM project_roots AS r JOIN projects AS p ON p.id = r.project_id ORDER BY r.position") { row in
                         if let path = canonicalRoot(row.string(1)) {
                             projectPaths[row.string(0), default: []].append(path)
@@ -100,16 +144,18 @@ enum CodexSource {
                     let isSideChat = hasAttachmentColumn ? !r.string(10).isEmpty
                         : (try? metadata(in: file)?["attached_thread"] as? Bool) == true
                     let cwd = canonicalRoot(r.string(2))
-                    let roots = cwd.map { [$0] } ?? projectPaths[r.string(9)] ?? []
+                    let isProjectless = isChat(uuid, cwd: cwd, project: r.string(9), kind: r.string(8)) {
+                        try? metadata(in: file)
+                    }
+                    let roots = isProjectless ? [] : sessionRoots(uuid, project: r.string(9), cwd: cwd)
                     index.sessions.append(Session(agent: .codex, uuid: uuid, title: titleOrFallback(r.string(1)),
                         roots: roots, created: date(r.number(3)), updated: date(r.number(4)), archived: r.number(6) != 0,
                         isChild: r.string(8) == "subagent" || r.string(7).contains("\"subagent\""),
-                        isSideChat: isSideChat, projectID: nil, sourceFile: file))
+                        isSideChat: isSideChat, projectID: nil, sourceFile: file, isProjectless: isProjectless))
                 }
                 index.available = true
             } catch { index.issues.append(error.localizedDescription) }
         }
-        if !hasProjectRegistry { index.registered = legacyProjects(at: root) }
         // CLI-only installs and just-created threads may not have a SQLite index entry.
         lazy var titles = readTitles(root.appendingPathComponent("session_index.jsonl"))
         for dir in ["sessions", "archived_sessions"] {
@@ -128,24 +174,22 @@ enum CodexSource {
                     guard let id = UUID(uuidString: rawID)?.uuidString.lowercased(), indexed.insert(id).inserted else { continue }
                     let created = TimestampReader().read(meta["timestamp"] as? String ?? "")
                     let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-                    let path = canonicalRoot(meta["cwd"] as? String ?? "")
+                    // The desktop can retain both a marker and a rollout after removing the thread from its index.
+                    let cwd = canonicalRoot(meta["cwd"] as? String ?? "")
+                    let project = meta["project_id"] as? String ?? ""
+                    let isProjectless = state == nil && isChat(id, cwd: cwd, project: project,
+                                                               kind: meta["thread_source"] as? String ?? "") { meta }
+                    let roots = isProjectless || (state != nil && projectless.contains(id)) ? [] : sessionRoots(id, project: project, cwd: cwd)
                     index.sessions.append(Session(agent: .codex, uuid: id, title: titleOrFallback(titles[id] ?? ""),
-                        roots: path.map { [$0] } ?? [], created: created, updated: modified ?? created ?? .distantPast,
-                        archived: dir == "archived_sessions", isChild: meta["source"] is [String: Any],
-                        isSideChat: meta["attached_thread"] as? Bool == true, projectID: nil, sourceFile: file))
+                        roots: roots, created: created, updated: modified ?? created ?? .distantPast,
+                        archived: dir == "archived_sessions",
+                        isChild: meta["thread_source"] as? String == "subagent" || meta["source"] is [String: Any],
+                        isSideChat: meta["attached_thread"] as? Bool == true, projectID: nil, sourceFile: file,
+                        isProjectless: isProjectless))
                 } catch { index.issues.append(error.localizedDescription) }
             }
         }
         return index
-    }
-
-    private static func legacyProjects(at root: URL) -> Set<String> {
-        guard let data = try? Data(contentsOf: root.appendingPathComponent(".codex-global-state.json")),
-              let state = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
-        if let order = state["project-order"] as? [String], let projects = state["local-projects"] as? [String: [String: Any]] {
-            return Set(order.flatMap { projects[$0]?["rootPaths"] as? [String] ?? [] }.compactMap(canonicalRoot))
-        }
-        return Set((state["electron-saved-workspace-roots"] as? [String] ?? []).compactMap(canonicalRoot))
     }
 
     private static func date(_ seconds: Int64) -> Date { Date(timeIntervalSince1970: TimeInterval(seconds)) }
@@ -164,7 +208,7 @@ enum CodexSource {
     private static func metadata(in file: URL) throws -> [String: Any]? {
         var result: [String: Any]?
         try readLines(file) { line in
-            guard line.prefix(256).range(of: metaMarker) != nil,
+            guard line.range(of: metaMarker) != nil,
                   let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   obj["type"] as? String == "session_meta" else { return false }
             result = obj["payload"] as? [String: Any]
