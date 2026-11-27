@@ -137,6 +137,15 @@ public struct Library: Sendable {
     public var refreshed: Date
     public init(refreshed: Date = Date()) { self.refreshed = refreshed }
 
+    public func searchSessions(_ query: String) -> [Session] {
+        guard !query.isEmpty else { return [] }
+        let projectIDs = Set(projects.flatMap { $0.sessions.map(\.id) })
+        return Array(sessions.lazy.filter {
+            ($0.isProjectless || projectIDs.contains($0.id))
+                && ($0.title.localizedCaseInsensitiveContains(query) || $0.uuid.localizedCaseInsensitiveContains(query))
+        }.prefix(24))
+    }
+
     public func recentSessions(for agent: Agent) -> [Session] {
         let projectIDs = Set(projects.lazy.filter { $0.agents.contains(agent) }.flatMap { $0.sessions.map(\.id) })
         let active = SessionFilter()

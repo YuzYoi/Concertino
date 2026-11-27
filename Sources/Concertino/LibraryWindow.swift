@@ -113,15 +113,6 @@ struct LibraryView: View {
     private var projects: [Project] {
         store.library.projects.filter { searching.isEmpty || $0.name.localizedCaseInsensitiveContains(searching) || $0.path.localizedCaseInsensitiveContains(searching) }
     }
-    private var results: [Session] {
-        guard !searching.isEmpty else { return [] }
-        let ids = Set(store.library.projects.flatMap { $0.sessions.map(\.id) })
-        let chatsFilter = store.sessionFilters[.chats] ?? SessionFilter()
-        return Array(store.library.sessions.lazy.filter {
-            (ids.contains($0.id) || ($0.isProjectless && chatsFilter.matches($0)))
-                && ($0.title.localizedCaseInsensitiveContains(searching) || $0.uuid.localizedCaseInsensitiveContains(searching))
-        }.prefix(24))
-    }
     private func setSidebar(_ visible: Bool) {
         guard sidebar != visible else { return }
         // Keep the document at the wider endpoint while the viewport moves.
@@ -221,6 +212,7 @@ struct LibraryView: View {
                     } else if projects.isEmpty {
                         Text(lang.text("No matching projects")).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10)
                     }
+                    let results = store.library.searchSessions(searching)
                     if !results.isEmpty {
                         section("Sessions")
                         ForEach(results) { session in

@@ -14,6 +14,7 @@ final class AppStore: ObservableObject {
     @Published var sessionFilters: [Route: SessionFilter] = [:]
     @Published var sessionSearches: [Route: String] = [:]
     @Published private(set) var trail: [String] = []
+    private var openedFromProfile = false
     @Published private(set) var loading = false
     @Published private(set) var ready = false
     @Published var alert: String?
@@ -86,7 +87,13 @@ final class AppStore: ObservableObject {
         Task {
             library = await index.scan()
             SessionLinks.updateTitles(for: pairs, sessions: library.sessions, in: defaults)
-            if case .project(let path) = route, !library.projects.contains(where: { $0.path == path }) {
+            if !trail.isEmpty {
+                let known = Set(library.sessions.map(\.id))
+                let surviving = trail.filter { known.contains($0) }
+                if trail != surviving { trail = surviving }
+                followOpenSession()
+            }
+            if trail.isEmpty, case .project(let path) = route, !library.projects.contains(where: { $0.path == path }) {
                 select(.profile(.codex))
             }
             ready = true
@@ -113,10 +120,26 @@ final class AppStore: ObservableObject {
         route = new
         trail.removeAll()
     }
-    func show(_ session: Session) {
+    func show(_ session: Session, fromProfile: Bool = false) {
+        if trail.isEmpty { openedFromProfile = fromProfile }
         if trail.last != session.id { trail.append(session.id) }
     }
-    func back() { if !trail.isEmpty { trail.removeLast() } }
+    func back() {
+        guard !trail.isEmpty else { return }
+        trail.removeLast()
+        followOpenSession()
+    }
+    private func followOpenSession() {
+        guard !openedFromProfile, let id = trail.last, let session = library.sessions.first(where: { $0.id == id }) else { return }
+        let owner = location(of: session)
+        if route != owner { route = owner }
+    }
+    private func location(of session: Session) -> Route {
+        if session.isProjectless { return .chats }
+        let owners = library.projects.filter { $0.sessions.contains(where: { $0.id == session.id }) }
+        if case .project(let path) = route, owners.contains(where: { $0.path == path }) { return .project(path) }
+        return owners.first.map { .project($0.path) } ?? .profile(session.agent)
+    }
     func receive(_ link: URL) {
         guard let id = Session.id(from: link) else { alert = "This Concertino session link is invalid."; return }
         if ready && library.sessions.contains(where: { $0.id == id }) { openInLibrary(id) }
@@ -127,16 +150,7 @@ final class AppStore: ObservableObject {
             alert = "This session could not be found on this Mac."
             return
         }
-        if session.isProjectless {
-            select(.chats)
-        } else {
-            let projects = library.projects.filter { $0.sessions.contains(where: { $0.id == id }) }
-            if case .project(let path) = route, projects.contains(where: { $0.path == path }) {
-                select(.project(path))
-            } else {
-                select(projects.first.map { .project($0.path) } ?? .profile(session.agent))
-            }
-        }
+        select(location(of: session))
         show(session)
     }
     func copy(_ text: String, feedback: String) {

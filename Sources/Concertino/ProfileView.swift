@@ -68,7 +68,7 @@ struct ProfileView: View {
                         VStack(alignment: .leading, spacing: 7) {
                             Text(lang.text("Recent sessions")).font(.headline)
                             ForEach(recent) { session in
-                                Button { store.show(session) } label: {
+                                Button { store.show(session, fromProfile: true) } label: {
                                     SessionRow(session: session, showAgent: false)
                                 }.buttonStyle(.plain)
                             }
