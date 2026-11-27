@@ -86,15 +86,9 @@ struct LibraryView: View {
         }
     }
 
-    private struct PageTurn: Equatable {
-        static let duration = 0.24
-        let from: Page
-        let to: Page
-        let entersFromRight: Bool
-        let start: TimeInterval
-
-        var elapsed: TimeInterval { ProcessInfo.processInfo.systemUptime - start }
-        var fraction: Double { min(1, max(0, elapsed / Self.duration)) }
+    private struct Arrival: Equatable {
+        let page: Page
+        let offset: CGSize
     }
 
     @Environment(\.appLanguage) private var lang
@@ -105,9 +99,9 @@ struct LibraryView: View {
     @ViewState private var enteringLink = false
     @ViewState private var enteredLink = ""
     @ViewState private var sidebar = true
+    @ViewState private var narrowDetail = true
     @ViewState private var refreshTurn = 0
-    @ViewState private var displayedPage: Page?
-    @ViewState private var turn: PageTurn?
+    @ViewState private var arrival: Arrival?
     @FocusState private var searchFocus: Bool
     private let railWidth: CGFloat = 214
     private let toggleWidth: CGFloat = 24
@@ -123,8 +117,17 @@ struct LibraryView: View {
         return Array(store.library.sessions.lazy.filter { ids.contains($0.id) && $0.title.localizedCaseInsensitiveContains(searching) }.prefix(24))
     }
     private func setSidebar(_ visible: Bool) {
-        if !visible { searchFocus = false }
-        withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { sidebar = visible }
+        guard sidebar != visible else { return }
+        // Keep the document at the wider endpoint while the viewport moves.
+        if !visible {
+            searchFocus = false
+            narrowDetail = false
+        }
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.23), completionCriteria: .removed) {
+            sidebar = visible
+        } completion: {
+            if sidebar == visible { narrowDetail = visible }
+        }
     }
     private var page: Page {
         store.trail.last.map { .session($0, depth: store.trail.count) } ?? .root(store.route)
@@ -136,15 +139,14 @@ struct LibraryView: View {
     }
 
     private var refreshGlyph: some View {
-        Image(systemName: "arrow.clockwise")
+        RefreshArrow()
+            .stroke(style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round))
             .frame(width: 18, height: 18)
             .keyframeAnimator(initialValue: 0.0, trigger: refreshTurn) { arrow, angle in
-                // The arrowhead extends above the circular stroke.
-                arrow.rotationEffect(.degrees(angle), anchor: UnitPoint(x: 0.49, y: 0.56))
+                arrow.rotationEffect(.degrees(angle))
             } keyframes: { _ in
-                LinearKeyframe(Double(refreshTurn) * 360, duration: 0.56,
-                               timingCurve: .bezier(startControlPoint: .init(x: 0.52, y: 0),
-                                                    endControlPoint: .init(x: 0.26, y: 1)))
+                LinearKeyframe(60, duration: 0.23, timingCurve: .easeInOut)
+                LinearKeyframe(0, duration: 0.22, timingCurve: .easeInOut)
             }
     }
 
@@ -226,7 +228,7 @@ struct LibraryView: View {
         if !store.trail.isEmpty { return "Sessions" }
         switch store.route { case .project: return "Projects"; default: return "Usage" }
     }
-    var body: some View {
+    private func columns(windowWidth: CGFloat) -> some View {
         HStack(spacing: 0) {
             HStack(spacing: 0) {
                 rail
@@ -254,9 +256,18 @@ struct LibraryView: View {
                 }.padding(.leading, sidebar ? 20 : collapsedToggleLeading + toggleWidth + 10)
                     .padding(.trailing, 18).frame(height: 2 * windowControlsCenterY)
                     .frame(height: headerHeight, alignment: .top)
-                detailPane
+                GeometryReader { viewport in
+                    detailPane
+                        .frame(width: max(0, windowWidth - (narrowDetail ? railWidth + 1 : 0)),
+                               height: viewport.size.height)
+                        .animation(nil, value: narrowDetail)
+                }.clipped()
             }.background(Surface.paper.opacity(0.88))
         }
+    }
+
+    var body: some View {
+        GeometryReader { window in columns(windowWidth: window.size.width) }
         .overlay(alignment: .topLeading) {
             sidebarToggle.offset(x: sidebar ? railWidth - 12 - toggleWidth : collapsedToggleLeading)
         }
@@ -289,50 +300,30 @@ struct LibraryView: View {
     }
 
     private var detailPane: some View {
-        let layers = turn.map { [$0.from, $0.to] } ?? [displayedPage ?? page]
-        return TimelineView(.animation(paused: turn == nil)) { _ in
-            let t = turn?.fraction ?? 1
-            let eased = t * t * (3 - 2 * t)
-            let boundary = turn?.entersFromRight == true ? 1 - eased : eased
-            ZStack {
-                ForEach(layers, id: \.self) { layer in
-                    let trailing = turn.map { (layer == $0.to) == $0.entersFromRight } ?? false
-                    detail(for: layer)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipShape(PageSlice(boundary: boundary, trailing: trailing), style: FillStyle(antialiased: false))
-                        .allowsHitTesting(layer == page)
-                        .accessibilityHidden(layer != page)
-                }
+        let activePage = arrival?.page ?? page
+        let offset = reduceMotion ? CGSize.zero : arrival?.offset ?? .zero
+        return ZStack {
+            detail(for: activePage)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .id(activePage)
+                .transition(.identity)
+        }
+        .keyframeAnimator(initialValue: 0.0, trigger: arrival) { content, amount in
+            content.offset(x: offset.width * amount, y: offset.height * amount)
+        } keyframes: { _ in
+            MoveKeyframe(1.0)
+            LinearKeyframe(0.0, duration: 0.18, timingCurve: .easeOut)
+        }
+        .onChange(of: page, initial: true) { old, new in
+            let offset: CGSize
+            if old == new {
+                offset = .zero
+            } else if old.depth == new.depth {
+                offset = CGSize(width: 0, height: 5)
+            } else {
+                offset = CGSize(width: new.depth > old.depth ? 8 : -8, height: 0)
             }
-        }
-        .onChange(of: page, initial: true) { _, target in navigate(to: target) }
-        .onChange(of: reduceMotion) { _, _ in navigate(to: page) }
-        .task(id: turn) { [turn] in
-            guard let turn else { return }
-            do { try await Task.sleep(for: .seconds(max(0, PageTurn.duration - turn.elapsed))) }
-            catch { return }
-            guard self.turn == turn else { return }
-            displayedPage = turn.to
-            self.turn = nil
-            navigate(to: page)
-        }
-    }
-
-    private func navigate(to target: Page) {
-        guard store.ready, !reduceMotion, let displayedPage else {
-            self.displayedPage = target
-            turn = nil
-            return
-        }
-        let now = ProcessInfo.processInfo.systemUptime
-        if let turn {
-            // Retrace the same boundary on reversal. Other clicks resolve to the latest page at completion.
-            if target == turn.from {
-                self.turn = PageTurn(from: turn.to, to: target, entersFromRight: !turn.entersFromRight,
-                                     start: now - (1 - turn.fraction) * PageTurn.duration)
-            }
-        } else if displayedPage != target {
-            turn = PageTurn(from: displayedPage, to: target, entersFromRight: target.depth > displayedPage.depth, start: now)
+            arrival = Arrival(page: new, offset: offset)
         }
     }
 
@@ -360,12 +351,19 @@ struct LibraryView: View {
     }
 }
 
-private struct PageSlice: Shape {
-    let boundary: CGFloat
-    let trailing: Bool
-
+private struct RefreshArrow: Shape {
     func path(in rect: CGRect) -> Path {
-        let halves = rect.divided(atDistance: rect.width * boundary, from: .minXEdge)
-        return Path(trailing ? halves.remainder : halves.slice)
+        let side = min(rect.width, rect.height)
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let radius = side * 0.38
+        let diagonal = radius / CGFloat(2).squareRoot()
+        let tip = CGPoint(x: center.x + diagonal, y: center.y - diagonal)
+        let wing = side * 0.15
+        var path = Path()
+        path.addArc(center: center, radius: radius, startAngle: .degrees(8), endAngle: .degrees(315), clockwise: false)
+        path.move(to: CGPoint(x: tip.x - wing, y: tip.y))
+        path.addLine(to: tip)
+        path.addLine(to: CGPoint(x: tip.x, y: tip.y - wing))
+        return path
     }
 }
