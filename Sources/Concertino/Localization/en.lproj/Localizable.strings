@@ -55,6 +55,7 @@
 "%@ minutes" = "%@ minutes";
 "%@ used" = "%@ used";
 "Used %@" = "Used %@";
+"Last recorded %@" = "Last recorded %@";
 "Previous window %@" = "Previous window %@";
 "Resets %@" = "Resets %@";
 "Window ended %@" = "Window ended %@";

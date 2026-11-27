@@ -3,7 +3,7 @@
 ### Menu bar quotas
 
 - See five-hour and weekly usage for Codex and each Antigravity model group. A dash marks an unavailable reading.
-- Concertino reads Codex rate limits from local session logs and queries Antigravity with `agy -p /usage`.
+- Codex reports limits in its session logs. Concertino reads Antigravity’s quota summary from the running desktop app in the background. If the app is unavailable, its profile keeps the last reading and observation time.
 
 ### Token profiles
 

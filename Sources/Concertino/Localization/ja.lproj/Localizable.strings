@@ -55,6 +55,7 @@
 "%@ minutes" = "%@分";
 "%@ used" = "%@ 使用済み";
 "Used %@" = "%@ 使用済み";
+"Last recorded %@" = "前回の記録 %@";
 "Previous window %@" = "前回の使用率 %@";
 "Resets %@" = "%@ にリセット";
 "Window ended %@" = "%@ に終了";

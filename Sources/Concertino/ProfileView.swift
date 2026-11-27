@@ -58,7 +58,8 @@ struct ProfileView: View {
                             }
                         } else {
                             ForEach(quotas, id: \.self) { quota in
-                                QuotaRow(quota: quota, tint: store.profileColor(for: agent), now: now)
+                                QuotaRow(quota: quota, tint: store.profileColor(for: agent), now: now,
+                                         cached: store.isCachedObservation(quota))
                             }
                         }
                     }
@@ -112,6 +113,7 @@ private struct QuotaRow: View {
     let quota: Quota
     let tint: Color
     let now: Date
+    let cached: Bool
     var body: some View {
         let expired = quota.hasEnded(at: now)
         let window = quota.minutes == 10080 ? lang.text("Weekly") : quota.minutes == 300 ? lang.text("5-hour") : lang.text("%@ minutes", lang.number(quota.minutes))
@@ -120,12 +122,13 @@ private struct QuotaRow: View {
             HStack {
                 Text(quota.displayGroup.isEmpty ? window : "\(quota.displayGroup) · \(window)").font(.callout.weight(.medium))
                 Spacer()
-                Text(lang.text(expired ? "Previous window %@" : "Used %@", used)).font(.callout).monospacedDigit()
+                let label = expired ? "Previous window %@" : (cached ? "Last recorded %@" : "Used %@")
+                Text(lang.text(label, used)).font(.callout).monospacedDigit()
             }
             ProgressView(value: quota.usedPercent, total: 100)
-                .progressViewStyle(.linear).tint(expired ? .secondary : tint)
+                .progressViewStyle(.linear).tint(expired || cached ? .secondary : tint)
             HStack {
-                Text("\(quota.source == "Manual" ? lang.text("Manual") : quota.source) · \(lang.timestamp(quota.observed))")
+                Text(verbatim: quota.observationLabel(in: lang))
                 Spacer()
                 if let reset = quota.resets {
                     Text(lang.text(expired ? "Window ended %@" : "Resets %@", lang.timestamp(reset)))
