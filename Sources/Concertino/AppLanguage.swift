@@ -43,6 +43,13 @@ enum AppLanguage: String, CaseIterable {
     func percent(_ value: Double) -> String {
         (value / 100).formatted(.percent.precision(.fractionLength(0...1)).locale(locale))
     }
+    func quotaWindow(_ minutes: Int) -> String {
+        switch minutes {
+        case 300: text("5-hour")
+        case 10080: text("Weekly")
+        default: text("%@ minutes", number(minutes))
+        }
+    }
     func diagnostic(_ message: String) -> String {
         for (prefix, suffix, key) in [("Missing local usage files for ", " recent sessions.", "Missing local usage files for %@ recent sessions."),
                                       ("Could not read ", ".", "Could not read %@."),

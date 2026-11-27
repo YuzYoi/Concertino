@@ -109,9 +109,10 @@ private enum LibraryChecks {
             line(offset, #"{"type":"token_count","info":{"total_token_usage":{"total_tokens":\#(total)},"last_token_usage":{"total_tokens":\#(last)}}}"#)
         }
         let limits = #"{"type":"token_count","info":null,"rate_limits":{"limit_id":"codex","primary":{"window_minutes":10080,"used_percent":19,"resets_at":1750001000}}}"#
+        let bothWindows = #"{"type":"token_count","rate_limits":{"primary":{"window_minutes":300,"used_percent":0},"secondary":{"window_minutes":10080,"used_percent":18}}}"#
         let log = [meter(-700000, total: 100, last: 100), meter(-500000, total: 160, last: 60),
                    meter(-18000, total: 180, last: 20), meter(-3600, total: 205, last: 25),
-                   meter(-3500, total: 205, last: 25), line(-3400, limits),
+                   meter(-3500, total: 205, last: 25), line(-3450, bothWindows), line(-3400, limits),
                    line(-3300, #"{"type":"user_message","message":"question"}"#),
                    #"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"question"}]}}"#,
                    #"{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]}}"#,
@@ -237,6 +238,31 @@ private enum LibraryChecks {
         try database(codex.deletingLastPathComponent().appendingPathComponent("state_5.sqlite"), "DELETE FROM projects;")
         let removed = await scanner.scan(now: now)
         try check(removed.projects.isEmpty && removed.sessions.count == 2 && removed.profiles[.codex]?.events.isEmpty == false, "removed projects stay hidden even while directory, orphan roots and historical sessions remain")
+
+        let otherLog = codex.appendingPathComponent("other.jsonl")
+        try database(codex.deletingLastPathComponent().appendingPathComponent("state_5.sqlite"), """
+            INSERT INTO threads VALUES ('\(UUID().uuidString)','Quota fixture','',\(sqlNow-800000),\(sqlNow-10),\(sqlString(otherLog.path)),'cli');
+            """)
+        try line(-3500, bothWindows).write(to: otherLog, atomically: true, encoding: .utf8)
+        let weeklyOnly = await scanner.scan(now: now)
+        try check(weeklyOnly.profiles[.codex]?.quotas.map(\.minutes) == [10080], "an older session cannot restore a removed five-hour window")
+        try line(-10, bothWindows).write(to: otherLog, atomically: true, encoding: .utf8)
+        let restored = await scanner.scan(now: now)
+        try check(restored.profiles[.codex]?.quotas.first { $0.minutes == 300 }?.usedPercent == 0, "a newly reported five-hour window is visible at zero usage")
+        let noWindows = #"{"type":"token_count","rate_limits":{"primary":null,"secondary":null}}"#
+        try line(-1, noWindows).write(to: otherLog, atomically: true, encoding: .utf8)
+        let cleared = await scanner.scan(now: now)
+        try check(cleared.profiles[.codex]?.quotas.isEmpty == true, "an explicit empty report clears earlier windows across sessions")
+
+        let chat = UUID().uuidString.lowercased()
+        let orphan = UUID().uuidString.lowercased()
+        try database(agIndex, """
+            INSERT INTO conversation_summaries VALUES ('\(chat)','Chat',\(sqlString(uri)),'\(iso.string(from: now))','outside-of-project','');
+            INSERT INTO conversation_summaries VALUES ('\(orphan)','Old project','[]','\(iso.string(from: now))','removed-project','');
+            """)
+        let standalone = AntigravitySource.index(at: ag)
+        try check(standalone.sessions.filter(\.isProjectless).map(\.uuid) == [chat], "only the native Antigravity marker identifies a chat")
+        try check(standalone.sessions.first { $0.uuid == chat }?.roots == [], "a chat's working directory must not create a project membership")
     }
 
     static func codexSessionVisibility() throws {
@@ -252,7 +278,7 @@ private enum LibraryChecks {
         func writeLog(_ id: String, metadata: [String: Any]) throws -> URL {
             let file = logs.appendingPathComponent("rollout-" + id + ".jsonl")
             let header: [String: Any] = ["type": "session_meta", "payload": metadata]
-            try JSONSerialization.data(withJSONObject: header).write(to: file)
+            try JSONSerialization.data(withJSONObject: header, options: [.sortedKeys]).write(to: file)
             return file
         }
         let sideLog = try writeLog(side, metadata: ["id": side, "attached_thread": true, "forked_from_id": parent])
@@ -276,13 +302,16 @@ private enum LibraryChecks {
             filter.status = .archived
             try check(index.sessions.filter(filter.matches).isEmpty, "hiding a side chat does not archive it")
         }
+        try JSONEncoder().encode(["projectless-thread-ids": [side, fork.uppercased()]]).write(to: root.appendingPathComponent(".codex-global-state.json"))
         try checkFilters() // Rollout-only installation.
+        try check(Set(CodexSource.index(at: root).sessions.filter(\.isProjectless).map(\.uuid)) == [side, fork], "match explicitly marked rollout-only chats by UUID")
         let state = root.appendingPathComponent("state_5.sqlite")
         try database(state, """
             CREATE TABLE threads (id TEXT,title TEXT,cwd TEXT,created_at INTEGER,updated_at INTEGER,rollout_path TEXT,source TEXT);
             INSERT INTO threads VALUES ('\(side)','Side','',0,0,\(sqlString(sideLog.path)),'vscode');
             """)
         try checkFilters() // Older SQLite schema uses the rollout marker.
+        try check(CodexSource.index(at: root).sessions.filter(\.isProjectless).map(\.uuid) == [side], "a leftover log and old projectless ID cannot restore a chat removed from the desktop index")
         try database(state, """
             ALTER TABLE threads ADD COLUMN attached_thread_parent_id TEXT;
             UPDATE threads SET attached_thread_parent_id = '\(parent)' WHERE id = '\(side)';
@@ -297,6 +326,122 @@ private enum LibraryChecks {
         let active = CodexSource.index(at: root).sessions.filter(SessionFilter().matches)
         try check(active.map(\.uuid).sorted() == [fork, other].sorted(),
                   "distinct threads with the same title and timestamp remain visible")
+        try database(state, """
+            ALTER TABLE threads ADD COLUMN project_id TEXT;
+            UPDATE threads SET cwd=\(sqlString(root.path));
+            UPDATE threads SET project_id='new-project' WHERE id='\(side)';
+            """)
+        let classified = CodexSource.index(at: root).sessions
+        try check(classified.filter(\.isProjectless).map(\.uuid) == [fork], "honor current project assignment over a stale chat marker")
+        let projects = groupProjects(classified, registered: [root.path: [.codex]])
+        try check(!projects.flatMap(\.sessions).contains(where: \.isProjectless), "a projectless chat cannot also appear under its working directory")
+
+        let workspace = root.appendingPathComponent("Custom Chat Workspace").path
+        let day = workspace + "/2026-11-27"
+        try database(state, """
+            CREATE TABLE projects (id TEXT);
+            CREATE TABLE project_roots (project_id TEXT, path TEXT, position INTEGER);
+            ALTER TABLE threads ADD COLUMN thread_source TEXT;
+            ALTER TABLE threads ADD COLUMN archived INTEGER DEFAULT 0;
+            INSERT INTO projects VALUES ('registered');
+            INSERT INTO project_roots VALUES ('registered',\(sqlString(day + "/project")),0);
+            """)
+        func addDesktopChat(_ slug: String, kind: String = "user", parentID: String? = nil,
+                            archived: Bool = false, runtimeRoot: String? = nil, projectID: String? = nil) throws -> String {
+            let id = UUID().uuidString.lowercased(), cwd = day + "/" + slug
+            let log = try writeLog(id, metadata: ["id": id, "cwd": cwd, "runtime_workspace_roots": [runtimeRoot ?? workspace],
+                                                  "thread_source": kind])
+            try database(state, """
+                INSERT INTO threads (id,title,cwd,created_at,updated_at,rollout_path,source,thread_source,attached_thread_parent_id,archived,project_id)
+                VALUES ('\(id)','Voice Chat Fork',\(sqlString(cwd)),0,0,\(sqlString(log.path)),'vscode','\(kind)',
+                        \(parentID.map(sqlString) ?? "NULL"),\(archived ? 1 : 0),\(projectID.map(sqlString) ?? "NULL"));
+                """)
+            return id
+        }
+        let main = try addDesktopChat("conversation")
+        let attached = try addDesktopChat("conversation", parentID: main)
+        let closed = try addDesktopChat("older", archived: true)
+        let voice = try addDesktopChat("voice", kind: "voice_chat")
+        _ = try addDesktopChat("project/nested")
+        _ = try addDesktopChat("project")
+        _ = try addDesktopChat("former-project", runtimeRoot: day + "/former-project")
+        _ = try addDesktopChat("moved", projectID: "registered")
+        try JSONEncoder().encode(["projectless-thread-ids": [voice, fork]]).write(to: root.appendingPathComponent(".codex-global-state.json"))
+        let chats = CodexSource.index(at: root).sessions.filter(\.isProjectless)
+        try check(Set(chats.map(\.uuid)) == [main, attached, closed], "use Codex workspace metadata even with a stale desktop list")
+        try check(chats.filter(SessionFilter().matches).map(\.uuid) == [main], "only the independent main chat is active, regardless of its title")
+        let child = UUID().uuidString.lowercased()
+        _ = try writeLog(child, metadata: ["id": child, "cwd": root.path, "thread_source": "subagent", "source": "vscode"])
+        try check(CodexSource.index(at: root).sessions.first { $0.uuid == child }?.isChild == true,
+                  "a subagent identified only by rollout thread_source is still a child")
+    }
+
+    static func projectMembershipAndRecents() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let root = home.appendingPathComponent(".codex")
+        let a = home.appendingPathComponent("A"), b = a.appendingPathComponent("B")
+        for dir in [root, b] { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+        let nested = b.appendingPathComponent("src").path
+        let state = root.appendingPathComponent("state_5.sqlite")
+        try database(state, """
+            CREATE TABLE threads (id TEXT, title TEXT, cwd TEXT, created_at INTEGER, updated_at INTEGER, rollout_path TEXT, source TEXT, project_id TEXT, attached_thread_parent_id TEXT);
+            CREATE TABLE projects (id TEXT);
+            CREATE TABLE project_roots (project_id TEXT, path TEXT, position INTEGER);
+            INSERT INTO projects VALUES ('a'),('b');
+            INSERT INTO project_roots VALUES ('a',\(sqlString(a.path)),0),('b',\(sqlString(b.path)),0);
+            """)
+        func add(_ title: String, cwd: String, project: String) throws -> String {
+            let id = UUID().uuidString.lowercased()
+            try database(state, """
+                INSERT INTO threads VALUES ('\(id)',\(sqlString(title)),\(sqlString(cwd)),1,1,'','cli',\(sqlString(project)),NULL);
+                """)
+            return id
+        }
+        _ = try add("nested", cwd: nested, project: "a")
+        _ = try add("moved", cwd: a.path, project: "b")
+        _ = try add("inferred", cwd: nested, project: "")
+        _ = try add("removed", cwd: a.path, project: "deleted")
+        _ = try add("similar prefix", cwd: a.path + "-other", project: "")
+        let old = try add("legacy assignment", cwd: a.path, project: "")
+        let desktop: [String: Any] = ["thread-project-assignments": [old: ["projectId": "old-b"]],
+                                     "app-server-project-id-by-legacy-project-id-by-host": ["local:" + root.path: ["old-b": "b"]]]
+        try JSONSerialization.data(withJSONObject: desktop).write(to: root.appendingPathComponent(".codex-global-state.json"))
+        let index = CodexSource.index(at: root)
+        let projects = groupProjects(index.sessions, registered: index.registered.reduce(into: [:]) { $0[$1] = [.codex] })
+        try check(Set(projects.first { $0.name == "A" }?.sessions.map(\.title) ?? []) == ["nested"], "an explicit project wins over a nested project")
+        try check(Set(projects.first { $0.name == "B" }?.sessions.map(\.title) ?? []) == ["moved", "inferred", "legacy assignment"],
+                  "use reassignment, current legacy mapping and deepest directory boundary")
+        var library = Library()
+        library.projects = projects
+        var chat = index.sessions.first { $0.title == "similar prefix" }!
+        chat.isProjectless = true
+        let projectSession = index.sessions.first { $0.title == "moved" }!
+        let orphan = index.sessions.first { $0.title == "removed" }!
+        library.sessions = [orphan, chat, projectSession]
+        try check(library.recentSessions(for: .codex) == [chat, projectSession] && library.recentSessions(for: .antigravity).isEmpty,
+                  "recent sessions preserve activity order across chats and projects and skip orphaned sessions")
+    }
+
+    static func linkCandidates() throws {
+        func session(_ agent: Agent, roots: [String] = ["/project"], archived: Bool = false,
+                     child: Bool = false, side: Bool = false) -> Session {
+            Session(agent: agent, uuid: UUID().uuidString, title: "Same title", roots: roots, created: nil, updated: .distantPast,
+                    archived: archived, isChild: child, isSideChat: side, projectID: nil, sourceFile: URL(fileURLWithPath: "/unused"))
+        }
+        let codex = session(.codex), antigravity = session(.antigravity, roots: ["/another", "/project"])
+        let otherProject = session(.codex, roots: ["/unrelated"])
+        let ineligible = [session(.codex, archived: true), session(.antigravity, archived: true),
+                          session(.codex, child: true), session(.antigravity, child: true),
+                          session(.codex, side: true), session(.antigravity, roots: [])]
+        var library = Library()
+        library.sessions = [codex, antigravity, otherProject] + ineligible
+        try check(library.linkCandidates(for: codex.id) == [antigravity] && library.linkCandidates(for: antigravity.id) == [codex],
+                  "both agents can link only an active main session from the other agent sharing a project")
+        try check(ineligible.allSatisfy { library.linkCandidates(for: $0.id).isEmpty }, "ineligible sessions cannot start links")
+        library.sessions.removeAll { $0.id == antigravity.id }
+        try check(library.linkCandidates(for: antigravity.id).isEmpty && library.linkCandidates(for: codex.id).isEmpty,
+                  "a session removed during refresh cannot be either endpoint")
     }
 
     static func checkSessionHooks(_ library: Library, home: URL, codex: String, antigravity: String) throws {
@@ -433,6 +578,8 @@ private enum LibraryChecks {
             try LibraryChecks.profileAccents()
             try await LibraryChecks.adapters()
             try LibraryChecks.codexSessionVisibility()
+            try LibraryChecks.projectMembershipAndRecents()
+            try LibraryChecks.linkCandidates()
             try LibraryChecks.linksAndHistory()
             try await LibraryChecks.localSmoke()
             print("Concertino checks passed.")
@@ -447,6 +594,8 @@ final class LibraryTests: XCTestCase {
     func testProfileAccents() throws { try LibraryChecks.profileAccents() }
     func testAdapters() async throws { try await LibraryChecks.adapters() }
     func testCodexSessionVisibility() throws { try LibraryChecks.codexSessionVisibility() }
+    func testProjectMembershipAndRecents() throws { try LibraryChecks.projectMembershipAndRecents() }
+    func testLinkCandidates() throws { try LibraryChecks.linkCandidates() }
     func testLinksAndHistory() throws { try LibraryChecks.linksAndHistory() }
 }
 #endif

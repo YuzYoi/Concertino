@@ -38,19 +38,20 @@ private struct HeaderIconStyle: ButtonStyle {
 struct LibrarySearchField: View {
     @Environment(\.appLanguage) private var lang
     let label: String
+    var symbol = "magnifyingglass"
     @Binding var text: String
     @FocusState.Binding var focused: Bool
 
     var body: some View {
         HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true)
             TextField("", text: $text)
                 .textFieldStyle(.plain).focused($focused).accessibilityLabel(lang.text(label))
             if !text.isEmpty {
                 Button { text = ""; focused = true } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(lang.text("Clear search"))
             }
-        }.font(.system(size: 12)).libraryControlSurface()
+        }.font(.system(size: 12)).libraryControlSurface().help(lang.text(label))
     }
 }
 
@@ -115,7 +116,11 @@ struct LibraryView: View {
     private var results: [Session] {
         guard !searching.isEmpty else { return [] }
         let ids = Set(store.library.projects.flatMap { $0.sessions.map(\.id) })
-        return Array(store.library.sessions.lazy.filter { ids.contains($0.id) && $0.title.localizedCaseInsensitiveContains(searching) }.prefix(24))
+        let chatsFilter = store.sessionFilters[.chats] ?? SessionFilter()
+        return Array(store.library.sessions.lazy.filter {
+            (ids.contains($0.id) || ($0.isProjectless && chatsFilter.matches($0)))
+                && ($0.title.localizedCaseInsensitiveContains(searching) || $0.uuid.localizedCaseInsensitiveContains(searching))
+        }.prefix(24))
     }
     private func setSidebar(_ visible: Bool) {
         guard sidebar != visible else { return }
@@ -183,7 +188,7 @@ struct LibraryView: View {
                 SidebarScore()
                 Text("Concertino").font(.system(size: 16, weight: .semibold))
             }.padding(.horizontal, 17).padding(.top, 51).padding(.bottom, 16)
-            LibrarySearchField(label: "Search projects or sessions", text: $searching, focused: $searchFocus)
+            LibrarySearchField(label: "Search all projects and chats", text: $searching, focused: $searchFocus)
                 .padding(.horizontal, 11)
             ScrollView {
                 VStack(alignment: .leading, spacing: 3) {
@@ -208,11 +213,20 @@ struct LibraryView: View {
                             }
                         }.help(displayPath(project.path))
                     }
-                    if projects.isEmpty { Text(lang.text(searching.isEmpty ? "No current local projects" : "No matching projects")).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10) }
+                    if searching.isEmpty || lang.text("Chats").localizedCaseInsensitiveContains(searching) {
+                        RailButton(selected: store.route == .chats, action: { store.select(.chats) }) {
+                            Image(systemName: "bubble.left.and.bubble.right").frame(width: 18)
+                            Text(lang.text("Chats"))
+                        }
+                    } else if projects.isEmpty {
+                        Text(lang.text("No matching projects")).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10)
+                    }
                     if !results.isEmpty {
                         section("Sessions")
                         ForEach(results) { session in
-                            RailButton(action: { store.show(session) }) { Image(systemName: "bubble.left"); Text(session.title).lineLimit(1) }
+                            RailButton(action: { store.openInLibrary(session.id) }) {
+                                Image(systemName: "bubble.left"); Text(session.title).lineLimit(1)
+                            }
                         }
                     }
                 }.padding(.horizontal, 8)
@@ -230,7 +244,7 @@ struct LibraryView: View {
     }
     private var crumb: String {
         if !store.trail.isEmpty { return "Sessions" }
-        switch store.route { case .project: return "Projects"; default: return "Usage" }
+        switch store.route { case .project: return "Projects"; case .chats: return "Sessions"; default: return "Usage" }
     }
     private func columns(windowWidth: CGFloat) -> some View {
         HStack(spacing: 0) {
@@ -341,8 +355,9 @@ struct LibraryView: View {
     @ViewBuilder private func rootPage(_ route: Route?) -> some View {
         switch route {
         case .profile(let agent): ProfileView(agent: agent)
+        case .chats: SessionListView(project: nil)
         case .project(let path):
-            if let project = store.library.projects.first(where: { $0.path == path }) { ProjectView(project: project) }
+            if let project = store.library.projects.first(where: { $0.path == path }) { SessionListView(project: project) }
         case nil: ContentUnavailableView(lang.text("Select an agent or project"), systemImage: "sidebar.left")
         }
     }

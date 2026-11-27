@@ -23,26 +23,31 @@ struct SessionRow: View {
     }
 }
 
-struct ProjectView: View {
+struct SessionListView: View {
     @Environment(\.appLanguage) private var lang
-    let project: Project
+    let project: Project?
     @EnvironmentObject private var store: AppStore
-    @ViewState private var search = ""
     @FocusState private var searchFocused: Bool
     @ViewState private var git: GitTree?
     @ViewState private var showingGit = false
+    private var route: Route { project.map { .project($0.path) } ?? .chats }
+    private var agents: [Agent] { Agent.allCases.filter { project?.agents.contains($0) ?? true } }
+    private var search: Binding<String> {
+        Binding(get: { store.sessionSearches[route] ?? "" }, set: { store.sessionSearches[route] = $0 })
+    }
     private var filter: Binding<SessionFilter> {
         Binding(get: {
-            var current = store.projectFilters[project.path] ?? SessionFilter()
-            if let agent = current.agent, !project.agents.contains(agent) { current.agent = nil }
+            var current = store.sessionFilters[route] ?? SessionFilter()
+            if let agent = current.agent, !agents.contains(agent) { current.agent = nil }
             return current
-        }, set: { store.projectFilters[project.path] = $0 })
+        }, set: { store.sessionFilters[route] = $0 })
     }
     private var visible: [Session] {
         let criteria = filter.wrappedValue
-        return project.sessions.filter { s in
-            criteria.matches(s)
-                && (search.isEmpty || s.title.localizedCaseInsensitiveContains(search) || s.uuid.localizedCaseInsensitiveContains(search))
+        let query = search.wrappedValue
+        return (project?.sessions ?? store.library.sessions).filter { s in
+            (project != nil || s.isProjectless) && criteria.matches(s)
+                && (query.isEmpty || s.title.localizedCaseInsensitiveContains(query) || s.uuid.localizedCaseInsensitiveContains(query))
         }
     }
     private var filterMenu: some View {
@@ -50,7 +55,7 @@ struct ProjectView: View {
             Section(lang.text("Agent")) {
                 Picker(lang.text("Agent"), selection: filter.agent) {
                     Text(lang.text("All agents")).tag(nil as Agent?)
-                    ForEach(Agent.allCases.filter(project.agents.contains), id: \.self) { agent in
+                    ForEach(agents, id: \.self) { agent in
                         Text(agent.name).tag(Optional(agent))
                     }
                 }.pickerStyle(.inline).labelsHidden()
@@ -77,40 +82,44 @@ struct ProjectView: View {
     }
 
     var body: some View {
+        let rows = visible
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
-                    Image(systemName: project.agents.count > 1 ? "link" : "folder").foregroundStyle(.secondary)
-                    Text(project.name).font(.system(size: 27, weight: .semibold))
+                    Image(systemName: project.map { $0.agents.count > 1 ? "link" : "folder" } ?? "bubble.left.and.bubble.right").foregroundStyle(.secondary)
+                    Text(project?.name ?? lang.text("Chats")).font(.system(size: 27, weight: .semibold))
                     Spacer()
                     if let git {
                         Button(lang.text("Git tree")) { showingGit = true }.controlSize(.small)
                             .popover(isPresented: $showingGit) { GitBrowser(tree: git) }
                     }
                 }
-                if !project.path.isEmpty {
+                if let project, !project.path.isEmpty {
                     Text(displayPath(project.path)).font(.callout).foregroundStyle(.secondary)
                         .lineLimit(2).textSelection(.enabled)
                 }
             }
-            HStack(spacing: 9) {
-                ForEach(Agent.allCases.filter(project.agents.contains), id: \.self) { agent in
-                    HStack(spacing: 4) { AgentIcon(agent: agent, size: 13); Text(agent.name) }
-                        .font(.caption).foregroundStyle(.secondary)
+            if project != nil {
+                HStack(spacing: 9) {
+                    ForEach(agents, id: \.self) { agent in
+                        HStack(spacing: 4) { AgentIcon(agent: agent, size: 13); Text(agent.name) }
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
             HStack(spacing: 7) {
-                LibrarySearchField(label: "Search sessions by title or ID", text: $search, focused: $searchFocused)
+                LibrarySearchField(label: project == nil ? "Search Chats by title or ID" : "Search this project by session title or ID",
+                                   symbol: "text.magnifyingglass", text: search, focused: $searchFocused)
                 filterMenu
             }
             Divider()
-            if visible.isEmpty {
+            if rows.isEmpty {
                 ContentUnavailableView(lang.text("No matching sessions"), systemImage: "bubble.left.and.bubble.right")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 DetailScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(visible) { session in
+                        ForEach(rows) { session in
                             Button { store.show(session) } label: { SessionRow(session: session) }
                                 .buttonStyle(.plain)
                                 .contextMenu {
@@ -123,7 +132,8 @@ struct ProjectView: View {
             }
         }.frame(maxWidth: 690).padding(.horizontal, 34).padding(.top, 18).padding(.bottom, 18)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .task(id: project.path) {
+            .task(id: project?.path) {
+                guard let project else { return }
                 let result = await Task.detached { GitTree.read(at: project.path) }.value
                 if !Task.isCancelled { git = result }
             }
@@ -208,19 +218,27 @@ struct SessionDetail: View {
                 Button { store.copy(session.link.absoluteString, feedback: "Session link copied") } label: {
                     Label(lang.text("Copy session link"), systemImage: "link")
                 }.controlSize(.small)
-                if !session.roots.isEmpty || !store.linked(to: session).isEmpty {
+                let linked = store.linked(to: session)
+                if session.canLink || !linked.isEmpty {
+                    let hasCandidates = !store.library.linkCandidates(for: session.id).isEmpty
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Text(lang.text("Linked sessions")).font(.headline)
                             Spacer()
-                            Button(lang.text("Link a session…")) { choosing = true }.controlSize(.small)
+                            if hasCandidates {
+                                Button(lang.text("Link a session…")) { choosing = true }.controlSize(.small)
+                            }
                         }
-                        let linked = store.linked(to: session)
                         if linked.isEmpty {
-                            Text(lang.text("Link a conversation to share its title and link with the other agent.")).font(.callout).foregroundStyle(.secondary)
+                            Text(lang.text(hasCandidates ? "Link a conversation to share its title and link with the other agent." :
+                                           "No active main sessions from the other agent in this project."))
+                                .font(.callout).foregroundStyle(.secondary)
                         } else {
                             ForEach(linked) { other in
                                 Button { store.show(other) } label: { SessionRow(session: other) }.buttonStyle(.plain)
+                                    .contextMenu {
+                                        Button(lang.text("Unlink session")) { store.setLinked(false, between: session, and: other) }
+                                    }
                             }
                         }
                     }
@@ -247,15 +265,23 @@ struct SessionDetail: View {
                         }
                     }
                 } else { ProgressView().controlSize(.small) }
-            }.frame(maxWidth: 650, alignment: .leading).padding(.horizontal, 34).padding(.vertical, 22)
+            }.frame(maxWidth: 650, alignment: .leading).padding(.horizontal, 22).padding(.vertical, 22)
                 .frame(maxWidth: .infinity)
         }
         .sheet(isPresented: $choosing) { PairPicker(session: session) }
-        .task(id: session.id) {
+        // Navigation gives each session its own view. A completed scan also reloads
+        // the visible transcript, including edits that keep the index timestamp.
+        .task(id: store.library.refreshed) {
             do {
                 let result = try await Task.detached(priority: .userInitiated) { try LocalIndex.messages(for: session) }.value
-                if !Task.isCancelled { messages = result }
-            } catch { if !Task.isCancelled { readError = error.localizedDescription } }
+                guard !Task.isCancelled else { return }
+                messages = result
+                readError = nil
+            } catch {
+                guard !Task.isCancelled else { return }
+                messages = nil
+                readError = error.localizedDescription
+            }
         }
     }
 
@@ -267,15 +293,10 @@ private struct PairPicker: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @ViewState private var search = ""
-    private var options: [Session] {
-        let roots = Set(session.roots)
-        return store.library.sessions.filter {
-            $0.agent != session.agent && !roots.isDisjoint(with: $0.roots)
-                && (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search))
-        }
-    }
-
     var body: some View {
+        let options = store.library.linkCandidates(for: session.id).filter {
+            search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)
+        }
         VStack(alignment: .leading, spacing: 12) {
             Text(lang.text("Link sessions in this project")).font(.title2.weight(.semibold))
             TextField(lang.text("Search the other agent’s sessions"), text: $search).textFieldStyle(.roundedBorder)
@@ -284,12 +305,13 @@ private struct PairPicker: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(options) { other in
-                    Button { store.toggle(session, other) } label: {
+                    let linked = store.pairs.contains(SessionPair(session.id, other.id))
+                    Button { store.setLinked(!linked, between: session, and: other) } label: {
                         HStack {
                             AgentIcon(agent: other.agent, size: 22)
                             Text(other.title).lineLimit(2)
                             Spacer()
-                            Image(systemName: store.pairs.contains(SessionPair(session.id, other.id)) ? "checkmark.circle.fill" : "circle")
+                            Image(systemName: linked ? "checkmark.circle.fill" : "circle")
                                 .foregroundStyle(store.profileColor(for: other.agent))
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)

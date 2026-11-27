@@ -4,13 +4,15 @@ import ConcertinoCore
 enum Route: Hashable {
     case profile(Agent)
     case project(String)
+    case chats
 }
 
 @MainActor
 final class AppStore: ObservableObject {
     @Published var library = Library()
     @Published var route: Route? = .profile(.codex)
-    @Published var projectFilters: [String: SessionFilter] = [:]
+    @Published var sessionFilters: [Route: SessionFilter] = [:]
+    @Published var sessionSearches: [Route: String] = [:]
     @Published private(set) var trail: [String] = []
     @Published private(set) var loading = false
     @Published private(set) var ready = false
@@ -89,7 +91,7 @@ final class AppStore: ObservableObject {
             }
             ready = true
             loading = false
-            if let id = pendingID { pendingID = nil; openIncoming(id) }
+            if let id = pendingID { pendingID = nil; openInLibrary(id) }
         }
     }
     private func refreshAntigravityQuota(force: Bool) {
@@ -117,17 +119,24 @@ final class AppStore: ObservableObject {
     func back() { if !trail.isEmpty { trail.removeLast() } }
     func receive(_ link: URL) {
         guard let id = Session.id(from: link) else { alert = "This Concertino session link is invalid."; return }
-        if ready && library.sessions.contains(where: { $0.id == id }) { openIncoming(id) }
+        if ready && library.sessions.contains(where: { $0.id == id }) { openInLibrary(id) }
         else { pendingID = id; refresh() }
     }
-    private func openIncoming(_ id: String) {
+    func openInLibrary(_ id: String) {
         guard let session = library.sessions.first(where: { $0.id == id }) else {
             alert = "This session could not be found on this Mac."
             return
         }
-        if let project = library.projects.first(where: { $0.sessions.contains(session) }) {
-            select(.project(project.path))
-        } else { select(.profile(session.agent)) }
+        if session.isProjectless {
+            select(.chats)
+        } else {
+            let projects = library.projects.filter { $0.sessions.contains(where: { $0.id == id }) }
+            if case .project(let path) = route, projects.contains(where: { $0.path == path }) {
+                select(.project(path))
+            } else {
+                select(projects.first.map { .project($0.path) } ?? .profile(session.agent))
+            }
+        }
         show(session)
     }
     func copy(_ text: String, feedback: String) {
@@ -140,10 +149,14 @@ final class AppStore: ObservableObject {
             if !Task.isCancelled { toast = nil }
         }
     }
-    func toggle(_ a: Session, _ b: Session) {
-        guard a.agent != b.agent, !Set(a.roots).isDisjoint(with: b.roots) else { return }
+    func setLinked(_ linked: Bool, between a: Session, and b: Session) {
         let pair = SessionPair(a.id, b.id)
-        if !pairs.insert(pair).inserted { pairs.remove(pair) }
+        if linked {
+            guard library.linkCandidates(for: a.id).contains(where: { $0.id == b.id }),
+                  pairs.insert(pair).inserted else { return }
+        } else {
+            guard pairs.remove(pair) != nil else { return }
+        }
         SessionLinks.updateTitles(for: pairs, sessions: library.sessions, in: defaults)
         SessionLinks.save(pairs, in: defaults)
     }
@@ -151,7 +164,7 @@ final class AppStore: ObservableObject {
         let ids = Set(pairs.compactMap { $0.partner(of: session.id) })
         return library.sessions.filter { ids.contains($0.id) }
     }
-    func readings(for agent: Agent) -> [Quota] {
+    func readings(for agent: Agent, at date: Date) -> [Quota] {
         var latest: [String: Quota] = [:]
         var recorded = library.profiles[agent]?.quotas ?? []
         if agent == .antigravity {
@@ -162,11 +175,20 @@ final class AppStore: ObservableObject {
             if let existing = latest[key], existing.observed > item.observed { continue }
             latest[key] = item
         }
-        return latest.values.sorted { ($0.group, $0.minutes) < ($1.group, $1.minutes) }
+        return latest.values.filter { quota in
+            agent != .codex || quota.minutes != 300 || !quota.hasEnded(at: date)
+        }.sorted { ($0.group, $0.minutes) < ($1.group, $1.minutes) }
     }
 
     func isCachedObservation(_ quota: Quota) -> Bool {
         liveDesktopQuotas == nil && (quota.source == AntigravityDesktop.source || quota.source == "Antigravity CLI")
+    }
+}
+
+extension Agent {
+    func usageWindowMinutes(for readings: [Quota]) -> [Int] {
+        if self == .codex && !readings.contains(where: { $0.minutes == 300 }) { return [10080] }
+        return [300, 10080]
     }
 }
 

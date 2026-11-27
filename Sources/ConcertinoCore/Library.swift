@@ -18,8 +18,10 @@ public struct Session: Identifiable, Hashable, Sendable {
     public let isSideChat: Bool
     public let projectID: String?
     public let sourceFile: URL
+    public internal(set) var isProjectless = false
     public var id: String { "\(agent.rawValue)/\(uuid)" }
     public var link: URL { URL(string: "concertino://session/\(id)")! }
+    public var canLink: Bool { !roots.isEmpty && SessionFilter().matches(self) }
 
     public var originalLink: URL? {
         if agent == .codex { return URL(string: "codex://threads/\(uuid)") }
@@ -98,13 +100,18 @@ public struct Quota: Codable, Hashable, Sendable {
 struct Metering: Codable, Sendable {
     var events: [UsageEvent] = []
     var quotas: [Int: Quota] = [:]
+    private var quotaReportDate: Date?
     var unattributed = 0
 
-    mutating func record(_ quota: Quota) {
-        if let previous = quotas[quota.minutes], previous.observed > quota.observed { return }
-        quotas[quota.minutes] = quota
-    }
+    // Older activity caches stored individual windows without a report timestamp.
+    var latestQuotaReport: Date? { quotaReportDate ?? quotas.values.map(\.observed).max() }
 
+    mutating func recordQuotas(_ windows: [Quota], observed: Date) {
+        if let previous = latestQuotaReport, previous > observed { return }
+        quotaReportDate = observed
+        quotas.removeAll(keepingCapacity: true)
+        for window in windows { quotas[window.minutes] = window }
+    }
 }
 
 public struct Profile: Sendable {
@@ -129,6 +136,20 @@ public struct Library: Sendable {
     public var projects: [Project] = []
     public var refreshed: Date
     public init(refreshed: Date = Date()) { self.refreshed = refreshed }
+
+    public func recentSessions(for agent: Agent) -> [Session] {
+        let projectIDs = Set(projects.lazy.filter { $0.agents.contains(agent) }.flatMap { $0.sessions.map(\.id) })
+        let active = SessionFilter()
+        return Array(sessions.lazy.filter {
+            $0.agent == agent && active.matches($0) && ($0.isProjectless || projectIDs.contains($0.id))
+        }.prefix(4))
+    }
+
+    public func linkCandidates(for sessionID: String) -> [Session] {
+        guard let source = sessions.first(where: { $0.id == sessionID }), source.canLink else { return [] }
+        let roots = Set(source.roots)
+        return sessions.filter { $0.agent != source.agent && $0.canLink && !roots.isDisjoint(with: $0.roots) }
+    }
 }
 
 public struct Message: Identifiable, Sendable {

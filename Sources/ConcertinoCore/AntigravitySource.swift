@@ -128,13 +128,16 @@ enum AntigravitySource {
                 let raw = row.string(2)
                 let uris = (try? JSONDecoder().decode([String].self, from: Data(raw.utf8))) ?? [raw]
                 let direct = uris.compactMap(canonicalRoot)
-                let pid = row.string(4), roots = direct.isEmpty ? projectPaths[pid] ?? [] : direct
+                let pid = row.string(4)
+                let isProjectless = pid == "outside-of-project"
+                let roots = isProjectless ? [] : (direct.isEmpty ? projectPaths[pid] ?? [] : direct)
                 let file = root.appendingPathComponent("conversations/\(uuid).db")
                 let updated = Date(timeIntervalSince1970: Double(row.number(3)))
                 index.sessions.append(Session(agent: .antigravity, uuid: uuid,
                     title: row.string(1).isEmpty ? "Untitled session" : row.string(1), roots: roots,
                     created: nil, updated: updated, archived: row.number(6) != 0 || archivedIDs.contains(uuid),
-                    isChild: !row.string(5).isEmpty, isSideChat: false, projectID: pid, sourceFile: file))
+                    isChild: !row.string(5).isEmpty, isSideChat: false, projectID: pid, sourceFile: file,
+                    isProjectless: isProjectless))
             }
             index.available = true
         } catch { index.issues.append(error.localizedDescription) }

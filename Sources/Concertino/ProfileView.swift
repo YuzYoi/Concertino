@@ -24,10 +24,8 @@ struct ProfileView: View {
         DetailScrollView {
             if let profile = store.library.profiles[agent] {
                 let now = store.library.refreshed
-                let sessions = store.library.sessions.filter { $0.agent == agent && !$0.isChild }
                 let projects = store.library.projects.filter { $0.agents.contains(agent) }
-                let active = Set(projects.flatMap { $0.sessions.map(\.id) })
-                let recent = sessions.filter { active.contains($0.id) }
+                let recent = store.library.recentSessions(for: agent)
                 VStack(alignment: .leading, spacing: 25) {
                     VStack(alignment: .leading, spacing: 7) {
                         Text(agent.name).font(.system(size: 29, weight: .semibold))
@@ -47,11 +45,11 @@ struct ProfileView: View {
                     Divider()
                     VStack(alignment: .leading, spacing: 10) {
                         Text(lang.text("Usage windows")).font(.headline)
-                        let quotas = store.readings(for: agent)
+                        let quotas = store.readings(for: agent, at: Date())
                         if quotas.isEmpty {
-                            ForEach(["5-hour", "Weekly"], id: \.self) { window in
+                            ForEach(agent.usageWindowMinutes(for: quotas), id: \.self) { minutes in
                                 HStack {
-                                    Text(lang.text(window))
+                                    Text(lang.quotaWindow(minutes))
                                     Spacer()
                                     Text("–").foregroundStyle(.secondary)
                                 }.font(.callout)
@@ -69,7 +67,7 @@ struct ProfileView: View {
                     if !recent.isEmpty {
                         VStack(alignment: .leading, spacing: 7) {
                             Text(lang.text("Recent sessions")).font(.headline)
-                            ForEach(recent.prefix(4)) { session in
+                            ForEach(recent) { session in
                                 Button { store.show(session) } label: {
                                     SessionRow(session: session, showAgent: false)
                                 }.buttonStyle(.plain)
@@ -116,7 +114,7 @@ private struct QuotaRow: View {
     let cached: Bool
     var body: some View {
         let expired = quota.hasEnded(at: now)
-        let window = quota.minutes == 10080 ? lang.text("Weekly") : quota.minutes == 300 ? lang.text("5-hour") : lang.text("%@ minutes", lang.number(quota.minutes))
+        let window = lang.quotaWindow(quota.minutes)
         let used = lang.percent(quota.usedPercent)
         VStack(alignment: .leading, spacing: 5) {
             HStack {

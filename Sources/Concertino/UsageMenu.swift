@@ -20,17 +20,19 @@ final class UsageMenu: NSObject, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         let lang = store.language
+        let now = Date()
         menu.removeAllItems()
         for agent in Agent.allCases {
-            let readings = store.readings(for: agent).filter { [300, 10080].contains($0.minutes) }
+            let readings = store.readings(for: agent, at: now).filter { [300, 10080].contains($0.minutes) }
             let groups = Set(readings.map(\.displayGroup))
             for group in groups.isEmpty ? [""] : groups.sorted() {
                 let heading = group.isEmpty ? agent.name : "\(agent.name) · \(group)"
                 menu.addItem(.sectionHeader(title: heading))
-                for minutes in [300, 10080] {
-                    let q = readings.first { $0.displayGroup == group && $0.minutes == minutes }
-                    let window = lang.text(minutes == 300 ? "5-hour" : "Weekly")
-                    let current = q.flatMap { $0.hasEnded(at: Date()) || store.isCachedObservation($0) ? nil : $0 }
+                let groupReadings = readings.filter { $0.displayGroup == group }
+                for minutes in agent.usageWindowMinutes(for: groupReadings) {
+                    let q = groupReadings.first { $0.minutes == minutes }
+                    let current = q.flatMap { $0.hasEnded(at: now) || store.isCachedObservation($0) ? nil : $0 }
+                    let window = lang.quotaWindow(minutes)
                     let value = current.map { lang.text("%@ used", lang.percent($0.usedPercent)) } ?? "–"
                     let row = NSMenuItem(title: window, action: #selector(openAgent(_:)), keyEquivalent: "")
                     row.target = self
