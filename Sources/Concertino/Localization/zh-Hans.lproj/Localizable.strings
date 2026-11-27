@@ -55,6 +55,7 @@
 "%@ minutes" = "%@ 分钟";
 "%@ used" = "已用 %@";
 "Used %@" = "已用 %@";
+"Last recorded %@" = "上次记录 %@";
 "Previous window %@" = "上个周期已用 %@";
 "Resets %@" = "%@ 重置";
 "Window ended %@" = "%@ 已结束";

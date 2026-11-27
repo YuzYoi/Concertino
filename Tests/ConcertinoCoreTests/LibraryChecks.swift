@@ -363,22 +363,28 @@ private enum LibraryChecks {
         try Data(history.utf8).write(to: file)
         let q = QuotaHistory.read(file, through: Date(timeIntervalSince1970: 1_750_000_000))
         try check(q.count == 1 && q.first?.usedPercent == 15 && q.first?.group == "group A", "quota records preserve account and model")
-        let report = """
-        Gemini Models\tWeekly Limit Remaining\t100%\t2025-07-03T11:00:00Z
-        Gemini Models\tFive Hour Limit Remaining\t96%\t2025-06-26T15:00:00.500Z
-        Claude and GPT models\tWeekly Limit Remaining\t8%\t2025-07-01T12:00:00Z
-        Claude and GPT models\tFive Hour Limit Remaining\t16%\t2025-06-26T11:30:00Z
-        Other\tFive Hour Limit Remaining\t105%
-        Other\tAI credits\t60%
-        """
+        let report = #"""
+        {"response":{"groups":[
+          {"displayName":"Gemini Models","buckets":[
+            {"window":"weekly","remainingFraction":0.97831,"resetTime":"2025-07-03T11:00:00Z"},
+            {"window":"5h","remainingFraction":1,"resetTime":"2025-06-26T15:00:00.500Z"}]},
+          {"displayName":"Claude and GPT models","buckets":[
+            {"window":"weekly","remainingFraction":0},{"window":"5h","remainingFraction":1},
+            {"window":"credits","remainingFraction":0},{"window":"5h","disabled":true,"remainingFraction":0},
+            {"window":"weekly"},{"window":"weekly","remainingFraction":1.1}]}]}}
+        """#
         let observed = Date()
-        let live = AntigravityCLI.readings(from: report, observed: observed)
-        try check(live.map(\.usedPercent) == [0, 4, 92, 84] && live.map(\.minutes) == [10080, 300, 10080, 300],
-                  "convert remaining quota into used percentage, preserving model windows")
-        try check(Set(live.map(\.group)).count == 2 && live.allSatisfy { $0.resets != nil && $0.observed == observed },
-                  "preserve both model pools, reset times and observation time")
-        try check(AntigravityCLI.readings(from: "Sign in to continue", observed: observed).isEmpty,
-                  "an unavailable CLI supplies no quota")
+        guard let live = AntigravityDesktop.readings(from: Data(report.utf8), observed: observed), live.count == 4
+        else { throw CheckFailed("read the four desktop windows and skip buckets without usable readings") }
+        try check(live.map(\.minutes) == [10080, 300, 10080, 300] && abs(live[0].usedPercent - 2.169) < 0.00001 &&
+                  live[1].usedPercent == 0 && live[2].usedPercent == 100 && live[3].usedPercent == 0,
+                  "convert measured remaining fractions and distinguish zero from missing")
+        try check(live[0].resets != nil && live[1].resets != nil && live[3].resets == nil &&
+                  Set(live.map(\.group)).count == 2 && live.allSatisfy { $0.observed == observed && $0.source == AntigravityDesktop.source },
+                  "preserve model groups, optional reset time and desktop provenance")
+        try check(AntigravityDesktop.readings(from: Data(#"{"response":{"groups":[]}}"#.utf8), observed: observed)?.isEmpty == true &&
+                  AntigravityDesktop.readings(from: Data("{}".utf8), observed: observed) == nil,
+                  "an empty desktop summary replaces old windows and an invalid response is unavailable")
         try check(WireMessage(Data([0x12, 0xff, 0xff, 0xff, 0xff, 0x7f])).message(2) == nil, "truncated protobuf length")
     }
 
