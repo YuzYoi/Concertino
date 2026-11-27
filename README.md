@@ -17,20 +17,10 @@
 
 ### Chats
 
-- Browse conversations outside projects in order of recent activity. Search by title or session ID and filter by agent, status, or subagent.
-- Concertino uses the Codex desktop app’s projectless thread list and Antigravity’s `outside-of-project` marker to identify these conversations.
+- Open Chats at the end of Projects to browse conversations outside a project, search by title or ID, and filter by agent or archive status.
+- For Codex, Concertino checks the generated chat directory against the workspace recorded in the session header. Project assignments take precedence and voice branches are excluded. Antigravity provides an explicit `outside-of-project` marker.
 
 ### Linked sessions
 
 - Pair a Codex chat with an Antigravity chat in the same project. Either agent can look up the other conversation.
 - With hooks configured, each agent receives the linked title and `concertino://session/…` address. The local MCP tool `read_session` retrieves the transcript on request.
-
-### Git tree
-
-- Browse a project’s committed files and see the branch checked out in each worktree.
-- Concertino reads the tree with `git ls-tree` and worktrees with `git worktree list`.
-
-### Settings
-
-- Choose English, Simplified Chinese, Traditional Chinese or Japanese. Both agents start with Blue and can use their own preset or custom color.
-- The app loads localized strings for the selected language and saves these choices in macOS preferences.

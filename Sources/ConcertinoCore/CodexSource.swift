@@ -72,6 +72,23 @@ enum CodexSource {
         var indexed: Set<String> = []
         var indexedFiles: Set<URL> = []
         var hasProjectRegistry = false
+        index.registered = legacyProjects(in: desktopState)
+        let assignments = desktopState["thread-project-assignments"] as? [String: [String: Any]] ?? [:]
+        func isChat(_ id: String, cwd: String?, project: String, kind: String, header: () -> [String: Any]?) -> Bool {
+            guard project.isEmpty, kind != "voice_chat", assignments[id]?["projectId"] as? String == nil else { return false }
+            if let cwd, index.registered.contains(where: { cwd == $0 || cwd.hasPrefix($0 + "/") }) { return false }
+            if !hasProjectRegistry && projectless.contains(id) {
+                return !kind.isEmpty || header()?["thread_source"] as? String != "voice_chat"
+            }
+            // The desktop creates <workspace>/<date>/<chat> and records the workspace
+            // itself as a runtime root. The workspace can be outside Documents/Codex.
+            guard let cwd else { return false }
+            let day = URL(fileURLWithPath: cwd).deletingLastPathComponent()
+            guard day.lastPathComponent.range(of: #"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"#, options: .regularExpression) != nil,
+                  let meta = header(), meta["thread_source"] as? String != "voice_chat",
+                  let roots = meta["runtime_workspace_roots"] as? [String] else { return false }
+            return roots.compactMap(canonicalRoot).contains(day.deletingLastPathComponent().path)
+        }
         if let state {
             do {
                 let db = try ReadDatabase(state), columns = try db.columns("threads")
@@ -83,6 +100,7 @@ enum CodexSource {
                 var projectPaths: [String: [String]] = [:]
                 if (try? db.columns("project_roots").contains("path")) == true {
                     hasProjectRegistry = true
+                    index.registered.removeAll()
                     try db.rows("SELECT r.project_id, r.path FROM project_roots AS r JOIN projects AS p ON p.id = r.project_id ORDER BY r.position") { row in
                         if let path = canonicalRoot(row.string(1)) {
                             projectPaths[row.string(0), default: []].append(path)
@@ -103,7 +121,9 @@ enum CodexSource {
                     let isSideChat = hasAttachmentColumn ? !r.string(10).isEmpty
                         : (try? metadata(in: file)?["attached_thread"] as? Bool) == true
                     let cwd = canonicalRoot(r.string(2))
-                    let isProjectless = r.string(9).isEmpty && projectless.contains(uuid)
+                    let isProjectless = isChat(uuid, cwd: cwd, project: r.string(9), kind: r.string(8)) {
+                        try? metadata(in: file)
+                    }
                     let roots = isProjectless ? [] : (cwd.map { [$0] } ?? projectPaths[r.string(9)] ?? [])
                     index.sessions.append(Session(agent: .codex, uuid: uuid, title: titleOrFallback(r.string(1)),
                         roots: roots, created: date(r.number(3)), updated: date(r.number(4)), archived: r.number(6) != 0,
@@ -113,7 +133,6 @@ enum CodexSource {
                 index.available = true
             } catch { index.issues.append(error.localizedDescription) }
         }
-        if !hasProjectRegistry { index.registered = legacyProjects(in: desktopState) }
         // CLI-only installs and just-created threads may not have a SQLite index entry.
         lazy var titles = readTitles(root.appendingPathComponent("session_index.jsonl"))
         for dir in ["sessions", "archived_sessions"] {
@@ -133,13 +152,15 @@ enum CodexSource {
                     let created = TimestampReader().read(meta["timestamp"] as? String ?? "")
                     let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
                     // The desktop can retain both a marker and a rollout after removing the thread from its index.
-                    let markedProjectless = projectless.contains(id)
-                    let path = markedProjectless ? nil : canonicalRoot(meta["cwd"] as? String ?? "")
+                    let cwd = canonicalRoot(meta["cwd"] as? String ?? "")
+                    let isProjectless = state == nil && isChat(id, cwd: cwd, project: meta["project_id"] as? String ?? "",
+                                                               kind: meta["thread_source"] as? String ?? "") { meta }
+                    let path = isProjectless || (state != nil && projectless.contains(id)) ? nil : cwd
                     index.sessions.append(Session(agent: .codex, uuid: id, title: titleOrFallback(titles[id] ?? ""),
                         roots: path.map { [$0] } ?? [], created: created, updated: modified ?? created ?? .distantPast,
                         archived: dir == "archived_sessions", isChild: meta["source"] is [String: Any],
                         isSideChat: meta["attached_thread"] as? Bool == true, projectID: nil, sourceFile: file,
-                        isProjectless: markedProjectless && state == nil))
+                        isProjectless: isProjectless))
                 } catch { index.issues.append(error.localizedDescription) }
             }
         }
@@ -169,7 +190,7 @@ enum CodexSource {
     private static func metadata(in file: URL) throws -> [String: Any]? {
         var result: [String: Any]?
         try readLines(file) { line in
-            guard line.prefix(256).range(of: metaMarker) != nil,
+            guard line.range(of: metaMarker) != nil,
                   let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   obj["type"] as? String == "session_meta" else { return false }
             result = obj["payload"] as? [String: Any]

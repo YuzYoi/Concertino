@@ -199,10 +199,6 @@ struct LibraryView: View {
                                 AgentIcon(agent: agent, size: 18); Text(agent.name)
                             }
                         }
-                        RailButton(selected: store.route == .chats, action: { store.select(.chats) }) {
-                            Image(systemName: "bubble.left.and.bubble.right").frame(width: 18)
-                            Text(lang.text("Chats"))
-                        }.padding(.top, 12)
                     }
                     section("Projects")
                     ForEach(projects) { project in
@@ -216,7 +212,14 @@ struct LibraryView: View {
                             }
                         }.help(displayPath(project.path))
                     }
-                    if projects.isEmpty { Text(lang.text(searching.isEmpty ? "No current local projects" : "No matching projects")).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10) }
+                    if searching.isEmpty || lang.text("Chats").localizedCaseInsensitiveContains(searching) {
+                        RailButton(selected: store.route == .chats, action: { store.select(.chats) }) {
+                            Image(systemName: "bubble.left.and.bubble.right").frame(width: 18)
+                            Text(lang.text("Chats"))
+                        }
+                    } else if projects.isEmpty {
+                        Text(lang.text("No matching projects")).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10)
+                    }
                     if !results.isEmpty {
                         section("Sessions")
                         ForEach(results) { session in

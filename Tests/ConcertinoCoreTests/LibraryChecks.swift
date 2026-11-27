@@ -278,7 +278,7 @@ private enum LibraryChecks {
         func writeLog(_ id: String, metadata: [String: Any]) throws -> URL {
             let file = logs.appendingPathComponent("rollout-" + id + ".jsonl")
             let header: [String: Any] = ["type": "session_meta", "payload": metadata]
-            try JSONSerialization.data(withJSONObject: header).write(to: file)
+            try JSONSerialization.data(withJSONObject: header, options: [.sortedKeys]).write(to: file)
             return file
         }
         let sideLog = try writeLog(side, metadata: ["id": side, "attached_thread": true, "forked_from_id": parent])
@@ -335,6 +335,41 @@ private enum LibraryChecks {
         try check(classified.filter(\.isProjectless).map(\.uuid) == [fork], "honor current project assignment over a stale chat marker")
         let projects = groupProjects(classified, registered: [root.path: [.codex]])
         try check(!projects.flatMap(\.sessions).contains(where: \.isProjectless), "a projectless chat cannot also appear under its working directory")
+
+        let workspace = root.appendingPathComponent("Custom Chat Workspace").path
+        let day = workspace + "/2026-11-27"
+        try database(state, """
+            CREATE TABLE projects (id TEXT);
+            CREATE TABLE project_roots (project_id TEXT, path TEXT, position INTEGER);
+            ALTER TABLE threads ADD COLUMN thread_source TEXT;
+            ALTER TABLE threads ADD COLUMN archived INTEGER DEFAULT 0;
+            INSERT INTO projects VALUES ('registered');
+            INSERT INTO project_roots VALUES ('registered',\(sqlString(day + "/project")),0);
+            """)
+        func addDesktopChat(_ slug: String, kind: String = "user", parentID: String? = nil,
+                            archived: Bool = false, runtimeRoot: String? = nil, projectID: String? = nil) throws -> String {
+            let id = UUID().uuidString.lowercased(), cwd = day + "/" + slug
+            let log = try writeLog(id, metadata: ["id": id, "cwd": cwd, "runtime_workspace_roots": [runtimeRoot ?? workspace],
+                                                  "thread_source": kind])
+            try database(state, """
+                INSERT INTO threads (id,title,cwd,created_at,updated_at,rollout_path,source,thread_source,attached_thread_parent_id,archived,project_id)
+                VALUES ('\(id)','Voice Chat Fork',\(sqlString(cwd)),0,0,\(sqlString(log.path)),'vscode','\(kind)',
+                        \(parentID.map(sqlString) ?? "NULL"),\(archived ? 1 : 0),\(projectID.map(sqlString) ?? "NULL"));
+                """)
+            return id
+        }
+        let main = try addDesktopChat("conversation")
+        let attached = try addDesktopChat("conversation", parentID: main)
+        let closed = try addDesktopChat("older", archived: true)
+        let voice = try addDesktopChat("voice", kind: "voice_chat")
+        _ = try addDesktopChat("project/nested")
+        _ = try addDesktopChat("project")
+        _ = try addDesktopChat("former-project", runtimeRoot: day + "/former-project")
+        _ = try addDesktopChat("moved", projectID: "registered")
+        try JSONEncoder().encode(["projectless-thread-ids": [voice, fork]]).write(to: root.appendingPathComponent(".codex-global-state.json"))
+        let chats = CodexSource.index(at: root).sessions.filter(\.isProjectless)
+        try check(Set(chats.map(\.uuid)) == [main, attached, closed], "use Codex workspace metadata even with a stale desktop list")
+        try check(chats.filter(SessionFilter().matches).map(\.uuid) == [main], "only the independent main chat is active, regardless of its title")
     }
 
     static func checkSessionHooks(_ library: Library, home: URL, codex: String, antigravity: String) throws {
