@@ -98,6 +98,10 @@ struct LibraryView: View {
         if !visible { searchFocus = false }
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { sidebar = visible }
     }
+    private func goBack() {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) { store.back() }
+    }
+
     private var sidebarToggle: some View {
         Button { setSidebar(!sidebar) } label: {
             ZStack {
@@ -189,8 +193,11 @@ struct LibraryView: View {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
                     if !store.trail.isEmpty {
-                        Button { store.back() } label: { Image(systemName: "chevron.backward") }
-                            .keyboardShortcut("[", modifiers: .command).buttonStyle(.plain).help(lang.text("Back"))
+                        Button(action: goBack) {
+                            Image(systemName: "chevron.backward").frame(width: 24, height: 26)
+                        }
+                        .keyboardShortcut("[", modifiers: .command).buttonStyle(HeaderIconStyle())
+                        .help(lang.text("Back")).accessibilityLabel(lang.text("Back"))
                     }
                     Text(lang.text(crumb)).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                     Spacer()
@@ -199,19 +206,14 @@ struct LibraryView: View {
                 }.padding(.leading, sidebar ? 20 : collapsedToggleLeading + toggleWidth + 10)
                     .padding(.trailing, 18).frame(height: 2 * windowControlsCenterY)
                     .frame(height: headerHeight, alignment: .top)
-                Group {
-                    if !store.ready { ProgressView(lang.text("Reading local records…")).controlSize(.small) }
-                    else if let id = store.trail.last, let session = store.library.sessions.first(where: { $0.id == id }) {
-                        SessionDetail(session: session).id(session.id)
-                    } else {
-                        switch store.route {
-                        case .profile(let agent): ProfileView(agent: agent).id(agent)
-                        case .project(let path):
-                            if let project = store.library.projects.first(where: { $0.path == path }) { ProjectView(project: project).id(path) }
-                        case nil: ContentUnavailableView(lang.text("Select an agent or project"), systemImage: "sidebar.left")
-                        }
-                    }
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                ZStack {
+                    detail
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .id(store.trail.last)
+                        .transition(.asymmetric(insertion: .offset(x: -12).combined(with: .opacity),
+                                                removal: .offset(x: 16).combined(with: .opacity)))
+                        .zIndex(Double(store.trail.count))
+                }.clipped()
             }.background(Surface.paper.opacity(0.88))
         }
         .overlay(alignment: .topLeading) {
@@ -241,6 +243,21 @@ struct LibraryView: View {
             if let toast = store.toast {
                 Label(lang.text(toast), systemImage: "checkmark").padding(.horizontal, 14).padding(.vertical, 8)
                     .background(.regularMaterial, in: Capsule()).padding(.bottom, 14)
+            }
+        }
+    }
+
+    @ViewBuilder private var detail: some View {
+        if !store.ready {
+            ProgressView(lang.text("Reading local records…")).controlSize(.small)
+        } else if let id = store.trail.last, let session = store.library.sessions.first(where: { $0.id == id }) {
+            SessionDetail(session: session)
+        } else {
+            switch store.route {
+            case .profile(let agent): ProfileView(agent: agent).id(agent)
+            case .project(let path):
+                if let project = store.library.projects.first(where: { $0.path == path }) { ProjectView(project: project).id(path) }
+            case nil: ContentUnavailableView(lang.text("Select an agent or project"), systemImage: "sidebar.left")
             }
         }
     }
