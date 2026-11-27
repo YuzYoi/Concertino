@@ -73,10 +73,11 @@ enum CodexSource {
         var indexedFiles: Set<URL> = []
         var hasProjectRegistry = false
         var projectPaths: [String: [String]] = [:]
-        if let order = desktopState["project-order"] as? [String],
-           let projects = desktopState["local-projects"] as? [String: [String: Any]] {
+        let legacyProjects = desktopState["local-projects"] as? [String: [String: Any]]
+        let legacyPaths = legacyProjects?.mapValues { ($0["rootPaths"] as? [String] ?? []).compactMap(canonicalRoot) } ?? [:]
+        if let order = desktopState["project-order"] as? [String], legacyProjects != nil {
             for id in order {
-                projectPaths[id] = (projects[id]?["rootPaths"] as? [String] ?? []).compactMap(canonicalRoot)
+                projectPaths[id] = legacyPaths[id]
             }
             index.registered = Set(projectPaths.values.joined())
         } else {
@@ -85,21 +86,28 @@ enum CodexSource {
         let assignments = desktopState["thread-project-assignments"] as? [String: [String: Any]] ?? [:]
         let migrations = desktopState["app-server-project-id-by-legacy-project-id-by-host"] as? [String: [String: String]]
         let migratedIDs = migrations?["local:" + root.path] ?? [:]
-        func enclosingRoot(_ cwd: String) -> String? {
-            index.registered.filter { cwd == $0 || cwd.hasPrefix($0 == "/" ? "/" : $0 + "/") }
+        func enclosingRoot(_ cwd: String, in roots: Set<String>) -> String? {
+            roots.filter { cwd == $0 || cwd.hasPrefix($0 == "/" ? "/" : $0 + "/") }
                 .max { $0.count < $1.count }
         }
         func sessionRoots(_ id: String, project: String, cwd: String?) -> [String] {
             if !project.isEmpty, hasProjectRegistry || !projectPaths.isEmpty { return projectPaths[project] ?? [] }
-            if let assigned = assignments[id]?["projectId"] as? String,
-               let paths = projectPaths[assigned] ?? migratedIDs[assigned].flatMap({ projectPaths[$0] }) {
+            guard let assigned = assignments[id]?["projectId"] as? String, !assigned.isEmpty else {
+                return cwd.map { [enclosingRoot($0, in: index.registered) ?? $0] } ?? []
+            }
+            if let paths = projectPaths[assigned] ?? migratedIDs[assigned].flatMap({ projectPaths[$0] }) {
                 return paths
             }
-            return cwd.map { [enclosingRoot($0) ?? $0] } ?? []
+            // A migrated ID may have retired even though the assigned folder is still registered.
+            let remaining = Set(legacyPaths[assigned] ?? []).intersection(index.registered)
+            if remaining.count <= 1 { return Array(remaining) }
+            if let sameProject = projectPaths.values.first(where: { Set($0) == remaining }) { return sameProject }
+            // The old project was split. A working directory can distinguish only its surviving roots.
+            return cwd.flatMap { enclosingRoot($0, in: remaining) }.map { [$0] } ?? []
         }
         func isChat(_ id: String, cwd: String?, project: String, kind: String, header: () -> [String: Any]?) -> Bool {
             guard project.isEmpty, kind != "voice_chat", assignments[id]?["projectId"] as? String == nil else { return false }
-            if let cwd, enclosingRoot(cwd) != nil { return false }
+            if let cwd, enclosingRoot(cwd, in: index.registered) != nil { return false }
             if !hasProjectRegistry && projectless.contains(id) {
                 return !kind.isEmpty || header()?["thread_source"] as? String != "voice_chat"
             }

@@ -404,14 +404,25 @@ private enum LibraryChecks {
         _ = try add("removed", cwd: a.path, project: "deleted")
         _ = try add("similar prefix", cwd: a.path + "-other", project: "")
         let old = try add("legacy assignment", cwd: a.path, project: "")
-        let desktop: [String: Any] = ["thread-project-assignments": [old: ["projectId": "old-b"]],
-                                     "app-server-project-id-by-legacy-project-id-by-host": ["local:" + root.path: ["old-b": "b"]]]
+        let stale = try add("retired migration", cwd: a.path, project: "")
+        let deleted = try add("deleted legacy project", cwd: a.path, project: "")
+        let split = try add("split project", cwd: nested, project: "")
+        let ambiguous = try add("ambiguous", cwd: home.path, project: "")
+        let desktop: [String: Any] = [
+            "thread-project-assignments": [old: ["projectId": "old-b"], stale: ["projectId": "earlier-b"],
+                                           deleted: ["projectId": "gone"], split: ["projectId": "split"], ambiguous: ["projectId": "split"]],
+            "local-projects": ["earlier-b": ["rootPaths": [b.path]], "gone": ["rootPaths": [home.appendingPathComponent("gone").path]],
+                               "split": ["rootPaths": [a.path, b.path]]],
+            "app-server-project-id-by-legacy-project-id-by-host": ["local:" + root.path: ["old-b": "b", "earlier-b": "retired"]]
+        ]
         try JSONSerialization.data(withJSONObject: desktop).write(to: root.appendingPathComponent(".codex-global-state.json"))
         let index = CodexSource.index(at: root)
         let projects = groupProjects(index.sessions, registered: index.registered.reduce(into: [:]) { $0[$1] = [.codex] })
         try check(Set(projects.first { $0.name == "A" }?.sessions.map(\.title) ?? []) == ["nested"], "an explicit project wins over a nested project")
-        try check(Set(projects.first { $0.name == "B" }?.sessions.map(\.title) ?? []) == ["moved", "inferred", "legacy assignment"],
+        try check(Set(projects.first { $0.name == "B" }?.sessions.map(\.title) ?? []) == ["moved", "inferred", "legacy assignment", "retired migration", "split project"],
                   "use reassignment, current legacy mapping and deepest directory boundary")
+        try check(index.sessions.filter { [deleted, ambiguous].contains($0.uuid) }.allSatisfy { $0.roots.isEmpty && !$0.isProjectless },
+                  "a lost or ambiguous assignment cannot attach a session to an unrelated project or Chats")
         var library = Library()
         library.projects = projects
         var chat = index.sessions.first { $0.title == "similar prefix" }!
@@ -421,6 +432,13 @@ private enum LibraryChecks {
         library.sessions = [orphan, chat, projectSession]
         try check(library.recentSessions(for: .codex) == [chat, projectSession] && library.recentSessions(for: .antigravity).isEmpty,
                   "recent sessions preserve activity order across chats and projects and skip orphaned sessions")
+        let archived = Session(agent: .antigravity, uuid: UUID().uuidString, title: chat.title, roots: [], created: nil,
+                               updated: .distantPast, archived: true, isChild: false, isSideChat: false,
+                               projectID: nil, sourceFile: root, isProjectless: true)
+        library.sessions.append(archived)
+        try check(library.searchSessions(chat.title.uppercased()) == [chat, archived], "global search includes active and archived chats across agents")
+        try check(library.searchSessions(projectSession.uuid) == [projectSession] && library.searchSessions(orphan.uuid).isEmpty &&
+                  library.searchSessions("").isEmpty, "global ID search is limited to current library membership")
     }
 
     static func linkCandidates() throws {
