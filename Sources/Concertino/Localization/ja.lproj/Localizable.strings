@@ -39,7 +39,7 @@
 "Hide sidebar" = "サイドバーを閉じる";
 "Show sidebar" = "サイドバーを開く";
 "Back" = "戻る";
-"Search projects or sessions" = "プロジェクトやセッションを検索";
+"Search all projects and chats" = "すべてのプロジェクトとチャットを検索";
 "Clear search" = "検索をクリア";
 "No current local projects" = "現在のローカルプロジェクトはありません";
 "No matching projects" = "一致するプロジェクトはありません";
@@ -88,7 +88,8 @@
 "Main sessions" = "メインセッション";
 "Subagent" = "サブエージェント";
 "Filter" = "絞り込み";
-"Search sessions by title or ID" = "タイトルまたは ID でセッションを検索";
+"Search this project by session title or ID" = "タイトルまたは ID でこのプロジェクトのセッションを検索";
+"Search Chats by title or ID" = "タイトルまたは ID でプロジェクト外のチャットを検索";
 "No matching sessions" = "一致するセッションはありません";
 "Git tree" = "Git ツリー";
 "Files at HEAD" = "HEAD のファイル";
@@ -100,6 +101,7 @@
 "Link a session…" = "セッションを関連付ける…";
 "Unlink session" = "セッションの関連付けを解除";
 "Link a conversation to share its title and link with the other agent." = "関連付けると、互いのセッション名とリンクが両方のエージェントに伝わります。";
+"No active main sessions from the other agent in this project." = "このプロジェクトには、もう一方のエージェントのアクティブなメインセッションがありません。";
 "Link sessions in this project" = "このプロジェクト内のセッションを関連付ける";
 "Search the other agent’s sessions" = "別のエージェントのセッションを検索";
 "Conversation" = "会話";

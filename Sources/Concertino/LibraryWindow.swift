@@ -38,19 +38,20 @@ private struct HeaderIconStyle: ButtonStyle {
 struct LibrarySearchField: View {
     @Environment(\.appLanguage) private var lang
     let label: String
+    var symbol = "magnifyingglass"
     @Binding var text: String
     @FocusState.Binding var focused: Bool
 
     var body: some View {
         HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true)
             TextField("", text: $text)
                 .textFieldStyle(.plain).focused($focused).accessibilityLabel(lang.text(label))
             if !text.isEmpty {
                 Button { text = ""; focused = true } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(lang.text("Clear search"))
             }
-        }.font(.system(size: 12)).libraryControlSurface()
+        }.font(.system(size: 12)).libraryControlSurface().help(lang.text(label))
     }
 }
 
@@ -187,7 +188,7 @@ struct LibraryView: View {
                 SidebarScore()
                 Text("Concertino").font(.system(size: 16, weight: .semibold))
             }.padding(.horizontal, 17).padding(.top, 51).padding(.bottom, 16)
-            LibrarySearchField(label: "Search projects or sessions", text: $searching, focused: $searchFocus)
+            LibrarySearchField(label: "Search all projects and chats", text: $searching, focused: $searchFocus)
                 .padding(.horizontal, 11)
             ScrollView {
                 VStack(alignment: .leading, spacing: 3) {
@@ -223,10 +224,9 @@ struct LibraryView: View {
                     if !results.isEmpty {
                         section("Sessions")
                         ForEach(results) { session in
-                            RailButton(action: {
-                                if session.isProjectless { store.select(.chats) }
-                                store.show(session)
-                            }) { Image(systemName: "bubble.left"); Text(session.title).lineLimit(1) }
+                            RailButton(action: { store.openInLibrary(session.id) }) {
+                                Image(systemName: "bubble.left"); Text(session.title).lineLimit(1)
+                            }
                         }
                     }
                 }.padding(.horizontal, 8)

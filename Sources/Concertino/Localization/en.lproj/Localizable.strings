@@ -39,7 +39,7 @@
 "Hide sidebar" = "Hide sidebar";
 "Show sidebar" = "Show sidebar";
 "Back" = "Back";
-"Search projects or sessions" = "Search projects or sessions";
+"Search all projects and chats" = "Search all projects and chats";
 "Clear search" = "Clear search";
 "No current local projects" = "No current local projects";
 "No matching projects" = "No matching projects";
@@ -88,7 +88,8 @@
 "Main sessions" = "Main sessions";
 "Subagent" = "Subagent";
 "Filter" = "Filter";
-"Search sessions by title or ID" = "Search sessions by title or ID";
+"Search this project by session title or ID" = "Search this project by session title or ID";
+"Search Chats by title or ID" = "Search Chats by title or ID";
 "No matching sessions" = "No matching sessions";
 "Git tree" = "Git tree";
 "Files at HEAD" = "Files at HEAD";
@@ -100,6 +101,7 @@
 "Link a session…" = "Link a session…";
 "Unlink session" = "Unlink session";
 "Link a conversation to share its title and link with the other agent." = "Link a conversation to share its title and link with the other agent.";
+"No active main sessions from the other agent in this project." = "No active main sessions from the other agent in this project.";
 "Link sessions in this project" = "Link sessions in this project";
 "Search the other agent’s sessions" = "Search the other agent’s sessions";
 "Conversation" = "Conversation";

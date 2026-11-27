@@ -137,6 +137,14 @@ public struct Library: Sendable {
     public var refreshed: Date
     public init(refreshed: Date = Date()) { self.refreshed = refreshed }
 
+    public func recentSessions(for agent: Agent) -> [Session] {
+        let projectIDs = Set(projects.lazy.filter { $0.agents.contains(agent) }.flatMap { $0.sessions.map(\.id) })
+        let active = SessionFilter()
+        return Array(sessions.lazy.filter {
+            $0.agent == agent && active.matches($0) && ($0.isProjectless || projectIDs.contains($0.id))
+        }.prefix(4))
+    }
+
     public func linkCandidates(for sessionID: String) -> [Session] {
         guard let source = sessions.first(where: { $0.id == sessionID }), source.canLink else { return [] }
         let roots = Set(source.roots)

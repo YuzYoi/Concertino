@@ -72,11 +72,34 @@ enum CodexSource {
         var indexed: Set<String> = []
         var indexedFiles: Set<URL> = []
         var hasProjectRegistry = false
-        index.registered = legacyProjects(in: desktopState)
+        var projectPaths: [String: [String]] = [:]
+        if let order = desktopState["project-order"] as? [String],
+           let projects = desktopState["local-projects"] as? [String: [String: Any]] {
+            for id in order {
+                projectPaths[id] = (projects[id]?["rootPaths"] as? [String] ?? []).compactMap(canonicalRoot)
+            }
+            index.registered = Set(projectPaths.values.joined())
+        } else {
+            index.registered = Set((desktopState["electron-saved-workspace-roots"] as? [String] ?? []).compactMap(canonicalRoot))
+        }
         let assignments = desktopState["thread-project-assignments"] as? [String: [String: Any]] ?? [:]
+        let migrations = desktopState["app-server-project-id-by-legacy-project-id-by-host"] as? [String: [String: String]]
+        let migratedIDs = migrations?["local:" + root.path] ?? [:]
+        func enclosingRoot(_ cwd: String) -> String? {
+            index.registered.filter { cwd == $0 || cwd.hasPrefix($0 == "/" ? "/" : $0 + "/") }
+                .max { $0.count < $1.count }
+        }
+        func sessionRoots(_ id: String, project: String, cwd: String?) -> [String] {
+            if !project.isEmpty, hasProjectRegistry || !projectPaths.isEmpty { return projectPaths[project] ?? [] }
+            if let assigned = assignments[id]?["projectId"] as? String,
+               let paths = projectPaths[assigned] ?? migratedIDs[assigned].flatMap({ projectPaths[$0] }) {
+                return paths
+            }
+            return cwd.map { [enclosingRoot($0) ?? $0] } ?? []
+        }
         func isChat(_ id: String, cwd: String?, project: String, kind: String, header: () -> [String: Any]?) -> Bool {
             guard project.isEmpty, kind != "voice_chat", assignments[id]?["projectId"] as? String == nil else { return false }
-            if let cwd, index.registered.contains(where: { cwd == $0 || cwd.hasPrefix($0 + "/") }) { return false }
+            if let cwd, enclosingRoot(cwd) != nil { return false }
             if !hasProjectRegistry && projectless.contains(id) {
                 return !kind.isEmpty || header()?["thread_source"] as? String != "voice_chat"
             }
@@ -97,9 +120,9 @@ enum CodexSource {
                 let archived = columns.contains("archived") ? "archived" : "0"
                 let hasAttachmentColumn = columns.contains("attached_thread_parent_id")
                 let parent = hasAttachmentColumn ? "attached_thread_parent_id" : "NULL"
-                var projectPaths: [String: [String]] = [:]
                 if (try? db.columns("project_roots").contains("path")) == true {
                     hasProjectRegistry = true
+                    projectPaths.removeAll()
                     index.registered.removeAll()
                     try db.rows("SELECT r.project_id, r.path FROM project_roots AS r JOIN projects AS p ON p.id = r.project_id ORDER BY r.position") { row in
                         if let path = canonicalRoot(row.string(1)) {
@@ -124,7 +147,7 @@ enum CodexSource {
                     let isProjectless = isChat(uuid, cwd: cwd, project: r.string(9), kind: r.string(8)) {
                         try? metadata(in: file)
                     }
-                    let roots = isProjectless ? [] : (cwd.map { [$0] } ?? projectPaths[r.string(9)] ?? [])
+                    let roots = isProjectless ? [] : sessionRoots(uuid, project: r.string(9), cwd: cwd)
                     index.sessions.append(Session(agent: .codex, uuid: uuid, title: titleOrFallback(r.string(1)),
                         roots: roots, created: date(r.number(3)), updated: date(r.number(4)), archived: r.number(6) != 0,
                         isChild: r.string(8) == "subagent" || r.string(7).contains("\"subagent\""),
@@ -153,11 +176,12 @@ enum CodexSource {
                     let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
                     // The desktop can retain both a marker and a rollout after removing the thread from its index.
                     let cwd = canonicalRoot(meta["cwd"] as? String ?? "")
-                    let isProjectless = state == nil && isChat(id, cwd: cwd, project: meta["project_id"] as? String ?? "",
+                    let project = meta["project_id"] as? String ?? ""
+                    let isProjectless = state == nil && isChat(id, cwd: cwd, project: project,
                                                                kind: meta["thread_source"] as? String ?? "") { meta }
-                    let path = isProjectless || (state != nil && projectless.contains(id)) ? nil : cwd
+                    let roots = isProjectless || (state != nil && projectless.contains(id)) ? [] : sessionRoots(id, project: project, cwd: cwd)
                     index.sessions.append(Session(agent: .codex, uuid: id, title: titleOrFallback(titles[id] ?? ""),
-                        roots: path.map { [$0] } ?? [], created: created, updated: modified ?? created ?? .distantPast,
+                        roots: roots, created: created, updated: modified ?? created ?? .distantPast,
                         archived: dir == "archived_sessions",
                         isChild: meta["thread_source"] as? String == "subagent" || meta["source"] is [String: Any],
                         isSideChat: meta["attached_thread"] as? Bool == true, projectID: nil, sourceFile: file,
@@ -166,13 +190,6 @@ enum CodexSource {
             }
         }
         return index
-    }
-
-    private static func legacyProjects(in state: [String: Any]) -> Set<String> {
-        if let order = state["project-order"] as? [String], let projects = state["local-projects"] as? [String: [String: Any]] {
-            return Set(order.flatMap { projects[$0]?["rootPaths"] as? [String] ?? [] }.compactMap(canonicalRoot))
-        }
-        return Set((state["electron-saved-workspace-roots"] as? [String] ?? []).compactMap(canonicalRoot))
     }
 
     private static func date(_ seconds: Int64) -> Date { Date(timeIntervalSince1970: TimeInterval(seconds)) }

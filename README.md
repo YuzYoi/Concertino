@@ -13,7 +13,7 @@
 ### Project sessions
 
 - Browse both agents’ chats in one project. Active hides archived chats and Codex side chats. Filters can show all sessions or include subagents.
-- Concertino matches registered folders by their resolved paths and indexes Codex conversations by thread ID. The parent-thread field identifies side chats.
+- Concertino uses the project assigned by Codex. For sessions without an assignment it matches the working directory to the nearest registered parent folder. The parent-thread field identifies side chats.
 
 ### Chats
 

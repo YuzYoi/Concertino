@@ -24,10 +24,8 @@ struct ProfileView: View {
         DetailScrollView {
             if let profile = store.library.profiles[agent] {
                 let now = store.library.refreshed
-                let sessions = store.library.sessions.filter { $0.agent == agent && !$0.isChild }
                 let projects = store.library.projects.filter { $0.agents.contains(agent) }
-                let active = Set(projects.flatMap { $0.sessions.map(\.id) })
-                let recent = sessions.filter { active.contains($0.id) }
+                let recent = store.library.recentSessions(for: agent)
                 VStack(alignment: .leading, spacing: 25) {
                     VStack(alignment: .leading, spacing: 7) {
                         Text(agent.name).font(.system(size: 29, weight: .semibold))
@@ -69,7 +67,7 @@ struct ProfileView: View {
                     if !recent.isEmpty {
                         VStack(alignment: .leading, spacing: 7) {
                             Text(lang.text("Recent sessions")).font(.headline)
-                            ForEach(recent.prefix(4)) { session in
+                            ForEach(recent) { session in
                                 Button { store.show(session) } label: {
                                     SessionRow(session: session, showAgent: false)
                                 }.buttonStyle(.plain)
