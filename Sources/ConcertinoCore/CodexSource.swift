@@ -67,6 +67,7 @@ enum CodexSource {
         let state = dbs.filter { $0.lastPathComponent.range(of: #"^state_\d+\.sqlite$"#, options: .regularExpression) != nil }
             .sorted { $0.lastPathComponent.compare($1.lastPathComponent, options: .numeric) == .orderedDescending }.first
         var indexed: Set<String> = []
+        var indexedFiles: Set<URL> = []
         var hasProjectRegistry = false
         if let state {
             do {
@@ -74,6 +75,8 @@ enum CodexSource {
                 let title = columns.contains("name") ? "COALESCE(NULLIF(name, ''), title)" : "title"
                 let kind = columns.contains("thread_source") ? "COALESCE(thread_source, '')" : "''"
                 let archived = columns.contains("archived") ? "archived" : "0"
+                let hasAttachmentColumn = columns.contains("attached_thread_parent_id")
+                let parent = hasAttachmentColumn ? "attached_thread_parent_id" : "NULL"
                 var projectPaths: [String: [String]] = [:]
                 if (try? db.columns("project_roots").contains("path")) == true {
                     hasProjectRegistry = true
@@ -85,27 +88,30 @@ enum CodexSource {
                     }
                 }
                 let project = columns.contains("project_id") ? "COALESCE(project_id, '')" : "''"
-                try db.rows("SELECT id, \(title), cwd, created_at, updated_at, rollout_path, \(archived), source, \(kind), \(project) FROM threads") { r in
+                try db.rows("SELECT id, \(title), cwd, created_at, updated_at, rollout_path, \(archived), source, \(kind), \(project), \(parent) FROM threads") { r in
                     guard let uuid = UUID(uuidString: r.string(0))?.uuidString.lowercased() else { return }
                     indexed.insert(uuid)
-                    // Automated approval reviews are internal system threads, separate from Agent conversations.
-                    guard r.string(8) != "guardian_review" else { return }
                     var file = URL(fileURLWithPath: r.string(5))
                     if file.pathExtension == "jsonl", !fm.fileExists(atPath: file.path),
                        fm.fileExists(atPath: file.path + ".zst") { file = file.appendingPathExtension("zst") }
+                    indexedFiles.insert(file.standardizedFileURL)
+                    // Automated approval reviews are internal system threads, separate from Agent conversations.
+                    guard r.string(8) != "guardian_review" else { return }
+                    let isSideChat = hasAttachmentColumn ? !r.string(10).isEmpty
+                        : (try? metadata(in: file)?["attached_thread"] as? Bool) == true
                     let cwd = canonicalRoot(r.string(2))
                     let roots = cwd.map { [$0] } ?? projectPaths[r.string(9)] ?? []
                     index.sessions.append(Session(agent: .codex, uuid: uuid, title: titleOrFallback(r.string(1)),
                         roots: roots, created: date(r.number(3)), updated: date(r.number(4)), archived: r.number(6) != 0,
                         isChild: r.string(8) == "subagent" || r.string(7).contains("\"subagent\""),
-                        projectID: nil, sourceFile: file))
+                        isSideChat: isSideChat, projectID: nil, sourceFile: file))
                 }
                 index.available = true
             } catch { index.issues.append(error.localizedDescription) }
         }
         if !hasProjectRegistry { index.registered = legacyProjects(at: root) }
         // CLI-only installs and just-created threads may not have a SQLite index entry.
-        var titles: [String: String] = [:]
+        lazy var titles = readTitles(root.appendingPathComponent("session_index.jsonl"))
         for dir in ["sessions", "archived_sessions"] {
             let folder = root.appendingPathComponent(dir)
             guard fm.fileExists(atPath: folder.path), let files = fm.enumerator(at: folder, includingPropertiesForKeys: [.contentModificationDateKey], options: .skipsHiddenFiles) else { continue }
@@ -113,15 +119,20 @@ enum CodexSource {
             for case let file as URL in files {
                 var stem = file
                 if stem.pathExtension == "zst" { stem.deletePathExtension() }
-                guard stem.pathExtension == "jsonl" else { continue }
-                let id = String(stem.deletingPathExtension().lastPathComponent.suffix(36)).lowercased()
-                guard UUID(uuidString: id) != nil, !indexed.contains(id) else { continue }
-                if titles.isEmpty { titles = readTitles(root.appendingPathComponent("session_index.jsonl")) }
+                guard stem.pathExtension == "jsonl", !indexedFiles.contains(file.standardizedFileURL) else { continue }
                 do {
-                    if let session = try header(file, id: id, title: titles[id], archived: dir == "archived_sessions") {
-                        index.sessions.append(session)
-                    }
-                    indexed.insert(id)
+                    guard let meta = try metadata(in: file), meta["thread_source"] as? String != "guardian_review" else { continue }
+                    // Desktop rollout names can append another UUID after the thread ID.
+                    let basename = stem.deletingPathExtension().lastPathComponent.prefix { $0 != "_" }
+                    let rawID = meta["id"] as? String ?? String(basename.suffix(36))
+                    guard let id = UUID(uuidString: rawID)?.uuidString.lowercased(), indexed.insert(id).inserted else { continue }
+                    let created = TimestampReader().read(meta["timestamp"] as? String ?? "")
+                    let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                    let path = canonicalRoot(meta["cwd"] as? String ?? "")
+                    index.sessions.append(Session(agent: .codex, uuid: id, title: titleOrFallback(titles[id] ?? ""),
+                        roots: path.map { [$0] } ?? [], created: created, updated: modified ?? created ?? .distantPast,
+                        archived: dir == "archived_sessions", isChild: meta["source"] is [String: Any],
+                        isSideChat: meta["attached_thread"] as? Bool == true, projectID: nil, sourceFile: file))
                 } catch { index.issues.append(error.localizedDescription) }
             }
         }
@@ -150,19 +161,13 @@ enum CodexSource {
         return titles
     }
 
-    private static func header(_ file: URL, id: String, title: String?, archived: Bool) throws -> Session? {
-        var result: Session?
+    private static func metadata(in file: URL) throws -> [String: Any]? {
+        var result: [String: Any]?
         try readLines(file) { line in
             guard line.prefix(256).range(of: metaMarker) != nil,
                   let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-                  let meta = obj["payload"] as? [String: Any] else { return false }
-            guard meta["thread_source"] as? String != "guardian_review" else { return false }
-            let created = TimestampReader().read(meta["timestamp"] as? String ?? "")
-            let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-            let path = canonicalRoot(meta["cwd"] as? String ?? "")
-            result = Session(agent: .codex, uuid: id, title: titleOrFallback(title ?? ""), roots: path.map { [$0] } ?? [],
-                created: created, updated: modified ?? created ?? .distantPast, archived: archived,
-                isChild: meta["source"] is [String: Any], projectID: nil, sourceFile: file)
+                  obj["type"] as? String == "session_meta" else { return false }
+            result = obj["payload"] as? [String: Any]
             return false
         }
         return result

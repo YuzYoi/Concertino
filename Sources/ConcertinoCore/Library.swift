@@ -15,6 +15,7 @@ public struct Session: Identifiable, Hashable, Sendable {
     public let updated: Date
     public let archived: Bool
     public let isChild: Bool
+    public let isSideChat: Bool
     public let projectID: String?
     public let sourceFile: URL
     public var id: String { "\(agent.rawValue)/\(uuid)" }
@@ -55,7 +56,7 @@ public struct SessionFilter: Equatable, Sendable {
     public func matches(_ session: Session) -> Bool {
         guard (agent == nil || agent == session.agent), (includesSubagents || !session.isChild) else { return false }
         switch status {
-        case .active: return !session.archived
+        case .active: return !session.archived && !session.isSideChat
         case .archived: return session.archived
         case .all: return true
         }
