@@ -29,8 +29,9 @@ final class UsageMenu: NSObject, NSMenuDelegate {
                 menu.addItem(.sectionHeader(title: heading))
                 for minutes in [300, 10080] {
                     let q = readings.first { $0.displayGroup == group && $0.minutes == minutes }
-                    let window = lang.text(minutes == 300 ? "5-hour" : "Weekly")
                     let current = q.flatMap { $0.hasEnded(at: Date()) || store.isCachedObservation($0) ? nil : $0 }
+                    if agent == .codex && minutes == 300 && current == nil { continue }
+                    let window = lang.text(minutes == 300 ? "5-hour" : "Weekly")
                     let value = current.map { lang.text("%@ used", lang.percent($0.usedPercent)) } ?? "–"
                     let row = NSMenuItem(title: window, action: #selector(openAgent(_:)), keyEquivalent: "")
                     row.target = self
