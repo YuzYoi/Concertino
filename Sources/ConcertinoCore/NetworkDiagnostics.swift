@@ -80,12 +80,8 @@ public enum NetworkDiagnostics {
         NetworkSite("chatgpt", "ChatGPT", "https://chatgpt.com/"),
         NetworkSite("muse", "Muse", "https://muse.ai/"),
         NetworkSite("gemini", "Gemini", "https://gemini.google.com/"),
-        NetworkSite("claude", "Claude", "https://claude.ai/"),
-        NetworkSite("grok", "Grok", "https://grok.com/"),
         NetworkSite("x", "X", "https://x.com/"),
         NetworkSite("facebook", "Facebook", "https://www.facebook.com/"),
-        NetworkSite("instagram", "Instagram", "https://www.instagram.com/"),
-        NetworkSite("tiktok", "TikTok", "https://www.tiktok.com/"),
         NetworkSite("threads", "Threads", "https://www.threads.com/")
     ]
 

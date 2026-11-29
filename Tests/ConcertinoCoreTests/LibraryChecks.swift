@@ -53,6 +53,36 @@ private final class NetworkFixture: URLProtocol {
     override func stopLoading() {}
 }
 
+private final class QualityFixture: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let url = request.url!
+        let payload: String
+        switch url.host {
+        case "rdap.org":
+            payload = #"{"objectClassName":"ip network","name":"EXAMPLE-HOSTING","country":"SG","startAddress":"192.0.2.0","endAddress":"192.0.2.255"}"#
+        case "stat.ripe.net":
+            payload = #"{"data":{"located_resources":[{"locations":[{"country":"JP","covered_percentage":100}]}]}}"#
+        case "www.peeringdb.com":
+            payload = #"{"data":[{"asn":64496,"info_types":["Cable/DSL/ISP"]}]}"#
+        case "raw.githubusercontent.com":
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
+            payload = "# IPsum Threat Intelligence Feed\n# Last update: " + formatter.string(from: Date()) + "\n192.0.2.6\t2\n"
+        case "www.spamhaus.org":
+            let range = url.lastPathComponent == "drop_v6.json" ? "2001:db8:1::/48" : "192.0.2.128/25"
+            payload = "{\"cidr\":\"\(range)\"}\n{\"type\":\"metadata\",\"timestamp\":\(Int(Date().timeIntervalSince1970)),\"records\":1}\n"
+        default: payload = ""
+        }
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(payload.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
 private enum LibraryChecks {
     static func network() async throws {
         let api = URLSessionConfiguration.ephemeral
@@ -75,12 +105,32 @@ private enum LibraryChecks {
                   HTTPReading(milliseconds: 999, status: 200).signal == .moderate &&
                   HTTPReading(milliseconds: 1000, status: 200).signal == .slow, "latency thresholds and HTTP error priority")
         try check(NetworkDiagnostics.sites.map(\.id) == [
-            "google", "bilibili", "github", "cloudflare", "chatgpt", "muse", "gemini", "claude", "grok",
-            "x", "facebook", "instagram", "tiktok", "threads"
+            "google", "bilibili", "github", "cloudflare", "chatgpt", "muse", "gemini",
+            "x", "facebook", "threads"
         ], "only the selected sites are probed")
         let sites = NetworkDiagnostics.sites
         try check(Set(sites.map(\.id)).count == sites.count && sites.allSatisfy { $0.url.scheme == "https" },
                   "unique HTTPS site entries")
+        let qualityAPI = URLSessionConfiguration.ephemeral
+        qualityAPI.protocolClasses = [QualityFixture.self]
+        let qualitySession = URLSession(configuration: qualityAPI)
+        defer { qualitySession.invalidateAndCancel() }
+        let service = IPQualityService()
+        let observed = await service.lookup(ip: "192.0.2.6", asn: "AS64496", family: .v4, using: qualitySession)
+        try check(observed.networkType == "Hosting" && observed.typeSource == "RDAP" && observed.likelyNative == false,
+                  "use allocation-specific type before ASN role; registration and location may differ")
+        try check(observed.risk.score == 25 && observed.risk.listings == 2, "count corroborating lists for the exact address")
+        let unlisted = await service.lookup(ip: "192.0.2.7", asn: "AS64496", family: .v4, using: qualitySession)
+        try check(unlisted.risk.score == 0, "a covered, unlisted address has zero hits")
+        let high = await service.lookup(ip: "192.0.2.255", asn: "AS64496", family: .v4, using: qualitySession)
+        try check(high.risk.score == 100, "DROP prefix can establish a high score independently")
+        let v6 = await service.lookup(ip: "2001:db8::1", asn: "AS64496", family: .v6, using: qualitySession)
+        try check(v6.risk.score == nil && v6.risk.dropped == false && v6.registered == nil && v6.likelyNative == nil,
+                  "missing IPv6 coverage or mismatched registration cannot imply low risk or native status")
+        let listed6 = await service.lookup(ip: "2001:db8:1::2", asn: "AS64496", family: .v6, using: qualitySession)
+        try check(listed6.risk.score == 100 && listed6.networkType == "Access ISP", "IPv6 DROP evidence and ASN fallback")
+        try check(ReputationIndex(data: Data("<html>unavailable</html>".utf8)) == nil &&
+                  IPRisk(listings: 0, dropped: nil).score == nil, "failed feeds do not clear reputation")
         let target = try VPSEndpoint(host: " Example.COM ")
         try check(target.name == "example.com" && target.sshDestination == ["--", "example.com"], "host-only SSH defaults")
         let named = try VPSEndpoint(name: "VPS", host: "[::1]", port: 2222, user: "alice")

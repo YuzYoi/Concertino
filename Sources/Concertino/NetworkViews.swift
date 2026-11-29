@@ -34,7 +34,6 @@ private struct NetworkPage<Actions: View, Content: View>: View {
 
 struct IPObservation {
     let ip: String
-    let source: String
     let location: String?
     let asn: String?
     let organization: String?
@@ -45,12 +44,12 @@ struct IPObservation {
         let (primary, other) = await (ping0, fallback)
         var observations: [Self] = []
         if let primary {
-            observations.append(Self(ip: primary.ip, source: "Ping0", location: primary.location,
+            observations.append(Self(ip: primary.ip, location: primary.location,
                                      asn: primary.asn, organization: primary.organization))
         }
-        if let (entry, source) = other, primary?.matches(entry.ip, family: family) != true {
+        if let (entry, _) = other, primary?.matches(entry.ip, family: family) != true {
             let place = [entry.city, entry.country].compactMap { $0 }.joined(separator: ", ")
-            observations.append(Self(ip: entry.ip, source: source, location: place.isEmpty ? nil : place,
+            observations.append(Self(ip: entry.ip, location: place.isEmpty ? nil : place,
                                      asn: entry.asn.map { "AS\($0)" }, organization: entry.isp ?? entry.organization))
         }
         return observations
@@ -61,12 +60,13 @@ struct IPAddressBlock: View {
     @Environment(\.appLanguage) private var lang
     let family: IPFamily
     let observations: [IPObservation]?
-    @ViewState private var selectedSource: String?
+    let quality: [String: IPQuality]
+    @ViewState private var selectedIP: String?
     @ScaledMetric(relativeTo: .caption) private var detailLineHeight: CGFloat = 14
 
     var body: some View {
         let entries = observations ?? []
-        let current = entries.first { $0.source == selectedSource } ?? entries.first
+        let current = entries.first { $0.ip == selectedIP } ?? entries.first
         let address = current?.ip ?? (observations == nil ? "…" : lang.text("Unavailable"))
         let place = [current?.location, current?.asn].compactMap { $0 }.joined(separator: " · ")
         return VStack(alignment: .leading, spacing: 3) {
@@ -75,17 +75,15 @@ struct IPAddressBlock: View {
                 Spacer()
                 if entries.count > 1 {
                     Menu {
-                        ForEach(entries, id: \.source) { entry in
-                            Button { selectedSource = entry.source } label: {
-                                if current?.source == entry.source { Label(entry.source, systemImage: "checkmark") }
-                                else { Text(verbatim: entry.source) }
+                        ForEach(entries, id: \.ip) { entry in
+                            Button { selectedIP = entry.ip } label: {
+                                if current?.ip == entry.ip { Label(entry.ip, systemImage: "checkmark") }
+                                else { Text(verbatim: entry.ip) }
                             }
                         }
-                    } label: { Text(verbatim: current?.source ?? "") }
+                    } label: { Image(systemName: "arrow.left.arrow.right") }
                         .menuStyle(.borderlessButton).fixedSize().controlSize(.small)
-                        .help(lang.text("Select address source"))
-                } else {
-                    Text(verbatim: current?.source ?? "").font(.caption).foregroundStyle(.secondary)
+                        .accessibilityLabel(lang.text("Switch exit address")).help(lang.text("Switch exit address"))
                 }
             }.frame(height: 18)
             Text(verbatim: address).font(.system(.body, design: current == nil ? .default : .monospaced))
@@ -97,7 +95,32 @@ struct IPAddressBlock: View {
                 .frame(height: detailLineHeight, alignment: .topLeading)
             Text(verbatim: current?.organization ?? "").lineLimit(2).help(current?.organization ?? "")
                 .frame(height: 2 * detailLineHeight, alignment: .topLeading)
+            let assessment = current.flatMap { quality[$0.ip] }
+            HStack(alignment: .top, spacing: 10) {
+                metric("IP type", assessment?.networkType.map { lang.text($0) }, assessment?.typeSource)
+                metric("Risk score", assessment?.risk.score.map { "\($0)/100" }, assessment.map(riskExplanation))
+                metric("Native IP", assessment?.likelyNative.map { lang.text($0 ? "Likely native" : "Country mismatch") },
+                       assessment.map { lang.text("Registered %@ · Located %@", $0.registered ?? "–", $0.located ?? "–") + " (RDAP · " + ($0.locationSource ?? "–") + ")" })
+            }.padding(.top, 2)
         }.font(.caption).foregroundStyle(.secondary)
+    }
+
+    private func riskExplanation(_ quality: IPQuality) -> String {
+        let count = quality.risk.listings.map(String.init) ?? "–"
+        let drop = quality.risk.dropped.map { lang.text($0 ? "Listed" : "Not listed") } ?? "–"
+        return lang.text("IPsum lists: %@ · Spamhaus DROP: %@", count, drop)
+            + "\n" + lang.text("Eight list hits or a DROP listing scores 100. Higher means more evidence of abuse.")
+            + (family == .v6 && quality.risk.score == nil ? "\n" + lang.text("IPv6 has no comparable IPsum coverage.") : "")
+    }
+
+    private func metric(_ label: String, _ value: String?, _ detail: String?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(lang.text(label)).lineLimit(1)
+            Text(verbatim: value ?? "–").font(.callout).foregroundStyle(.primary)
+                .lineLimit(1).minimumScaleFactor(0.75)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+            .help(detail ?? lang.text("Insufficient data"))
+            .accessibilityElement(children: .combine)
     }
 }
 
@@ -111,6 +134,8 @@ struct IPAddressBlock: View {
 
     private(set) var addresses: [IPFamily: [IPObservation]] = [:]
     private(set) var sites: [String: SiteCheck] = [:]
+    private let intelligence = IPQualityService()
+    private(set) var quality: [String: IPQuality] = [:]
     private(set) var updated: Date?
 
     func measure(using session: URLSession = NetworkDiagnostics.session()) async {
@@ -139,6 +164,27 @@ struct IPAddressBlock: View {
                 }
             }
         }
+        // Finish the latency samples before fetching threat feeds on the same connection.
+        guard !Task.isCancelled else { return }
+        let exits = addresses
+        let activeIPs = Set(exits.values.flatMap { $0 }.map(\.ip))
+        quality = quality.filter { activeIPs.contains($0.key) }
+        await withTaskGroup(of: [String: IPQuality].self) { group in
+            for (family, entries) in exits {
+                group.addTask { [intelligence] in
+                    var values: [String: IPQuality] = [:]
+                    for entry in entries {
+                        guard !Task.isCancelled else { break }
+                        values[entry.ip] = await intelligence.lookup(ip: entry.ip, asn: entry.asn, family: family, using: session)
+                    }
+                    return values
+                }
+            }
+            for await values in group {
+                guard !Task.isCancelled else { return }
+                quality.merge(values) { _, new in new }
+            }
+        }
         if !Task.isCancelled { updated = Date() }
     }
 }
@@ -157,7 +203,7 @@ struct NetworkIPView: View {
             }
         } content: {
             ForEach(IPFamily.allCases, id: \.self) { family in
-                IPAddressBlock(family: family, observations: measurements.addresses[family])
+                IPAddressBlock(family: family, observations: measurements.addresses[family], quality: measurements.quality)
             }
             VStack(alignment: .leading, spacing: 12) {
                 Text(lang.text("HTTPS response time")).font(.headline)
