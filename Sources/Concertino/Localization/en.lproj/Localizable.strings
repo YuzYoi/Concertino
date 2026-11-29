@@ -206,3 +206,16 @@
 "No transfer to the test target completed through this server." = "No transfer to the test target completed through this server.";
 "Relay" = "Relay";
 "Concertino runs the tests on this Mac." = "Concertino runs the tests on this Mac.";
+"Read routes via SSH" = "Read routes via SSH";
+"Reading server routes…" = "Reading server routes…";
+"No AnyTLS or VLESS routes found in the supported server configurations." = "No AnyTLS or VLESS routes found in the supported server configurations.";
+"Server routes updated." = "Server routes updated.";
+"Discovered on the VPS via SSH." = "Discovered on the VPS via SSH.";
+"Multiple routes share this port." = "Multiple routes share this port.";
+"TCP connection to this port" = "TCP connection to this port";
+"TCP traffic on this port" = "TCP traffic on this port";
+"Connection status unavailable" = "Connection status unavailable";
+"No TCP connection observed" = "No TCP connection observed";
+"Verify this server’s SSH host key in Terminal, then try again." = "Verify this server’s SSH host key in Terminal, then try again.";
+"Reading server routes requires Python 3 on the VPS." = "Reading server routes requires Python 3 on the VPS.";
+"Could not read a supported proxy configuration on the VPS." = "Could not read a supported proxy configuration on the VPS.";

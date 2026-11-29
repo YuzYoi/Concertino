@@ -10,7 +10,6 @@ private struct VPSEditor: View {
     @ViewState private var host: String
     @ViewState private var port: String
     @ViewState private var login: String
-    @ViewState private var target: String
     @ViewState private var error: String?
 
     init(store: VPSStore, existing: VPSEndpoint?) {
@@ -19,7 +18,6 @@ private struct VPSEditor: View {
         _name = ViewState(initialValue: existing?.name ?? "")
         _host = ViewState(initialValue: existing?.host ?? "")
         _port = ViewState(initialValue: existing?.port.map(String.init) ?? "")
-        _target = ViewState(initialValue: (existing?.testTarget ?? .standard).address)
         _login = ViewState(initialValue: existing?.user ?? "")
     }
 
@@ -31,15 +29,9 @@ private struct VPSEditor: View {
                 field("Name", $name, lang.text("Optional"))
                 field("SSH user", $login, lang.text("SSH configuration"))
                 field("Port", $port, lang.text("SSH configuration or 22"))
-                field("Test target", $target, VPSTestTarget.standard.address)
-                    .help(lang.text("Use an HTTPS service with GET /__down and POST /__up endpoints."))
             }
             Text(lang.text("Refresh checks packet loss and transfers 4 MiB four times in each direction per route."))
                 .font(.caption).foregroundStyle(.secondary)
-            if !target.isEmpty, target != VPSTestTarget.standard.address {
-                Text(lang.text("Use an HTTPS service with GET /__down and POST /__up endpoints."))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
             if let error { Text(lang.text(error)).foregroundStyle(.red).font(.caption) }
             HStack {
                 Spacer()
@@ -57,11 +49,9 @@ private struct VPSEditor: View {
         do {
             let number = UInt16(port)
             guard port.isEmpty || number != nil else { throw VPSEndpoint.Validation.invalidEndpoint }
-            let target = try VPSEndpoint(name: name, host: host, port: number, user: login, testTarget: VPSTestTarget(target))
+            let target = try VPSEndpoint(name: name, host: host, port: number, user: login)
             if store.save(target, replacing: existing) { dismiss() }
             else { error = "This server already exists." }
-        } catch VPSEndpoint.Validation.invalidTarget {
-            error = "Enter an HTTPS test target, such as speed.cloudflare.com."
         } catch { self.error = "Check the host, SSH user and port (1–65535)." }
     }
 }
@@ -78,6 +68,7 @@ private enum VPSEditDestination: Identifiable {
 struct NetworkVPSView: View {
     @Environment(\.appLanguage) private var lang
     @ObservedObject var store: VPSStore
+    @ObservedObject var traffic: VPSLiveTraffic
     var visible: Bool
     @ViewState private var editor: VPSEditDestination?
     @ViewState private var removing: VPSEndpoint?
@@ -93,15 +84,20 @@ struct NetworkVPSView: View {
                 Text(lang.text("Add a hostname, IP address or SSH alias to test a server from this Mac.")).foregroundStyle(.secondary)
             }
             ForEach(store.servers) { server in
-                VPSPanel(server: server, store: store, visible: visible, edit: { editor = .edit(server) }, remove: { removing = server })
+                VPSPanel(server: server, store: store, visible: visible, connections: traffic.connections[server.id],
+                         edit: { editor = .edit(server) }, remove: { removing = server })
             }
         }
         .sheet(item: $editor) { item in VPSEditor(store: store, existing: item.server) }
+        .onChange(of: visible, initial: true) { _, visible in store.watch(.page, visible: visible) }
+        .onDisappear { store.watch(.page, visible: false) }
         .confirmationDialog(lang.text("Remove VPS and its test history?"), isPresented: Binding(get: { removing != nil },
                             set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { server in
             Button(lang.text("Remove"), role: .destructive) { store.remove(server) }
         }
     }
+
+
 }
 
 private struct VPSPanel: View {
@@ -109,6 +105,7 @@ private struct VPSPanel: View {
     let server: VPSEndpoint
     @ObservedObject var store: VPSStore
     let visible: Bool
+    let connections: [UInt16: VPSActivity]?
     let edit: () -> Void
     let remove: () -> Void
     @ViewState private var configured: VPSRoutePlan?
@@ -117,6 +114,7 @@ private struct VPSPanel: View {
         let testing = store.testing == server.id
         let run = testing ? nil : store.samples[server.id]
         let plan = testing ? store.currentRoutes : (run?.routePlan ?? configured)
+        let diagramPlan = testing ? store.currentRoutes : (configured ?? plan)
         let ping = testing ? store.currentPing : run?.ping
         let loss = ping?.loss ?? run?.pingLoss
         VStack(alignment: .leading, spacing: 12) {
@@ -134,7 +132,9 @@ private struct VPSPanel: View {
                     .disabled(testing).help(lang.text("Server options"))
                     .accessibilityLabel(lang.text("Server options"))
             }
-            VPSRouteDiagram(server: server, plan: plan, loss: loss, flow: visible && testing ? store.flow : nil)
+            VPSRouteDiagram(server: server, plan: diagramPlan,
+                            serverRoutes: store.importedRoutes(server, supplementing: diagramPlan), connections: visible && !testing ? connections : nil,
+                            lastReadings: run?.routes ?? [], testing: testing, loss: loss, flow: visible && testing ? store.flow : nil)
             HStack {
                 Text(lang.text("Ping loss")).foregroundStyle(.secondary)
                 Text(verbatim: loss.map(lang.percent) ?? "–").monospacedDigit()
@@ -143,11 +143,11 @@ private struct VPSPanel: View {
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
             }
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 7) {
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 7) {
                 GridRow {
                     Text(lang.text("Route")).frame(maxWidth: .infinity, alignment: .leading)
-                    Text(lang.text("Download")).gridColumnAlignment(.trailing)
-                    Text(lang.text("Upload")).gridColumnAlignment(.trailing)
+                    Text(lang.text("Download")).foregroundStyle(TransferColor(direction: .download)).gridColumnAlignment(.trailing)
+                    Text(lang.text("Upload")).foregroundStyle(TransferColor(direction: .upload)).gridColumnAlignment(.trailing)
                 }.font(.caption).foregroundStyle(.secondary)
                 if case .proxy(let paths) = plan {
                     ForEach(paths) { route in
@@ -179,6 +179,7 @@ private struct VPSPanel: View {
             let routes = await store.configuredRoutes(server)
             if !Task.isCancelled { configured = routes }
         }
+
     }
 
     private func rate(_ values: [Double]?, attempts: Int?, timeouts: Int?) -> some View {

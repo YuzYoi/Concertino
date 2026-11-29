@@ -31,3 +31,4 @@ test:
 	mkdir -p .build/checks
 	swiftc -O -parse-as-library -DCONCERTINO_PORTABLE_TEST -module-cache-path "$(CLANG_MODULE_CACHE_PATH)" Sources/ConcertinoCore/*.swift Tests/ConcertinoCoreTests/*.swift -o .build/checks/ConcertinoChecks
 	.build/checks/ConcertinoChecks
+	python3 -B -m unittest discover -s Tests/ProbeTests

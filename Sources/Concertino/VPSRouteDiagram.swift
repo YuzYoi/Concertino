@@ -3,12 +3,18 @@ import ConcertinoCore
 
 struct VPSRouteDiagram: View {
     @Environment(\.appLanguage) private var lang
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var playback = RoutePlayback()
     private typealias InletWidths = State<[String: CGFloat]>
     @InletWidths private var inletWidths = [:]
+    @ViewState private var liveStarts: [LiveNote: Date] = [:]
     let server: VPSEndpoint
     let plan: VPSRoutePlan?
+    let serverRoutes: [VPSServerRoute]
+    let connections: [UInt16: VPSActivity]?
+    let lastReadings: [VPSRouteReading]
+    let testing: Bool
     let loss: Double?
     let flow: VPSTransferFlow?
 
@@ -20,28 +26,45 @@ struct VPSRouteDiagram: View {
     }
 
     private var inlets: [Inlet] {
-        switch plan {
-        case nil:
-            return [Inlet(id: "", title: "…", port: nil, detail: server.id)]
-        case .unavailable:
-            return [Inlet(id: "", title: "–", port: nil, detail: lang.text("Could not read the proxy route configuration."))]
-        case .ssh:
-            return [Inlet(id: "", title: "SSH", port: server.port.map(String.init), detail: server.id)]
-        case .proxy(let routes):
-            return routes.map { route in
+        var branches: [Inlet] = []
+        if case .proxy(let routes) = plan {
+            branches = routes.map { route in
+                let reading = lastReadings.first { $0.name == route.name && $0.port == route.port && $0.kind == route.kind }
                 let detail = [
                     route.name + " · " + String(route.port),
-                    lang.text("Download") + "  " + vpsRate(route.downloads, lang: lang),
-                    lang.text("Upload") + "  " + vpsRate(route.uploads, lang: lang)
+                    lang.text("Download") + "  " + vpsRate(reading?.downloads, lang: lang),
+                    lang.text("Upload") + "  " + vpsRate(reading?.uploads, lang: lang)
                 ].joined(separator: "\n")
                 return Inlet(id: route.name, title: route.kind, port: String(route.port), detail: detail)
             }
         }
+        for entry in serverRoutes {
+            let port = String(entry.port)
+            guard !branches.contains(where: { $0.title == entry.kind.title && $0.port == port }) else { continue }
+            branches.append(Inlet(id: "server:\(entry.kind.rawValue):\(port)", title: entry.kind.title, port: port,
+                                  detail: lang.text("Discovered on the VPS via SSH.")))
+        }
+        if case .ssh = plan {
+            branches.append(Inlet(id: "", title: "SSH", port: server.port.map(String.init), detail: server.id))
+        }
+        if !branches.isEmpty { return branches }
+        if case .unavailable = plan {
+            return [Inlet(id: "", title: "–", port: nil, detail: lang.text("Could not read the proxy route configuration."))]
+        }
+        return [Inlet(id: "", title: "…", port: nil, detail: server.id)]
     }
 
     var body: some View {
         let branches = inlets
-        let target = server.testTarget
+        let ports = branches.map { $0.port.flatMap(UInt16.init) }
+        let live: [VPSActivity?] = branches.indices.map { index in
+            guard branches[index].title != "SSH", let port = ports[index],
+                  ports.filter({ $0 == port }).count == 1 else { return nil }
+            return connections?[port]
+        }
+        let notes: [LiveNote] = reduceMotion || testing ? [] : branches.indices.flatMap { index in
+            LiveNote.active(on: ports[index], activity: live[index] ?? .connected)
+        }
         let macDetail = lang.text("Concertino runs the tests on this Mac.") + "\n" + lang.text("Ping loss") + "  " + (loss.map(lang.percent) ?? "–")
         GeometryReader { geo in
             let graph = RouteLayout(size: geo.size, count: branches.count)
@@ -49,30 +72,60 @@ struct VPSRouteDiagram: View {
             let tracks = branches.enumerated().map { index, branch in
                 graph.track(index, badgeWidth: inletWidths[branch.id] ?? 64)
             }
-            TimelineView(.animation(minimumInterval: 1.0 / 60, paused: flow == nil || reduceMotion)) { clock in
+            TimelineView(.animation(minimumInterval: flow == nil ? 1.0 / 30 : 1.0 / 60, paused: (flow == nil && notes.isEmpty) || reduceMotion)) { clock in
                 let active = flow.flatMap { event in branches.firstIndex { $0.id == (event.route ?? "") } }
                 let flight = reduceMotion || active == nil ? nil : playback.note(at: clock.date)
-                let branch = flight.flatMap { note in branches.firstIndex { $0.id == (note.flow.route ?? "") } }
-                let frame = branch.flatMap { index in flight.map { tracks[index].frame(for: $0) } }
+                let branchIndex = flight.flatMap { note in branches.firstIndex { $0.id == (note.flow.route ?? "") } }
+                let frame = branchIndex.flatMap { index in flight.map {
+                    tracks[index].frame(at: $0.age, forward: $0.flow.direction == .upload, through: .target, opacity: $0.opacity)
+                } }
+                let liveFrames = notes.compactMap { note -> LiveFrame? in
+                    guard let start = liveStarts[note], let index = ports.firstIndex(of: note.port) else { return nil }
+                    let age = max(0, clock.date.timeIntervalSince(start))
+                    return LiveFrame(id: note, inlet: index, frame: tracks[index].frame(at: age, forward: note.direction == .upload, through: .vps))
+                }
                 let dash = reduceMotion ? 0 : playback.dashOffset(at: clock.date)
                 ZStack(alignment: .topLeading) {
                     ForEach(Array(branches.enumerated()), id: \.element.id) { index, _ in
-                        connection(tracks[index].tunnel, active: active == index, dash: dash)
+                        let activity = live[index] ?? .connected
+                        let moving = !activity.isEmpty
+                        let phase = reduceMotion ? 0 : (clock.date.timeIntervalSinceReferenceDate * 10).truncatingRemainder(dividingBy: 7)
+                        connection(tracks[index].tunnel, active: active == index || moving,
+                                   dash: moving ? (activity == .receiving ? phase : -phase) : dash, connected: live[index] != nil)
                     }
                     connection(https, active: active != nil, dash: dash)
-                    if let frame, let point = frame.point {
-                        RouteNote().opacity(frame.opacity).position(point)
+                    ForEach(liveFrames) { live in
+                        if let point = live.frame.point {
+                            RouteNote(direction: live.id.direction).opacity(live.frame.opacity).position(point)
+                                .accessibilityHidden(true).allowsHitTesting(false)
+                        }
+                    }
+                    if let flight, let frame, let point = frame.point {
+                        RouteNote(direction: flight.flow.direction).opacity(frame.opacity).position(point)
                             .accessibilityHidden(true).allowsHitTesting(false)
                     } else if reduceMotion, active != nil, let flow {
                         Image(systemName: flow.direction == .upload ? "chevron.right" : "chevron.left")
+                            .foregroundStyle(TransferColor(direction: flow.direction))
                             .font(.system(size: 7, weight: .bold)).padding(2).background(Surface.paper)
                             .position(x: (graph.vps.x + graph.target.x) / 2, y: graph.vps.y)
                             .accessibilityHidden(true).allowsHitTesting(false)
                     }
                     ForEach(Array(branches.enumerated()), id: \.element.id) { index, branch in
                         let point = graph.inlet(index)
-                        RouteControl(title: [branch.title, branch.port].compactMap { $0 }.joined(separator: " · "), detail: branch.detail) {
+                        let status: String? = {
+                            guard branch.title == "AnyTLS" || branch.title == "VLESS" else { return nil }
+                            if testing { return nil }
+                            if let port = branch.port.flatMap(UInt16.init), ports.filter({ $0 == port }).count > 1 {
+                                return lang.text("Multiple routes share this port.")
+                            }
+                            if let activity = live[index] {
+                                return lang.text(activity.isEmpty ? "TCP connection to this port" : "TCP traffic on this port")
+                            }
+                            return lang.text(connections == nil ? "Connection status unavailable" : "No TCP connection observed")
+                        }()
+                        RouteControl(title: [branch.title, branch.port].compactMap { $0 }.joined(separator: " · "), detail: [status, branch.detail].compactMap { $0 }.joined(separator: "\n")) {
                             HStack(spacing: 4) {
+                                if live[index] != nil { Circle().fill(Color.primary).frame(width: 4, height: 4) }
                                 Text(verbatim: branch.title).fontWeight(.medium)
                                 if let port = branch.port {
                                     Text(verbatim: port).font(.system(size: 9, design: .monospaced)).foregroundStyle(.secondary)
@@ -80,21 +133,21 @@ struct VPSRouteDiagram: View {
                             }
                             .font(.system(size: 10)).lineLimit(1).padding(.horizontal, 6).frame(minHeight: 20)
                             .background(Surface.paper, in: Capsule())
-                            .overlay { Capsule().strokeBorder(active == index ? Color.primary : Surface.rule, lineWidth: 1) }
+                            .overlay { Capsule().strokeBorder(active == index || live[index] != nil ? Color.primary : nodeBorder, lineWidth: 1) }
                         }
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
                             inletWidths[branch.id] = width
                         }
-                        .scaleEffect(index == active ? frame?.scale(at: .inlet) ?? 1 : 1)
+                        .scaleEffect(arrivalScale(at: .inlet, test: index == branchIndex ? frame : nil, live: liveFrames, inlet: index))
                         .position(point)
                     }
-                    RouteControl(title: "HTTPS", detail: lang.text("Transfers pass through the VPS to %@.", target.address)) {
+                    RouteControl(title: "HTTPS", detail: lang.text("Transfers pass through the VPS to %@.", VPSTestTarget.host)) {
                         Text(verbatim: "HTTPS").font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)
                             .frame(minWidth: 32, minHeight: 18)
                     }
                     .position(x: (graph.vps.x + graph.target.x) / 2, y: graph.vps.y - 10)
                     device("Concertino", detail: macDetail, center: graph.mac, width: graph.labelWidth,
-                           scale: frame?.scale(at: .mac) ?? 1) {
+                           scale: arrivalScale(at: .mac, test: frame, live: liveFrames)) {
                         if let computer = Self.computer {
                             Image(nsImage: computer).resizable().interpolation(.high).scaledToFit().frame(width: 25, height: 23)
                         } else {
@@ -102,12 +155,12 @@ struct VPSRouteDiagram: View {
                         }
                     }
                     device("VPS", detail: lang.text("Relay") + " · " + server.name + "\n" + server.id,
-                           center: graph.vps, width: graph.labelWidth, scale: frame?.scale(at: .vps) ?? 1) {
+                           center: graph.vps, width: graph.labelWidth, scale: arrivalScale(at: .vps, test: frame, live: liveFrames)) {
                         Image(systemName: "server.rack").font(.system(size: 17, weight: .medium)).foregroundStyle(.teal)
                     }
-                    device(target == .standard ? "Cloudflare" : target.host, detail: lang.text("Test target") + "\n" + target.address,
+                    device("Cloudflare", detail: lang.text("Test target") + "\n" + VPSTestTarget.host,
                            center: graph.target, width: graph.labelWidth, scale: frame?.scale(at: .target) ?? 1) {
-                        if target == .standard, let logo = SiteIcons.images["cloudflare"] {
+                        if let logo = SiteIcons.images["cloudflare"] {
                             Image(nsImage: logo).resizable().interpolation(.high).scaledToFit()
                                 .frame(width: 19, height: 19).clipShape(RoundedRectangle(cornerRadius: 4))
                         } else {
@@ -120,12 +173,29 @@ struct VPSRouteDiagram: View {
         }
         .frame(height: max(65, CGFloat(branches.count - 1) * RouteLayout.pitch + 33))
         .onChange(of: flow, initial: true) { _, next in playback.switchTo(next, at: Date()) }
+        .onChange(of: notes, initial: true) { _, next in
+            let now = Date()
+            liveStarts = Dictionary(uniqueKeysWithValues: next.map { ($0, liveStarts[$0] ?? now) })
+        }
     }
 
     private static let computer = NSImage(named: NSImage.computerName)
 
-    private func connection(_ path: Path, active: Bool, dash: CGFloat) -> some View {
-        path.stroke(active ? Color.primary : Color.secondary.opacity(0.42),
+    private var nodeBorder: Color {
+        colorScheme == .dark ? Color.primary.opacity(0.24) : Surface.rule
+    }
+
+    private func arrivalScale(at node: RouteNode, test: RouteTrack.Frame?, live: [LiveFrame], inlet: Int? = nil) -> CGFloat {
+        var scale = test?.scale(at: node) ?? 1
+        for note in live where inlet == nil || inlet == note.inlet {
+            scale = max(scale, note.frame.scale(at: node))
+        }
+        return scale
+    }
+
+    private func connection(_ path: Path, active: Bool, dash: CGFloat, connected: Bool = false) -> some View {
+        let idle = Color.secondary.opacity(colorScheme == .dark ? 0.75 : 0.42)
+        return path.stroke(active || connected ? Color.primary : idle,
                     style: StrokeStyle(lineWidth: active ? 1.15 : 1, lineCap: .round,
                                        dash: active ? [3, 4] : [], dashPhase: dash))
             .allowsHitTesting(false).accessibilityHidden(true)
@@ -137,7 +207,7 @@ struct VPSRouteDiagram: View {
             VStack(spacing: 3) {
                 icon().frame(width: 30, height: 28)
                     .background(Surface.paper, in: RoundedRectangle(cornerRadius: 7))
-                    .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Surface.rule) }
+                    .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(nodeBorder) }
                     .scaleEffect(scale)
                 Text(verbatim: title).font(.caption.weight(.medium)).lineLimit(1).truncationMode(.middle)
                     .frame(width: width, height: 13)
@@ -255,24 +325,25 @@ private struct RouteTrack {
         func scale(at vertex: RouteNode) -> CGFloat { vertex == node ? 1 + lift : 1 }
     }
 
-    func frame(for note: RoutePlayback.Note) -> Frame {
-        let forward = note.flow.direction == .upload
-        let cycle = edges.reduce(0) { $0 + $1.length / Self.speed + Self.handoff }
-        var elapsed = note.age.truncatingRemainder(dividingBy: cycle)
-        for step in edges.indices {
-            let index = forward ? step : edges.count - 1 - step
+    func frame(at age: TimeInterval, forward: Bool, through end: RouteNode, opacity: Double = 1) -> Frame {
+        let segments = edges.prefix(end.rawValue)
+        let cycle = segments.reduce(0) { $0 + $1.length / Self.speed + Self.handoff }
+        var elapsed = age.truncatingRemainder(dividingBy: cycle)
+        for step in segments.indices {
+            let index = forward ? step : segments.count - 1 - step
             let edge = edges[index]
             let travel = edge.length / Self.speed
             if elapsed < travel {
                 let t = elapsed / travel
                 let fade = min(1, min(elapsed, travel - elapsed) / 0.09)
-                return Frame(point: edge.point(at: forward ? t : 1 - t), opacity: note.opacity * fade)
+                return Frame(point: edge.point(at: forward ? t : 1 - t), opacity: opacity * fade)
             }
             elapsed -= travel
             if elapsed < Self.handoff {
                 let node = RouteNode(rawValue: forward ? index + 1 : index)
                 let lift = sin(.pi * elapsed / Self.handoff)
-                return Frame(node: node, lift: 0.055 * lift * lift * note.opacity)
+                let amplitude = node == .inlet ? 0.055 : 0.085
+                return Frame(node: node, lift: amplitude * lift * lift * opacity)
             }
             elapsed -= Self.handoff
         }
@@ -280,8 +351,46 @@ private struct RouteTrack {
     }
 }
 
+private struct LiveNote: Hashable {
+    let port: UInt16
+    let direction: VPSTransferFlow.Direction
+
+    static func active(on port: UInt16?, activity: VPSActivity) -> [Self] {
+        guard let port else { return [] }
+        var notes: [Self] = []
+        if activity.contains(.sending) { notes.append(Self(port: port, direction: .upload)) }
+        if activity.contains(.receiving) { notes.append(Self(port: port, direction: .download)) }
+        return notes
+    }
+}
+
+private struct LiveFrame: Identifiable {
+    let id: LiveNote
+    let inlet: Int
+    let frame: RouteTrack.Frame
+}
+
+struct TransferColor: ShapeStyle {
+    let direction: VPSTransferFlow.Direction
+
+    func resolve(in environment: EnvironmentValues) -> Color {
+        let dark = environment.colorScheme == .dark
+        switch direction {
+        case .upload:
+            // Apple Music's mask icon uses #FA233B.
+            return dark ? Color(.sRGB, red: 1, green: 101 / 255, blue: 122 / 255)
+                        : Color(.sRGB, red: 250 / 255, green: 35 / 255, blue: 59 / 255)
+        case .download:
+            return dark ? Color(.sRGB, red: 100 / 255, green: 168 / 255, blue: 1)
+                        : Color(.sRGB, red: 0, green: 109 / 255, blue: 248 / 255)
+        }
+    }
+}
+
 // The oval's center anchors the glyph to the curve, with the stem always upright.
 private struct RouteNote: View {
+    let direction: VPSTransferFlow.Direction
+
     var body: some View {
         Canvas { context, size in
             context.translateBy(x: size.width / 2, y: size.height / 2)
@@ -294,7 +403,7 @@ private struct RouteNote: View {
             let stem = tail.strokedPath(StrokeStyle(lineWidth: 0.95, lineCap: .round, lineJoin: .round))
             head.addPath(stem)
             context.stroke(head, with: .color(Surface.paper), lineWidth: 1.6)
-            context.fill(head, with: .color(.primary))
+            context.fill(head, with: .style(TransferColor(direction: direction)))
         }
         .frame(width: 16, height: 20)
     }
