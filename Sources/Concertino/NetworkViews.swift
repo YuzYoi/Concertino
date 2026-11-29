@@ -101,6 +101,7 @@ struct IPObservation {
 }
 
 struct IPAddressBlock: View {
+    private static let infoButtonSize: CGFloat = 28
     @Environment(\.appLanguage) private var lang
     let servers: [VPSEndpoint]
     let observations: [IPObservation]?
@@ -124,18 +125,6 @@ struct IPAddressBlock: View {
             HStack {
                 Text(verbatim: "IPv4").font(.headline).foregroundStyle(.primary)
                 Spacer()
-                Button {
-                    showingEvidence.toggle()
-                } label: {
-                    Image(systemName: "info.circle").frame(width: 26, height: 26)
-                }
-                .buttonStyle(HeaderIconStyle()).disabled(assessment == nil)
-                .accessibilityLabel(lang.text("IP evidence")).help(lang.text("IP evidence"))
-                .popover(isPresented: $showingEvidence) {
-                    if let current, let assessment {
-                        IPEvidenceView(ip: current.ip, quality: assessment, server: server)
-                    }
-                }
                 if entries.count > 1 {
                     Menu {
                         ForEach(entries, id: \.ip) { entry in
@@ -151,7 +140,24 @@ struct IPAddressBlock: View {
                         .fixedSize()
                         .accessibilityLabel(lang.text("Switch exit address")).help(lang.text("Switch exit address"))
                 }
-            }.frame(height: 18)
+                Button {
+                    showingEvidence.toggle()
+                } label: {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 16))
+                        .frame(width: Self.infoButtonSize, height: Self.infoButtonSize)
+                }
+                .buttonStyle(HeaderIconStyle()).disabled(assessment == nil)
+                .accessibilityLabel(lang.text("IP evidence")).help(lang.text("IP evidence"))
+                .popover(isPresented: $showingEvidence) {
+                    if let current, let assessment {
+                        IPEvidenceView(ip: current.ip, quality: assessment, server: server)
+                    }
+                }
+            }
+            // Center the trailing button on the content edge, directly under Refresh.
+            .padding(.trailing, -Self.infoButtonSize / 2)
+            .frame(height: 18)
             Text(verbatim: address).font(.system(.body, design: current == nil ? .default : .monospaced))
                 .foregroundStyle(current == nil ? Color.secondary : .primary)
                 .lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(address)
