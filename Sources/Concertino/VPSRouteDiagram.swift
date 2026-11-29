@@ -5,6 +5,8 @@ struct VPSRouteDiagram: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var playback = RoutePlayback()
+    private typealias InletWidths = State<[String: CGFloat]>
+    @InletWidths private var inletWidths = [:]
     let server: VPSEndpoint
     let routes: [VPSRouteReading]?
     let loss: Double?
@@ -39,20 +41,23 @@ struct VPSRouteDiagram: View {
         let macDetail = lang.text("Concertino runs the tests on this Mac.") + "\n" + lang.text("Ping loss") + "  " + (loss.map(lang.percent) ?? "–")
         GeometryReader { geo in
             let graph = RouteLayout(size: geo.size, count: branches.count)
+            let https = graph.https.path
+            let tracks = branches.enumerated().map { index, branch in
+                graph.track(index, badgeWidth: inletWidths[branch.id] ?? 64)
+            }
             TimelineView(.animation(minimumInterval: 1.0 / 60, paused: flow == nil || reduceMotion)) { clock in
                 let active = flow.flatMap { event in branches.firstIndex { $0.id == (event.route ?? "") } }
-                let phase = active == nil || reduceMotion ? nil : playback.phase(at: clock.date)
+                let flight = reduceMotion || active == nil ? nil : playback.note(at: clock.date)
+                let branch = flight.flatMap { note in branches.firstIndex { $0.id == (note.flow.route ?? "") } }
+                let frame = branch.flatMap { index in flight.map { tracks[index].frame(for: $0) } }
                 let dash = reduceMotion ? 0 : playback.dashOffset(at: clock.date)
                 ZStack(alignment: .topLeading) {
                     ForEach(Array(branches.enumerated()), id: \.element.id) { index, _ in
-                        let path = graph.tunnel(index)
-                        connection(path, active: active == index, dash: dash)
+                        connection(tracks[index].tunnel, active: active == index, dash: dash)
                     }
-                    connection(graph.https, active: active != nil, dash: dash)
-                    if let phase, (0...1).contains(phase), let active {
-                        let point = graph.point(at: phase, branch: active)
-                        Image(systemName: "music.note").font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(.primary).position(x: point.x, y: point.y - 2.5)
+                    connection(https, active: active != nil, dash: dash)
+                    if let frame, let point = frame.point {
+                        RouteNote().opacity(frame.opacity).position(point)
                             .accessibilityHidden(true).allowsHitTesting(false)
                     } else if reduceMotion, active != nil, let flow {
                         Image(systemName: flow.direction == .upload ? "chevron.right" : "chevron.left")
@@ -73,7 +78,10 @@ struct VPSRouteDiagram: View {
                             .background(Surface.paper, in: Capsule())
                             .overlay { Capsule().strokeBorder(active == index ? Color.primary : Surface.rule, lineWidth: 1) }
                         }
-                        .scaleEffect(playback.scale(at: RouteLayout.branchFraction, phase: active == index ? phase : nil))
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
+                            inletWidths[branch.id] = width
+                        }
+                        .scaleEffect(index == active ? frame?.scale(at: .inlet) ?? 1 : 1)
                         .position(point)
                     }
                     RouteControl(title: "HTTPS", detail: lang.text("Transfers pass through the VPS to %@.", target.address)) {
@@ -82,7 +90,7 @@ struct VPSRouteDiagram: View {
                     }
                     .position(x: (graph.vps.x + graph.target.x) / 2, y: graph.vps.y - 10)
                     device("Concertino", detail: macDetail, center: graph.mac, width: graph.labelWidth,
-                           scale: playback.scale(at: 0, phase: phase)) {
+                           scale: frame?.scale(at: .mac) ?? 1) {
                         if let computer = Self.computer {
                             Image(nsImage: computer).resizable().interpolation(.high).scaledToFit().frame(width: 25, height: 23)
                         } else {
@@ -90,11 +98,11 @@ struct VPSRouteDiagram: View {
                         }
                     }
                     device("VPS", detail: lang.text("Relay") + " · " + server.name + "\n" + server.id,
-                           center: graph.vps, width: graph.labelWidth, scale: playback.scale(at: RouteLayout.relayFraction, phase: phase)) {
+                           center: graph.vps, width: graph.labelWidth, scale: frame?.scale(at: .vps) ?? 1) {
                         Image(systemName: "server.rack").font(.system(size: 17, weight: .medium)).foregroundStyle(.teal)
                     }
                     device(target == .standard ? "Cloudflare" : target.host, detail: lang.text("Test target") + "\n" + target.address,
-                           center: graph.target, width: graph.labelWidth, scale: playback.scale(at: 1, phase: phase)) {
+                           center: graph.target, width: graph.labelWidth, scale: frame?.scale(at: .target) ?? 1) {
                         if target == .standard, let logo = SiteIcons.images["cloudflare"] {
                             Image(nsImage: logo).resizable().interpolation(.high).scaledToFit()
                                 .frame(width: 19, height: 19).clipShape(RoundedRectangle(cornerRadius: 4))
@@ -139,7 +147,7 @@ struct VPSRouteDiagram: View {
 private struct RouteLayout {
     static let branchFraction = 0.34
     static let relayFraction = 0.67
-    static let pitch: CGFloat = 34
+    static let pitch: CGFloat = 54
     let size: CGSize
     let count: Int
 
@@ -156,45 +164,149 @@ private struct RouteLayout {
         return CGPoint(x: x(Self.branchFraction), y: midY + offset)
     }
 
-    func tunnel(_ branch: Int) -> Path {
+    // Each bend is visible between the edges of the two controls.
+    func track(_ branch: Int, badgeWidth: CGFloat) -> RouteTrack {
         let middle = inlet(branch)
-        var path = Path()
-        path.move(to: mac)
-        curve(&path, from: mac, to: middle)
-        curve(&path, from: middle, to: vps)
-        return path
+        let half = badgeWidth / 2 - 0.5
+        let incoming = RouteEdge(from: port(mac, 14.5), to: port(middle, -half))
+        let outgoing = RouteEdge(from: port(middle, half), to: port(vps, -14.5))
+        return RouteTrack(edges: [incoming, outgoing, https])
     }
 
-    var https: Path {
-        var path = Path()
-        path.move(to: vps)
-        path.addLine(to: target)
-        return path
-    }
+    var https: RouteEdge { RouteEdge(from: port(vps, 14.5), to: port(target, -14.5)) }
 
-    private func curve(_ path: inout Path, from start: CGPoint, to end: CGPoint) {
-        let third = (end.x - start.x) / 3
-        path.addCurve(to: end, control1: CGPoint(x: start.x + third, y: start.y),
-                      control2: CGPoint(x: end.x - third, y: end.y))
-    }
-
-    func point(at fraction: CGFloat, branch: Int) -> CGPoint {
-        if fraction >= Self.relayFraction { return CGPoint(x: x(fraction), y: midY) }
-        let middle = inlet(branch)
-        let (start, end) = fraction < Self.branchFraction ? (mac, middle) : (middle, vps)
-        let t = (x(fraction) - start.x) / max(1, end.x - start.x)
-        let smooth = t * t * (3 - 2 * t)
-        return CGPoint(x: x(fraction), y: start.y + (end.y - start.y) * smooth)
+    private func port(_ center: CGPoint, _ inset: CGFloat) -> CGPoint {
+        CGPoint(x: center.x + inset, y: center.y)
     }
 }
 
-// The note represents transfer direction. Its pace is independent of measured throughput.
+private struct RouteEdge {
+    let path: Path
+    private let samples: [(distance: CGFloat, point: CGPoint)]
+    let length: CGFloat
+
+    init(from start: CGPoint, to end: CGPoint) {
+        var path = Path()
+        path.move(to: start)
+        if start.y == end.y {
+            path.addLine(to: end)
+            length = abs(end.x - start.x)
+            samples = [(0, start), (length, end)]
+        } else {
+            let handle = (end.x - start.x) * 0.52
+            let c1 = CGPoint(x: start.x + handle, y: start.y)
+            let c2 = CGPoint(x: end.x - handle, y: end.y)
+            path.addCurve(to: end, control1: c1, control2: c2)
+
+            // Sample the cubic once per layout so equal time steps cover equal
+            // distances, including where the curve turns most sharply.
+            var table: [(distance: CGFloat, point: CGPoint)] = [(0, start)]
+            var distance: CGFloat = 0
+            var previous = start
+            for step in 1...40 {
+                let t = CGFloat(step) / 40
+                let u = 1 - t
+                let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
+                let x = a * start.x + b * c1.x + c * c2.x + d * end.x
+                let y = a * start.y + b * c1.y + c * c2.y + d * end.y
+                let point = CGPoint(x: x, y: y)
+                distance += hypot(point.x - previous.x, point.y - previous.y)
+                table.append((distance, point))
+                previous = point
+            }
+            samples = table
+            length = distance
+        }
+        self.path = path
+    }
+
+    func point(at fraction: CGFloat) -> CGPoint {
+        let distance = fraction * length
+        guard let next = samples.firstIndex(where: { $0.distance >= distance }) else { return samples[samples.count - 1].point }
+        guard next > 0 else { return samples[0].point }
+        let a = samples[next - 1], b = samples[next]
+        let t = (distance - a.distance) / (b.distance - a.distance)
+        return CGPoint(x: a.point.x + t * (b.point.x - a.point.x), y: a.point.y + t * (b.point.y - a.point.y))
+    }
+}
+
+private enum RouteNode: Int { case mac, inlet, vps, target }
+
+private struct RouteTrack {
+    let edges: [RouteEdge]
+    private static let speed: CGFloat = 62
+    private static let handoff = 0.28
+    var tunnel: Path {
+        var path = edges[0].path
+        path.addPath(edges[1].path)
+        return path
+    }
+
+    struct Frame {
+        var point: CGPoint?
+        var opacity = 1.0
+        var node: RouteNode?
+        var lift: CGFloat = 0
+
+        func scale(at vertex: RouteNode) -> CGFloat { vertex == node ? 1 + lift : 1 }
+    }
+
+    func frame(for note: RoutePlayback.Note) -> Frame {
+        let forward = note.flow.direction == .upload
+        let cycle = edges.reduce(0) { $0 + $1.length / Self.speed + Self.handoff }
+        var elapsed = note.age.truncatingRemainder(dividingBy: cycle)
+        for step in edges.indices {
+            let index = forward ? step : edges.count - 1 - step
+            let edge = edges[index]
+            let travel = edge.length / Self.speed
+            if elapsed < travel {
+                let t = elapsed / travel
+                let fade = min(1, min(elapsed, travel - elapsed) / 0.09)
+                return Frame(point: edge.point(at: forward ? t : 1 - t), opacity: note.opacity * fade)
+            }
+            elapsed -= travel
+            if elapsed < Self.handoff {
+                let node = RouteNode(rawValue: forward ? index + 1 : index)
+                let lift = sin(.pi * elapsed / Self.handoff)
+                return Frame(node: node, lift: 0.055 * lift * lift * note.opacity)
+            }
+            elapsed -= Self.handoff
+        }
+        return Frame()
+    }
+}
+
+// The oval's center anchors the glyph to the curve, with the stem always upright.
+private struct RouteNote: View {
+    var body: some View {
+        Canvas { context, size in
+            context.translateBy(x: size.width / 2, y: size.height / 2)
+            var head = Path(ellipseIn: CGRect(x: -2.6, y: -1.8, width: 5.2, height: 3.6))
+            head = head.applying(CGAffineTransform(rotationAngle: -.pi / 7))
+            var tail = Path()
+            tail.move(to: CGPoint(x: 2.1, y: -0.6))
+            tail.addLine(to: CGPoint(x: 2.1, y: -8.7))
+            tail.addQuadCurve(to: CGPoint(x: 4.1, y: -3.4), control: CGPoint(x: 6.1, y: -6.2))
+            let stem = tail.strokedPath(StrokeStyle(lineWidth: 0.95, lineCap: .round, lineJoin: .round))
+            head.addPath(stem)
+            context.stroke(head, with: .color(Surface.paper), lineWidth: 1.6)
+            context.fill(head, with: .color(.primary))
+        }
+        .frame(width: 16, height: 20)
+    }
+}
+
 private final class RoutePlayback: ObservableObject {
-    private let travel = 3.6
-    private let pulse = 0.32
+    struct Note {
+        let flow: VPSTransferFlow
+        let age: TimeInterval
+        let opacity: Double
+    }
+
+    private let fade = 0.13
     @Published private var flow: VPSTransferFlow?
+    private var outgoing: Note?
     private var start = Date()
-    private var origin = 0.0
     private var dashOrigin = 0.0
 
     func dashOffset(at now: Date) -> CGFloat {
@@ -205,36 +317,21 @@ private final class RoutePlayback: ObservableObject {
 
     func switchTo(_ next: VPSTransferFlow?, at now: Date) {
         guard next != flow else { return }
-        let position = min(1, max(0, phase(at: now)))
+        outgoing = next == nil ? nil : note(at: now)
         dashOrigin = dashOffset(at: now)
-        if let previous = flow, let next, previous.route == next.route || position >= RouteLayout.relayFraction {
-            origin = position
-        } else {
-            origin = next?.direction == .download ? 1 : 0
-        }
         start = now
         flow = next
     }
 
-    func phase(at now: Date) -> Double {
-        guard let flow else { return 0 }
-        let forward = flow.direction == .upload
+    func note(at now: Date) -> Note? {
+        guard let flow else { return nil }
         let elapsed = max(0, now.timeIntervalSince(start))
-        let ramp = 0.18
-        let movingTime = elapsed < ramp ? elapsed * elapsed / (2 * ramp) : elapsed - ramp / 2
-        let distance = (forward ? origin : 1 - origin) + movingTime / travel
-        let phase = distance.truncatingRemainder(dividingBy: 1 + pulse / travel)
-        return forward ? phase : 1 - phase
-    }
-
-    func scale(at vertex: Double, phase: Double?) -> CGFloat {
-        guard let flow, let phase else { return 1 }
-        let forward = flow.direction == .upload
-        guard vertex != (forward ? 0 : 1) else { return 1 }
-        let t = (phase - vertex) * (forward ? 1 : -1) * travel / pulse
-        guard (0...1).contains(t) else { return 1 }
-        let lift = sin(.pi * t)
-        return 1 + 0.065 * lift * lift
+        if let outgoing, elapsed < fade {
+            return Note(flow: outgoing.flow, age: outgoing.age + elapsed,
+                        opacity: outgoing.opacity * (1 - elapsed / fade))
+        }
+        let age = max(0, elapsed - (outgoing == nil ? 0 : fade))
+        return Note(flow: flow, age: age, opacity: min(1, age / fade))
     }
 }
 
