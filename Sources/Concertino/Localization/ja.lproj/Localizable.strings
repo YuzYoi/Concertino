@@ -90,6 +90,7 @@
 "Filter" = "絞り込み";
 "Search this project by session title or ID" = "タイトルまたは ID でこのプロジェクトのセッションを検索";
 "Search Chats by title or ID" = "タイトルまたは ID でプロジェクト外のチャットを検索";
+"Search this list" = "このリストを検索";
 "No matching sessions" = "一致するセッションはありません";
 "Copy session link" = "セッションリンクをコピー";
 "Session link copied" = "セッションリンクをコピーしました";

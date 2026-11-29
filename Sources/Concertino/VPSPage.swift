@@ -84,10 +84,10 @@ struct NetworkVPSView: View {
 
     var body: some View {
         NetworkPage(destination: .vps) {
-            Button { editor = .add } label: {
-                Image(systemName: "plus").frame(width: 26, height: 26)
+            HeaderIconButton { editor = .add } label: {
+                Image(systemName: "plus")
             }
-            .buttonStyle(HeaderIconStyle()).help(lang.text("Add VPS")).accessibilityLabel(lang.text("Add VPS"))
+            .help(lang.text("Add VPS")).accessibilityLabel(lang.text("Add VPS"))
         } content: {
             if store.servers.isEmpty {
                 Text(lang.text("Add a hostname, IP address or SSH alias to test a server from this Mac.")).foregroundStyle(.secondary)
@@ -124,13 +124,12 @@ private struct VPSPanel: View {
                 Text(verbatim: server.name).font(.headline).lineLimit(1).help(server.name)
             } actions: {
                 if testing { ProgressView().controlSize(.small).accessibilityLabel(lang.text("Checking network")) }
-                Menu {
+                HeaderIconMenu {
                     Button(lang.text("Edit"), action: edit)
                     Button(lang.text("Remove"), role: .destructive, action: remove)
                 } label: {
-                    Image(systemName: "ellipsis").frame(width: 26, height: 26)
-                }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(HeaderIconStyle()).fixedSize()
-                    .frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
+                    Image(systemName: "ellipsis")
+                }
                     .disabled(testing).help(lang.text("Server options"))
                     .accessibilityLabel(lang.text("Server options"))
             }

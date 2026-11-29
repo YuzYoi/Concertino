@@ -42,10 +42,13 @@ final class ScoreMotion: NSObject, ObservableObject {
 }
 
 struct SidebarScore: View {
+    @Environment(\.colorScheme) private var colorScheme
     @StateObject private var motion = ScoreMotion()
 
     var body: some View {
-        Image(nsImage: ScoreMark.image(size: NSSize(width: 22, height: 22), phase: motion.phase))
+        Image(nsImage: ScoreMark.image(size: NSSize(width: 22, height: 22), white: true, phase: motion.phase))
+            .renderingMode(.template)
+            .foregroundStyle(colorScheme == .dark ? Color.white : Color.black)
             .contentShape(Rectangle())
             .onHover { if $0 { motion.play() } }
             .accessibilityHidden(true)
