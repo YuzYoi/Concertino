@@ -103,7 +103,7 @@ struct SessionListView: View {
             }
             HStack(spacing: 7) {
                 LibrarySearchField(label: project == nil ? "Search Chats by title or ID" : "Search this project by session title or ID",
-                                   symbol: "text.magnifyingglass", text: search, focused: $searchFocused)
+                                   symbol: "text.magnifyingglass", prompt: "Search this list", text: search, focused: $searchFocused)
                 filterMenu
             }
             .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2 - pageInset)
@@ -241,12 +241,13 @@ private struct PairPicker: View {
     @ViewState private var search = ""
     @FocusState private var searchFocused: Bool
     var body: some View {
+        let searchLabel = "Search the other agent’s sessions"
         let options = store.library.linkCandidates(for: session.id).filter {
             search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)
         }
         VStack(alignment: .leading, spacing: 12) {
             Text(lang.text("Link sessions in this project")).font(.title2.weight(.semibold))
-            LibrarySearchField(label: "Search the other agent’s sessions", showsPrompt: true,
+            LibrarySearchField(label: searchLabel, prompt: searchLabel,
                                text: $search, focused: $searchFocused)
             if options.isEmpty {
                 ContentUnavailableView(lang.text("No matching sessions"), systemImage: "link")

@@ -103,14 +103,14 @@ struct LibrarySearchField: View {
     @Environment(\.appLanguage) private var lang
     let label: String
     var symbol = "magnifyingglass"
-    var showsPrompt = false
+    var prompt: String?
     @Binding var text: String
     @FocusState.Binding var focused: Bool
 
     var body: some View {
         let field = HStack(spacing: 7) {
             Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true)
-            TextField("", text: $text, prompt: showsPrompt ? Text(verbatim: lang.text(label)) : nil)
+            TextField("", text: $text, prompt: prompt.map { Text(verbatim: lang.text($0)) })
                 .textFieldStyle(.plain).focused($focused).accessibilityLabel(lang.text(label))
             if !text.isEmpty {
                 Button { text = ""; focused = true } label: { Image(systemName: "xmark.circle.fill") }

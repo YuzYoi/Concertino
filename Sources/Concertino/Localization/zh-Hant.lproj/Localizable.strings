@@ -90,6 +90,7 @@
 "Filter" = "篩選";
 "Search this project by session title or ID" = "依標題或 ID 搜尋此專案的對話";
 "Search Chats by title or ID" = "依標題或 ID 搜尋專案外對話";
+"Search this list" = "搜尋目前清單";
 "No matching sessions" = "沒有符合的對話";
 "Copy session link" = "拷貝對話連結";
 "Session link copied" = "已拷貝對話連結";
