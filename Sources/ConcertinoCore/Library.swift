@@ -82,6 +82,7 @@ public struct UsageEvent: Codable, Hashable, Sendable {
 public struct Quota: Codable, Hashable, Sendable {
     public let minutes: Int
     public let usedPercent: Double
+    public var remainingPercent: Double { 100 - usedPercent }
     public let resets: Date?
     public let observed: Date
     public let group: String

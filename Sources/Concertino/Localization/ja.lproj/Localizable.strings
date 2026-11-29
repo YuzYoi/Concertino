@@ -53,10 +53,9 @@
 "5-hour" = "5時間";
 "Weekly" = "週間";
 "%@ minutes" = "%@分";
-"%@ used" = "%@ 使用済み";
-"Used %@" = "%@ 使用済み";
-"Last recorded %@" = "前回の記録 %@";
-"Previous window %@" = "前回の使用率 %@";
+"%@ left" = "残り %@";
+"%@ left (last recorded)" = "残り %@（前回の記録）";
+"%@ left (previous window)" = "残り %@（前の期間）";
 "Resets %@" = "%@ にリセット";
 "Window ended %@" = "%@ に終了";
 "Manual" = "手動記録";

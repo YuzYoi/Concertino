@@ -540,6 +540,7 @@ private enum LibraryChecks {
         try Data(history.utf8).write(to: file)
         let q = QuotaHistory.read(file, through: Date(timeIntervalSince1970: 1_750_000_000))
         try check(q.count == 1 && q.first?.usedPercent == 15 && q.first?.group == "group A", "quota records preserve account and model")
+        try check(q.first?.remainingPercent == 85, "saved usage records yield the remaining quota")
         let report = #"""
         {"response":{"groups":[
           {"displayName":"Gemini Models","buckets":[
@@ -553,6 +554,8 @@ private enum LibraryChecks {
         let observed = Date()
         guard let live = AntigravityDesktop.readings(from: Data(report.utf8), observed: observed), live.count == 4
         else { throw CheckFailed("read the four desktop windows and skip buckets without usable readings") }
+        try check(abs(live[0].remainingPercent - 97.831) < 0.00001 && live[1].remainingPercent == 100 && live[2].remainingPercent == 0,
+                  "remaining quota preserves the reported fraction and both endpoints")
         try check(live.map(\.minutes) == [10080, 300, 10080, 300] && abs(live[0].usedPercent - 2.169) < 0.00001 &&
                   live[1].usedPercent == 0 && live[2].usedPercent == 100 && live[3].usedPercent == 0,
                   "convert measured remaining fractions and distinguish zero from missing")

@@ -115,16 +115,17 @@ private struct QuotaRow: View {
     var body: some View {
         let expired = quota.hasEnded(at: now)
         let window = lang.quotaWindow(quota.minutes)
-        let used = lang.percent(quota.usedPercent)
+        let label = expired ? "%@ left (previous window)" : (cached ? "%@ left (last recorded)" : "%@ left")
+        let remaining = lang.text(label, lang.percent(quota.remainingPercent))
         VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text(quota.displayGroup.isEmpty ? window : "\(quota.displayGroup) · \(window)").font(.callout.weight(.medium))
                 Spacer()
-                let label = expired ? "Previous window %@" : (cached ? "Last recorded %@" : "Used %@")
-                Text(lang.text(label, used)).font(.callout).monospacedDigit()
+                Text(remaining).font(.callout).monospacedDigit()
             }
-            ProgressView(value: quota.usedPercent, total: 100)
+            ProgressView(value: quota.remainingPercent, total: 100)
                 .progressViewStyle(.linear).tint(expired || cached ? .secondary : tint)
+                .accessibilityLabel(window).accessibilityValue(remaining)
             HStack {
                 Text(verbatim: quota.observationLabel(in: lang))
                 Spacer()
