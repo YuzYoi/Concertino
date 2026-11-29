@@ -217,13 +217,11 @@ struct LibraryView: View {
                     }
                     if searching.isEmpty {
                         section("Network")
-                        RailButton(selected: store.route == .ip, action: { store.select(.ip) }) {
-                            Image(systemName: "globe").frame(width: 18)
-                            Text(verbatim: "IP")
-                        }
-                        RailButton(selected: store.route == .vps, action: { store.select(.vps) }) {
-                            Image(systemName: "server.rack").frame(width: 18)
-                            Text(verbatim: "VPS")
+                        ForEach(NetworkDestination.allCases, id: \.self) { destination in
+                            RailButton(selected: store.route == destination.route, action: { store.select(destination.route) }) {
+                                Image(systemName: destination.symbol).frame(width: 18).accessibilityHidden(true)
+                                Text(verbatim: destination.rawValue)
+                            }
                         }
                     }
                     let results = store.library.searchSessions(searching)

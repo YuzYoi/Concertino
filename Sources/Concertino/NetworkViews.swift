@@ -1,16 +1,25 @@
 import SwiftUI
 import ConcertinoCore
 
+enum NetworkDestination: String, CaseIterable {
+    case ip = "IP"
+    case vps = "VPS"
+
+    var symbol: String { self == .ip ? "globe" : "server.rack" }
+    var route: Route { self == .ip ? .ip : .vps }
+}
+
 private struct NetworkPage<Actions: View, Content: View>: View {
-    let title: String
+    let destination: NetworkDestination
     @ViewBuilder let actions: () -> Actions
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         DetailScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                HStack {
-                    Text(verbatim: title).font(.system(size: 29, weight: .semibold))
+                HStack(spacing: 10) {
+                    Image(systemName: destination.symbol).foregroundStyle(.secondary).accessibilityHidden(true)
+                    Text(verbatim: destination.rawValue).font(.system(size: 27, weight: .semibold))
                     Spacer()
                     actions()
                 }
@@ -40,7 +49,7 @@ struct NetworkIPView: View {
     @ViewState private var updated: Date?
 
     var body: some View {
-        NetworkPage(title: "IP") {
+        NetworkPage(destination: .ip) {
             if finished.count < IPFamily.allCases.count + NetworkDiagnostics.sites.count {
                 ProgressView().controlSize(.small).accessibilityLabel(lang.text("Checking network"))
             }
@@ -176,7 +185,7 @@ struct NetworkVPSView: View {
     @ViewState private var removing: VPSEndpoint?
 
     var body: some View {
-        NetworkPage(title: "VPS") {
+        NetworkPage(destination: .vps) {
             Button { selected = nil; editing = true } label: {
                 Label(lang.text("Add VPS"), systemImage: "plus")
             }
