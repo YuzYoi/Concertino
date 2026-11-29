@@ -89,20 +89,22 @@ import ConcertinoCore
         while !Task.isCancelled {
             if Date() >= resolveAfter {
                 let lastAddresses = addresses
+                let lastRoutes = routes
                 routes.removeAll()
                 for server in servers {
                     let hosts = await VPSDiagnostics.peerAddresses(for: server)
                     guard !Task.isCancelled else { return }
                     addresses[server.id] = hosts
-                    var ports = importedRoutes(server).map { VPSRoutePort(serverID: server.id, kind: $0.kind.title, port: $0.port) }
-                    if case .proxy(let paths) = await configuredRoutes(server) {
+                    let plan = await configuredRoutes(server)
+                    var ports = importedRoutes(server, supplementing: plan).map { VPSRoutePort(serverID: server.id, kind: $0.kind.title, port: $0.port) }
+                    if case .proxy(let paths) = plan {
                         ports += paths.map { VPSRoutePort(serverID: server.id, kind: $0.kind, port: $0.port) }
                     }
                     for host in hosts {
                         for port in ports { routes[VPSPeer(address: host, port: port.port), default: []].insert(port) }
                     }
                 }
-                if addresses != lastAddresses { previous = nil }
+                if addresses != lastAddresses || routes != lastRoutes { previous = nil }
                 resolveAfter = Date().addingTimeInterval(60)
             }
             let peers = Set(addresses.values.joined())
@@ -183,7 +185,12 @@ import ConcertinoCore
         await VPSDiagnostics.routes(server, probe: probe)
     }
 
-    func importedRoutes(_ server: VPSEndpoint) -> [VPSServerRoute] { saved.serverRoutes?[server.id] ?? [] }
+    func importedRoutes(_ server: VPSEndpoint, supplementing plan: VPSRoutePlan?) -> [VPSServerRoute] {
+        let imported = saved.serverRoutes?[server.id] ?? []
+        guard case .proxy(let routes) = plan else { return imported }
+        let configuredPorts = Set(routes.map(\.port))
+        return imported.filter { !configuredPorts.contains($0.port) }
+    }
 
     func refresh() {
         guard testing == nil, let first = servers.first else { return }

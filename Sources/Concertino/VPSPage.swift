@@ -114,6 +114,7 @@ private struct VPSPanel: View {
         let testing = store.testing == server.id
         let run = testing ? nil : store.samples[server.id]
         let plan = testing ? store.currentRoutes : (run?.routePlan ?? configured)
+        let diagramPlan = testing ? store.currentRoutes : (configured ?? plan)
         let ping = testing ? store.currentPing : run?.ping
         let loss = ping?.loss ?? run?.pingLoss
         VStack(alignment: .leading, spacing: 12) {
@@ -131,8 +132,8 @@ private struct VPSPanel: View {
                     .disabled(testing).help(lang.text("Server options"))
                     .accessibilityLabel(lang.text("Server options"))
             }
-            VPSRouteDiagram(server: server, plan: testing ? store.currentRoutes : (configured ?? plan),
-                            serverRoutes: store.importedRoutes(server), connections: visible && !testing ? connections : nil,
+            VPSRouteDiagram(server: server, plan: diagramPlan,
+                            serverRoutes: store.importedRoutes(server, supplementing: diagramPlan), connections: visible && !testing ? connections : nil,
                             lastReadings: run?.routes ?? [], testing: testing, loss: loss, flow: visible && testing ? store.flow : nil)
             HStack {
                 Text(lang.text("Ping loss")).foregroundStyle(.secondary)
