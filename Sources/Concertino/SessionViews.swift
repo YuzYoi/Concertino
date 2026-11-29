@@ -24,6 +24,7 @@ struct SessionRow: View {
 }
 
 struct SessionListView: View {
+    private let pageInset: CGFloat = 34
     @Environment(\.appLanguage) private var lang
     let project: Project?
     @EnvironmentObject private var store: AppStore
@@ -68,13 +69,12 @@ struct SessionListView: View {
             }
             Toggle(lang.text("Include subagents"), isOn: filter.includesSubagents)
         } label: {
-            HStack(spacing: 5) {
-                Image(systemName: filter.wrappedValue == SessionFilter() ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
-                Text(lang.text("Filter"))
-            }.font(.system(size: 12))
+            Image(systemName: filter.wrappedValue == SessionFilter() ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                .font(.system(size: 15)).frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
         }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .libraryControlSurface()
+        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(HeaderIconStyle()).fixedSize()
+        .frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
+        .help(lang.text("Filter"))
         .accessibilityLabel(lang.text("Filter"))
         .accessibilityValue([filter.wrappedValue.agent?.name ?? lang.text("All agents"), lang.text(filter.wrappedValue.status.rawValue),
                              lang.text(filter.wrappedValue.includesSubagents ? "Including subagents" : "Main sessions")].joined(separator: ", "))
@@ -92,14 +92,14 @@ struct SessionListView: View {
                 if let project, !project.path.isEmpty {
                     Text(displayPath(project.path)).font(.callout).foregroundStyle(.secondary)
                         .lineLimit(2).textSelection(.enabled)
+                } else if project == nil {
+                    Text(lang.text("Conversations outside projects")).font(.callout).foregroundStyle(.secondary)
                 }
             }
-            if project != nil {
-                HStack(spacing: 9) {
-                    ForEach(agents, id: \.self) { agent in
-                        HStack(spacing: 4) { AgentIcon(agent: agent, size: 13); Text(agent.name) }
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+            HStack(spacing: 9) {
+                ForEach(agents, id: \.self) { agent in
+                    HStack(spacing: 4) { AgentIcon(agent: agent, size: 13); Text(agent.name) }
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
             HStack(spacing: 7) {
@@ -107,6 +107,7 @@ struct SessionListView: View {
                                    symbol: "text.magnifyingglass", text: search, focused: $searchFocused)
                 filterMenu
             }
+            .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2 - pageInset)
             Divider()
             if rows.isEmpty {
                 ContentUnavailableView(lang.text("No matching sessions"), systemImage: "bubble.left.and.bubble.right")
@@ -125,7 +126,7 @@ struct SessionListView: View {
                     }
                 }
             }
-        }.frame(maxWidth: 690).padding(.horizontal, 34).padding(.top, 18).padding(.bottom, 18)
+        }.frame(maxWidth: .infinity).padding(.horizontal, pageInset).padding(.top, 18).padding(.bottom, 18)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
