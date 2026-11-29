@@ -39,7 +39,11 @@ enum AppLanguage: String, CaseIterable {
         date.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(locale))
     }
     func number(_ value: Int) -> String { value.formatted(.number.locale(locale)) }
-    func tokens(_ count: Int) -> String { text(count == 1 ? "%@ token" : "%@ tokens", number(count)) }
+    func tokens(_ count: Int, compact: Bool = false) -> String {
+        let format = IntegerFormatStyle<Int>.number.notation(.compactName)
+            .precision(.significantDigits(1...3)).locale(Locale(identifier: "en_US"))
+        return text(count == 1 ? "%@ token" : "%@ tokens", compact ? count.formatted(format) : number(count))
+    }
     func percent(_ value: Double) -> String {
         (value.rounded() / 100).formatted(.percent.precision(.fractionLength(0)).locale(locale))
     }

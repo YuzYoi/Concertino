@@ -1,6 +1,12 @@
 import SwiftUI
 import ConcertinoCore
 
+enum DetailLayout {
+    // The refresh control's center and the network content edge share this inset.
+    static let trailingControlCenter: CGFloat = 30
+    static let refreshWidth: CGFloat = 24
+}
+
 enum Surface {
     static let paper = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.13, alpha: 1) : .white })
     static let rail = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.095, alpha: 1) : NSColor(white: 0.972, alpha: 1) })
@@ -15,7 +21,7 @@ extension View {
     }
 }
 
-private struct HeaderIconStyle: ButtonStyle {
+struct HeaderIconStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @ViewState private var hovered = false
 
@@ -102,6 +108,9 @@ struct LibraryView: View {
     @ViewState private var sidebar = true
     @ViewState private var narrowDetail = true
     @ViewState private var refreshSpinStart = -TimeInterval.infinity
+    @ViewState private var ipRevision = 0
+    @ViewState private var ipMeasurements = IPMeasurements()
+    @StateObject private var vps = VPSStore()
     @ViewState private var arrival: Arrival?
     @FocusState private var searchFocus: Bool
     private let railWidth: CGFloat = 214
@@ -133,6 +142,7 @@ struct LibraryView: View {
     private func refresh() {
         let now = ProcessInfo.processInfo.systemUptime
         if !reduceMotion, now - refreshSpinStart >= Self.refreshSpinDuration { refreshSpinStart = now }
+        if store.route == .ip { ipRevision += 1 }
         store.refresh()
     }
 
@@ -212,6 +222,15 @@ struct LibraryView: View {
                     } else if projects.isEmpty {
                         Text(lang.text("No matching projects")).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10)
                     }
+                    if searching.isEmpty {
+                        section("Network")
+                        ForEach(NetworkDestination.allCases, id: \.self) { destination in
+                            RailButton(selected: store.route == destination.route, action: { store.select(destination.route) }) {
+                                Image(systemName: destination.symbol).frame(width: 18).accessibilityHidden(true)
+                                Text(verbatim: destination.rawValue)
+                            }
+                        }
+                    }
                     let results = store.library.searchSessions(searching)
                     if !results.isEmpty {
                         section("Sessions")
@@ -236,7 +255,7 @@ struct LibraryView: View {
     }
     private var crumb: String {
         if !store.trail.isEmpty { return "Sessions" }
-        switch store.route { case .project: return "Projects"; case .chats: return "Sessions"; default: return "Usage" }
+        switch store.route { case .project: return "Projects"; case .chats: return "Sessions"; case .ip, .vps: return "Network"; default: return "Usage" }
     }
     private func columns(windowWidth: CGFloat) -> some View {
         HStack(spacing: 0) {
@@ -259,12 +278,16 @@ struct LibraryView: View {
                     }
                     Text(lang.text(crumb)).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                     Spacer()
-                    Button(action: refresh) {
-                        refreshGlyph.frame(width: 24, height: 26)
+                    if store.route != .vps {
+                        Button(action: refresh) {
+                            refreshGlyph.frame(width: DetailLayout.refreshWidth, height: 26)
+                        }
+                        .keyboardShortcut("r").buttonStyle(HeaderIconStyle()).disabled(store.route != .ip && store.loading)
+                        .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
                     }
-                    .keyboardShortcut("r").buttonStyle(HeaderIconStyle()).disabled(store.loading).help(lang.text("Refresh usage") + " ⌘R").accessibilityLabel(lang.text("Refresh usage"))
                 }.padding(.leading, sidebar ? 20 : collapsedToggleLeading + toggleWidth + 10)
-                    .padding(.trailing, 18).frame(height: 2 * windowControlsCenterY)
+                    .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.refreshWidth / 2)
+                    .frame(height: 2 * windowControlsCenterY)
                     .frame(height: headerHeight, alignment: .top)
                 GeometryReader { viewport in
                     detailPane
@@ -331,7 +354,7 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private func detail(for layer: Page) -> some View {
-        if !store.ready {
+        if !store.ready && layer != .root(.ip) && layer != .root(.vps) {
             ProgressView(lang.text("Reading local records…")).controlSize(.small)
         } else {
             switch layer {
@@ -346,6 +369,8 @@ struct LibraryView: View {
 
     @ViewBuilder private func rootPage(_ route: Route?) -> some View {
         switch route {
+        case .ip: NetworkIPView(measurements: ipMeasurements, revision: ipRevision, visible: store.libraryVisible, servers: vps.servers)
+        case .vps: NetworkVPSView(store: vps)
         case .profile(let agent): ProfileView(agent: agent)
         case .chats: SessionListView(project: nil)
         case .project(let path):

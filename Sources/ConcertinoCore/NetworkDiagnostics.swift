@@ -1,0 +1,393 @@
+import Foundation
+import Network
+
+public enum IPFamily: String, CaseIterable, Sendable {
+    case v4 = "IPv4", v6 = "IPv6"
+
+    public func accepts(_ address: String) -> Bool {
+        self == .v4 ? IPv4Address(address) != nil : IPv6Address(address) != nil
+    }
+}
+
+public struct ExitAddress: Decodable, Sendable {
+    public let ip: String
+    public let city: String?
+    public let country: String?
+    public let country_code: String?
+    public let isp: String?
+    public let asn: Int?
+    public let organization: String?
+}
+
+public struct Ping0Exit: Sendable {
+    public let ip: String
+    public let location: String?
+    public let asn: String?
+    public let organization: String?
+
+    public func matches(_ other: String, family: IPFamily) -> Bool {
+        // IPv6 permits several equivalent textual representations.
+        family == .v4 ? IPv4Address(ip) == IPv4Address(other) : IPv6Address(ip) == IPv6Address(other)
+    }
+
+    // /geo is a four-line plain text response, sometimes served with a text/html MIME type.
+    init?(data: Data, family: IPFamily) {
+        guard data.count < 4096, let text = String(data: data, encoding: .utf8) else { return nil }
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard lines.count >= 4, family.accepts(lines[0]), !lines.prefix(4).contains(where: { $0.contains("<") }) else { return nil }
+        func field(_ value: String) -> String? { value.isEmpty || value == "-" ? nil : value }
+        ip = lines[0]
+        location = field(lines[1])
+        asn = field(lines[2])
+        organization = field(lines[3])
+    }
+}
+
+public struct NetworkSite: Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let url: URL
+
+    fileprivate init(_ id: String, _ name: String, host: String, path: String = "/robots.txt") {
+        self.id = id
+        self.name = name
+        self.url = URL(string: "https://" + host + path)!
+    }
+}
+
+public struct HTTPReading: Sendable {
+    public let milliseconds: Int
+    public let status: Int
+
+    public enum Signal { case fast, moderate, slow, httpError }
+
+    public var successfulMilliseconds: Int? {
+        (200..<400).contains(status) ? milliseconds : nil
+    }
+
+    public var signal: Signal {
+        guard successfulMilliseconds != nil else { return .httpError }
+        switch milliseconds {
+        case ..<300: return .fast
+        case ..<1000: return .moderate
+        default: return .slow
+        }
+    }
+}
+
+public enum NetworkDiagnostics {
+    public static let sites = [
+        NetworkSite("google", "Google", host: "www.google.com"),
+        NetworkSite("youtube", "YouTube", host: "www.youtube.com"),
+        NetworkSite("bilibili", "Bilibili", host: "www.bilibili.com"),
+        NetworkSite("github", "GitHub", host: "github.com"),
+        NetworkSite("cloudflare", "Cloudflare", host: "www.cloudflare.com"),
+        NetworkSite("chatgpt", "ChatGPT", host: "chatgpt.com"),
+        NetworkSite("muse", "Muse", host: "muse.ai"),
+        NetworkSite("gemini", "Gemini", host: "gemini.google.com", path: "/generate_204"),
+        NetworkSite("x", "X", host: "x.com"),
+        NetworkSite("facebook", "Facebook", host: "www.facebook.com"),
+        NetworkSite("threads", "Threads", host: "www.threads.com")
+    ]
+
+    public static func session() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 5
+        configuration.timeoutIntervalForResource = 7
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.httpShouldSetCookies = false
+        configuration.urlCredentialStorage = nil
+        configuration.httpAdditionalHeaders = ["User-Agent": "Concertino/1.0"]
+        return URLSession(configuration: configuration)
+    }
+
+    public static func address(_ family: IPFamily, using session: URLSession) async -> (ExitAddress, String)? {
+        let version = family == .v4 ? "4" : "6"
+        let primary = "https://api-ipv" + version + ".ip.sb/geoip"
+        let backup = family == .v4 ? "https://api.ipify.org?format=json" : "https://api6.ipify.org?format=json"
+        for (source, endpoint) in [("IP.SB", primary), ("ipify", backup)] {
+            guard !Task.isCancelled else { return nil }
+            guard let (data, response) = try? await session.data(from: URL(string: endpoint)!),
+                  let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status),
+                  let reading = try? JSONDecoder().decode(ExitAddress.self, from: data),
+                  family.accepts(reading.ip) else { continue }
+            return (reading, source)
+        }
+        return nil
+    }
+
+    public static func ping0(_ family: IPFamily, using session: URLSession) async -> Ping0Exit? {
+        let host = family == .v4 ? "ipv4.ping0.cc" : "ipv6.ping0.cc"
+        guard let (data, response) = try? await session.data(from: URL(string: "https://" + host + "/geo")!),
+              let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else { return nil }
+        return Ping0Exit(data: data, family: family)
+    }
+
+    private final class FirstResponse: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    public static func responseTime(_ url: URL, using session: URLSession) async -> HTTPReading? {
+        var request = URLRequest(url: url)
+        request.httpMethod = "HEAD"
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let delegate = FirstResponse()
+        let clock = ContinuousClock()
+        var samples: [HTTPReading] = []
+        for attempt in 0...3 {
+            guard !Task.isCancelled else { return nil }
+            let start = clock.now
+            guard let (_, response) = try? await session.data(for: request, delegate: delegate),
+                  let http = response as? HTTPURLResponse, !Task.isCancelled else { return nil }
+            let duration = (clock.now - start).components
+            let ms = Double(duration.seconds) * 1000 + Double(duration.attoseconds) / 1e15
+            let reading = HTTPReading(milliseconds: Int(ms.rounded()), status: http.statusCode)
+            guard reading.successfulMilliseconds != nil else { return reading }
+            // The first request warms the connection. Only the next three count towards the median.
+            if attempt > 0 { samples.append(reading) }
+        }
+        return samples.sorted { $0.milliseconds < $1.milliseconds }[1]
+    }
+}
+
+public struct VPSEndpoint: Codable, Identifiable, Equatable, Sendable {
+    public let name: String
+    public let host: String
+    public let port: UInt16?
+    public let user: String?
+    public var id: String {
+        let address = host.contains(":") ? "[\(host)]" : host
+        return (user.map { $0 + "@" } ?? "") + address + (port.map { ":\($0)" } ?? "")
+    }
+
+    public init(name: String = "", host: String, port: UInt16? = nil, user: String = "") throws {
+        let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let login = user.trimmingCharacters(in: .whitespacesAndNewlines)
+        var address = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if address.hasPrefix("["), address.hasSuffix("]") { address = String(address.dropFirst().dropLast()) }
+        guard label.count <= 100, port != 0, login.utf8.count <= 64,
+              login.utf8.allSatisfy({ Self.alphanumeric($0) || [45, 95, 46].contains($0) }),
+              !login.hasPrefix("-") else { throw Validation.invalidEndpoint }
+        if let address6 = IPv6Address(address) {
+            address = String(describing: address6)
+        } else {
+            let labels = address.split(separator: ".", omittingEmptySubsequences: false)
+            guard address.utf8.count <= 253, labels.allSatisfy({ part in
+                (1...63).contains(part.count) && part.first != "-" && part.last != "-" &&
+                    part.utf8.allSatisfy { Self.alphanumeric($0) || $0 == 45 }
+            }) else { throw Validation.invalidEndpoint }
+        }
+        self.name = label.isEmpty ? address : label
+        self.host = address
+        self.user = login.isEmpty ? nil : login
+        self.port = port
+    }
+
+    public enum Validation: Error { case invalidEndpoint }
+
+    private static func alphanumeric(_ c: UInt8) -> Bool {
+        (65...90).contains(c) || (97...122).contains(c) || (48...57).contains(c)
+    }
+
+    private enum CodingKeys: String, CodingKey { case name, host, port, user }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(name: fields.decode(String.self, forKey: .name), host: fields.decode(String.self, forKey: .host),
+                      port: fields.decodeIfPresent(UInt16.self, forKey: .port),
+                      user: fields.decodeIfPresent(String.self, forKey: .user) ?? "")
+    }
+
+    var sshDestination: [String] {
+        var args: [String] = []
+        if let user { args += ["-l", user] }
+        if let port { args += ["-p", String(port)] }
+        return args + ["--", host]
+    }
+}
+
+public struct VPSSample: Identifiable, Codable, Sendable {
+    public let id: Date
+    public let pingLoss: Double?
+    public let tcpMilliseconds: [Double]
+    public let downloadMbps: [Double]?
+    public let uploadMbps: [Double]?
+    public let transferIssue: String?
+    public static let attempts = 4
+
+    public static func median(_ values: [Double]) -> Double? {
+        let sorted = values.sorted()
+        guard !sorted.isEmpty else { return nil }
+        return (sorted[(sorted.count - 1) / 2] + sorted[sorted.count / 2]) / 2
+    }
+}
+
+public enum VPSDiagnostics {
+    // Ignore stdout on background SSH masters so their lifetime cannot hold our read pipe open.
+    private static func run(_ path: String, _ arguments: [String], timeout: TimeInterval, capture: Bool = true) async -> (Int32, String)? {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                let process = Process(), pipe = Pipe()
+                process.executableURL = URL(fileURLWithPath: path)
+                process.arguments = arguments
+                var environment = ProcessInfo.processInfo.environment
+                environment["LC_ALL"] = "C"
+                environment["SSH_ASKPASS_REQUIRE"] = "never"
+                process.environment = environment
+                process.standardInput = FileHandle.nullDevice
+                if capture { process.standardOutput = pipe } else { process.standardOutput = FileHandle.nullDevice }
+                process.standardError = FileHandle.nullDevice
+                do { try process.run() } catch { continuation.resume(returning: nil); return }
+                let deadline = DispatchWorkItem { if process.isRunning { process.terminate() } }
+                DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: deadline)
+                let data = capture ? pipe.fileHandleForReading.readDataToEndOfFile() : Data()
+                process.waitUntilExit()
+                deadline.cancel()
+                continuation.resume(returning: (process.terminationStatus, String(decoding: data, as: UTF8.self)))
+            }
+        }
+    }
+
+    static func packetLoss(_ summary: String) -> Double? {
+        guard let match = summary.range(of: #"[\d.]+(?=% packet loss)"#, options: .regularExpression),
+              let loss = Double(summary[match]), (0...100).contains(loss) else { return nil }
+        return loss
+    }
+
+    private static func ping(_ host: String) async -> Double? {
+        let ipv6 = IPv6Address(host) != nil
+        let arguments = ["-n", "-q", "-c", "4"] + (ipv6 ? [] : ["-t", "6"]) + [host]
+        let result = await run(ipv6 ? "/sbin/ping6" : "/sbin/ping", arguments, timeout: 16)
+        return result.flatMap { packetLoss($0.1) }
+    }
+
+    private static func connect(host: String, port: UInt16) async -> Double? {
+        await withCheckedContinuation { continuation in
+            let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+            let queue = DispatchQueue(label: "Concertino.VPS.connect")
+            let start = ProcessInfo.processInfo.systemUptime
+            // State callbacks and the deadline are serialized on the connection queue.
+            let expiry = DispatchWorkItem { connection.cancel() }
+            connection.stateUpdateHandler = { state in
+                let result: Double?
+                switch state {
+                case .ready: result = (ProcessInfo.processInfo.systemUptime - start) * 1000
+                case .failed, .cancelled: result = nil
+                default: return
+                }
+                connection.stateUpdateHandler = nil
+                expiry.cancel()
+                connection.cancel()
+                continuation.resume(returning: result)
+            }
+            connection.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + 5, execute: expiry)
+        }
+    }
+
+    static let bytes = 4 * 1024 * 1024
+
+    static func transferRate(status: Int32, report: String) -> Double? {
+        let fields = report.split(whereSeparator: \.isWhitespace)
+        guard status == 0, fields.count == 3, let code = Int(fields[0]), (200..<300).contains(code),
+              let count = Double(fields[1]), count == Double(bytes),
+              let elapsed = Double(fields[2]), elapsed.isFinite, elapsed > 0 else { return nil }
+        return count * 8 / elapsed / 1_000_000
+    }
+
+    private static func transfer(socket: String, uploading file: URL? = nil) async -> Double? {
+        var args = ["--disable", "--silent", "--globoff", "--proto", "=https", "--noproxy", "*",
+                    "--unix-socket", socket, "--connect-timeout", "5", "--max-time", "15", "--max-filesize", String(bytes),
+                    "--output", "/dev/null"]
+        if let file {
+            args += ["--data-binary", "@" + file.path, "--header", "Content-Type: application/octet-stream",
+                     "--write-out", "%{http_code} %{size_upload} %{time_total}"]
+        } else {
+            args += ["--write-out", "%{http_code} %{size_download} %{time_total}"]
+        }
+        args += ["--url", file == nil ? "https://speed.cloudflare.com/__down?bytes=\(bytes)" : "https://speed.cloudflare.com/__up"]
+        guard let result = await run("/usr/bin/curl", args, timeout: 17) else { return nil }
+        return transferRate(status: result.0, report: result.1)
+    }
+
+    // Resolve HostName and Port the same way as the user's existing OpenSSH login.
+    static func destination(_ settings: String, for target: VPSEndpoint) -> (host: String, port: UInt16) {
+        var host = target.host, port = target.port ?? 22
+        for line in settings.split(separator: "\n") {
+            let parts = line.split(separator: " ", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            if parts[0] == "hostname", let valid = try? VPSEndpoint(host: String(parts[1])) { host = valid.host }
+            if parts[0] == "port", let number = UInt16(parts[1]), number > 0 { port = number }
+        }
+        return (host, port)
+    }
+
+    private struct Transfers {
+        var downloads: [Double]?
+        var uploads: [Double]?
+        var issue: String?
+    }
+
+    private static func measureTransfers(_ target: VPSEndpoint, config: [String]) async -> Transfers {
+        // sockaddr_un has a short path limit on macOS. Only this user can access either socket.
+        let dir = URL(fileURLWithPath: "/private/tmp").appendingPathComponent("concertino-" + UUID().uuidString)
+        let file = dir.appendingPathComponent("payload")
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        } catch { return Transfers(issue: "Could not prepare the transfer test.") }
+        defer { try? FileManager.default.removeItem(at: dir) }
+        do { try Data(repeating: 0, count: bytes).write(to: file) }
+        catch { return Transfers(issue: "Could not prepare the transfer test.") }
+        let control = dir.appendingPathComponent("control").path
+        let socket = dir.appendingPathComponent("https").path
+        let ssh = "/usr/bin/ssh"
+        let login = ["-f", "-N", "-T", "-M", "-S", control, "-o", "ControlPersist=30s",
+                     "-o", "ClearAllForwardings=yes", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+                     "-o", "UpdateHostKeys=no", "-o", "PermitLocalCommand=no", "-o", "ForwardAgent=no",
+                     "-o", "ConnectionAttempts=1", "-o", "ConnectTimeout=5", "-o", "RemoteCommand=none"]
+        guard await run(ssh, config + login + target.sshDestination, timeout: 10, capture: false)?.0 == 0 else {
+            return Transfers(issue: "SSH unavailable. Verify this server is trusted and your SSH key can sign in.")
+        }
+        // Control operations use only our private master, never an existing multiplexed session.
+        let mux = ["-F", "/dev/null", "-S", control, "-O"]
+        let destination = ["--", target.host]
+        let forward = mux + ["forward", "-L", socket + ":speed.cloudflare.com:443"] + destination
+        var result = Transfers()
+        if await run(ssh, forward, timeout: 5)?.0 == 0 {
+            result.downloads = []; result.uploads = []
+            for _ in 0..<VPSSample.attempts {
+                if let value = await transfer(socket: socket) { result.downloads?.append(value) }
+                if let value = await transfer(socket: socket, uploading: file) { result.uploads?.append(value) }
+            }
+            if result.downloads?.isEmpty == true, result.uploads?.isEmpty == true {
+                result.issue = "No transfer to Cloudflare completed through this server."
+            }
+        } else { result.issue = "SSH forwarding is unavailable on this server." }
+        _ = await run(ssh, mux + ["exit"] + destination, timeout: 3)
+        return result
+    }
+
+    public static func test(_ target: VPSEndpoint) async -> VPSSample {
+        await test(target, sshConfiguration: nil)
+    }
+
+    static func test(_ target: VPSEndpoint, sshConfiguration: URL?) async -> VPSSample {
+        let config = sshConfiguration.map { ["-F", $0.path] } ?? []
+        let date = Date()
+        let settings = await run("/usr/bin/ssh", config + ["-G"] + target.sshDestination, timeout: 4)
+        let resolved = destination(settings?.1 ?? "", for: target)
+        async let loss = ping(resolved.host)
+        var timings: [Double] = []
+        for _ in 0..<VPSSample.attempts {
+            if let time = await connect(host: resolved.host, port: resolved.port) { timings.append(time) }
+        }
+        let rates = await measureTransfers(target, config: config)
+        return await VPSSample(id: date, pingLoss: loss, tcpMilliseconds: timings, downloadMbps: rates.downloads,
+                               uploadMbps: rates.uploads, transferIssue: rates.issue)
+    }
+}

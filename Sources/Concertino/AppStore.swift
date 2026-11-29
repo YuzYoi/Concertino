@@ -5,6 +5,7 @@ enum Route: Hashable {
     case profile(Agent)
     case project(String)
     case chats
+    case ip, vps
 }
 
 @MainActor
@@ -19,6 +20,7 @@ final class AppStore: ObservableObject {
     @Published private(set) var ready = false
     @Published var alert: String?
     @Published var toast: String?
+    @Published var libraryVisible = false
     @Published var settingsPresented = false
     @Published var language: AppLanguage {
         didSet { defaults.set(language.rawValue, forKey: "interfaceLanguage") }

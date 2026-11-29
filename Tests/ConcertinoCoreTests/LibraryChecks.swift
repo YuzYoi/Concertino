@@ -35,7 +35,240 @@ private func string(_ tag: Int, _ text: String) -> Data { field(tag, Data(text.u
 private func blob(_ data: Data) -> String { "X'" + data.map { String(format: "%02x", $0) }.joined() + "'" }
 private func sqlString(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: "''") + "'" }
 
+private final class NetworkFixture: URLProtocol {
+    private static let lock = NSLock()
+    private static var attempts: [URL: Int] = [:]
+    private static func nextAttempt(_ url: URL) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        attempts[url, default: 0] += 1
+        return attempts[url]!
+    }
+    static func takeCount(_ url: URL) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return attempts.removeValue(forKey: url) ?? 0
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let url = request.url!
+        let host = url.host ?? ""
+        let ipv4 = #"{"ip":"192.0.2.10","asn":64496,"country":"Example"}"#
+        // The IPv6 provider returns a wrong-family answer, forcing the IPv6-only fallback.
+        let payload = host == "api6.ipify.org" ? #"{"ip":"2001:db8::1"}"# : ipv4
+        let status: Int
+        if host == "warmup.test", request.httpMethod == "HEAD" {
+            let attempt = Self.nextAttempt(url)
+            if url.path.hasPrefix("/timeout/"), attempt == 3 {
+                client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
+                return
+            }
+            if url.path.hasPrefix("/refused/"), attempt == 4 { status = 429 }
+            else if url.path.hasPrefix("/median/") {
+                // The median is the first timed request (201), not the initial warm-up (204) or last sample.
+                let samples = [(0.40, 204), (0.14, 201), (0.01, 202), (0.29, 203)]
+                let sample = samples[min(attempt - 1, samples.count - 1)]
+                Thread.sleep(forTimeInterval: sample.0)
+                status = sample.1
+            } else { status = 200 }
+        } else { status = request.httpMethod == "HEAD" ? 403 : 200 }
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(payload.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+private final class QualityFixture: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let url = request.url!
+        let payload: String
+        switch url.host {
+        case "rdap.org":
+            payload = #"{"objectClassName":"ip network","name":"EXAMPLE-HOSTING","country":"SG","startAddress":"192.0.2.0","endAddress":"192.0.2.255"}"#
+        case "ipinfo.io":
+            let ip = url.pathComponents[1]
+            payload = #"{"ip":"\#(ip)","city":"Tokyo","country":"JP","anycast":\#(ip == "192.0.2.9")}"#
+        case "stat.ripe.net":
+            let ip = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "resource" }?.value ?? ""
+            if url.path.contains("/network-info/") {
+                let asns: [String]
+                switch ip {
+                case "192.0.2.8": asns = ["64496", "64497", "64496"]
+                case "192.0.2.10": asns = ["64498"]
+                case "192.0.2.11": asns = ["64499"]
+                default: asns = ["64496"]
+                }
+                payload = #"{"data":{"prefix":"192.0.2.0/24","asns":\#(asns)}}"#
+            } else if url.path.contains("/rpki-validation/") {
+                let status = ["64496": "valid", "64497": "invalid_asn", "64498": "unknown"][ip] ?? "valid"
+                let prefix = ip == "64499" ? "192.0.0.0/16" : "192.0.2.0/24"
+                payload = #"{"data":{"resource":"\#(ip)","prefix":"\#(prefix)","status":"\#(status)"}}"#
+            } else if url.path.contains("/rir/") {
+                let time = ISO8601DateFormatter().string(from: Date())
+                payload = #"{"data":{"latest":"\#(time)","rirs":[{"resource":"192.0.2.0/24","country":"SG","status":"ALLOCATED","last_time":"\#(time)"}]}}"#
+            } else {
+                payload = #"{"data":{"located_resources":[{"resource":"\#(ip)/32","unknown_percentage":0,"locations":[{"country":"JP","covered_percentage":100}]}]}}"#
+            }
+        case "ip-ranges.amazonaws.com":
+            payload = #"{"prefixes":[{"service":"EC2","ip_prefix":"198.51.100.0/24"}]}"#
+        case "www.gstatic.com":
+            payload = #"{"prefixes":[{"service":"Google Cloud","ipv4Prefix":"203.0.113.0/24"}]}"#
+        case "isc.sans.edu":
+            let ip = url.lastPathComponent
+            payload = ip == "192.0.2.8" ? "{}" : #"{"ip":{"number":"\#(ip)","count":null,"maxdate":null}}"#
+        case "raw.githubusercontent.com":
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
+            payload = "# IPsum Threat Intelligence Feed\n# Last update: " + formatter.string(from: Date()) + "\n192.0.2.6\t2\n"
+        case "www.spamhaus.org":
+            let range = url.lastPathComponent == "drop_v6.json" ? "2001:db8:1::/48" : "192.0.2.128/25"
+            payload = "{\"cidr\":\"\(range)\"}\n{\"type\":\"metadata\",\"timestamp\":\(Int(Date().timeIntervalSince1970)),\"records\":1}\n"
+        default: payload = ""
+        }
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(payload.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
 private enum LibraryChecks {
+    static func network() async throws {
+        let api = URLSessionConfiguration.ephemeral
+        api.protocolClasses = [NetworkFixture.self]
+        let session = URLSession(configuration: api)
+        defer { session.invalidateAndCancel() }
+        let address4 = await NetworkDiagnostics.address(.v4, using: session)
+        let address6 = await NetworkDiagnostics.address(.v6, using: session)
+        try check(address4?.0.asn == 64496 && address4?.1 == "IP.SB" && address6?.1 == "ipify" &&
+                  address6?.0.ip == "2001:db8::1", "address families, metadata and fallback")
+        let geo = Ping0Exit(data: Data("2001:db8::1\r\nExample region\r\nAS64496\r\nExample ISP\r\n".utf8), family: .v6)
+        try check(geo?.matches("2001:db8:0:0:0:0:0:1", family: .v6) == true && geo?.organization == "Example ISP" &&
+                  geo?.matches("2001:db8::2", family: .v6) == false, "attribute Ping0 results to the reported exit")
+        try check(Ping0Exit(data: Data("192.0.2.1\nExample\nAS64496\nExample".utf8), family: .v6) == nil &&
+                  Ping0Exit(data: Data("<html>Unavailable</html>".utf8), family: .v4) == nil, "validate Ping0 families and payloads")
+        let response = await NetworkDiagnostics.responseTime(NetworkDiagnostics.sites[0].url, using: session)
+        try check(response?.status == 403 && response?.successfulMilliseconds == nil, "no successful timing for a rejected request")
+        try check(HTTPReading(milliseconds: 1200, status: 204).successfulMilliseconds == 1200 &&
+                  HTTPReading(milliseconds: 71, status: 302).successfulMilliseconds == 71 &&
+                  HTTPReading(milliseconds: 200, status: 503).successfulMilliseconds == nil, "show timings only for successful or redirect responses")
+        func fixtureURL(_ name: String) -> URL {
+            URL(string: "https://warmup.test/" + name + "/" + UUID().uuidString)!
+        }
+        let medianURL = fixtureURL("median")
+        let median = await NetworkDiagnostics.responseTime(medianURL, using: session)
+        try check(NetworkFixture.takeCount(medianURL) == 4 && median?.status == 201,
+                  "discard warm-up and select the median of exactly three timed HEAD requests")
+        let refusedURL = fixtureURL("refused")
+        let refused = await NetworkDiagnostics.responseTime(refusedURL, using: session)
+        try check(NetworkFixture.takeCount(refusedURL) == 4 && refused?.status == 429 && refused?.successfulMilliseconds == nil,
+                  "a rejected sample cannot be masked by earlier successful samples")
+        let timeoutURL = fixtureURL("timeout")
+        let timeout = await NetworkDiagnostics.responseTime(timeoutURL, using: session)
+        try check(NetworkFixture.takeCount(timeoutURL) == 3 && timeout == nil, "a timed-out sample yields no median")
+        try check(response?.signal == .httpError && HTTPReading(milliseconds: 299, status: 200).signal == .fast &&
+                  HTTPReading(milliseconds: 300, status: 200).signal == .moderate &&
+                  HTTPReading(milliseconds: 999, status: 200).signal == .moderate &&
+                  HTTPReading(milliseconds: 1000, status: 200).signal == .slow, "latency thresholds and HTTP error priority")
+        try check(NetworkDiagnostics.sites.map(\.id) == [
+            "google", "youtube", "bilibili", "github", "cloudflare", "chatgpt", "muse", "gemini",
+            "x", "facebook", "threads"
+        ], "only the selected sites are probed")
+        let sites = NetworkDiagnostics.sites
+        let gemini = sites.first { $0.id == "gemini" }
+        try check(gemini?.url.absoluteString == "https://gemini.google.com/generate_204" &&
+                  sites.filter { $0.id != "gemini" }.allSatisfy { $0.url.path == "/robots.txt" },
+                  "ten robots.txt probes and the same-origin Gemini no-content endpoint")
+        try check(Set(sites.map(\.id)).count == sites.count && sites.allSatisfy { $0.url.scheme == "https" },
+                  "unique HTTPS site entries")
+        let qualityAPI = URLSessionConfiguration.ephemeral
+        qualityAPI.protocolClasses = [QualityFixture.self]
+        let qualitySession = URLSession(configuration: qualityAPI)
+        defer { qualitySession.invalidateAndCancel() }
+        let service = IPQualityService()
+        let observed = await service.lookup(ip: "192.0.2.6", using: qualitySession)
+        try check(observed.networkType == .idc && observed.typeSource?.hasPrefix("RDAP") == true && observed.origin == .broadcast,
+                  "type evidence and registration must be address specific")
+        try check(observed.risk.finding == "On %@ lists" && observed.risk.listings == 2, "report corroborating feeds")
+        try check(observed.allocationPrefix == "192.0.2.0/24" && observed.registeredRange == "192.0.2.0 – 192.0.2.255" &&
+                  observed.route?.prefix == "192.0.2.0/24" && observed.route?.authorizations[64496] == .valid,
+                  "retain address-specific registration and validate the observed route")
+        let clear = await service.lookup(ip: "192.0.2.7", using: qualitySession)
+        try check(clear.risk.finding == "No known flags" && clear.risk.sourcesChecked == 3 &&
+                  clear.risk.ipsumPublished != nil && clear.risk.dropPublished != nil, "complete, dated negative finding")
+        let partial = await service.lookup(ip: "192.0.2.8", using: qualitySession)
+        try check(partial.risk.finding == "Partial coverage" && partial.risk.sourcesChecked == 2 &&
+                  partial.route?.origins == [64496, 64497] && partial.route?.authorizations[64497] == .invalidASN,
+                  "report incomplete coverage and distinguish multiple origins with different authorizations")
+        let anycast = await service.lookup(ip: "192.0.2.9", using: qualitySession)
+        try check(anycast.anycast && anycast.origin == .conflicting && anycast.ipinfoCountry == nil,
+                  "anycast cannot certify a single native country")
+        let unsigned = await service.lookup(ip: "192.0.2.10", using: qualitySession)
+        let mismatch = await service.lookup(ip: "192.0.2.11", using: qualitySession)
+        try check(unsigned.route?.authorizations[64498] == .noRecord && mismatch.route?.authorizations.isEmpty == true,
+                  "distinguish missing authorization from a response for the wrong prefix")
+        let high = await service.lookup(ip: "192.0.2.255", using: qualitySession)
+        try check(high.risk.finding == "Blocklisted range", "a DROP match is independent evidence")
+        let aws = await service.lookup(ip: "198.51.100.3", using: qualitySession)
+        let gcp = await service.lookup(ip: "203.0.113.4", using: qualitySession)
+        try check(aws.networkType == .idc && aws.typeSource == "Amazon EC2" && gcp.networkType == .idc && gcp.typeSource == "Google Cloud" && aws.origin == nil,
+                  "published infrastructure ranges and mismatched RDAP responses")
+        try check(aws.route == nil, "ignore a route outside the queried address")
+        var origin = observed
+        origin.allocated = "JP"
+        try check(origin.origin == .conflicting, "different allocation and assignment countries are ambiguous")
+        origin.registered = "JP"
+        try check(origin.origin == .native, "concordant registration and geolocation")
+        origin.maxmindCountry = "US"
+        try check(origin.origin == .conflicting, "geolocation disagreement is not a broadcast classification")
+        origin.maxmindCountry = nil
+        try check(origin.origin == nil, "one geolocation source is insufficient")
+        origin.maxmindCountry = "JP"
+        origin.registered = nil
+        try check(origin.origin == nil, "a failed specific registration cannot certify native status")
+        let local = try VPSEndpoint(host: "192.0.2.6")
+        try check(IPQualityService.savedVPS(ip: "192.0.2.6", servers: [local]) == local &&
+                  IPQualityService.savedVPS(ip: "192.0.2.7", servers: [local]) == nil, "only the saved VPS itself matches")
+        try check(IPQualityService.registeredType("Broadband and hosting") == nil &&
+                  IPQualityService.registeredType("No residential use") == nil &&
+                  IPQualityService.registeredType("metadata center") == nil &&
+                  IPQualityService.registeredType("Transit") == nil && IPQualityService.registeredType("Broadband LTE") == .isp, "ambiguous network descriptions stay unknown")
+        let now = ISO8601DateFormatter().date(from: "2026-11-29T00:00:00Z")!
+        func recent(_ date: String, number: String = "192.0.2.6") -> Bool? {
+            let data = Data(#"{"ip":{"number":"\#(number)","count":2,"maxdate":"\#(date)"}}"#.utf8)
+            return IPQualityService.parseISC(data, ip: "192.0.2.6", now: now)?.recent
+        }
+        try check(recent("2026-11-29") == true && recent("2026-10-31") == true && recent("2026-10-30") == false &&
+                  recent("2026-11-30") == nil && recent("2026-11-29", number: "192.0.2.7") == nil, "ISC coverage and observation window")
+        try check(ReputationIndex(data: Data("<html>unavailable</html>".utf8)) == nil &&
+                  IPRisk(listings: nil, dropped: nil).finding == nil, "failed feeds do not clear reputation")
+        let target = try VPSEndpoint(host: " Example.COM ")
+        try check(target.name == "example.com" && target.sshDestination == ["--", "example.com"], "host-only SSH defaults")
+        let named = try VPSEndpoint(name: "VPS", host: "[::1]", port: 2222, user: "alice")
+        let decoded = try JSONDecoder().decode(VPSEndpoint.self, from: JSONEncoder().encode(named))
+        try check(named == decoded && named.id == "alice@[::1]:2222", "IPv6 endpoint round trip")
+        for host in ["", "-o", "alice@host", "a/b", "a b", "x:y", "ssh://example.com", "a..b"] {
+            try check((try? VPSEndpoint(host: host)) == nil, "invalid server entry")
+        }
+        let resolved = VPSDiagnostics.destination("hostname 192.0.2.1\nport 2222\n", for: target)
+        try check(resolved.host == "192.0.2.1" && resolved.port == 2222, "honor SSH alias and port")
+        try check(VPSDiagnostics.packetLoss("4 packets transmitted, 3 received, 25.0% packet loss") == 25 &&
+                  VPSDiagnostics.packetLoss("4 transmitted, 0 received, 100.0% packet loss") == 100 &&
+                  VPSDiagnostics.packetLoss("unknown host") == nil, "separate loss from unavailable ping")
+        try check(VPSDiagnostics.transferRate(status: 0, report: "200 4194304 1") == 33.554432 &&
+                  VPSDiagnostics.transferRate(status: 28, report: "200 4194304 15") == nil &&
+                  VPSDiagnostics.transferRate(status: 0, report: "200 1024 0.1") == nil &&
+                  VPSDiagnostics.transferRate(status: 0, report: "403 4194304 1") == nil, "count only completed transfers")
+        try check(VPSSample.median([12, 7, 10, 3]) == 8.5 && VPSSample.median([]) == nil, "median of valid samples")
+    }
+
     static func profileAccents() throws {
         let suite = "io.github.idealstarry.concertino.tests." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
@@ -596,6 +829,7 @@ private enum LibraryChecks {
 @main enum CheckRunner {
     static func main() async {
         do {
+            try await LibraryChecks.network()
             try LibraryChecks.profileAccents()
             try await LibraryChecks.adapters()
             try LibraryChecks.codexSessionVisibility()
@@ -612,6 +846,7 @@ private enum LibraryChecks {
 }
 #else
 final class LibraryTests: XCTestCase {
+    func testNetwork() async throws { try await LibraryChecks.network() }
     func testProfileAccents() throws { try LibraryChecks.profileAccents() }
     func testAdapters() async throws { try await LibraryChecks.adapters() }
     func testCodexSessionVisibility() throws { try LibraryChecks.codexSessionVisibility() }
