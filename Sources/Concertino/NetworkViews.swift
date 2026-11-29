@@ -143,7 +143,7 @@ struct IPAddressBlock: View {
                 Text(verbatim: "IPv4").font(.headline).foregroundStyle(.primary)
             } actions: {
                 if entries.count > 1 {
-                    Menu {
+                    HeaderIconMenu {
                         ForEach(entries, id: \.ip) { entry in
                             Button { selectedIP = entry.ip } label: {
                                 if current?.ip == entry.ip { Label(entry.ip, systemImage: "checkmark") }
@@ -151,20 +151,17 @@ struct IPAddressBlock: View {
                             }
                         }
                     } label: {
-                        Image(systemName: "arrow.left.arrow.right").frame(width: 26, height: 26)
+                        Image(systemName: "arrow.left.arrow.right")
                     }
-                        .menuStyle(.button).menuIndicator(.hidden).headerIconStyle()
-                        .fixedSize()
                         .accessibilityLabel(lang.text("Switch exit address")).help(lang.text("Switch exit address"))
                 }
-                Button {
+                HeaderIconButton {
                     showingEvidence.toggle()
                 } label: {
                     Image(systemName: "info.circle")
                         .font(.system(size: 14))
-                        .frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
                 }
-                .headerIconStyle().disabled(assessment == nil)
+                .disabled(assessment == nil)
                 .accessibilityLabel(lang.text("IP evidence")).help(lang.text("IP evidence"))
                 .popover(isPresented: $showingEvidence) {
                     if let current, let assessment {

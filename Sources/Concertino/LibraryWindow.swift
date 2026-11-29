@@ -14,7 +14,57 @@ enum Surface {
     static let rule = Color.primary.opacity(0.09)
 }
 
-extension View {
+struct HeaderIconButton<Label: View>: View {
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        Button(action: action) {
+            // The native circular bezel sizes itself from its label. Match Refresh's 18 pt box.
+            label().frame(width: 18, height: 18)
+        }
+        .headerIconStyle()
+    }
+}
+
+struct HeaderIconMenu<Content: View, Label: View>: View {
+    @ViewBuilder let content: () -> Content
+    @ViewBuilder let label: () -> Label
+    @Environment(\.locale) private var locale
+    @ViewState private var anchor = NSView()
+
+    init(@ViewBuilder content: @escaping () -> Content, @ViewBuilder label: @escaping () -> Label) {
+        self.content = content
+        self.label = label
+    }
+
+    var body: some View {
+        if #available(macOS 26, *) {
+            HeaderIconButton(action: openMenu, label: label)
+                .background { MenuAnchor(view: anchor).allowsHitTesting(false).accessibilityHidden(true) }
+                .accessibilityAction(.showMenu, openMenu)
+        } else {
+            Menu(content: content, label: label)
+                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(LegacyHeaderIconStyle())
+        }
+    }
+
+    @available(macOS 26, *)
+    private func openMenu() {
+        guard anchor.window != nil else { return }
+        let menu = NSHostingMenu(rootView: content().environment(\.locale, locale))
+        let below = anchor.isFlipped ? anchor.bounds.maxY + 3 : anchor.bounds.minY - 3
+        menu.popUp(positioning: nil, at: NSPoint(x: anchor.bounds.minX, y: below), in: anchor)
+    }
+
+    private struct MenuAnchor: NSViewRepresentable {
+        let view: NSView
+        func makeNSView(context: Context) -> NSView { view }
+        func updateNSView(_ view: NSView, context: Context) {}
+    }
+}
+
+private extension View {
     @ViewBuilder func headerIconStyle() -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26, *) {
@@ -199,7 +249,7 @@ struct LibraryView: View {
     }
 
     private var sidebarToggle: some View {
-        Button { setSidebar(!sidebar) } label: {
+        HeaderIconButton { setSidebar(!sidebar) } label: {
             ZStack {
                 RoundedRectangle(cornerRadius: 2.2).strokeBorder(lineWidth: 1.1)
                 Path { path in
@@ -216,7 +266,7 @@ struct LibraryView: View {
             }
                 .frame(width: 15, height: 12)
         }
-        .headerIconStyle().help(lang.text(sidebar ? "Hide sidebar" : "Show sidebar"))
+        .help(lang.text(sidebar ? "Hide sidebar" : "Show sidebar"))
         .accessibilityLabel(lang.text(sidebar ? "Hide sidebar" : "Show sidebar"))
         .frame(width: toggleWidth, height: 2 * windowControlsCenterY)
     }
@@ -307,18 +357,18 @@ struct LibraryView: View {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
                     if !store.trail.isEmpty {
-                        Button(action: store.back) {
-                            Image(systemName: "chevron.backward").frame(width: 24, height: 26)
+                        HeaderIconButton(action: store.back) {
+                            Image(systemName: "chevron.backward")
                         }
-                        .keyboardShortcut("[", modifiers: .command).headerIconStyle()
+                        .keyboardShortcut("[", modifiers: .command)
                         .help(lang.text("Back")).accessibilityLabel(lang.text("Back"))
                     }
                     Text(lang.text(crumb)).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                     Spacer()
-                    Button(action: refresh) {
+                    HeaderIconButton(action: refresh) {
                         refreshGlyph
                     }
-                    .keyboardShortcut("r").headerIconStyle().disabled(refreshDisabled)
+                    .keyboardShortcut("r").disabled(refreshDisabled)
                     .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
                 }.padding(.leading, sidebar ? 20 : collapsedToggleLeading + toggleWidth + 10)
                     .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2)
