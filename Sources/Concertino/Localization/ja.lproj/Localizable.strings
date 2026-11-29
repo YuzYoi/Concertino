@@ -136,7 +136,7 @@
 "Partial coverage" = "一部データのみ";
 "No recent reports" = "最近の報告なし";
 "SANS ISC (30 days): %@" = "SANS ISC（過去30日間）：%@";
-"Times a second HEAD request to each site after connecting, up to its first response." = "各サイトに接続後、2 回目の HEAD リクエストに最初の応答が返るまでを計測します。";
+"Warms up once, then shows the median of three HTTPS HEAD response times." = "1 回の予備接続後、3 回の HTTPS HEAD リクエストの応答時間の中央値を表示します。";
 "IP type" = "IP の種類";
 "Broadcast IP" = "ブロードキャスト IP";
 "Inconclusive" = "判定保留";

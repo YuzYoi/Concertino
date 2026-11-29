@@ -208,7 +208,10 @@ struct IPAddressBlock: View {
             func scheduleNextSite() {
                 guard let site = remaining.next(), !Task.isCancelled else { return }
                 group.addTask {
-                    .response(site.id, await NetworkDiagnostics.responseTime(site.url, using: session))
+                    // Keep each site's warmed connection for its three samples, then release it.
+                    let probe = URLSession(configuration: session.configuration)
+                    defer { probe.invalidateAndCancel() }
+                    return .response(site.id, await NetworkDiagnostics.responseTime(site.url, using: probe))
                 }
             }
             // Keep the Mac's own request queue out of the timing as much as possible.
@@ -255,7 +258,7 @@ struct NetworkIPView: View {
             IPAddressBlock(servers: servers, observations: measurements.addresses, quality: measurements.quality)
             VStack(alignment: .leading, spacing: 12) {
                 Text(lang.text("HTTPS response time")).font(.headline)
-                    .help(lang.text("Times a second HEAD request to each site after connecting, up to its first response."))
+                    .help(lang.text("Warms up once, then shows the median of three HTTPS HEAD response times."))
                 Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 12) {
                     ForEach(NetworkDiagnostics.sites) { site in
                         let check = measurements.sites[site.id]

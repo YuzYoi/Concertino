@@ -37,13 +37,17 @@ private func sqlString(_ value: String) -> String { "'" + value.replacingOccurre
 
 private final class NetworkFixture: URLProtocol {
     private static let lock = NSLock()
-    private static var pendingWarmups = Set<URL>()
-    private static func warmupStatus(_ url: URL) -> Int {
+    private static var attempts: [URL: Int] = [:]
+    private static func nextAttempt(_ url: URL) -> Int {
         lock.lock()
         defer { lock.unlock() }
-        if pendingWarmups.remove(url) != nil { return 204 }
-        pendingWarmups.insert(url)
-        return 403
+        attempts[url, default: 0] += 1
+        return attempts[url]!
+    }
+    static func takeCount(_ url: URL) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return attempts.removeValue(forKey: url) ?? 0
     }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -55,9 +59,21 @@ private final class NetworkFixture: URLProtocol {
         // The IPv6 provider returns a wrong-family answer, forcing the IPv6-only fallback.
         let payload = host == "api6.ipify.org" ? #"{"ip":"2001:db8::1"}"# : ipv4
         let status: Int
-        if request.httpMethod == "HEAD" {
-            status = host == "warmup.test" ? Self.warmupStatus(url) : 403
-        } else { status = 200 }
+        if host == "warmup.test", request.httpMethod == "HEAD" {
+            let attempt = Self.nextAttempt(url)
+            if url.path.hasPrefix("/timeout/"), attempt == 3 {
+                client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
+                return
+            }
+            if url.path.hasPrefix("/refused/"), attempt == 4 { status = 429 }
+            else if url.path.hasPrefix("/median/") {
+                // The median is the first timed request (201), not the initial warm-up (204) or last sample.
+                let samples = [(0.40, 204), (0.14, 201), (0.01, 202), (0.29, 203)]
+                let sample = samples[min(attempt - 1, samples.count - 1)]
+                Thread.sleep(forTimeInterval: sample.0)
+                status = sample.1
+            } else { status = 200 }
+        } else { status = request.httpMethod == "HEAD" ? 403 : 200 }
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(payload.utf8))
@@ -130,8 +146,20 @@ private enum LibraryChecks {
         try check(HTTPReading(milliseconds: 1200, status: 204).successfulMilliseconds == 1200 &&
                   HTTPReading(milliseconds: 71, status: 302).successfulMilliseconds == 71 &&
                   HTTPReading(milliseconds: 200, status: 503).successfulMilliseconds == nil, "show timings only for successful or redirect responses")
-        let warmed = await NetworkDiagnostics.responseTime(URL(string: "https://warmup.test/" + UUID().uuidString)!, using: session)
-        try check(warmed?.status == 204, "report the second HEAD response and discard the warmup sample")
+        func fixtureURL(_ name: String) -> URL {
+            URL(string: "https://warmup.test/" + name + "/" + UUID().uuidString)!
+        }
+        let medianURL = fixtureURL("median")
+        let median = await NetworkDiagnostics.responseTime(medianURL, using: session)
+        try check(NetworkFixture.takeCount(medianURL) == 4 && median?.status == 201,
+                  "discard warm-up and select the median of exactly three timed HEAD requests")
+        let refusedURL = fixtureURL("refused")
+        let refused = await NetworkDiagnostics.responseTime(refusedURL, using: session)
+        try check(NetworkFixture.takeCount(refusedURL) == 4 && refused?.status == 429 && refused?.successfulMilliseconds == nil,
+                  "a rejected sample cannot be masked by earlier successful samples")
+        let timeoutURL = fixtureURL("timeout")
+        let timeout = await NetworkDiagnostics.responseTime(timeoutURL, using: session)
+        try check(NetworkFixture.takeCount(timeoutURL) == 3 && timeout == nil, "a timed-out sample yields no median")
         try check(response?.signal == .httpError && HTTPReading(milliseconds: 299, status: 200).signal == .fast &&
                   HTTPReading(milliseconds: 300, status: 200).signal == .moderate &&
                   HTTPReading(milliseconds: 999, status: 200).signal == .moderate &&
@@ -141,6 +169,10 @@ private enum LibraryChecks {
             "x", "facebook", "threads"
         ], "only the selected sites are probed")
         let sites = NetworkDiagnostics.sites
+        let gemini = sites.first { $0.id == "gemini" }
+        try check(gemini?.url.absoluteString == "https://gemini.google.com/generate_204" &&
+                  sites.filter { $0.id != "gemini" }.allSatisfy { $0.url.path == "/robots.txt" },
+                  "ten robots.txt probes and the same-origin Gemini no-content endpoint")
         try check(Set(sites.map(\.id)).count == sites.count && sites.allSatisfy { $0.url.scheme == "https" },
                   "unique HTTPS site entries")
         let qualityAPI = URLSessionConfiguration.ephemeral

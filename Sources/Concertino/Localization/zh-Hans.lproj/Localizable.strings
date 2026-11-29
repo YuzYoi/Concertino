@@ -136,7 +136,7 @@
 "Partial coverage" = "数据不全";
 "No recent reports" = "近期无报告";
 "SANS ISC (30 days): %@" = "SANS ISC（近 30 天）：%@";
-"Times a second HEAD request to each site after connecting, up to its first response." = "每个站点先预热连接，再计时第二次 HEAD 请求，收到首次响应即结束。";
+"Warms up once, then shows the median of three HTTPS HEAD response times." = "先预热一次，再显示三次 HTTPS HEAD 请求响应时间的中位数。";
 "IP type" = "IP 类型";
 "Broadcast IP" = "广播 IP";
 "Inconclusive" = "待定";

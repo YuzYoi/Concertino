@@ -49,10 +49,10 @@ public struct NetworkSite: Identifiable, Sendable {
     public let name: String
     public let url: URL
 
-    fileprivate init(_ id: String, _ name: String, _ url: String) {
+    fileprivate init(_ id: String, _ name: String, host: String, path: String = "/robots.txt") {
         self.id = id
         self.name = name
-        self.url = URL(string: url)!
+        self.url = URL(string: "https://" + host + path)!
     }
 }
 
@@ -78,17 +78,17 @@ public struct HTTPReading: Sendable {
 
 public enum NetworkDiagnostics {
     public static let sites = [
-        NetworkSite("google", "Google", "https://www.google.com/generate_204"),
-        NetworkSite("youtube", "YouTube", "https://www.youtube.com/generate_204"),
-        NetworkSite("bilibili", "Bilibili", "https://www.bilibili.com/"),
-        NetworkSite("github", "GitHub", "https://github.com/"),
-        NetworkSite("cloudflare", "Cloudflare", "https://www.cloudflare.com/robots.txt"),
-        NetworkSite("chatgpt", "ChatGPT", "https://chatgpt.com/"),
-        NetworkSite("muse", "Muse", "https://muse.ai/"),
-        NetworkSite("gemini", "Gemini", "https://gemini.google.com/"),
-        NetworkSite("x", "X", "https://x.com/"),
-        NetworkSite("facebook", "Facebook", "https://www.facebook.com/"),
-        NetworkSite("threads", "Threads", "https://www.threads.com/")
+        NetworkSite("google", "Google", host: "www.google.com"),
+        NetworkSite("youtube", "YouTube", host: "www.youtube.com"),
+        NetworkSite("bilibili", "Bilibili", host: "www.bilibili.com"),
+        NetworkSite("github", "GitHub", host: "github.com"),
+        NetworkSite("cloudflare", "Cloudflare", host: "www.cloudflare.com"),
+        NetworkSite("chatgpt", "ChatGPT", host: "chatgpt.com"),
+        NetworkSite("muse", "Muse", host: "muse.ai"),
+        NetworkSite("gemini", "Gemini", host: "gemini.google.com", path: "/generate_204"),
+        NetworkSite("x", "X", host: "x.com"),
+        NetworkSite("facebook", "Facebook", host: "www.facebook.com"),
+        NetworkSite("threads", "Threads", host: "www.threads.com")
     ]
 
     public static func session() -> URLSession {
@@ -137,15 +137,21 @@ public enum NetworkDiagnostics {
         request.httpMethod = "HEAD"
         request.cachePolicy = .reloadIgnoringLocalCacheData
         let delegate = FirstResponse()
-        // As with mihomo unified delay, prime the connection, then time a fresh HEAD to the same origin.
-        guard (try? await session.data(for: request, delegate: delegate)) != nil, !Task.isCancelled else { return nil }
         let clock = ContinuousClock()
-        let start = clock.now
-        guard let (_, response) = try? await session.data(for: request, delegate: delegate),
-              let http = response as? HTTPURLResponse else { return nil }
-        let duration = (clock.now - start).components
-        let ms = Double(duration.seconds) * 1000 + Double(duration.attoseconds) / 1e15
-        return HTTPReading(milliseconds: Int(ms.rounded()), status: http.statusCode)
+        var samples: [HTTPReading] = []
+        for attempt in 0...3 {
+            guard !Task.isCancelled else { return nil }
+            let start = clock.now
+            guard let (_, response) = try? await session.data(for: request, delegate: delegate),
+                  let http = response as? HTTPURLResponse, !Task.isCancelled else { return nil }
+            let duration = (clock.now - start).components
+            let ms = Double(duration.seconds) * 1000 + Double(duration.attoseconds) / 1e15
+            let reading = HTTPReading(milliseconds: Int(ms.rounded()), status: http.statusCode)
+            guard reading.successfulMilliseconds != nil else { return reading }
+            // The first request warms the connection. Only the next three count towards the median.
+            if attempt > 0 { samples.append(reading) }
+        }
+        return samples.sorted { $0.milliseconds < $1.milliseconds }[1]
     }
 }
 

@@ -136,7 +136,7 @@
 "Partial coverage" = "Partial coverage";
 "No recent reports" = "No recent reports";
 "SANS ISC (30 days): %@" = "SANS ISC (30 days): %@";
-"Times a second HEAD request to each site after connecting, up to its first response." = "Times a second HEAD request to each site after connecting, up to its first response.";
+"Warms up once, then shows the median of three HTTPS HEAD response times." = "Warms up once, then shows the median of three HTTPS HEAD response times.";
 "IP type" = "IP type";
 "Broadcast IP" = "Broadcast IP";
 "Inconclusive" = "Inconclusive";
