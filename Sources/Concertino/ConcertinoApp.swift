@@ -106,6 +106,9 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         libraryWindow?.deminiaturize(nil)
         libraryWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        if let window = libraryWindow, window.attachedSheet == nil {
+            window.makeFirstResponder(nil)
+        }
         store.refresh(ifOlderThan: 20)
     }
 
