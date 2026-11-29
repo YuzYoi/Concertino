@@ -343,13 +343,13 @@ private struct LiveRouteNote: View {
 struct TransferColor: ShapeStyle {
     let direction: VPSTransferFlow.Direction
 
-    func resolve(in environment: EnvironmentValues) -> Color {
-        let dark = environment.colorScheme == .dark
+    func resolve(in _: EnvironmentValues) -> Color {
         switch direction {
         case .upload:
-            return dark ? Color(red: 1, green: 0.67, blue: 0.40) : Color(red: 0.68, green: 0.32, blue: 0.04)
+            // Apple Music's mask icon uses #FA233B.
+            return Color(.sRGB, red: 250 / 255, green: 35 / 255, blue: 59 / 255)
         case .download:
-            return dark ? Color(red: 0.45, green: 0.75, blue: 1) : Color(red: 0.08, green: 0.40, blue: 0.68)
+            return .primary
         }
     }
 }
