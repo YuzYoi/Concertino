@@ -121,20 +121,24 @@ struct TokenActivityGrid: View {
     }
 
     private func tooltip(at index: Int) -> some View {
-        let day = activity.dates[index], width: CGFloat = 160, height: CGFloat = 39
+        let day = activity.dates[index], height: CGFloat = 39
         let x = CGFloat(index / 7) * pitch + side / 2
         let y = CGFloat(index % 7) * pitch
+        let availableWidth = gridWidth
+        let top = y >= height + gap ? y - height - gap : min(gridHeight - height, y + side + gap)
         return VStack(alignment: .leading, spacing: 1) {
             Text(dayLabel(day)).font(.caption).foregroundStyle(.secondary)
             Text(usageLabel(day)).font(.system(size: 12, weight: .semibold)).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.75)
         }
-        .padding(.horizontal, 9).frame(width: width, height: height, alignment: .leading)
+        .padding(.horizontal, 9).frame(height: height)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7))
         .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(0.12)) }
         .shadow(color: .black.opacity(0.16), radius: 3, y: 1)
-        .offset(x: min(max(0, x - width / 2), gridWidth - width),
-                y: y >= height + gap ? y - height - gap : min(gridHeight - height, y + side + gap))
+        .visualEffect { content, geometry in
+            let width = geometry.size.width
+            return content.offset(x: min(max(0, x - width / 2), max(0, availableWidth - width)), y: top)
+        }
     }
 }
 
