@@ -75,7 +75,7 @@
 "Usage unavailable" = "暫無用量資料";
 "%@ so far" = "目前已記錄 %@";
 "At least %@" = "至少 %@";
-"%@ tokens in 26 weeks" = "26 週共 %@ 個 token";
+"%@ tokens in %@ weeks" = "%2$@ 週共 %1$@ 個 token";
 "Agent" = "代理程式";
 "All agents" = "所有代理程式";
 "Status" = "狀態";

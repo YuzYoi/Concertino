@@ -7,7 +7,7 @@
 
 ### Token profiles
 
-- See tokens used today and over the last seven days. Hover over a day in the 26-week activity grid for its exact count.
+- See tokens used today and over the last seven days. The activity grid shows more weeks when the sidebar is collapsed. Hover over a day to see its token count.
 - Concertino sums timestamped usage from Codex JSONL logs and Antigravity conversation databases. The grid groups these counts by local date.
 
 ### Project sessions

@@ -2,8 +2,8 @@ import Foundation
 
 public struct TokenActivity: Sendable {
     public enum Coverage { case complete, loading, incomplete }
-    public static let weeks = 26
-    public let dates: [Date]
+    public static let historyWeeks = 52
+    public private(set) var dates: [Date]
     public let asOf: Date
     public let today: Date
     public private(set) var tokens: [Date: Int] = [:]
@@ -17,13 +17,26 @@ public struct TokenActivity: Sendable {
         let today = calendar.startOfDay(for: asOf)
         self.today = today
         let weekday = (calendar.component(.weekday, from: today) + 5) % 7
-        let first = calendar.date(byAdding: .day, value: -((Self.weeks - 1) * 7 + weekday), to: today)!
-        dates = (0..<(7 * Self.weeks)).map { calendar.date(byAdding: .day, value: $0, to: first)! }
+        let first = calendar.date(byAdding: .day, value: -((Self.historyWeeks - 1) * 7 + weekday), to: today)!
+        dates = (0..<(7 * Self.historyWeeks)).map { calendar.date(byAdding: .day, value: $0, to: first)! }
         pendingThrough = today
     }
 
     public var isLoading: Bool { pendingThrough != nil }
     public var isIncomplete: Bool { !uncertain.isEmpty }
+
+    public func recentWeeks(_ count: Int) -> Self {
+        let weeks = min(max(1, count), dates.count / 7)
+        guard weeks < dates.count / 7 else { return self }
+        var visible = self
+        visible.dates = Array(dates.suffix(weeks * 7))
+        let first = visible.dates[0]
+        visible.tokens = tokens.filter { $0.key >= first }
+        visible.uncertain = uncertain.filter { $0 >= first }
+        if let pendingThrough, pendingThrough < first { visible.pendingThrough = nil }
+        return visible
+    }
+
     public func coverage(on day: Date) -> Coverage {
         if let pendingThrough, day <= pendingThrough { return .loading }
         return uncertain.contains(day) ? .incomplete : .complete

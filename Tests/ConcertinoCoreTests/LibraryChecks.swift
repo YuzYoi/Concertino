@@ -776,11 +776,21 @@ private enum LibraryChecks {
                   UsageEvent(date: midnight, tokens: 3, requestID: nil), event, event,
                   UsageEvent(date: now.addingTimeInterval(10), tokens: 200, requestID: nil)], seen: &seen)
         days.remaining(through: nil)
-        try check(days.dates.count == 182 && pacific.component(.weekday, from: days.dates[0]) == 2, "26 local Monday-aligned weeks")
+        try check(days.dates.count == 364 && pacific.component(.weekday, from: days.dates[0]) == 2, "52 local Monday-aligned weeks available")
         try check(days.tokens[pacific.startOfDay(for: beforeMidnight)] == 2 && days.tokens[midnight] == 22 &&
                   days.tokens.values.reduce(0, +) == 25, "local midnight, DST, inclusive history start and request deduplication")
         try check(days.coverage(on: days.today) == .complete && days.tokens[days.today, default: 0] == 0,
                   "readable history can report a genuine zero-token day")
+        let olderDay = days.recentWeeks(42).dates[0]
+        days.add([UsageEvent(date: olderDay, tokens: 11, requestID: nil)], seen: &seen)
+        days.markIncomplete(from: olderDay, through: olderDay)
+        days.remaining(through: olderDay)
+        let narrow = days.recentWeeks(26), wide = days.recentWeeks(42)
+        try check(narrow.dates == Array(wide.dates.suffix(182)) && narrow.today == wide.today &&
+                  narrow.tokens.values.reduce(0, +) == 24 && wide.tokens.values.reduce(0, +) == 35,
+                  "widening adds earlier whole weeks and totals only the displayed dates")
+        try check(!narrow.isLoading && !narrow.isIncomplete && wide.isLoading && wide.isIncomplete,
+                  "unread or unavailable older history only affects summaries that include it")
         let id = "00000000-0000-4000-8000-000000000001"
         for address in ["concertino://session/unknown/" + id, "concertino://session/codex/oops",
                         "concertino://session/antigravity/" + id + "/extra", "https://session/codex/" + id] {

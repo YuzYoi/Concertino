@@ -75,7 +75,7 @@
 "Usage unavailable" = "Usage unavailable";
 "%@ so far" = "%@ so far";
 "At least %@" = "At least %@";
-"%@ tokens in 26 weeks" = "%@ tokens in 26 weeks";
+"%@ tokens in %@ weeks" = "%1$@ tokens in %2$@ weeks";
 "Agent" = "Agent";
 "All agents" = "All agents";
 "Status" = "Status";

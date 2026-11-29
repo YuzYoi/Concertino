@@ -2,21 +2,47 @@ import SwiftUI
 import ConcertinoCore
 
 struct TokenActivityGrid: View {
-    @Environment(\.appLanguage) private var lang
     let activity: TokenActivity
     let tint: Color
-    @ViewState private var hovered: Int?
+    @ViewState private var width: CGFloat = 26 * ActivityGridLayout.pitch + ActivityGridLayout.labelWidth
 
-    private let side: CGFloat = 10
-    private let gap: CGFloat = 3
-    private var pitch: CGFloat { side + gap }
-    private var gridWidth: CGFloat { CGFloat(TokenActivity.weeks) * pitch - gap }
-    private var gridHeight: CGFloat { 7 * pitch - gap }
+    var body: some View {
+        let layout = ActivityGridLayout(width: width)
+        ActivityCalendar(activity: activity.recentWeeks(layout.weeks), tint: tint, layout: layout)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
+    }
+}
+
+private struct ActivityGridLayout {
+    static let side: CGFloat = 10
+    static let gap: CGFloat = 3
+    static let pitch = side + gap
+    static let labelWidth: CGFloat = 15
+    let weeks: Int
+    let gridWidth: CGFloat
+    var columnPitch: CGFloat { weeks > 1 ? (gridWidth - Self.side) / CGFloat(weeks - 1) : Self.pitch }
+    var gridHeight: CGFloat { 7 * Self.pitch - Self.gap }
+
+    init(width: CGFloat) {
+        let available = max(Self.side, width - Self.labelWidth - Self.gap)
+        weeks = min(TokenActivity.historyWeeks, max(1, Int((available + Self.gap) / Self.pitch)))
+        gridWidth = weeks == 1 ? Self.side : available
+    }
+}
+
+private struct ActivityCalendar: View {
+    @Environment(\.appLanguage) private var lang
+    @ViewState private var hovered: Int?
+    let activity: TokenActivity
+    let tint: Color
+    let layout: ActivityGridLayout
     private let thresholds: [Int]
 
-    init(activity: TokenActivity, tint: Color) {
+    init(activity: TokenActivity, tint: Color, layout: ActivityGridLayout) {
         self.activity = activity
         self.tint = tint
+        self.layout = layout
         let positive = activity.tokens.values.filter { $0 > 0 }.sorted()
         thresholds = positive.isEmpty ? [] : [0.25, 0.50, 0.75].map {
             positive[Int(ceil(Double(positive.count) * $0)) - 1]
@@ -49,7 +75,7 @@ struct TokenActivityGrid: View {
         let total = activity.tokens.values.reduce(0, +)
         if activity.isIncomplete && total == 0 { return lang.text("Usage unavailable") }
         let value = total.formatted(.number.notation(.compactName).locale(lang.locale))
-        return lang.text("%@ tokens in 26 weeks", (activity.isIncomplete ? "≥ " : "") + value)
+        return lang.text("%@ tokens in %@ weeks", (activity.isIncomplete ? "≥ " : "") + value, lang.number(layout.weeks))
     }
 
     var body: some View {
@@ -59,11 +85,11 @@ struct TokenActivityGrid: View {
                 Spacer()
                 Text(summary).font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
-            HStack(alignment: .top, spacing: gap) {
-                VStack(spacing: gap) {
+            HStack(alignment: .top, spacing: ActivityGridLayout.gap) {
+                VStack(spacing: ActivityGridLayout.gap) {
                     ForEach(0..<7) { i in
                         Text(i.isMultiple(of: 2) ? activity.dates[i].formatted(.dateTime.weekday(.narrow).locale(lang.locale)) : "").font(.system(size: 8))
-                            .frame(width: 15, height: side)
+                            .frame(width: ActivityGridLayout.labelWidth, height: ActivityGridLayout.side)
                     }
                 }.foregroundStyle(.tertiary).accessibilityHidden(true)
                 grid
@@ -72,16 +98,16 @@ struct TokenActivityGrid: View {
                 Text(activity.dates[0].formatted(.dateTime.month().day().locale(lang.locale)))
                 Spacer()
                 Text(activity.today.formatted(.dateTime.month().day().locale(lang.locale)))
-            }.font(.caption2).foregroundStyle(.secondary).frame(width: 15 + gap + gridWidth)
+            }.font(.caption2).foregroundStyle(.secondary)
         }
         .onDisappear { hovered = nil }
         .onChange(of: activity.dates.first) { _, _ in hovered = nil }
     }
 
     private var grid: some View {
-        HStack(spacing: gap) {
-            ForEach(0..<TokenActivity.weeks, id: \.self) { week in
-                VStack(spacing: gap) {
+        HStack(spacing: layout.columnPitch - ActivityGridLayout.side) {
+            ForEach(0..<layout.weeks, id: \.self) { week in
+                VStack(spacing: ActivityGridLayout.gap) {
                     ForEach(0..<7) { weekday in
                         let index = week * 7 + weekday, day = activity.dates[index]
                         let future = day > activity.today
@@ -90,7 +116,7 @@ struct TokenActivityGrid: View {
                             .overlay {
                                 if index == hovered { RoundedRectangle(cornerRadius: 2.2).strokeBorder(Color.primary.opacity(0.7)) }
                             }
-                            .frame(width: side, height: side)
+                            .frame(width: ActivityGridLayout.side, height: ActivityGridLayout.side)
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(dayLabel(day)).accessibilityValue(usageLabel(day))
                             .accessibilityHidden(future)
@@ -98,7 +124,7 @@ struct TokenActivityGrid: View {
                 }
             }
         }
-        .frame(width: gridWidth, height: gridHeight)
+        .frame(width: layout.gridWidth, height: layout.gridHeight)
         .overlay {
             ActivityPointerRegion { point in
                 let selected = point.flatMap(dayIndex(at:))
@@ -106,26 +132,29 @@ struct TokenActivityGrid: View {
             }.accessibilityHidden(true)
         }
         .overlay(alignment: .topLeading) {
-            if let hovered { tooltip(at: hovered).allowsHitTesting(false).accessibilityHidden(true) }
+            if let hovered, activity.dates.indices.contains(hovered) {
+                tooltip(at: hovered).allowsHitTesting(false).accessibilityHidden(true)
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(lang.text("Daily token usage"))
     }
 
     private func dayIndex(at point: CGPoint) -> Int? {
-        let column = Int(floor((point.x + gap / 2) / pitch))
-        let row = Int(floor((point.y + gap / 2) / pitch))
-        guard (0..<TokenActivity.weeks).contains(column), (0..<7).contains(row) else { return nil }
+        let column = Int(floor((point.x + (layout.columnPitch - ActivityGridLayout.side) / 2) / layout.columnPitch))
+        let row = Int(floor((point.y + ActivityGridLayout.gap / 2) / ActivityGridLayout.pitch))
+        guard (0..<layout.weeks).contains(column), (0..<7).contains(row) else { return nil }
         let index = column * 7 + row
         return activity.dates[index] <= activity.today ? index : nil
     }
 
     private func tooltip(at index: Int) -> some View {
         let day = activity.dates[index], height: CGFloat = 39
-        let x = CGFloat(index / 7) * pitch + side / 2
-        let y = CGFloat(index % 7) * pitch
-        let availableWidth = gridWidth
-        let top = y >= height + gap ? y - height - gap : min(gridHeight - height, y + side + gap)
+        let x = CGFloat(index / 7) * layout.columnPitch + ActivityGridLayout.side / 2
+        let y = CGFloat(index % 7) * ActivityGridLayout.pitch
+        let availableWidth = layout.gridWidth
+        let gap = ActivityGridLayout.gap
+        let top = y >= height + gap ? y - height - gap : min(layout.gridHeight - height, y + ActivityGridLayout.side + gap)
         return VStack(alignment: .leading, spacing: 1) {
             Text(dayLabel(day)).font(.caption).foregroundStyle(.secondary)
             Text(usageLabel(day)).font(.system(size: 12, weight: .semibold)).monospacedDigit()

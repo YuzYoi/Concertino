@@ -75,7 +75,7 @@
 "Usage unavailable" = "使用量を取得できません";
 "%@ so far" = "現在までに %@";
 "At least %@" = "%@ 以上";
-"%@ tokens in 26 weeks" = "26週間で %@ トークン";
+"%@ tokens in %@ weeks" = "%2$@週間で %1$@ トークン";
 "Agent" = "エージェント";
 "All agents" = "すべてのエージェント";
 "Status" = "状態";

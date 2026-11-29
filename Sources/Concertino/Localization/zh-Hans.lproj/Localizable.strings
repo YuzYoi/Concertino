@@ -75,7 +75,7 @@
 "Usage unavailable" = "暂无用量数据";
 "%@ so far" = "目前已记录 %@";
 "At least %@" = "至少 %@";
-"%@ tokens in 26 weeks" = "26 周共 %@ 个 token";
+"%@ tokens in %@ weeks" = "%2$@ 周共 %1$@ 个 token";
 "Agent" = "智能体";
 "All agents" = "全部智能体";
 "Status" = "状态";
