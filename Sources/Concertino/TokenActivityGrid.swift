@@ -7,16 +7,18 @@ struct TokenActivityGrid: View {
     let tint: Color
     @ViewState private var width: CGFloat = 26 * ActivityGridLayout.pitch + ActivityGridLayout.labelWidth
 
-    @ViewState private var offset = 0
+    @ViewState private var page = 0
 
     var body: some View {
         let layout = ActivityGridLayout(width: width)
         let oldest = activity.tokens.keys.min().flatMap { activity.dates.firstIndex(of: $0) } ?? activity.dates.count
         let maxOffset = max(0, (activity.dates.count - oldest + 6) / 7 - layout.weeks)
-        let current = min(offset, maxOffset)
-        let calendar = activity.recentWeeks(layout.weeks, endingWeeksAgo: current)
+        let lastPage = (maxOffset + layout.weeks - 1) / layout.weeks
+        let currentPage = min(page, lastPage)
+        let offset = min(currentPage * layout.weeks, maxOffset)
+        let calendar = activity.recentWeeks(layout.weeks, endingWeeksAgo: offset)
         ActivityCalendar(activity: calendar, tint: tint, environment: environment, layout: layout,
-                         offset: current, maxOffset: maxOffset, navigate: { offset = $0 })
+                         page: currentPage, lastPage: lastPage, navigate: { page = $0 })
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
     }
@@ -45,17 +47,17 @@ private struct ActivityCalendar: View {
     let activity: TokenActivity
     let tint: Color
     let layout: ActivityGridLayout
-    let offset: Int
-    let maxOffset: Int
+    let page: Int
+    let lastPage: Int
     let navigate: (Int) -> Void
     private let borderStrength: Double
     private let thresholds: [Int]
 
     init(activity: TokenActivity, tint: Color, environment: EnvironmentValues, layout: ActivityGridLayout,
-         offset: Int, maxOffset: Int, navigate: @escaping (Int) -> Void) {
+         page: Int, lastPage: Int, navigate: @escaping (Int) -> Void) {
         self.activity = activity
-        self.offset = offset
-        self.maxOffset = maxOffset
+        self.page = page
+        self.lastPage = lastPage
         self.navigate = navigate
         let rgb = tint.resolve(in: environment)
         let luminance = 0.2126 * rgb.linearRed + 0.7152 * rgb.linearGreen + 0.0722 * rgb.linearBlue
@@ -121,13 +123,13 @@ private struct ActivityCalendar: View {
                 grid
             }
             HStack {
-                if maxOffset > 0 {
+                if lastPage > 0 {
                     pageButton(earlier: true)
                 }
                 Text(activity.dates[0].formatted(.dateTime.month().day().locale(lang.locale)))
                 Spacer()
                 Text(min(activity.today, activity.dates.last!).formatted(.dateTime.month().day().locale(lang.locale)))
-                if maxOffset > 0 {
+                if lastPage > 0 {
                     pageButton(earlier: false)
                 }
             }.font(.caption2).foregroundStyle(.secondary)
@@ -139,12 +141,12 @@ private struct ActivityCalendar: View {
     private func pageButton(earlier: Bool) -> some View {
         let title = lang.text(earlier ? "Earlier weeks" : "Later weeks")
         return Button {
-            navigate(earlier ? min(maxOffset, offset + layout.weeks) : max(0, offset - layout.weeks))
+            navigate(earlier ? page + 1 : page - 1)
         } label: {
             Image(systemName: earlier ? "chevron.backward" : "chevron.forward")
                 .frame(width: 18, height: 16).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).disabled(earlier ? offset == maxOffset : offset == 0)
+        .buttonStyle(.plain).disabled(earlier ? page == lastPage : page == 0)
         .help(title).accessibilityLabel(title)
     }
 

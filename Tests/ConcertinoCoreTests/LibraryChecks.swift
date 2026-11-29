@@ -481,6 +481,17 @@ private enum LibraryChecks {
         let partial = await reopened.tokenActivity(for: .codex, in: shifted)
         try check(partial.tokens.values.reduce(0, +) == 237 && partial.isIncomplete,
                   "tokens without dates cannot inflate the next day or be reported as complete")
+        let earlyRequest = sqlNow - 90 * 86400
+        let earlyUsage = field(1, integer(1, earlyRequest)) + field(9, integer(2, 45) + string(11, "early-request"))
+        try database(agFile, "INSERT INTO steps VALUES (2,\(blob(earlyUsage)),NULL);")
+        let later = now.addingTimeInterval(420 * 86400)
+        let oldLibrary = await historyIndex.scan(now: later)
+        let earlyRequestDay = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: Double(earlyRequest)))
+        for reader in [historyIndex, LocalIndex(home: home, activityCacheDirectory: archiveCache)] {
+            let history = await reader.tokenActivity(for: .antigravity, in: oldLibrary)
+            try check(history.tokens[earlyRequestDay] == 45 && history.tokens.values.reduce(0, +) == 200 &&
+                      history.dates.contains(earlyRequestDay), "old Antigravity events extend history on fresh and cached reads")
+        }
         try fm.removeItem(at: agFile)
         let missing = await scanner.scan(now: now)
         try check(missing.profiles[.antigravity]?.issues.isEmpty == true, "skip vanished usage files without a profile warning")
@@ -776,9 +787,9 @@ private enum LibraryChecks {
                   UsageEvent(date: midnight, tokens: 3, requestID: nil), event, event,
                   UsageEvent(date: now.addingTimeInterval(10), tokens: 200, requestID: nil)], seen: &seen)
         days.remaining(through: nil)
-        try check(days.dates.count == 364 && pacific.component(.weekday, from: days.dates[0]) == 2, "52 local Monday-aligned weeks available")
+        try check(days.dates.count == 371 && pacific.component(.weekday, from: days.dates[0]) == 2, "an earlier event adds a whole local Monday-aligned week")
         try check(days.tokens[pacific.startOfDay(for: beforeMidnight)] == 2 && days.tokens[midnight] == 22 &&
-                  days.tokens.values.reduce(0, +) == 25, "local midnight, DST, inclusive history start and request deduplication")
+                  days.tokens.values.reduce(0, +) == 125, "local midnight, DST, events before the indexed start and request deduplication")
         try check(days.coverage(on: days.today) == .complete && days.tokens[days.today, default: 0] == 0,
                   "readable history can report a genuine zero-token day")
         let olderDay = days.recentWeeks(42).dates[0]
