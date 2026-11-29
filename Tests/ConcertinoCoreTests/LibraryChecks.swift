@@ -799,6 +799,22 @@ private enum LibraryChecks {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let observed = Date(timeIntervalSince1970: 1_750_000_000)
+        let mixed = """
+        Gemini Models\tWeekly Limit Remaining\t73%\t2026-12-03T10:42:26Z
+        Claude and GPT models\tWeekly Limit Remaining\t3%
+        Gemini Models\tFive Hour Limit Remaining\t100%\t2026-11-29T11:34:23.123Z
+        """
+        let cli = AntigravityCLI.readings(from: mixed, observed: observed)
+        try check(cli?.map(\.remainingPercent) == [100, 73] && cli?.map(\.minutes) == [300, 10080] &&
+                  cli?.allSatisfy { $0.group == "Gemini" && $0.resets != nil && $0.observed == observed } == true,
+                  "read the Gemini CLI windows with their remaining percentages and reset times")
+        try check(AntigravityCLI.readings(from: "Sign in to continue", observed: observed) == nil &&
+                  AntigravityCLI.readings(from: "Gemini\tWeekly Limit Remaining\t101%", observed: observed) == nil,
+                  "an unsuccessful quota query leaves the saved reading intact")
+        try check(AntigravityCLI.readings(from: "Claude and GPT models\tWeekly Limit Remaining\t12%", observed: observed) == [],
+                  "a valid report with no Gemini window replaces the previous report")
+        try check(AntigravityCLI.readings(from: "gemini\tWeekly Limit Remaining\t0%", observed: observed)?.map(\.remainingPercent) == [0],
+                  "a partial Gemini report preserves a real zero")
         let reset = observed.addingTimeInterval(60)
         let weekly = Quota(minutes: 10080, usedPercent: 70, resets: reset, observed: observed, group: "Gemini", source: "Antigravity CLI")
         let short = Quota(minutes: 300, usedPercent: 10, resets: nil, observed: observed, group: "Gemini", source: "Antigravity.app")

@@ -45,19 +45,24 @@ struct ProfileView: View {
                     Divider()
                     VStack(alignment: .leading, spacing: 10) {
                         Text(lang.text("Usage windows")).font(.headline)
-                        let quotas = store.readings(for: agent, at: Date())
-                        if quotas.isEmpty {
+                        let checked = Date()
+                        let quotas = store.readings(for: agent, at: checked)
+                        if agent == .antigravity || quotas.isEmpty {
                             ForEach(agent.usageWindowMinutes(for: quotas), id: \.self) { minutes in
-                                HStack {
-                                    Text(lang.quotaWindow(minutes))
-                                    Spacer()
-                                    Text("–").foregroundStyle(.secondary)
-                                }.font(.callout)
+                                if let quota = quotas.first(where: { $0.minutes == minutes }) {
+                                    QuotaRow(quota: quota, tint: store.profileColor(for: agent), now: checked,
+                                             cached: !store.geminiReportIsLive)
+                                } else {
+                                    HStack {
+                                        Text(agent == .antigravity ? "Gemini · \(lang.quotaWindow(minutes))" : lang.quotaWindow(minutes))
+                                        Spacer()
+                                        Text("–").foregroundStyle(.secondary)
+                                    }.font(.callout)
+                                }
                             }
                         } else {
                             ForEach(quotas, id: \.self) { quota in
-                                QuotaRow(quota: quota, tint: store.profileColor(for: agent), now: now,
-                                         cached: agent == .antigravity)
+                                QuotaRow(quota: quota, tint: store.profileColor(for: agent), now: checked, cached: false)
                             }
                         }
                     }

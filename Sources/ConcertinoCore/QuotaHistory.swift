@@ -1,6 +1,11 @@
 import Foundation
 
 extension Quota {
+    public static func isGeminiGroup(_ name: String) -> Bool {
+        let group = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return group == "gemini" || group == "gemini models"
+    }
+
     public static func savedAntigravityReadings(in defaults: UserDefaults) -> [Quota] {
         func saved(_ key: String) -> [Quota]? {
             defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([Quota].self, from: $0) }

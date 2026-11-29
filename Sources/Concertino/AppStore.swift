@@ -27,6 +27,11 @@ final class AppStore: ObservableObject {
     }
     @Published private(set) var pairs: Set<SessionPair>
     private let savedAntigravityQuotas: [Quota]
+    private static let geminiReportKey = "antigravityGeminiCLIQuota"
+    @Published private var geminiReport: [Quota]?
+    @Published private(set) var geminiReportIsLive = false
+    private var quotaRefreshInFlight = false
+    private var lastQuotaAttempt: Date?
     @Published private var profileAccents: [Agent: ProfileAccent]
     @Published private(set) var activity: [Agent: TokenActivity] = [:]
     private var readingActivity: Set<Agent> = []
@@ -47,6 +52,7 @@ final class AppStore: ObservableObject {
         })
         pairs = SessionLinks.pairs(in: defaults)
         savedAntigravityQuotas = Quota.savedAntigravityReadings(in: defaults)
+        geminiReport = defaults.data(forKey: Self.geminiReportKey).flatMap { try? JSONDecoder().decode([Quota].self, from: $0) }
     }
     func profileAccent(for agent: Agent) -> ProfileAccent {
         profileAccents[agent] ?? ProfileAccent()
@@ -76,6 +82,7 @@ final class AppStore: ObservableObject {
     private func showActivity(_ result: TokenActivity, for agent: Agent) { activity[agent] = result }
 
     func refresh(ifOlderThan age: TimeInterval = 0) {
+        refreshGeminiQuota(force: age == 0)
         guard !loading, !ready || Date().timeIntervalSince(library.refreshed) >= age else { return }
         loading = true
         Task {
@@ -93,6 +100,22 @@ final class AppStore: ObservableObject {
             ready = true
             loading = false
             if let id = pendingID { pendingID = nil; openInLibrary(id) }
+        }
+    }
+    private func refreshGeminiQuota(force: Bool) {
+        let now = Date()
+        guard !quotaRefreshInFlight else { return }
+        if !force, let lastQuotaAttempt, now.timeIntervalSince(lastQuotaAttempt) < 300 { return }
+        quotaRefreshInFlight = true
+        lastQuotaAttempt = now
+        Task {
+            let report = await Task.detached(priority: .utility) { AntigravityCLI.fetch() }.value
+            if let report {
+                geminiReport = report
+                if let data = try? JSONEncoder().encode(report) { defaults.set(data, forKey: Self.geminiReportKey) }
+            }
+            geminiReportIsLive = report != nil
+            quotaRefreshInFlight = false
         }
     }
     func select(_ new: Route?) {
@@ -161,7 +184,9 @@ final class AppStore: ObservableObject {
         var latest: [String: Quota] = [:]
         var recorded = library.profiles[agent]?.quotas ?? []
         if agent == .antigravity {
-            recorded += savedAntigravityQuotas
+            recorded = (geminiReport ?? (recorded + savedAntigravityQuotas)).filter {
+                Quota.isGeminiGroup($0.group) && [300, 10080].contains($0.minutes)
+            }
         }
         for item in recorded where item.observed <= date && (0...100).contains(item.usedPercent) {
             let key = "\(item.minutes)/\(item.displayGroup.lowercased())"
@@ -189,11 +214,7 @@ extension Quota {
     }
 
     var displayGroup: String {
-        switch group.lowercased() {
-        case "gemini models": return "Gemini"
-        case "claude and gpt models", "claude and gpt": return "Claude & GPT"
-        default: return group
-        }
+        Quota.isGeminiGroup(group) ? "Gemini" : group
     }
 }
 

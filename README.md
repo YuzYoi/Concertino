@@ -2,8 +2,8 @@
 
 ### Menu bar quotas
 
-- The menu and profile show the percentage of quota left, rounded to a whole number. Codex shows its weekly window and any reported five-hour window. Antigravity shows both windows by model group. A dash marks an unavailable menu reading.
-- Codex reports limits in its session logs. Antigravity uses saved readings on this Mac, including existing CodexBar history when available. The menu shows the observation time and clears the percentage when its window ends. The profile retains the last reading.
+- The menu and profile show the percentage of quota left, rounded to a whole number. Codex shows its weekly window and any reported five-hour window. Antigravity shows the Gemini five-hour and weekly windows.
+- Codex reports limits in its session logs. Concertino runs the installed Antigravity CLI’s `agy -p /usage` on refresh, with automatic checks spaced at least five minutes apart. If a check fails, the last Gemini reading keeps its original timestamp. An expired reading shows a dash in the menu and is labeled as a previous window in the profile.
 
 ### Token profiles
 
