@@ -154,3 +154,9 @@
 "SSH unavailable. Verify this server is trusted and your SSH key can sign in." = "SSH に接続できません。この Mac でサーバーを信頼し、SSH 鍵でログインできるか確認してください。";
 "SSH forwarding is unavailable on this server." = "このサーバーで SSH ポート転送を開始できません。";
 "No transfer to Cloudflare completed through this server." = "このサーバーを経由する Cloudflare への転送は、いずれも完了しませんでした。";
+"General" = "一般サイト";
+"Fast · under 300 ms" = "高速 · 300 ミリ秒未満";
+"Moderate · 300–999 ms" = "中速 · 300～999 ミリ秒";
+"Slow · 1,000 ms or more" = "低速 · 1,000 ミリ秒以上";
+"Social" = "ソーシャル";
+"Ping0 report" = "Ping0 レポート";

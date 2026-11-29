@@ -18,13 +18,94 @@ public struct ExitAddress: Decodable, Sendable {
     public let organization: String?
 }
 
+public struct Ping0Exit: Sendable {
+    public let ip: String
+    public let location: String?
+    public let asn: String?
+    public let organization: String?
+
+    public static func report(for ip: String) -> URL? {
+        guard IPFamily.allCases.contains(where: { $0.accepts(ip) }) else { return nil }
+        return URL(string: "https://ping0.cc/ip/" + ip)
+    }
+
+    public func matches(_ other: String, family: IPFamily) -> Bool {
+        // IPv6 permits several equivalent textual representations.
+        family == .v4 ? IPv4Address(ip) == IPv4Address(other) : IPv6Address(ip) == IPv6Address(other)
+    }
+
+    // /geo is a four-line plain text response, sometimes served with a text/html MIME type.
+    init?(data: Data, family: IPFamily) {
+        guard data.count < 4096, let text = String(data: data, encoding: .utf8) else { return nil }
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard lines.count >= 4, family.accepts(lines[0]), !lines.prefix(4).contains(where: { $0.contains("<") }) else { return nil }
+        func field(_ value: String) -> String? { value.isEmpty || value == "-" ? nil : value }
+        ip = lines[0]
+        location = field(lines[1])
+        asn = field(lines[2])
+        organization = field(lines[3])
+    }
+}
+
+public struct NetworkSite: Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let url: URL
+
+    fileprivate init(_ id: String, _ name: String, _ url: String) {
+        self.id = id
+        self.name = name
+        self.url = URL(string: url)!
+    }
+}
+
+public struct SiteGroup: Identifiable, Sendable {
+    public let name: String
+    public let sites: [NetworkSite]
+    public var id: String { name }
+}
+
+public struct HTTPReading: Sendable {
+    public let milliseconds: Int
+    public let status: Int
+
+    public enum Signal { case fast, moderate, slow, httpError }
+
+    public var signal: Signal {
+        guard (200..<400).contains(status) else { return .httpError }
+        switch milliseconds {
+        case ..<300: return .fast
+        case ..<1000: return .moderate
+        default: return .slow
+        }
+    }
+}
+
 public enum NetworkDiagnostics {
-    public static let sites = [
-        ("Bilibili", URL(string: "https://www.bilibili.com/")!),
-        ("Taobao", URL(string: "https://www.taobao.com/")!),
-        ("GitHub", URL(string: "https://github.com/")!),
-        ("Cloudflare", URL(string: "https://www.cloudflare.com/robots.txt")!)
+    public static let siteGroups = [
+        SiteGroup(name: "General", sites: [
+            NetworkSite("google", "Google", "https://www.google.com/"),
+            NetworkSite("bilibili", "Bilibili", "https://www.bilibili.com/"),
+            NetworkSite("github", "GitHub", "https://github.com/"),
+            NetworkSite("cloudflare", "Cloudflare", "https://www.cloudflare.com/robots.txt")
+        ]),
+        SiteGroup(name: "AI", sites: [
+            NetworkSite("chatgpt", "ChatGPT", "https://chatgpt.com/"),
+            NetworkSite("muse", "Muse", "https://muse.ai/"),
+            NetworkSite("gemini", "Gemini", "https://gemini.google.com/"),
+            NetworkSite("claude", "Claude", "https://claude.ai/"),
+            NetworkSite("grok", "Grok", "https://grok.com/")
+        ]),
+        SiteGroup(name: "Social", sites: [
+            NetworkSite("x", "X", "https://x.com/"),
+            NetworkSite("facebook", "Facebook", "https://www.facebook.com/"),
+            NetworkSite("instagram", "Instagram", "https://www.instagram.com/"),
+            NetworkSite("tiktok", "TikTok", "https://www.tiktok.com/"),
+            NetworkSite("threads", "Threads", "https://www.threads.com/")
+        ])
     ]
+    public static let sites = siteGroups.flatMap(\.sites)
 
     public static func session() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
@@ -52,13 +133,21 @@ public enum NetworkDiagnostics {
         return nil
     }
 
-    public static func responseTime(_ url: URL, using session: URLSession) async -> (milliseconds: Int, status: Int)? {
+    public static func ping0(_ family: IPFamily, using session: URLSession) async -> Ping0Exit? {
+        let host = family == .v4 ? "ipv4.ping0.cc" : "ipv6.ping0.cc"
+        guard let (data, response) = try? await session.data(from: URL(string: "https://" + host + "/geo")!),
+              let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else { return nil }
+        return Ping0Exit(data: data, family: family)
+    }
+
+    public static func responseTime(_ url: URL, using session: URLSession) async -> HTTPReading? {
         var request = URLRequest(url: url)
         request.httpMethod = "HEAD"
         let start = ProcessInfo.processInfo.systemUptime
         guard let (_, response) = try? await session.data(for: request),
               let http = response as? HTTPURLResponse else { return nil }
-        return (Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded()), http.statusCode)
+        let elapsed = ProcessInfo.processInfo.systemUptime - start
+        return HTTPReading(milliseconds: Int((elapsed * 1000).rounded()), status: http.statusCode)
     }
 }
 

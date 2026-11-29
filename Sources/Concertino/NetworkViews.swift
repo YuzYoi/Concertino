@@ -35,7 +35,8 @@ private struct NetworkPage<Actions: View, Content: View>: View {
 struct NetworkIPView: View {
     private enum Reading {
         case address(IPFamily, ExitAddress?, String?)
-        case response(String, Int?, Int?)
+        case ping0(IPFamily, Ping0Exit?)
+        case response(String, HTTPReading?)
     }
 
     @Environment(\.appLanguage) private var lang
@@ -43,43 +44,27 @@ struct NetworkIPView: View {
     let visible: Bool
     @ViewState private var addresses: [IPFamily: ExitAddress] = [:]
     @ViewState private var sources: [IPFamily: String] = [:]
-    @ViewState private var times: [String: Int] = [:]
-    @ViewState private var codes: [String: Int] = [:]
+    @ViewState private var ping0: [IPFamily: Ping0Exit] = [:]
+    @ViewState private var readings: [String: HTTPReading] = [:]
     @ViewState private var finished: Set<String> = []
     @ViewState private var updated: Date?
 
     var body: some View {
         NetworkPage(destination: .ip) {
-            if finished.count < IPFamily.allCases.count + NetworkDiagnostics.sites.count {
+            if finished.count < 2 * IPFamily.allCases.count + NetworkDiagnostics.sites.count {
                 ProgressView().controlSize(.small).accessibilityLabel(lang.text("Checking network"))
             }
         } content: {
             ForEach(IPFamily.allCases, id: \.self) { family in
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(verbatim: family.rawValue).font(.headline)
-                    if let entry = addresses[family] {
-                        Text(verbatim: entry.ip).font(.system(.body, design: .monospaced)).textSelection(.enabled)
-                        let details = [entry.city, entry.country, entry.isp ?? entry.organization, entry.asn.map { "AS\($0)" }]
-                        Text(verbatim: (details.compactMap { $0 } + [sources[family]].compactMap { $0 }).joined(separator: " · "))
-                            .font(.caption).foregroundStyle(.secondary)
-                    } else {
-                        Text(finished.contains(family.rawValue) ? lang.text("Unavailable") : "…").foregroundStyle(.secondary)
-                    }
-                }
+                addressBlock(family)
             }
             Divider()
             VStack(alignment: .leading, spacing: 12) {
                 Text(lang.text("HTTPS response time")).font(.headline)
-                ForEach(NetworkDiagnostics.sites, id: \.0) { name, _ in
-                    HStack {
-                        Text(verbatim: name)
-                        Spacer()
-                        if let ms = times[name], let code = codes[name] {
-                            if code >= 400 { Text(verbatim: "HTTP \(code)").font(.caption).foregroundStyle(.secondary) }
-                            Text(verbatim: "\(ms) ms").monospacedDigit()
-                        } else {
-                            Text(finished.contains(name) ? lang.text("Unavailable") : "…").foregroundStyle(.secondary)
-                        }
+                ForEach(NetworkDiagnostics.siteGroups) { group in
+                    Text(lang.text(group.name)).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    ForEach(group.sites) { site in
+                        WebsiteResponseRow(site: site, reading: readings[site.id], finished: finished.contains(site.id))
                     }
                 }
             }
@@ -94,31 +79,76 @@ struct NetworkIPView: View {
         }
     }
 
+    private func addressBlock(_ family: IPFamily) -> some View {
+        let observed = ping0[family]
+        let alternative = addresses[family]
+        let ip = observed?.ip ?? alternative?.ip
+        let complete = finished.contains(family.rawValue) && finished.contains("ping0-" + family.rawValue)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(verbatim: family.rawValue).font(.headline)
+                Spacer()
+                if let ip, let report = Ping0Exit.report(for: ip) {
+                    Link(destination: report) {
+                        HStack(spacing: 3) {
+                            Text(lang.text("Ping0 report"))
+                            Image(systemName: "arrow.up.right").accessibilityHidden(true)
+                        }
+                    }.font(.caption)
+                }
+            }
+            if let ip {
+                Text(verbatim: ip).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                if let observed {
+                    let details = [observed.location, observed.asn, observed.organization].compactMap { $0 }
+                    Text(verbatim: (details + ["Ping0"]).joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                }
+                if let entry = alternative, observed?.matches(entry.ip, family: family) != true {
+                    let details = [observed == nil ? nil : entry.ip, entry.city, entry.country,
+                                   entry.isp ?? entry.organization, entry.asn.map { "AS\($0)" }, sources[family]]
+                    Text(verbatim: details.compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            } else {
+                Text(complete ? lang.text("Unavailable") : "…").foregroundStyle(.secondary)
+            }
+        }
+    }
+
     @MainActor private func measure() async {
         let session = NetworkDiagnostics.session()
         defer { session.invalidateAndCancel() }
         finished = []; updated = nil
-        addresses = [:]; times = [:]; codes = [:]; sources = [:]
+        addresses = [:]; ping0 = [:]; readings = [:]; sources = [:]
         await withTaskGroup(of: Reading.self) { group in
             for family in IPFamily.allCases {
+                group.addTask { .ping0(family, await NetworkDiagnostics.ping0(family, using: session)) }
                 group.addTask {
                     let result = await NetworkDiagnostics.address(family, using: session)
                     return .address(family, result?.0, result?.1)
                 }
             }
-            for (name, url) in NetworkDiagnostics.sites {
+            var remaining = NetworkDiagnostics.sites.makeIterator()
+            func scheduleNextSite() {
+                guard let site = remaining.next(), !Task.isCancelled else { return }
                 group.addTask {
-                    let result = await NetworkDiagnostics.responseTime(url, using: session)
-                    return .response(name, result?.milliseconds, result?.status)
+                    .response(site.id, await NetworkDiagnostics.responseTime(site.url, using: session))
                 }
             }
+            // Keep the Mac's own request queue out of the timing as much as possible.
+            for _ in 0..<4 { scheduleNextSite() }
             for await result in group {
                 guard !Task.isCancelled else { return }
                 switch result {
                 case let .address(family, value, source):
                     addresses[family] = value; sources[family] = source; finished.insert(family.rawValue)
-                case let .response(name, ms, code):
-                    times[name] = ms; codes[name] = code; finished.insert(name)
+                case let .ping0(family, observation):
+                    ping0[family] = observation
+                    finished.insert("ping0-" + family.rawValue)
+                case let .response(id, reading):
+                    readings[id] = reading
+                    finished.insert(id)
+                    scheduleNextSite()
                 }
             }
         }
@@ -205,8 +235,12 @@ struct NetworkVPSView: View {
                         Menu {
                             Button(lang.text("Edit")) { selected = server; editing = true }
                             Button(lang.text("Remove"), role: .destructive) { removing = server }
-                        } label: { Image(systemName: "ellipsis") }
-                            .menuStyle(.borderlessButton).fixedSize().disabled(store.testing == server.id)
+                        } label: {
+                            Image(systemName: "ellipsis").frame(width: 26, height: 26)
+                        }
+                            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(HeaderIconStyle())
+                            .fixedSize().disabled(store.testing == server.id)
+                            .help(lang.text("Server options"))
                             .accessibilityLabel(lang.text("Server options"))
                     }
                     Text(verbatim: server.id).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)

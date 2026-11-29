@@ -15,7 +15,7 @@ extension View {
     }
 }
 
-private struct HeaderIconStyle: ButtonStyle {
+struct HeaderIconStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @ViewState private var hovered = false
 
