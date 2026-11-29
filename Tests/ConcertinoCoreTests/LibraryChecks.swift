@@ -220,6 +220,24 @@ private enum LibraryChecks {
         let sandbox = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: sandbox, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: sandbox) }
+        let sshConfig = sandbox.appendingPathComponent("ssh_config")
+        try """
+            Host ProdBox
+                HostName 192.0.2.17
+                Port 2222
+                User fixture
+            Host prodbox
+                HostName 192.0.2.18
+                Port 2200
+            """.write(to: sshConfig, atomically: true, encoding: .utf8)
+        for (alias, host, port) in [("ProdBox", "192.0.2.17", 2222), ("prodbox", "192.0.2.18", 2200)] {
+            let entry = try VPSEndpoint(host: alias)
+            let saved = try JSONDecoder().decode(VPSEndpoint.self, from: JSONEncoder().encode(entry))
+            guard let (status, output) = await VPSDiagnostics.run("/usr/bin/ssh", ["-G", "-F", sshConfig.path] + saved.sshDestination, timeout: 4),
+                  status == 0 else { throw CheckFailed("could not read the fixture SSH configuration") }
+            let resolved = VPSDiagnostics.destination(output, for: saved)
+            try check(resolved.host == host && resolved.port == UInt16(port), "SSH must match the case of the persisted alias")
+        }
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let profile = sandbox.appendingPathComponent("profile.yaml")
         let probe = VPSRouteProbe(script: root.appendingPathComponent("Sources/Concertino/Probe/vps_routes.rb"),
@@ -361,7 +379,7 @@ private enum LibraryChecks {
         let savedAlias = try JSONDecoder().decode(VPSEndpoint.self, from: JSONEncoder().encode(alias))
         try check(savedAlias.sshDestination == ["--", "qa_vps"],
                   "OpenSSH aliases with underscores are accepted only in the SSH host field")
-        try check(target.name == "example.com" && target.sshDestination == ["--", "example.com"], "host-only SSH defaults")
+        try check(target.name == "Example.COM" && target.sshDestination == ["--", "Example.COM"], "trim dotted SSH hosts without changing their case")
         let named = try VPSEndpoint(name: "VPS", host: "[::1]", port: 2222, user: "alice")
         let decoded = try JSONDecoder().decode(VPSEndpoint.self, from: JSONEncoder().encode(named))
         try check(named == decoded && named.id == "alice@[::1]:2222", "IPv6 endpoint round trip")

@@ -5,9 +5,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+CONFIG_ROOTS = ("/etc/sing-box", "/usr/local/etc/sing-box", "/etc/xray", "/usr/local/etc/xray")
+
 
 def inbounds(config):
+    if not isinstance(config, dict) or not isinstance(config.get("inbounds", []), list):
+        raise ValueError("Invalid inbound configuration")
     for row in config.get("inbounds", []):
+        if not isinstance(row, dict):
+            continue
         protocol = row.get("type") or row.get("protocol")
         port = row.get("listen_port", row.get("port"))
         if protocol in ("anytls", "vless") and str(port).isascii() and str(port).isdigit():
@@ -15,15 +21,20 @@ def inbounds(config):
                 yield protocol, int(port)
 
 
-def discover():
+def discover(roots=CONFIG_ROOTS):
     routes = set()
     inspected = False
-    for root in ("/etc/sing-box", "/usr/local/etc/sing-box", "/etc/xray", "/usr/local/etc/xray"):
+    for root in roots:
         for folder in (Path(root), Path(root, "conf.d")):
             for file in sorted(folder.glob("*.json")):
-                if file.is_file() and file.stat().st_size <= 4_000_000:
-                    routes.update(inbounds(json.loads(file.read_text(encoding="utf-8-sig"))))
-                    inspected = True
+                try:
+                    if not file.is_file() or file.stat().st_size > 4_000_000:
+                        continue
+                    entries = set(inbounds(json.loads(file.read_text(encoding="utf-8-sig"))))
+                except (OSError, ValueError, RecursionError):
+                    continue
+                routes.update(entries)
+                inspected = True
 
     # A standalone anytls-server declares its protocol through the listening process.
     try:

@@ -186,7 +186,7 @@ public struct VPSEndpoint: Codable, Identifiable, Equatable, Sendable {
     public enum Validation: Error { case invalidEndpoint }
 
     fileprivate static func normalizedHost(_ host: String, allowSSHAlias: Bool = false) -> String? {
-        var address = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var address = host.trimmingCharacters(in: .whitespacesAndNewlines)
         if address.hasPrefix("["), address.hasSuffix("]") { address = String(address.dropFirst().dropLast()) }
         if let address6 = IPv6Address(address) {
             address = String(describing: address6)
@@ -197,7 +197,8 @@ public struct VPSEndpoint: Codable, Identifiable, Equatable, Sendable {
                     part.utf8.allSatisfy { Self.alphanumeric($0) || $0 == 45 || (allowSSHAlias && $0 == 95) }
             }) else { return nil }
         }
-        return address
+        // OpenSSH matches Host patterns against the original spelling, including dotted aliases.
+        return allowSSHAlias ? address : address.lowercased()
     }
 
     fileprivate static func alphanumeric(_ c: UInt8) -> Bool {
