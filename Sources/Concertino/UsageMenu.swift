@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import ConcertinoCore
 
@@ -6,11 +7,14 @@ import ConcertinoCore
 final class UsageMenu: NSObject, NSMenuDelegate {
     let menu = NSMenu(title: "Concertino")
     private let store: AppStore
+    private let vps: VPSStore
+    private var routeTitleUpdates: AnyCancellable?
     private let onOpenMenu: () -> Void
     private let open: (Agent?) -> Void
 
-    init(store: AppStore, onOpenMenu: @escaping () -> Void, open: @escaping (Agent?) -> Void) {
+    init(store: AppStore, vps: VPSStore, onOpenMenu: @escaping () -> Void, open: @escaping (Agent?) -> Void) {
         self.store = store
+        self.vps = vps
         self.onOpenMenu = onOpenMenu
         self.open = open
         super.init()
@@ -21,12 +25,13 @@ final class UsageMenu: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         let lang = store.language
         let now = Date()
+        routeTitleUpdates = nil
         menu.removeAllItems()
         for agent in Agent.allCases {
             let readings = store.readings(for: agent, at: now).filter { [300, 10080].contains($0.minutes) }
             let groups = Set(readings.map(\.displayGroup))
             for group in groups.isEmpty ? [""] : groups.sorted() {
-                let heading = group.isEmpty ? agent.name : "\(agent.name) · \(group)"
+                let heading = Self.sectionTitle(agent.name, detail: group)
                 menu.addItem(.sectionHeader(title: heading))
                 let groupReadings = readings.filter { $0.displayGroup == group }
                 for minutes in agent.usageWindowMinutes(for: groupReadings) {
@@ -39,18 +44,26 @@ final class UsageMenu: NSObject, NSMenuDelegate {
                     row.representedObject = agent.rawValue
                     let description = "\(heading), \(window), \(value)"
                     row.setAccessibilityLabel(description)
-                    let view = NSHostingView(rootView: UsageMenuRow(window: window, value: value, description: description) { [weak self, weak menu] in
+                    let content = UsageMenuRow(window: window, value: value, description: description) { [weak self, weak menu] in
                         menu?.cancelTracking()
                         self?.open(agent)
-                    })
-                    view.sizingOptions = []
-                    view.frame = NSRect(x: 0, y: 0, width: 164, height: 24)
-                    view.autoresizingMask = [.width]
-                    row.view = view
+                    }
                     row.toolTip = q?.observationLabel(in: lang)
-                    menu.addItem(row)
+                    addReading(content, to: row, in: menu)
                 }
             }
+            menu.addItem(.separator())
+        }
+        if !vps.servers.isEmpty {
+            let header = NSMenuItem.sectionHeader(title: "VPS")
+            routeTitleUpdates = vps.traffic.$speed
+                .map { Self.sectionTitle("VPS", detail: $0?.route.kind) }
+                .removeDuplicates()
+                .sink { [weak header] title in
+                    if header?.title != title { header?.title = title }
+                }
+            menu.addItem(header)
+            addReading(VPSMenuSpeed(traffic: vps.traffic, lang: lang), to: NSMenuItem(), in: menu)
             menu.addItem(.separator())
         }
         menu.addItem(withTitle: lang.text("Open Concertino"), action: #selector(openWindow), keyEquivalent: "1").target = self
@@ -59,14 +72,38 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         menu.addItem(withTitle: lang.text("Quit Concertino"), action: #selector(quit), keyEquivalent: "q").target = self
     }
 
+    private static func sectionTitle(_ name: String, detail: String?) -> String {
+        guard let detail, !detail.isEmpty else { return name }
+        return "\(name) · \(detail)"
+    }
+
+    private func addReading(_ content: some View, to item: NSMenuItem, in menu: NSMenu) {
+        let view = NSHostingView(rootView: content.padding(.horizontal, 4))
+        view.sizingOptions = []
+        view.frame = NSRect(x: 0, y: 0, width: 164, height: 24)
+        view.autoresizingMask = [.width]
+        item.view = view
+        menu.addItem(item)
+    }
+
     func menuWillOpen(_ menu: NSMenu) {
         onOpenMenu()
+        vps.watch(.menu, visible: true)
         store.refresh(ifOlderThan: 30)
     }
+    func menuDidClose(_ menu: NSMenu) { vps.watch(.menu, visible: false) }
     @objc private func openAgent(_ item: NSMenuItem) { open((item.representedObject as? String).flatMap(Agent.init(rawValue:))) }
     @objc private func openWindow() { open(nil) }
     @objc private func refresh() { store.refresh() }
     @objc private func quit() { NSApp.terminate(nil) }
+}
+
+extension View {
+    func menuReadingLine() -> some View {
+        font(.system(size: NSFont.menuFont(ofSize: 0).pointSize))
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
 }
 
 private struct UsageMenuRow: View {
@@ -83,15 +120,13 @@ private struct UsageMenuRow: View {
                 Spacer(minLength: 0)
                 Text(value).monospacedDigit()
             }
-            .font(.system(size: NSFont.menuFont(ofSize: 0).pointSize))
+            .menuReadingLine()
             .foregroundStyle(hovered ? Color(nsColor: .selectedMenuItemTextColor) : .primary)
-            .padding(.horizontal, 12).frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .background(hovered ? Color(nsColor: .selectedContentBackgroundColor) : .clear, in: RoundedRectangle(cornerRadius: 6))
         .onHover { hovered = $0 }
-        .padding(.horizontal, 4)
         .accessibilityLabel(description)
     }
 }

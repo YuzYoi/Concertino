@@ -91,6 +91,14 @@ struct IPObservation {
     var place: IPPlace?
     let asn: String?
     let organization: String?
+    var ping0Location: String?
+
+    func location(in language: AppLanguage, quality: IPQuality?) -> (name: String, detail: String?)? {
+        if let structured = place ?? IPPlace(country: quality?.ipinfoCountry, city: quality?.englishCity, language: .english) {
+            return (structured.name(in: language), nil)
+        }
+        return ping0Location.map { ($0, "Ping0 · " + $0) }
+    }
 
     static func read(using session: URLSession, language: AppLanguage) async -> [Self] {
         async let ping0 = NetworkDiagnostics.ping0(.v4, using: session)
@@ -104,7 +112,7 @@ struct IPObservation {
         if let primary {
             let same = secondary.flatMap { primary.matches($0.ip, family: .v4) ? $0 : nil }
             exits.append(Self(ip: primary.ip, place: same?.place, asn: primary.asn ?? same?.asn,
-                              organization: primary.organization ?? same?.organization))
+                              organization: primary.organization ?? same?.organization, ping0Location: primary.location))
         }
         if let secondary, primary?.matches(secondary.ip, family: .v4) != true { exits.append(secondary) }
         for index in exits.indices {
@@ -136,7 +144,7 @@ struct IPAddressBlock: View {
         let server = current.flatMap { IPQualityService.savedVPS(ip: $0.ip, servers: servers) }
         let type = assessment?.networkType?.rawValue ?? server.map { _ in lang.text("IDC (estimated)") }
         let routedASNs = assessment?.route?.origins.map { "AS\($0)" }.joined(separator: ", ")
-        let place = current?.place ?? IPPlace(country: assessment?.ipinfoCountry, city: assessment?.englishCity, language: .english)
+        let location = current?.location(in: lang, quality: assessment)
         let typeSource = assessment?.typeSource ?? server.map { lang.text("Estimated from %@ in your VPS list.", $0.name) }
         return VStack(alignment: .leading, spacing: 3) {
             NetworkHeading {
@@ -178,7 +186,7 @@ struct IPAddressBlock: View {
                 .frame(height: 18, alignment: .leading)
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .top, spacing: 10) {
-                    metric("Location", place?.name(in: lang)).frame(width: equalColumns ? nil : locationWidth)
+                    metric("Location", location?.name, location?.detail).frame(width: equalColumns ? nil : locationWidth)
                     metric("Provider", current?.organization)
                     metric("ASN", routedASNs ?? current?.asn).frame(width: equalColumns ? nil : asnWidth)
                 }

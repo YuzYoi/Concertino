@@ -82,7 +82,7 @@ private final class NetworkFixture: URLProtocol {
     override func stopLoading() {}
 }
 
-private final class QualityFixture: URLProtocol {
+private class QualityFixture: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -139,7 +139,128 @@ private final class QualityFixture: URLProtocol {
     }
 }
 
+private final class RecoveringDropFixture: QualityFixture {
+    private static let lock = NSLock()
+    private static var requests = 0
+
+    static func takeCount() -> Int {
+        lock.lock()
+        defer { requests = 0; lock.unlock() }
+        return requests
+    }
+
+    override func startLoading() {
+        guard request.url?.host == "www.spamhaus.org" else { return super.startLoading() }
+        Self.lock.lock()
+        Self.requests += 1
+        let attempt = Self.requests
+        Self.lock.unlock()
+        if attempt == 3 { return super.startLoading() }
+        let response = HTTPURLResponse(url: request.url!, statusCode: attempt == 2 ? 200 : 503,
+                                       httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data("invalid feed".utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
 private enum LibraryChecks {
+    static func networkRecovery() async throws {
+        let host = "192.0.2.12"
+        let anytls = VPSPeer(address: host, port: 9443)
+        let vless = VPSPeer(address: host, port: 443)
+        let header = ",state,bytes_in,bytes_out,\n"
+        let socket = "tcp4 192.0.2.1:50000<->\(host):9443,Established,"
+        let unrelated = "tcp4 192.0.2.1:50001<->192.0.2.21:9443,Established,70,80,\n"
+        let ended = "tcp4 192.0.2.1:50002<->\(host):443,TimeWait,100,120,\n"
+        guard let idle = VPSSocketSnapshot(table: header + socket + "10,20,\n" + unrelated + ended, addresses: [host], sampledAt: 10),
+              let active = VPSSocketSnapshot(table: header + socket + "10,30,\n" +
+                "tcp4 192.0.2.1:50003<->\(host):443,Established,22,33,\n", addresses: [host], sampledAt: 12),
+              let inbound = VPSSocketSnapshot(table: header + socket + "15,30,\n", addresses: [host], sampledAt: 14),
+              let simultaneous = VPSSocketSnapshot(table: header + socket + "15,30,\n" +
+                "tcp4 192.0.2.1:50004<->\(host):9443,Established,0,7,\n", addresses: [host], sampledAt: 14),
+              let closed = VPSSocketSnapshot(table: header, addresses: [host], sampledAt: 15) else {
+            throw CheckFailed("parse macOS TCP counters")
+        }
+        try check(idle.activity(since: nil) == [anytls: .connected] && idle.activity(since: idle) == [anytls: .connected],
+                  "established, idle, unrelated and closed sockets stay distinct")
+        try check(active.activity(since: idle) == [anytls: .sending, vless: [.receiving, .sending]] &&
+                  inbound.activity(since: active) == [anytls: .receiving] &&
+                  simultaneous.activity(since: active) == [anytls: [.sending, .receiving]] &&
+                  closed.activity(since: active).isEmpty && VPSSocketSnapshot(table: "permission denied", addresses: [host]) == nil,
+                  "track both directions across sockets and clear disconnected routes")
+        let a = VPSRoutePort(serverID: host, kind: "AnyTLS", port: anytls.port)
+        let v = VPSRoutePort(serverID: host, kind: "VLESS", port: vless.port)
+        let routes: [VPSPeer: Set<VPSRoutePort>] = [anytls: [a], vless: [v]]
+        let busy = active.rates(since: idle)
+        try check(busy[anytls]?.upload == 5 && busy[vless]?.download == 11 &&
+                  VPSRouteSpeed.current(rates: busy, routes: routes) == nil,
+                  "use bytes per elapsed second and do not guess between two moving routes")
+        let single = VPSRouteSpeed.current(rates: simultaneous.rates(since: active), routes: routes)
+        try check(single?.route == a && single?.rate.upload == 3.5 && single?.rate.download == 2.5,
+                  "combine sockets for the active route in each direction")
+        try check(VPSRouteSpeed.current(rates: busy, routes: [anytls: [a,v]]) == nil &&
+                  VPSRouteSpeed.current(rates: closed.rates(since: active), routes: routes) == nil &&
+                  VPSRouteSpeed.current(rates: idle.rates(since: idle), routes: routes)?.rate.upload == 0,
+                  "distinguish ambiguous and disconnected routes from an idle connection")
+        _ = RecoveringDropFixture.takeCount()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [RecoveringDropFixture.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let service = IPQualityService()
+        for expected: Bool? in [nil, nil, true] {
+            let result = await service.lookup(ip: "192.0.2.255", using: session)
+            try check(result.risk.dropped == expected, "retry DROP after HTTP and parsing failures")
+        }
+        let another = await service.lookup(ip: "192.0.2.254", using: session)
+        try check(another.risk.dropped == true && RecoveringDropFixture.takeCount() == 3,
+                  "reuse the recovered feed for a different address")
+
+        let sandbox = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: sandbox, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: sandbox) }
+        let sshConfig = sandbox.appendingPathComponent("ssh_config")
+        try """
+            Host ProdBox
+                HostName 192.0.2.17
+                Port 2222
+                User fixture
+            Host prodbox
+                HostName 192.0.2.18
+                Port 2200
+            """.write(to: sshConfig, atomically: true, encoding: .utf8)
+        for (alias, host, port) in [("ProdBox", "192.0.2.17", 2222), ("prodbox", "192.0.2.18", 2200)] {
+            let entry = try VPSEndpoint(host: alias)
+            let saved = try JSONDecoder().decode(VPSEndpoint.self, from: JSONEncoder().encode(entry))
+            guard let (status, output) = await VPSDiagnostics.run("/usr/bin/ssh", ["-G", "-F", sshConfig.path] + saved.sshDestination, timeout: 4),
+                  status == 0 else { throw CheckFailed("could not read the fixture SSH configuration") }
+            let resolved = VPSDiagnostics.destination(output, for: saved)
+            try check(resolved.host == host && resolved.port == UInt16(port), "SSH must match the case of the persisted alias")
+        }
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let profile = sandbox.appendingPathComponent("profile.yaml")
+        let probe = VPSRouteProbe(script: root.appendingPathComponent("Sources/Concertino/Probe/vps_routes.rb"),
+                                  engine: sandbox.appendingPathComponent("no-engine"), profile: profile)
+        let target = try VPSEndpoint(host: "127.0.0.1", port: 1)
+        guard case .ssh = await VPSDiagnostics.routes(target, probe: probe) else { throw CheckFailed("absent profile permits SSH") }
+        try "proxies: []".write(to: profile, atomically: true, encoding: .utf8)
+        guard case .ssh = await VPSDiagnostics.routes(target, probe: probe) else { throw CheckFailed("empty profile permits SSH") }
+        try "proxies: [{name: Test, server: 127.0.0.1, port: 9443, type: anytls}]".write(to: profile, atomically: true, encoding: .utf8)
+        guard case .proxy(let nodes) = await VPSDiagnostics.routes(target, probe: probe), nodes.first?.port == 9443 else {
+            throw CheckFailed("matching profile selects the proxy")
+        }
+        for invalid in ["proxies: [", "proxies: broken"] {
+            try invalid.write(to: profile, atomically: true, encoding: .utf8)
+            guard case .unavailable = await VPSDiagnostics.routes(target, probe: probe) else { throw CheckFailed("invalid profile selects no route") }
+        }
+        let result = await VPSDiagnostics.test(target, sshConfiguration: URL(fileURLWithPath: "/dev/null"), probe: probe)
+        let saved = try JSONDecoder().decode(VPSSample.self, from: JSONEncoder().encode(result))
+        guard case .unavailable = saved.routePlan, saved.downloadMbps == nil, saved.uploadMbps == nil else {
+            throw CheckFailed("refresh and reopening preserve an unreadable profile without testing SSH")
+        }
+    }
+
     static func network() async throws {
         let api = URLSessionConfiguration.ephemeral
         api.protocolClasses = [NetworkFixture.self]
@@ -254,25 +375,21 @@ private enum LibraryChecks {
         let metadata = try JSONDecoder().decode(VPSRouteReading.self, from: Data(#"{"name":"Test","kind":"AnyTLS","port":9443}"#.utf8))
         try check(metadata.downloads == nil && metadata.uploads == nil, "configured routes are available before measuring")
         let target = try VPSEndpoint(host: " Example.COM ")
-        try check(target.name == "example.com" && target.sshDestination == ["--", "example.com"], "host-only SSH defaults")
+        let alias = try VPSEndpoint(host: "qa_vps")
+        let savedAlias = try JSONDecoder().decode(VPSEndpoint.self, from: JSONEncoder().encode(alias))
+        try check(savedAlias.sshDestination == ["--", "qa_vps"],
+                  "OpenSSH aliases with underscores are accepted only in the SSH host field")
+        try check(target.name == "Example.COM" && target.sshDestination == ["--", "Example.COM"], "trim dotted SSH hosts without changing their case")
         let named = try VPSEndpoint(name: "VPS", host: "[::1]", port: 2222, user: "alice")
         let decoded = try JSONDecoder().decode(VPSEndpoint.self, from: JSONEncoder().encode(named))
         try check(named == decoded && named.id == "alice@[::1]:2222", "IPv6 endpoint round trip")
         let oldEndpoint = try JSONDecoder().decode(VPSEndpoint.self, from: Data(#"{"name":"VPS","host":"example.org"}"#.utf8))
-        try check(oldEndpoint.testTarget == .standard && oldEndpoint.testTarget.downloadURL == "https://speed.cloudflare.com/__down?bytes=4194304",
-                  "preexisting endpoints use the default speed test")
-        let custom = try VPSTestTarget("https://speed.example.org:8443/check/")
-        let edited = try VPSEndpoint(host: oldEndpoint.host, testTarget: custom)
-        let restored = try JSONDecoder().decode(VPSEndpoint.self, from: JSONEncoder().encode(edited))
-        try check(restored == edited && restored.id == oldEndpoint.id &&
-                  custom.forwardingAddress == "speed.example.org:8443" &&
-                  custom.downloadURL == "https://speed.example.org:8443/check/__down?bytes=4194304" &&
-                  custom.uploadURL == "https://speed.example.org:8443/check/__up", "custom destination round trip and exact requests")
-        let ipv6Target = try VPSTestTarget("https://[2001:db8::1]:8443")
-        try check(ipv6Target.forwardingAddress == "[2001:db8::1]:8443", "IPv6 forwarding destination with an explicit port")
-        for invalid in ["http://test.example", "user:pass@test.example", "test.example:70000", "test.example?query", "test.example#fragment", "test.example/../x"] {
-            try check((try? VPSTestTarget(invalid)) == nil, "reject invalid test target")
-        }
+        let oldCustom = try JSONDecoder().decode(VPSEndpoint.self, from: Data(#"{"name":"VPS","host":"example.org","testTarget":"speed.example.org:8443/check"}"#.utf8))
+        let encoded = try JSONEncoder().encode(oldCustom)
+        try check(oldCustom == oldEndpoint && !String(decoding: encoded, as: UTF8.self).contains("testTarget") &&
+                  VPSTestTarget.downloadURL == "https://speed.cloudflare.com/__down?bytes=4194304" &&
+                  VPSTestTarget.uploadURL == "https://speed.cloudflare.com/__up",
+                  "legacy custom targets are ignored without dropping the saved server")
         for host in ["", "-o", "alice@host", "a/b", "a b", "x:y", "ssh://example.com", "a..b"] {
             try check((try? VPSEndpoint(host: host)) == nil, "invalid server entry")
         }
@@ -851,6 +968,7 @@ private enum LibraryChecks {
     static func main() async {
         do {
             try await LibraryChecks.network()
+            try await LibraryChecks.networkRecovery()
             try LibraryChecks.profileAccents()
             try await LibraryChecks.adapters()
             try LibraryChecks.codexSessionVisibility()
@@ -868,6 +986,7 @@ private enum LibraryChecks {
 #else
 final class LibraryTests: XCTestCase {
     func testNetwork() async throws { try await LibraryChecks.network() }
+    func testNetworkRecovery() async throws { try await LibraryChecks.networkRecovery() }
     func testProfileAccents() throws { try LibraryChecks.profileAccents() }
     func testAdapters() async throws { try await LibraryChecks.adapters() }
     func testCodexSessionVisibility() throws { try LibraryChecks.codexSessionVisibility() }

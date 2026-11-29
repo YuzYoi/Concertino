@@ -2,17 +2,30 @@ import AppKit
 import Combine
 import ConcertinoCore
 
+@MainActor final class VPSLiveTraffic: ObservableObject {
+    @Published fileprivate(set) var connections: [String: [UInt16: VPSActivity]] = [:]
+    @Published fileprivate(set) var speed: VPSRouteSpeed?
+}
+
 @MainActor final class VPSStore: ObservableObject {
+    enum Observer { case menu, page }
+    let traffic = VPSLiveTraffic()
+    private var observers: Set<Observer> = []
+    private var monitor: Task<Void, Never>?
     private struct Saved: Codable {
         var servers: [VPSEndpoint] = []
         // Kept until existing diagnostic records have been migrated successfully.
         var history: [String: [VPSSample]] = [:]
+        var serverRoutes: [String: [VPSServerRoute]]?
     }
 
     @Published private var saved: Saved
-    @Published private(set) var testing: String?
+    @Published private(set) var testing: String? {
+        didSet { if (oldValue == nil) != (testing == nil) { restartMonitor() } }
+    }
     @Published private(set) var samples: [String: VPSSample] = [:]
     @Published private(set) var currentPing: VPSPing?
+    @Published private(set) var currentRoutes: VPSRoutePlan?
     @Published private(set) var flow: VPSTransferFlow?
     private let defaults: UserDefaults
     private let logURL: URL
@@ -48,11 +61,73 @@ import ConcertinoCore
 
     private func latest(for server: VPSEndpoint, in log: [String: [VPSSample]]) -> VPSSample? {
         let runs = (log[server.id] ?? []) + (saved.history[server.id] ?? [])
-        return runs.filter { ($0.testTarget ?? VPSTestTarget.standard.address) == server.testTarget.address }
+        return runs.filter { $0.testTarget == nil || $0.testTarget == VPSTestTarget.host }
             .max { $0.id < $1.id }
     }
 
     private func persist() { defaults.set(try? JSONEncoder().encode(saved), forKey: key) }
+
+    func watch(_ observer: Observer, visible: Bool) {
+        let wasEmpty = observers.isEmpty
+        if visible { observers.insert(observer) } else { observers.remove(observer) }
+        if wasEmpty != observers.isEmpty { restartMonitor() }
+    }
+
+    private func restartMonitor() {
+        monitor?.cancel()
+        if !traffic.connections.isEmpty { traffic.connections = [:] }
+        if traffic.speed != nil { traffic.speed = nil }
+        guard !observers.isEmpty, !servers.isEmpty else { monitor = nil; return }
+        monitor = Task { await sampleTraffic(servers) }
+    }
+
+    private func sampleTraffic(_ servers: [VPSEndpoint]) async {
+        var previous: VPSSocketSnapshot?
+        var addresses: [String: Set<String>] = [:]
+        var routes: [VPSPeer: Set<VPSRoutePort>] = [:]
+        var resolveAfter = Date.distantPast
+        while !Task.isCancelled {
+            if Date() >= resolveAfter {
+                let lastAddresses = addresses
+                let lastRoutes = routes
+                routes.removeAll()
+                for server in servers {
+                    let hosts = await VPSDiagnostics.peerAddresses(for: server)
+                    guard !Task.isCancelled else { return }
+                    addresses[server.id] = hosts
+                    let plan = await configuredRoutes(server)
+                    var ports = importedRoutes(server, supplementing: plan).map { VPSRoutePort(serverID: server.id, kind: $0.kind.title, port: $0.port) }
+                    if case .proxy(let paths) = plan {
+                        ports += paths.map { VPSRoutePort(serverID: server.id, kind: $0.kind, port: $0.port) }
+                    }
+                    for host in hosts {
+                        for port in ports { routes[VPSPeer(address: host, port: port.port), default: []].insert(port) }
+                    }
+                }
+                if addresses != lastAddresses || routes != lastRoutes { previous = nil }
+                resolveAfter = Date().addingTimeInterval(60)
+            }
+            let peers = Set(addresses.values.joined())
+            let snapshot = peers.isEmpty ? nil : await VPSDiagnostics.connections(to: peers)
+            guard !Task.isCancelled else { return }
+            let rates = snapshot?.rates(since: previous)
+            var connections: [String: [UInt16: VPSActivity]] = [:]
+            if let rates {
+                for (id, hosts) in addresses where !hosts.isEmpty {
+                    var ports: [UInt16: VPSActivity] = [:]
+                    for (peer, rate) in rates where hosts.contains(peer.address) {
+                        ports[peer.port, default: .connected].formUnion(rate.activity)
+                    }
+                    connections[id] = ports
+                }
+            }
+            let speed = previous != nil && testing == nil ? rates.flatMap { VPSRouteSpeed.current(rates: $0, routes: routes) } : nil
+            if traffic.connections != connections { traffic.connections = connections }
+            if traffic.speed != speed { traffic.speed = speed }
+            previous = snapshot
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+        }
+    }
 
     @discardableResult private func updateLog(_ edit: (inout [String: [VPSSample]]) -> Void) -> Bool {
         do {
@@ -71,7 +146,8 @@ import ConcertinoCore
         if let old {
             guard testing != old.id, let index = saved.servers.firstIndex(of: old) else { return false }
             saved.servers[index] = server
-            if old.id != server.id || old.testTarget != server.testTarget {
+            if old.id != server.id {
+                saved.serverRoutes?[old.id] = nil
                 samples[old.id] = nil
                 samples[server.id] = latest(for: server, in: (try? readLog()) ?? [:])
             }
@@ -80,6 +156,7 @@ import ConcertinoCore
             samples[server.id] = latest(for: server, in: (try? readLog()) ?? [:])
         }
         persist()
+        restartMonitor()
         return true
     }
 
@@ -87,15 +164,16 @@ import ConcertinoCore
         guard testing != server.id else { return }
         saved.servers.removeAll { $0.id == server.id }
         samples[server.id] = nil
+        saved.serverRoutes?[server.id] = nil
         saved.history[server.id] = nil
         updateLog { $0[server.id] = nil }
         persist()
+        restartMonitor()
     }
 
-    private var probe: VPSRouteProbe? {
-        let script = Bundle.main.url(forResource: "vps_routes", withExtension: "rb", subdirectory: "Probe")
-            ?? Bundle.module.url(forResource: "vps_routes", withExtension: "rb", subdirectory: "Probe")
-        guard let script else { return nil }
+    private var probe: VPSRouteProbe {
+        let resources = Bundle.main.bundleURL.pathExtension == "app" ? Bundle.main : Bundle.module
+        let script = (resources.resourceURL ?? resources.bundleURL).appendingPathComponent("Probe/vps_routes.rb")
         let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "io.github.clash-verge-rev.clash-verge-rev")
             ?? URL(fileURLWithPath: "/Applications/Clash Verge.app")
         let profile = FileManager.default.homeDirectoryForCurrentUser
@@ -103,8 +181,15 @@ import ConcertinoCore
         return VPSRouteProbe(script: script, engine: app.appendingPathComponent("Contents/MacOS/verge-mihomo"), profile: profile)
     }
 
-    func configuredRoutes(_ server: VPSEndpoint) async -> [VPSRouteReading] {
+    func configuredRoutes(_ server: VPSEndpoint) async -> VPSRoutePlan {
         await VPSDiagnostics.routes(server, probe: probe)
+    }
+
+    func importedRoutes(_ server: VPSEndpoint, supplementing plan: VPSRoutePlan?) -> [VPSServerRoute] {
+        let imported = saved.serverRoutes?[server.id] ?? []
+        guard case .proxy(let routes) = plan else { return imported }
+        let configuredPorts = Set(routes.map(\.port))
+        return imported.filter { !configuredPorts.contains($0.port) }
     }
 
     func refresh() {
@@ -114,15 +199,18 @@ import ConcertinoCore
         currentPing = nil
         testing = first.id
         Task {
-            defer { flow = nil; currentPing = nil; testing = nil }
+            defer { flow = nil; currentPing = nil; currentRoutes = nil; testing = nil }
             for server in queue where servers.contains(server) {
                 currentPing = nil
+                currentRoutes = nil
                 testing = server.id
                 let (events, updates) = AsyncStream<VPSTransferFlow?>.makeStream()
                 let activity = Task {
                     for await event in events { flow = event }
                 }
-                let sample = await VPSDiagnostics.test(server, probe: probe, onFlow: { updates.yield($0) }) { ping in
+                let sample = await VPSDiagnostics.test(server, probe: probe, onRoutes: { plan in
+                    await MainActor.run { self.currentRoutes = plan }
+                }, onFlow: { updates.yield($0) }) { ping in
                     await MainActor.run { self.currentPing = ping }
                 }
                 updates.finish()

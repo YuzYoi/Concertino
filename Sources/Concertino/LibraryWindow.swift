@@ -111,7 +111,7 @@ struct LibraryView: View {
     @ViewState private var refreshSpinStart = -TimeInterval.infinity
     @ViewState private var ipRevision = 0
     @ViewState private var ipMeasurements = IPMeasurements()
-    @StateObject private var vps = VPSStore()
+    @ObservedObject var vps: VPSStore
     @ViewState private var arrival: Arrival?
     @FocusState private var searchFocus: Bool
     private let railWidth: CGFloat = 214
@@ -381,7 +381,7 @@ struct LibraryView: View {
         switch route {
         case .ip: NetworkIPView(measurements: ipMeasurements, revision: ipRevision, visible: store.libraryVisible,
                                 servers: vps.servers, equalColumns: !narrowDetail)
-        case .vps: NetworkVPSView(store: vps, visible: store.libraryVisible)
+        case .vps: NetworkVPSView(store: vps, traffic: vps.traffic, visible: store.libraryVisible)
         case .profile(let agent): ProfileView(agent: agent)
         case .chats: SessionListView(project: nil)
         case .project(let path):
