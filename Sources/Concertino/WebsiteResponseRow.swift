@@ -42,6 +42,7 @@ struct WebsiteResponseRow: View {
     }
 
     var body: some View {
+        let elapsed = reading?.successfulMilliseconds
         GridRow {
             HStack(spacing: 8) {
                 if let logo = Self.logos[site.id] {
@@ -53,21 +54,19 @@ struct WebsiteResponseRow: View {
             HStack(spacing: 5) {
                 Circle().fill(dot).frame(width: 7, height: 7)
                     .overlay { Circle().strokeBorder(.primary.opacity(0.14), lineWidth: 0.5) }
-                Text(verbatim: "9999 ms").monospacedDigit().fixedSize().hidden()
-                    .overlay(alignment: .trailing) {
-                        if let elapsed = reading?.successfulMilliseconds {
-                            Text(verbatim: "\(elapsed) ms").monospacedDigit()
-                        } else {
-                            Text(verbatim: finished ? "- ms" : "…").foregroundStyle(.secondary)
-                        }
+                Text(verbatim: "9999").monospacedDigit().fixedSize().hidden()
+                    .overlay {
+                        Text(verbatim: elapsed.map(String.init) ?? (finished ? "-" : "…")).monospacedDigit()
                     }
+                Text(verbatim: "ms").opacity(finished || elapsed != nil ? 1 : 0)
             }
+            .foregroundStyle(elapsed == nil ? Color.secondary : .primary)
             .lineLimit(1).minimumScaleFactor(0.8)
             .gridColumnAlignment(.trailing)
         }
         .help(site.url.host().map { $0 + " · " + statusText } ?? statusText)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(lang.text(site.name))
-        .accessibilityValue(reading?.successfulMilliseconds.map { "\(statusText), \($0) ms" } ?? statusText)
+        .accessibilityValue(elapsed.map { "\(statusText), \($0) ms" } ?? statusText)
     }
 }
