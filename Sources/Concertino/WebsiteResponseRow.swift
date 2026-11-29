@@ -51,28 +51,23 @@ struct WebsiteResponseRow: View {
                 Text(lang.text(site.name)).lineLimit(1)
             }.frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 5) {
-                Circle().frame(width: 7, height: 7)
-                Text(verbatim: "9999 ms").monospacedDigit()
+                Circle().fill(dot).frame(width: 7, height: 7)
+                    .overlay { Circle().strokeBorder(.primary.opacity(0.14), lineWidth: 0.5) }
+                Text(verbatim: "9999 ms").monospacedDigit().fixedSize().hidden()
+                    .overlay(alignment: .trailing) {
+                        if let elapsed = reading?.successfulMilliseconds {
+                            Text(verbatim: "\(elapsed) ms").monospacedDigit()
+                        } else {
+                            Text(verbatim: finished ? "- ms" : "…").foregroundStyle(.secondary)
+                        }
+                    }
             }
-            .fixedSize().hidden()
-            .overlay(alignment: .leading) { result }
+            .lineLimit(1).minimumScaleFactor(0.8)
             .gridColumnAlignment(.trailing)
         }
         .help(site.url.host().map { $0 + " · " + statusText } ?? statusText)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(lang.text(site.name))
         .accessibilityValue(reading?.successfulMilliseconds.map { "\(statusText), \($0) ms" } ?? statusText)
-    }
-
-    private var result: some View {
-        HStack(spacing: 5) {
-            Circle().fill(dot).frame(width: 7, height: 7)
-                .overlay { Circle().strokeBorder(.primary.opacity(0.14), lineWidth: 0.5) }
-            if let elapsed = reading?.successfulMilliseconds {
-                Text(verbatim: "\(elapsed) ms").monospacedDigit()
-            } else {
-                Text(verbatim: finished ? "- ms" : "…").foregroundStyle(.secondary)
-            }
-        }.lineLimit(1).minimumScaleFactor(0.8)
     }
 }
