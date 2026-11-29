@@ -29,6 +29,48 @@ public struct VPSActivity: OptionSet, Sendable {
     public static let receiving = Self(rawValue: 2)
 }
 
+public struct VPSByteRate: Equatable, Sendable {
+    public var upload: Double = 0
+    public var download: Double = 0
+
+    public var activity: VPSActivity {
+        var activity = VPSActivity.connected
+        if upload > 0 { activity.insert(.sending) }
+        if download > 0 { activity.insert(.receiving) }
+        return activity
+    }
+}
+
+public struct VPSRoutePort: Hashable, Sendable {
+    public let serverID: String
+    public let kind: String
+    public let port: UInt16
+    public init(serverID: String, kind: String, port: UInt16) {
+        self.serverID = serverID
+        self.kind = kind
+        self.port = port
+    }
+}
+
+public struct VPSRouteSpeed: Equatable, Sendable {
+    public let route: VPSRoutePort
+    public let rate: VPSByteRate
+
+    public static func current(rates: [VPSPeer: VPSByteRate], routes: [VPSPeer: Set<VPSRoutePort>]) -> Self? {
+        let connected = rates.filter { routes[$0.key]?.isEmpty == false }
+        let moving = connected.filter { !$0.value.activity.isEmpty }
+        let candidates = moving.isEmpty ? connected : moving
+        let matches = Set(candidates.keys.flatMap { routes[$0] ?? [] })
+        guard matches.count == 1, let route = matches.first else { return nil }
+        var total = VPSByteRate()
+        for rate in candidates.values {
+            total.upload += rate.upload
+            total.download += rate.download
+        }
+        return Self(route: route, rate: total)
+    }
+}
+
 public struct VPSSocketSnapshot: Sendable {
     private struct Socket: Hashable {
         let peer: VPSPeer
@@ -37,8 +79,11 @@ public struct VPSSocketSnapshot: Sendable {
     private struct Counters { let received: UInt64; let sent: UInt64 }
     private var sockets: [Socket: Counters] = [:]
 
-    init?(table: String, addresses: Set<String>) {
+    private let sampledAt: TimeInterval
+
+    init?(table: String, addresses: Set<String>, sampledAt: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         guard table.hasPrefix(",state,bytes_in,bytes_out,") else { return nil }
+        self.sampledAt = sampledAt
         for line in table.split(separator: "\n") where line.hasPrefix("tcp4 ") || line.hasPrefix("tcp6 ") {
             let fields = line.split(separator: ",", maxSplits: 4, omittingEmptySubsequences: false)
             guard fields.count >= 4, fields[1] == "Established",
@@ -54,15 +99,20 @@ public struct VPSSocketSnapshot: Sendable {
     }
 
     public func activity(since previous: Self?) -> [VPSPeer: VPSActivity] {
-        var result: [VPSPeer: VPSActivity] = [:]
+        rates(since: previous).mapValues(\.activity)
+    }
+
+    public func rates(since previous: Self?) -> [VPSPeer: VPSByteRate] {
+        var result: [VPSPeer: VPSByteRate] = [:]
+        let interval = previous.map { sampledAt - $0.sampledAt } ?? 0
         for (socket, now) in sockets {
-            var activity: VPSActivity = .connected
-            if let previous {
-                let old = previous.sockets[socket]
-                if now.received > (old?.received ?? 0) { activity.insert(.receiving) }
-                if now.sent > (old?.sent ?? 0) { activity.insert(.sending) }
+            var rate = result[socket.peer] ?? VPSByteRate()
+            if let previous, interval > 0 {
+                let old = previous.sockets[socket] ?? Counters(received: 0, sent: 0)
+                if now.received > old.received { rate.download += Double(now.received - old.received) / interval }
+                if now.sent > old.sent { rate.upload += Double(now.sent - old.sent) / interval }
             }
-            result[socket.peer, default: .connected].formUnion(activity)
+            result[socket.peer] = rate
         }
         return result
     }

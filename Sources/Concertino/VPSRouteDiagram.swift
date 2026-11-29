@@ -72,8 +72,8 @@ struct VPSRouteDiagram: View {
             TimelineView(.animation(minimumInterval: flow == nil ? 1.0 / 30 : 1.0 / 60, paused: (flow == nil && !moving) || reduceMotion)) { clock in
                 let active = flow.flatMap { event in branches.firstIndex { $0.id == (event.route ?? "") } }
                 let flight = reduceMotion || active == nil ? nil : playback.note(at: clock.date)
-                let branch = flight.flatMap { note in branches.firstIndex { $0.id == (note.flow.route ?? "") } }
-                let frame = branch.flatMap { index in flight.map {
+                let branchIndex = flight.flatMap { note in branches.firstIndex { $0.id == (note.flow.route ?? "") } }
+                let frame = branchIndex.flatMap { index in flight.map {
                     tracks[index].frame(at: $0.age, forward: $0.flow.direction == .upload, through: .target, opacity: $0.opacity)
                 } }
                 let dash = reduceMotion ? 0 : playback.dashOffset(at: clock.date)
@@ -84,12 +84,6 @@ struct VPSRouteDiagram: View {
                         let phase = reduceMotion ? 0 : (clock.date.timeIntervalSinceReferenceDate * 10).truncatingRemainder(dividingBy: 7)
                         connection(tracks[index].tunnel, active: active == index || moving,
                                    dash: moving ? (activity == .receiving ? phase : -phase) : dash, connected: live[index] != nil)
-                        if !reduceMotion, activity.contains(.sending) {
-                            LiveRouteNote(track: tracks[index], direction: .upload, now: clock.date)
-                        }
-                        if !reduceMotion, activity.contains(.receiving) {
-                            LiveRouteNote(track: tracks[index], direction: .download, now: clock.date)
-                        }
                     }
                     connection(https, active: active != nil, dash: dash)
                     if let flight, let frame, let point = frame.point {
@@ -130,8 +124,9 @@ struct VPSRouteDiagram: View {
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
                             inletWidths[branch.id] = width
                         }
-                        .scaleEffect(index == active ? frame?.scale(at: .inlet) ?? 1 : 1)
-                        .position(point)
+                        .modifier(InletMotion(track: tracks[index], center: point, now: clock.date,
+                                              activity: reduceMotion ? .connected : live[index] ?? .connected,
+                                              testScale: index == branchIndex ? frame?.scale(at: .inlet) ?? 1 : 1))
                     }
                     RouteControl(title: "HTTPS", detail: lang.text("Transfers pass through the VPS to %@.", target.address)) {
                         Text(verbatim: "HTTPS").font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)
@@ -325,15 +320,32 @@ private struct RouteTrack {
     }
 }
 
-private struct LiveRouteNote: View {
+private struct InletMotion: ViewModifier {
     let track: RouteTrack
-    let direction: VPSTransferFlow.Direction
+    let center: CGPoint
     let now: Date
-    @ViewState private var started = Date()
+    let activity: VPSActivity
+    let testScale: CGFloat
+    @ViewState private var uploadStart: Date?
+    @ViewState private var downloadStart: Date?
 
-    var body: some View {
-        let frame = track.frame(at: max(0, now.timeIntervalSince(started)), forward: direction == .upload, through: .vps)
-        if let point = frame.point {
+    func body(content: Content) -> some View {
+        let up = uploadStart.map { track.frame(at: max(0, now.timeIntervalSince($0)), forward: true, through: .vps) }
+        let down = downloadStart.map { track.frame(at: max(0, now.timeIntervalSince($0)), forward: false, through: .vps) }
+        ZStack(alignment: .topLeading) {
+            note(.upload, up)
+            note(.download, down)
+            content.scaleEffect(max(testScale, up?.scale(at: .inlet) ?? 1, down?.scale(at: .inlet) ?? 1))
+                .position(center)
+        }
+        .onChange(of: activity, initial: true) { _, next in
+            uploadStart = next.contains(.sending) ? uploadStart ?? now : nil
+            downloadStart = next.contains(.receiving) ? downloadStart ?? now : nil
+        }
+    }
+
+    @ViewBuilder private func note(_ direction: VPSTransferFlow.Direction, _ frame: RouteTrack.Frame?) -> some View {
+        if let frame, let point = frame.point {
             RouteNote(direction: direction).opacity(frame.opacity).position(point)
                 .accessibilityHidden(true).allowsHitTesting(false)
         }
@@ -349,7 +361,7 @@ struct TransferColor: ShapeStyle {
             // Apple Music's mask icon uses #FA233B.
             return Color(.sRGB, red: 250 / 255, green: 35 / 255, blue: 59 / 255)
         case .download:
-            return .primary
+            return Color(.sRGB, red: 0, green: 109 / 255, blue: 248 / 255)
         }
     }
 }

@@ -78,10 +78,10 @@ private enum VPSEditDestination: Identifiable {
 struct NetworkVPSView: View {
     @Environment(\.appLanguage) private var lang
     @ObservedObject var store: VPSStore
+    @ObservedObject var traffic: VPSLiveTraffic
     var visible: Bool
     @ViewState private var editor: VPSEditDestination?
     @ViewState private var removing: VPSEndpoint?
-    @ViewState private var connections: [String: [UInt16: VPSActivity]] = [:]
 
     var body: some View {
         NetworkPage(destination: .vps) {
@@ -94,53 +94,20 @@ struct NetworkVPSView: View {
                 Text(lang.text("Add a hostname, IP address or SSH alias to test a server from this Mac.")).foregroundStyle(.secondary)
             }
             ForEach(store.servers) { server in
-                VPSPanel(server: server, store: store, visible: visible, connections: connections[server.id],
+                VPSPanel(server: server, store: store, visible: visible, connections: traffic.connections[server.id],
                          edit: { editor = .edit(server) }, remove: { removing = server })
             }
         }
         .sheet(item: $editor) { item in VPSEditor(store: store, existing: item.server) }
-        .task(id: visible ? store.servers.map(\.id) : []) {
-            connections = [:]
-            guard visible, !store.servers.isEmpty else { return }
-            await monitor(store.servers)
-        }
-        .onDisappear { connections = [:] }
+        .onChange(of: visible, initial: true) { _, visible in store.watch(.page, visible: visible) }
+        .onDisappear { store.watch(.page, visible: false) }
         .confirmationDialog(lang.text("Remove VPS and its test history?"), isPresented: Binding(get: { removing != nil },
                             set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { server in
             Button(lang.text("Remove"), role: .destructive) { store.remove(server) }
         }
     }
 
-    @MainActor private func monitor(_ servers: [VPSEndpoint]) async {
-        var previous: VPSSocketSnapshot?
-        var addresses: [String: Set<String>] = [:]
-        var resolveAfter = Date.distantPast
-        while !Task.isCancelled {
-            if Date() >= resolveAfter {
-                for server in servers {
-                    guard !Task.isCancelled else { return }
-                    addresses[server.id] = await VPSDiagnostics.peerAddresses(for: server)
-                }
-                resolveAfter = Date().addingTimeInterval(60)
-            }
-            let peers = Set(addresses.values.joined())
-            let snapshot = peers.isEmpty ? nil : await VPSDiagnostics.connections(to: peers)
-            guard !Task.isCancelled else { return }
-            var states: [String: [UInt16: VPSActivity]] = [:]
-            if let activity = snapshot?.activity(since: previous) {
-                for (id, hosts) in addresses where !hosts.isEmpty {
-                    var ports: [UInt16: VPSActivity] = [:]
-                    for (peer, state) in activity where hosts.contains(peer.address) {
-                        ports[peer.port, default: .connected].formUnion(state)
-                    }
-                    states[id] = ports
-                }
-            }
-            if connections != states { connections = states }
-            previous = snapshot
-            do { try await Task.sleep(for: .seconds(2)) } catch { return }
-        }
-    }
+
 }
 
 private struct VPSPanel: View {
@@ -193,7 +160,7 @@ private struct VPSPanel: View {
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
             }
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 7) {
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 7) {
                 GridRow {
                     Text(lang.text("Route")).frame(maxWidth: .infinity, alignment: .leading)
                     Text(lang.text("Download")).foregroundStyle(TransferColor(direction: .download)).gridColumnAlignment(.trailing)

@@ -173,13 +173,13 @@ private enum LibraryChecks {
         let socket = "tcp4 192.0.2.1:50000<->\(host):9443,Established,"
         let unrelated = "tcp4 192.0.2.1:50001<->192.0.2.21:9443,Established,70,80,\n"
         let ended = "tcp4 192.0.2.1:50002<->\(host):443,TimeWait,100,120,\n"
-        guard let idle = VPSSocketSnapshot(table: header + socket + "10,20,\n" + unrelated + ended, addresses: [host]),
+        guard let idle = VPSSocketSnapshot(table: header + socket + "10,20,\n" + unrelated + ended, addresses: [host], sampledAt: 10),
               let active = VPSSocketSnapshot(table: header + socket + "10,30,\n" +
-                "tcp4 192.0.2.1:50003<->\(host):443,Established,22,33,\n", addresses: [host]),
-              let inbound = VPSSocketSnapshot(table: header + socket + "15,30,\n", addresses: [host]),
+                "tcp4 192.0.2.1:50003<->\(host):443,Established,22,33,\n", addresses: [host], sampledAt: 12),
+              let inbound = VPSSocketSnapshot(table: header + socket + "15,30,\n", addresses: [host], sampledAt: 14),
               let simultaneous = VPSSocketSnapshot(table: header + socket + "15,30,\n" +
-                "tcp4 192.0.2.1:50004<->\(host):9443,Established,0,7,\n", addresses: [host]),
-              let closed = VPSSocketSnapshot(table: header, addresses: [host]) else {
+                "tcp4 192.0.2.1:50004<->\(host):9443,Established,0,7,\n", addresses: [host], sampledAt: 14),
+              let closed = VPSSocketSnapshot(table: header, addresses: [host], sampledAt: 15) else {
             throw CheckFailed("parse macOS TCP counters")
         }
         try check(idle.activity(since: nil) == [anytls: .connected] && idle.activity(since: idle) == [anytls: .connected],
@@ -189,6 +189,20 @@ private enum LibraryChecks {
                   simultaneous.activity(since: active) == [anytls: [.sending, .receiving]] &&
                   closed.activity(since: active).isEmpty && VPSSocketSnapshot(table: "permission denied", addresses: [host]) == nil,
                   "track both directions across sockets and clear disconnected routes")
+        let a = VPSRoutePort(serverID: host, kind: "AnyTLS", port: anytls.port)
+        let v = VPSRoutePort(serverID: host, kind: "VLESS", port: vless.port)
+        let routes: [VPSPeer: Set<VPSRoutePort>] = [anytls: [a], vless: [v]]
+        let busy = active.rates(since: idle)
+        try check(busy[anytls]?.upload == 5 && busy[vless]?.download == 11 &&
+                  VPSRouteSpeed.current(rates: busy, routes: routes) == nil,
+                  "use bytes per elapsed second and do not guess between two moving routes")
+        let single = VPSRouteSpeed.current(rates: simultaneous.rates(since: active), routes: routes)
+        try check(single?.route == a && single?.rate.upload == 3.5 && single?.rate.download == 2.5,
+                  "combine sockets for the active route in each direction")
+        try check(VPSRouteSpeed.current(rates: busy, routes: [anytls: [a,v]]) == nil &&
+                  VPSRouteSpeed.current(rates: closed.rates(since: active), routes: routes) == nil &&
+                  VPSRouteSpeed.current(rates: idle.rates(since: idle), routes: routes)?.rate.upload == 0,
+                  "distinguish ambiguous and disconnected routes from an idle connection")
         _ = RecoveringDropFixture.takeCount()
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [RecoveringDropFixture.self]

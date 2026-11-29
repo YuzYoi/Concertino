@@ -6,6 +6,7 @@ import ConcertinoCore
 @main @MainActor
 final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let store = AppStore()
+    private let vps = VPSStore()
     private let statusMotion = ScoreMotion()
     private var status: NSStatusItem?
     private var usageMenu: UsageMenu?
@@ -47,7 +48,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         item.button?.imagePosition = .imageOnly
         item.button?.toolTip = "Concertino"
         item.button?.setAccessibilityLabel("Concertino")
-        usageMenu = UsageMenu(store: store, onOpenMenu: statusMotion.play) { [weak self] agent in
+        usageMenu = UsageMenu(store: store, vps: vps, onOpenMenu: statusMotion.play) { [weak self] agent in
             if let agent { self?.store.select(.profile(agent)) }
             self?.openLibrary()
         }
@@ -88,7 +89,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let controlsCenterY = window.standardWindowButton(.closeButton).map {
                 window.frame.height - $0.convert($0.bounds, to: nil).midY
             } ?? (window.frame.height - window.contentLayoutRect.maxY) / 2
-            let host = NSHostingController(rootView: LibraryView(windowControlsCenterY: controlsCenterY)
+            let host = NSHostingController(rootView: LibraryView(windowControlsCenterY: controlsCenterY, vps: vps)
                 .modifier(AppEnvironment(store: store)))
             host.sizingOptions = []
             window.contentViewController = host

@@ -6,11 +6,13 @@ import ConcertinoCore
 final class UsageMenu: NSObject, NSMenuDelegate {
     let menu = NSMenu(title: "Concertino")
     private let store: AppStore
+    private let vps: VPSStore
     private let onOpenMenu: () -> Void
     private let open: (Agent?) -> Void
 
-    init(store: AppStore, onOpenMenu: @escaping () -> Void, open: @escaping (Agent?) -> Void) {
+    init(store: AppStore, vps: VPSStore, onOpenMenu: @escaping () -> Void, open: @escaping (Agent?) -> Void) {
         self.store = store
+        self.vps = vps
         self.onOpenMenu = onOpenMenu
         self.open = open
         super.init()
@@ -53,6 +55,16 @@ final class UsageMenu: NSObject, NSMenuDelegate {
             }
             menu.addItem(.separator())
         }
+        if !vps.servers.isEmpty {
+            let item = NSMenuItem()
+            let view = NSHostingView(rootView: VPSMenuSpeed(traffic: vps.traffic, lang: lang))
+            view.sizingOptions = []
+            view.frame = NSRect(x: 0, y: 0, width: 164, height: 40)
+            view.autoresizingMask = [.width]
+            item.view = view
+            menu.addItem(item)
+            menu.addItem(.separator())
+        }
         menu.addItem(withTitle: lang.text("Open Concertino"), action: #selector(openWindow), keyEquivalent: "1").target = self
         menu.addItem(withTitle: lang.text("Refresh"), action: #selector(refresh), keyEquivalent: "r").target = self
         menu.addItem(.separator())
@@ -61,8 +73,10 @@ final class UsageMenu: NSObject, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         onOpenMenu()
+        vps.watch(.menu, visible: true)
         store.refresh(ifOlderThan: 30)
     }
+    func menuDidClose(_ menu: NSMenu) { vps.watch(.menu, visible: false) }
     @objc private func openAgent(_ item: NSMenuItem) { open((item.representedObject as? String).flatMap(Agent.init(rawValue:))) }
     @objc private func openWindow() { open(nil) }
     @objc private func refresh() { store.refresh() }
