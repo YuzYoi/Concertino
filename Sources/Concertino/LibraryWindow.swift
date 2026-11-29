@@ -103,6 +103,7 @@ struct LibraryView: View {
     @ViewState private var narrowDetail = true
     @ViewState private var refreshSpinStart = -TimeInterval.infinity
     @ViewState private var ipRevision = 0
+    @ViewState private var ipMeasurements = IPMeasurements()
     @StateObject private var vps = VPSStore()
     @ViewState private var arrival: Arrival?
     @FocusState private var searchFocus: Bool
@@ -361,7 +362,7 @@ struct LibraryView: View {
 
     @ViewBuilder private func rootPage(_ route: Route?) -> some View {
         switch route {
-        case .ip: NetworkIPView(revision: ipRevision, visible: store.libraryVisible)
+        case .ip: NetworkIPView(measurements: ipMeasurements, revision: ipRevision, visible: store.libraryVisible)
         case .vps: NetworkVPSView(store: vps)
         case .profile(let agent): ProfileView(agent: agent)
         case .chats: SessionListView(project: nil)

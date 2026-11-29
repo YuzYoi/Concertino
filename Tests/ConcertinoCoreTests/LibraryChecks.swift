@@ -67,19 +67,16 @@ private enum LibraryChecks {
         try check(geo?.matches("2001:db8:0:0:0:0:0:1", family: .v6) == true && geo?.organization == "Example ISP" &&
                   geo?.matches("2001:db8::2", family: .v6) == false, "attribute Ping0 results to the reported exit")
         try check(Ping0Exit(data: Data("192.0.2.1\nExample\nAS64496\nExample".utf8), family: .v6) == nil &&
-                  Ping0Exit(data: Data("<html>Unavailable</html>".utf8), family: .v4) == nil &&
-                  Ping0Exit.report(for: "2001:db8::1")?.path == "/ip/2001:db8::1" &&
-                  Ping0Exit.report(for: "https://example.com") == nil, "validate Ping0 families, payloads and report links")
+                  Ping0Exit(data: Data("<html>Unavailable</html>".utf8), family: .v4) == nil, "validate Ping0 families and payloads")
         let response = await NetworkDiagnostics.responseTime(NetworkDiagnostics.sites[0].url, using: session)
         try check(response?.status == 403, "a rejected HTTPS response still has an observed response time")
         try check(response?.signal == .httpError && HTTPReading(milliseconds: 299, status: 200).signal == .fast &&
                   HTTPReading(milliseconds: 300, status: 200).signal == .moderate &&
                   HTTPReading(milliseconds: 999, status: 200).signal == .moderate &&
                   HTTPReading(milliseconds: 1000, status: 200).signal == .slow, "latency thresholds and HTTP error priority")
-        try check(NetworkDiagnostics.siteGroups.map { $0.sites.map(\.id) } == [
-            ["google", "bilibili", "github", "cloudflare"],
-            ["chatgpt", "muse", "gemini", "claude", "grok"],
-            ["x", "facebook", "instagram", "tiktok", "threads"]
+        try check(NetworkDiagnostics.sites.map(\.id) == [
+            "google", "bilibili", "github", "cloudflare", "chatgpt", "muse", "gemini", "claude", "grok",
+            "x", "facebook", "instagram", "tiktok", "threads"
         ], "only the selected sites are probed")
         let sites = NetworkDiagnostics.sites
         try check(Set(sites.map(\.id)).count == sites.count && sites.allSatisfy { $0.url.scheme == "https" },

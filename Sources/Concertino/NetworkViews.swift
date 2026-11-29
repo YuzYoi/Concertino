@@ -32,101 +32,92 @@ private struct NetworkPage<Actions: View, Content: View>: View {
     }
 }
 
-struct NetworkIPView: View {
+struct IPObservation {
+    let ip: String
+    let source: String
+    let location: String?
+    let asn: String?
+    let organization: String?
+
+    static func read(_ family: IPFamily, using session: URLSession) async -> [Self] {
+        async let ping0 = NetworkDiagnostics.ping0(family, using: session)
+        async let fallback = NetworkDiagnostics.address(family, using: session)
+        let (primary, other) = await (ping0, fallback)
+        var observations: [Self] = []
+        if let primary {
+            observations.append(Self(ip: primary.ip, source: "Ping0", location: primary.location,
+                                     asn: primary.asn, organization: primary.organization))
+        }
+        if let (entry, source) = other, primary?.matches(entry.ip, family: family) != true {
+            let place = [entry.city, entry.country].compactMap { $0 }.joined(separator: ", ")
+            observations.append(Self(ip: entry.ip, source: source, location: place.isEmpty ? nil : place,
+                                     asn: entry.asn.map { "AS\($0)" }, organization: entry.isp ?? entry.organization))
+        }
+        return observations
+    }
+}
+
+struct IPAddressBlock: View {
+    @Environment(\.appLanguage) private var lang
+    let family: IPFamily
+    let observations: [IPObservation]?
+    @ViewState private var selectedSource: String?
+    @ScaledMetric(relativeTo: .caption) private var detailLineHeight: CGFloat = 14
+
+    var body: some View {
+        let entries = observations ?? []
+        let current = entries.first { $0.source == selectedSource } ?? entries.first
+        let address = current?.ip ?? (observations == nil ? "…" : lang.text("Unavailable"))
+        let place = [current?.location, current?.asn].compactMap { $0 }.joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(verbatim: family.rawValue).font(.headline).foregroundStyle(.primary)
+                Spacer()
+                if entries.count > 1 {
+                    Menu {
+                        ForEach(entries, id: \.source) { entry in
+                            Button { selectedSource = entry.source } label: {
+                                if current?.source == entry.source { Label(entry.source, systemImage: "checkmark") }
+                                else { Text(verbatim: entry.source) }
+                            }
+                        }
+                    } label: { Text(verbatim: current?.source ?? "") }
+                        .menuStyle(.borderlessButton).fixedSize().controlSize(.small)
+                        .help(lang.text("Select address source"))
+                } else {
+                    Text(verbatim: current?.source ?? "").font(.caption).foregroundStyle(.secondary)
+                }
+            }.frame(height: 18)
+            Text(verbatim: address).font(.system(.body, design: current == nil ? .default : .monospaced))
+                .foregroundStyle(current == nil ? Color.secondary : .primary)
+                .lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(address)
+                .frame(height: 18, alignment: .leading)
+            // Reserve the same text lines for pending, unavailable and populated results.
+            Text(verbatim: place).lineLimit(1).help(place)
+                .frame(height: detailLineHeight, alignment: .topLeading)
+            Text(verbatim: current?.organization ?? "").lineLimit(2).help(current?.organization ?? "")
+                .frame(height: 2 * detailLineHeight, alignment: .topLeading)
+        }.font(.caption).foregroundStyle(.secondary)
+    }
+}
+
+@MainActor @Observable final class IPMeasurements {
+    struct SiteCheck { let reading: HTTPReading? }
+
     private enum Reading {
-        case address(IPFamily, ExitAddress?, String?)
-        case ping0(IPFamily, Ping0Exit?)
+        case address(IPFamily, [IPObservation])
         case response(String, HTTPReading?)
     }
 
-    @Environment(\.appLanguage) private var lang
-    let revision: Int
-    let visible: Bool
-    @ViewState private var addresses: [IPFamily: ExitAddress] = [:]
-    @ViewState private var sources: [IPFamily: String] = [:]
-    @ViewState private var ping0: [IPFamily: Ping0Exit] = [:]
-    @ViewState private var readings: [String: HTTPReading] = [:]
-    @ViewState private var finished: Set<String> = []
-    @ViewState private var updated: Date?
+    private(set) var addresses: [IPFamily: [IPObservation]] = [:]
+    private(set) var sites: [String: SiteCheck] = [:]
+    private(set) var updated: Date?
 
-    var body: some View {
-        NetworkPage(destination: .ip) {
-            if finished.count < 2 * IPFamily.allCases.count + NetworkDiagnostics.sites.count {
-                ProgressView().controlSize(.small).accessibilityLabel(lang.text("Checking network"))
-            }
-        } content: {
-            ForEach(IPFamily.allCases, id: \.self) { family in
-                addressBlock(family)
-            }
-            Divider()
-            VStack(alignment: .leading, spacing: 12) {
-                Text(lang.text("HTTPS response time")).font(.headline)
-                ForEach(NetworkDiagnostics.siteGroups) { group in
-                    Text(lang.text(group.name)).font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                    ForEach(group.sites) { site in
-                        WebsiteResponseRow(site: site, reading: readings[site.id], finished: finished.contains(site.id))
-                    }
-                }
-            }
-            if let updated { Text(lang.text("Last checked %@", lang.timestamp(updated))).font(.caption).foregroundStyle(.secondary) }
-        }
-        .task(id: visible ? revision : nil) {
-            guard visible else { return }
-            while !Task.isCancelled {
-                await measure()
-                do { try await Task.sleep(for: .seconds(300)) } catch { return }
-            }
-        }
-    }
-
-    private func addressBlock(_ family: IPFamily) -> some View {
-        let observed = ping0[family]
-        let alternative = addresses[family]
-        let ip = observed?.ip ?? alternative?.ip
-        let complete = finished.contains(family.rawValue) && finished.contains("ping0-" + family.rawValue)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(verbatim: family.rawValue).font(.headline)
-                Spacer()
-                if let ip, let report = Ping0Exit.report(for: ip) {
-                    Link(destination: report) {
-                        HStack(spacing: 3) {
-                            Text(lang.text("Ping0 report"))
-                            Image(systemName: "arrow.up.right").accessibilityHidden(true)
-                        }
-                    }.font(.caption)
-                }
-            }
-            if let ip {
-                Text(verbatim: ip).font(.system(.body, design: .monospaced)).textSelection(.enabled)
-                if let observed {
-                    let details = [observed.location, observed.asn, observed.organization].compactMap { $0 }
-                    Text(verbatim: (details + ["Ping0"]).joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
-                }
-                if let entry = alternative, observed?.matches(entry.ip, family: family) != true {
-                    let details = [observed == nil ? nil : entry.ip, entry.city, entry.country,
-                                   entry.isp ?? entry.organization, entry.asn.map { "AS\($0)" }, sources[family]]
-                    Text(verbatim: details.compactMap { $0 }.joined(separator: " · "))
-                        .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                }
-            } else {
-                Text(complete ? lang.text("Unavailable") : "…").foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    @MainActor private func measure() async {
-        let session = NetworkDiagnostics.session()
+    func measure(using session: URLSession = NetworkDiagnostics.session()) async {
         defer { session.invalidateAndCancel() }
-        finished = []; updated = nil
-        addresses = [:]; ping0 = [:]; readings = [:]; sources = [:]
         await withTaskGroup(of: Reading.self) { group in
             for family in IPFamily.allCases {
-                group.addTask { .ping0(family, await NetworkDiagnostics.ping0(family, using: session)) }
-                group.addTask {
-                    let result = await NetworkDiagnostics.address(family, using: session)
-                    return .address(family, result?.0, result?.1)
-                }
+                group.addTask { .address(family, await IPObservation.read(family, using: session)) }
             }
             var remaining = NetworkDiagnostics.sites.makeIterator()
             func scheduleNextSite() {
@@ -140,19 +131,57 @@ struct NetworkIPView: View {
             for await result in group {
                 guard !Task.isCancelled else { return }
                 switch result {
-                case let .address(family, value, source):
-                    addresses[family] = value; sources[family] = source; finished.insert(family.rawValue)
-                case let .ping0(family, observation):
-                    ping0[family] = observation
-                    finished.insert("ping0-" + family.rawValue)
+                case let .address(family, observations):
+                    addresses[family] = observations
                 case let .response(id, reading):
-                    readings[id] = reading
-                    finished.insert(id)
+                    sites[id] = SiteCheck(reading: reading)
                     scheduleNextSite()
                 }
             }
         }
         if !Task.isCancelled { updated = Date() }
+    }
+}
+
+struct NetworkIPView: View {
+    @Environment(\.appLanguage) private var lang
+    let measurements: IPMeasurements
+    let revision: Int
+    let visible: Bool
+    @ViewState private var checking = false
+
+    var body: some View {
+        NetworkPage(destination: .ip) {
+            if checking {
+                ProgressView().controlSize(.small).accessibilityLabel(lang.text("Checking network"))
+            }
+        } content: {
+            ForEach(IPFamily.allCases, id: \.self) { family in
+                IPAddressBlock(family: family, observations: measurements.addresses[family])
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                Text(lang.text("HTTPS response time")).font(.headline)
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 12) {
+                    ForEach(NetworkDiagnostics.sites) { site in
+                        let check = measurements.sites[site.id]
+                        WebsiteResponseRow(site: site, reading: check?.reading, finished: check != nil)
+                    }
+                }
+            }
+            Text(measurements.updated.map { lang.text("Last checked %@", lang.timestamp($0)) } ?? " ")
+                .font(.caption).lineLimit(1, reservesSpace: true).foregroundStyle(.secondary)
+                .accessibilityHidden(measurements.updated == nil)
+        }
+        .task(id: visible ? revision : nil) {
+            guard visible else { checking = false; return }
+            while !Task.isCancelled {
+                checking = true
+                await measurements.measure()
+                guard !Task.isCancelled else { return }
+                checking = false
+                do { try await Task.sleep(for: .seconds(300)) } catch { return }
+            }
+        }
     }
 }
 
@@ -225,7 +254,6 @@ struct NetworkVPSView: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(store.servers) { server in
-                Divider()
                 VStack(alignment: .leading, spacing: 9) {
                     HStack {
                         Text(verbatim: server.name).font(.headline)
@@ -249,7 +277,9 @@ struct NetworkVPSView: View {
                         sample(latest)
                         if runs.count > 1 {
                             DisclosureGroup(lang.text("Previous tests")) {
-                                ForEach(runs.dropFirst()) { run in Divider(); sample(run) }
+                                VStack(alignment: .leading, spacing: 12) {
+                                    ForEach(runs.dropFirst()) { run in sample(run) }
+                                }
                             }.font(.caption)
                         }
                     }

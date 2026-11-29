@@ -122,6 +122,7 @@
 "Open Session Link" = "Open Session Link";
 "Scroll position" = "Scroll position";
 "Network" = "Network";
+"Select address source" = "Select address source";
 "Checking network" = "Checking network";
 "HTTPS response time" = "HTTPS response time";
 "Last checked %@" = "Last checked %@";
@@ -154,9 +155,6 @@
 "SSH unavailable. Verify this server is trusted and your SSH key can sign in." = "SSH unavailable. Verify this server is trusted and your SSH key can sign in.";
 "SSH forwarding is unavailable on this server." = "SSH forwarding is unavailable on this server.";
 "No transfer to Cloudflare completed through this server." = "No transfer to Cloudflare completed through this server.";
-"General" = "General";
 "Fast · under 300 ms" = "Fast · under 300 ms";
 "Moderate · 300–999 ms" = "Moderate · 300–999 ms";
 "Slow · 1,000 ms or more" = "Slow · 1,000 ms or more";
-"Social" = "Social";
-"Ping0 report" = "Ping0 report";

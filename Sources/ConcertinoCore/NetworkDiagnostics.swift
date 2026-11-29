@@ -24,11 +24,6 @@ public struct Ping0Exit: Sendable {
     public let asn: String?
     public let organization: String?
 
-    public static func report(for ip: String) -> URL? {
-        guard IPFamily.allCases.contains(where: { $0.accepts(ip) }) else { return nil }
-        return URL(string: "https://ping0.cc/ip/" + ip)
-    }
-
     public func matches(_ other: String, family: IPFamily) -> Bool {
         // IPv6 permits several equivalent textual representations.
         family == .v4 ? IPv4Address(ip) == IPv4Address(other) : IPv6Address(ip) == IPv6Address(other)
@@ -60,12 +55,6 @@ public struct NetworkSite: Identifiable, Sendable {
     }
 }
 
-public struct SiteGroup: Identifiable, Sendable {
-    public let name: String
-    public let sites: [NetworkSite]
-    public var id: String { name }
-}
-
 public struct HTTPReading: Sendable {
     public let milliseconds: Int
     public let status: Int
@@ -83,29 +72,22 @@ public struct HTTPReading: Sendable {
 }
 
 public enum NetworkDiagnostics {
-    public static let siteGroups = [
-        SiteGroup(name: "General", sites: [
-            NetworkSite("google", "Google", "https://www.google.com/"),
-            NetworkSite("bilibili", "Bilibili", "https://www.bilibili.com/"),
-            NetworkSite("github", "GitHub", "https://github.com/"),
-            NetworkSite("cloudflare", "Cloudflare", "https://www.cloudflare.com/robots.txt")
-        ]),
-        SiteGroup(name: "AI", sites: [
-            NetworkSite("chatgpt", "ChatGPT", "https://chatgpt.com/"),
-            NetworkSite("muse", "Muse", "https://muse.ai/"),
-            NetworkSite("gemini", "Gemini", "https://gemini.google.com/"),
-            NetworkSite("claude", "Claude", "https://claude.ai/"),
-            NetworkSite("grok", "Grok", "https://grok.com/")
-        ]),
-        SiteGroup(name: "Social", sites: [
-            NetworkSite("x", "X", "https://x.com/"),
-            NetworkSite("facebook", "Facebook", "https://www.facebook.com/"),
-            NetworkSite("instagram", "Instagram", "https://www.instagram.com/"),
-            NetworkSite("tiktok", "TikTok", "https://www.tiktok.com/"),
-            NetworkSite("threads", "Threads", "https://www.threads.com/")
-        ])
+    public static let sites = [
+        NetworkSite("google", "Google", "https://www.google.com/"),
+        NetworkSite("bilibili", "Bilibili", "https://www.bilibili.com/"),
+        NetworkSite("github", "GitHub", "https://github.com/"),
+        NetworkSite("cloudflare", "Cloudflare", "https://www.cloudflare.com/robots.txt"),
+        NetworkSite("chatgpt", "ChatGPT", "https://chatgpt.com/"),
+        NetworkSite("muse", "Muse", "https://muse.ai/"),
+        NetworkSite("gemini", "Gemini", "https://gemini.google.com/"),
+        NetworkSite("claude", "Claude", "https://claude.ai/"),
+        NetworkSite("grok", "Grok", "https://grok.com/"),
+        NetworkSite("x", "X", "https://x.com/"),
+        NetworkSite("facebook", "Facebook", "https://www.facebook.com/"),
+        NetworkSite("instagram", "Instagram", "https://www.instagram.com/"),
+        NetworkSite("tiktok", "TikTok", "https://www.tiktok.com/"),
+        NetworkSite("threads", "Threads", "https://www.threads.com/")
     ]
-    public static let sites = siteGroups.flatMap(\.sites)
 
     public static func session() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral

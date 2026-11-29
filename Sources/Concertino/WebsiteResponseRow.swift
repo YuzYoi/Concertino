@@ -42,29 +42,43 @@ struct WebsiteResponseRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            if let logo = Self.logos[site.id] {
-                Image(nsImage: logo).resizable().interpolation(.high).scaledToFit()
-                    .frame(width: 16, height: 16).accessibilityHidden(true)
-            }
-            Text(lang.text(site.name)).lineLimit(1)
-            Spacer(minLength: 4)
-            if let reading, reading.signal == .httpError {
-                Text(verbatim: "HTTP \(reading.status)").font(.caption).foregroundStyle(.secondary)
-            }
-            HStack(spacing: 5) {
-                Circle().fill(dot).frame(width: 7, height: 7)
-                    .overlay { Circle().strokeBorder(.primary.opacity(0.14), lineWidth: 0.5) }
-                if let reading {
-                    Text(verbatim: "\(reading.milliseconds) ms").monospacedDigit()
-                } else {
-                    Text(finished ? lang.text("Unavailable") : "…").foregroundStyle(.secondary)
+        GridRow {
+            HStack(spacing: 8) {
+                if let logo = Self.logos[site.id] {
+                    Image(nsImage: logo).resizable().interpolation(.high).scaledToFit()
+                        .frame(width: 16, height: 16).accessibilityHidden(true)
+                }
+                Text(lang.text(site.name)).lineLimit(1)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            // Size the shared column before the first request completes, including error text.
+            ZStack(alignment: .leading) {
+                Text(lang.text("Unavailable"))
+                HStack(spacing: 5) {
+                    Text(verbatim: "99999 ms").monospacedDigit()
+                    Text(verbatim: "HTTP 599").font(.caption)
                 }
             }
+            .fixedSize().padding(.leading, 12).hidden()
+            .overlay(alignment: .leading) { result }
         }
         .help(site.url.host().map { $0 + " · " + statusText } ?? statusText)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(lang.text(site.name))
         .accessibilityValue(reading.map { "\(statusText), \($0.milliseconds) ms" } ?? statusText)
+    }
+
+    private var result: some View {
+        HStack(spacing: 5) {
+            Circle().fill(dot).frame(width: 7, height: 7)
+                .overlay { Circle().strokeBorder(.primary.opacity(0.14), lineWidth: 0.5) }
+            if let reading {
+                Text(verbatim: "\(reading.milliseconds) ms").monospacedDigit()
+                if reading.signal == .httpError {
+                    Text(verbatim: "HTTP \(reading.status)").font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                Text(finished ? lang.text("Unavailable") : "…").foregroundStyle(.secondary)
+            }
+        }.fixedSize()
     }
 }

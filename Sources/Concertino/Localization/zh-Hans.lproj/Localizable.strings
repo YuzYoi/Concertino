@@ -122,6 +122,7 @@
 "Open Session Link" = "打开会话链接";
 "Scroll position" = "滚动位置";
 "Network" = "网络";
+"Select address source" = "选择地址来源";
 "Checking network" = "正在检测网络";
 "HTTPS response time" = "HTTPS 响应时间";
 "Last checked %@" = "上次检测 %@";
@@ -154,9 +155,6 @@
 "SSH unavailable. Verify this server is trusted and your SSH key can sign in." = "SSH 未连接。请确认本机已信任该服务器，并可使用 SSH 密钥登录。";
 "SSH forwarding is unavailable on this server." = "这台服务器无法建立 SSH 转发。";
 "No transfer to Cloudflare completed through this server." = "通过这台服务器到 Cloudflare 的传输均未完成。";
-"General" = "常用网站";
 "Fast · under 300 ms" = "较快 · 低于 300 毫秒";
 "Moderate · 300–999 ms" = "中等 · 300–999 毫秒";
 "Slow · 1,000 ms or more" = "较慢 · 至少 1,000 毫秒";
-"Social" = "社交";
-"Ping0 report" = "Ping0 报告";

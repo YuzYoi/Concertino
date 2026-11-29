@@ -28,7 +28,7 @@
 ### IP
 
 - Open Network → IP to see the IPv4 and IPv6 addresses reported for this Mac, location and ISP when available, and HTTPS response times to general, AI and social websites. Each site has a bundled logo and a latency indicator.
-- Every five minutes while visible, the page reads Ping0’s free location, ASN and network owner, compares the exit seen by IP.SB (ipify fallback), and times HTTPS HEAD requests through the Mac’s current network settings. The Ping0 report link opens the public report for the displayed address.
+- Every five minutes while visible, the page reads Ping0’s free location, ASN and network owner, compares the exit seen by IP.SB (ipify fallback), and times HTTPS HEAD requests through the Mac’s current network settings.
 
 ### VPS
 
