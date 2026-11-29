@@ -193,6 +193,7 @@
 "Slow · 1,000 ms or more" = "低速 · 1,000 ミリ秒以上";
 "Route" = "経路";
 "Median of successful transfers" = "成功した転送の中央値";
+"Could not read the proxy route configuration." = "プロキシの経路設定を読み込めませんでした。";
 "The configured proxy routes could not be tested." = "設定済みのプロキシ経路で速度を測定できませんでした。";
 "Refresh checks packet loss and transfers 4 MiB four times in each direction per route." = "更新するとパケット損失を確認し、各経路で 4 MiB のアップロードとダウンロードをそれぞれ4回測定します。";
 "Use an HTTPS service with GET /__down and POST /__up endpoints." = "GET /__down と POST /__up に対応する HTTPS サービスを指定してください。";
@@ -205,3 +206,16 @@
 "No transfer to the test target completed through this server." = "このサーバーを経由する測定先への転送は、いずれも完了しませんでした。";
 "Relay" = "中継";
 "Concertino runs the tests on this Mac." = "Concertino はこの Mac から測定を行います。";
+"Read routes via SSH" = "SSH で経路を読み込む";
+"Reading server routes…" = "サーバーの経路を読み込み中…";
+"No AnyTLS or VLESS routes found in the supported server configurations." = "対応するサーバー設定に AnyTLS または VLESS の経路がありません。";
+"Server routes updated." = "サーバーの経路を更新しました。";
+"Discovered on the VPS via SSH." = "SSH 経由で VPS から取得しました。";
+"Multiple routes share this port." = "複数の経路がこのポートを共有しています。";
+"TCP connection to this port" = "この Mac からこのポートへの TCP 接続あり";
+"TCP traffic on this port" = "このポートで TCP 通信中";
+"Connection status unavailable" = "接続状況を取得できません";
+"No TCP connection observed" = "TCP 接続は観測されていません";
+"Verify this server’s SSH host key in Terminal, then try again." = "ターミナルでサーバーの SSH ホスト鍵を確認してから、もう一度お試しください。";
+"Reading server routes requires Python 3 on the VPS." = "経路を読み込むには VPS に Python 3 が必要です。";
+"Could not read a supported proxy configuration on the VPS." = "VPS 上の対応するプロキシ設定を読み込めませんでした。";
