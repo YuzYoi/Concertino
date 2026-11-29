@@ -72,10 +72,14 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 20) {
             Text(lang.text("Settings")).font(.title2.weight(.semibold))
             VStack(spacing: 8) {
-                LabeledContent(lang.text("Appearance")) {
+                HStack {
+                    Text(lang.text("Appearance"))
+                    Spacer()
                     AppearancePicker(selection: $store.appearance)
                 }
-                LabeledContent(lang.text("Language")) {
+                HStack {
+                    Text(lang.text("Language"))
+                    Spacer()
                     Menu {
                         Picker(lang.text("Language"), selection: $store.language) {
                             ForEach(AppLanguage.allCases, id: \.self) { language in
@@ -121,22 +125,24 @@ struct SettingsView: View {
 private struct AppearancePicker: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
     @Binding var selection: AppAppearance
     @Namespace private var glass
     @FocusState private var focused: AppAppearance?
 
     var body: some View {
-        Group {
-            #if compiler(>=6.2)
-            if #available(macOS 26, *) {
-                GlassEffectContainer(spacing: 0) { options }
-            } else {
-                options
+        options
+            .background {
+                #if compiler(>=6.2)
+                if #available(macOS 26, *) {
+                    GlassEffectContainer(spacing: 0) { selectionTrack }
+                } else {
+                    selectionTrack
+                }
+                #else
+                selectionTrack
+                #endif
             }
-            #else
-            options
-            #endif
-        }
         .padding(3)
         .frame(width: 106, height: 32)
         .background(Color.primary.opacity(0.08), in: Capsule())
@@ -155,7 +161,6 @@ private struct AppearancePicker: View {
                         .font(.system(size: 14, weight: .regular))
                         .foregroundStyle(selection == mode ? Color.primary : .secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background { if selection == mode { highlight } }
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -179,6 +184,15 @@ private struct AppearancePicker: View {
         }
     }
 
+    private var selectionTrack: some View {
+        HStack(spacing: 0) {
+            ForEach(AppAppearance.allCases, id: \.self) { mode in
+                Color.clear.overlay { if selection == mode { highlight } }
+            }
+        }
+        .allowsHitTesting(false).accessibilityHidden(true)
+    }
+
     private func select(_ mode: AppAppearance) {
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.26)) { selection = mode }
     }
@@ -186,8 +200,8 @@ private struct AppearancePicker: View {
     @ViewBuilder private var highlight: some View {
         #if compiler(>=6.2)
         if #available(macOS 26, *) {
-            Capsule().fill(.clear)
-                .glassEffect(.regular.interactive(), in: Capsule())
+            Capsule().fill(Color.white.opacity(scheme == .dark ? 0.12 : 0.65))
+                .glassEffect(.regular, in: Capsule())
                 .glassEffectID("selection", in: glass)
                 .glassEffectTransition(.matchedGeometry)
         } else {
