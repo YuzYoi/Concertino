@@ -14,32 +14,35 @@ enum Surface {
     static let rule = Color.primary.opacity(0.09)
 }
 
-struct HeaderIconStyle: ButtonStyle {
+extension View {
+    @ViewBuilder func headerIconStyle() -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            self.buttonStyle(.glass).buttonBorderShape(.circle)
+                .controlSize(.regular)
+                .frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
+        } else {
+            self.buttonStyle(LegacyHeaderIconStyle())
+        }
+        #else
+        self.buttonStyle(LegacyHeaderIconStyle())
+        #endif
+    }
+}
+
+private struct LegacyHeaderIconStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @ViewState private var hovered = false
 
     func makeBody(configuration: Configuration) -> some View {
         let active = enabled && (hovered || configuration.isPressed)
-        let icon = configuration.label
+        return configuration.label
             .frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
             .contentShape(Circle())
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            icon.foregroundStyle(enabled ? Color.primary : Color(nsColor: .disabledControlTextColor))
-                .glassEffect(.regular.interactive(enabled), in: Circle())
-        } else {
-            legacyIcon(icon, active: active, pressed: configuration.isPressed)
-        }
-        #else
-        legacyIcon(icon, active: active, pressed: configuration.isPressed)
-        #endif
-    }
-
-    private func legacyIcon(_ icon: some View, active: Bool, pressed: Bool) -> some View {
-        icon.foregroundStyle(active ? Color.primary : Color.secondary)
+            .foregroundStyle(active ? Color.primary : Color.secondary)
             .background {
                 if active {
-                    Circle().fill(Color.primary.opacity(pressed ? 0.11 : 0.06))
+                    Circle().fill(Color.primary.opacity(configuration.isPressed ? 0.11 : 0.06))
                         .shadow(color: .black.opacity(0.06), radius: 0.8, y: 0.4)
                 }
             }.onHover { hovered = $0 }
@@ -213,7 +216,7 @@ struct LibraryView: View {
             }
                 .frame(width: 15, height: 12)
         }
-        .buttonStyle(HeaderIconStyle()).help(lang.text(sidebar ? "Hide sidebar" : "Show sidebar"))
+        .headerIconStyle().help(lang.text(sidebar ? "Hide sidebar" : "Show sidebar"))
         .accessibilityLabel(lang.text(sidebar ? "Hide sidebar" : "Show sidebar"))
         .frame(width: toggleWidth, height: 2 * windowControlsCenterY)
     }
@@ -307,7 +310,7 @@ struct LibraryView: View {
                         Button(action: store.back) {
                             Image(systemName: "chevron.backward").frame(width: 24, height: 26)
                         }
-                        .keyboardShortcut("[", modifiers: .command).buttonStyle(HeaderIconStyle())
+                        .keyboardShortcut("[", modifiers: .command).headerIconStyle()
                         .help(lang.text("Back")).accessibilityLabel(lang.text("Back"))
                     }
                     Text(lang.text(crumb)).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
@@ -315,7 +318,7 @@ struct LibraryView: View {
                     Button(action: refresh) {
                         refreshGlyph
                     }
-                    .keyboardShortcut("r").buttonStyle(HeaderIconStyle()).disabled(refreshDisabled)
+                    .keyboardShortcut("r").headerIconStyle().disabled(refreshDisabled)
                     .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
                 }.padding(.leading, sidebar ? 20 : collapsedToggleLeading + toggleWidth + 10)
                     .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2)

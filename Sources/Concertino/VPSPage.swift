@@ -87,7 +87,7 @@ struct NetworkVPSView: View {
             Button { editor = .add } label: {
                 Image(systemName: "plus").frame(width: 26, height: 26)
             }
-            .buttonStyle(HeaderIconStyle()).help(lang.text("Add VPS")).accessibilityLabel(lang.text("Add VPS"))
+            .headerIconStyle().help(lang.text("Add VPS")).accessibilityLabel(lang.text("Add VPS"))
         } content: {
             if store.servers.isEmpty {
                 Text(lang.text("Add a hostname, IP address or SSH alias to test a server from this Mac.")).foregroundStyle(.secondary)
@@ -129,7 +129,7 @@ private struct VPSPanel: View {
                     Button(lang.text("Remove"), role: .destructive, action: remove)
                 } label: {
                     Image(systemName: "ellipsis").frame(width: 26, height: 26)
-                }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(HeaderIconStyle()).fixedSize()
+                }.menuStyle(.button).menuIndicator(.hidden).headerIconStyle().fixedSize()
                     .frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
                     .disabled(testing).help(lang.text("Server options"))
                     .accessibilityLabel(lang.text("Server options"))

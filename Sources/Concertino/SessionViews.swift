@@ -69,10 +69,11 @@ struct SessionListView: View {
             }
             Toggle(lang.text("Include subagents"), isOn: filter.includesSubagents)
         } label: {
-            Image(systemName: filter.wrappedValue == SessionFilter() ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
-                .font(.system(size: 15)).frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
+            Image(systemName: "line.3.horizontal.decrease")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(filter.wrappedValue == SessionFilter() ? Color.primary : Color.accentColor)
         }
-        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(HeaderIconStyle()).fixedSize()
+        .menuStyle(.button).menuIndicator(.hidden).headerIconStyle().fixedSize()
         .frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
         .help(lang.text("Filter"))
         .accessibilityLabel(lang.text("Filter"))

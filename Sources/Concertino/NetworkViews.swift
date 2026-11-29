@@ -153,7 +153,7 @@ struct IPAddressBlock: View {
                     } label: {
                         Image(systemName: "arrow.left.arrow.right").frame(width: 26, height: 26)
                     }
-                        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(HeaderIconStyle())
+                        .menuStyle(.button).menuIndicator(.hidden).headerIconStyle()
                         .fixedSize()
                         .accessibilityLabel(lang.text("Switch exit address")).help(lang.text("Switch exit address"))
                 }
@@ -164,7 +164,7 @@ struct IPAddressBlock: View {
                         .font(.system(size: 14))
                         .frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
                 }
-                .buttonStyle(HeaderIconStyle()).disabled(assessment == nil)
+                .headerIconStyle().disabled(assessment == nil)
                 .accessibilityLabel(lang.text("IP evidence")).help(lang.text("IP evidence"))
                 .popover(isPresented: $showingEvidence) {
                     if let current, let assessment {
