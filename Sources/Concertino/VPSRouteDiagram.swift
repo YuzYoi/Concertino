@@ -3,6 +3,7 @@ import ConcertinoCore
 
 struct VPSRouteDiagram: View {
     @Environment(\.appLanguage) private var lang
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var playback = RoutePlayback()
     private typealias InletWidths = State<[String: CGFloat]>
@@ -133,7 +134,7 @@ struct VPSRouteDiagram: View {
                             }
                             .font(.system(size: 10)).lineLimit(1).padding(.horizontal, 6).frame(minHeight: 20)
                             .background(Surface.paper, in: Capsule())
-                            .overlay { Capsule().strokeBorder(active == index || live[index] != nil ? Color.primary : Surface.rule, lineWidth: 1) }
+                            .overlay { Capsule().strokeBorder(active == index || live[index] != nil ? Color.primary : nodeBorder, lineWidth: 1) }
                         }
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
                             inletWidths[branch.id] = width
@@ -181,6 +182,10 @@ struct VPSRouteDiagram: View {
 
     private static let computer = NSImage(named: NSImage.computerName)
 
+    private var nodeBorder: Color {
+        colorScheme == .dark ? Color.primary.opacity(0.24) : Surface.rule
+    }
+
     private func arrivalScale(at node: RouteNode, test: RouteTrack.Frame?, live: [LiveFrame], inlet: Int? = nil) -> CGFloat {
         var scale = test?.scale(at: node) ?? 1
         for note in live where inlet == nil || inlet == note.inlet {
@@ -190,7 +195,8 @@ struct VPSRouteDiagram: View {
     }
 
     private func connection(_ path: Path, active: Bool, dash: CGFloat, connected: Bool = false) -> some View {
-        path.stroke(active || connected ? Color.primary : Color.secondary.opacity(0.42),
+        let idle = Color.secondary.opacity(colorScheme == .dark ? 0.75 : 0.42)
+        return path.stroke(active || connected ? Color.primary : idle,
                     style: StrokeStyle(lineWidth: active ? 1.15 : 1, lineCap: .round,
                                        dash: active ? [3, 4] : [], dashPhase: dash))
             .allowsHitTesting(false).accessibilityHidden(true)
@@ -202,7 +208,7 @@ struct VPSRouteDiagram: View {
             VStack(spacing: 3) {
                 icon().frame(width: 30, height: 28)
                     .background(Surface.paper, in: RoundedRectangle(cornerRadius: 7))
-                    .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Surface.rule) }
+                    .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(nodeBorder) }
                     .scaleEffect(scale)
                 Text(verbatim: title).font(.caption.weight(.medium)).lineLimit(1).truncationMode(.middle)
                     .frame(width: width, height: 13)
@@ -368,13 +374,16 @@ private struct LiveFrame: Identifiable {
 struct TransferColor: ShapeStyle {
     let direction: VPSTransferFlow.Direction
 
-    func resolve(in _: EnvironmentValues) -> Color {
+    func resolve(in environment: EnvironmentValues) -> Color {
+        let dark = environment.colorScheme == .dark
         switch direction {
         case .upload:
             // Apple Music's mask icon uses #FA233B.
-            return Color(.sRGB, red: 250 / 255, green: 35 / 255, blue: 59 / 255)
+            return dark ? Color(.sRGB, red: 1, green: 101 / 255, blue: 122 / 255)
+                        : Color(.sRGB, red: 250 / 255, green: 35 / 255, blue: 59 / 255)
         case .download:
-            return Color(.sRGB, red: 0, green: 109 / 255, blue: 248 / 255)
+            return dark ? Color(.sRGB, red: 100 / 255, green: 168 / 255, blue: 1)
+                        : Color(.sRGB, red: 0, green: 109 / 255, blue: 248 / 255)
         }
     }
 }
