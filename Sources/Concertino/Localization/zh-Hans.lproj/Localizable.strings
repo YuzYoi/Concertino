@@ -40,6 +40,7 @@
 "Projects" = "项目";
 "Sessions" = "会话";
 "Chats" = "聊天";
+"Conversations outside projects" = "项目外的对话";
 "Hide sidebar" = "收起侧栏";
 "Show sidebar" = "展开侧栏";
 "Back" = "返回";
@@ -73,13 +74,15 @@
 "Some usage records are incomplete" = "部分用量记录不完整";
 "%@ tokens have no timestamp." = "%@ 个 token 缺少时间记录。";
 "Token activity" = "Token 用量日历";
+"Earlier weeks" = "更早的几周";
+"Later weeks" = "更近的几周";
 "Daily token usage" = "每日 token 用量";
 "Reading history…" = "正在读取历史记录…";
 "Loading usage…" = "正在读取用量…";
 "Usage unavailable" = "暂无用量数据";
 "%@ so far" = "目前已记录 %@";
 "At least %@" = "至少 %@";
-"%@ tokens in 26 weeks" = "26 周共 %@ 个 token";
+"%@ tokens in %@ weeks" = "%2$@ 周共 %1$@ 个 token";
 "Agent" = "智能体";
 "All agents" = "全部智能体";
 "Status" = "状态";
@@ -93,6 +96,7 @@
 "Filter" = "筛选";
 "Search this project by session title or ID" = "按标题或 ID 搜索此项目的会话";
 "Search Chats by title or ID" = "按标题或 ID 搜索项目外聊天";
+"Search this list" = "搜索当前列表";
 "No matching sessions" = "没有匹配的会话";
 "Copy session link" = "复制会话链接";
 "Session link copied" = "已复制会话链接";
@@ -197,6 +201,7 @@
 "Slow · 1,000 ms or more" = "较慢 · 至少 1,000 毫秒";
 "Route" = "线路";
 "Median of successful transfers" = "成功传输的中位数";
+"Could not read the proxy route configuration." = "无法读取代理线路配置。";
 "The configured proxy routes could not be tested." = "已配置的代理线路未能完成测速。";
 "Refresh checks packet loss and transfers 4 MiB four times in each direction per route." = "点击刷新可测量丢包率，每条线路上传和下载各测四次，每次 4 MiB。";
 "Use an HTTPS service with GET /__down and POST /__up endpoints." = "使用支持 GET /__down 下载和 POST /__up 上传的 HTTPS 服务。";
@@ -209,3 +214,16 @@
 "No transfer to the test target completed through this server." = "通过这台服务器到测速目标的传输均未完成。";
 "Relay" = "中转";
 "Concertino runs the tests on this Mac." = "Concertino 从这台 Mac 发起测速。";
+"Read routes via SSH" = "通过 SSH 读取线路";
+"Reading server routes…" = "正在读取服务器线路…";
+"No AnyTLS or VLESS routes found in the supported server configurations." = "支持的服务器配置中没有 AnyTLS 或 VLESS 线路。";
+"Server routes updated." = "服务器线路已更新。";
+"Discovered on the VPS via SSH." = "通过 SSH 从 VPS 读取。";
+"Multiple routes share this port." = "多条线路共用此端口。";
+"TCP connection to this port" = "本机已连接此 TCP 端口";
+"TCP traffic on this port" = "此 TCP 端口正在收发数据";
+"Connection status unavailable" = "无法读取连接状态";
+"No TCP connection observed" = "未观察到 TCP 连接";
+"Verify this server’s SSH host key in Terminal, then try again." = "请在终端核对服务器的 SSH 主机密钥，然后重试。";
+"Reading server routes requires Python 3 on the VPS." = "读取服务器线路需要 VPS 上安装 Python 3。";
+"Could not read a supported proxy configuration on the VPS." = "无法在 VPS 上读取支持的代理配置。";

@@ -13,13 +13,19 @@ module VPSRoutes
   module_function
 
   def routes(profile, hosts)
-    return [] unless File.file?(profile) && File.size(profile) <= 12 * 1024 * 1024
+    begin
+      info = File.stat(profile)
+    rescue Errno::ENOENT
+      return []
+    end
+    raise 'Invalid proxy profile' unless info.file? && info.size <= 12 * 1024 * 1024
     root = Psych.parse_file(profile).root
-    return [] unless root.is_a?(Psych::Nodes::Mapping)
+    raise 'Invalid proxy profile' unless root.is_a?(Psych::Nodes::Mapping)
     pair = root.children.each_slice(2).find { |key,_| key.is_a?(Psych::Nodes::Scalar) && key.value == 'proxies' }
-    return [] unless pair && pair.last.is_a?(Psych::Nodes::Sequence)
+    return [] unless pair
+    raise 'Invalid proxy list' unless pair.last.is_a?(Psych::Nodes::Sequence)
     pair.last.children.map do |mapping|
-      next unless mapping.is_a?(Psych::Nodes::Mapping)
+      raise 'Invalid proxy entry' unless mapping.is_a?(Psych::Nodes::Mapping)
       node = {}
       mapping.children.each_slice(2) do |key,value|
         next unless key.is_a?(Psych::Nodes::Scalar) && %w[name type server port dialer-proxy].include?(key.value)
@@ -29,7 +35,8 @@ module VPSRoutes
       kind = {'anytls' => 'AnyTLS', 'vless' => 'VLESS'}[node['type']]
       port = Integer(node['port'], exception: false)
       name = node['name']
-      next unless kind && port && (1..65535).cover?(port) && name.is_a?(String) && !name.empty?
+      next unless kind
+      raise 'Invalid proxy entry' unless port && (1..65535).cover?(port) && name.is_a?(String) && !name.empty?
       next unless node['dialer-proxy'].to_s.empty?
       {'name' => name, 'kind' => kind, 'port' => port}
     end.compact.uniq { |r| r['name'] }

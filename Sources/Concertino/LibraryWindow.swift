@@ -4,7 +4,6 @@ import ConcertinoCore
 enum DetailLayout {
     // The refresh control's center and the network content edge share this inset.
     static let trailingControlCenter: CGFloat = 30
-    static let refreshWidth: CGFloat = 24
     static let networkControlSize: CGFloat = 28
 }
 
@@ -15,30 +14,88 @@ enum Surface {
     static let rule = Color.primary.opacity(0.09)
 }
 
-extension View {
-    func libraryControlSurface() -> some View {
-        padding(.horizontal, 9).frame(height: 30)
-            .background(Surface.selection.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+struct HeaderIconButton<Label: View>: View {
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        Button(action: action) {
+            // The native circular bezel sizes itself from its label. Match Refresh's 18 pt box.
+            label().frame(width: 18, height: 18)
+        }
+        .headerIconStyle()
     }
 }
 
-struct HeaderIconStyle: ButtonStyle {
+struct HeaderIconMenu<Content: View, Label: View>: View {
+    @ViewBuilder let content: () -> Content
+    @ViewBuilder let label: () -> Label
+    @Environment(\.locale) private var locale
+    @ViewState private var anchor = NSView()
+
+    init(@ViewBuilder content: @escaping () -> Content, @ViewBuilder label: @escaping () -> Label) {
+        self.content = content
+        self.label = label
+    }
+
+    var body: some View {
+        if #available(macOS 26, *) {
+            HeaderIconButton(action: openMenu, label: label)
+                .background { MenuAnchor(view: anchor).allowsHitTesting(false).accessibilityHidden(true) }
+                .accessibilityAction(.showMenu, openMenu)
+        } else {
+            Menu(content: content, label: label)
+                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(LegacyHeaderIconStyle())
+        }
+    }
+
+    @available(macOS 26, *)
+    private func openMenu() {
+        guard anchor.window != nil else { return }
+        let menu = NSHostingMenu(rootView: content().environment(\.locale, locale))
+        let below = anchor.isFlipped ? anchor.bounds.maxY + 3 : anchor.bounds.minY - 3
+        menu.popUp(positioning: nil, at: NSPoint(x: anchor.bounds.minX, y: below), in: anchor)
+    }
+
+    private struct MenuAnchor: NSViewRepresentable {
+        let view: NSView
+        func makeNSView(context: Context) -> NSView { view }
+        func updateNSView(_ view: NSView, context: Context) {}
+    }
+}
+
+private extension View {
+    @ViewBuilder func headerIconStyle() -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            self.buttonStyle(.glass).buttonBorderShape(.circle)
+                .controlSize(.regular)
+                .frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
+        } else {
+            self.buttonStyle(LegacyHeaderIconStyle())
+        }
+        #else
+        self.buttonStyle(LegacyHeaderIconStyle())
+        #endif
+    }
+}
+
+private struct LegacyHeaderIconStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @ViewState private var hovered = false
 
     func makeBody(configuration: Configuration) -> some View {
         let active = enabled && (hovered || configuration.isPressed)
-        configuration.label
+        return configuration.label
+            .frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
+            .contentShape(Circle())
             .foregroundStyle(active ? Color.primary : Color.secondary)
             .background {
                 if active {
                     Circle().fill(Color.primary.opacity(configuration.isPressed ? 0.11 : 0.06))
-                        .frame(width: 28, height: 28)
                         .shadow(color: .black.opacity(0.06), radius: 0.8, y: 0.4)
                 }
-            }
-            .contentShape(Rectangle())
-            .onHover { hovered = $0 }
+            }.onHover { hovered = $0 }
     }
 }
 
@@ -46,19 +103,38 @@ struct LibrarySearchField: View {
     @Environment(\.appLanguage) private var lang
     let label: String
     var symbol = "magnifyingglass"
+    var prompt: String?
     @Binding var text: String
     @FocusState.Binding var focused: Bool
 
     var body: some View {
-        HStack(spacing: 7) {
+        let field = HStack(spacing: 7) {
             Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true)
-            TextField("", text: $text)
+            TextField("", text: $text, prompt: prompt.map { Text(verbatim: lang.text($0)) })
                 .textFieldStyle(.plain).focused($focused).accessibilityLabel(lang.text(label))
             if !text.isEmpty {
                 Button { text = ""; focused = true } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(lang.text("Clear search"))
             }
-        }.font(.system(size: 12)).libraryControlSurface().help(lang.text(label))
+        }.font(.system(size: 12))
+            .padding(.horizontal, 10).frame(height: 30).help(lang.text(label))
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            field.background {
+                Capsule().fill(.clear).glassEffect(.regular, in: Capsule())
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+                .overlay {
+                    if focused {
+                        Capsule().strokeBorder(Color.accentColor, lineWidth: 1.5).allowsHitTesting(false)
+                    }
+                }
+        } else {
+            field.background(Surface.selection.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+        }
+        #else
+        field.background(Surface.selection.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+        #endif
     }
 }
 
@@ -111,7 +187,7 @@ struct LibraryView: View {
     @ViewState private var refreshSpinStart = -TimeInterval.infinity
     @ViewState private var ipRevision = 0
     @ViewState private var ipMeasurements = IPMeasurements()
-    @StateObject private var vps = VPSStore()
+    @ObservedObject var vps: VPSStore
     @ViewState private var arrival: Arrival?
     @FocusState private var searchFocus: Bool
     private let railWidth: CGFloat = 214
@@ -175,7 +251,7 @@ struct LibraryView: View {
     }
 
     private var sidebarToggle: some View {
-        Button { setSidebar(!sidebar) } label: {
+        HeaderIconButton { setSidebar(!sidebar) } label: {
             ZStack {
                 RoundedRectangle(cornerRadius: 2.2).strokeBorder(lineWidth: 1.1)
                 Path { path in
@@ -191,11 +267,10 @@ struct LibraryView: View {
                     .opacity(sidebar ? 0 : 1)
             }
                 .frame(width: 15, height: 12)
-                .frame(width: toggleWidth, height: 2 * windowControlsCenterY)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(HeaderIconStyle()).help(lang.text(sidebar ? "Hide sidebar" : "Show sidebar"))
+        .help(lang.text(sidebar ? "Hide sidebar" : "Show sidebar"))
         .accessibilityLabel(lang.text(sidebar ? "Hide sidebar" : "Show sidebar"))
+        .frame(width: toggleWidth, height: 2 * windowControlsCenterY)
     }
     private var rail: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -206,7 +281,7 @@ struct LibraryView: View {
             LibrarySearchField(label: "Search all projects and chats", text: $searching, focused: $searchFocus)
                 .padding(.horizontal, 11)
             ScrollView {
-                VStack(alignment: .leading, spacing: 3) {
+                LazyVStack(alignment: .leading, spacing: 3) {
                     if searching.isEmpty {
                         section("Usage")
                         ForEach(Agent.allCases, id: \.self) { agent in
@@ -284,21 +359,21 @@ struct LibraryView: View {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
                     if !store.trail.isEmpty {
-                        Button(action: store.back) {
-                            Image(systemName: "chevron.backward").frame(width: 24, height: 26)
+                        HeaderIconButton(action: store.back) {
+                            Image(systemName: "chevron.backward")
                         }
-                        .keyboardShortcut("[", modifiers: .command).buttonStyle(HeaderIconStyle())
+                        .keyboardShortcut("[", modifiers: .command)
                         .help(lang.text("Back")).accessibilityLabel(lang.text("Back"))
                     }
                     Text(lang.text(crumb)).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                     Spacer()
-                    Button(action: refresh) {
-                        refreshGlyph.frame(width: DetailLayout.refreshWidth, height: 26)
+                    HeaderIconButton(action: refresh) {
+                        refreshGlyph
                     }
-                    .keyboardShortcut("r").buttonStyle(HeaderIconStyle()).disabled(refreshDisabled)
+                    .keyboardShortcut("r").disabled(refreshDisabled)
                     .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
                 }.padding(.leading, sidebar ? 20 : collapsedToggleLeading + toggleWidth + 10)
-                    .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.refreshWidth / 2)
+                    .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2)
                     .frame(height: 2 * windowControlsCenterY)
                     .frame(height: headerHeight, alignment: .top)
                 GeometryReader { viewport in
@@ -383,7 +458,7 @@ struct LibraryView: View {
         switch route {
         case .ip: NetworkIPView(measurements: ipMeasurements, revision: ipRevision, visible: store.libraryVisible,
                                 servers: vps.servers, equalColumns: !narrowDetail)
-        case .vps: NetworkVPSView(store: vps, visible: store.libraryVisible)
+        case .vps: NetworkVPSView(store: vps, traffic: vps.traffic, visible: store.libraryVisible)
         case .profile(let agent): ProfileView(agent: agent)
         case .chats: SessionListView(project: nil)
         case .project(let path):

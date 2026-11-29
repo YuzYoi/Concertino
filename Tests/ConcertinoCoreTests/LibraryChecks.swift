@@ -82,7 +82,7 @@ private final class NetworkFixture: URLProtocol {
     override func stopLoading() {}
 }
 
-private final class QualityFixture: URLProtocol {
+private class QualityFixture: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -139,7 +139,128 @@ private final class QualityFixture: URLProtocol {
     }
 }
 
+private final class RecoveringDropFixture: QualityFixture {
+    private static let lock = NSLock()
+    private static var requests = 0
+
+    static func takeCount() -> Int {
+        lock.lock()
+        defer { requests = 0; lock.unlock() }
+        return requests
+    }
+
+    override func startLoading() {
+        guard request.url?.host == "www.spamhaus.org" else { return super.startLoading() }
+        Self.lock.lock()
+        Self.requests += 1
+        let attempt = Self.requests
+        Self.lock.unlock()
+        if attempt == 3 { return super.startLoading() }
+        let response = HTTPURLResponse(url: request.url!, statusCode: attempt == 2 ? 200 : 503,
+                                       httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data("invalid feed".utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
 private enum LibraryChecks {
+    static func networkRecovery() async throws {
+        let host = "192.0.2.12"
+        let anytls = VPSPeer(address: host, port: 9443)
+        let vless = VPSPeer(address: host, port: 443)
+        let header = ",state,bytes_in,bytes_out,\n"
+        let socket = "tcp4 192.0.2.1:50000<->\(host):9443,Established,"
+        let unrelated = "tcp4 192.0.2.1:50001<->192.0.2.21:9443,Established,70,80,\n"
+        let ended = "tcp4 192.0.2.1:50002<->\(host):443,TimeWait,100,120,\n"
+        guard let idle = VPSSocketSnapshot(table: header + socket + "10,20,\n" + unrelated + ended, addresses: [host], sampledAt: 10),
+              let active = VPSSocketSnapshot(table: header + socket + "10,30,\n" +
+                "tcp4 192.0.2.1:50003<->\(host):443,Established,22,33,\n", addresses: [host], sampledAt: 12),
+              let inbound = VPSSocketSnapshot(table: header + socket + "15,30,\n", addresses: [host], sampledAt: 14),
+              let simultaneous = VPSSocketSnapshot(table: header + socket + "15,30,\n" +
+                "tcp4 192.0.2.1:50004<->\(host):9443,Established,0,7,\n", addresses: [host], sampledAt: 14),
+              let closed = VPSSocketSnapshot(table: header, addresses: [host], sampledAt: 15) else {
+            throw CheckFailed("parse macOS TCP counters")
+        }
+        try check(idle.activity(since: nil) == [anytls: .connected] && idle.activity(since: idle) == [anytls: .connected],
+                  "established, idle, unrelated and closed sockets stay distinct")
+        try check(active.activity(since: idle) == [anytls: .sending, vless: [.receiving, .sending]] &&
+                  inbound.activity(since: active) == [anytls: .receiving] &&
+                  simultaneous.activity(since: active) == [anytls: [.sending, .receiving]] &&
+                  closed.activity(since: active).isEmpty && VPSSocketSnapshot(table: "permission denied", addresses: [host]) == nil,
+                  "track both directions across sockets and clear disconnected routes")
+        let a = VPSRoutePort(serverID: host, kind: "AnyTLS", port: anytls.port)
+        let v = VPSRoutePort(serverID: host, kind: "VLESS", port: vless.port)
+        let routes: [VPSPeer: Set<VPSRoutePort>] = [anytls: [a], vless: [v]]
+        let busy = active.rates(since: idle)
+        try check(busy[anytls]?.upload == 5 && busy[vless]?.download == 11 &&
+                  VPSRouteSpeed.current(rates: busy, routes: routes) == nil,
+                  "use bytes per elapsed second and do not guess between two moving routes")
+        let single = VPSRouteSpeed.current(rates: simultaneous.rates(since: active), routes: routes)
+        try check(single?.route == a && single?.rate.upload == 3.5 && single?.rate.download == 2.5,
+                  "combine sockets for the active route in each direction")
+        try check(VPSRouteSpeed.current(rates: busy, routes: [anytls: [a,v]]) == nil &&
+                  VPSRouteSpeed.current(rates: closed.rates(since: active), routes: routes) == nil &&
+                  VPSRouteSpeed.current(rates: idle.rates(since: idle), routes: routes)?.rate.upload == 0,
+                  "distinguish ambiguous and disconnected routes from an idle connection")
+        _ = RecoveringDropFixture.takeCount()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [RecoveringDropFixture.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let service = IPQualityService()
+        for expected: Bool? in [nil, nil, true] {
+            let result = await service.lookup(ip: "192.0.2.255", using: session)
+            try check(result.risk.dropped == expected, "retry DROP after HTTP and parsing failures")
+        }
+        let another = await service.lookup(ip: "192.0.2.254", using: session)
+        try check(another.risk.dropped == true && RecoveringDropFixture.takeCount() == 3,
+                  "reuse the recovered feed for a different address")
+
+        let sandbox = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: sandbox, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: sandbox) }
+        let sshConfig = sandbox.appendingPathComponent("ssh_config")
+        try """
+            Host ProdBox
+                HostName 192.0.2.17
+                Port 2222
+                User fixture
+            Host prodbox
+                HostName 192.0.2.18
+                Port 2200
+            """.write(to: sshConfig, atomically: true, encoding: .utf8)
+        for (alias, host, port) in [("ProdBox", "192.0.2.17", 2222), ("prodbox", "192.0.2.18", 2200)] {
+            let entry = try VPSEndpoint(host: alias)
+            let saved = try JSONDecoder().decode(VPSEndpoint.self, from: JSONEncoder().encode(entry))
+            guard let (status, output) = await VPSDiagnostics.run("/usr/bin/ssh", ["-G", "-F", sshConfig.path] + saved.sshDestination, timeout: 4),
+                  status == 0 else { throw CheckFailed("could not read the fixture SSH configuration") }
+            let resolved = VPSDiagnostics.destination(output, for: saved)
+            try check(resolved.host == host && resolved.port == UInt16(port), "SSH must match the case of the persisted alias")
+        }
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let profile = sandbox.appendingPathComponent("profile.yaml")
+        let probe = VPSRouteProbe(script: root.appendingPathComponent("Sources/Concertino/Probe/vps_routes.rb"),
+                                  engine: sandbox.appendingPathComponent("no-engine"), profile: profile)
+        let target = try VPSEndpoint(host: "127.0.0.1", port: 1)
+        guard case .ssh = await VPSDiagnostics.routes(target, probe: probe) else { throw CheckFailed("absent profile permits SSH") }
+        try "proxies: []".write(to: profile, atomically: true, encoding: .utf8)
+        guard case .ssh = await VPSDiagnostics.routes(target, probe: probe) else { throw CheckFailed("empty profile permits SSH") }
+        try "proxies: [{name: Test, server: 127.0.0.1, port: 9443, type: anytls}]".write(to: profile, atomically: true, encoding: .utf8)
+        guard case .proxy(let nodes) = await VPSDiagnostics.routes(target, probe: probe), nodes.first?.port == 9443 else {
+            throw CheckFailed("matching profile selects the proxy")
+        }
+        for invalid in ["proxies: [", "proxies: broken"] {
+            try invalid.write(to: profile, atomically: true, encoding: .utf8)
+            guard case .unavailable = await VPSDiagnostics.routes(target, probe: probe) else { throw CheckFailed("invalid profile selects no route") }
+        }
+        let result = await VPSDiagnostics.test(target, sshConfiguration: URL(fileURLWithPath: "/dev/null"), probe: probe)
+        let saved = try JSONDecoder().decode(VPSSample.self, from: JSONEncoder().encode(result))
+        guard case .unavailable = saved.routePlan, saved.downloadMbps == nil, saved.uploadMbps == nil else {
+            throw CheckFailed("refresh and reopening preserve an unreadable profile without testing SSH")
+        }
+    }
+
     static func network() async throws {
         let api = URLSessionConfiguration.ephemeral
         api.protocolClasses = [NetworkFixture.self]
@@ -254,25 +375,21 @@ private enum LibraryChecks {
         let metadata = try JSONDecoder().decode(VPSRouteReading.self, from: Data(#"{"name":"Test","kind":"AnyTLS","port":9443}"#.utf8))
         try check(metadata.downloads == nil && metadata.uploads == nil, "configured routes are available before measuring")
         let target = try VPSEndpoint(host: " Example.COM ")
-        try check(target.name == "example.com" && target.sshDestination == ["--", "example.com"], "host-only SSH defaults")
+        let alias = try VPSEndpoint(host: "qa_vps")
+        let savedAlias = try JSONDecoder().decode(VPSEndpoint.self, from: JSONEncoder().encode(alias))
+        try check(savedAlias.sshDestination == ["--", "qa_vps"],
+                  "OpenSSH aliases with underscores are accepted only in the SSH host field")
+        try check(target.name == "Example.COM" && target.sshDestination == ["--", "Example.COM"], "trim dotted SSH hosts without changing their case")
         let named = try VPSEndpoint(name: "VPS", host: "[::1]", port: 2222, user: "alice")
         let decoded = try JSONDecoder().decode(VPSEndpoint.self, from: JSONEncoder().encode(named))
         try check(named == decoded && named.id == "alice@[::1]:2222", "IPv6 endpoint round trip")
         let oldEndpoint = try JSONDecoder().decode(VPSEndpoint.self, from: Data(#"{"name":"VPS","host":"example.org"}"#.utf8))
-        try check(oldEndpoint.testTarget == .standard && oldEndpoint.testTarget.downloadURL == "https://speed.cloudflare.com/__down?bytes=4194304",
-                  "preexisting endpoints use the default speed test")
-        let custom = try VPSTestTarget("https://speed.example.org:8443/check/")
-        let edited = try VPSEndpoint(host: oldEndpoint.host, testTarget: custom)
-        let restored = try JSONDecoder().decode(VPSEndpoint.self, from: JSONEncoder().encode(edited))
-        try check(restored == edited && restored.id == oldEndpoint.id &&
-                  custom.forwardingAddress == "speed.example.org:8443" &&
-                  custom.downloadURL == "https://speed.example.org:8443/check/__down?bytes=4194304" &&
-                  custom.uploadURL == "https://speed.example.org:8443/check/__up", "custom destination round trip and exact requests")
-        let ipv6Target = try VPSTestTarget("https://[2001:db8::1]:8443")
-        try check(ipv6Target.forwardingAddress == "[2001:db8::1]:8443", "IPv6 forwarding destination with an explicit port")
-        for invalid in ["http://test.example", "user:pass@test.example", "test.example:70000", "test.example?query", "test.example#fragment", "test.example/../x"] {
-            try check((try? VPSTestTarget(invalid)) == nil, "reject invalid test target")
-        }
+        let oldCustom = try JSONDecoder().decode(VPSEndpoint.self, from: Data(#"{"name":"VPS","host":"example.org","testTarget":"speed.example.org:8443/check"}"#.utf8))
+        let encoded = try JSONEncoder().encode(oldCustom)
+        try check(oldCustom == oldEndpoint && !String(decoding: encoded, as: UTF8.self).contains("testTarget") &&
+                  VPSTestTarget.downloadURL == "https://speed.cloudflare.com/__down?bytes=4194304" &&
+                  VPSTestTarget.uploadURL == "https://speed.cloudflare.com/__up",
+                  "legacy custom targets are ignored without dropping the saved server")
         for host in ["", "-o", "alice@host", "a/b", "a b", "x:y", "ssh://example.com", "a..b"] {
             try check((try? VPSEndpoint(host: host)) == nil, "invalid server entry")
         }
@@ -481,11 +598,22 @@ private enum LibraryChecks {
         let partial = await reopened.tokenActivity(for: .codex, in: shifted)
         try check(partial.tokens.values.reduce(0, +) == 237 && partial.isIncomplete,
                   "tokens without dates cannot inflate the next day or be reported as complete")
+        let earlyRequest = sqlNow - 90 * 86400
+        let earlyUsage = field(1, integer(1, earlyRequest)) + field(9, integer(2, 45) + string(11, "early-request"))
+        try database(agFile, "INSERT INTO steps VALUES (2,\(blob(earlyUsage)),NULL);")
+        let later = now.addingTimeInterval(420 * 86400)
+        let oldLibrary = await historyIndex.scan(now: later)
+        let earlyRequestDay = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: Double(earlyRequest)))
+        for reader in [historyIndex, LocalIndex(home: home, activityCacheDirectory: archiveCache)] {
+            let history = await reader.tokenActivity(for: .antigravity, in: oldLibrary)
+            try check(history.tokens[earlyRequestDay] == 45 && history.tokens.values.reduce(0, +) == 200 &&
+                      history.dates.contains(earlyRequestDay), "old Antigravity events extend history on fresh and cached reads")
+        }
         try fm.removeItem(at: agFile)
         let missing = await scanner.scan(now: now)
-        try check(missing.profiles[.antigravity]?.issues.isEmpty == false, "missing source must be distinguishable from zero")
+        try check(missing.profiles[.antigravity]?.issues.isEmpty == true, "skip vanished usage files without a profile warning")
         let incomplete = await scanner.tokenActivity(for: .antigravity, in: missing)
-        try check(incomplete.coverage(on: incomplete.today) == .incomplete, "missing local usage is not a zero-token day")
+        try check(incomplete.coverage(on: incomplete.today) == .complete && incomplete.tokens.isEmpty, "skip unavailable session days without adding estimated usage")
         try fm.removeItem(at: registration)
         let oneRegistered = await scanner.scan(now: now)
         try check(oneRegistered.projects.first?.agents == [.codex] && oneRegistered.projects.first?.sessions.count == 1, "removed Antigravity registration must not be restored by its conversations")
@@ -507,6 +635,19 @@ private enum LibraryChecks {
         try line(-1, noWindows).write(to: otherLog, atomically: true, encoding: .utf8)
         let cleared = await scanner.scan(now: now)
         try check(cleared.profiles[.codex]?.quotas.isEmpty == true, "an explicit empty report clears earlier windows across sessions")
+
+        let resumedAt = now.addingTimeInterval(10 * 86400)
+        let resumedLog = log + [meter(10 * 86400 - 1, total: 288, last: 73)]
+        try resumedLog.joined(separator: "\n").write(to: rollout, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.modificationDate: resumedAt], ofItemAtPath: rollout.path)
+        for reader in [scanner, LocalIndex(home: home)] {
+            let resumed = await reader.scan(now: resumedAt)
+            let daily = await reader.tokenActivity(for: .codex, in: resumed)
+            try check(resumed.profiles[.codex]?.events.map(\.tokens) == [73] && daily.tokens[daily.today] == 73,
+                      "a resumed rollout counts in both the profile and the calendar even with a ten-day-old index")
+            try check(resumed.profiles[.codex]?.quotas.isEmpty == true,
+                      "touching an old rollout must not revive its expired quota snapshot")
+        }
 
         let chat = UUID().uuidString.lowercased()
         let orphan = UUID().uuidString.lowercased()
@@ -693,6 +834,13 @@ private enum LibraryChecks {
         try check(library.searchSessions(chat.title.uppercased()) == [chat, archived], "global search includes active and archived chats across agents")
         try check(library.searchSessions(projectSession.uuid) == [projectSession] && library.searchSessions(orphan.uuid).isEmpty &&
                   library.searchSessions("").isEmpty, "global ID search is limited to current library membership")
+        let matches = (1...30).map { index in
+            Session(agent: .codex, uuid: UUID().uuidString, title: "Shared search term \(index)", roots: [], created: nil,
+                    updated: .distantPast, archived: false, isChild: false, isSideChat: false,
+                    projectID: nil, sourceFile: root, isProjectless: true)
+        }
+        library.sessions += matches
+        try check(library.searchSessions("shared search term") == matches, "global search exposes every match in library order")
     }
 
     static func linkCandidates() throws {
@@ -776,11 +924,27 @@ private enum LibraryChecks {
                   UsageEvent(date: midnight, tokens: 3, requestID: nil), event, event,
                   UsageEvent(date: now.addingTimeInterval(10), tokens: 200, requestID: nil)], seen: &seen)
         days.remaining(through: nil)
-        try check(days.dates.count == 182 && pacific.component(.weekday, from: days.dates[0]) == 2, "26 local Monday-aligned weeks")
+        try check(days.dates.count == 371 && pacific.component(.weekday, from: days.dates[0]) == 2, "an earlier event adds a whole local Monday-aligned week")
         try check(days.tokens[pacific.startOfDay(for: beforeMidnight)] == 2 && days.tokens[midnight] == 22 &&
-                  days.tokens.values.reduce(0, +) == 25, "local midnight, DST, inclusive history start and request deduplication")
+                  days.tokens.values.reduce(0, +) == 125, "local midnight, DST, events before the indexed start and request deduplication")
         try check(days.coverage(on: days.today) == .complete && days.tokens[days.today, default: 0] == 0,
                   "readable history can report a genuine zero-token day")
+        let olderDay = days.recentWeeks(42).dates[0]
+        days.add([UsageEvent(date: olderDay, tokens: 11, requestID: nil)], seen: &seen)
+        days.markIncomplete(from: olderDay, through: olderDay)
+        days.remaining(through: olderDay)
+        let narrow = days.recentWeeks(26), wide = days.recentWeeks(42)
+        try check(narrow.dates == Array(wide.dates.suffix(182)) && narrow.today == wide.today &&
+                  narrow.tokens.values.reduce(0, +) == 24 && wide.tokens.values.reduce(0, +) == 35,
+                  "widening adds earlier whole weeks and totals only the displayed dates")
+        try check(!narrow.isLoading && !narrow.isIncomplete && wide.isLoading && wide.isIncomplete,
+                  "unread or unavailable older history only affects summaries that include it")
+        let earlier = wide.recentWeeks(26, endingWeeksAgo: 16)
+        try check(earlier.dates.first == olderDay && earlier.tokens.values.reduce(0, +) == 11 &&
+                  earlier.dates.last! < wide.today, "paging to earlier weeks excludes newer tokens")
+        let extended = TokenActivity(asOf: now, calendar: pacific, earliestRecord: now.addingTimeInterval(-450 * 86400))
+        try check(extended.dates.count > 364 && extended.dates.first! <= now.addingTimeInterval(-450 * 86400),
+                  "retained history can extend beyond a year")
         let id = "00000000-0000-4000-8000-000000000001"
         for address in ["concertino://session/unknown/" + id, "concertino://session/codex/oops",
                         "concertino://session/antigravity/" + id + "/extra", "https://session/codex/" + id] {
@@ -795,30 +959,39 @@ private enum LibraryChecks {
         let q = QuotaHistory.read(file, through: Date(timeIntervalSince1970: 1_750_000_000))
         try check(q.count == 1 && q.first?.usedPercent == 15 && q.first?.group == "group A", "quota records preserve account and model")
         try check(q.first?.remainingPercent == 85, "saved usage records yield the remaining quota")
-        let report = #"""
-        {"response":{"groups":[
-          {"displayName":"Gemini Models","buckets":[
-            {"window":"weekly","remainingFraction":0.97831,"resetTime":"2025-07-03T11:00:00Z"},
-            {"window":"5h","remainingFraction":1,"resetTime":"2025-06-26T15:00:00.500Z"}]},
-          {"displayName":"Claude and GPT models","buckets":[
-            {"window":"weekly","remainingFraction":0},{"window":"5h","remainingFraction":1},
-            {"window":"credits","remainingFraction":0},{"window":"5h","disabled":true,"remainingFraction":0},
-            {"window":"weekly"},{"window":"weekly","remainingFraction":1.1}]}]}}
-        """#
-        let observed = Date()
-        guard let live = AntigravityDesktop.readings(from: Data(report.utf8), observed: observed), live.count == 4
-        else { throw CheckFailed("read the four desktop windows and skip buckets without usable readings") }
-        try check(abs(live[0].remainingPercent - 97.831) < 0.00001 && live[1].remainingPercent == 100 && live[2].remainingPercent == 0,
-                  "remaining quota preserves the reported fraction and both endpoints")
-        try check(live.map(\.minutes) == [10080, 300, 10080, 300] && abs(live[0].usedPercent - 2.169) < 0.00001 &&
-                  live[1].usedPercent == 0 && live[2].usedPercent == 100 && live[3].usedPercent == 0,
-                  "convert measured remaining fractions and distinguish zero from missing")
-        try check(live[0].resets != nil && live[1].resets != nil && live[3].resets == nil &&
-                  Set(live.map(\.group)).count == 2 && live.allSatisfy { $0.observed == observed && $0.source == AntigravityDesktop.source },
-                  "preserve model groups, optional reset time and desktop provenance")
-        try check(AntigravityDesktop.readings(from: Data(#"{"response":{"groups":[]}}"#.utf8), observed: observed)?.isEmpty == true &&
-                  AntigravityDesktop.readings(from: Data("{}".utf8), observed: observed) == nil,
-                  "an empty desktop summary replaces old windows and an invalid response is unavailable")
+        let suite = "ConcertinoQuotaChecks." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let observed = Date(timeIntervalSince1970: 1_750_000_000)
+        let mixed = """
+        Gemini Models\tWeekly Limit Remaining\t73%\t2026-12-03T10:42:26Z
+        Claude and GPT models\tWeekly Limit Remaining\t3%
+        Gemini Models\tFive Hour Limit Remaining\t100%\t2026-11-29T11:34:23.123Z
+        """
+        let cli = AntigravityCLI.readings(from: mixed, observed: observed)
+        try check(cli?.map(\.remainingPercent) == [100, 73] && cli?.map(\.minutes) == [300, 10080] &&
+                  cli?.allSatisfy { $0.group == "Gemini" && $0.resets != nil && $0.observed == observed } == true,
+                  "read the Gemini CLI windows with their remaining percentages and reset times")
+        try check(AntigravityCLI.readings(from: "Sign in to continue", observed: observed) == nil &&
+                  AntigravityCLI.readings(from: "Gemini\tWeekly Limit Remaining\t101%", observed: observed) == nil,
+                  "an unsuccessful quota query leaves the saved reading intact")
+        try check(AntigravityCLI.readings(from: "Claude and GPT models\tWeekly Limit Remaining\t12%", observed: observed) == [],
+                  "a valid report with no Gemini window replaces the previous report")
+        try check(AntigravityCLI.readings(from: "gemini\tWeekly Limit Remaining\t0%", observed: observed)?.map(\.remainingPercent) == [0],
+                  "a partial Gemini report preserves a real zero")
+        let reset = observed.addingTimeInterval(60)
+        let weekly = Quota(minutes: 10080, usedPercent: 70, resets: reset, observed: observed, group: "Gemini", source: "Antigravity CLI")
+        let short = Quota(minutes: 300, usedPercent: 10, resets: nil, observed: observed, group: "Gemini", source: "Antigravity.app")
+        try check(Quota.savedAntigravityReadings(in: defaults).isEmpty, "no saved quota is unknown")
+        defaults.set(try JSONEncoder().encode([weekly]), forKey: "antigravityCLIQuota")
+        try check(Quota.savedAntigravityReadings(in: defaults) == [weekly], "read a previous CLI installation's local snapshot")
+        defaults.set(try JSONEncoder().encode([short]), forKey: "antigravityDesktopQuota")
+        try check(Quota.savedAntigravityReadings(in: defaults) == [short], "use the desktop snapshot with its original observation time")
+        defaults.set(try JSONEncoder().encode([Quota]()), forKey: "antigravityDesktopQuota")
+        try check(Quota.savedAntigravityReadings(in: defaults).isEmpty, "respect an empty replacement snapshot")
+        try check(!weekly.hasEnded(at: observed) && weekly.hasEnded(at: reset) &&
+                  !short.hasEnded(at: reset) && short.hasEnded(at: observed.addingTimeInterval(5 * 3600)),
+                  "saved windows expire at reset or at the end of their known duration")
         try check(WireMessage(Data([0x12, 0xff, 0xff, 0xff, 0xff, 0x7f])).message(2) == nil, "truncated protobuf length")
     }
 
@@ -851,6 +1024,7 @@ private enum LibraryChecks {
     static func main() async {
         do {
             try await LibraryChecks.network()
+            try await LibraryChecks.networkRecovery()
             try LibraryChecks.profileAccents()
             try await LibraryChecks.adapters()
             try LibraryChecks.codexSessionVisibility()
@@ -868,6 +1042,7 @@ private enum LibraryChecks {
 #else
 final class LibraryTests: XCTestCase {
     func testNetwork() async throws { try await LibraryChecks.network() }
+    func testNetworkRecovery() async throws { try await LibraryChecks.networkRecovery() }
     func testProfileAccents() throws { try LibraryChecks.profileAccents() }
     func testAdapters() async throws { try await LibraryChecks.adapters() }
     func testCodexSessionVisibility() throws { try LibraryChecks.codexSessionVisibility() }

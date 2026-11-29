@@ -24,6 +24,7 @@ struct SessionRow: View {
 }
 
 struct SessionListView: View {
+    private let pageInset: CGFloat = 34
     @Environment(\.appLanguage) private var lang
     let project: Project?
     @EnvironmentObject private var store: AppStore
@@ -54,7 +55,7 @@ struct SessionListView: View {
     }
 
     private var filterMenu: some View {
-        Menu {
+        HeaderIconMenu {
             Section(lang.text("Agent")) {
                 choice(lang.text("All agents"), nil, in: filter.agent)
                 ForEach(agents, id: \.self) { agent in
@@ -68,13 +69,11 @@ struct SessionListView: View {
             }
             Toggle(lang.text("Include subagents"), isOn: filter.includesSubagents)
         } label: {
-            HStack(spacing: 5) {
-                Image(systemName: filter.wrappedValue == SessionFilter() ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
-                Text(lang.text("Filter"))
-            }.font(.system(size: 12))
+            Image(systemName: "line.3.horizontal.decrease")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(filter.wrappedValue == SessionFilter() ? Color.primary : Color.accentColor)
         }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .libraryControlSurface()
+        .help(lang.text("Filter"))
         .accessibilityLabel(lang.text("Filter"))
         .accessibilityValue([filter.wrappedValue.agent?.name ?? lang.text("All agents"), lang.text(filter.wrappedValue.status.rawValue),
                              lang.text(filter.wrappedValue.includesSubagents ? "Including subagents" : "Main sessions")].joined(separator: ", "))
@@ -92,21 +91,22 @@ struct SessionListView: View {
                 if let project, !project.path.isEmpty {
                     Text(displayPath(project.path)).font(.callout).foregroundStyle(.secondary)
                         .lineLimit(2).textSelection(.enabled)
+                } else if project == nil {
+                    Text(lang.text("Conversations outside projects")).font(.callout).foregroundStyle(.secondary)
                 }
             }
-            if project != nil {
-                HStack(spacing: 9) {
-                    ForEach(agents, id: \.self) { agent in
-                        HStack(spacing: 4) { AgentIcon(agent: agent, size: 13); Text(agent.name) }
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+            HStack(spacing: 9) {
+                ForEach(agents, id: \.self) { agent in
+                    HStack(spacing: 4) { AgentIcon(agent: agent, size: 13); Text(agent.name) }
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
             HStack(spacing: 7) {
                 LibrarySearchField(label: project == nil ? "Search Chats by title or ID" : "Search this project by session title or ID",
-                                   symbol: "text.magnifyingglass", text: search, focused: $searchFocused)
+                                   symbol: "text.magnifyingglass", prompt: "Search this list", text: search, focused: $searchFocused)
                 filterMenu
             }
+            .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2 - pageInset)
             Divider()
             if rows.isEmpty {
                 ContentUnavailableView(lang.text("No matching sessions"), systemImage: "bubble.left.and.bubble.right")
@@ -125,7 +125,7 @@ struct SessionListView: View {
                     }
                 }
             }
-        }.frame(maxWidth: 690).padding(.horizontal, 34).padding(.top, 18).padding(.bottom, 18)
+        }.frame(maxWidth: .infinity).padding(.horizontal, pageInset).padding(.top, 18).padding(.bottom, 18)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
@@ -239,13 +239,16 @@ private struct PairPicker: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @ViewState private var search = ""
+    @FocusState private var searchFocused: Bool
     var body: some View {
+        let searchLabel = "Search the other agent’s sessions"
         let options = store.library.linkCandidates(for: session.id).filter {
             search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)
         }
         VStack(alignment: .leading, spacing: 12) {
             Text(lang.text("Link sessions in this project")).font(.title2.weight(.semibold))
-            TextField(lang.text("Search the other agent’s sessions"), text: $search).textFieldStyle(.roundedBorder)
+            LibrarySearchField(label: searchLabel, prompt: searchLabel,
+                               text: $search, focused: $searchFocused)
             if options.isEmpty {
                 ContentUnavailableView(lang.text("No matching sessions"), systemImage: "link")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

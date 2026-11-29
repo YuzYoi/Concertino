@@ -49,48 +49,50 @@ public actor LocalIndex {
         for agent in Agent.allCases {
             let index = agent == .codex ? CodexSource.index(at: codex) : AntigravitySource.index(at: antigravity)
             for path in index.registered { registered[path, default: []].insert(agent) }
-            var profile = Profile(), seen: Set<String> = [], missing = 0
+            var profile = Profile(), seen: Set<String> = []
             profile.available = index.available
             profile.issues = index.issues
             var combined = Metering()
             for var session in index.sessions {
-                let recent = session.updated >= since
-                if session.updated >= historyStart, cache[session.sourceFile] != nil { retained.insert(session.sourceFile) }
+                let file = session.sourceFile
+                guard let stamp = UsageFileStamp(file) else {
+                    library.sessions.append(session)
+                    continue
+                }
+                // The rollout or SQLite WAL can receive new usage before the session index catches up.
+                let recent = max(session.updated, stamp.file, stamp.wal ?? .distantPast) >= since
+                if session.updated >= historyStart, cache[file] != nil { retained.insert(file) }
                 if recent || (agent == .antigravity && session.updated >= historyStart) {
-                    let file = session.sourceFile
-                    if let stamp = UsageFileStamp(file) {
-                        retained.insert(file)
-                        do {
-                            let entry: Entry
-                            if let old = cache[file], old.stamp == stamp, !recent || old.meter != nil { entry = old }
-                            else {
-                                switch agent {
-                                case .codex:
-                                    entry = Entry(stamp: stamp, meter: try CodexSource.usage(in: session), created: session.created)
-                                case .antigravity:
-                                    let db = try ReadDatabase(file)
-                                    entry = Entry(stamp: stamp, meter: recent ? try AntigravitySource.usage(in: db) : nil,
-                                                  created: try AntigravitySource.created(in: db))
-                                }
-                                cache[file] = entry
+                    retained.insert(file)
+                    do {
+                        let entry: Entry
+                        if let old = cache[file], old.stamp == stamp, !recent || old.meter != nil { entry = old }
+                        else {
+                            switch agent {
+                            case .codex:
+                                entry = Entry(stamp: stamp, meter: try CodexSource.usage(in: session), created: session.created)
+                            case .antigravity:
+                                let db = try ReadDatabase(file)
+                                entry = Entry(stamp: stamp, meter: recent ? try AntigravitySource.usage(in: db) : nil,
+                                              created: try AntigravitySource.created(in: db))
                             }
-                            session.created = entry.created
-                            if recent, let meter = entry.meter {
-                                for event in meter.events where event.date > since && event.date <= now {
-                                    if let key = event.requestID, !seen.insert(key).inserted { continue }
-                                    combined.events.append(event)
-                                }
-                                if let observed = meter.latestQuotaReport, observed <= now {
-                                    combined.recordQuotas(meter.quotas.values.filter { $0.observed == observed }, observed: observed)
-                                }
-                                combined.unattributed += meter.unattributed
+                            cache[file] = entry
+                        }
+                        session.created = entry.created
+                        if recent, let meter = entry.meter {
+                            for event in meter.events where event.date > since && event.date <= now {
+                                if let key = event.requestID, !seen.insert(key).inserted { continue }
+                                combined.events.append(event)
                             }
-                        } catch { profile.issues.append(error.localizedDescription) }
-                    } else if recent { missing += 1 }
+                            if let observed = meter.latestQuotaReport, observed <= now, session.updated >= since || observed >= since {
+                                combined.recordQuotas(meter.quotas.values.filter { $0.observed == observed }, observed: observed)
+                            }
+                            combined.unattributed += meter.unattributed
+                        }
+                    } catch { /* The index can outlive an individual usage file. */ }
                 }
                 library.sessions.append(session)
             }
-            if missing > 0 { profile.issues.append("Missing local usage files for \(missing) recent sessions.") }
             profile.issues = Array(Set(profile.issues)).sorted()
             profile.events = combined.events.sorted { $0.date < $1.date }
             profile.quotas = agent == .codex ? Array(combined.quotas.values) : QuotaHistory.read(quotaHistory, through: now)
@@ -106,9 +108,10 @@ public actor LocalIndex {
 
     public func tokenActivity(for agent: Agent, in library: Library, calendar: Calendar = .current,
                               progress: @Sendable (TokenActivity) async -> Void = { _ in }) async -> TokenActivity {
-        var result = TokenActivity(asOf: library.refreshed, calendar: calendar)
-        // The library is newest first. A session cannot add usage after its last update.
-        let sessions = library.sessions.filter { $0.agent == agent && $0.updated >= result.dates[0] }
+        let sessions = library.sessions.filter { $0.agent == agent }
+        let earliest = sessions.lazy.map { $0.created ?? $0.updated }
+            .filter { $0.timeIntervalSince1970 > 0 }.min()
+        var result = TokenActivity(asOf: library.refreshed, calendar: calendar, earliestRecord: earliest)
         if library.profiles[agent]?.available != true {
             result.markIncomplete(from: nil, through: result.today)
         }
@@ -131,9 +134,7 @@ public actor LocalIndex {
                 }
                 result.add(meter.events, seen: &seen)
                 if meter.unattributed > 0 { result.markIncomplete(from: session.created, through: session.updated) }
-            } catch {
-                result.markIncomplete(from: session.created, through: session.updated)
-            }
+            } catch { /* Keep the dated events from readable sessions. */ }
             if i + 1 < sessions.count, Date().timeIntervalSince(lastReport) >= 0.4 {
                 result.remaining(through: sessions[i + 1].updated)
                 await progress(result)

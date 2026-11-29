@@ -2,12 +2,12 @@
 
 ### Menu bar quotas
 
-- The menu and profile show the percentage of quota left, rounded to a whole number. Codex shows its weekly window and any reported five-hour window. Antigravity shows both windows by model group. A dash marks an unavailable menu reading.
-- Codex reports limits in its session logs. Concertino reads Antigravity’s quota summary from the running desktop app in the background. If the app is unavailable, its profile keeps the last reading and observation time.
+- The menu and profile show the percentage of quota left, rounded to a whole number. Codex shows its weekly window and any reported five-hour window. Antigravity shows the Gemini five-hour and weekly windows.
+- Codex reports limits in its session logs. Concertino runs the installed Antigravity CLI’s `agy -p /usage` on refresh, with automatic checks spaced at least five minutes apart. If a check fails, the last Gemini reading keeps its original timestamp. An expired reading shows a dash in the menu and is labeled as a previous window in the profile.
 
 ### Token profiles
 
-- See tokens used today and over the last seven days. Hover over a day in the 26-week activity grid for its exact count.
+- See tokens used today and over the last seven days. The activity grid shows more weeks when the sidebar is collapsed. Hover over a day to see its token count.
 - Concertino sums timestamped usage from Codex JSONL logs and Antigravity conversation databases. The grid groups these counts by local date.
 
 ### Project sessions
@@ -35,5 +35,6 @@
 ### VPS
 
 - Add a server by hostname, IP address or SSH alias. Select Refresh to measure packet loss, download and upload speeds. The diagram shows each configured protocol and port on its own branch between Concertino and the VPS, followed by the shared HTTPS connection to the test target. Select a node for details. A moving note follows the active transfer direction.
-- Concertino sends 25 pings and counts replies. It measures matching AnyTLS and VLESS routes in Clash Verge separately. Other servers use an existing trusted SSH connection. Each direction uses four 4 MiB transfers and shows the median speed. Incomplete runs also show the completion count and any timeouts. Each server defaults to Cloudflare Speedtest and accepts a custom HTTPS target that supports GET `/__down?bytes=…` and POST `/__up`.
-- The page shows the latest test for the selected server and target until you run another. Completed results and their timestamps survive closing the window or restarting the app. The local diagnostic log keeps the last five tests per server.
+- While the VPS page or menu is open, Concertino samples this Mac’s established TCP connections. The menu divides byte-counter changes by elapsed time and shows upload and download speeds for an identifiable active route. A dot marks a connected endpoint. Red notes travel toward the VPS for uploads. Blue notes travel toward the Mac for downloads. The protocol badge pulses as a note passes through. The HTTPS segment represents the manual speed test.
+- Concertino sends 25 pings and counts replies. It measures matching AnyTLS and VLESS routes in Clash Verge separately. Other servers use an existing trusted SSH connection. Each direction uses four 4 MiB transfers and shows the median speed. Incomplete runs also show the completion count and any timeouts. All transfers use Cloudflare Speedtest.
+- The page shows the latest test for the selected server and Cloudflare until you run another. Completed results and their timestamps survive closing the window or restarting the app. The local diagnostic log keeps the last five tests per server.

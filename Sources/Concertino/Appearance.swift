@@ -81,7 +81,7 @@ struct SettingsView: View {
                     Text(lang.text("Language"))
                     Spacer()
                     Menu {
-                        Picker(lang.text("Language"), selection: $store.language) {
+                        Picker(lang.text("Language"), selection: Binding(get: { store.language }, set: store.selectLanguage)) {
                             ForEach(AppLanguage.allCases, id: \.self) { language in
                                 Text(verbatim: language.name).tag(language)
                             }

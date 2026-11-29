@@ -2,43 +2,73 @@ import Foundation
 
 public struct TokenActivity: Sendable {
     public enum Coverage { case complete, loading, incomplete }
-    public static let weeks = 26
-    public let dates: [Date]
+    public static let historyWeeks = 52
+    public private(set) var dates: [Date]
     public let asOf: Date
     public let today: Date
     public private(set) var tokens: [Date: Int] = [:]
     private let calendar: Calendar
-    private var uncertain: Set<Date> = []
+    private var uncertain: [ClosedRange<Date>] = []
     private(set) var pendingThrough: Date?
 
-    public init(asOf: Date, calendar: Calendar = .current) {
+    public init(asOf: Date, calendar: Calendar = .current, earliestRecord: Date? = nil) {
         self.asOf = asOf
         self.calendar = calendar
         let today = calendar.startOfDay(for: asOf)
         self.today = today
         let weekday = (calendar.component(.weekday, from: today) + 5) % 7
-        let first = calendar.date(byAdding: .day, value: -((Self.weeks - 1) * 7 + weekday), to: today)!
-        dates = (0..<(7 * Self.weeks)).map { calendar.date(byAdding: .day, value: $0, to: first)! }
+        let monday = calendar.date(byAdding: .day, value: -weekday, to: today)!
+        let first = calendar.date(byAdding: .day, value: -7 * (Self.historyWeeks - 1), to: monday)!
+        dates = (0..<(7 * Self.historyWeeks)).map { calendar.date(byAdding: .day, value: $0, to: first)! }
         pendingThrough = today
+        if let earliestRecord { extendHistory(to: calendar.startOfDay(for: earliestRecord)) }
     }
 
     public var isLoading: Bool { pendingThrough != nil }
-    public var isIncomplete: Bool { !uncertain.isEmpty }
+    public var isIncomplete: Bool { uncertain.contains { $0.overlaps(dates[0]...dates[dates.count - 1]) } }
+
+    public func recentWeeks(_ count: Int, endingWeeksAgo offset: Int = 0) -> Self {
+        let weeks = min(max(1, count), dates.count / 7)
+        guard weeks < dates.count / 7 else { return self }
+        var visible = self
+        let end = dates.count - min(max(0, offset), dates.count / 7 - weeks) * 7
+        visible.dates = Array(dates[(end - weeks * 7)..<end])
+        let first = visible.dates[0]
+        let range = first...visible.dates[visible.dates.count - 1]
+        visible.tokens = tokens.filter { range.contains($0.key) }
+        visible.uncertain = uncertain.filter { $0.overlaps(range) }
+        if let pendingThrough, pendingThrough < first { visible.pendingThrough = nil }
+        return visible
+    }
+
     public func coverage(on day: Date) -> Coverage {
         if let pendingThrough, day <= pendingThrough { return .loading }
-        return uncertain.contains(day) ? .incomplete : .complete
+        return uncertain.contains { $0.contains(day) } ? .incomplete : .complete
     }
 
     mutating func add(_ events: [UsageEvent], seen: inout Set<String>) {
-        for event in events where event.date >= dates[0] && event.date <= asOf {
+        var earliest = dates[0]
+        for event in events where event.date.timeIntervalSince1970 > 0 && event.date <= asOf {
             if let id = event.requestID, !seen.insert(id).inserted { continue }
-            tokens[calendar.startOfDay(for: event.date), default: 0] += event.tokens
+            let day = calendar.startOfDay(for: event.date)
+            tokens[day, default: 0] += event.tokens
+            earliest = min(earliest, day)
         }
+        extendHistory(to: earliest)
+    }
+
+    // A session's first metered request can predate the oldest timestamp in its index.
+    private mutating func extendHistory(to day: Date) {
+        let first = dates[0]
+        guard day < first, let gap = calendar.dateComponents([.day], from: day, to: first).day else { return }
+        let count = ((gap + 6) / 7) * 7
+        dates.insert(contentsOf: (0..<count).map { calendar.date(byAdding: .day, value: $0 - count, to: first)! }, at: 0)
     }
 
     mutating func markIncomplete(from start: Date?, through end: Date) {
-        let first = start.map(calendar.startOfDay(for:)) ?? dates[0]
-        uncertain.formUnion(dates.filter { $0 >= first && $0 <= min(today, end) })
+        let first = start.map(calendar.startOfDay(for:)) ?? .distantPast
+        let last = min(today, calendar.startOfDay(for: end))
+        if first <= last { uncertain.append(first...last) }
     }
 
     mutating func remaining(through date: Date?) {

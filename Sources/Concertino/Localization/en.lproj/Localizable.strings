@@ -40,6 +40,7 @@
 "Projects" = "Projects";
 "Sessions" = "Sessions";
 "Chats" = "Chats";
+"Conversations outside projects" = "Conversations outside projects";
 "Hide sidebar" = "Hide sidebar";
 "Show sidebar" = "Show sidebar";
 "Back" = "Back";
@@ -73,13 +74,15 @@
 "Some usage records are incomplete" = "Some usage records are incomplete";
 "%@ tokens have no timestamp." = "%@ tokens have no timestamp.";
 "Token activity" = "Token activity";
+"Earlier weeks" = "Earlier weeks";
+"Later weeks" = "Later weeks";
 "Daily token usage" = "Daily token usage";
 "Reading history…" = "Reading history…";
 "Loading usage…" = "Loading usage…";
 "Usage unavailable" = "Usage unavailable";
 "%@ so far" = "%@ so far";
 "At least %@" = "At least %@";
-"%@ tokens in 26 weeks" = "%@ tokens in 26 weeks";
+"%@ tokens in %@ weeks" = "%1$@ tokens in %2$@ weeks";
 "Agent" = "Agent";
 "All agents" = "All agents";
 "Status" = "Status";
@@ -93,6 +96,7 @@
 "Filter" = "Filter";
 "Search this project by session title or ID" = "Search this project by session title or ID";
 "Search Chats by title or ID" = "Search Chats by title or ID";
+"Search this list" = "Search this list";
 "No matching sessions" = "No matching sessions";
 "Copy session link" = "Copy session link";
 "Session link copied" = "Session link copied";
@@ -197,6 +201,7 @@
 "Slow · 1,000 ms or more" = "Slow · 1,000 ms or more";
 "Route" = "Route";
 "Median of successful transfers" = "Median of successful transfers";
+"Could not read the proxy route configuration." = "Could not read the proxy route configuration.";
 "The configured proxy routes could not be tested." = "The configured proxy routes could not be tested.";
 "Refresh checks packet loss and transfers 4 MiB four times in each direction per route." = "Refresh checks packet loss and transfers 4 MiB four times in each direction per route.";
 "Use an HTTPS service with GET /__down and POST /__up endpoints." = "Use an HTTPS service with GET /__down and POST /__up endpoints.";
@@ -209,3 +214,16 @@
 "No transfer to the test target completed through this server." = "No transfer to the test target completed through this server.";
 "Relay" = "Relay";
 "Concertino runs the tests on this Mac." = "Concertino runs the tests on this Mac.";
+"Read routes via SSH" = "Read routes via SSH";
+"Reading server routes…" = "Reading server routes…";
+"No AnyTLS or VLESS routes found in the supported server configurations." = "No AnyTLS or VLESS routes found in the supported server configurations.";
+"Server routes updated." = "Server routes updated.";
+"Discovered on the VPS via SSH." = "Discovered on the VPS via SSH.";
+"Multiple routes share this port." = "Multiple routes share this port.";
+"TCP connection to this port" = "TCP connection to this port";
+"TCP traffic on this port" = "TCP traffic on this port";
+"Connection status unavailable" = "Connection status unavailable";
+"No TCP connection observed" = "No TCP connection observed";
+"Verify this server’s SSH host key in Terminal, then try again." = "Verify this server’s SSH host key in Terminal, then try again.";
+"Reading server routes requires Python 3 on the VPS." = "Reading server routes requires Python 3 on the VPS.";
+"Could not read a supported proxy configuration on the VPS." = "Could not read a supported proxy configuration on the VPS.";
