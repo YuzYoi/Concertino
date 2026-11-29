@@ -20,6 +20,9 @@ final class AppStore: ObservableObject {
     @Published private(set) var ready = false
     @Published var alert: String?
     @Published var toast: String?
+    @Published var appearance: AppAppearance {
+        didSet { defaults.set(appearance.rawValue, forKey: "interfaceAppearance") }
+    }
     @Published var libraryVisible = false
     @Published var settingsPresented = false
     @Published var language: AppLanguage
@@ -40,6 +43,7 @@ final class AppStore: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        appearance = defaults.string(forKey: "interfaceAppearance").flatMap(AppAppearance.init(rawValue:)) ?? .system
         language = defaults.string(forKey: "interfaceLanguage").flatMap(AppLanguage.init(rawValue:)) ?? .english
         let home = ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) }
         let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?

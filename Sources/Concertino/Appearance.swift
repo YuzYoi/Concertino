@@ -4,6 +4,46 @@ import ConcertinoCore
 // The standalone 27.2 Command Line Tools ship the State property wrapper but omit the same-named macro plugin.
 typealias ViewState<Value> = SwiftUI.State<Value>
 
+enum AppAppearance: String, CaseIterable {
+    case light = "Light", dark = "Dark", system = "Follow System"
+
+    var symbol: String {
+        switch self {
+        case .light: "sun.max"
+        case .dark: "moon"
+        case .system: "desktopcomputer"
+        }
+    }
+
+    var native: NSAppearance? {
+        switch self {
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        case .system: nil
+        }
+    }
+}
+
+extension NSWindow {
+    func monitorOutsideFieldClicks() -> Any? {
+        NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            if let self, let window = event.window, window === self || window.sheetParent === self {
+                window.endFieldEditingOutside(event.locationInWindow)
+            }
+            return event
+        }
+    }
+
+    private func endFieldEditingOutside(_ point: NSPoint) {
+        guard attachedSheet == nil, contentLayoutRect.contains(point),
+              let editor = firstResponder as? NSTextView, editor.isFieldEditor else { return }
+        let field = editor.delegate as? NSTextField
+        let input: NSView = field ?? editor
+        guard !input.bounds.intersection(input.visibleRect).contains(input.convert(point, from: nil)) else { return }
+        makeFirstResponder(nil)
+    }
+}
+
 struct NativeGlass: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         // Use the public AppKit glass view when installed, including builds made with an older SDK.
@@ -31,8 +71,37 @@ struct SettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text(lang.text("Settings")).font(.title2.weight(.semibold))
-            Picker(lang.text("Language"), selection: Binding(get: { store.language }, set: store.selectLanguage)) {
-                ForEach(AppLanguage.allCases, id: \.self) { language in Text(verbatim: language.name).tag(language) }
+            VStack(spacing: 8) {
+                HStack {
+                    Text(lang.text("Appearance"))
+                    Spacer()
+                    AppearancePicker(selection: $store.appearance)
+                }
+                HStack {
+                    Text(lang.text("Language"))
+                    Spacer()
+                    Menu {
+                        Picker(lang.text("Language"), selection: Binding(get: { store.language }, set: store.selectLanguage)) {
+                            ForEach(AppLanguage.allCases, id: \.self) { language in
+                                Text(verbatim: language.name).tag(language)
+                            }
+                        }.labelsHidden().pickerStyle(.inline)
+                    } label: {
+                        HStack {
+                            Text(verbatim: store.language.name)
+                            Spacer()
+                            Image(systemName: "chevron.down").font(.caption2)
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(width: 106, height: 30)
+                        .background(Surface.selection.opacity(0.65), in: Capsule())
+                        .overlay { Capsule().strokeBorder(Surface.rule) }
+                        .contentShape(Capsule())
+                    }
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                    .accessibilityLabel(lang.text("Language"))
+                    .accessibilityValue(store.language.name)
+                }
             }
             Divider()
             VStack(alignment: .leading, spacing: 12) {
@@ -44,7 +113,111 @@ struct SettingsView: View {
                     ), editingPalette: $editingPalette)
                 }
             }
-            HStack { Spacer(); Button(lang.text("Done")) { dismiss() }.keyboardShortcut(.defaultAction) }
+            HStack {
+                Spacer()
+                Button(lang.text("Done")) { dismiss() }
+                    .buttonBorderShape(.capsule).keyboardShortcut(.defaultAction)
+            }
         }.padding(24).frame(width: 404)
+            .background { SettingsInitialFocus().allowsHitTesting(false).accessibilityHidden(true) }
+    }
+}
+
+private struct SettingsInitialFocus: NSViewControllerRepresentable {
+    func makeNSViewController(context: Context) -> Controller { Controller() }
+    func updateNSViewController(_ controller: Controller, context: Context) {}
+
+    final class Controller: NSViewController {
+        override func loadView() { view = NSView() }
+
+        override func viewDidAppear() {
+            super.viewDidAppear()
+            view.window?.makeFirstResponder(nil)
+        }
+    }
+}
+
+private struct AppearancePicker: View {
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.layoutDirection) private var direction
+    @Binding var selection: AppAppearance
+    @FocusState private var focused: AppAppearance?
+
+    var body: some View {
+        options
+            .background { selectionTrack }
+            .padding(3)
+            .frame(width: 106, height: 32)
+            .background(Color.primary.opacity(0.08), in: Capsule())
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(lang.text("Appearance"))
+    }
+
+    private var options: some View {
+        HStack(spacing: 0) {
+            ForEach(AppAppearance.allCases, id: \.self) { mode in
+                let title = lang.text(mode.rawValue)
+                Button {
+                    selection = mode
+                } label: {
+                    Image(systemName: mode.symbol)
+                        .font(.system(size: 14, weight: .regular))
+                        .foregroundStyle(selection == mode ? Color.primary : .secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .focused($focused, equals: mode)
+                .help(title).accessibilityLabel(title)
+                .accessibilityAddTraits(selection == mode ? .isSelected : [])
+            }
+        }
+        .onMoveCommand { direction in
+            guard let focused, let i = AppAppearance.allCases.firstIndex(of: focused) else { return }
+            let next: Int
+            switch direction {
+            case .left: next = i - 1
+            case .right: next = i + 1
+            default: return
+            }
+            guard AppAppearance.allCases.indices.contains(next) else { return }
+            let mode = AppAppearance.allCases[next]
+            self.focused = mode
+            selection = mode
+        }
+    }
+
+    private var selectionTrack: some View {
+        GeometryReader { bounds in
+            let modes = AppAppearance.allCases
+            let width = bounds.size.width / CGFloat(modes.count)
+            let index = modes.firstIndex(of: selection) ?? 0
+            let slot = direction == .rightToLeft ? modes.count - 1 - index : index
+            highlight
+                .frame(width: width, height: bounds.size.height)
+                .position(x: width * (CGFloat(slot) + 0.5), y: bounds.size.height / 2)
+                .animation(reduceMotion ? nil : .smooth(duration: 0.34), value: slot)
+        }
+        .allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var highlight: some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            Capsule().fill(Color.white.opacity(scheme == .dark ? 0.12 : 0.65))
+                .glassEffect(.regular, in: Capsule())
+        } else {
+            materialHighlight
+        }
+        #else
+        materialHighlight
+        #endif
+    }
+
+    private var materialHighlight: some View {
+        Capsule().fill(.regularMaterial)
+            .overlay { Capsule().strokeBorder(Surface.rule) }
     }
 }
