@@ -4,7 +4,6 @@ import ConcertinoCore
 enum DetailLayout {
     // The refresh control's center and the network content edge share this inset.
     static let trailingControlCenter: CGFloat = 30
-    static let refreshWidth: CGFloat = 24
     static let networkControlSize: CGFloat = 28
 }
 
@@ -15,30 +14,35 @@ enum Surface {
     static let rule = Color.primary.opacity(0.09)
 }
 
-extension View {
-    func libraryControlSurface() -> some View {
-        padding(.horizontal, 9).frame(height: 30)
-            .background(Surface.selection.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
-    }
-}
-
 struct HeaderIconStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @ViewState private var hovered = false
 
     func makeBody(configuration: Configuration) -> some View {
         let active = enabled && (hovered || configuration.isPressed)
-        configuration.label
-            .foregroundStyle(active ? Color.primary : Color.secondary)
+        let icon = configuration.label
+            .frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
+            .contentShape(Circle())
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            icon.foregroundStyle(enabled ? Color.primary : Color(nsColor: .disabledControlTextColor))
+                .glassEffect(.regular.interactive(enabled), in: Circle())
+        } else {
+            legacyIcon(icon, active: active, pressed: configuration.isPressed)
+        }
+        #else
+        legacyIcon(icon, active: active, pressed: configuration.isPressed)
+        #endif
+    }
+
+    private func legacyIcon(_ icon: some View, active: Bool, pressed: Bool) -> some View {
+        icon.foregroundStyle(active ? Color.primary : Color.secondary)
             .background {
                 if active {
-                    Circle().fill(Color.primary.opacity(configuration.isPressed ? 0.11 : 0.06))
-                        .frame(width: 28, height: 28)
+                    Circle().fill(Color.primary.opacity(pressed ? 0.11 : 0.06))
                         .shadow(color: .black.opacity(0.06), radius: 0.8, y: 0.4)
                 }
-            }
-            .contentShape(Rectangle())
-            .onHover { hovered = $0 }
+            }.onHover { hovered = $0 }
     }
 }
 
@@ -46,19 +50,38 @@ struct LibrarySearchField: View {
     @Environment(\.appLanguage) private var lang
     let label: String
     var symbol = "magnifyingglass"
+    var showsPrompt = false
     @Binding var text: String
     @FocusState.Binding var focused: Bool
 
     var body: some View {
-        HStack(spacing: 7) {
+        let field = HStack(spacing: 7) {
             Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true)
-            TextField("", text: $text)
+            TextField("", text: $text, prompt: showsPrompt ? Text(verbatim: lang.text(label)) : nil)
                 .textFieldStyle(.plain).focused($focused).accessibilityLabel(lang.text(label))
             if !text.isEmpty {
                 Button { text = ""; focused = true } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(lang.text("Clear search"))
             }
-        }.font(.system(size: 12)).libraryControlSurface().help(lang.text(label))
+        }.font(.system(size: 12))
+            .padding(.horizontal, 10).frame(height: 30).help(lang.text(label))
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            field.background {
+                Capsule().fill(.clear).glassEffect(.regular, in: Capsule())
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+                .overlay {
+                    if focused {
+                        Capsule().strokeBorder(Color.accentColor, lineWidth: 1.5).allowsHitTesting(false)
+                    }
+                }
+        } else {
+            field.background(Surface.selection.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+        }
+        #else
+        field.background(Surface.selection.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+        #endif
     }
 }
 
@@ -189,11 +212,10 @@ struct LibraryView: View {
                     .opacity(sidebar ? 0 : 1)
             }
                 .frame(width: 15, height: 12)
-                .frame(width: toggleWidth, height: 2 * windowControlsCenterY)
-                .contentShape(Rectangle())
         }
         .buttonStyle(HeaderIconStyle()).help(lang.text(sidebar ? "Hide sidebar" : "Show sidebar"))
         .accessibilityLabel(lang.text(sidebar ? "Hide sidebar" : "Show sidebar"))
+        .frame(width: toggleWidth, height: 2 * windowControlsCenterY)
     }
     private var rail: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -291,12 +313,12 @@ struct LibraryView: View {
                     Text(lang.text(crumb)).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                     Spacer()
                     Button(action: refresh) {
-                        refreshGlyph.frame(width: DetailLayout.refreshWidth, height: 26)
+                        refreshGlyph
                     }
                     .keyboardShortcut("r").buttonStyle(HeaderIconStyle()).disabled(refreshDisabled)
                     .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
                 }.padding(.leading, sidebar ? 20 : collapsedToggleLeading + toggleWidth + 10)
-                    .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.refreshWidth / 2)
+                    .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2)
                     .frame(height: 2 * windowControlsCenterY)
                     .frame(height: headerHeight, alignment: .top)
                 GeometryReader { viewport in

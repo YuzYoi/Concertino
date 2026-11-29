@@ -240,13 +240,15 @@ private struct PairPicker: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @ViewState private var search = ""
+    @FocusState private var searchFocused: Bool
     var body: some View {
         let options = store.library.linkCandidates(for: session.id).filter {
             search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)
         }
         VStack(alignment: .leading, spacing: 12) {
             Text(lang.text("Link sessions in this project")).font(.title2.weight(.semibold))
-            TextField(lang.text("Search the other agent’s sessions"), text: $search).textFieldStyle(.roundedBorder)
+            LibrarySearchField(label: "Search the other agent’s sessions", showsPrompt: true,
+                               text: $search, focused: $searchFocused)
             if options.isEmpty {
                 ContentUnavailableView(lang.text("No matching sessions"), systemImage: "link")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
