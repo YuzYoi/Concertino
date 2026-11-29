@@ -17,17 +17,29 @@ public struct IPRisk: Sendable {
     }
 }
 
+public enum IPNetworkType: String, Sendable {
+    case idc = "IDC"
+    case isp = "ISP"
+}
+
 public struct IPQuality: Sendable {
-    public var networkType: String?
+    public var networkType: IPNetworkType?
     public var typeSource: String?
     public var registered: String?
-    public var located: String?
-    public var locationSource: String?
+    public var allocated: String?
+    public var ipinfoCountry: String?
+    public var maxmindCountry: String?
+    public var englishCity: String?
     public var risk: IPRisk
 
-    public var likelyNative: Bool? {
-        guard let registered, let located else { return nil }
-        return registered == located
+    public enum Origin: String { case native = "Native IP", broadcast = "Broadcast IP", conflicting = "Inconclusive" }
+
+    public var origin: Origin? {
+        if let allocated, let registered, allocated != registered { return .conflicting }
+        guard let ipinfoCountry, let maxmindCountry else { return nil }
+        guard ipinfoCountry == maxmindCountry else { return .conflicting }
+        guard let allocated, registered != nil else { return nil }
+        return allocated == ipinfoCountry ? .native : .broadcast
     }
 }
 
@@ -53,6 +65,8 @@ private struct RIPE<Payload: Decodable>: Decodable { let data: Payload }
 private struct Location: Decodable {
     struct Match: Decodable {
         struct Place: Decodable { let country: String?; let covered_percentage: Double }
+        let resource: String
+        let unknown_percentage: Double
         let locations: [Place]
     }
     let located_resources: [Match]
@@ -258,15 +272,14 @@ public actor IPQualityService {
         return (today.timeIntervalSince(day) < 30 * 86400, date)
     }
 
-    static func registeredType(_ description: String) -> String? {
+    static func registeredType(_ description: String) -> IPNetworkType? {
         let lower = description.lowercased()
         let words = Set(lower.split { !$0.isLetter && !$0.isNumber }.map(String.init))
-        var matches: [String] = []
-        if !words.isDisjoint(with: ["hosting", "colocation", "datacenter", "datacentre", "vps"])
-            || lower.contains("data center") { matches.append("Hosting") }
-        if !words.isDisjoint(with: ["ftth", "residential", "broadband"]) { matches.append("Broadband") }
-        if !words.isDisjoint(with: ["cellular", "lte", "5g"]) { matches.append("Mobile") }
-        return matches.count == 1 ? matches[0] : nil
+        let hosting = !words.isDisjoint(with: ["idc", "hosting", "colocation", "datacenter", "datacentre", "vps"])
+            || lower.contains("data center") || lower.contains("data centre")
+        let access = !words.isDisjoint(with: ["ftth", "residential", "broadband", "cellular", "lte", "5g"])
+        guard hosting != access else { return nil }
+        return hosting ? .idc : .isp
     }
 
     public static func savedVPS(ip: String, servers: [VPSEndpoint]) -> VPSEndpoint? {
@@ -307,28 +320,61 @@ public actor IPQualityService {
         return await json(Registration.self, URL(string: "https://rdap.org/ip/" + ip)!, session)
     }
 
-    private static func location(ip: String, session: URLSession) async -> (String?, String?) {
-        struct IPinfo: Decodable { let ip: String; let country: String? }
-        let info = await json(IPinfo.self, URL(string: "https://ipinfo.io/" + ip + "/json")!, session)
-        if let info, bytes(info.ip) == bytes(ip), let code = country(info.country) { return (code, "IPinfo") }
+    private struct IPinfo: Decodable {
+        let ip: String
+        let country: String?
+        let city: String?
+        let anycast: Bool?
+    }
+
+    private static func maxMindCountry(ip: String, session: URLSession) async -> String? {
         let geo = await json(RIPE<Location>.self, ripe("maxmind-geo-lite", ip), session)
-        let locations = geo?.data.located_resources.flatMap(\.locations) ?? []
-        if locations.count == 1, locations[0].covered_percentage == 100, let code = country(locations[0].country) {
-            return (code, "MaxMind GeoLite")
+        let matches = geo?.data.located_resources.filter { $0.resource == ip + "/32" && $0.unknown_percentage == 0 } ?? []
+        guard matches.count == 1, matches[0].locations.count == 1,
+              let place = matches[0].locations.first, place.covered_percentage == 100 else { return nil }
+        return country(place.country)
+    }
+
+    private static func allocationCountry(ip: String, address: Data, session: URLSession) async -> String? {
+        struct Allocations: Decodable {
+            struct Record: Decodable { let resource, status, last_time: String; let country: String? }
+            let latest: String
+            let rirs: [Record]
         }
-        return (nil, nil)
+        var url = URLComponents(url: ripe("rir", ip), resolvingAgainstBaseURL: false)!
+        url.queryItems?.append(URLQueryItem(name: "lod", value: "2"))
+        guard let data = await json(RIPE<Allocations>.self, url.url!, session)?.data else { return nil }
+        let formatter = ISO8601DateFormatter()
+        let timestamp = data.latest.hasSuffix("Z") ? data.latest : data.latest + "Z"
+        guard let latest = formatter.date(from: timestamp),
+              (-86400...7 * 86400).contains(Date().timeIntervalSince(latest)) else { return nil }
+        let candidates = data.rirs.compactMap { row -> (length: Int, code: String)? in
+            guard row.last_time == data.latest, ["allocated", "assigned"].contains(row.status.lowercased()),
+                  let prefix = IPPrefix(row.resource), prefix.contains(address), let code = country(row.country) else { return nil }
+            return (prefix.length, code)
+        }
+        guard let longest = candidates.map(\.length).max() else { return nil }
+        let countries = Set(candidates.filter { $0.length == longest }.map(\.code))
+        return countries.count == 1 ? countries.first : nil
     }
 
     public func lookup(ip: String, using session: URLSession) async -> IPQuality {
         let empty = IPQuality(risk: IPRisk(listings: nil, dropped: nil))
         guard let address = IPv4Address(ip)?.rawValue, !Task.isCancelled else { return empty }
         if let item = results[ip], fresh(item.time, seconds: 6 * 3600) { return item.quality }
-        async let geo = Self.location(ip: ip, session: session)
+        async let ipinfo = json(IPinfo.self, URL(string: "https://ipinfo.io/" + ip + "/json")!, session)
+        async let maxmind = Self.maxMindCountry(ip: ip, session: session)
+        async let allocation = Self.allocationCountry(ip: ip, address: address, session: session)
         async let record = Self.registeredNetwork(ip: ip, address: address, session: session)
         async let cloud = cloudRanges.match(address, using: session)
         async let risk = self.risk(ip, session: session)
         var quality = await IPQuality(risk: risk)
-        (quality.located, quality.locationSource) = await geo
+        if let info = await ipinfo, bytes(info.ip) == address, info.anycast != true {
+            quality.ipinfoCountry = country(info.country)
+            quality.englishCity = info.city
+        }
+        quality.maxmindCountry = await maxmind
+        quality.allocated = await allocation
         var description = ""
         if let reg = await record, reg.objectClassName == "ip network",
            let lo = bytes(reg.startAddress), let hi = bytes(reg.endAddress),
@@ -339,13 +385,14 @@ public actor IPQualityService {
             description = ([reg.name ?? ""] + remarks).joined(separator: " ")
         }
         if let provider = await cloud {
-            quality.networkType = "Cloud hosting"
+            quality.networkType = .idc
             quality.typeSource = provider
         } else if let type = Self.registeredType(description) {
             quality.networkType = type
             quality.typeSource = "RDAP · " + description
         }
-        if !Task.isCancelled, quality.likelyNative != nil, quality.risk.dropped != nil,
+        if !Task.isCancelled, quality.allocated != nil, quality.registered != nil,
+           quality.ipinfoCountry != nil, quality.maxmindCountry != nil, quality.risk.dropped != nil,
            quality.risk.listings != nil, quality.risk.recentISCReport != nil {
             results = results.filter { fresh($0.value.time, seconds: 6 * 3600) }
             results[ip] = (Date(), quality)

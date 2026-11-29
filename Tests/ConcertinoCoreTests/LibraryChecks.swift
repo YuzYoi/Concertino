@@ -76,8 +76,17 @@ private final class QualityFixture: URLProtocol {
         switch url.host {
         case "rdap.org":
             payload = #"{"objectClassName":"ip network","name":"EXAMPLE-HOSTING","country":"SG","startAddress":"192.0.2.0","endAddress":"192.0.2.255"}"#
+        case "ipinfo.io":
+            let ip = url.pathComponents[1]
+            payload = #"{"ip":"\#(ip)","city":"Tokyo","country":"JP"}"#
         case "stat.ripe.net":
-            payload = #"{"data":{"located_resources":[{"locations":[{"country":"JP","covered_percentage":100}]}]}}"#
+            let ip = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "resource" }?.value ?? ""
+            if url.path.contains("/rir/") {
+                let time = ISO8601DateFormatter().string(from: Date())
+                payload = #"{"data":{"latest":"\#(time)","rirs":[{"resource":"192.0.2.0/24","country":"SG","status":"ALLOCATED","last_time":"\#(time)"}]}}"#
+            } else {
+                payload = #"{"data":{"located_resources":[{"resource":"\#(ip)/32","unknown_percentage":0,"locations":[{"country":"JP","covered_percentage":100}]}]}}"#
+            }
         case "ip-ranges.amazonaws.com":
             payload = #"{"prefixes":[{"service":"EC2","ip_prefix":"198.51.100.0/24"}]}"#
         case "www.gstatic.com":
@@ -117,7 +126,10 @@ private enum LibraryChecks {
         try check(Ping0Exit(data: Data("192.0.2.1\nExample\nAS64496\nExample".utf8), family: .v6) == nil &&
                   Ping0Exit(data: Data("<html>Unavailable</html>".utf8), family: .v4) == nil, "validate Ping0 families and payloads")
         let response = await NetworkDiagnostics.responseTime(NetworkDiagnostics.sites[0].url, using: session)
-        try check(response?.status == 403, "a rejected HTTPS response still has an observed response time")
+        try check(response?.status == 403 && response?.successfulMilliseconds == nil, "no successful timing for a rejected request")
+        try check(HTTPReading(milliseconds: 1200, status: 204).successfulMilliseconds == 1200 &&
+                  HTTPReading(milliseconds: 71, status: 302).successfulMilliseconds == 71 &&
+                  HTTPReading(milliseconds: 200, status: 503).successfulMilliseconds == nil, "show timings only for successful or redirect responses")
         let warmed = await NetworkDiagnostics.responseTime(URL(string: "https://warmup.test/" + UUID().uuidString)!, using: session)
         try check(warmed?.status == 204, "report the second HEAD response and discard the warmup sample")
         try check(response?.signal == .httpError && HTTPReading(milliseconds: 299, status: 200).signal == .fast &&
@@ -137,7 +149,7 @@ private enum LibraryChecks {
         defer { qualitySession.invalidateAndCancel() }
         let service = IPQualityService()
         let observed = await service.lookup(ip: "192.0.2.6", using: qualitySession)
-        try check(observed.networkType == "Hosting" && observed.typeSource?.hasPrefix("RDAP") == true && observed.likelyNative == false,
+        try check(observed.networkType == .idc && observed.typeSource?.hasPrefix("RDAP") == true && observed.origin == .broadcast,
                   "type evidence and registration must be address specific")
         try check(observed.risk.finding == "On %@ lists" && observed.risk.listings == 2, "report corroborating feeds")
         let clear = await service.lookup(ip: "192.0.2.7", using: qualitySession)
@@ -148,13 +160,25 @@ private enum LibraryChecks {
         try check(high.risk.finding == "Blocklisted range", "a DROP match is independent evidence")
         let aws = await service.lookup(ip: "198.51.100.3", using: qualitySession)
         let gcp = await service.lookup(ip: "203.0.113.4", using: qualitySession)
-        try check(aws.typeSource == "Amazon EC2" && gcp.typeSource == "Google Cloud" && aws.likelyNative == nil,
+        try check(aws.networkType == .idc && aws.typeSource == "Amazon EC2" && gcp.networkType == .idc && gcp.typeSource == "Google Cloud" && aws.origin == nil,
                   "published infrastructure ranges and mismatched RDAP responses")
+        var origin = observed
+        origin.allocated = "JP"
+        try check(origin.origin == .conflicting, "different allocation and assignment countries are ambiguous")
+        origin.registered = "JP"
+        try check(origin.origin == .native, "concordant registration and geolocation")
+        origin.maxmindCountry = "US"
+        try check(origin.origin == .conflicting, "geolocation disagreement is not a broadcast classification")
+        origin.maxmindCountry = nil
+        try check(origin.origin == nil, "one geolocation source is insufficient")
+        origin.maxmindCountry = "JP"
+        origin.registered = nil
+        try check(origin.origin == nil, "a failed specific registration cannot certify native status")
         let local = try VPSEndpoint(host: "192.0.2.6")
         try check(IPQualityService.savedVPS(ip: "192.0.2.6", servers: [local]) == local &&
                   IPQualityService.savedVPS(ip: "192.0.2.7", servers: [local]) == nil, "only the saved VPS itself matches")
         try check(IPQualityService.registeredType("Broadband and hosting") == nil &&
-                  IPQualityService.registeredType("Transit") == nil, "ambiguous network descriptions stay unknown")
+                  IPQualityService.registeredType("Transit") == nil && IPQualityService.registeredType("Broadband LTE") == .isp, "ambiguous network descriptions stay unknown")
         let now = ISO8601DateFormatter().date(from: "2026-11-29T00:00:00Z")!
         func recent(_ date: String, number: String = "192.0.2.6") -> Bool? {
             let data = Data(#"{"ip":{"number":"\#(number)","count":2,"maxdate":"\#(date)"}}"#.utf8)

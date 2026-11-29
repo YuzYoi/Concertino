@@ -13,6 +13,7 @@ public struct ExitAddress: Decodable, Sendable {
     public let ip: String
     public let city: String?
     public let country: String?
+    public let country_code: String?
     public let isp: String?
     public let asn: Int?
     public let organization: String?
@@ -61,8 +62,12 @@ public struct HTTPReading: Sendable {
 
     public enum Signal { case fast, moderate, slow, httpError }
 
+    public var successfulMilliseconds: Int? {
+        (200..<400).contains(status) ? milliseconds : nil
+    }
+
     public var signal: Signal {
-        guard (200..<400).contains(status) else { return .httpError }
+        guard successfulMilliseconds != nil else { return .httpError }
         switch milliseconds {
         case ..<300: return .fast
         case ..<1000: return .moderate

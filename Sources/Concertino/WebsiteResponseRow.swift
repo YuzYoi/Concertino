@@ -37,7 +37,7 @@ struct WebsiteResponseRow: View {
         case .fast: lang.text("Fast · under 300 ms")
         case .moderate: lang.text("Moderate · 300–999 ms")
         case .slow: lang.text("Slow · 1,000 ms or more")
-        case .httpError: "HTTP " + String(reading.status)
+        case .httpError: lang.text("Request failed")
         }
     }
 
@@ -50,35 +50,29 @@ struct WebsiteResponseRow: View {
                 }
                 Text(lang.text(site.name)).lineLimit(1)
             }.frame(maxWidth: .infinity, alignment: .leading)
-            // Size the shared column before the first request completes, including error text.
-            ZStack(alignment: .leading) {
-                Text(lang.text("Unavailable"))
-                HStack(spacing: 5) {
-                    Text(verbatim: "99999 ms").monospacedDigit()
-                    Text(verbatim: "599").font(.caption)
-                }
+            HStack(spacing: 5) {
+                Circle().frame(width: 7, height: 7)
+                Text(verbatim: "9999 ms").monospacedDigit()
             }
-            .fixedSize().padding(.leading, 12).hidden()
+            .fixedSize().hidden()
             .overlay(alignment: .leading) { result }
+            .gridColumnAlignment(.trailing)
         }
         .help(site.url.host().map { $0 + " · " + statusText } ?? statusText)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(lang.text(site.name))
-        .accessibilityValue(reading.map { "\(statusText), \($0.milliseconds) ms" } ?? statusText)
+        .accessibilityValue(reading?.successfulMilliseconds.map { "\(statusText), \($0) ms" } ?? statusText)
     }
 
     private var result: some View {
         HStack(spacing: 5) {
             Circle().fill(dot).frame(width: 7, height: 7)
                 .overlay { Circle().strokeBorder(.primary.opacity(0.14), lineWidth: 0.5) }
-            if let reading {
-                Text(verbatim: "\(reading.milliseconds) ms").monospacedDigit()
-                if reading.signal == .httpError {
-                    Text(verbatim: String(reading.status)).font(.caption).foregroundStyle(.secondary)
-                }
+            if let elapsed = reading?.successfulMilliseconds {
+                Text(verbatim: "\(elapsed) ms").monospacedDigit()
             } else {
-                Text(finished ? lang.text("Unavailable") : "…").foregroundStyle(.secondary)
+                Text(verbatim: finished ? "- ms" : "…").foregroundStyle(.secondary)
             }
-        }.fixedSize()
+        }.lineLimit(1).minimumScaleFactor(0.8)
     }
 }

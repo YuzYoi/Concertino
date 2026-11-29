@@ -32,27 +32,71 @@ private struct NetworkPage<Actions: View, Content: View>: View {
     }
 }
 
+struct IPPlace {
+    let country: String
+    let city: String?
+    let language: AppLanguage
+
+    init?(country: String?, city: String?, language: AppLanguage) {
+        guard let code = country?.uppercased(), code.count == 2,
+              Locale.Region.isoRegions.contains(Locale.Region(code)) else { return nil }
+        self.country = code
+        self.city = city?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.language = language
+    }
+
+    func name(in lang: AppLanguage) -> String {
+        let region = lang.locale.localizedString(forRegionCode: country) ?? country
+        guard language == lang, var city, !city.isEmpty else { return region }
+        if lang == .traditionalChinese || lang == .simplifiedChinese {
+            let transform = lang == .traditionalChinese ? "Simplified-Traditional" : "Traditional-Simplified"
+            city = city.applyingTransform(StringTransform(transform), reverse: false) ?? city
+        }
+        if city.caseInsensitiveCompare(region) == .orderedSame { return region }
+        return lang == .english ? city + ", " + region : region + " · " + city
+    }
+
+    static func read(ip: String, language: AppLanguage, using session: URLSession) async -> Self? {
+        struct Response: Decodable { let success: Bool; let ip: String; let country_code: String?; let city: String? }
+        guard IPFamily.v4.accepts(ip), !Task.isCancelled else { return nil }
+        let code = language == .simplifiedChinese || language == .traditionalChinese ? "zh-CN" : language.rawValue
+        var url = URLComponents(string: "https://ipwho.is/" + ip)!
+        url.queryItems = [URLQueryItem(name: "fields", value: "success,ip,country_code,city"), URLQueryItem(name: "lang", value: code)]
+        guard let (data, response) = try? await session.data(from: url.url!),
+              (response as? HTTPURLResponse)?.statusCode == 200, data.count < 32768,
+              let place = try? JSONDecoder().decode(Response.self, from: data), place.success, place.ip == ip else { return nil }
+        return Self(country: place.country_code, city: place.city, language: language)
+    }
+}
+
 struct IPObservation {
     let ip: String
-    let location: String?
+    var place: IPPlace?
     let asn: String?
     let organization: String?
 
-    static func read(using session: URLSession) async -> [Self] {
+    static func read(using session: URLSession, language: AppLanguage) async -> [Self] {
         async let ping0 = NetworkDiagnostics.ping0(.v4, using: session)
         async let fallback = NetworkDiagnostics.address(.v4, using: session)
         let (primary, other) = await (ping0, fallback)
         let secondary = other.map { entry, _ in
-            let place = [entry.city, entry.country].compactMap { $0 }.joined(separator: ", ")
-            return Self(ip: entry.ip, location: place.isEmpty ? nil : place,
-                        asn: entry.asn.map { "AS\($0)" }, organization: entry.isp ?? entry.organization)
+            Self(ip: entry.ip, place: IPPlace(country: entry.country_code, city: entry.city, language: .english),
+                 asn: entry.asn.map { "AS\($0)" }, organization: entry.isp ?? entry.organization)
         }
-        guard let primary else { return [secondary].compactMap { $0 } }
-        let sameExit = secondary.flatMap { primary.matches($0.ip, family: .v4) ? $0 : nil }
-        let first = Self(ip: primary.ip, location: primary.location ?? sameExit?.location,
-                         asn: primary.asn ?? sameExit?.asn, organization: primary.organization ?? sameExit?.organization)
-        if sameExit == nil, let secondary { return [first, secondary] }
-        return [first]
+        var exits: [Self] = []
+        if let primary {
+            let same = secondary.flatMap { primary.matches($0.ip, family: .v4) ? $0 : nil }
+            exits.append(Self(ip: primary.ip, place: same?.place, asn: primary.asn ?? same?.asn,
+                              organization: primary.organization ?? same?.organization))
+        }
+        if let secondary, primary?.matches(secondary.ip, family: .v4) != true { exits.append(secondary) }
+        for index in exits.indices {
+            if let place = exits[index].place, place.language == language, place.city?.isEmpty == false { continue }
+            if let localized = await IPPlace.read(ip: exits[index].ip, language: language, using: session) {
+                exits[index].place = localized
+            }
+        }
+        return exits
     }
 }
 
@@ -62,7 +106,8 @@ struct IPAddressBlock: View {
     let observations: [IPObservation]?
     let quality: [String: IPQuality]
     @ViewState private var selectedIP: String?
-    @ScaledMetric(relativeTo: .caption) private var detailLineHeight: CGFloat = 14
+    @ScaledMetric(relativeTo: .callout) private var locationWidth: CGFloat = 94
+    @ScaledMetric(relativeTo: .callout) private var asnWidth: CGFloat = 78
 
     var body: some View {
         let entries = observations ?? []
@@ -70,6 +115,9 @@ struct IPAddressBlock: View {
         let address = current?.ip ?? (observations == nil ? "…" : lang.text("Unavailable"))
         let assessment = current.flatMap { quality[$0.ip] }
         let server = current.flatMap { IPQualityService.savedVPS(ip: $0.ip, servers: servers) }
+        let type = assessment?.networkType ?? (server == nil ? nil : .idc)
+        let place = current?.place ?? IPPlace(country: assessment?.ipinfoCountry, city: assessment?.englishCity, language: .english)
+        let typeSource = assessment?.typeSource ?? server.map { lang.text("Estimated from %@ in your VPS list.", $0.name) }
         return VStack(alignment: .leading, spacing: 3) {
             HStack {
                 Text(verbatim: "IPv4").font(.headline).foregroundStyle(.primary)
@@ -82,8 +130,11 @@ struct IPAddressBlock: View {
                                 else { Text(verbatim: entry.ip) }
                             }
                         }
-                    } label: { Image(systemName: "arrow.left.arrow.right") }
-                        .menuStyle(.borderlessButton).fixedSize().controlSize(.small)
+                    } label: {
+                        Image(systemName: "arrow.left.arrow.right").frame(width: 26, height: 26)
+                    }
+                        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(HeaderIconStyle())
+                        .fixedSize()
                         .accessibilityLabel(lang.text("Switch exit address")).help(lang.text("Switch exit address"))
                 }
             }.frame(height: 18)
@@ -93,21 +144,25 @@ struct IPAddressBlock: View {
                 .frame(height: 18, alignment: .leading)
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .top, spacing: 10) {
-                    metric("Location", current?.location)
+                    metric("Location", place?.name(in: lang)).frame(width: locationWidth)
                     metric("Provider", current?.organization)
-                    metric("ASN", current?.asn)
-                }.frame(minHeight: detailLineHeight * 4 + 6, alignment: .top)
+                    metric("ASN", current?.asn).frame(width: asnWidth)
+                }
                 HStack(alignment: .top, spacing: 10) {
-                    metric("IP type", server != nil ? "VPS" : assessment?.networkType.map { lang.text($0) },
-                           server.map { lang.text("Matches %@ in your VPS list.", $0.name) } ?? assessment?.typeSource)
+                    metric("IP type", type?.rawValue, typeSource).frame(width: locationWidth)
                     metric("Risk", assessment.flatMap { item in
                         item.risk.finding.map { lang.text($0, String(item.risk.listings ?? 0)) }
                     }, assessment.map(riskExplanation))
-                    metric("Native IP", assessment?.likelyNative.map { lang.text($0 ? "Likely native" : "Country mismatch") },
-                           assessment.map { lang.text("Registered %@ · Located %@", $0.registered ?? "–", $0.located ?? "–") + " (RDAP · " + ($0.locationSource ?? "–") + ")" })
-                }.frame(minHeight: detailLineHeight * 3 + 3, alignment: .top)
+                    metric("Native IP", assessment?.origin.map { lang.text($0.rawValue) }, assessment.map(originExplanation))
+                        .frame(width: asnWidth)
+                }
             }.padding(.top, 8)
         }.font(.caption).foregroundStyle(.secondary)
+    }
+
+    private func originExplanation(_ quality: IPQuality) -> String {
+        lang.text("Allocation %@ · RDAP %@", quality.allocated ?? "–", quality.registered ?? "–")
+            + "\n" + "IPinfo " + (quality.ipinfoCountry ?? "–") + " · MaxMind " + (quality.maxmindCountry ?? "–")
     }
 
     private func riskExplanation(_ quality: IPQuality) -> String {
@@ -121,8 +176,9 @@ struct IPAddressBlock: View {
 
     private func metric(_ label: String, _ value: String?, _ detail: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(lang.text(label))
+            Text(lang.text(label)).lineLimit(1)
             Text(verbatim: value ?? "–").font(.callout).foregroundStyle(.primary)
+                .lineLimit(2, reservesSpace: true).truncationMode(.tail)
                 .fixedSize(horizontal: false, vertical: true)
         }.frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
             .help(detail ?? value ?? lang.text("Insufficient data"))
@@ -144,10 +200,10 @@ struct IPAddressBlock: View {
     private(set) var quality: [String: IPQuality] = [:]
     private(set) var updated: Date?
 
-    func measure(using session: URLSession = NetworkDiagnostics.session()) async {
+    func measure(using session: URLSession = NetworkDiagnostics.session(), language: AppLanguage = .english) async {
         defer { session.invalidateAndCancel() }
         await withTaskGroup(of: Reading.self) { group in
-            group.addTask { .address(await IPObservation.read(using: session)) }
+            group.addTask { .address(await IPObservation.read(using: session, language: language)) }
             var remaining = NetworkDiagnostics.sites.makeIterator()
             func scheduleNextSite() {
                 guard let site = remaining.next(), !Task.isCancelled else { return }
@@ -211,11 +267,11 @@ struct NetworkIPView: View {
                 .font(.caption).lineLimit(1, reservesSpace: true).foregroundStyle(.secondary)
                 .accessibilityHidden(measurements.updated == nil)
         }
-        .task(id: visible ? revision : nil) {
+        .task(id: visible ? "\(revision)/\(lang.rawValue)" : nil) {
             guard visible else { checking = false; return }
             while !Task.isCancelled {
                 checking = true
-                await measurements.measure()
+                await measurements.measure(language: lang)
                 guard !Task.isCancelled else { return }
                 checking = false
                 do { try await Task.sleep(for: .seconds(300)) } catch { return }

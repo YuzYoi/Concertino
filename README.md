@@ -27,8 +27,8 @@
 
 ### IP
 
-- See the IPv4 exit address, location, provider and ASN. Concertino compares Ping0 with IP.SB (ipify fallback) and lets you switch addresses when they see different exits.
-- IP type uses a saved VPS address, a published Amazon EC2 or Google Cloud range, or a specific RDAP registration description. Risk shows IPsum list hits, Spamhaus DROP ranges and recent SANS ISC reports. The native-IP estimate compares RDAP country with IPinfo or MaxMind geolocation.
+- See the IPv4 exit address, location, provider and ASN. Concertino compares Ping0 with IP.SB (ipify fallback) and lets you switch addresses when they see different exits. City and country names use the selected language, with IPWhois for localized city names.
+- IP type shows IDC for hosting and ISP for access networks using published cloud ranges or specific RDAP descriptions. A saved VPS address provides a local IDC estimate when public evidence is missing. Risk shows IPsum list hits, Spamhaus DROP ranges and recent SANS ISC reports. Origin compares current RIR allocation with agreement between IPinfo and MaxMind. Conflicting geolocation or RDAP registration shows Inconclusive.
 - While visible, the page checks each website every five minutes through the Mac’s network settings. It warms the connection, then times a second HTTPS HEAD request to the same address. Redirects count as responses and are not followed.
 
 ### VPS
