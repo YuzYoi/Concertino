@@ -1,13 +1,8 @@
 import SwiftUI
 import ConcertinoCore
 
-struct WebsiteResponseRow: View {
-    @Environment(\.appLanguage) private var lang
-    let site: NetworkSite
-    let reading: HTTPReading?
-    let finished: Bool
-
-    private static let logos: [String: NSImage] = {
+enum SiteIcons {
+    static let images: [String: NSImage] = {
         let monochrome: Set<String> = ["chatgpt", "github"]
         var images: [String: NSImage] = [:]
         for site in NetworkDiagnostics.sites {
@@ -21,6 +16,13 @@ struct WebsiteResponseRow: View {
         }
         return images
     }()
+}
+
+struct WebsiteResponseRow: View {
+    @Environment(\.appLanguage) private var lang
+    let site: NetworkSite
+    let reading: HTTPReading?
+    let finished: Bool
 
     private var dot: Color {
         switch reading?.signal {
@@ -45,7 +47,7 @@ struct WebsiteResponseRow: View {
         let elapsed = reading?.successfulMilliseconds
         GridRow {
             HStack(spacing: 8) {
-                if let logo = Self.logos[site.id] {
+                if let logo = SiteIcons.images[site.id] {
                     Image(nsImage: logo).resizable().interpolation(.high).scaledToFit()
                         .frame(width: 16, height: 16).accessibilityHidden(true)
                 }

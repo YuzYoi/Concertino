@@ -12,7 +12,7 @@ import ConcertinoCore
     @Published private var saved: Saved
     @Published private(set) var testing: String?
     @Published private(set) var samples: [String: VPSSample] = [:]
-    @Published private(set) var pings: [String: VPSPing] = [:]
+    @Published private(set) var currentPing: VPSPing?
     @Published private(set) var flow: VPSTransferFlow?
     private let defaults: UserDefaults
     private let logURL: URL
@@ -37,6 +37,19 @@ import ConcertinoCore
                 persist()
             }
         }
+        let log = (try? readLog()) ?? [:]
+        for server in saved.servers { samples[server.id] = latest(for: server, in: log) }
+    }
+
+    private func readLog() throws -> [String: [VPSSample]] {
+        guard FileManager.default.fileExists(atPath: logURL.path) else { return [:] }
+        return try JSONDecoder().decode([String: [VPSSample]].self, from: Data(contentsOf: logURL))
+    }
+
+    private func latest(for server: VPSEndpoint, in log: [String: [VPSSample]]) -> VPSSample? {
+        let runs = (log[server.id] ?? []) + (saved.history[server.id] ?? [])
+        return runs.filter { ($0.testTarget ?? VPSTestTarget.standard.address) == server.testTarget.address }
+            .max { $0.id < $1.id }
     }
 
     private func persist() { defaults.set(try? JSONEncoder().encode(saved), forKey: key) }
@@ -44,8 +57,7 @@ import ConcertinoCore
     @discardableResult private func updateLog(_ edit: (inout [String: [VPSSample]]) -> Void) -> Bool {
         do {
             let fm = FileManager.default
-            var log = fm.fileExists(atPath: logURL.path)
-                ? try JSONDecoder().decode([String: [VPSSample]].self, from: Data(contentsOf: logURL)) : [:]
+            var log = try readLog()
             edit(&log)
             try fm.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true,
                                    attributes: [.posixPermissions: 0o700])
@@ -61,10 +73,11 @@ import ConcertinoCore
             saved.servers[index] = server
             if old.id != server.id || old.testTarget != server.testTarget {
                 samples[old.id] = nil
-                pings[old.id] = nil
+                samples[server.id] = latest(for: server, in: (try? readLog()) ?? [:])
             }
         } else {
             saved.servers.append(server)
+            samples[server.id] = latest(for: server, in: (try? readLog()) ?? [:])
         }
         persist()
         return true
@@ -74,7 +87,6 @@ import ConcertinoCore
         guard testing != server.id else { return }
         saved.servers.removeAll { $0.id == server.id }
         samples[server.id] = nil
-        pings[server.id] = nil
         saved.history[server.id] = nil
         updateLog { $0[server.id] = nil }
         persist()
@@ -95,28 +107,23 @@ import ConcertinoCore
         await VPSDiagnostics.routes(server, probe: probe)
     }
 
-    func beginVisit() {
-        guard testing == nil else { return }
-        samples = [:]
-        pings = [:]
-    }
-
     func refresh() {
         guard testing == nil, let first = servers.first else { return }
         let queue = servers
         let probe = probe
-        beginVisit()
+        currentPing = nil
         testing = first.id
         Task {
-            defer { flow = nil; testing = nil }
+            defer { flow = nil; currentPing = nil; testing = nil }
             for server in queue where servers.contains(server) {
+                currentPing = nil
                 testing = server.id
                 let (events, updates) = AsyncStream<VPSTransferFlow?>.makeStream()
                 let activity = Task {
                     for await event in events { flow = event }
                 }
                 let sample = await VPSDiagnostics.test(server, probe: probe, onFlow: { updates.yield($0) }) { ping in
-                    await MainActor.run { self.pings[server.id] = ping }
+                    await MainActor.run { self.currentPing = ping }
                 }
                 updates.finish()
                 await activity.value

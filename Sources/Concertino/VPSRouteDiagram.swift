@@ -3,6 +3,8 @@ import ConcertinoCore
 
 struct VPSRouteDiagram: View {
     @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var flowStarted = Date()
     let server: VPSEndpoint
     let routes: [VPSRouteReading]?
     let loss: Double?
@@ -24,27 +26,102 @@ struct VPSRouteDiagram: View {
     var body: some View {
         let links = connections
         let target = server.testTarget
-        HStack(spacing: 0) {
-            node("Mac", symbol: "laptopcomputer", detail: lang.text("Ping loss") + "  " + (loss.map(lang.percent) ?? "–"))
-            RouteConnections(links: links, activeID: flow.map { $0.route ?? "" }, direction: flow?.direction)
-            node("VPS", symbol: "server.rack", detail: server.name + "\n" + server.id)
-            RouteConnections(links: [RouteLink(id: "https", title: "HTTPS", detail: lang.text("Transfers pass through the VPS to %@.", target.address))],
-                             activeID: flow.map { _ in "https" }, direction: flow?.direction)
-            node(target == .standard ? "Cloudflare" : target.host, symbol: "cloud", detail: target.address + "\n4 MiB · HTTPS")
+        let https = RouteLink(id: "https", title: "HTTPS", detail: lang.text("Transfers pass through the VPS to %@.", target.address))
+        let macDetail = lang.text("Concertino runs the tests on this Mac.") + "\n" + lang.text("Ping loss") + "  " + (loss.map(lang.percent) ?? "–")
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: flow == nil || reduceMotion)) { clock in
+            let motion = RoutePlayback(direction: flow?.direction, elapsed: clock.date.timeIntervalSince(flowStarted), reduceMotion: reduceMotion)
+            HStack(spacing: 0) {
+                node("Mac", subtitle: "Concertino", detail: macDetail, scale: motion.scale(at: .mac)) {
+                    if let computer = Self.computer {
+                        Image(nsImage: computer).resizable().interpolation(.high).scaledToFit()
+                    } else {
+                        Image(systemName: "laptopcomputer").foregroundStyle(.indigo.gradient)
+                    }
+                }
+                RouteConnections(links: links, activeID: flow.map { $0.route ?? "" }, leg: .tunnel, motion: motion)
+                node("VPS", subtitle: lang.text("Relay"), detail: server.name + "\n" + server.id, scale: motion.scale(at: .vps)) {
+                    Image(systemName: "server.rack").resizable().scaledToFit()
+                        .symbolRenderingMode(.palette).foregroundStyle(.teal, .indigo)
+                }
+                RouteConnections(links: [https], activeID: flow.map { _ in "https" }, leg: .https, motion: motion)
+                node(target == .standard ? "Cloudflare" : target.host, subtitle: lang.text("Test target"),
+                     detail: target.address + "\n4 MiB · HTTPS", scale: motion.scale(at: .target)) {
+                    if target == .standard, let logo = SiteIcons.images["cloudflare"] {
+                        Image(nsImage: logo).resizable().interpolation(.high).scaledToFit()
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                    } else {
+                        Image(systemName: "network").resizable().scaledToFit().foregroundStyle(.orange.gradient)
+                    }
+                }
+            }
         }
-        .frame(height: max(60, CGFloat(links.count) * 24 + 16))
+        .frame(height: max(74, CGFloat(links.count) * 24 + 18))
+        .onChange(of: flow, initial: true) { _, _ in flowStarted = Date() }
     }
 
-    private func node(_ title: String, symbol: String, detail: String) -> some View {
+    private static let computer = NSImage(named: NSImage.computerName)
+
+    private func node<Icon: View>(_ title: String, subtitle: String, detail: String, scale: CGFloat,
+                                  @ViewBuilder icon: @escaping () -> Icon) -> some View {
         RouteControl(title: title, detail: detail) {
-            VStack(spacing: 3) {
-                Image(systemName: symbol).font(.system(size: 14)).foregroundStyle(.secondary)
-                Text(verbatim: title).font(.caption.weight(.medium)).lineLimit(1).truncationMode(.middle)
+            VStack(spacing: 2) {
+                icon().frame(width: 30, height: 22).accessibilityHidden(true)
+                Text(verbatim: title).font(.caption.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                Text(verbatim: subtitle).font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1)
             }
-            .padding(.horizontal, 6).padding(.vertical, 5)
-            .frame(maxWidth: 90)
-            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Surface.rule) }
-        }.fixedSize()
+            .padding(.horizontal, 7).padding(.vertical, 5)
+            .frame(minWidth: 48, maxWidth: 92)
+            .background(Surface.paper, in: RoundedRectangle(cornerRadius: 8))
+            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Surface.rule) }
+            .scaleEffect(scale)
+        }.fixedSize().zIndex(1)
+    }
+}
+
+// A single note traverses both links. The node response shares its arrival time
+// so successive probes and direction changes cannot leave separate timers running.
+private struct RoutePlayback {
+    enum Node { case mac, vps, target }
+    enum Leg { case tunnel, https }
+    let direction: VPSTransferFlow.Direction?
+    let elapsed: TimeInterval
+    let reduceMotion: Bool
+
+    private let travel = 0.36
+    private let handoff = 0.09
+    private let pulse = 0.21
+
+    private var phase: TimeInterval {
+        max(0, elapsed).truncatingRemainder(dividingBy: 2 * travel + handoff + pulse)
+    }
+
+    var dashPhase: CGFloat {
+        guard !reduceMotion, let direction else { return 0 }
+        let offset = (max(0, elapsed) * 20).truncatingRemainder(dividingBy: 6)
+        return direction == .upload ? -offset : offset
+    }
+
+    func note(on leg: Leg) -> CGFloat? {
+        guard let direction else { return nil }
+        let first = (direction == .upload) == (leg == .tunnel)
+        if reduceMotion { return first ? 0.3 : nil }
+        let progress = (phase - (first ? 0 : travel + handoff)) / travel
+        guard (0...1).contains(progress) else { return nil }
+        return direction == .upload ? progress : 1 - progress
+    }
+
+    func scale(at node: Node) -> CGFloat {
+        guard !reduceMotion, let direction else { return 1 }
+        let arrival: TimeInterval
+        switch (node, direction) {
+        case (.vps, _): arrival = travel
+        case (.mac, .download), (.target, .upload): arrival = 2 * travel + handoff
+        default: return 1
+        }
+        let t = (phase - arrival) / pulse
+        guard (0...1).contains(t) else { return 1 }
+        let lift = sin(.pi * t)
+        return 1 + 0.085 * lift * lift
     }
 }
 
@@ -77,10 +154,10 @@ private struct RouteCurve {
 }
 
 private struct RouteConnections: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let links: [RouteLink]
     let activeID: String?
-    let direction: VPSTransferFlow.Direction?
+    let leg: RoutePlayback.Leg
+    let motion: RoutePlayback
 
     var body: some View {
         GeometryReader { geo in
@@ -89,15 +166,12 @@ private struct RouteConnections: View {
                     let offset = (CGFloat(index) - CGFloat(links.count - 1) / 2) * 24
                     let lane = RouteCurve(size: geo.size, offset: offset)
                     let active = activeID == link.id
-                    lane.path().stroke(active ? Color.accentColor.opacity(0.75) : .secondary.opacity(0.55),
-                                       style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [2.5, 3.5]))
+                    lane.path().stroke(active ? Color.primary : Color.secondary.opacity(0.38),
+                                       style: StrokeStyle(lineWidth: active ? 1.2 : 1, lineCap: .round,
+                                                          dash: active ? [2.5, 3.5] : [], dashPhase: active ? motion.dashPhase : 0))
                         .allowsHitTesting(false)
-                    if active, let direction {
-                        if reduceMotion {
-                            RouteNote(lane: lane, phase: 0.23)
-                        } else {
-                            MovingRouteNote(lane: lane, direction: direction).id(direction)
-                        }
+                    if active, let progress = motion.note(on: leg) {
+                        RouteNote(lane: lane, progress: progress)
                     }
                     RouteControl(title: link.title, detail: link.detail) {
                         Text(verbatim: link.title).font(.system(size: 10, weight: .medium))
@@ -111,22 +185,9 @@ private struct RouteConnections: View {
     }
 }
 
-private struct MovingRouteNote: View {
-    let lane: RouteCurve
-    let direction: VPSTransferFlow.Direction
-    @ViewState private var start = Date()
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { clock in
-            let phase = max(0, clock.date.timeIntervalSince(start) / 1.5)
-            RouteNote(lane: lane, phase: direction == .upload ? phase : -phase)
-        }
-    }
-}
-
 private struct RouteNote: View {
     let lane: RouteCurve
-    let phase: Double
+    let progress: CGFloat
 
     var body: some View {
         Canvas { context, size in
@@ -136,12 +197,12 @@ private struct RouteNote: View {
             stem.move(to: CGPoint(x: 1.8, y: 0))
             stem.addLine(to: CGPoint(x: 1.8, y: -7))
             stem.addQuadCurve(to: CGPoint(x: 4.5, y: -3), control: CGPoint(x: 4.5, y: -5.5))
-            let t = phase - floor(phase)
+            let t = progress
             context.opacity = min(1, min(t, 1 - t) * 12)
             context.translateBy(x: t * size.width, y: lane.y(at: t))
             context.scaleBy(x: 0.76, y: 0.76)
-            context.fill(note, with: .color(.accentColor))
-            context.stroke(stem, with: .color(.accentColor), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+            context.fill(note, with: .color(.primary))
+            context.stroke(stem, with: .color(.primary), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
         }.allowsHitTesting(false).accessibilityHidden(true)
     }
 }

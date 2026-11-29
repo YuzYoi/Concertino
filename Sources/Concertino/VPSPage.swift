@@ -96,9 +96,6 @@ struct NetworkVPSView: View {
                 VPSPanel(server: server, store: store, visible: visible, edit: { editor = .edit(server) }, remove: { removing = server })
             }
         }
-        .onChange(of: visible, initial: true) { _, visible in
-            if visible { store.beginVisit() }
-        }
         .sheet(item: $editor) { item in VPSEditor(store: store, existing: item.server) }
         .confirmationDialog(lang.text("Remove VPS and its test history?"), isPresented: Binding(get: { removing != nil },
                             set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { server in
@@ -117,15 +114,16 @@ private struct VPSPanel: View {
     @ViewState private var configured: [VPSRouteReading]?
 
     var body: some View {
-        let run = store.samples[server.id]
+        let testing = store.testing == server.id
+        let run = testing ? nil : store.samples[server.id]
         let paths = run.map { $0.routes ?? [] } ?? configured
-        let ping = run?.ping ?? store.pings[server.id]
+        let ping = testing ? store.currentPing : run?.ping
         let loss = ping?.loss ?? run?.pingLoss
         VStack(alignment: .leading, spacing: 12) {
             NetworkHeading {
                 Text(verbatim: server.name).font(.headline).lineLimit(1).help(server.name)
             } actions: {
-                if store.testing == server.id { ProgressView().controlSize(.small).accessibilityLabel(lang.text("Checking network")) }
+                if testing { ProgressView().controlSize(.small).accessibilityLabel(lang.text("Checking network")) }
                 Menu {
                     Button(lang.text("Edit"), action: edit)
                     Button(lang.text("Remove"), role: .destructive, action: remove)
@@ -133,10 +131,10 @@ private struct VPSPanel: View {
                     Image(systemName: "ellipsis").frame(width: 26, height: 26)
                 }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(HeaderIconStyle()).fixedSize()
                     .frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
-                    .disabled(store.testing == server.id).help(lang.text("Server options"))
+                    .disabled(testing).help(lang.text("Server options"))
                     .accessibilityLabel(lang.text("Server options"))
             }
-            VPSRouteDiagram(server: server, routes: paths, loss: loss, flow: visible && store.testing == server.id ? store.flow : nil)
+            VPSRouteDiagram(server: server, routes: paths, loss: loss, flow: visible && testing ? store.flow : nil)
             HStack {
                 Text(lang.text("Ping loss")).foregroundStyle(.secondary)
                 Text(verbatim: loss.map(lang.percent) ?? "–").monospacedDigit()
@@ -169,6 +167,9 @@ private struct VPSPanel: View {
             }.font(.callout).monospacedDigit()
             if let issue = run?.transferIssue {
                 Text(lang.text(issue)).font(.caption).foregroundStyle(.secondary)
+            }
+            if let run {
+                Text(lang.text("Last checked %@", lang.timestamp(run.id))).font(.caption).foregroundStyle(.secondary)
             }
         }
         .task(id: server) {
