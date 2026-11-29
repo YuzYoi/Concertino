@@ -35,7 +35,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
                     row.target = self
                     row.representedObject = agent.rawValue
                     let content = UsageMenuRow(store: store, agent: agent, group: group, minutes: minutes,
-                                               updateItem: { [weak row] in $0.apply(to: row) }) { [weak self, weak menu] in
+                                               updateLabel: { [weak row] in row?.setAccessibilityLabel($0) }) { [weak self, weak menu] in
                         menu?.cancelTracking()
                         self?.open(agent)
                     }
@@ -44,7 +44,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
                     view.frame = NSRect(x: 0, y: 0, width: 164, height: 24)
                     view.autoresizingMask = [.width]
                     row.view = view
-                    content.reading.apply(to: row)
+                    row.setAccessibilityLabel(content.reading.description)
                     menu.addItem(row)
                 }
             }
@@ -66,54 +66,35 @@ final class UsageMenu: NSObject, NSMenuDelegate {
     @objc private func quit() { NSApp.terminate(nil) }
 }
 
-private struct MenuReading: Equatable {
-    let value: String
-    let recorded: String?
-    let description: String
-    let hint: String?
-    @MainActor func apply(to item: NSMenuItem?) {
-        item?.setAccessibilityLabel(description)
-        item?.toolTip = hint
-        item?.view?.frame.size.height = recorded == nil ? 24 : 36
-    }
-}
-
 private struct UsageMenuRow: View {
     @ObservedObject var store: AppStore
     let agent: Agent
     let group: String
     let minutes: Int
-    let updateItem: (MenuReading) -> Void
+    let updateLabel: (String) -> Void
     let action: () -> Void
     @ViewState private var hovered = false
 
-    var reading: MenuReading {
+    var reading: (value: String, description: String) {
         let lang = store.language
         let now = Date()
         let reading = store.readings(for: agent, at: now).first { $0.minutes == minutes && $0.displayGroup == group }
         let current = reading.flatMap { $0.hasEnded(at: now) ? nil : $0 }
         let window = lang.quotaWindow(minutes)
         let value = current.map { lang.text("%@ left", lang.percent($0.remainingPercent)) } ?? "–"
-        let recorded = agent == .antigravity ? current.map { lang.text("Recorded %@", lang.timestamp($0.observed)) } : nil
-        let description = [agent.name, group.isEmpty ? nil : group, window, value, recorded].compactMap { $0 }.joined(separator: ", ")
-        return MenuReading(value: value, recorded: recorded, description: description, hint: reading?.observationLabel(in: lang))
+        let description = [agent.name, group, window, value].filter { !$0.isEmpty }.joined(separator: ", ")
+        return (value, description)
     }
 
     var body: some View {
         let display = reading
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 12) {
-                    Text(store.language.quotaWindow(minutes))
-                    Spacer(minLength: 0)
-                    Text(display.value).monospacedDigit()
-                }
-                .font(.system(size: NSFont.menuFont(ofSize: 0).pointSize))
-                if let recorded = display.recorded {
-                    Text(recorded).font(.caption2).lineLimit(1).minimumScaleFactor(0.85)
-                        .foregroundStyle(hovered ? Color(nsColor: .selectedMenuItemTextColor) : .secondary)
-                }
+            HStack(spacing: 12) {
+                Text(store.language.quotaWindow(minutes))
+                Spacer(minLength: 0)
+                Text(display.value).monospacedDigit()
             }
+            .font(.system(size: NSFont.menuFont(ofSize: 0).pointSize))
             .foregroundStyle(hovered ? Color(nsColor: .selectedMenuItemTextColor) : .primary)
             .padding(.horizontal, 12).frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
@@ -123,6 +104,6 @@ private struct UsageMenuRow: View {
         .onHover { hovered = $0 }
         .padding(.horizontal, 4)
         .accessibilityLabel(display.description)
-        .onChange(of: display) { _, next in updateItem(next) }
+        .onChange(of: display.description) { _, next in updateLabel(next) }
     }
 }

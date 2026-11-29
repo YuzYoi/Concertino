@@ -54,7 +54,6 @@
 "Weekly" = "週間";
 "%@ minutes" = "%@分";
 "%@ left" = "残り %@";
-"Recorded %@" = "前回の記録 %@";
 "%@ left (last recorded)" = "残り %@（前回の記録）";
 "%@ left (previous window)" = "残り %@（前の期間）";
 "Resets %@" = "%@ にリセット";

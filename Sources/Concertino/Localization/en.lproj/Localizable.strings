@@ -54,7 +54,6 @@
 "Weekly" = "Weekly";
 "%@ minutes" = "%@ minutes";
 "%@ left" = "%@ left";
-"Recorded %@" = "Recorded %@";
 "%@ left (last recorded)" = "%@ left (last recorded)";
 "%@ left (previous window)" = "%@ left (previous window)";
 "Resets %@" = "Resets %@";
