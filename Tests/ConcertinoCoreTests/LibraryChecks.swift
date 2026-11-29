@@ -249,6 +249,10 @@ private enum LibraryChecks {
                   recent("2026-11-30") == nil && recent("2026-11-29", number: "192.0.2.7") == nil, "ISC coverage and observation window")
         try check(ReputationIndex(data: Data("<html>unavailable</html>".utf8)) == nil &&
                   IPRisk(listings: nil, dropped: nil).finding == nil, "failed feeds do not clear reputation")
+        let oldRun = try JSONDecoder().decode(VPSSample.self, from: Data(#"{"id":1,"pingLoss":8,"tcpMilliseconds":[2]}"#.utf8))
+        try check(oldRun.routes == nil && oldRun.pingLoss == 8, "old VPS results remain readable for log migration")
+        let metadata = try JSONDecoder().decode(VPSRouteReading.self, from: Data(#"{"name":"Test","kind":"AnyTLS","port":9443}"#.utf8))
+        try check(metadata.downloads == nil && metadata.uploads == nil, "configured routes are available before measuring")
         let target = try VPSEndpoint(host: " Example.COM ")
         try check(target.name == "example.com" && target.sshDestination == ["--", "example.com"], "host-only SSH defaults")
         let named = try VPSEndpoint(name: "VPS", host: "[::1]", port: 2222, user: "alice")

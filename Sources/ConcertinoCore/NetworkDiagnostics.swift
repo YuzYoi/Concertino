@@ -218,12 +218,34 @@ public struct VPSSample: Identifiable, Codable, Sendable {
     public let downloadMbps: [Double]?
     public let uploadMbps: [Double]?
     public let transferIssue: String?
+    public var routes: [VPSRouteReading]?
     public static let attempts = 4
 
     public static func median(_ values: [Double]) -> Double? {
         let sorted = values.sorted()
         guard !sorted.isEmpty else { return nil }
         return (sorted[(sorted.count - 1) / 2] + sorted[sorted.count / 2]) / 2
+    }
+}
+
+public struct VPSRouteReading: Identifiable, Codable, Sendable {
+    public let name: String
+    public let kind: String
+    public let port: UInt16
+    public var downloads: [Double]?
+    public var uploads: [Double]?
+    public let attempts: Int?
+    public var id: String { name }
+}
+
+public struct VPSRouteProbe: Sendable {
+    public let script: URL
+    public let engine: URL
+    public let profile: URL
+    public init(script: URL, engine: URL, profile: URL) {
+        self.script = script
+        self.engine = engine
+        self.profile = profile
     }
 }
 
@@ -261,33 +283,9 @@ public enum VPSDiagnostics {
 
     private static func ping(_ host: String) async -> Double? {
         let ipv6 = IPv6Address(host) != nil
-        let arguments = ["-n", "-q", "-c", "4"] + (ipv6 ? [] : ["-t", "6"]) + [host]
-        let result = await run(ipv6 ? "/sbin/ping6" : "/sbin/ping", arguments, timeout: 16)
+        let arguments = ["-n", "-q", "-c", "25", "-i", "0.3"] + (ipv6 ? [] : ["-W", "1000"]) + [host]
+        let result = await run(ipv6 ? "/sbin/ping6" : "/sbin/ping", arguments, timeout: 20)
         return result.flatMap { packetLoss($0.1) }
-    }
-
-    private static func connect(host: String, port: UInt16) async -> Double? {
-        await withCheckedContinuation { continuation in
-            let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
-            let queue = DispatchQueue(label: "Concertino.VPS.connect")
-            let start = ProcessInfo.processInfo.systemUptime
-            // State callbacks and the deadline are serialized on the connection queue.
-            let expiry = DispatchWorkItem { connection.cancel() }
-            connection.stateUpdateHandler = { state in
-                let result: Double?
-                switch state {
-                case .ready: result = (ProcessInfo.processInfo.systemUptime - start) * 1000
-                case .failed, .cancelled: result = nil
-                default: return
-                }
-                connection.stateUpdateHandler = nil
-                expiry.cancel()
-                connection.cancel()
-                continuation.resume(returning: result)
-            }
-            connection.start(queue: queue)
-            queue.asyncAfter(deadline: .now() + 5, execute: expiry)
-        }
     }
 
     static let bytes = 4 * 1024 * 1024
@@ -372,22 +370,47 @@ public enum VPSDiagnostics {
         return result
     }
 
-    public static func test(_ target: VPSEndpoint) async -> VPSSample {
-        await test(target, sshConfiguration: nil)
+    private static func probeRoutes(_ mode: String, hosts: [String], probe: VPSRouteProbe, timeout: TimeInterval) async -> [VPSRouteReading]? {
+        let args = [probe.script.path, mode, probe.profile.path, probe.engine.path] + hosts
+        guard let (code, output) = await run("/usr/bin/ruby", args, timeout: timeout), code == 0,
+              let rows = try? JSONDecoder().decode([VPSRouteReading].self, from: Data(output.utf8)) else { return nil }
+        return rows.sorted { ($0.kind, $0.name) < ($1.kind, $1.name) }
     }
 
-    static func test(_ target: VPSEndpoint, sshConfiguration: URL?) async -> VPSSample {
+    public static func routes(_ target: VPSEndpoint, probe: VPSRouteProbe?) async -> [VPSRouteReading] {
+        guard let probe else { return [] }
+        let settings = await run("/usr/bin/ssh", ["-G"] + target.sshDestination, timeout: 4)
+        let resolved = destination(settings?.1 ?? "", for: target)
+        return await probeRoutes("list", hosts: [target.host, resolved.host], probe: probe, timeout: 5) ?? []
+    }
+
+    public static func test(_ target: VPSEndpoint, probe: VPSRouteProbe? = nil,
+                            onPing: @escaping @Sendable (Double?) async -> Void = { _ in }) async -> VPSSample {
+        await test(target, sshConfiguration: nil, probe: probe, onPing: onPing)
+    }
+
+    static func test(_ target: VPSEndpoint, sshConfiguration: URL?, probe: VPSRouteProbe? = nil,
+                     onPing: @escaping @Sendable (Double?) async -> Void = { _ in }) async -> VPSSample {
         let config = sshConfiguration.map { ["-F", $0.path] } ?? []
         let date = Date()
         let settings = await run("/usr/bin/ssh", config + ["-G"] + target.sshDestination, timeout: 4)
         let resolved = destination(settings?.1 ?? "", for: target)
-        async let loss = ping(resolved.host)
-        var timings: [Double] = []
-        for _ in 0..<VPSSample.attempts {
-            if let time = await connect(host: resolved.host, port: resolved.port) { timings.append(time) }
+        async let loss: Double? = {
+            let value = await ping(resolved.host)
+            await onPing(value)
+            return value
+        }()
+        let hosts = [target.host, resolved.host]
+        if let probe, let paths = await probeRoutes("list", hosts: hosts, probe: probe, timeout: 5), !paths.isEmpty {
+            let readings = await probeRoutes("measure", hosts: hosts, probe: probe, timeout: Double(paths.count * VPSSample.attempts * 32 + 20))
+            let complete = readings?.isEmpty == false
+            return await VPSSample(id: date, pingLoss: loss, tcpMilliseconds: [], downloadMbps: nil, uploadMbps: nil,
+                                   transferIssue: readings?.contains(where: { !($0.downloads ?? []).isEmpty || !($0.uploads ?? []).isEmpty }) == true
+                                       ? nil : "The configured proxy routes could not be tested.",
+                                   routes: complete ? readings : paths)
         }
         let rates = await measureTransfers(target, config: config)
-        return await VPSSample(id: date, pingLoss: loss, tcpMilliseconds: timings, downloadMbps: rates.downloads,
+        return await VPSSample(id: date, pingLoss: loss, tcpMilliseconds: [], downloadMbps: rates.downloads,
                                uploadMbps: rates.uploads, transferIssue: rates.issue)
     }
 }

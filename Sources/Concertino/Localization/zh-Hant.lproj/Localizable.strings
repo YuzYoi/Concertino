@@ -90,10 +90,6 @@
 "Search this project by session title or ID" = "依標題或 ID 搜尋此專案的對話";
 "Search Chats by title or ID" = "依標題或 ID 搜尋專案外對話";
 "No matching sessions" = "沒有符合的對話";
-"Git tree" = "Git 檔案樹";
-"Files at HEAD" = "HEAD 中的檔案";
-"Worktrees" = "工作樹";
-"No committed files" = "沒有已提交的檔案";
 "Copy session link" = "拷貝對話連結";
 "Session link copied" = "已拷貝對話連結";
 "Linked sessions" = "已連結的對話";
@@ -172,16 +168,12 @@
 "Add VPS" = "新增 VPS";
 "Edit VPS" = "編輯 VPS";
 "Add a hostname, IP address or SSH alias to test a server from this Mac." = "新增主機名稱、IP 位址或 SSH 別名，即可在這台 Mac 上測試伺服器。";
-"Run test" = "開始測試";
 "Remove" = "移除";
 "Server options" = "伺服器選項";
-"Previous tests" = "先前的測試";
 "Remove VPS and its test history?" = "要移除這台 VPS 和測試記錄嗎？";
 "Ping loss" = "Ping 封包遺失率";
-"TCP connect" = "TCP 連線";
 "Download" = "下載";
 "Upload" = "上傳";
-"Median of successful attempts · completed/attempted" = "成功測試的中位數 · 成功次數/測試次數";
 "Host" = "主機";
 "Name" = "名稱";
 "Optional" = "選填";
@@ -190,7 +182,6 @@
 "SSH configuration or 22" = "使用 SSH 設定，預設 22";
 "Port" = "連接埠";
 "Test target" = "測試位址";
-"Each test checks Ping and TCP, then transfers 4 MiB four times in each direction through SSH." = "每輪測量 Ping 和 TCP，再透過 SSH 各上傳及下載 4 次，每次 4 MiB。";
 "Save" = "儲存";
 "This server already exists." = "此伺服器已存在。";
 "Check the host, SSH user and port (1–65535)." = "請檢查主機、SSH 使用者和連接埠（1–65535）。";
@@ -201,3 +192,8 @@
 "Fast · under 300 ms" = "快速 · 低於 300 毫秒";
 "Moderate · 300–999 ms" = "中等 · 300–999 毫秒";
 "Slow · 1,000 ms or more" = "較慢 · 至少 1,000 毫秒";
+"Route" = "路線";
+"Median of successful transfers" = "成功傳輸的中位數";
+"The configured proxy routes could not be tested." = "已設定的代理路線未能完成測速。";
+"Refresh checks packet loss and transfers 4 MiB four times in each direction per route." = "按一下重新整理可測量封包遺失率，每條路線上傳和下載各測四次，每次 4 MiB。";
+"Transfers are measured end to end between this Mac and Cloudflare through the VPS." = "測量這台 Mac 經 VPS 到 Cloudflare 的端到端傳輸速度。";

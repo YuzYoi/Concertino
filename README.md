@@ -34,5 +34,6 @@
 
 ### VPS
 
-- Add a hostname, IP address or SSH alias, then select Run test. Concertino keeps the last five runs for each server on this Mac.
-- Each run sends four pings and times four TCP connections to the SSH port. With an existing trusted SSH login, it requests and posts 4 MiB four times each through the server to Cloudflare Speedtest. The results show the median of completed transfers and the completion count.
+- Add a server by hostname, IP address or SSH alias. Its route diagram is always visible. Select Refresh to measure packet loss and upload and download speeds. Select a node or connection for details.
+- Concertino sends 25 pings to the server. For matching AnyTLS and VLESS routes in Clash Verge it measures each route separately. Other servers use an existing trusted SSH connection. Each direction uses four 4 MiB transfers to Cloudflare Speedtest and displays the median of completed transfers.
+- The page shows the current test. The last five results per server are kept in the local diagnostic log.

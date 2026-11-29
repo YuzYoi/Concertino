@@ -90,10 +90,6 @@
 "Search this project by session title or ID" = "タイトルまたは ID でこのプロジェクトのセッションを検索";
 "Search Chats by title or ID" = "タイトルまたは ID でプロジェクト外のチャットを検索";
 "No matching sessions" = "一致するセッションはありません";
-"Git tree" = "Git ツリー";
-"Files at HEAD" = "HEAD のファイル";
-"Worktrees" = "ワークツリー";
-"No committed files" = "コミット済みのファイルはありません";
 "Copy session link" = "セッションリンクをコピー";
 "Session link copied" = "セッションリンクをコピーしました";
 "Linked sessions" = "関連セッション";
@@ -172,16 +168,12 @@
 "Add VPS" = "VPS を追加";
 "Edit VPS" = "VPS を編集";
 "Add a hostname, IP address or SSH alias to test a server from this Mac." = "ホスト名、IP アドレス、または SSH エイリアスを追加して、この Mac からサーバーをテストできます。";
-"Run test" = "テストを実行";
 "Remove" = "削除";
 "Server options" = "サーバーのオプション";
-"Previous tests" = "過去のテスト";
 "Remove VPS and its test history?" = "この VPS とテスト履歴を削除しますか？";
 "Ping loss" = "Ping 損失率";
-"TCP connect" = "TCP 接続時間";
 "Download" = "ダウンロード";
 "Upload" = "アップロード";
-"Median of successful attempts · completed/attempted" = "成功時の中央値 · 成功回数/試行回数";
 "Host" = "ホスト";
 "Name" = "名前";
 "Optional" = "任意";
@@ -190,7 +182,6 @@
 "SSH configuration or 22" = "SSH 設定または 22";
 "Port" = "ポート";
 "Test target" = "テスト先";
-"Each test checks Ping and TCP, then transfers 4 MiB four times in each direction through SSH." = "Ping と TCP を測定し、SSH 経由で 4 MiB の送受信を各 4 回行います。";
 "Save" = "保存";
 "This server already exists." = "このサーバーは登録済みです。";
 "Check the host, SSH user and port (1–65535)." = "ホスト、SSH ユーザー、ポート（1～65535）を確認してください。";
@@ -201,3 +192,8 @@
 "Fast · under 300 ms" = "高速 · 300 ミリ秒未満";
 "Moderate · 300–999 ms" = "中速 · 300～999 ミリ秒";
 "Slow · 1,000 ms or more" = "低速 · 1,000 ミリ秒以上";
+"Route" = "経路";
+"Median of successful transfers" = "成功した転送の中央値";
+"The configured proxy routes could not be tested." = "設定済みのプロキシ経路で速度を測定できませんでした。";
+"Refresh checks packet loss and transfers 4 MiB four times in each direction per route." = "更新するとパケット損失を確認し、各経路で 4 MiB のアップロードとダウンロードをそれぞれ4回測定します。";
+"Transfers are measured end to end between this Mac and Cloudflare through the VPS." = "この Mac から VPS を経由して Cloudflare に至る経路全体の転送速度を測定します。";

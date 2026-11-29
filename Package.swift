@@ -8,7 +8,7 @@ let package = Package(
     products: [.executable(name: "Concertino", targets: ["Concertino"])],
     targets: [
         .target(name: "ConcertinoCore", linkerSettings: [.linkedLibrary("sqlite3")]),
-        .executableTarget(name: "Concertino", dependencies: ["ConcertinoCore"], resources: [.copy("Marks"), .process("Localization")]),
+        .executableTarget(name: "Concertino", dependencies: ["ConcertinoCore"], resources: [.copy("Marks"), .copy("Probe"), .process("Localization")]),
         .testTarget(name: "ConcertinoCoreTests", dependencies: ["ConcertinoCore"])
     ]
 )
