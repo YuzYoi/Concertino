@@ -244,6 +244,7 @@ struct AgentIcon: View {
     var body: some View {
         Image(nsImage: agent == .codex ? Self.codex : Self.antigravity).renderingMode(.template)
             .resizable().interpolation(.high).scaledToFit().foregroundStyle(.primary)
+            .padding(agent == .antigravity ? size * 0.06 : 0)
             .frame(width: size, height: size)
             .accessibilityHidden(true)
     }
