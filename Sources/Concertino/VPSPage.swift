@@ -184,7 +184,7 @@ private struct VPSPanel: View {
         let title = empty ? lang.text(timeouts == attempts ? "Timed out" : "Failed") : vpsRate(values, lang: lang)
         return VStack(alignment: .trailing, spacing: 2) {
             Text(verbatim: title).foregroundStyle(empty ? Color.secondary : .primary)
-            if let values, let attempts {
+            if let values, let attempts, values.count < attempts {
                 let count = "\(values.count)/\(attempts)"
                 let detail = timeouts.flatMap { $0 > 0 && $0 < attempts ? lang.text("%@ timed out", String($0)) : nil }
                 Text(verbatim: [count, detail].compactMap { $0 }.joined(separator: " · "))
