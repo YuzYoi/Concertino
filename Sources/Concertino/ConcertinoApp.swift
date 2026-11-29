@@ -12,6 +12,8 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var libraryWindow: NSWindow?
     private var aboutWindow: NSWindow?
     private var languageObserver: AnyCancellable?
+    private var appearanceObserver: AnyCancellable?
+    private var mouseMonitor: Any?
     private var refreshTimer: Timer?
 
     static func main() {
@@ -41,6 +43,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        appearanceObserver = store.$appearance.removeDuplicates().sink { NSApp.appearance = $0.native }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         status = item
         if let button = item.button { statusMotion.attach(to: button) }
@@ -97,6 +100,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.contentMaxSize = size
             window.center()
             libraryWindow = window
+            mouseMonitor = window.monitorOutsideFieldClicks()
         }
         NSApp.setActivationPolicy(.regular)
         libraryWindow?.deminiaturize(nil)
@@ -128,6 +132,9 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func applicationWillTerminate(_ notification: Notification) {
+        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
+    }
     func applicationDidBecomeActive(_ notification: Notification) { store.refresh(ifOlderThan: 45) }
     @objc private func openAbout() {
         if aboutWindow == nil {
@@ -135,8 +142,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let window = NSWindow(contentViewController: host)
             window.styleMask = [.titled, .closable]
             window.title = store.language.text("About Concertino")
-            window.appearance = NSAppearance(named: .aqua)
-            window.backgroundColor = .white
+            window.backgroundColor = .textBackgroundColor
             window.titlebarAppearsTransparent = true
             window.toolbarStyle = .unifiedCompact
             window.toolbar = NSToolbar(identifier: "AboutToolbar")

@@ -1,5 +1,9 @@
 "About Concertino" = "Concertino について";
 "Settings" = "設定";
+"Appearance" = "外観";
+"Light" = "ライト";
+"Dark" = "ダーク";
+"Follow System" = "システムに合わせる";
 "Language" = "言語";
 "Profile colors" = "プロフィールの色";
 "%@ profile color" = "%@ のテーマカラー";

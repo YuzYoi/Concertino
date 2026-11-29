@@ -160,10 +160,12 @@ struct LibraryView: View {
 
     private var refreshGlyph: some View {
         Image(systemName: "arrow.clockwise")
+            .font(.system(size: 13))
+            // Center the circular stroke inside the button before rotating it.
+            .offset(y: -1)
             .frame(width: 18, height: 18)
             .keyframeAnimator(initialValue: 0.0, trigger: refreshSpinStart) { arrow, angle in
-                // Rotate about the center of the SF Symbol's arc, below the arrowhead.
-                arrow.rotationEffect(.degrees(angle), anchor: UnitPoint(x: 0.49, y: 0.56))
+                arrow.rotationEffect(.degrees(angle))
             } keyframes: { _ in
                 MoveKeyframe(0.0)
                 LinearKeyframe(360.0, duration: Self.refreshSpinDuration,

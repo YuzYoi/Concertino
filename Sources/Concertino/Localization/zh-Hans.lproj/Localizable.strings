@@ -1,5 +1,9 @@
 "About Concertino" = "关于 Concertino";
 "Settings" = "设置";
+"Appearance" = "外观";
+"Light" = "浅色";
+"Dark" = "深色";
+"Follow System" = "跟随系统";
 "Language" = "语言";
 "Profile colors" = "个人资料配色";
 "%@ profile color" = "%@ 的基准色";
