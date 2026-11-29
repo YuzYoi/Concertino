@@ -26,14 +26,15 @@ final class AppStore: ObservableObject {
         didSet { defaults.set(language.rawValue, forKey: "interfaceLanguage") }
     }
     @Published private(set) var pairs: Set<SessionPair>
-    private let savedManualQuotas: [Quota]
-    @Published private var liveDesktopQuotas: [Quota]?
-    private var lastAntigravityQuotas: [Quota]
+    private let savedAntigravityQuotas: [Quota]
+    private static let geminiReportKey = "antigravityGeminiCLIQuota"
+    @Published private var geminiReport: [Quota]?
+    @Published private(set) var geminiReportIsLive = false
+    private var quotaRefreshInFlight = false
+    private var lastQuotaAttempt: Date?
     @Published private var profileAccents: [Agent: ProfileAccent]
     @Published private(set) var activity: [Agent: TokenActivity] = [:]
     private var readingActivity: Set<Agent> = []
-    private var quotaRefreshInFlight = false
-    private var lastQuotaAttempt: Date?
     let index: LocalIndex
     private var pendingID: String?
     private var toastTask: Task<Void, Never>?
@@ -50,10 +51,8 @@ final class AppStore: ObservableObject {
             ($0, ProfileAccent.load(for: $0, from: defaults))
         })
         pairs = SessionLinks.pairs(in: defaults)
-        savedManualQuotas = defaults.data(forKey: "antigravityQuota").flatMap { try? JSONDecoder().decode([Quota].self, from: $0) } ?? []
-        lastAntigravityQuotas = ["antigravityDesktopQuota", "antigravityCLIQuota"].lazy.compactMap { key in
-            defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([Quota].self, from: $0) }
-        }.first ?? []
+        savedAntigravityQuotas = Quota.savedAntigravityReadings(in: defaults)
+        geminiReport = defaults.data(forKey: Self.geminiReportKey).flatMap { try? JSONDecoder().decode([Quota].self, from: $0) }
     }
     func profileAccent(for agent: Agent) -> ProfileAccent {
         profileAccents[agent] ?? ProfileAccent()
@@ -83,7 +82,7 @@ final class AppStore: ObservableObject {
     private func showActivity(_ result: TokenActivity, for agent: Agent) { activity[agent] = result }
 
     func refresh(ifOlderThan age: TimeInterval = 0) {
-        refreshAntigravityQuota(force: age == 0)
+        refreshGeminiQuota(force: age == 0)
         guard !loading, !ready || Date().timeIntervalSince(library.refreshed) >= age else { return }
         loading = true
         Task {
@@ -103,18 +102,19 @@ final class AppStore: ObservableObject {
             if let id = pendingID { pendingID = nil; openInLibrary(id) }
         }
     }
-    private func refreshAntigravityQuota(force: Bool) {
-        guard !quotaRefreshInFlight,
-              force || lastQuotaAttempt.map({ Date().timeIntervalSince($0) >= 300 }) != false else { return }
+    private func refreshGeminiQuota(force: Bool) {
+        let now = Date()
+        guard !quotaRefreshInFlight else { return }
+        if !force, let lastQuotaAttempt, now.timeIntervalSince(lastQuotaAttempt) < 300 { return }
         quotaRefreshInFlight = true
-        lastQuotaAttempt = Date()
+        lastQuotaAttempt = now
         Task {
-            let readings = await Task.detached(priority: .utility) { await AntigravityDesktop.fetch() }.value
-            if let readings {
-                lastAntigravityQuotas = readings
-                defaults.set(try? JSONEncoder().encode(readings), forKey: "antigravityDesktopQuota")
+            let report = await Task.detached(priority: .utility) { AntigravityCLI.fetch() }.value
+            if let report {
+                geminiReport = report
+                if let data = try? JSONEncoder().encode(report) { defaults.set(data, forKey: Self.geminiReportKey) }
             }
-            liveDesktopQuotas = readings
+            geminiReportIsLive = report != nil
             quotaRefreshInFlight = false
         }
     }
@@ -180,13 +180,15 @@ final class AppStore: ObservableObject {
         let ids = Set(pairs.compactMap { $0.partner(of: session.id) })
         return library.sessions.filter { ids.contains($0.id) }
     }
-    func readings(for agent: Agent, at date: Date) -> [Quota] {
+    func readings(for agent: Agent, at date: Date, in snapshot: Library? = nil) -> [Quota] {
         var latest: [String: Quota] = [:]
-        var recorded = library.profiles[agent]?.quotas ?? []
+        var recorded = (snapshot ?? library).profiles[agent]?.quotas ?? []
         if agent == .antigravity {
-            recorded = liveDesktopQuotas ?? (recorded + savedManualQuotas + lastAntigravityQuotas)
+            recorded = (geminiReport ?? (recorded + savedAntigravityQuotas)).filter {
+                Quota.isGeminiGroup($0.group) && [300, 10080].contains($0.minutes)
+            }
         }
-        for item in recorded {
+        for item in recorded where item.observed <= date && (0...100).contains(item.usedPercent) {
             let key = "\(item.minutes)/\(item.displayGroup.lowercased())"
             if let existing = latest[key], existing.observed > item.observed { continue }
             latest[key] = item
@@ -196,9 +198,6 @@ final class AppStore: ObservableObject {
         }.sorted { ($0.group, $0.minutes) < ($1.group, $1.minutes) }
     }
 
-    func isCachedObservation(_ quota: Quota) -> Bool {
-        liveDesktopQuotas == nil && (quota.source == AntigravityDesktop.source || quota.source == "Antigravity CLI")
-    }
 }
 
 extension Agent {
@@ -210,19 +209,12 @@ extension Agent {
 
 extension Quota {
     func observationLabel(in lang: AppLanguage) -> String {
-        let name = source == AntigravityDesktop.source ? Agent.antigravity.name : lang.text(source)
+        let name = source == "Antigravity.app" ? Agent.antigravity.name : lang.text(source)
         return "\(name) · \(lang.timestamp(observed))"
     }
 
     var displayGroup: String {
-        switch group.lowercased() {
-        case "gemini models": return "Gemini"
-        case "claude and gpt models", "claude and gpt": return "Claude & GPT"
-        default: return group
-        }
-    }
-    func hasEnded(at date: Date) -> Bool {
-        (resets ?? observed.addingTimeInterval(Double(minutes) * 60)) <= date
+        Quota.isGeminiGroup(group) ? "Gemini" : group
     }
 }
 
