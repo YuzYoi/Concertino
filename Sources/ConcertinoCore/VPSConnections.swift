@@ -21,9 +21,12 @@ public struct VPSPeer: Hashable, Sendable {
     }
 }
 
-public enum VPSActivity: Int, Comparable, Sendable {
-    case connected, transferring
-    public static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+public struct VPSActivity: OptionSet, Sendable {
+    public let rawValue: UInt8
+    public init(rawValue: UInt8) { self.rawValue = rawValue }
+    public static let connected: Self = []
+    public static let sending = Self(rawValue: 1)
+    public static let receiving = Self(rawValue: 2)
 }
 
 public struct VPSSocketSnapshot: Sendable {
@@ -53,9 +56,13 @@ public struct VPSSocketSnapshot: Sendable {
     public func activity(since previous: Self?) -> [VPSPeer: VPSActivity] {
         var result: [VPSPeer: VPSActivity] = [:]
         for (socket, now) in sockets {
-            let old = previous?.sockets[socket]
-            let moving = previous != nil && (now.received > (old?.received ?? 0) || now.sent > (old?.sent ?? 0))
-            result[socket.peer] = max(result[socket.peer] ?? .connected, moving ? .transferring : .connected)
+            var activity: VPSActivity = .connected
+            if let previous {
+                let old = previous.sockets[socket]
+                if now.received > (old?.received ?? 0) { activity.insert(.receiving) }
+                if now.sent > (old?.sent ?? 0) { activity.insert(.sending) }
+            }
+            result[socket.peer, default: .connected].formUnion(activity)
         }
         return result
     }

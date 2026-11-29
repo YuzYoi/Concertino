@@ -60,7 +60,7 @@ struct VPSRouteDiagram: View {
                   ports.filter({ $0 == port }).count == 1 else { return nil }
             return connections?[port]
         }
-        let moving = live.contains(.transferring)
+        let moving = live.contains { $0?.isEmpty == false }
         let target = server.testTarget
         let macDetail = lang.text("Concertino runs the tests on this Mac.") + "\n" + lang.text("Ping loss") + "  " + (loss.map(lang.percent) ?? "–")
         GeometryReader { geo in
@@ -69,18 +69,27 @@ struct VPSRouteDiagram: View {
             let tracks = branches.enumerated().map { index, branch in
                 graph.track(index, badgeWidth: inletWidths[branch.id] ?? 64)
             }
-            TimelineView(.animation(minimumInterval: flow == nil ? 1.0 / 24 : 1.0 / 60, paused: (flow == nil && !moving) || reduceMotion)) { clock in
+            TimelineView(.animation(minimumInterval: flow == nil ? 1.0 / 30 : 1.0 / 60, paused: (flow == nil && !moving) || reduceMotion)) { clock in
                 let active = flow.flatMap { event in branches.firstIndex { $0.id == (event.route ?? "") } }
                 let flight = reduceMotion || active == nil ? nil : playback.note(at: clock.date)
                 let branch = flight.flatMap { note in branches.firstIndex { $0.id == (note.flow.route ?? "") } }
-                let frame = branch.flatMap { index in flight.map { tracks[index].frame(for: $0) } }
+                let frame = branch.flatMap { index in flight.map {
+                    tracks[index].frame(at: $0.age, forward: $0.flow.direction == .upload, through: .target, opacity: $0.opacity)
+                } }
                 let dash = reduceMotion ? 0 : playback.dashOffset(at: clock.date)
                 ZStack(alignment: .topLeading) {
                     ForEach(Array(branches.enumerated()), id: \.element.id) { index, _ in
-                        let moving = live[index] == .transferring
-                        let phase = reduceMotion ? 0 : -(clock.date.timeIntervalSinceReferenceDate * 10).truncatingRemainder(dividingBy: 7)
+                        let activity = live[index] ?? .connected
+                        let moving = !activity.isEmpty
+                        let phase = reduceMotion ? 0 : (clock.date.timeIntervalSinceReferenceDate * 10).truncatingRemainder(dividingBy: 7)
                         connection(tracks[index].tunnel, active: active == index || moving,
-                                   dash: moving ? phase : dash, connected: live[index] != nil)
+                                   dash: moving ? (activity == .receiving ? phase : -phase) : dash, connected: live[index] != nil)
+                        if !reduceMotion, activity.contains(.sending) {
+                            LiveRouteNote(track: tracks[index], forward: true, now: clock.date)
+                        }
+                        if !reduceMotion, activity.contains(.receiving) {
+                            LiveRouteNote(track: tracks[index], forward: false, now: clock.date)
+                        }
                     }
                     connection(https, active: active != nil, dash: dash)
                     if let frame, let point = frame.point {
@@ -100,11 +109,10 @@ struct VPSRouteDiagram: View {
                             if let port = branch.port.flatMap(UInt16.init), ports.filter({ $0 == port }).count > 1 {
                                 return lang.text("Multiple routes share this port.")
                             }
-                            switch live[index] {
-                            case .connected: return lang.text("TCP connection to this port")
-                            case .transferring: return lang.text("TCP traffic on this port")
-                            case nil: return lang.text(connections == nil ? "Connection status unavailable" : "No TCP connection observed")
+                            if let activity = live[index] {
+                                return lang.text(activity.isEmpty ? "TCP connection to this port" : "TCP traffic on this port")
                             }
+                            return lang.text(connections == nil ? "Connection status unavailable" : "No TCP connection observed")
                         }()
                         RouteControl(title: [branch.title, branch.port].compactMap { $0 }.joined(separator: " · "), detail: [status, branch.detail].compactMap { $0 }.joined(separator: "\n")) {
                             HStack(spacing: 4) {
@@ -291,28 +299,43 @@ private struct RouteTrack {
         func scale(at vertex: RouteNode) -> CGFloat { vertex == node ? 1 + lift : 1 }
     }
 
-    func frame(for note: RoutePlayback.Note) -> Frame {
-        let forward = note.flow.direction == .upload
-        let cycle = edges.reduce(0) { $0 + $1.length / Self.speed + Self.handoff }
-        var elapsed = note.age.truncatingRemainder(dividingBy: cycle)
-        for step in edges.indices {
-            let index = forward ? step : edges.count - 1 - step
+    func frame(at age: TimeInterval, forward: Bool, through end: RouteNode, opacity: Double = 1) -> Frame {
+        let segments = edges.prefix(end.rawValue)
+        let cycle = segments.reduce(0) { $0 + $1.length / Self.speed + Self.handoff }
+        var elapsed = age.truncatingRemainder(dividingBy: cycle)
+        for step in segments.indices {
+            let index = forward ? step : segments.count - 1 - step
             let edge = edges[index]
             let travel = edge.length / Self.speed
             if elapsed < travel {
                 let t = elapsed / travel
                 let fade = min(1, min(elapsed, travel - elapsed) / 0.09)
-                return Frame(point: edge.point(at: forward ? t : 1 - t), opacity: note.opacity * fade)
+                return Frame(point: edge.point(at: forward ? t : 1 - t), opacity: opacity * fade)
             }
             elapsed -= travel
             if elapsed < Self.handoff {
                 let node = RouteNode(rawValue: forward ? index + 1 : index)
                 let lift = sin(.pi * elapsed / Self.handoff)
-                return Frame(node: node, lift: 0.055 * lift * lift * note.opacity)
+                return Frame(node: node, lift: 0.055 * lift * lift * opacity)
             }
             elapsed -= Self.handoff
         }
         return Frame()
+    }
+}
+
+private struct LiveRouteNote: View {
+    let track: RouteTrack
+    let forward: Bool
+    let now: Date
+    @ViewState private var started = Date()
+
+    var body: some View {
+        let frame = track.frame(at: max(0, now.timeIntervalSince(started)), forward: forward, through: .vps)
+        if let point = frame.point {
+            RouteNote().opacity(frame.opacity).position(point)
+                .accessibilityHidden(true).allowsHitTesting(false)
+        }
     }
 }
 

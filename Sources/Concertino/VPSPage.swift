@@ -131,7 +131,7 @@ struct NetworkVPSView: View {
                 for (id, hosts) in addresses where !hosts.isEmpty {
                     var ports: [UInt16: VPSActivity] = [:]
                     for (peer, state) in activity where hosts.contains(peer.address) {
-                        ports[peer.port] = max(state, ports[peer.port] ?? .connected)
+                        ports[peer.port, default: .connected].formUnion(state)
                     }
                     states[id] = ports
                 }

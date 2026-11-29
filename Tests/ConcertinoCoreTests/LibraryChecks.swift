@@ -176,14 +176,19 @@ private enum LibraryChecks {
         guard let idle = VPSSocketSnapshot(table: header + socket + "10,20,\n" + unrelated + ended, addresses: [host]),
               let active = VPSSocketSnapshot(table: header + socket + "10,30,\n" +
                 "tcp4 192.0.2.1:50003<->\(host):443,Established,22,33,\n", addresses: [host]),
+              let inbound = VPSSocketSnapshot(table: header + socket + "15,30,\n", addresses: [host]),
+              let simultaneous = VPSSocketSnapshot(table: header + socket + "15,30,\n" +
+                "tcp4 192.0.2.1:50004<->\(host):9443,Established,0,7,\n", addresses: [host]),
               let closed = VPSSocketSnapshot(table: header, addresses: [host]) else {
             throw CheckFailed("parse macOS TCP counters")
         }
         try check(idle.activity(since: nil) == [anytls: .connected] && idle.activity(since: idle) == [anytls: .connected],
                   "established, idle, unrelated and closed sockets stay distinct")
-        try check(active.activity(since: idle) == [anytls: .transferring, vless: .transferring] &&
+        try check(active.activity(since: idle) == [anytls: .sending, vless: [.receiving, .sending]] &&
+                  inbound.activity(since: active) == [anytls: .receiving] &&
+                  simultaneous.activity(since: active) == [anytls: [.sending, .receiving]] &&
                   closed.activity(since: active).isEmpty && VPSSocketSnapshot(table: "permission denied", addresses: [host]) == nil,
-                  "animate only observed traffic and clear disconnected routes")
+                  "track both directions across sockets and clear disconnected routes")
         _ = RecoveringDropFixture.takeCount()
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [RecoveringDropFixture.self]
