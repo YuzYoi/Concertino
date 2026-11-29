@@ -5,13 +5,6 @@ struct VPSRouteDiagram: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var playback = RoutePlayback()
-    @ViewState private var liveJourney: LiveJourney?
-
-    private struct LiveJourney {
-        let route: String
-        let started: Date
-        let startsAtMac: Bool
-    }
     private typealias InletWidths = State<[String: CGFloat]>
     @InletWidths private var inletWidths = [:]
     let server: VPSEndpoint
@@ -67,8 +60,7 @@ struct VPSRouteDiagram: View {
                   ports.filter({ $0 == port }).count == 1 else { return nil }
             return connections?[port]
         }
-        let busy = branches.indices.filter { !testing && live[$0]?.isEmpty == false }
-        let liveIndex = busy.first { branches[$0].id == liveJourney?.route }
+        let moving = live.contains { $0?.isEmpty == false }
         let target = server.testTarget
         let macDetail = lang.text("Concertino runs the tests on this Mac.") + "\n" + lang.text("Ping loss") + "  " + (loss.map(lang.percent) ?? "–")
         GeometryReader { geo in
@@ -77,25 +69,27 @@ struct VPSRouteDiagram: View {
             let tracks = branches.enumerated().map { index, branch in
                 graph.track(index, badgeWidth: inletWidths[branch.id] ?? 64)
             }
-            TimelineView(.animation(minimumInterval: flow == nil ? 1.0 / 30 : 1.0 / 60, paused: (flow == nil && liveIndex == nil) || reduceMotion)) { clock in
+            TimelineView(.animation(minimumInterval: flow == nil ? 1.0 / 30 : 1.0 / 60, paused: (flow == nil && !moving) || reduceMotion)) { clock in
                 let active = flow.flatMap { event in branches.firstIndex { $0.id == (event.route ?? "") } }
                 let flight = reduceMotion || active == nil ? nil : playback.note(at: clock.date)
                 let branch = flight.flatMap { note in branches.firstIndex { $0.id == (note.flow.route ?? "") } }
-                let testFrame = branch.flatMap { index in flight.map {
+                let frame = branch.flatMap { index in flight.map {
                     tracks[index].frame(at: $0.age, forward: $0.flow.direction == .upload, through: .target, opacity: $0.opacity)
                 } }
-                let liveFrame: RouteTrack.Frame? = reduceMotion ? nil : liveIndex.flatMap { index in
-                    liveJourney.map { journey in
-                        tracks[index].shuttle(at: clock.date.timeIntervalSince(journey.started), startsAtMac: journey.startsAtMac)
-                    }
-                }
-                let frame = reduceMotion ? nil : (testFrame ?? liveFrame)
-                let animatedIndex = branch ?? liveIndex
                 let dash = reduceMotion ? 0 : playback.dashOffset(at: clock.date)
                 ZStack(alignment: .topLeading) {
                     ForEach(Array(branches.enumerated()), id: \.element.id) { index, _ in
-                        connection(tracks[index].tunnel, active: active == index || liveIndex == index,
-                                   dash: liveIndex == index ? (liveFrame?.dashPhase ?? 0) : dash, connected: live[index] != nil)
+                        let activity = live[index] ?? .connected
+                        let moving = !activity.isEmpty
+                        let phase = reduceMotion ? 0 : (clock.date.timeIntervalSinceReferenceDate * 10).truncatingRemainder(dividingBy: 7)
+                        connection(tracks[index].tunnel, active: active == index || moving,
+                                   dash: moving ? (activity == .receiving ? phase : -phase) : dash, connected: live[index] != nil)
+                        if !reduceMotion, activity.contains(.sending) {
+                            LiveRouteNote(track: tracks[index], forward: true, now: clock.date)
+                        }
+                        if !reduceMotion, activity.contains(.receiving) {
+                            LiveRouteNote(track: tracks[index], forward: false, now: clock.date)
+                        }
                     }
                     connection(https, active: active != nil, dash: dash)
                     if let frame, let point = frame.point {
@@ -135,7 +129,7 @@ struct VPSRouteDiagram: View {
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
                             inletWidths[branch.id] = width
                         }
-                        .scaleEffect(index == animatedIndex ? frame?.scale(at: .inlet) ?? 1 : 1)
+                        .scaleEffect(index == active ? frame?.scale(at: .inlet) ?? 1 : 1)
                         .position(point)
                     }
                     RouteControl(title: "HTTPS", detail: lang.text("Transfers pass through the VPS to %@.", target.address)) {
@@ -169,12 +163,6 @@ struct VPSRouteDiagram: View {
             }
         }
         .frame(height: max(65, CGFloat(branches.count - 1) * RouteLayout.pitch + 33))
-        .onChange(of: busy.map { branches[$0].id }, initial: true) { _, routes in
-            if let journey = liveJourney, routes.contains(journey.route) { return }
-            liveJourney = busy.first.map { index in
-                LiveJourney(route: branches[index].id, started: Date(), startsAtMac: live[index] != .receiving)
-            }
-        }
         .onChange(of: flow, initial: true) { _, next in playback.switchTo(next, at: Date()) }
     }
 
@@ -307,38 +295,8 @@ private struct RouteTrack {
         var opacity = 1.0
         var node: RouteNode?
         var lift: CGFloat = 0
-        var dashPhase: CGFloat = 0
 
         func scale(at vertex: RouteNode) -> CGFloat { vertex == node ? 1 + lift : 1 }
-    }
-
-    // Treat the protocol badge as a short hidden part of one continuous tunnel.
-    // A cosine eases the same glyph to a stop at each endpoint before it returns.
-    func shuttle(at age: TimeInterval, startsAtMac: Bool) -> Frame {
-        let incoming = edges[0], outgoing = edges[1]
-        let crossing = Self.speed * Self.handoff
-        let length = incoming.length + crossing + outgoing.length
-        let leg = length / Self.speed * 1.25
-        let phase = max(0, age).truncatingRemainder(dividingBy: 2 * leg) * .pi / leg
-        let fraction = (1 - cos(phase)) / 2
-        let distance = length * (startsAtMac ? fraction : 1 - fraction)
-        var frame = Frame()
-        frame.dashPhase = (-distance * 0.22).truncatingRemainder(dividingBy: 7)
-        if distance < incoming.length {
-            frame.point = incoming.point(at: distance / incoming.length)
-        } else if distance < incoming.length + crossing {
-            let t = (distance - incoming.length) / crossing
-            let left = incoming.point(at: 1), right = outgoing.point(at: 0)
-            frame.point = CGPoint(x: left.x + (right.x - left.x) * t, y: left.y)
-        } else {
-            frame.point = outgoing.point(at: (distance - incoming.length - crossing) / outgoing.length)
-        }
-        let nearEnd = min(distance, length - distance)
-        if nearEnd < 6 {
-            frame.node = distance < length / 2 ? .mac : .vps
-            frame.lift = 0.045 * (1 - nearEnd / 6)
-        }
-        return frame
     }
 
     func frame(at age: TimeInterval, forward: Bool, through end: RouteNode, opacity: Double = 1) -> Frame {
@@ -363,6 +321,21 @@ private struct RouteTrack {
             elapsed -= Self.handoff
         }
         return Frame()
+    }
+}
+
+private struct LiveRouteNote: View {
+    let track: RouteTrack
+    let forward: Bool
+    let now: Date
+    @ViewState private var started = Date()
+
+    var body: some View {
+        let frame = track.frame(at: max(0, now.timeIntervalSince(started)), forward: forward, through: .vps)
+        if let point = frame.point {
+            RouteNote().opacity(frame.opacity).position(point)
+                .accessibilityHidden(true).allowsHitTesting(false)
+        }
     }
 }
 
