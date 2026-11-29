@@ -53,10 +53,9 @@
 "5-hour" = "5 小時";
 "Weekly" = "每週";
 "%@ minutes" = "%@ 分鐘";
-"%@ used" = "已用 %@";
-"Used %@" = "已用 %@";
-"Last recorded %@" = "上次記錄 %@";
-"Previous window %@" = "上個週期已用 %@";
+"%@ left" = "剩餘 %@";
+"%@ left (last recorded)" = "剩餘 %@（上次記錄）";
+"%@ left (previous window)" = "剩餘 %@（上個週期）";
 "Resets %@" = "%@ 重設";
 "Window ended %@" = "%@ 已結束";
 "Manual" = "手動記錄";

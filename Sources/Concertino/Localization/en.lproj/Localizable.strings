@@ -53,10 +53,9 @@
 "5-hour" = "5-hour";
 "Weekly" = "Weekly";
 "%@ minutes" = "%@ minutes";
-"%@ used" = "%@ used";
-"Used %@" = "Used %@";
-"Last recorded %@" = "Last recorded %@";
-"Previous window %@" = "Previous window %@";
+"%@ left" = "%@ left";
+"%@ left (last recorded)" = "%@ left (last recorded)";
+"%@ left (previous window)" = "%@ left (previous window)";
 "Resets %@" = "Resets %@";
 "Window ended %@" = "Window ended %@";
 "Manual" = "Manual";

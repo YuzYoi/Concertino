@@ -41,7 +41,7 @@ enum AppLanguage: String, CaseIterable {
     func number(_ value: Int) -> String { value.formatted(.number.locale(locale)) }
     func tokens(_ count: Int) -> String { text(count == 1 ? "%@ token" : "%@ tokens", number(count)) }
     func percent(_ value: Double) -> String {
-        (value / 100).formatted(.percent.precision(.fractionLength(0...1)).locale(locale))
+        (value.rounded() / 100).formatted(.percent.precision(.fractionLength(0)).locale(locale))
     }
     func quotaWindow(_ minutes: Int) -> String {
         switch minutes {

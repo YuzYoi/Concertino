@@ -33,7 +33,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
                     let q = groupReadings.first { $0.minutes == minutes }
                     let current = q.flatMap { $0.hasEnded(at: now) || store.isCachedObservation($0) ? nil : $0 }
                     let window = lang.quotaWindow(minutes)
-                    let value = current.map { lang.text("%@ used", lang.percent($0.usedPercent)) } ?? "–"
+                    let value = current.map { lang.text("%@ left", lang.percent($0.remainingPercent)) } ?? "–"
                     let row = NSMenuItem(title: window, action: #selector(openAgent(_:)), keyEquivalent: "")
                     row.target = self
                     row.representedObject = agent.rawValue
