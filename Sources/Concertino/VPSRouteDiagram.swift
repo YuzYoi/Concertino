@@ -65,7 +65,6 @@ struct VPSRouteDiagram: View {
         let notes: [LiveNote] = reduceMotion || testing ? [] : branches.indices.flatMap { index in
             LiveNote.active(on: ports[index], activity: live[index] ?? .connected)
         }
-        let target = server.testTarget
         let macDetail = lang.text("Concertino runs the tests on this Mac.") + "\n" + lang.text("Ping loss") + "  " + (loss.map(lang.percent) ?? "–")
         GeometryReader { geo in
             let graph = RouteLayout(size: geo.size, count: branches.count)
@@ -142,7 +141,7 @@ struct VPSRouteDiagram: View {
                         .scaleEffect(arrivalScale(at: .inlet, test: index == branchIndex ? frame : nil, live: liveFrames, inlet: index))
                         .position(point)
                     }
-                    RouteControl(title: "HTTPS", detail: lang.text("Transfers pass through the VPS to %@.", target.address)) {
+                    RouteControl(title: "HTTPS", detail: lang.text("Transfers pass through the VPS to %@.", VPSTestTarget.host)) {
                         Text(verbatim: "HTTPS").font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)
                             .frame(minWidth: 32, minHeight: 18)
                     }
@@ -159,9 +158,9 @@ struct VPSRouteDiagram: View {
                            center: graph.vps, width: graph.labelWidth, scale: arrivalScale(at: .vps, test: frame, live: liveFrames)) {
                         Image(systemName: "server.rack").font(.system(size: 17, weight: .medium)).foregroundStyle(.teal)
                     }
-                    device(target == .standard ? "Cloudflare" : target.host, detail: lang.text("Test target") + "\n" + target.address,
+                    device("Cloudflare", detail: lang.text("Test target") + "\n" + VPSTestTarget.host,
                            center: graph.target, width: graph.labelWidth, scale: frame?.scale(at: .target) ?? 1) {
-                        if target == .standard, let logo = SiteIcons.images["cloudflare"] {
+                        if let logo = SiteIcons.images["cloudflare"] {
                             Image(nsImage: logo).resizable().interpolation(.high).scaledToFit()
                                 .frame(width: 19, height: 19).clipShape(RoundedRectangle(cornerRadius: 4))
                         } else {

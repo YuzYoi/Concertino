@@ -224,7 +224,7 @@ private enum LibraryChecks {
         let profile = sandbox.appendingPathComponent("profile.yaml")
         let probe = VPSRouteProbe(script: root.appendingPathComponent("Sources/Concertino/Probe/vps_routes.rb"),
                                   engine: sandbox.appendingPathComponent("no-engine"), profile: profile)
-        let target = try VPSEndpoint(host: "127.0.0.1", port: 1, testTarget: VPSTestTarget("127.0.0.1:1"))
+        let target = try VPSEndpoint(host: "127.0.0.1", port: 1)
         guard case .ssh = await VPSDiagnostics.routes(target, probe: probe) else { throw CheckFailed("absent profile permits SSH") }
         try "proxies: []".write(to: profile, atomically: true, encoding: .utf8)
         guard case .ssh = await VPSDiagnostics.routes(target, probe: probe) else { throw CheckFailed("empty profile permits SSH") }
@@ -359,27 +359,19 @@ private enum LibraryChecks {
         let target = try VPSEndpoint(host: " Example.COM ")
         let alias = try VPSEndpoint(host: "qa_vps")
         let savedAlias = try JSONDecoder().decode(VPSEndpoint.self, from: JSONEncoder().encode(alias))
-        try check(savedAlias.sshDestination == ["--", "qa_vps"] && (try? VPSTestTarget("qa_vps")) == nil,
+        try check(savedAlias.sshDestination == ["--", "qa_vps"],
                   "OpenSSH aliases with underscores are accepted only in the SSH host field")
         try check(target.name == "example.com" && target.sshDestination == ["--", "example.com"], "host-only SSH defaults")
         let named = try VPSEndpoint(name: "VPS", host: "[::1]", port: 2222, user: "alice")
         let decoded = try JSONDecoder().decode(VPSEndpoint.self, from: JSONEncoder().encode(named))
         try check(named == decoded && named.id == "alice@[::1]:2222", "IPv6 endpoint round trip")
         let oldEndpoint = try JSONDecoder().decode(VPSEndpoint.self, from: Data(#"{"name":"VPS","host":"example.org"}"#.utf8))
-        try check(oldEndpoint.testTarget == .standard && oldEndpoint.testTarget.downloadURL == "https://speed.cloudflare.com/__down?bytes=4194304",
-                  "preexisting endpoints use the default speed test")
-        let custom = try VPSTestTarget("https://speed.example.org:8443/check/")
-        let edited = try VPSEndpoint(host: oldEndpoint.host, testTarget: custom)
-        let restored = try JSONDecoder().decode(VPSEndpoint.self, from: JSONEncoder().encode(edited))
-        try check(restored == edited && restored.id == oldEndpoint.id &&
-                  custom.forwardingAddress == "speed.example.org:8443" &&
-                  custom.downloadURL == "https://speed.example.org:8443/check/__down?bytes=4194304" &&
-                  custom.uploadURL == "https://speed.example.org:8443/check/__up", "custom destination round trip and exact requests")
-        let ipv6Target = try VPSTestTarget("https://[2001:db8::1]:8443")
-        try check(ipv6Target.forwardingAddress == "[2001:db8::1]:8443", "IPv6 forwarding destination with an explicit port")
-        for invalid in ["http://test.example", "user:pass@test.example", "test.example:70000", "test.example?query", "test.example#fragment", "test.example/../x"] {
-            try check((try? VPSTestTarget(invalid)) == nil, "reject invalid test target")
-        }
+        let oldCustom = try JSONDecoder().decode(VPSEndpoint.self, from: Data(#"{"name":"VPS","host":"example.org","testTarget":"speed.example.org:8443/check"}"#.utf8))
+        let encoded = try JSONEncoder().encode(oldCustom)
+        try check(oldCustom == oldEndpoint && !String(decoding: encoded, as: UTF8.self).contains("testTarget") &&
+                  VPSTestTarget.downloadURL == "https://speed.cloudflare.com/__down?bytes=4194304" &&
+                  VPSTestTarget.uploadURL == "https://speed.cloudflare.com/__up",
+                  "legacy custom targets are ignored without dropping the saved server")
         for host in ["", "-o", "alice@host", "a/b", "a b", "x:y", "ssh://example.com", "a..b"] {
             try check((try? VPSEndpoint(host: host)) == nil, "invalid server entry")
         }

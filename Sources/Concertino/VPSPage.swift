@@ -10,7 +10,6 @@ private struct VPSEditor: View {
     @ViewState private var host: String
     @ViewState private var port: String
     @ViewState private var login: String
-    @ViewState private var target: String
     @ViewState private var error: String?
 
     init(store: VPSStore, existing: VPSEndpoint?) {
@@ -19,7 +18,6 @@ private struct VPSEditor: View {
         _name = ViewState(initialValue: existing?.name ?? "")
         _host = ViewState(initialValue: existing?.host ?? "")
         _port = ViewState(initialValue: existing?.port.map(String.init) ?? "")
-        _target = ViewState(initialValue: (existing?.testTarget ?? .standard).address)
         _login = ViewState(initialValue: existing?.user ?? "")
     }
 
@@ -31,15 +29,9 @@ private struct VPSEditor: View {
                 field("Name", $name, lang.text("Optional"))
                 field("SSH user", $login, lang.text("SSH configuration"))
                 field("Port", $port, lang.text("SSH configuration or 22"))
-                field("Test target", $target, VPSTestTarget.standard.address)
-                    .help(lang.text("Use an HTTPS service with GET /__down and POST /__up endpoints."))
             }
             Text(lang.text("Refresh checks packet loss and transfers 4 MiB four times in each direction per route."))
                 .font(.caption).foregroundStyle(.secondary)
-            if !target.isEmpty, target != VPSTestTarget.standard.address {
-                Text(lang.text("Use an HTTPS service with GET /__down and POST /__up endpoints."))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
             if let error { Text(lang.text(error)).foregroundStyle(.red).font(.caption) }
             HStack {
                 Spacer()
@@ -57,11 +49,9 @@ private struct VPSEditor: View {
         do {
             let number = UInt16(port)
             guard port.isEmpty || number != nil else { throw VPSEndpoint.Validation.invalidEndpoint }
-            let target = try VPSEndpoint(name: name, host: host, port: number, user: login, testTarget: VPSTestTarget(target))
+            let target = try VPSEndpoint(name: name, host: host, port: number, user: login)
             if store.save(target, replacing: existing) { dismiss() }
             else { error = "This server already exists." }
-        } catch VPSEndpoint.Validation.invalidTarget {
-            error = "Enter an HTTPS test target, such as speed.cloudflare.com."
         } catch { self.error = "Check the host, SSH user and port (1–65535)." }
     }
 }
@@ -119,8 +109,6 @@ private struct VPSPanel: View {
     let edit: () -> Void
     let remove: () -> Void
     @ViewState private var configured: VPSRoutePlan?
-    @ViewState private var readingServer = false
-    @ViewState private var routeMessage: String?
 
     var body: some View {
         let testing = store.testing == server.id
@@ -134,8 +122,6 @@ private struct VPSPanel: View {
             } actions: {
                 if testing { ProgressView().controlSize(.small).accessibilityLabel(lang.text("Checking network")) }
                 Menu {
-                    Button(lang.text("Read routes via SSH")) { routeMessage = nil; readingServer = true }
-                        .disabled(readingServer)
                     Button(lang.text("Edit"), action: edit)
                     Button(lang.text("Remove"), role: .destructive, action: remove)
                 } label: {
@@ -148,10 +134,6 @@ private struct VPSPanel: View {
             VPSRouteDiagram(server: server, plan: testing ? store.currentRoutes : (configured ?? plan),
                             serverRoutes: store.importedRoutes(server), connections: visible && !testing ? connections : nil,
                             lastReadings: run?.routes ?? [], testing: testing, loss: loss, flow: visible && testing ? store.flow : nil)
-            if readingServer || routeMessage != nil {
-                Text(lang.text(readingServer ? "Reading server routes…" : (routeMessage ?? "")))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
             HStack {
                 Text(lang.text("Ping loss")).foregroundStyle(.secondary)
                 Text(verbatim: loss.map(lang.percent) ?? "–").monospacedDigit()
@@ -196,11 +178,7 @@ private struct VPSPanel: View {
             let routes = await store.configuredRoutes(server)
             if !Task.isCancelled { configured = routes }
         }
-        .task(id: readingServer) {
-            guard readingServer else { return }
-            let message = await store.readServerRoutes(server)
-            if !Task.isCancelled { routeMessage = message; readingServer = false }
-        }
+
     }
 
     private func rate(_ values: [Double]?, attempts: Int?, timeouts: Int?) -> some View {
