@@ -126,28 +126,18 @@ private struct AppearancePicker: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.layoutDirection) private var direction
     @Binding var selection: AppAppearance
-    @Namespace private var glass
     @FocusState private var focused: AppAppearance?
 
     var body: some View {
         options
-            .background {
-                #if compiler(>=6.2)
-                if #available(macOS 26, *) {
-                    GlassEffectContainer(spacing: 0) { selectionTrack }
-                } else {
-                    selectionTrack
-                }
-                #else
-                selectionTrack
-                #endif
-            }
-        .padding(3)
-        .frame(width: 106, height: 32)
-        .background(Color.primary.opacity(0.08), in: Capsule())
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(lang.text("Appearance"))
+            .background { selectionTrack }
+            .padding(3)
+            .frame(width: 106, height: 32)
+            .background(Color.primary.opacity(0.08), in: Capsule())
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(lang.text("Appearance"))
     }
 
     private var options: some View {
@@ -155,7 +145,7 @@ private struct AppearancePicker: View {
             ForEach(AppAppearance.allCases, id: \.self) { mode in
                 let title = lang.text(mode.rawValue)
                 Button {
-                    select(mode)
+                    selection = mode
                 } label: {
                     Image(systemName: mode.symbol)
                         .font(.system(size: 14, weight: .regular))
@@ -180,21 +170,22 @@ private struct AppearancePicker: View {
             guard AppAppearance.allCases.indices.contains(next) else { return }
             let mode = AppAppearance.allCases[next]
             self.focused = mode
-            select(mode)
+            selection = mode
         }
     }
 
     private var selectionTrack: some View {
-        HStack(spacing: 0) {
-            ForEach(AppAppearance.allCases, id: \.self) { mode in
-                Color.clear.overlay { if selection == mode { highlight } }
-            }
+        GeometryReader { bounds in
+            let modes = AppAppearance.allCases
+            let width = bounds.size.width / CGFloat(modes.count)
+            let index = modes.firstIndex(of: selection) ?? 0
+            let slot = direction == .rightToLeft ? modes.count - 1 - index : index
+            highlight
+                .frame(width: width, height: bounds.size.height)
+                .position(x: width * (CGFloat(slot) + 0.5), y: bounds.size.height / 2)
+                .animation(reduceMotion ? nil : .smooth(duration: 0.34), value: slot)
         }
         .allowsHitTesting(false).accessibilityHidden(true)
-    }
-
-    private func select(_ mode: AppAppearance) {
-        withAnimation(reduceMotion ? nil : .smooth(duration: 0.26)) { selection = mode }
     }
 
     @ViewBuilder private var highlight: some View {
@@ -202,8 +193,6 @@ private struct AppearancePicker: View {
         if #available(macOS 26, *) {
             Capsule().fill(Color.white.opacity(scheme == .dark ? 0.12 : 0.65))
                 .glassEffect(.regular, in: Capsule())
-                .glassEffectID("selection", in: glass)
-                .glassEffectTransition(.matchedGeometry)
         } else {
             materialHighlight
         }
@@ -215,6 +204,5 @@ private struct AppearancePicker: View {
     private var materialHighlight: some View {
         Capsule().fill(.regularMaterial)
             .overlay { Capsule().strokeBorder(Surface.rule) }
-            .matchedGeometryEffect(id: "selection", in: glass)
     }
 }
