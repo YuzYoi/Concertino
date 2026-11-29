@@ -193,6 +193,7 @@
 "Slow · 1,000 ms or more" = "低速 · 1,000 ミリ秒以上";
 "Route" = "経路";
 "Median of successful transfers" = "成功した転送の中央値";
+"Could not read the proxy route configuration." = "プロキシの経路設定を読み込めませんでした。";
 "The configured proxy routes could not be tested." = "設定済みのプロキシ経路で速度を測定できませんでした。";
 "Refresh checks packet loss and transfers 4 MiB four times in each direction per route." = "更新するとパケット損失を確認し、各経路で 4 MiB のアップロードとダウンロードをそれぞれ4回測定します。";
 "Use an HTTPS service with GET /__down and POST /__up endpoints." = "GET /__down と POST /__up に対応する HTTPS サービスを指定してください。";

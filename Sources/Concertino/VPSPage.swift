@@ -111,12 +111,12 @@ private struct VPSPanel: View {
     let visible: Bool
     let edit: () -> Void
     let remove: () -> Void
-    @ViewState private var configured: [VPSRouteReading]?
+    @ViewState private var configured: VPSRoutePlan?
 
     var body: some View {
         let testing = store.testing == server.id
         let run = testing ? nil : store.samples[server.id]
-        let paths = run.map { $0.routes ?? [] } ?? configured
+        let plan = testing ? store.currentRoutes : (run?.routePlan ?? configured)
         let ping = testing ? store.currentPing : run?.ping
         let loss = ping?.loss ?? run?.pingLoss
         VStack(alignment: .leading, spacing: 12) {
@@ -134,7 +134,7 @@ private struct VPSPanel: View {
                     .disabled(testing).help(lang.text("Server options"))
                     .accessibilityLabel(lang.text("Server options"))
             }
-            VPSRouteDiagram(server: server, routes: paths, loss: loss, flow: visible && testing ? store.flow : nil)
+            VPSRouteDiagram(server: server, plan: plan, loss: loss, flow: visible && testing ? store.flow : nil)
             HStack {
                 Text(lang.text("Ping loss")).foregroundStyle(.secondary)
                 Text(verbatim: loss.map(lang.percent) ?? "–").monospacedDigit()
@@ -149,7 +149,7 @@ private struct VPSPanel: View {
                     Text(lang.text("Download")).gridColumnAlignment(.trailing)
                     Text(lang.text("Upload")).gridColumnAlignment(.trailing)
                 }.font(.caption).foregroundStyle(.secondary)
-                if let paths, !paths.isEmpty {
+                if case .proxy(let paths) = plan {
                     ForEach(paths) { route in
                         GridRow {
                             Text(verbatim: "\(route.kind) :\(route.port)").lineLimit(1).help(route.name)
@@ -159,13 +159,15 @@ private struct VPSPanel: View {
                     }
                 } else {
                     GridRow {
-                        Text(verbatim: paths == nil ? "–" : "SSH")
+                        if case .ssh = plan { Text(verbatim: "SSH") } else { Text(verbatim: "–") }
                         rate(run?.downloadMbps, attempts: VPSSample.attempts, timeouts: run?.downloadTimeouts)
                         rate(run?.uploadMbps, attempts: VPSSample.attempts, timeouts: run?.uploadTimeouts)
                     }
                 }
             }.font(.callout).monospacedDigit()
-            if let issue = run?.transferIssue {
+            if case .unavailable = plan {
+                Text(lang.text("Could not read the proxy route configuration.")).font(.caption).foregroundStyle(.secondary)
+            } else if let issue = run?.transferIssue {
                 Text(lang.text(issue)).font(.caption).foregroundStyle(.secondary)
             }
             if let run {
@@ -173,6 +175,7 @@ private struct VPSPanel: View {
             }
         }
         .task(id: server) {
+            configured = nil
             let routes = await store.configuredRoutes(server)
             if !Task.isCancelled { configured = routes }
         }

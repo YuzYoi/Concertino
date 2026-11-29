@@ -8,7 +8,7 @@ struct VPSRouteDiagram: View {
     private typealias InletWidths = State<[String: CGFloat]>
     @InletWidths private var inletWidths = [:]
     let server: VPSEndpoint
-    let routes: [VPSRouteReading]?
+    let plan: VPSRoutePlan?
     let loss: Double?
     let flow: VPSTransferFlow?
 
@@ -20,18 +20,22 @@ struct VPSRouteDiagram: View {
     }
 
     private var inlets: [Inlet] {
-        guard let routes, !routes.isEmpty else {
-            let title = routes == nil ? "…" : "SSH"
-            let port = routes == nil ? nil : server.port.map(String.init)
-            return [Inlet(id: "", title: title, port: port, detail: server.id)]
-        }
-        return routes.map { route in
-            let detail = [
-                route.name + " · " + String(route.port),
-                lang.text("Download") + "  " + vpsRate(route.downloads, lang: lang),
-                lang.text("Upload") + "  " + vpsRate(route.uploads, lang: lang)
-            ].joined(separator: "\n")
-            return Inlet(id: route.name, title: route.kind, port: String(route.port), detail: detail)
+        switch plan {
+        case nil:
+            return [Inlet(id: "", title: "…", port: nil, detail: server.id)]
+        case .unavailable:
+            return [Inlet(id: "", title: "–", port: nil, detail: lang.text("Could not read the proxy route configuration."))]
+        case .ssh:
+            return [Inlet(id: "", title: "SSH", port: server.port.map(String.init), detail: server.id)]
+        case .proxy(let routes):
+            return routes.map { route in
+                let detail = [
+                    route.name + " · " + String(route.port),
+                    lang.text("Download") + "  " + vpsRate(route.downloads, lang: lang),
+                    lang.text("Upload") + "  " + vpsRate(route.uploads, lang: lang)
+                ].joined(separator: "\n")
+                return Inlet(id: route.name, title: route.kind, port: String(route.port), detail: detail)
+            }
         }
     }
 

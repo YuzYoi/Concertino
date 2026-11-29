@@ -264,11 +264,12 @@ public actor IPQualityService {
                 fetched["IPsum"] = Date()
             }
         }
-        if !fresh(fetched["DROP"], seconds: 86400) {
-            fetched["DROP"] = Date()
+        if !fresh(fetched["DROP"], seconds: 86400) || !fresh(drop?.published, seconds: 3 * 86400) {
             let url = URL(string: "https://www.spamhaus.org/drop/drop_v4.json")!
-            if let data = await fetch(url, with: session, limit: 4_000_000), let index = DropIndex(data: data) {
+            if let data = await fetch(url, with: session, limit: 4_000_000), let index = DropIndex(data: data),
+               fresh(index.published, seconds: 3 * 86400) {
                 drop = index
+                fetched["DROP"] = Date()
             }
         }
         let counts = fresh(reputation?.published, seconds: 3 * 86400) ? reputation?.counts : nil
@@ -469,7 +470,7 @@ public actor IPQualityService {
         if !Task.isCancelled, quality.allocated != nil, quality.registered != nil,
            (quality.ipinfoCountry != nil || quality.anycast), quality.maxmindCountry != nil,
            let route = quality.route, route.origins.count == route.authorizations.count, quality.risk.dropped != nil,
-           quality.risk.listings != nil, quality.risk.recentISCReport != nil {
+           fresh(fetched["DROP"], seconds: 86400), quality.risk.listings != nil, quality.risk.recentISCReport != nil {
             results = results.filter { fresh($0.value.time, seconds: 6 * 3600) }
             results[ip] = (Date(), quality)
         }

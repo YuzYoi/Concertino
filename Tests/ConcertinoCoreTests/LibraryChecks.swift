@@ -82,7 +82,7 @@ private final class NetworkFixture: URLProtocol {
     override func stopLoading() {}
 }
 
-private final class QualityFixture: URLProtocol {
+private class QualityFixture: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -139,7 +139,73 @@ private final class QualityFixture: URLProtocol {
     }
 }
 
+private final class RecoveringDropFixture: QualityFixture {
+    private static let lock = NSLock()
+    private static var requests = 0
+
+    static func takeCount() -> Int {
+        lock.lock()
+        defer { requests = 0; lock.unlock() }
+        return requests
+    }
+
+    override func startLoading() {
+        guard request.url?.host == "www.spamhaus.org" else { return super.startLoading() }
+        Self.lock.lock()
+        Self.requests += 1
+        let attempt = Self.requests
+        Self.lock.unlock()
+        if attempt == 3 { return super.startLoading() }
+        let response = HTTPURLResponse(url: request.url!, statusCode: attempt == 2 ? 200 : 503,
+                                       httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data("invalid feed".utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
 private enum LibraryChecks {
+    static func networkRecovery() async throws {
+        _ = RecoveringDropFixture.takeCount()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [RecoveringDropFixture.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let service = IPQualityService()
+        for expected: Bool? in [nil, nil, true] {
+            let result = await service.lookup(ip: "192.0.2.255", using: session)
+            try check(result.risk.dropped == expected, "retry DROP after HTTP and parsing failures")
+        }
+        let another = await service.lookup(ip: "192.0.2.254", using: session)
+        try check(another.risk.dropped == true && RecoveringDropFixture.takeCount() == 3,
+                  "reuse the recovered feed for a different address")
+
+        let sandbox = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: sandbox, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: sandbox) }
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let profile = sandbox.appendingPathComponent("profile.yaml")
+        let probe = VPSRouteProbe(script: root.appendingPathComponent("Sources/Concertino/Probe/vps_routes.rb"),
+                                  engine: sandbox.appendingPathComponent("no-engine"), profile: profile)
+        let target = try VPSEndpoint(host: "127.0.0.1", port: 1, testTarget: VPSTestTarget("127.0.0.1:1"))
+        guard case .ssh = await VPSDiagnostics.routes(target, probe: probe) else { throw CheckFailed("absent profile permits SSH") }
+        try "proxies: []".write(to: profile, atomically: true, encoding: .utf8)
+        guard case .ssh = await VPSDiagnostics.routes(target, probe: probe) else { throw CheckFailed("empty profile permits SSH") }
+        try "proxies: [{name: Test, server: 127.0.0.1, port: 9443, type: anytls}]".write(to: profile, atomically: true, encoding: .utf8)
+        guard case .proxy(let nodes) = await VPSDiagnostics.routes(target, probe: probe), nodes.first?.port == 9443 else {
+            throw CheckFailed("matching profile selects the proxy")
+        }
+        for invalid in ["proxies: [", "proxies: broken"] {
+            try invalid.write(to: profile, atomically: true, encoding: .utf8)
+            guard case .unavailable = await VPSDiagnostics.routes(target, probe: probe) else { throw CheckFailed("invalid profile selects no route") }
+        }
+        let result = await VPSDiagnostics.test(target, sshConfiguration: URL(fileURLWithPath: "/dev/null"), probe: probe)
+        let saved = try JSONDecoder().decode(VPSSample.self, from: JSONEncoder().encode(result))
+        guard case .unavailable = saved.routePlan, saved.downloadMbps == nil, saved.uploadMbps == nil else {
+            throw CheckFailed("refresh and reopening preserve an unreadable profile without testing SSH")
+        }
+    }
+
     static func network() async throws {
         let api = URLSessionConfiguration.ephemeral
         api.protocolClasses = [NetworkFixture.self]
@@ -254,6 +320,10 @@ private enum LibraryChecks {
         let metadata = try JSONDecoder().decode(VPSRouteReading.self, from: Data(#"{"name":"Test","kind":"AnyTLS","port":9443}"#.utf8))
         try check(metadata.downloads == nil && metadata.uploads == nil, "configured routes are available before measuring")
         let target = try VPSEndpoint(host: " Example.COM ")
+        let alias = try VPSEndpoint(host: "qa_vps")
+        let savedAlias = try JSONDecoder().decode(VPSEndpoint.self, from: JSONEncoder().encode(alias))
+        try check(savedAlias.sshDestination == ["--", "qa_vps"] && (try? VPSTestTarget("qa_vps")) == nil,
+                  "OpenSSH aliases with underscores are accepted only in the SSH host field")
         try check(target.name == "example.com" && target.sshDestination == ["--", "example.com"], "host-only SSH defaults")
         let named = try VPSEndpoint(name: "VPS", host: "[::1]", port: 2222, user: "alice")
         let decoded = try JSONDecoder().decode(VPSEndpoint.self, from: JSONEncoder().encode(named))
@@ -851,6 +921,7 @@ private enum LibraryChecks {
     static func main() async {
         do {
             try await LibraryChecks.network()
+            try await LibraryChecks.networkRecovery()
             try LibraryChecks.profileAccents()
             try await LibraryChecks.adapters()
             try LibraryChecks.codexSessionVisibility()
@@ -868,6 +939,7 @@ private enum LibraryChecks {
 #else
 final class LibraryTests: XCTestCase {
     func testNetwork() async throws { try await LibraryChecks.network() }
+    func testNetworkRecovery() async throws { try await LibraryChecks.networkRecovery() }
     func testProfileAccents() throws { try LibraryChecks.profileAccents() }
     func testAdapters() async throws { try await LibraryChecks.adapters() }
     func testCodexSessionVisibility() throws { try LibraryChecks.codexSessionVisibility() }

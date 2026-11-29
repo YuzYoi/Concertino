@@ -13,6 +13,7 @@ import ConcertinoCore
     @Published private(set) var testing: String?
     @Published private(set) var samples: [String: VPSSample] = [:]
     @Published private(set) var currentPing: VPSPing?
+    @Published private(set) var currentRoutes: VPSRoutePlan?
     @Published private(set) var flow: VPSTransferFlow?
     private let defaults: UserDefaults
     private let logURL: URL
@@ -92,10 +93,9 @@ import ConcertinoCore
         persist()
     }
 
-    private var probe: VPSRouteProbe? {
-        let script = Bundle.main.url(forResource: "vps_routes", withExtension: "rb", subdirectory: "Probe")
-            ?? Bundle.module.url(forResource: "vps_routes", withExtension: "rb", subdirectory: "Probe")
-        guard let script else { return nil }
+    private var probe: VPSRouteProbe {
+        let resources = Bundle.main.bundleURL.pathExtension == "app" ? Bundle.main : Bundle.module
+        let script = (resources.resourceURL ?? resources.bundleURL).appendingPathComponent("Probe/vps_routes.rb")
         let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "io.github.clash-verge-rev.clash-verge-rev")
             ?? URL(fileURLWithPath: "/Applications/Clash Verge.app")
         let profile = FileManager.default.homeDirectoryForCurrentUser
@@ -103,7 +103,7 @@ import ConcertinoCore
         return VPSRouteProbe(script: script, engine: app.appendingPathComponent("Contents/MacOS/verge-mihomo"), profile: profile)
     }
 
-    func configuredRoutes(_ server: VPSEndpoint) async -> [VPSRouteReading] {
+    func configuredRoutes(_ server: VPSEndpoint) async -> VPSRoutePlan {
         await VPSDiagnostics.routes(server, probe: probe)
     }
 
@@ -114,15 +114,18 @@ import ConcertinoCore
         currentPing = nil
         testing = first.id
         Task {
-            defer { flow = nil; currentPing = nil; testing = nil }
+            defer { flow = nil; currentPing = nil; currentRoutes = nil; testing = nil }
             for server in queue where servers.contains(server) {
                 currentPing = nil
+                currentRoutes = nil
                 testing = server.id
                 let (events, updates) = AsyncStream<VPSTransferFlow?>.makeStream()
                 let activity = Task {
                     for await event in events { flow = event }
                 }
-                let sample = await VPSDiagnostics.test(server, probe: probe, onFlow: { updates.yield($0) }) { ping in
+                let sample = await VPSDiagnostics.test(server, probe: probe, onRoutes: { plan in
+                    await MainActor.run { self.currentRoutes = plan }
+                }, onFlow: { updates.yield($0) }) { ping in
                     await MainActor.run { self.currentPing = ping }
                 }
                 updates.finish()

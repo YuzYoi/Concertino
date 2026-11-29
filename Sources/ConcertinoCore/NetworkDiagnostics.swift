@@ -213,7 +213,7 @@ public struct VPSEndpoint: Codable, Identifiable, Equatable, Sendable {
         let login = user.trimmingCharacters(in: .whitespacesAndNewlines)
         guard label.count <= 100, port != 0, login.utf8.count <= 64,
               login.utf8.allSatisfy({ Self.alphanumeric($0) || [45, 95, 46].contains($0) }),
-              !login.hasPrefix("-"), let address = Self.normalizedHost(host) else { throw Validation.invalidEndpoint }
+              !login.hasPrefix("-"), let address = Self.normalizedHost(host, allowSSHAlias: true) else { throw Validation.invalidEndpoint }
         self.name = label.isEmpty ? address : label
         self.host = address
         self.user = login.isEmpty ? nil : login
@@ -223,7 +223,7 @@ public struct VPSEndpoint: Codable, Identifiable, Equatable, Sendable {
 
     public enum Validation: Error { case invalidEndpoint, invalidTarget }
 
-    fileprivate static func normalizedHost(_ host: String) -> String? {
+    fileprivate static func normalizedHost(_ host: String, allowSSHAlias: Bool = false) -> String? {
         var address = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if address.hasPrefix("["), address.hasSuffix("]") { address = String(address.dropFirst().dropLast()) }
         if let address6 = IPv6Address(address) {
@@ -232,7 +232,7 @@ public struct VPSEndpoint: Codable, Identifiable, Equatable, Sendable {
             let labels = address.split(separator: ".", omittingEmptySubsequences: false)
             guard address.utf8.count <= 253, labels.allSatisfy({ part in
                 (1...63).contains(part.count) && part.first != "-" && part.last != "-" &&
-                    part.utf8.allSatisfy { Self.alphanumeric($0) || $0 == 45 }
+                    part.utf8.allSatisfy { Self.alphanumeric($0) || $0 == 45 || (allowSSHAlias && $0 == 95) }
             }) else { return nil }
         }
         return address
@@ -272,6 +272,10 @@ public struct VPSSample: Identifiable, Codable, Sendable {
     public var downloadTimeouts: Int?
     public var uploadTimeouts: Int?
     public var routes: [VPSRouteReading]?
+    public var routeLookupFailed: Bool?
+    public var routePlan: VPSRoutePlan {
+        routeLookupFailed == true ? .unavailable : VPSRoutePlan(routes: routes ?? [])
+    }
     public static let attempts = 4
 
     public static func median(_ values: [Double]) -> Double? {
@@ -322,6 +326,16 @@ public struct VPSRouteProbe: Sendable {
         self.script = script
         self.engine = engine
         self.profile = profile
+    }
+}
+
+public enum VPSRoutePlan: Sendable {
+    case ssh
+    case proxy([VPSRouteReading])
+    case unavailable
+
+    init(routes: [VPSRouteReading]) {
+        self = routes.isEmpty ? .ssh : .proxy(routes)
     }
 }
 
@@ -409,7 +423,7 @@ public enum VPSDiagnostics {
         for line in settings.split(separator: "\n") {
             let parts = line.split(separator: " ", maxSplits: 1)
             guard parts.count == 2 else { continue }
-            if parts[0] == "hostname", let valid = try? VPSEndpoint(host: String(parts[1])) { host = valid.host }
+            if parts[0] == "hostname", let address = VPSEndpoint.normalizedHost(String(parts[1])) { host = address }
             if parts[0] == "port", let number = UInt16(parts[1]), number > 0 { port = number }
         }
         return (host, port)
@@ -488,20 +502,28 @@ public enum VPSDiagnostics {
         return rows.sorted { ($0.kind, $0.name) < ($1.kind, $1.name) }
     }
 
-    public static func routes(_ target: VPSEndpoint, probe: VPSRouteProbe?) async -> [VPSRouteReading] {
-        guard let probe else { return [] }
+    private static func routePlan(_ target: VPSEndpoint, hosts: [String], probe: VPSRouteProbe) async -> VPSRoutePlan {
+        guard let routes = await probeRoutes("list", target: target.testTarget, hosts: hosts, probe: probe, timeout: 5) else {
+            return .unavailable
+        }
+        return VPSRoutePlan(routes: routes)
+    }
+
+    public static func routes(_ target: VPSEndpoint, probe: VPSRouteProbe) async -> VPSRoutePlan {
         let settings = await run("/usr/bin/ssh", ["-G"] + target.sshDestination, timeout: 4)
         let resolved = destination(settings?.1 ?? "", for: target)
-        return await probeRoutes("list", target: target.testTarget, hosts: [target.host, resolved.host], probe: probe, timeout: 5) ?? []
+        return await routePlan(target, hosts: [target.host, resolved.host], probe: probe)
     }
 
     public static func test(_ target: VPSEndpoint, probe: VPSRouteProbe? = nil,
+                            onRoutes: @escaping @Sendable (VPSRoutePlan) async -> Void = { _ in },
                             onFlow: @escaping @Sendable (VPSTransferFlow?) -> Void = { _ in },
                             onPing: @escaping @Sendable (VPSPing?) async -> Void = { _ in }) async -> VPSSample {
-        await test(target, sshConfiguration: nil, probe: probe, onFlow: onFlow, onPing: onPing)
+        await test(target, sshConfiguration: nil, probe: probe, onRoutes: onRoutes, onFlow: onFlow, onPing: onPing)
     }
 
     static func test(_ target: VPSEndpoint, sshConfiguration: URL?, probe: VPSRouteProbe? = nil,
+                     onRoutes: @escaping @Sendable (VPSRoutePlan) async -> Void = { _ in },
                      onFlow: @escaping @Sendable (VPSTransferFlow?) -> Void = { _ in },
                             onPing: @escaping @Sendable (VPSPing?) async -> Void = { _ in }) async -> VPSSample {
         let config = sshConfiguration.map { ["-F", $0.path] } ?? []
@@ -514,13 +536,26 @@ public enum VPSDiagnostics {
             return value
         }()
         let hosts = [target.host, resolved.host]
-        if let probe, let paths = await probeRoutes("list", target: target.testTarget, hosts: hosts, probe: probe, timeout: 5), !paths.isEmpty {
-            let readings = await probeRoutes("measure", target: target.testTarget, hosts: hosts, probe: probe, timeout: Double(paths.count * VPSSample.attempts * 32 + 20), onFlow: onFlow)
-            let hasMeasurements = readings?.contains { !($0.downloads ?? []).isEmpty || !($0.uploads ?? []).isEmpty } == true
-            let packets = await pingReading
-            return VPSSample(id: date, pingLoss: packets?.loss, tcpMilliseconds: [], downloadMbps: nil, uploadMbps: nil,
-                             transferIssue: hasMeasurements ? nil : "The configured proxy routes could not be tested.",
-                             testTarget: target.testTarget.address, ping: packets, routes: readings?.isEmpty == false ? readings : paths)
+        if let probe {
+            let plan = await routePlan(target, hosts: hosts, probe: probe)
+            await onRoutes(plan)
+            switch plan {
+            case .unavailable:
+                let packets = await pingReading
+                return VPSSample(id: date, pingLoss: packets?.loss, tcpMilliseconds: [], downloadMbps: nil, uploadMbps: nil,
+                                 transferIssue: nil, testTarget: target.testTarget.address, ping: packets, routeLookupFailed: true)
+            case .proxy(let paths):
+                let readings = await probeRoutes("measure", target: target.testTarget, hosts: hosts, probe: probe, timeout: Double(paths.count * VPSSample.attempts * 32 + 20), onFlow: onFlow)
+                let hasMeasurements = readings?.contains { !($0.downloads ?? []).isEmpty || !($0.uploads ?? []).isEmpty } == true
+                let packets = await pingReading
+                return VPSSample(id: date, pingLoss: packets?.loss, tcpMilliseconds: [], downloadMbps: nil, uploadMbps: nil,
+                                 transferIssue: hasMeasurements ? nil : "The configured proxy routes could not be tested.",
+                                 testTarget: target.testTarget.address, ping: packets, routes: readings?.isEmpty == false ? readings : paths)
+            case .ssh:
+                break
+            }
+        } else {
+            await onRoutes(.ssh)
         }
         let rates = await measureTransfers(target, config: config, onFlow: onFlow)
         let packets = await pingReading

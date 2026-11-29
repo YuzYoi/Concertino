@@ -8,11 +8,24 @@ export CLANG_MODULE_CACHE_PATH := $(CURDIR)/.build/clang
 export SWIFTPM_MODULECACHE_OVERRIDE := $(CURDIR)/.build/clang
 APP = build/Concertino.app
 
-.PHONY: app test
+.PHONY: app dmg test
 app:
 	swift build $(SWIFT_FLAGS) -c release --product Concertino
 	swiftc -parse-as-library -module-cache-path "$(CLANG_MODULE_CACHE_PATH)" Scripts/PackageApp.swift Sources/Concertino/ScoreMark.swift -o .build/PackageApp
 	.build/PackageApp "$$(swift build $(SWIFT_FLAGS) -c release --show-bin-path)/Concertino" Resources/Info.plist "$(APP)"
+
+dmg: app
+	@set -eu; \
+	stage=$$(mktemp -d "build/.dmg-XXXXXX"); \
+	trap 'rm -rf "$$stage"' EXIT; \
+	version=$$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$(APP)/Contents/Info.plist"); \
+	arch=$$(lipo -archs "$(APP)/Contents/MacOS/Concertino" | tr ' ' '-'); \
+	mkdir "$$stage/contents"; \
+	ditto "$(APP)" "$$stage/contents/Concertino.app"; \
+	ln -s /Applications "$$stage/contents/Applications"; \
+	hdiutil create -volname Concertino -srcfolder "$$stage/contents" -format UDZO "$$stage/image.dmg"; \
+	hdiutil verify "$$stage/image.dmg"; \
+	mv -f "$$stage/image.dmg" "build/Concertino-$$version-$$arch.dmg"
 
 test:
 	mkdir -p .build/checks

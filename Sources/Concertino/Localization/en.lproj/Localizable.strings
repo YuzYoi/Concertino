@@ -193,6 +193,7 @@
 "Slow · 1,000 ms or more" = "Slow · 1,000 ms or more";
 "Route" = "Route";
 "Median of successful transfers" = "Median of successful transfers";
+"Could not read the proxy route configuration." = "Could not read the proxy route configuration.";
 "The configured proxy routes could not be tested." = "The configured proxy routes could not be tested.";
 "Refresh checks packet loss and transfers 4 MiB four times in each direction per route." = "Refresh checks packet loss and transfers 4 MiB four times in each direction per route.";
 "Use an HTTPS service with GET /__down and POST /__up endpoints." = "Use an HTTPS service with GET /__down and POST /__up endpoints.";
