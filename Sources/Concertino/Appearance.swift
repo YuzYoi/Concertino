@@ -31,7 +31,7 @@ struct SettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text(lang.text("Settings")).font(.title2.weight(.semibold))
-            Picker(lang.text("Language"), selection: $store.language) {
+            Picker(lang.text("Language"), selection: Binding(get: { store.language }, set: store.selectLanguage)) {
                 ForEach(AppLanguage.allCases, id: \.self) { language in Text(verbatim: language.name).tag(language) }
             }
             Divider()
