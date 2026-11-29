@@ -85,18 +85,19 @@ struct VPSRouteDiagram: View {
                         connection(tracks[index].tunnel, active: active == index || moving,
                                    dash: moving ? (activity == .receiving ? phase : -phase) : dash, connected: live[index] != nil)
                         if !reduceMotion, activity.contains(.sending) {
-                            LiveRouteNote(track: tracks[index], forward: true, now: clock.date)
+                            LiveRouteNote(track: tracks[index], direction: .upload, now: clock.date)
                         }
                         if !reduceMotion, activity.contains(.receiving) {
-                            LiveRouteNote(track: tracks[index], forward: false, now: clock.date)
+                            LiveRouteNote(track: tracks[index], direction: .download, now: clock.date)
                         }
                     }
                     connection(https, active: active != nil, dash: dash)
-                    if let frame, let point = frame.point {
-                        RouteNote().opacity(frame.opacity).position(point)
+                    if let flight, let frame, let point = frame.point {
+                        RouteNote(direction: flight.flow.direction).opacity(frame.opacity).position(point)
                             .accessibilityHidden(true).allowsHitTesting(false)
                     } else if reduceMotion, active != nil, let flow {
                         Image(systemName: flow.direction == .upload ? "chevron.right" : "chevron.left")
+                            .foregroundStyle(TransferColor(direction: flow.direction))
                             .font(.system(size: 7, weight: .bold)).padding(2).background(Surface.paper)
                             .position(x: (graph.vps.x + graph.target.x) / 2, y: graph.vps.y)
                             .accessibilityHidden(true).allowsHitTesting(false)
@@ -326,21 +327,37 @@ private struct RouteTrack {
 
 private struct LiveRouteNote: View {
     let track: RouteTrack
-    let forward: Bool
+    let direction: VPSTransferFlow.Direction
     let now: Date
     @ViewState private var started = Date()
 
     var body: some View {
-        let frame = track.frame(at: max(0, now.timeIntervalSince(started)), forward: forward, through: .vps)
+        let frame = track.frame(at: max(0, now.timeIntervalSince(started)), forward: direction == .upload, through: .vps)
         if let point = frame.point {
-            RouteNote().opacity(frame.opacity).position(point)
+            RouteNote(direction: direction).opacity(frame.opacity).position(point)
                 .accessibilityHidden(true).allowsHitTesting(false)
+        }
+    }
+}
+
+struct TransferColor: ShapeStyle {
+    let direction: VPSTransferFlow.Direction
+
+    func resolve(in environment: EnvironmentValues) -> Color {
+        let dark = environment.colorScheme == .dark
+        switch direction {
+        case .upload:
+            return dark ? Color(red: 1, green: 0.67, blue: 0.40) : Color(red: 0.68, green: 0.32, blue: 0.04)
+        case .download:
+            return dark ? Color(red: 0.45, green: 0.75, blue: 1) : Color(red: 0.08, green: 0.40, blue: 0.68)
         }
     }
 }
 
 // The oval's center anchors the glyph to the curve, with the stem always upright.
 private struct RouteNote: View {
+    let direction: VPSTransferFlow.Direction
+
     var body: some View {
         Canvas { context, size in
             context.translateBy(x: size.width / 2, y: size.height / 2)
@@ -353,7 +370,7 @@ private struct RouteNote: View {
             let stem = tail.strokedPath(StrokeStyle(lineWidth: 0.95, lineCap: .round, lineJoin: .round))
             head.addPath(stem)
             context.stroke(head, with: .color(Surface.paper), lineWidth: 1.6)
-            context.fill(head, with: .color(.primary))
+            context.fill(head, with: .style(TransferColor(direction: direction)))
         }
         .frame(width: 16, height: 20)
     }

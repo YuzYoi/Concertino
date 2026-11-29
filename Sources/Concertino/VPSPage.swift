@@ -196,8 +196,8 @@ private struct VPSPanel: View {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 7) {
                 GridRow {
                     Text(lang.text("Route")).frame(maxWidth: .infinity, alignment: .leading)
-                    Text(lang.text("Download")).gridColumnAlignment(.trailing)
-                    Text(lang.text("Upload")).gridColumnAlignment(.trailing)
+                    Text(lang.text("Download")).foregroundStyle(TransferColor(direction: .download)).gridColumnAlignment(.trailing)
+                    Text(lang.text("Upload")).foregroundStyle(TransferColor(direction: .upload)).gridColumnAlignment(.trailing)
                 }.font(.caption).foregroundStyle(.secondary)
                 if case .proxy(let paths) = plan {
                     ForEach(paths) { route in
