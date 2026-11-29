@@ -119,6 +119,21 @@ struct SettingsView: View {
                     .buttonBorderShape(.capsule).keyboardShortcut(.defaultAction)
             }
         }.padding(24).frame(width: 404)
+            .background { SettingsInitialFocus().allowsHitTesting(false).accessibilityHidden(true) }
+    }
+}
+
+private struct SettingsInitialFocus: NSViewControllerRepresentable {
+    func makeNSViewController(context: Context) -> Controller { Controller() }
+    func updateNSViewController(_ controller: Controller, context: Context) {}
+
+    final class Controller: NSViewController {
+        override func loadView() { view = NSView() }
+
+        override func viewDidAppear() {
+            super.viewDidAppear()
+            view.window?.makeFirstResponder(nil)
+        }
     }
 }
 
