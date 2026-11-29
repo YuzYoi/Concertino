@@ -71,25 +71,33 @@ struct SettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text(lang.text("Settings")).font(.title2.weight(.semibold))
-            HStack {
-                Text(lang.text("Appearance"))
-                Spacer()
-                Picker(lang.text("Appearance"), selection: $store.appearance) {
-                    ForEach(AppAppearance.allCases, id: \.self) { mode in
-                        let title = lang.text(mode.rawValue)
-                        Group {
-                            if let icon = NSImage(systemSymbolName: mode.symbol, accessibilityDescription: title) {
-                                Image(nsImage: icon)
-                            } else {
-                                Text(title)
-                            }
-                        }.help(title).tag(mode)
-                    }
+            VStack(spacing: 8) {
+                LabeledContent(lang.text("Appearance")) {
+                    AppearancePicker(selection: $store.appearance)
                 }
-                .labelsHidden().pickerStyle(.segmented).fixedSize()
-            }
-            Picker(lang.text("Language"), selection: $store.language) {
-                ForEach(AppLanguage.allCases, id: \.self) { language in Text(verbatim: language.name).tag(language) }
+                LabeledContent(lang.text("Language")) {
+                    Menu {
+                        Picker(lang.text("Language"), selection: $store.language) {
+                            ForEach(AppLanguage.allCases, id: \.self) { language in
+                                Text(verbatim: language.name).tag(language)
+                            }
+                        }.labelsHidden().pickerStyle(.inline)
+                    } label: {
+                        HStack {
+                            Text(verbatim: store.language.name)
+                            Spacer()
+                            Image(systemName: "chevron.down").font(.caption2)
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(width: 106, height: 30)
+                        .background(Surface.selection.opacity(0.65), in: Capsule())
+                        .overlay { Capsule().strokeBorder(Surface.rule) }
+                        .contentShape(Capsule())
+                    }
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                    .accessibilityLabel(lang.text("Language"))
+                    .accessibilityValue(store.language.name)
+                }
             }
             Divider()
             VStack(alignment: .leading, spacing: 12) {
@@ -101,7 +109,98 @@ struct SettingsView: View {
                     ), editingPalette: $editingPalette)
                 }
             }
-            HStack { Spacer(); Button(lang.text("Done")) { dismiss() }.keyboardShortcut(.defaultAction) }
+            HStack {
+                Spacer()
+                Button(lang.text("Done")) { dismiss() }
+                    .buttonBorderShape(.capsule).keyboardShortcut(.defaultAction)
+            }
         }.padding(24).frame(width: 404)
+    }
+}
+
+private struct AppearancePicker: View {
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Binding var selection: AppAppearance
+    @Namespace private var glass
+    @FocusState private var focused: AppAppearance?
+
+    var body: some View {
+        Group {
+            #if compiler(>=6.2)
+            if #available(macOS 26, *) {
+                GlassEffectContainer(spacing: 0) { options }
+            } else {
+                options
+            }
+            #else
+            options
+            #endif
+        }
+        .padding(3)
+        .frame(width: 106, height: 32)
+        .background(Color.primary.opacity(0.08), in: Capsule())
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(lang.text("Appearance"))
+    }
+
+    private var options: some View {
+        HStack(spacing: 0) {
+            ForEach(AppAppearance.allCases, id: \.self) { mode in
+                let title = lang.text(mode.rawValue)
+                Button {
+                    select(mode)
+                } label: {
+                    Image(systemName: mode.symbol)
+                        .font(.system(size: 14, weight: .regular))
+                        .foregroundStyle(selection == mode ? Color.primary : .secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background { if selection == mode { highlight } }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .focused($focused, equals: mode)
+                .help(title).accessibilityLabel(title)
+                .accessibilityAddTraits(selection == mode ? .isSelected : [])
+            }
+        }
+        .onMoveCommand { direction in
+            guard let focused, let i = AppAppearance.allCases.firstIndex(of: focused) else { return }
+            let next: Int
+            switch direction {
+            case .left: next = i - 1
+            case .right: next = i + 1
+            default: return
+            }
+            guard AppAppearance.allCases.indices.contains(next) else { return }
+            let mode = AppAppearance.allCases[next]
+            self.focused = mode
+            select(mode)
+        }
+    }
+
+    private func select(_ mode: AppAppearance) {
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.26)) { selection = mode }
+    }
+
+    @ViewBuilder private var highlight: some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            Capsule().fill(.clear)
+                .glassEffect(.regular.interactive(), in: Capsule())
+                .glassEffectID("selection", in: glass)
+                .glassEffectTransition(.matchedGeometry)
+        } else {
+            materialHighlight
+        }
+        #else
+        materialHighlight
+        #endif
+    }
+
+    private var materialHighlight: some View {
+        Capsule().fill(.regularMaterial)
+            .overlay { Capsule().strokeBorder(Surface.rule) }
+            .matchedGeometryEffect(id: "selection", in: glass)
     }
 }
