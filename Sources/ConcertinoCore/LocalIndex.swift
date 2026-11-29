@@ -54,39 +54,42 @@ public actor LocalIndex {
             profile.issues = index.issues
             var combined = Metering()
             for var session in index.sessions {
-                let recent = session.updated >= since
-                if session.updated >= historyStart, cache[session.sourceFile] != nil { retained.insert(session.sourceFile) }
+                let file = session.sourceFile
+                guard let stamp = UsageFileStamp(file) else {
+                    library.sessions.append(session)
+                    continue
+                }
+                // The rollout or SQLite WAL can receive new usage before the session index catches up.
+                let recent = max(session.updated, stamp.file, stamp.wal ?? .distantPast) >= since
+                if session.updated >= historyStart, cache[file] != nil { retained.insert(file) }
                 if recent || (agent == .antigravity && session.updated >= historyStart) {
-                    let file = session.sourceFile
-                    if let stamp = UsageFileStamp(file) {
-                        retained.insert(file)
-                        do {
-                            let entry: Entry
-                            if let old = cache[file], old.stamp == stamp, !recent || old.meter != nil { entry = old }
-                            else {
-                                switch agent {
-                                case .codex:
-                                    entry = Entry(stamp: stamp, meter: try CodexSource.usage(in: session), created: session.created)
-                                case .antigravity:
-                                    let db = try ReadDatabase(file)
-                                    entry = Entry(stamp: stamp, meter: recent ? try AntigravitySource.usage(in: db) : nil,
-                                                  created: try AntigravitySource.created(in: db))
-                                }
-                                cache[file] = entry
+                    retained.insert(file)
+                    do {
+                        let entry: Entry
+                        if let old = cache[file], old.stamp == stamp, !recent || old.meter != nil { entry = old }
+                        else {
+                            switch agent {
+                            case .codex:
+                                entry = Entry(stamp: stamp, meter: try CodexSource.usage(in: session), created: session.created)
+                            case .antigravity:
+                                let db = try ReadDatabase(file)
+                                entry = Entry(stamp: stamp, meter: recent ? try AntigravitySource.usage(in: db) : nil,
+                                              created: try AntigravitySource.created(in: db))
                             }
-                            session.created = entry.created
-                            if recent, let meter = entry.meter {
-                                for event in meter.events where event.date > since && event.date <= now {
-                                    if let key = event.requestID, !seen.insert(key).inserted { continue }
-                                    combined.events.append(event)
-                                }
-                                if let observed = meter.latestQuotaReport, observed <= now {
-                                    combined.recordQuotas(meter.quotas.values.filter { $0.observed == observed }, observed: observed)
-                                }
-                                combined.unattributed += meter.unattributed
+                            cache[file] = entry
+                        }
+                        session.created = entry.created
+                        if recent, let meter = entry.meter {
+                            for event in meter.events where event.date > since && event.date <= now {
+                                if let key = event.requestID, !seen.insert(key).inserted { continue }
+                                combined.events.append(event)
                             }
-                        } catch { /* The index can outlive an individual usage file. */ }
-                    }
+                            if let observed = meter.latestQuotaReport, observed <= now, session.updated >= since || observed >= since {
+                                combined.recordQuotas(meter.quotas.values.filter { $0.observed == observed }, observed: observed)
+                            }
+                            combined.unattributed += meter.unattributed
+                        }
+                    } catch { /* The index can outlive an individual usage file. */ }
                 }
                 library.sessions.append(session)
             }

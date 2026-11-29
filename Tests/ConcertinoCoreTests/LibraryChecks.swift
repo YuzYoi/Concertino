@@ -519,6 +519,19 @@ private enum LibraryChecks {
         let cleared = await scanner.scan(now: now)
         try check(cleared.profiles[.codex]?.quotas.isEmpty == true, "an explicit empty report clears earlier windows across sessions")
 
+        let resumedAt = now.addingTimeInterval(10 * 86400)
+        let resumedLog = log + [meter(10 * 86400 - 1, total: 288, last: 73)]
+        try resumedLog.joined(separator: "\n").write(to: rollout, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.modificationDate: resumedAt], ofItemAtPath: rollout.path)
+        for reader in [scanner, LocalIndex(home: home)] {
+            let resumed = await reader.scan(now: resumedAt)
+            let daily = await reader.tokenActivity(for: .codex, in: resumed)
+            try check(resumed.profiles[.codex]?.events.map(\.tokens) == [73] && daily.tokens[daily.today] == 73,
+                      "a resumed rollout counts in both the profile and the calendar even with a ten-day-old index")
+            try check(resumed.profiles[.codex]?.quotas.isEmpty == true,
+                      "touching an old rollout must not revive its expired quota snapshot")
+        }
+
         let chat = UUID().uuidString.lowercased()
         let orphan = UUID().uuidString.lowercased()
         try database(agIndex, """
