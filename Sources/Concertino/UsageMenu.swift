@@ -31,7 +31,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
             let readings = store.readings(for: agent, at: now).filter { [300, 10080].contains($0.minutes) }
             let groups = Set(readings.map(\.displayGroup))
             for group in groups.isEmpty ? [""] : groups.sorted() {
-                let heading = group.isEmpty ? agent.name : "\(agent.name) · \(group)"
+                let heading = Self.sectionTitle(agent.name, detail: group)
                 menu.addItem(.sectionHeader(title: heading))
                 let groupReadings = readings.filter { $0.displayGroup == group }
                 for minutes in agent.usageWindowMinutes(for: groupReadings) {
@@ -55,15 +55,14 @@ final class UsageMenu: NSObject, NSMenuDelegate {
             menu.addItem(.separator())
         }
         if !vps.servers.isEmpty {
-            let fallback = lang.text("Network")
-            let header = NSMenuItem.sectionHeader(title: vps.traffic.speed?.route.kind ?? fallback)
-            menu.addItem(header)
+            let header = NSMenuItem.sectionHeader(title: "VPS")
             routeTitleUpdates = vps.traffic.$speed
-                .map { $0?.route.kind ?? fallback }
+                .map { Self.sectionTitle("VPS", detail: $0?.route.kind) }
                 .removeDuplicates()
                 .sink { [weak header] title in
                     if header?.title != title { header?.title = title }
                 }
+            menu.addItem(header)
             addReading(VPSMenuSpeed(traffic: vps.traffic, lang: lang), to: NSMenuItem(), in: menu)
             menu.addItem(.separator())
         }
@@ -71,6 +70,11 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         menu.addItem(withTitle: lang.text("Refresh"), action: #selector(refresh), keyEquivalent: "r").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: lang.text("Quit Concertino"), action: #selector(quit), keyEquivalent: "q").target = self
+    }
+
+    private static func sectionTitle(_ name: String, detail: String?) -> String {
+        guard let detail, !detail.isEmpty else { return name }
+        return "\(name) · \(detail)"
     }
 
     private func addReading(_ content: some View, to item: NSMenuItem, in menu: NSMenu) {
