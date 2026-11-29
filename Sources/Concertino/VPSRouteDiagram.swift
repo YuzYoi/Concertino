@@ -7,6 +7,7 @@ struct VPSRouteDiagram: View {
     @StateObject private var playback = RoutePlayback()
     private typealias InletWidths = State<[String: CGFloat]>
     @InletWidths private var inletWidths = [:]
+    @ViewState private var liveStarts: [LiveNote: Date] = [:]
     let server: VPSEndpoint
     let plan: VPSRoutePlan?
     let serverRoutes: [VPSServerRoute]
@@ -54,13 +55,15 @@ struct VPSRouteDiagram: View {
 
     var body: some View {
         let branches = inlets
-        let ports = branches.compactMap { $0.port.flatMap(UInt16.init) }
-        let live: [VPSActivity?] = branches.map { branch in
-            guard branch.title != "SSH", let port = branch.port.flatMap(UInt16.init),
+        let ports = branches.map { $0.port.flatMap(UInt16.init) }
+        let live: [VPSActivity?] = branches.indices.map { index in
+            guard branches[index].title != "SSH", let port = ports[index],
                   ports.filter({ $0 == port }).count == 1 else { return nil }
             return connections?[port]
         }
-        let moving = live.contains { $0?.isEmpty == false }
+        let notes: [LiveNote] = reduceMotion || testing ? [] : branches.indices.flatMap { index in
+            LiveNote.active(on: ports[index], activity: live[index] ?? .connected)
+        }
         let target = server.testTarget
         let macDetail = lang.text("Concertino runs the tests on this Mac.") + "\n" + lang.text("Ping loss") + "  " + (loss.map(lang.percent) ?? "–")
         GeometryReader { geo in
@@ -69,13 +72,18 @@ struct VPSRouteDiagram: View {
             let tracks = branches.enumerated().map { index, branch in
                 graph.track(index, badgeWidth: inletWidths[branch.id] ?? 64)
             }
-            TimelineView(.animation(minimumInterval: flow == nil ? 1.0 / 30 : 1.0 / 60, paused: (flow == nil && !moving) || reduceMotion)) { clock in
+            TimelineView(.animation(minimumInterval: flow == nil ? 1.0 / 30 : 1.0 / 60, paused: (flow == nil && notes.isEmpty) || reduceMotion)) { clock in
                 let active = flow.flatMap { event in branches.firstIndex { $0.id == (event.route ?? "") } }
                 let flight = reduceMotion || active == nil ? nil : playback.note(at: clock.date)
                 let branchIndex = flight.flatMap { note in branches.firstIndex { $0.id == (note.flow.route ?? "") } }
                 let frame = branchIndex.flatMap { index in flight.map {
                     tracks[index].frame(at: $0.age, forward: $0.flow.direction == .upload, through: .target, opacity: $0.opacity)
                 } }
+                let liveFrames = notes.compactMap { note -> LiveFrame? in
+                    guard let start = liveStarts[note], let index = ports.firstIndex(of: note.port) else { return nil }
+                    let age = max(0, clock.date.timeIntervalSince(start))
+                    return LiveFrame(id: note, inlet: index, frame: tracks[index].frame(at: age, forward: note.direction == .upload, through: .vps))
+                }
                 let dash = reduceMotion ? 0 : playback.dashOffset(at: clock.date)
                 ZStack(alignment: .topLeading) {
                     ForEach(Array(branches.enumerated()), id: \.element.id) { index, _ in
@@ -86,6 +94,12 @@ struct VPSRouteDiagram: View {
                                    dash: moving ? (activity == .receiving ? phase : -phase) : dash, connected: live[index] != nil)
                     }
                     connection(https, active: active != nil, dash: dash)
+                    ForEach(liveFrames) { live in
+                        if let point = live.frame.point {
+                            RouteNote(direction: live.id.direction).opacity(live.frame.opacity).position(point)
+                                .accessibilityHidden(true).allowsHitTesting(false)
+                        }
+                    }
                     if let flight, let frame, let point = frame.point {
                         RouteNote(direction: flight.flow.direction).opacity(frame.opacity).position(point)
                             .accessibilityHidden(true).allowsHitTesting(false)
@@ -124,9 +138,8 @@ struct VPSRouteDiagram: View {
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
                             inletWidths[branch.id] = width
                         }
-                        .modifier(InletMotion(track: tracks[index], center: point, now: clock.date,
-                                              activity: reduceMotion ? .connected : live[index] ?? .connected,
-                                              testScale: index == branchIndex ? frame?.scale(at: .inlet) ?? 1 : 1))
+                        .scaleEffect(arrivalScale(at: .inlet, test: index == branchIndex ? frame : nil, live: liveFrames, inlet: index))
+                        .position(point)
                     }
                     RouteControl(title: "HTTPS", detail: lang.text("Transfers pass through the VPS to %@.", target.address)) {
                         Text(verbatim: "HTTPS").font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)
@@ -134,7 +147,7 @@ struct VPSRouteDiagram: View {
                     }
                     .position(x: (graph.vps.x + graph.target.x) / 2, y: graph.vps.y - 10)
                     device("Concertino", detail: macDetail, center: graph.mac, width: graph.labelWidth,
-                           scale: frame?.scale(at: .mac) ?? 1) {
+                           scale: arrivalScale(at: .mac, test: frame, live: liveFrames)) {
                         if let computer = Self.computer {
                             Image(nsImage: computer).resizable().interpolation(.high).scaledToFit().frame(width: 25, height: 23)
                         } else {
@@ -142,7 +155,7 @@ struct VPSRouteDiagram: View {
                         }
                     }
                     device("VPS", detail: lang.text("Relay") + " · " + server.name + "\n" + server.id,
-                           center: graph.vps, width: graph.labelWidth, scale: frame?.scale(at: .vps) ?? 1) {
+                           center: graph.vps, width: graph.labelWidth, scale: arrivalScale(at: .vps, test: frame, live: liveFrames)) {
                         Image(systemName: "server.rack").font(.system(size: 17, weight: .medium)).foregroundStyle(.teal)
                     }
                     device(target == .standard ? "Cloudflare" : target.host, detail: lang.text("Test target") + "\n" + target.address,
@@ -160,9 +173,21 @@ struct VPSRouteDiagram: View {
         }
         .frame(height: max(65, CGFloat(branches.count - 1) * RouteLayout.pitch + 33))
         .onChange(of: flow, initial: true) { _, next in playback.switchTo(next, at: Date()) }
+        .onChange(of: notes, initial: true) { _, next in
+            let now = Date()
+            liveStarts = Dictionary(uniqueKeysWithValues: next.map { ($0, liveStarts[$0] ?? now) })
+        }
     }
 
     private static let computer = NSImage(named: NSImage.computerName)
+
+    private func arrivalScale(at node: RouteNode, test: RouteTrack.Frame?, live: [LiveFrame], inlet: Int? = nil) -> CGFloat {
+        var scale = test?.scale(at: node) ?? 1
+        for note in live where inlet == nil || inlet == note.inlet {
+            scale = max(scale, note.frame.scale(at: node))
+        }
+        return scale
+    }
 
     private func connection(_ path: Path, active: Bool, dash: CGFloat, connected: Bool = false) -> some View {
         path.stroke(active || connected ? Color.primary : Color.secondary.opacity(0.42),
@@ -312,7 +337,8 @@ private struct RouteTrack {
             if elapsed < Self.handoff {
                 let node = RouteNode(rawValue: forward ? index + 1 : index)
                 let lift = sin(.pi * elapsed / Self.handoff)
-                return Frame(node: node, lift: 0.055 * lift * lift * opacity)
+                let amplitude = node == .inlet ? 0.055 : 0.085
+                return Frame(node: node, lift: amplitude * lift * lift * opacity)
             }
             elapsed -= Self.handoff
         }
@@ -320,36 +346,23 @@ private struct RouteTrack {
     }
 }
 
-private struct InletMotion: ViewModifier {
-    let track: RouteTrack
-    let center: CGPoint
-    let now: Date
-    let activity: VPSActivity
-    let testScale: CGFloat
-    @ViewState private var uploadStart: Date?
-    @ViewState private var downloadStart: Date?
+private struct LiveNote: Hashable {
+    let port: UInt16
+    let direction: VPSTransferFlow.Direction
 
-    func body(content: Content) -> some View {
-        let up = uploadStart.map { track.frame(at: max(0, now.timeIntervalSince($0)), forward: true, through: .vps) }
-        let down = downloadStart.map { track.frame(at: max(0, now.timeIntervalSince($0)), forward: false, through: .vps) }
-        ZStack(alignment: .topLeading) {
-            note(.upload, up)
-            note(.download, down)
-            content.scaleEffect(max(testScale, up?.scale(at: .inlet) ?? 1, down?.scale(at: .inlet) ?? 1))
-                .position(center)
-        }
-        .onChange(of: activity, initial: true) { _, next in
-            uploadStart = next.contains(.sending) ? uploadStart ?? now : nil
-            downloadStart = next.contains(.receiving) ? downloadStart ?? now : nil
-        }
+    static func active(on port: UInt16?, activity: VPSActivity) -> [Self] {
+        guard let port else { return [] }
+        var notes: [Self] = []
+        if activity.contains(.sending) { notes.append(Self(port: port, direction: .upload)) }
+        if activity.contains(.receiving) { notes.append(Self(port: port, direction: .download)) }
+        return notes
     }
+}
 
-    @ViewBuilder private func note(_ direction: VPSTransferFlow.Direction, _ frame: RouteTrack.Frame?) -> some View {
-        if let frame, let point = frame.point {
-            RouteNote(direction: direction).opacity(frame.opacity).position(point)
-                .accessibilityHidden(true).allowsHitTesting(false)
-        }
-    }
+private struct LiveFrame: Identifiable {
+    let id: LiveNote
+    let inlet: Int
+    let frame: RouteTrack.Frame
 }
 
 struct TransferColor: ShapeStyle {

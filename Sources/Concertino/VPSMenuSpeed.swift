@@ -7,16 +7,12 @@ struct VPSMenuSpeed: View {
 
     var body: some View {
         let speed = traffic.speed
-        VStack(alignment: .leading, spacing: 3) {
-            Text(verbatim: speed?.route.kind ?? lang.text("Network"))
-                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            HStack {
-                reading(.upload, bytes: speed?.rate.upload)
-                Spacer(minLength: 5)
-                reading(.download, bytes: speed?.rate.download)
-            }
+        HStack {
+            reading(.upload, bytes: speed?.rate.upload)
+            Spacer(minLength: 5)
+            reading(.download, bytes: speed?.rate.download)
         }
-        .padding(.horizontal, 16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .menuReadingLine()
         .accessibilityElement(children: .combine)
     }
 
@@ -37,7 +33,7 @@ struct VPSMenuSpeed: View {
                 .foregroundStyle(TransferColor(direction: direction))
             Text(verbatim: value).monospacedDigit()
         }
-        .font(.callout).lineLimit(1).minimumScaleFactor(0.85)
+        .lineLimit(1).minimumScaleFactor(0.85)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(lang.text(direction == .upload ? "Upload" : "Download"))
         .accessibilityValue(value)
