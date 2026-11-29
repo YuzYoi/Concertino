@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import ConcertinoCore
 
@@ -6,6 +7,7 @@ import ConcertinoCore
 final class UsageMenu: NSObject, NSMenuDelegate {
     let menu = NSMenu(title: "Concertino")
     private let store: AppStore
+    private var codexWindowUpdates = Set<AnyCancellable>()
     private let onOpenMenu: () -> Void
     private let open: (Agent?) -> Void
 
@@ -21,6 +23,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         let lang = store.language
         let now = Date()
+        codexWindowUpdates.removeAll()
         menu.removeAllItems()
         for agent in Agent.allCases {
             let readings = store.readings(for: agent, at: now).filter { [300, 10080].contains($0.minutes) }
@@ -28,12 +31,21 @@ final class UsageMenu: NSObject, NSMenuDelegate {
             for group in groups.isEmpty ? [""] : groups.sorted() {
                 let heading = group.isEmpty ? agent.name : "\(agent.name) · \(group)"
                 menu.addItem(.sectionHeader(title: heading))
-                let groupReadings = readings.filter { $0.displayGroup == group }
-                for minutes in agent.usageWindowMinutes(for: groupReadings) {
+                for minutes in [300, 10080] {
                     let window = lang.quotaWindow(minutes)
                     let row = NSMenuItem(title: window, action: #selector(openAgent(_:)), keyEquivalent: "")
                     row.target = self
                     row.representedObject = agent.rawValue
+                    if agent == .codex && minutes == 300 {
+                        // @Published delivers the incoming library before AppStore.library is replaced.
+                        store.$library.map { [store] snapshot in
+                            store.readings(for: .codex, at: Date(), in: snapshot)
+                                .contains { $0.minutes == minutes && $0.displayGroup == group }
+                        }
+                        .removeDuplicates()
+                        .sink { [weak row] visible in row?.isHidden = !visible }
+                        .store(in: &codexWindowUpdates)
+                    }
                     let content = UsageMenuRow(store: store, agent: agent, group: group, minutes: minutes,
                                                updateLabel: { [weak row] in row?.setAccessibilityLabel($0) }) { [weak self, weak menu] in
                         menu?.cancelTracking()
@@ -104,6 +116,6 @@ private struct UsageMenuRow: View {
         .onHover { hovered = $0 }
         .padding(.horizontal, 4)
         .accessibilityLabel(display.description)
-        .onChange(of: display.description) { _, next in updateLabel(next) }
+        .onChange(of: display.description, initial: true) { _, next in updateLabel(next) }
     }
 }

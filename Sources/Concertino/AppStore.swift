@@ -180,9 +180,9 @@ final class AppStore: ObservableObject {
         let ids = Set(pairs.compactMap { $0.partner(of: session.id) })
         return library.sessions.filter { ids.contains($0.id) }
     }
-    func readings(for agent: Agent, at date: Date) -> [Quota] {
+    func readings(for agent: Agent, at date: Date, in snapshot: Library? = nil) -> [Quota] {
         var latest: [String: Quota] = [:]
-        var recorded = library.profiles[agent]?.quotas ?? []
+        var recorded = (snapshot ?? library).profiles[agent]?.quotas ?? []
         if agent == .antigravity {
             recorded = (geminiReport ?? (recorded + savedAntigravityQuotas)).filter {
                 Quota.isGeminiGroup($0.group) && [300, 10080].contains($0.minutes)
