@@ -115,8 +115,14 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if !hasVisibleWindows { togglePanel() }
         return true
     }
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === libraryWindow else { return }
+        store.libraryVisible = window.occlusionState.contains(.visible)
+    }
+
     func windowWillClose(_ notification: Notification) {
         let closing = notification.object as? NSWindow
+        if closing === libraryWindow { store.libraryVisible = false }
         if ![libraryWindow, aboutWindow].compactMap({ $0 }).contains(where: { $0 !== closing && $0.isVisible }) {
             NSApp.setActivationPolicy(.accessory)
         }

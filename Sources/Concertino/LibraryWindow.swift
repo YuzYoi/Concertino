@@ -102,6 +102,8 @@ struct LibraryView: View {
     @ViewState private var sidebar = true
     @ViewState private var narrowDetail = true
     @ViewState private var refreshSpinStart = -TimeInterval.infinity
+    @ViewState private var ipRevision = 0
+    @StateObject private var vps = VPSStore()
     @ViewState private var arrival: Arrival?
     @FocusState private var searchFocus: Bool
     private let railWidth: CGFloat = 214
@@ -133,6 +135,7 @@ struct LibraryView: View {
     private func refresh() {
         let now = ProcessInfo.processInfo.systemUptime
         if !reduceMotion, now - refreshSpinStart >= Self.refreshSpinDuration { refreshSpinStart = now }
+        if store.route == .ip { ipRevision += 1 }
         store.refresh()
     }
 
@@ -212,6 +215,17 @@ struct LibraryView: View {
                     } else if projects.isEmpty {
                         Text(lang.text("No matching projects")).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10)
                     }
+                    if searching.isEmpty {
+                        section("Network")
+                        RailButton(selected: store.route == .ip, action: { store.select(.ip) }) {
+                            Image(systemName: "globe").frame(width: 18)
+                            Text(verbatim: "IP")
+                        }
+                        RailButton(selected: store.route == .vps, action: { store.select(.vps) }) {
+                            Image(systemName: "server.rack").frame(width: 18)
+                            Text(verbatim: "VPS")
+                        }
+                    }
                     let results = store.library.searchSessions(searching)
                     if !results.isEmpty {
                         section("Sessions")
@@ -236,7 +250,7 @@ struct LibraryView: View {
     }
     private var crumb: String {
         if !store.trail.isEmpty { return "Sessions" }
-        switch store.route { case .project: return "Projects"; case .chats: return "Sessions"; default: return "Usage" }
+        switch store.route { case .project: return "Projects"; case .chats: return "Sessions"; case .ip, .vps: return "Network"; default: return "Usage" }
     }
     private func columns(windowWidth: CGFloat) -> some View {
         HStack(spacing: 0) {
@@ -259,10 +273,13 @@ struct LibraryView: View {
                     }
                     Text(lang.text(crumb)).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                     Spacer()
-                    Button(action: refresh) {
-                        refreshGlyph.frame(width: 24, height: 26)
+                    if store.route != .vps {
+                        Button(action: refresh) {
+                            refreshGlyph.frame(width: 24, height: 26)
+                        }
+                        .keyboardShortcut("r").buttonStyle(HeaderIconStyle()).disabled(store.route != .ip && store.loading)
+                        .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
                     }
-                    .keyboardShortcut("r").buttonStyle(HeaderIconStyle()).disabled(store.loading).help(lang.text("Refresh usage") + " ⌘R").accessibilityLabel(lang.text("Refresh usage"))
                 }.padding(.leading, sidebar ? 20 : collapsedToggleLeading + toggleWidth + 10)
                     .padding(.trailing, 18).frame(height: 2 * windowControlsCenterY)
                     .frame(height: headerHeight, alignment: .top)
@@ -331,7 +348,7 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private func detail(for layer: Page) -> some View {
-        if !store.ready {
+        if !store.ready && layer != .root(.ip) && layer != .root(.vps) {
             ProgressView(lang.text("Reading local records…")).controlSize(.small)
         } else {
             switch layer {
@@ -346,6 +363,8 @@ struct LibraryView: View {
 
     @ViewBuilder private func rootPage(_ route: Route?) -> some View {
         switch route {
+        case .ip: NetworkIPView(revision: ipRevision, visible: store.libraryVisible)
+        case .vps: NetworkVPSView(store: vps)
         case .profile(let agent): ProfileView(agent: agent)
         case .chats: SessionListView(project: nil)
         case .project(let path):

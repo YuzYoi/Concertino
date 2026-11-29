@@ -35,7 +35,56 @@ private func string(_ tag: Int, _ text: String) -> Data { field(tag, Data(text.u
 private func blob(_ data: Data) -> String { "X'" + data.map { String(format: "%02x", $0) }.joined() + "'" }
 private func sqlString(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: "''") + "'" }
 
+private final class NetworkFixture: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let url = request.url!
+        let host = url.host ?? ""
+        let ipv4 = #"{"ip":"192.0.2.10","asn":64496,"country":"Example"}"#
+        // The IPv6 provider returns a wrong-family answer, forcing the IPv6-only fallback.
+        let payload = host == "api6.ipify.org" ? #"{"ip":"2001:db8::1"}"# : ipv4
+        let status = request.httpMethod == "HEAD" ? 403 : 200
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(payload.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
 private enum LibraryChecks {
+    static func network() async throws {
+        let api = URLSessionConfiguration.ephemeral
+        api.protocolClasses = [NetworkFixture.self]
+        let session = URLSession(configuration: api)
+        defer { session.invalidateAndCancel() }
+        let address4 = await NetworkDiagnostics.address(.v4, using: session)
+        let address6 = await NetworkDiagnostics.address(.v6, using: session)
+        try check(address4?.0.asn == 64496 && address4?.1 == "IP.SB" && address6?.1 == "ipify" &&
+                  address6?.0.ip == "2001:db8::1", "address families, metadata and fallback")
+        let response = await NetworkDiagnostics.responseTime(NetworkDiagnostics.sites[0].1, using: session)
+        try check(response?.status == 403, "a rejected HTTPS response still has an observed response time")
+        let target = try VPSEndpoint(host: " Example.COM ")
+        try check(target.name == "example.com" && target.sshDestination == ["--", "example.com"], "host-only SSH defaults")
+        let named = try VPSEndpoint(name: "VPS", host: "[::1]", port: 2222, user: "alice")
+        let decoded = try JSONDecoder().decode(VPSEndpoint.self, from: JSONEncoder().encode(named))
+        try check(named == decoded && named.id == "alice@[::1]:2222", "IPv6 endpoint round trip")
+        for host in ["", "-o", "alice@host", "a/b", "a b", "x:y", "ssh://example.com", "a..b"] {
+            try check((try? VPSEndpoint(host: host)) == nil, "invalid server entry")
+        }
+        let resolved = VPSDiagnostics.destination("hostname 192.0.2.1\nport 2222\n", for: target)
+        try check(resolved.host == "192.0.2.1" && resolved.port == 2222, "honor SSH alias and port")
+        try check(VPSDiagnostics.packetLoss("4 packets transmitted, 3 received, 25.0% packet loss") == 25 &&
+                  VPSDiagnostics.packetLoss("4 transmitted, 0 received, 100.0% packet loss") == 100 &&
+                  VPSDiagnostics.packetLoss("unknown host") == nil, "separate loss from unavailable ping")
+        try check(VPSDiagnostics.transferRate(status: 0, report: "200 4194304 1") == 33.554432 &&
+                  VPSDiagnostics.transferRate(status: 28, report: "200 4194304 15") == nil &&
+                  VPSDiagnostics.transferRate(status: 0, report: "200 1024 0.1") == nil &&
+                  VPSDiagnostics.transferRate(status: 0, report: "403 4194304 1") == nil, "count only completed transfers")
+        try check(VPSSample.median([12, 7, 10, 3]) == 8.5 && VPSSample.median([]) == nil, "median of valid samples")
+    }
+
     static func profileAccents() throws {
         let suite = "io.github.idealstarry.concertino.tests." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
@@ -596,6 +645,7 @@ private enum LibraryChecks {
 @main enum CheckRunner {
     static func main() async {
         do {
+            try await LibraryChecks.network()
             try LibraryChecks.profileAccents()
             try await LibraryChecks.adapters()
             try LibraryChecks.codexSessionVisibility()
@@ -612,6 +662,7 @@ private enum LibraryChecks {
 }
 #else
 final class LibraryTests: XCTestCase {
+    func testNetwork() async throws { try await LibraryChecks.network() }
     func testProfileAccents() throws { try LibraryChecks.profileAccents() }
     func testAdapters() async throws { try await LibraryChecks.adapters() }
     func testCodexSessionVisibility() throws { try LibraryChecks.codexSessionVisibility() }

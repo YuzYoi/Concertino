@@ -24,3 +24,13 @@
 
 - Pair active main conversations from Codex and Antigravity in the same project. Either agent can look up the other conversation.
 - With hooks configured, each agent receives the linked title and `concertino://session/…` address. The local MCP tool `read_session` retrieves the transcript on request.
+
+### IP
+
+- Open Network → IP to see the IPv4 and IPv6 addresses reported for this Mac, location and ISP when available, and HTTPS response times to four sites.
+- While the page is visible, Concertino queries IP.SB (with ipify as a fallback) and times HTTPS HEAD requests every five minutes. These requests follow the Mac’s current network settings.
+
+### VPS
+
+- Add a hostname, IP address or SSH alias, then select Run test. Concertino keeps the last five runs for each server on this Mac.
+- Each run sends four pings and times four TCP connections to the SSH port. With an existing trusted SSH login, it requests and posts 4 MiB four times each through the server to Cloudflare Speedtest. The results show the median of completed transfers and the completion count.
