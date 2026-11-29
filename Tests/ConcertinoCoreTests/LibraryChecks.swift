@@ -693,6 +693,13 @@ private enum LibraryChecks {
         try check(library.searchSessions(chat.title.uppercased()) == [chat, archived], "global search includes active and archived chats across agents")
         try check(library.searchSessions(projectSession.uuid) == [projectSession] && library.searchSessions(orphan.uuid).isEmpty &&
                   library.searchSessions("").isEmpty, "global ID search is limited to current library membership")
+        let matches = (1...30).map { index in
+            Session(agent: .codex, uuid: UUID().uuidString, title: "Shared search term \(index)", roots: [], created: nil,
+                    updated: .distantPast, archived: false, isChild: false, isSideChat: false,
+                    projectID: nil, sourceFile: root, isProjectless: true)
+        }
+        library.sessions += matches
+        try check(library.searchSessions("shared search term") == matches, "global search exposes every match in library order")
     }
 
     static func linkCandidates() throws {

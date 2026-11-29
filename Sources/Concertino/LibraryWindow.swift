@@ -204,7 +204,7 @@ struct LibraryView: View {
             LibrarySearchField(label: "Search all projects and chats", text: $searching, focused: $searchFocus)
                 .padding(.horizontal, 11)
             ScrollView {
-                VStack(alignment: .leading, spacing: 3) {
+                LazyVStack(alignment: .leading, spacing: 3) {
                     if searching.isEmpty {
                         section("Usage")
                         ForEach(Agent.allCases, id: \.self) { agent in
