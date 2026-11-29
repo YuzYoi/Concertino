@@ -228,27 +228,19 @@ struct AgentIcon: View {
     let agent: Agent
     var size: CGFloat = 24
 
-    private static func markURL(_ name: String, _ ext: String) -> URL? {
-        Bundle.main.url(forResource: name, withExtension: ext, subdirectory: "Marks")
-            ?? Bundle.module.url(forResource: name, withExtension: ext, subdirectory: "Marks")
+    private static func mark(_ name: String) -> NSImage {
+        let url = Bundle.main.url(forResource: name, withExtension: "pdf", subdirectory: "Marks")
+            ?? Bundle.module.url(forResource: name, withExtension: "pdf", subdirectory: "Marks")
+        return url.flatMap { NSImage(contentsOf: $0) } ?? NSImage()
     }
 
-    private static let codex = markURL("ChatGPT", "pdf").flatMap { NSImage(contentsOf: $0) } ?? NSImage()
-    private static let antigravity: NSImage = {
-        let image = NSImage(size: NSSize(width: 22, height: 22))
-        for suffix in ["", "@2x"] {
-            if let url = markURL("Antigravity" + suffix, "png"),
-               let data = try? Data(contentsOf: url), let rep = NSBitmapImageRep(data: data) {
-                rep.size = image.size
-                image.addRepresentation(rep)
-            }
-        }
-        return image
-    }()
+    private static let codex = mark("ChatGPT")
+    private static let antigravity = mark("Antigravity")
 
     var body: some View {
         Image(nsImage: agent == .codex ? Self.codex : Self.antigravity).renderingMode(.template)
             .resizable().interpolation(.high).scaledToFit().foregroundStyle(.primary)
+            .padding(agent == .antigravity ? size * 0.06 : 0)
             .frame(width: size, height: size)
             .accessibilityHidden(true)
     }

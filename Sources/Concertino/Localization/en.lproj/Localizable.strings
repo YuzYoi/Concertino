@@ -70,13 +70,15 @@
 "Some usage records are incomplete" = "Some usage records are incomplete";
 "%@ tokens have no timestamp." = "%@ tokens have no timestamp.";
 "Token activity" = "Token activity";
+"Earlier weeks" = "Earlier weeks";
+"Later weeks" = "Later weeks";
 "Daily token usage" = "Daily token usage";
 "Reading history…" = "Reading history…";
 "Loading usage…" = "Loading usage…";
 "Usage unavailable" = "Usage unavailable";
 "%@ so far" = "%@ so far";
 "At least %@" = "At least %@";
-"%@ tokens in 26 weeks" = "%@ tokens in 26 weeks";
+"%@ tokens in %@ weeks" = "%1$@ tokens in %2$@ weeks";
 "Agent" = "Agent";
 "All agents" = "All agents";
 "Status" = "Status";

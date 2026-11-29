@@ -598,11 +598,22 @@ private enum LibraryChecks {
         let partial = await reopened.tokenActivity(for: .codex, in: shifted)
         try check(partial.tokens.values.reduce(0, +) == 237 && partial.isIncomplete,
                   "tokens without dates cannot inflate the next day or be reported as complete")
+        let earlyRequest = sqlNow - 90 * 86400
+        let earlyUsage = field(1, integer(1, earlyRequest)) + field(9, integer(2, 45) + string(11, "early-request"))
+        try database(agFile, "INSERT INTO steps VALUES (2,\(blob(earlyUsage)),NULL);")
+        let later = now.addingTimeInterval(420 * 86400)
+        let oldLibrary = await historyIndex.scan(now: later)
+        let earlyRequestDay = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: Double(earlyRequest)))
+        for reader in [historyIndex, LocalIndex(home: home, activityCacheDirectory: archiveCache)] {
+            let history = await reader.tokenActivity(for: .antigravity, in: oldLibrary)
+            try check(history.tokens[earlyRequestDay] == 45 && history.tokens.values.reduce(0, +) == 200 &&
+                      history.dates.contains(earlyRequestDay), "old Antigravity events extend history on fresh and cached reads")
+        }
         try fm.removeItem(at: agFile)
         let missing = await scanner.scan(now: now)
-        try check(missing.profiles[.antigravity]?.issues.isEmpty == false, "missing source must be distinguishable from zero")
+        try check(missing.profiles[.antigravity]?.issues.isEmpty == true, "skip vanished usage files without a profile warning")
         let incomplete = await scanner.tokenActivity(for: .antigravity, in: missing)
-        try check(incomplete.coverage(on: incomplete.today) == .incomplete, "missing local usage is not a zero-token day")
+        try check(incomplete.coverage(on: incomplete.today) == .complete && incomplete.tokens.isEmpty, "skip unavailable session days without adding estimated usage")
         try fm.removeItem(at: registration)
         let oneRegistered = await scanner.scan(now: now)
         try check(oneRegistered.projects.first?.agents == [.codex] && oneRegistered.projects.first?.sessions.count == 1, "removed Antigravity registration must not be restored by its conversations")
@@ -624,6 +635,19 @@ private enum LibraryChecks {
         try line(-1, noWindows).write(to: otherLog, atomically: true, encoding: .utf8)
         let cleared = await scanner.scan(now: now)
         try check(cleared.profiles[.codex]?.quotas.isEmpty == true, "an explicit empty report clears earlier windows across sessions")
+
+        let resumedAt = now.addingTimeInterval(10 * 86400)
+        let resumedLog = log + [meter(10 * 86400 - 1, total: 288, last: 73)]
+        try resumedLog.joined(separator: "\n").write(to: rollout, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.modificationDate: resumedAt], ofItemAtPath: rollout.path)
+        for reader in [scanner, LocalIndex(home: home)] {
+            let resumed = await reader.scan(now: resumedAt)
+            let daily = await reader.tokenActivity(for: .codex, in: resumed)
+            try check(resumed.profiles[.codex]?.events.map(\.tokens) == [73] && daily.tokens[daily.today] == 73,
+                      "a resumed rollout counts in both the profile and the calendar even with a ten-day-old index")
+            try check(resumed.profiles[.codex]?.quotas.isEmpty == true,
+                      "touching an old rollout must not revive its expired quota snapshot")
+        }
 
         let chat = UUID().uuidString.lowercased()
         let orphan = UUID().uuidString.lowercased()
@@ -900,11 +924,27 @@ private enum LibraryChecks {
                   UsageEvent(date: midnight, tokens: 3, requestID: nil), event, event,
                   UsageEvent(date: now.addingTimeInterval(10), tokens: 200, requestID: nil)], seen: &seen)
         days.remaining(through: nil)
-        try check(days.dates.count == 182 && pacific.component(.weekday, from: days.dates[0]) == 2, "26 local Monday-aligned weeks")
+        try check(days.dates.count == 371 && pacific.component(.weekday, from: days.dates[0]) == 2, "an earlier event adds a whole local Monday-aligned week")
         try check(days.tokens[pacific.startOfDay(for: beforeMidnight)] == 2 && days.tokens[midnight] == 22 &&
-                  days.tokens.values.reduce(0, +) == 25, "local midnight, DST, inclusive history start and request deduplication")
+                  days.tokens.values.reduce(0, +) == 125, "local midnight, DST, events before the indexed start and request deduplication")
         try check(days.coverage(on: days.today) == .complete && days.tokens[days.today, default: 0] == 0,
                   "readable history can report a genuine zero-token day")
+        let olderDay = days.recentWeeks(42).dates[0]
+        days.add([UsageEvent(date: olderDay, tokens: 11, requestID: nil)], seen: &seen)
+        days.markIncomplete(from: olderDay, through: olderDay)
+        days.remaining(through: olderDay)
+        let narrow = days.recentWeeks(26), wide = days.recentWeeks(42)
+        try check(narrow.dates == Array(wide.dates.suffix(182)) && narrow.today == wide.today &&
+                  narrow.tokens.values.reduce(0, +) == 24 && wide.tokens.values.reduce(0, +) == 35,
+                  "widening adds earlier whole weeks and totals only the displayed dates")
+        try check(!narrow.isLoading && !narrow.isIncomplete && wide.isLoading && wide.isIncomplete,
+                  "unread or unavailable older history only affects summaries that include it")
+        let earlier = wide.recentWeeks(26, endingWeeksAgo: 16)
+        try check(earlier.dates.first == olderDay && earlier.tokens.values.reduce(0, +) == 11 &&
+                  earlier.dates.last! < wide.today, "paging to earlier weeks excludes newer tokens")
+        let extended = TokenActivity(asOf: now, calendar: pacific, earliestRecord: now.addingTimeInterval(-450 * 86400))
+        try check(extended.dates.count > 364 && extended.dates.first! <= now.addingTimeInterval(-450 * 86400),
+                  "retained history can extend beyond a year")
         let id = "00000000-0000-4000-8000-000000000001"
         for address in ["concertino://session/unknown/" + id, "concertino://session/codex/oops",
                         "concertino://session/antigravity/" + id + "/extra", "https://session/codex/" + id] {

@@ -70,13 +70,15 @@
 "Some usage records are incomplete" = "一部の使用記録が不完全です";
 "%@ tokens have no timestamp." = "%@ トークンに日時の記録がありません。";
 "Token activity" = "トークン使用履歴";
+"Earlier weeks" = "前の期間";
+"Later weeks" = "次の期間";
 "Daily token usage" = "日ごとのトークン使用量";
 "Reading history…" = "履歴を読み込み中…";
 "Loading usage…" = "使用量を読み込み中…";
 "Usage unavailable" = "使用量を取得できません";
 "%@ so far" = "現在までに %@";
 "At least %@" = "%@ 以上";
-"%@ tokens in 26 weeks" = "26週間で %@ トークン";
+"%@ tokens in %@ weeks" = "%2$@週間で %1$@ トークン";
 "Agent" = "エージェント";
 "All agents" = "すべてのエージェント";
 "Status" = "状態";

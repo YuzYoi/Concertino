@@ -70,13 +70,15 @@
 "Some usage records are incomplete" = "部分用量记录不完整";
 "%@ tokens have no timestamp." = "%@ 个 token 缺少时间记录。";
 "Token activity" = "Token 用量日历";
+"Earlier weeks" = "更早的几周";
+"Later weeks" = "更近的几周";
 "Daily token usage" = "每日 token 用量";
 "Reading history…" = "正在读取历史记录…";
 "Loading usage…" = "正在读取用量…";
 "Usage unavailable" = "暂无用量数据";
 "%@ so far" = "目前已记录 %@";
 "At least %@" = "至少 %@";
-"%@ tokens in 26 weeks" = "26 周共 %@ 个 token";
+"%@ tokens in %@ weeks" = "%2$@ 周共 %1$@ 个 token";
 "Agent" = "智能体";
 "All agents" = "全部智能体";
 "Status" = "状态";
