@@ -2,15 +2,29 @@ import SwiftUI
 import ConcertinoCore
 
 struct TokenActivityGrid: View {
+    @Environment(\.self) private var environment
     let activity: TokenActivity
     let tint: Color
     @ViewState private var width: CGFloat = 26 * ActivityGridLayout.pitch + ActivityGridLayout.labelWidth
 
     var body: some View {
         let layout = ActivityGridLayout(width: width)
-        ActivityCalendar(activity: activity.recentWeeks(layout.weeks), tint: tint, layout: layout)
+        ActivityCalendar(activity: activity.recentWeeks(layout.weeks), tint: chartTint, layout: layout)
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
+    }
+
+    private var chartTint: Color {
+        let rgb = tint.resolve(in: environment)
+        let luminance = 0.2126 * rgb.linearRed + 0.7152 * rgb.linearGreen + 0.0722 * rgb.linearBlue
+        // Leave enough contrast for the faintest occupied cell as well as the solid one.
+        let dark = environment.colorScheme == .dark
+        let target: Float = dark ? 0.30 : 0.22
+        guard dark ? luminance < target : luminance > target else { return tint }
+        let endpoint: Float = dark ? 1 : 0
+        let mix = (target - luminance) / (endpoint - luminance)
+        func channel(_ value: Float) -> Double { Double(value + (endpoint - value) * mix) }
+        return Color(.sRGBLinear, red: channel(rgb.linearRed), green: channel(rgb.linearGreen), blue: channel(rgb.linearBlue))
     }
 }
 
