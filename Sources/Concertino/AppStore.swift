@@ -22,9 +22,7 @@ final class AppStore: ObservableObject {
     @Published var toast: String?
     @Published var libraryVisible = false
     @Published var settingsPresented = false
-    @Published var language: AppLanguage {
-        didSet { defaults.set(language.rawValue, forKey: "interfaceLanguage") }
-    }
+    @Published var language: AppLanguage
     @Published private(set) var pairs: Set<SessionPair>
     private let savedManualQuotas: [Quota]
     @Published private var liveDesktopQuotas: [Quota]?
@@ -55,6 +53,12 @@ final class AppStore: ObservableObject {
             defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([Quota].self, from: $0) }
         }.first ?? []
     }
+    // Only an explicit selection in Settings should change the saved preference.
+    func selectLanguage(_ selection: AppLanguage) {
+        language = selection
+        defaults.set(selection.rawValue, forKey: "interfaceLanguage")
+    }
+
     func profileAccent(for agent: Agent) -> ProfileAccent {
         profileAccents[agent] ?? ProfileAccent()
     }
