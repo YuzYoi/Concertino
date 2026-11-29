@@ -94,10 +94,23 @@ private final class QualityFixture: URLProtocol {
             payload = #"{"objectClassName":"ip network","name":"EXAMPLE-HOSTING","country":"SG","startAddress":"192.0.2.0","endAddress":"192.0.2.255"}"#
         case "ipinfo.io":
             let ip = url.pathComponents[1]
-            payload = #"{"ip":"\#(ip)","city":"Tokyo","country":"JP"}"#
+            payload = #"{"ip":"\#(ip)","city":"Tokyo","country":"JP","anycast":\#(ip == "192.0.2.9")}"#
         case "stat.ripe.net":
             let ip = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "resource" }?.value ?? ""
-            if url.path.contains("/rir/") {
+            if url.path.contains("/network-info/") {
+                let asns: [String]
+                switch ip {
+                case "192.0.2.8": asns = ["64496", "64497", "64496"]
+                case "192.0.2.10": asns = ["64498"]
+                case "192.0.2.11": asns = ["64499"]
+                default: asns = ["64496"]
+                }
+                payload = #"{"data":{"prefix":"192.0.2.0/24","asns":\#(asns)}}"#
+            } else if url.path.contains("/rpki-validation/") {
+                let status = ["64496": "valid", "64497": "invalid_asn", "64498": "unknown"][ip] ?? "valid"
+                let prefix = ip == "64499" ? "192.0.0.0/16" : "192.0.2.0/24"
+                payload = #"{"data":{"resource":"\#(ip)","prefix":"\#(prefix)","status":"\#(status)"}}"#
+            } else if url.path.contains("/rir/") {
                 let time = ISO8601DateFormatter().string(from: Date())
                 payload = #"{"data":{"latest":"\#(time)","rirs":[{"resource":"192.0.2.0/24","country":"SG","status":"ALLOCATED","last_time":"\#(time)"}]}}"#
             } else {
@@ -184,16 +197,30 @@ private enum LibraryChecks {
         try check(observed.networkType == .idc && observed.typeSource?.hasPrefix("RDAP") == true && observed.origin == .broadcast,
                   "type evidence and registration must be address specific")
         try check(observed.risk.finding == "On %@ lists" && observed.risk.listings == 2, "report corroborating feeds")
+        try check(observed.allocationPrefix == "192.0.2.0/24" && observed.registeredRange == "192.0.2.0 – 192.0.2.255" &&
+                  observed.route?.prefix == "192.0.2.0/24" && observed.route?.authorizations[64496] == .valid,
+                  "retain address-specific registration and validate the observed route")
         let clear = await service.lookup(ip: "192.0.2.7", using: qualitySession)
-        try check(clear.risk.finding == "No known flags", "all sources must respond for a negative finding")
+        try check(clear.risk.finding == "No known flags" && clear.risk.sourcesChecked == 3 &&
+                  clear.risk.ipsumPublished != nil && clear.risk.dropPublished != nil, "complete, dated negative finding")
         let partial = await service.lookup(ip: "192.0.2.8", using: qualitySession)
-        try check(partial.risk.finding == "Partial coverage", "an incomplete ISC response is not a clean result")
+        try check(partial.risk.finding == "Partial coverage" && partial.risk.sourcesChecked == 2 &&
+                  partial.route?.origins == [64496, 64497] && partial.route?.authorizations[64497] == .invalidASN,
+                  "report incomplete coverage and distinguish multiple origins with different authorizations")
+        let anycast = await service.lookup(ip: "192.0.2.9", using: qualitySession)
+        try check(anycast.anycast && anycast.origin == .conflicting && anycast.ipinfoCountry == nil,
+                  "anycast cannot certify a single native country")
+        let unsigned = await service.lookup(ip: "192.0.2.10", using: qualitySession)
+        let mismatch = await service.lookup(ip: "192.0.2.11", using: qualitySession)
+        try check(unsigned.route?.authorizations[64498] == .noRecord && mismatch.route?.authorizations.isEmpty == true,
+                  "distinguish missing authorization from a response for the wrong prefix")
         let high = await service.lookup(ip: "192.0.2.255", using: qualitySession)
         try check(high.risk.finding == "Blocklisted range", "a DROP match is independent evidence")
         let aws = await service.lookup(ip: "198.51.100.3", using: qualitySession)
         let gcp = await service.lookup(ip: "203.0.113.4", using: qualitySession)
         try check(aws.networkType == .idc && aws.typeSource == "Amazon EC2" && gcp.networkType == .idc && gcp.typeSource == "Google Cloud" && aws.origin == nil,
                   "published infrastructure ranges and mismatched RDAP responses")
+        try check(aws.route == nil, "ignore a route outside the queried address")
         var origin = observed
         origin.allocated = "JP"
         try check(origin.origin == .conflicting, "different allocation and assignment countries are ambiguous")
@@ -210,6 +237,8 @@ private enum LibraryChecks {
         try check(IPQualityService.savedVPS(ip: "192.0.2.6", servers: [local]) == local &&
                   IPQualityService.savedVPS(ip: "192.0.2.7", servers: [local]) == nil, "only the saved VPS itself matches")
         try check(IPQualityService.registeredType("Broadband and hosting") == nil &&
+                  IPQualityService.registeredType("No residential use") == nil &&
+                  IPQualityService.registeredType("metadata center") == nil &&
                   IPQualityService.registeredType("Transit") == nil && IPQualityService.registeredType("Broadband LTE") == .isp, "ambiguous network descriptions stay unknown")
         let now = ISO8601DateFormatter().date(from: "2026-11-29T00:00:00Z")!
         func recent(_ date: String, number: String = "192.0.2.6") -> Bool? {

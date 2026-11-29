@@ -26,7 +26,7 @@ private struct NetworkPage<Actions: View, Content: View>: View {
                 content()
             }
             .frame(maxWidth: 650, alignment: .leading)
-            .padding(.horizontal, 30).padding(.top, 20).padding(.bottom, 32)
+            .padding(.horizontal, DetailLayout.trailingControlCenter).padding(.top, 20).padding(.bottom, 32)
             .frame(maxWidth: .infinity)
         }
     }
@@ -106,6 +106,7 @@ struct IPAddressBlock: View {
     let observations: [IPObservation]?
     let quality: [String: IPQuality]
     @ViewState private var selectedIP: String?
+    @ViewState private var showingEvidence = false
     @ScaledMetric(relativeTo: .callout) private var locationWidth: CGFloat = 94
     @ScaledMetric(relativeTo: .callout) private var asnWidth: CGFloat = 78
 
@@ -115,13 +116,26 @@ struct IPAddressBlock: View {
         let address = current?.ip ?? (observations == nil ? "…" : lang.text("Unavailable"))
         let assessment = current.flatMap { quality[$0.ip] }
         let server = current.flatMap { IPQualityService.savedVPS(ip: $0.ip, servers: servers) }
-        let type = assessment?.networkType ?? (server == nil ? nil : .idc)
+        let type = assessment?.networkType?.rawValue ?? server.map { _ in lang.text("IDC (estimated)") }
+        let routedASNs = assessment?.route?.origins.map { "AS\($0)" }.joined(separator: ", ")
         let place = current?.place ?? IPPlace(country: assessment?.ipinfoCountry, city: assessment?.englishCity, language: .english)
         let typeSource = assessment?.typeSource ?? server.map { lang.text("Estimated from %@ in your VPS list.", $0.name) }
         return VStack(alignment: .leading, spacing: 3) {
             HStack {
                 Text(verbatim: "IPv4").font(.headline).foregroundStyle(.primary)
                 Spacer()
+                Button {
+                    showingEvidence.toggle()
+                } label: {
+                    Image(systemName: "info.circle").frame(width: 26, height: 26)
+                }
+                .buttonStyle(HeaderIconStyle()).disabled(assessment == nil)
+                .accessibilityLabel(lang.text("IP evidence")).help(lang.text("IP evidence"))
+                .popover(isPresented: $showingEvidence) {
+                    if let current, let assessment {
+                        IPEvidenceView(ip: current.ip, quality: assessment, server: server)
+                    }
+                }
                 if entries.count > 1 {
                     Menu {
                         ForEach(entries, id: \.ip) { entry in
@@ -146,10 +160,10 @@ struct IPAddressBlock: View {
                 HStack(alignment: .top, spacing: 10) {
                     metric("Location", place?.name(in: lang)).frame(width: locationWidth)
                     metric("Provider", current?.organization)
-                    metric("ASN", current?.asn).frame(width: asnWidth)
+                    metric("ASN", routedASNs ?? current?.asn).frame(width: asnWidth)
                 }
                 HStack(alignment: .top, spacing: 10) {
-                    metric("IP type", type?.rawValue, typeSource).frame(width: locationWidth)
+                    metric("IP type", type, typeSource).frame(width: locationWidth)
                     metric("Risk", assessment.flatMap { item in
                         item.risk.finding.map { lang.text($0, String(item.risk.listings ?? 0)) }
                     }, assessment.map(riskExplanation))
@@ -161,7 +175,7 @@ struct IPAddressBlock: View {
     }
 
     private func originExplanation(_ quality: IPQuality) -> String {
-        lang.text("Allocation %@ · RDAP %@", quality.allocated ?? "–", quality.registered ?? "–")
+        lang.text(quality.originExplanation) + "\n" + lang.text("Allocation %@ · RDAP %@", quality.allocated ?? "–", quality.registered ?? "–")
             + "\n" + "IPinfo " + (quality.ipinfoCountry ?? "–") + " · MaxMind " + (quality.maxmindCountry ?? "–")
     }
 
@@ -232,8 +246,13 @@ struct IPAddressBlock: View {
         let exits = addresses ?? []
         let activeIPs = Set(exits.map(\.ip))
         quality = quality.filter { activeIPs.contains($0.key) }
+        let configuration = session.configuration
+        configuration.timeoutIntervalForRequest = 14
+        configuration.timeoutIntervalForResource = 24
+        let evidenceSession = URLSession(configuration: configuration)
+        defer { evidenceSession.invalidateAndCancel() }
         for entry in exits {
-            let result = await intelligence.lookup(ip: entry.ip, using: session)
+            let result = await intelligence.lookup(ip: entry.ip, using: evidenceSession)
             guard !Task.isCancelled else { return }
             quality[entry.ip] = result
         }
@@ -252,7 +271,9 @@ struct NetworkIPView: View {
     var body: some View {
         NetworkPage(destination: .ip) {
             if checking {
-                ProgressView().controlSize(.small).accessibilityLabel(lang.text("Checking network"))
+                ProgressView().controlSize(.small).fixedSize()
+                    .frame(width: 0, alignment: .center)
+                    .accessibilityLabel(lang.text("Checking network"))
             }
         } content: {
             IPAddressBlock(servers: servers, observations: measurements.addresses, quality: measurements.quality)

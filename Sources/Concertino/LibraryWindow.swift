@@ -1,6 +1,12 @@
 import SwiftUI
 import ConcertinoCore
 
+enum DetailLayout {
+    // The refresh control's center and the network content edge share this inset.
+    static let trailingControlCenter: CGFloat = 30
+    static let refreshWidth: CGFloat = 24
+}
+
 enum Surface {
     static let paper = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.13, alpha: 1) : .white })
     static let rail = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.095, alpha: 1) : NSColor(white: 0.972, alpha: 1) })
@@ -274,13 +280,14 @@ struct LibraryView: View {
                     Spacer()
                     if store.route != .vps {
                         Button(action: refresh) {
-                            refreshGlyph.frame(width: 24, height: 26)
+                            refreshGlyph.frame(width: DetailLayout.refreshWidth, height: 26)
                         }
                         .keyboardShortcut("r").buttonStyle(HeaderIconStyle()).disabled(store.route != .ip && store.loading)
                         .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
                     }
                 }.padding(.leading, sidebar ? 20 : collapsedToggleLeading + toggleWidth + 10)
-                    .padding(.trailing, 18).frame(height: 2 * windowControlsCenterY)
+                    .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.refreshWidth / 2)
+                    .frame(height: 2 * windowControlsCenterY)
                     .frame(height: headerHeight, alignment: .top)
                 GeometryReader { viewport in
                     detailPane

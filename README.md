@@ -28,7 +28,8 @@
 ### IP
 
 - See the IPv4 exit address, location, provider and ASN. Concertino compares Ping0 with IP.SB (ipify fallback) and lets you switch addresses when they see different exits. City and country names use the selected language, with IPWhois for localized city names.
-- IP type shows IDC for hosting and ISP for access networks using published cloud ranges or specific RDAP descriptions. A saved VPS address provides a local IDC estimate when public evidence is missing. Risk shows IPsum list hits, Spamhaus DROP ranges and recent SANS ISC reports. Origin compares current RIR allocation with agreement between IPinfo and MaxMind. Conflicting geolocation or RDAP registration shows Inconclusive.
+- Open the info button beside IPv4 to see the evidence. Type uses cloud ranges and RDAP descriptions, with saved VPS matches labeled as estimates. Origin compares RIR allocation, RDAP registration, IPinfo and MaxMind. Anycast or conflicting records leave it inconclusive.
+- RIPE RIS supplies the announced prefix and origin ASNs. RPKI checks each origin’s authorization. Risk shows coverage and findings from IPsum, Spamhaus DROP and SANS ISC.
 - While visible, the page checks each website every five minutes through the Mac’s network settings. Ten sites use `/robots.txt`. Gemini uses `gemini.google.com/generate_204`. After one warm-up, each site shows the median of three HTTPS HEAD response times. Redirects count as responses and are not followed.
 
 ### VPS
