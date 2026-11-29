@@ -57,7 +57,7 @@ struct ProfileView: View {
                         } else {
                             ForEach(quotas, id: \.self) { quota in
                                 QuotaRow(quota: quota, tint: store.profileColor(for: agent), now: now,
-                                         cached: store.isCachedObservation(quota))
+                                         cached: agent == .antigravity)
                             }
                         }
                     }

@@ -54,6 +54,7 @@
 "Weekly" = "每周";
 "%@ minutes" = "%@ 分钟";
 "%@ left" = "剩余 %@";
+"Recorded %@" = "记录于 %@";
 "%@ left (last recorded)" = "剩余 %@（上次记录）";
 "%@ left (previous window)" = "剩余 %@（上一周期）";
 "Resets %@" = "%@ 重置";

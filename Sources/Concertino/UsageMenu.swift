@@ -31,20 +31,21 @@ final class UsageMenu: NSObject, NSMenuDelegate {
                 let groupReadings = readings.filter { $0.displayGroup == group }
                 for minutes in agent.usageWindowMinutes(for: groupReadings) {
                     let q = groupReadings.first { $0.minutes == minutes }
-                    let current = q.flatMap { $0.hasEnded(at: now) || store.isCachedObservation($0) ? nil : $0 }
+                    let current = q.flatMap { $0.hasEnded(at: now) ? nil : $0 }
                     let window = lang.quotaWindow(minutes)
                     let value = current.map { lang.text("%@ left", lang.percent($0.remainingPercent)) } ?? "–"
                     let row = NSMenuItem(title: window, action: #selector(openAgent(_:)), keyEquivalent: "")
                     row.target = self
                     row.representedObject = agent.rawValue
-                    let description = "\(heading), \(window), \(value)"
+                    let recorded = agent == .antigravity ? current.map { lang.text("Recorded %@", lang.timestamp($0.observed)) } : nil
+                    let description = [heading, window, value, recorded].compactMap { $0 }.joined(separator: ", ")
                     row.setAccessibilityLabel(description)
-                    let view = NSHostingView(rootView: UsageMenuRow(window: window, value: value, description: description) { [weak self, weak menu] in
+                    let view = NSHostingView(rootView: UsageMenuRow(window: window, value: value, recorded: recorded, description: description) { [weak self, weak menu] in
                         menu?.cancelTracking()
                         self?.open(agent)
                     })
                     view.sizingOptions = []
-                    view.frame = NSRect(x: 0, y: 0, width: 164, height: 24)
+                    view.frame = NSRect(x: 0, y: 0, width: 164, height: recorded == nil ? 24 : 36)
                     view.autoresizingMask = [.width]
                     row.view = view
                     row.toolTip = q?.observationLabel(in: lang)
@@ -72,18 +73,25 @@ final class UsageMenu: NSObject, NSMenuDelegate {
 private struct UsageMenuRow: View {
     let window: String
     let value: String
+    let recorded: String?
     let description: String
     let action: () -> Void
     @ViewState private var hovered = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 12) {
-                Text(window)
-                Spacer(minLength: 0)
-                Text(value).monospacedDigit()
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 12) {
+                    Text(window)
+                    Spacer(minLength: 0)
+                    Text(value).monospacedDigit()
+                }
+                .font(.system(size: NSFont.menuFont(ofSize: 0).pointSize))
+                if let recorded {
+                    Text(recorded).font(.caption2).lineLimit(1).minimumScaleFactor(0.85)
+                        .foregroundStyle(hovered ? Color(nsColor: .selectedMenuItemTextColor) : .secondary)
+                }
             }
-            .font(.system(size: NSFont.menuFont(ofSize: 0).pointSize))
             .foregroundStyle(hovered ? Color(nsColor: .selectedMenuItemTextColor) : .primary)
             .padding(.horizontal, 12).frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())

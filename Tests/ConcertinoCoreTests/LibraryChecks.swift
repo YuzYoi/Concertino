@@ -795,30 +795,23 @@ private enum LibraryChecks {
         let q = QuotaHistory.read(file, through: Date(timeIntervalSince1970: 1_750_000_000))
         try check(q.count == 1 && q.first?.usedPercent == 15 && q.first?.group == "group A", "quota records preserve account and model")
         try check(q.first?.remainingPercent == 85, "saved usage records yield the remaining quota")
-        let report = #"""
-        {"response":{"groups":[
-          {"displayName":"Gemini Models","buckets":[
-            {"window":"weekly","remainingFraction":0.97831,"resetTime":"2025-07-03T11:00:00Z"},
-            {"window":"5h","remainingFraction":1,"resetTime":"2025-06-26T15:00:00.500Z"}]},
-          {"displayName":"Claude and GPT models","buckets":[
-            {"window":"weekly","remainingFraction":0},{"window":"5h","remainingFraction":1},
-            {"window":"credits","remainingFraction":0},{"window":"5h","disabled":true,"remainingFraction":0},
-            {"window":"weekly"},{"window":"weekly","remainingFraction":1.1}]}]}}
-        """#
-        let observed = Date()
-        guard let live = AntigravityDesktop.readings(from: Data(report.utf8), observed: observed), live.count == 4
-        else { throw CheckFailed("read the four desktop windows and skip buckets without usable readings") }
-        try check(abs(live[0].remainingPercent - 97.831) < 0.00001 && live[1].remainingPercent == 100 && live[2].remainingPercent == 0,
-                  "remaining quota preserves the reported fraction and both endpoints")
-        try check(live.map(\.minutes) == [10080, 300, 10080, 300] && abs(live[0].usedPercent - 2.169) < 0.00001 &&
-                  live[1].usedPercent == 0 && live[2].usedPercent == 100 && live[3].usedPercent == 0,
-                  "convert measured remaining fractions and distinguish zero from missing")
-        try check(live[0].resets != nil && live[1].resets != nil && live[3].resets == nil &&
-                  Set(live.map(\.group)).count == 2 && live.allSatisfy { $0.observed == observed && $0.source == AntigravityDesktop.source },
-                  "preserve model groups, optional reset time and desktop provenance")
-        try check(AntigravityDesktop.readings(from: Data(#"{"response":{"groups":[]}}"#.utf8), observed: observed)?.isEmpty == true &&
-                  AntigravityDesktop.readings(from: Data("{}".utf8), observed: observed) == nil,
-                  "an empty desktop summary replaces old windows and an invalid response is unavailable")
+        let suite = "ConcertinoQuotaChecks." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let observed = Date(timeIntervalSince1970: 1_750_000_000)
+        let reset = observed.addingTimeInterval(60)
+        let weekly = Quota(minutes: 10080, usedPercent: 70, resets: reset, observed: observed, group: "Gemini", source: "Antigravity CLI")
+        let short = Quota(minutes: 300, usedPercent: 10, resets: nil, observed: observed, group: "Gemini", source: "Antigravity.app")
+        try check(Quota.savedAntigravityReadings(in: defaults).isEmpty, "no saved quota is unknown")
+        defaults.set(try JSONEncoder().encode([weekly]), forKey: "antigravityCLIQuota")
+        try check(Quota.savedAntigravityReadings(in: defaults) == [weekly], "read a previous CLI installation's local snapshot")
+        defaults.set(try JSONEncoder().encode([short]), forKey: "antigravityDesktopQuota")
+        try check(Quota.savedAntigravityReadings(in: defaults) == [short], "use the desktop snapshot with its original observation time")
+        defaults.set(try JSONEncoder().encode([Quota]()), forKey: "antigravityDesktopQuota")
+        try check(Quota.savedAntigravityReadings(in: defaults).isEmpty, "respect an empty replacement snapshot")
+        try check(!weekly.hasEnded(at: observed) && weekly.hasEnded(at: reset) &&
+                  !short.hasEnded(at: reset) && short.hasEnded(at: observed.addingTimeInterval(5 * 3600)),
+                  "saved windows expire at reset or at the end of their known duration")
         try check(WireMessage(Data([0x12, 0xff, 0xff, 0xff, 0xff, 0x7f])).message(2) == nil, "truncated protobuf length")
     }
 
