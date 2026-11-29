@@ -36,6 +36,7 @@
 "Projects" = "项目";
 "Sessions" = "会话";
 "Chats" = "聊天";
+"Conversations outside projects" = "项目外的对话";
 "Hide sidebar" = "收起侧栏";
 "Show sidebar" = "展开侧栏";
 "Back" = "返回";
@@ -89,6 +90,7 @@
 "Filter" = "筛选";
 "Search this project by session title or ID" = "按标题或 ID 搜索此项目的会话";
 "Search Chats by title or ID" = "按标题或 ID 搜索项目外聊天";
+"Search this list" = "搜索当前列表";
 "No matching sessions" = "没有匹配的会话";
 "Copy session link" = "复制会话链接";
 "Session link copied" = "已复制会话链接";

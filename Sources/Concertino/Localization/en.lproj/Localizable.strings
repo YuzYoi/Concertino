@@ -36,6 +36,7 @@
 "Projects" = "Projects";
 "Sessions" = "Sessions";
 "Chats" = "Chats";
+"Conversations outside projects" = "Conversations outside projects";
 "Hide sidebar" = "Hide sidebar";
 "Show sidebar" = "Show sidebar";
 "Back" = "Back";
@@ -89,6 +90,7 @@
 "Filter" = "Filter";
 "Search this project by session title or ID" = "Search this project by session title or ID";
 "Search Chats by title or ID" = "Search Chats by title or ID";
+"Search this list" = "Search this list";
 "No matching sessions" = "No matching sessions";
 "Copy session link" = "Copy session link";
 "Session link copied" = "Session link copied";
