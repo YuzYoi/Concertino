@@ -36,7 +36,7 @@ struct TokenActivityGrid: View {
 
     private func usageLabel(_ day: Date) -> String {
         let count = activity.tokens[day, default: 0]
-        let value = lang.tokens(count)
+        let value = lang.tokens(count, compact: true)
         switch activity.coverage(on: day) {
         case .complete: return value
         case .loading: return count == 0 ? lang.text("Loading usage…") : lang.text("%@ so far", value)
