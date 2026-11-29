@@ -9,7 +9,22 @@ enum NetworkDestination: String, CaseIterable {
     var route: Route { self == .ip ? .ip : .vps }
 }
 
-private struct NetworkPage<Actions: View, Content: View>: View {
+struct NetworkHeading<Title: View, Actions: View>: View {
+    var pageTitle = false
+    @ViewBuilder let title: () -> Title
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        HStack(spacing: 8) {
+            title()
+            Spacer(minLength: 6)
+            HStack(spacing: 8) { actions() }
+                .padding(.trailing, -DetailLayout.networkControlSize / 2)
+        }.frame(height: pageTitle ? 34 : DetailLayout.networkControlSize)
+    }
+}
+
+struct NetworkPage<Actions: View, Content: View>: View {
     let destination: NetworkDestination
     @ViewBuilder let actions: () -> Actions
     @ViewBuilder let content: () -> Content
@@ -17,11 +32,13 @@ private struct NetworkPage<Actions: View, Content: View>: View {
     var body: some View {
         DetailScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                HStack(spacing: 10) {
-                    Image(systemName: destination.symbol).foregroundStyle(.secondary).accessibilityHidden(true)
-                    Text(verbatim: destination.rawValue).font(.system(size: 27, weight: .semibold))
-                    Spacer()
-                    actions()
+                NetworkHeading(pageTitle: true) {
+                    HStack(spacing: 10) {
+                        Image(systemName: destination.symbol).foregroundStyle(.secondary).accessibilityHidden(true)
+                        Text(verbatim: destination.rawValue).font(.system(size: 27, weight: .semibold))
+                    }
+                } actions: {
+                    actions().frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
                 }
                 content()
             }
@@ -101,11 +118,11 @@ struct IPObservation {
 }
 
 struct IPAddressBlock: View {
-    private static let infoButtonSize: CGFloat = 28
     @Environment(\.appLanguage) private var lang
     let servers: [VPSEndpoint]
     let observations: [IPObservation]?
     let quality: [String: IPQuality]
+    var equalColumns = false
     @ViewState private var selectedIP: String?
     @ViewState private var showingEvidence = false
     @ScaledMetric(relativeTo: .callout) private var locationWidth: CGFloat = 94
@@ -122,9 +139,9 @@ struct IPAddressBlock: View {
         let place = current?.place ?? IPPlace(country: assessment?.ipinfoCountry, city: assessment?.englishCity, language: .english)
         let typeSource = assessment?.typeSource ?? server.map { lang.text("Estimated from %@ in your VPS list.", $0.name) }
         return VStack(alignment: .leading, spacing: 3) {
-            HStack {
+            NetworkHeading {
                 Text(verbatim: "IPv4").font(.headline).foregroundStyle(.primary)
-                Spacer()
+            } actions: {
                 if entries.count > 1 {
                     Menu {
                         ForEach(entries, id: \.ip) { entry in
@@ -144,8 +161,8 @@ struct IPAddressBlock: View {
                     showingEvidence.toggle()
                 } label: {
                     Image(systemName: "info.circle")
-                        .font(.system(size: 16))
-                        .frame(width: Self.infoButtonSize, height: Self.infoButtonSize)
+                        .font(.system(size: 14))
+                        .frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
                 }
                 .buttonStyle(HeaderIconStyle()).disabled(assessment == nil)
                 .accessibilityLabel(lang.text("IP evidence")).help(lang.text("IP evidence"))
@@ -155,26 +172,23 @@ struct IPAddressBlock: View {
                     }
                 }
             }
-            // Center the trailing button on the content edge, directly under Refresh.
-            .padding(.trailing, -Self.infoButtonSize / 2)
-            .frame(height: 18)
             Text(verbatim: address).font(.system(.body, design: current == nil ? .default : .monospaced))
                 .foregroundStyle(current == nil ? Color.secondary : .primary)
                 .lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(address)
                 .frame(height: 18, alignment: .leading)
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .top, spacing: 10) {
-                    metric("Location", place?.name(in: lang)).frame(width: locationWidth)
+                    metric("Location", place?.name(in: lang)).frame(width: equalColumns ? nil : locationWidth)
                     metric("Provider", current?.organization)
-                    metric("ASN", routedASNs ?? current?.asn).frame(width: asnWidth)
+                    metric("ASN", routedASNs ?? current?.asn).frame(width: equalColumns ? nil : asnWidth)
                 }
                 HStack(alignment: .top, spacing: 10) {
-                    metric("IP type", type, typeSource).frame(width: locationWidth)
+                    metric("IP type", type, typeSource).frame(width: equalColumns ? nil : locationWidth)
                     metric("Risk", assessment.flatMap { item in
                         item.risk.finding.map { lang.text($0, String(item.risk.listings ?? 0)) }
                     }, assessment.map(riskExplanation))
                     metric("Native IP", assessment?.origin.map { lang.text($0.rawValue) }, assessment.map(originExplanation))
-                        .frame(width: asnWidth)
+                        .frame(width: equalColumns ? nil : asnWidth)
                 }
             }.padding(.top, 8)
         }.font(.caption).foregroundStyle(.secondary)
@@ -272,17 +286,17 @@ struct NetworkIPView: View {
     let revision: Int
     let visible: Bool
     var servers: [VPSEndpoint] = []
+    var equalColumns = false
     @ViewState private var checking = false
 
     var body: some View {
         NetworkPage(destination: .ip) {
             if checking {
                 ProgressView().controlSize(.small).fixedSize()
-                    .frame(width: 0, alignment: .center)
                     .accessibilityLabel(lang.text("Checking network"))
             }
         } content: {
-            IPAddressBlock(servers: servers, observations: measurements.addresses, quality: measurements.quality)
+            IPAddressBlock(servers: servers, observations: measurements.addresses, quality: measurements.quality, equalColumns: equalColumns)
             VStack(alignment: .leading, spacing: 12) {
                 Text(lang.text("HTTPS response time")).font(.headline)
                     .help(lang.text("Warms up once, then shows the median of three HTTPS HEAD response times."))
@@ -307,190 +321,5 @@ struct NetworkIPView: View {
                 do { try await Task.sleep(for: .seconds(300)) } catch { return }
             }
         }
-    }
-}
-
-@MainActor final class VPSStore: ObservableObject {
-    private struct Saved: Codable {
-        var servers: [VPSEndpoint] = []
-        var history: [String: [VPSSample]] = [:]
-    }
-
-    @Published private var saved: Saved
-    @Published private(set) var testing: String?
-    private let defaults: UserDefaults
-    private let key = "network.vps.v1"
-    var servers: [VPSEndpoint] { saved.servers }
-
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        saved = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) } ?? Saved()
-    }
-
-    func history(_ server: VPSEndpoint) -> [VPSSample] { saved.history[server.id] ?? [] }
-    private func persist() { defaults.set(try? JSONEncoder().encode(saved), forKey: key) }
-
-    func save(_ server: VPSEndpoint, replacing old: VPSEndpoint? = nil) -> Bool {
-        let existing = Set(saved.servers.filter { $0.id != old?.id }.map(\.id))
-        guard !existing.contains(server.id) else { return false }
-        if let old, let index = saved.servers.firstIndex(of: old) {
-            saved.servers[index] = server
-            if old.id != server.id {
-                saved.history[old.id] = nil
-            }
-        } else { saved.servers.append(server) }
-        persist()
-        return true
-    }
-
-    func remove(_ server: VPSEndpoint) {
-        saved.servers.removeAll { $0.id == server.id }
-        saved.history[server.id] = nil
-        persist()
-    }
-
-    func test(_ server: VPSEndpoint) {
-        guard testing == nil else { return }
-        testing = server.id
-        Task {
-            let sample = await VPSDiagnostics.test(server)
-            saved.history[server.id] = Array(([sample] + history(server)).prefix(5))
-            persist()
-            testing = nil
-        }
-    }
-}
-
-struct NetworkVPSView: View {
-    @Environment(\.appLanguage) private var lang
-    @ObservedObject var store: VPSStore
-    @ViewState private var editing = false
-    @ViewState private var selected: VPSEndpoint?
-    @ViewState private var removing: VPSEndpoint?
-
-    var body: some View {
-        NetworkPage(destination: .vps) {
-            Button { selected = nil; editing = true } label: {
-                Label(lang.text("Add VPS"), systemImage: "plus")
-            }
-        } content: {
-            if store.servers.isEmpty {
-                Text(lang.text("Add a hostname, IP address or SSH alias to test a server from this Mac."))
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(store.servers) { server in
-                VStack(alignment: .leading, spacing: 9) {
-                    HStack {
-                        Text(verbatim: server.name).font(.headline)
-                        Spacer()
-                        if store.testing == server.id { ProgressView().controlSize(.small) }
-                        Button(lang.text("Run test")) { store.test(server) }.disabled(store.testing != nil)
-                        Menu {
-                            Button(lang.text("Edit")) { selected = server; editing = true }
-                            Button(lang.text("Remove"), role: .destructive) { removing = server }
-                        } label: {
-                            Image(systemName: "ellipsis").frame(width: 26, height: 26)
-                        }
-                            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(HeaderIconStyle())
-                            .fixedSize().disabled(store.testing == server.id)
-                            .help(lang.text("Server options"))
-                            .accessibilityLabel(lang.text("Server options"))
-                    }
-                    Text(verbatim: server.id).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
-                    let runs = store.history(server)
-                    if let latest = runs.first {
-                        sample(latest)
-                        if runs.count > 1 {
-                            DisclosureGroup(lang.text("Previous tests")) {
-                                VStack(alignment: .leading, spacing: 12) {
-                                    ForEach(runs.dropFirst()) { run in sample(run) }
-                                }
-                            }.font(.caption)
-                        }
-                    }
-                }
-            }
-        }
-        .sheet(isPresented: $editing) {
-            VPSEditor(store: store, existing: selected)
-        }
-        .confirmationDialog(lang.text("Remove VPS and its test history?"), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                            titleVisibility: .visible, presenting: removing) { server in
-            Button(lang.text("Remove"), role: .destructive) { store.remove(server) }
-        }
-    }
-
-    private func sample(_ run: VPSSample) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(lang.timestamp(run.id)).font(.caption).foregroundStyle(.secondary)
-            LabeledContent(lang.text("Ping loss"), value: run.pingLoss.map(lang.percent) ?? "–")
-            metric("TCP connect", run.tcpMilliseconds, "ms")
-            if let values = run.downloadMbps { metric("Download", values, "Mbps") }
-            if let values = run.uploadMbps { metric("Upload", values, "Mbps") }
-            if let issue = run.transferIssue { Text(lang.text(issue)).font(.caption).foregroundStyle(.secondary) }
-        }.font(.callout).monospacedDigit()
-    }
-
-    private func metric(_ title: String, _ values: [Double], _ unit: String) -> some View {
-        let median = VPSSample.median(values).map { $0.formatted(.number.precision(.fractionLength(0...1)).locale(lang.locale)) + " " + unit } ?? "–"
-        let completed = "\(values.count)/\(VPSSample.attempts)"
-        return LabeledContent(lang.text(title), value: median + " · " + completed)
-            .help(lang.text("Median of successful attempts · completed/attempted"))
-    }
-}
-
-private struct VPSEditor: View {
-    @Environment(\.appLanguage) private var lang
-    @Environment(\.dismiss) private var dismiss
-    let store: VPSStore
-    let existing: VPSEndpoint?
-    @ViewState private var name = ""
-    @ViewState private var host = ""
-    @ViewState private var port = ""
-    @ViewState private var login = ""
-    @ViewState private var error: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(lang.text(existing == nil ? "Add VPS" : "Edit VPS")).font(.title2.bold())
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 9) {
-                field("Host", $host, "example.com")
-                field("Name", $name, lang.text("Optional"))
-                field("SSH user", $login, lang.text("SSH configuration"))
-                field("Port", $port, lang.text("SSH configuration or 22"))
-                GridRow {
-                    Text(lang.text("Test target"))
-                    Text(verbatim: "speed.cloudflare.com").foregroundStyle(.secondary)
-                }
-            }
-            Text(lang.text("Each test checks Ping and TCP, then transfers 4 MiB four times in each direction through SSH."))
-                .font(.caption).foregroundStyle(.secondary)
-            if let error { Text(lang.text(error)).foregroundStyle(.red).font(.caption) }
-            HStack {
-                Spacer()
-                Button(lang.text("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(lang.text("Save")) { save() }.keyboardShortcut(.defaultAction)
-            }
-        }.padding(22).frame(width: 400)
-        .onAppear {
-            if let existing {
-                name = existing.name; host = existing.host; port = existing.port.map(String.init) ?? ""
-                login = existing.user ?? ""
-            }
-        }
-    }
-
-    private func field(_ label: String, _ text: Binding<String>, _ hint: String) -> some View {
-        GridRow { Text(lang.text(label)); TextField("", text: text, prompt: Text(verbatim: hint)).accessibilityLabel(lang.text(label)) }
-    }
-
-    private func save() {
-        do {
-            let number = UInt16(port)
-            guard port.isEmpty || number != nil else { throw VPSEndpoint.Validation.invalidEndpoint }
-            let target = try VPSEndpoint(name: name, host: host, port: number, user: login)
-            if store.save(target, replacing: existing) { dismiss() }
-            else { error = "This server already exists." }
-        } catch { self.error = "Check the host, SSH user and port (1–65535)." }
     }
 }

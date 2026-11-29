@@ -155,24 +155,77 @@ public enum NetworkDiagnostics {
     }
 }
 
+public struct VPSTestTarget: Codable, Equatable, Sendable {
+    public static let standard = VPSTestTarget(base: URL(string: "https://speed.cloudflare.com")!)
+    private let base: URL
+    public var address: String { String(base.absoluteString.dropFirst("https://".count)) }
+    public var host: String { base.host! }
+    var forwardingAddress: String {
+        let name = host.contains(":") && !host.hasPrefix("[") ? "[" + host + "]" : host
+        return name + ":" + String(base.port ?? 443)
+    }
+    var downloadURL: String { base.appendingPathComponent("__down").absoluteString + "?bytes=" + String(VPSDiagnostics.bytes) }
+    var uploadURL: String { base.appendingPathComponent("__up").absoluteString }
+
+    private init(base: URL) { self.base = base }
+
+    public init(_ input: String) throws {
+        let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let absolute = value.contains("://") ? value : "https://" + value
+        guard !value.isEmpty, var parts = URLComponents(string: absolute), parts.scheme?.lowercased() == "https",
+              let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil, parts.query == nil,
+              parts.fragment == nil, (1...65535).contains(parts.port ?? 443),
+              !absolute.contains("%"), !absolute.contains("\\"),
+              parts.path.utf8.allSatisfy({ VPSEndpoint.alphanumeric($0) || [45, 46, 47, 95, 126].contains($0) }),
+              !parts.path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }),
+              VPSEndpoint.normalizedHost(host) != nil else { throw VPSEndpoint.Validation.invalidTarget }
+        parts.scheme = "https"
+        parts.host = host.lowercased()
+        if parts.port == 443 { parts.port = nil }
+        while parts.path.hasSuffix("/") { parts.path.removeLast() }
+        guard let url = parts.url else { throw VPSEndpoint.Validation.invalidTarget }
+        base = url
+    }
+
+    public init(from decoder: Decoder) throws {
+        try self.init(decoder.singleValueContainer().decode(String.self))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var field = encoder.singleValueContainer()
+        try field.encode(address)
+    }
+}
+
 public struct VPSEndpoint: Codable, Identifiable, Equatable, Sendable {
     public let name: String
     public let host: String
     public let port: UInt16?
     public let user: String?
+    public let testTarget: VPSTestTarget
     public var id: String {
         let address = host.contains(":") ? "[\(host)]" : host
         return (user.map { $0 + "@" } ?? "") + address + (port.map { ":\($0)" } ?? "")
     }
 
-    public init(name: String = "", host: String, port: UInt16? = nil, user: String = "") throws {
+    public init(name: String = "", host: String, port: UInt16? = nil, user: String = "", testTarget: VPSTestTarget = .standard) throws {
         let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let login = user.trimmingCharacters(in: .whitespacesAndNewlines)
-        var address = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if address.hasPrefix("["), address.hasSuffix("]") { address = String(address.dropFirst().dropLast()) }
         guard label.count <= 100, port != 0, login.utf8.count <= 64,
               login.utf8.allSatisfy({ Self.alphanumeric($0) || [45, 95, 46].contains($0) }),
-              !login.hasPrefix("-") else { throw Validation.invalidEndpoint }
+              !login.hasPrefix("-"), let address = Self.normalizedHost(host) else { throw Validation.invalidEndpoint }
+        self.name = label.isEmpty ? address : label
+        self.host = address
+        self.user = login.isEmpty ? nil : login
+        self.port = port
+        self.testTarget = testTarget
+    }
+
+    public enum Validation: Error { case invalidEndpoint, invalidTarget }
+
+    fileprivate static func normalizedHost(_ host: String) -> String? {
+        var address = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if address.hasPrefix("["), address.hasSuffix("]") { address = String(address.dropFirst().dropLast()) }
         if let address6 = IPv6Address(address) {
             address = String(describing: address6)
         } else {
@@ -180,27 +233,23 @@ public struct VPSEndpoint: Codable, Identifiable, Equatable, Sendable {
             guard address.utf8.count <= 253, labels.allSatisfy({ part in
                 (1...63).contains(part.count) && part.first != "-" && part.last != "-" &&
                     part.utf8.allSatisfy { Self.alphanumeric($0) || $0 == 45 }
-            }) else { throw Validation.invalidEndpoint }
+            }) else { return nil }
         }
-        self.name = label.isEmpty ? address : label
-        self.host = address
-        self.user = login.isEmpty ? nil : login
-        self.port = port
+        return address
     }
 
-    public enum Validation: Error { case invalidEndpoint }
-
-    private static func alphanumeric(_ c: UInt8) -> Bool {
+    fileprivate static func alphanumeric(_ c: UInt8) -> Bool {
         (65...90).contains(c) || (97...122).contains(c) || (48...57).contains(c)
     }
 
-    private enum CodingKeys: String, CodingKey { case name, host, port, user }
+    private enum CodingKeys: String, CodingKey { case name, host, port, user, testTarget }
 
     public init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         try self.init(name: fields.decode(String.self, forKey: .name), host: fields.decode(String.self, forKey: .host),
                       port: fields.decodeIfPresent(UInt16.self, forKey: .port),
-                      user: fields.decodeIfPresent(String.self, forKey: .user) ?? "")
+                      user: fields.decodeIfPresent(String.self, forKey: .user) ?? "",
+                      testTarget: fields.decodeIfPresent(VPSTestTarget.self, forKey: .testTarget) ?? .standard)
     }
 
     var sshDestination: [String] {
@@ -218,6 +267,11 @@ public struct VPSSample: Identifiable, Codable, Sendable {
     public let downloadMbps: [Double]?
     public let uploadMbps: [Double]?
     public let transferIssue: String?
+    public var testTarget: String?
+    public var ping: VPSPing?
+    public var downloadTimeouts: Int?
+    public var uploadTimeouts: Int?
+    public var routes: [VPSRouteReading]?
     public static let attempts = 4
 
     public static func median(_ values: [Double]) -> Double? {
@@ -227,9 +281,54 @@ public struct VPSSample: Identifiable, Codable, Sendable {
     }
 }
 
+public struct VPSRouteReading: Identifiable, Codable, Sendable {
+    public let name: String
+    public let kind: String
+    public let port: UInt16
+    public var downloads: [Double]?
+    public var uploads: [Double]?
+    public var downloadTimeouts: Int?
+    public var uploadTimeouts: Int?
+    public let attempts: Int?
+    public var id: String { name }
+}
+
+public struct VPSPing: Codable, Sendable {
+    public let received: Int
+    public let sent: Int
+    public var loss: Double { 100 * Double(sent - received) / Double(sent) }
+
+    init?(summary: String) {
+        let pattern = #/(\d+) (?:packets? )?transmitted,\s*(\d+) (?:packets? )?received/#
+        guard let match = summary.firstMatch(of: pattern),
+              let sent = Int(match.1), sent > 0,
+              let received = Int(match.2), (0...sent).contains(received) else { return nil }
+        self.sent = sent
+        self.received = received
+    }
+}
+
+public struct VPSTransferFlow: Decodable, Equatable, Sendable {
+    public enum Direction: String, Decodable, Sendable { case upload, download }
+    public let route: String?
+    public let direction: Direction
+}
+
+public struct VPSRouteProbe: Sendable {
+    public let script: URL
+    public let engine: URL
+    public let profile: URL
+    public init(script: URL, engine: URL, profile: URL) {
+        self.script = script
+        self.engine = engine
+        self.profile = profile
+    }
+}
+
 public enum VPSDiagnostics {
     // Ignore stdout on background SSH masters so their lifetime cannot hold our read pipe open.
-    private static func run(_ path: String, _ arguments: [String], timeout: TimeInterval, capture: Bool = true) async -> (Int32, String)? {
+    private static func run(_ path: String, _ arguments: [String], timeout: TimeInterval, capture: Bool = true,
+                            onLine: (@Sendable (Data) -> Bool)? = nil) async -> (Int32, String)? {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
                 let process = Process(), pipe = Pipe()
@@ -245,7 +344,23 @@ public enum VPSDiagnostics {
                 do { try process.run() } catch { continuation.resume(returning: nil); return }
                 let deadline = DispatchWorkItem { if process.isRunning { process.terminate() } }
                 DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: deadline)
-                let data = capture ? pipe.fileHandleForReading.readDataToEndOfFile() : Data()
+                var data = Data()
+                if let onLine {
+                    var pending = Data()
+                    while true {
+                        let chunk = pipe.fileHandleForReading.availableData
+                        if chunk.isEmpty { break }
+                        pending.append(chunk)
+                        while let end = pending.firstIndex(of: 10) {
+                            let line = Data(pending[..<end])
+                            pending.removeSubrange(...end)
+                            if !onLine(line) { data.append(line); data.append(10) }
+                        }
+                    }
+                    data.append(pending)
+                } else if capture {
+                    data = pipe.fileHandleForReading.readDataToEndOfFile()
+                }
                 process.waitUntilExit()
                 deadline.cancel()
                 continuation.resume(returning: (process.terminationStatus, String(decoding: data, as: UTF8.self)))
@@ -253,41 +368,11 @@ public enum VPSDiagnostics {
         }
     }
 
-    static func packetLoss(_ summary: String) -> Double? {
-        guard let match = summary.range(of: #"[\d.]+(?=% packet loss)"#, options: .regularExpression),
-              let loss = Double(summary[match]), (0...100).contains(loss) else { return nil }
-        return loss
-    }
-
-    private static func ping(_ host: String) async -> Double? {
+    private static func ping(_ host: String) async -> VPSPing? {
         let ipv6 = IPv6Address(host) != nil
-        let arguments = ["-n", "-q", "-c", "4"] + (ipv6 ? [] : ["-t", "6"]) + [host]
-        let result = await run(ipv6 ? "/sbin/ping6" : "/sbin/ping", arguments, timeout: 16)
-        return result.flatMap { packetLoss($0.1) }
-    }
-
-    private static func connect(host: String, port: UInt16) async -> Double? {
-        await withCheckedContinuation { continuation in
-            let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
-            let queue = DispatchQueue(label: "Concertino.VPS.connect")
-            let start = ProcessInfo.processInfo.systemUptime
-            // State callbacks and the deadline are serialized on the connection queue.
-            let expiry = DispatchWorkItem { connection.cancel() }
-            connection.stateUpdateHandler = { state in
-                let result: Double?
-                switch state {
-                case .ready: result = (ProcessInfo.processInfo.systemUptime - start) * 1000
-                case .failed, .cancelled: result = nil
-                default: return
-                }
-                connection.stateUpdateHandler = nil
-                expiry.cancel()
-                connection.cancel()
-                continuation.resume(returning: result)
-            }
-            connection.start(queue: queue)
-            queue.asyncAfter(deadline: .now() + 5, execute: expiry)
-        }
+        let arguments = ["-n", "-q", "-c", "25", "-i", "0.3"] + (ipv6 ? [] : ["-W", "1000"]) + [host]
+        let result = await run(ipv6 ? "/sbin/ping6" : "/sbin/ping", arguments, timeout: 20)
+        return result.flatMap { VPSPing(summary: $0.1) }
     }
 
     static let bytes = 4 * 1024 * 1024
@@ -300,7 +385,9 @@ public enum VPSDiagnostics {
         return count * 8 / elapsed / 1_000_000
     }
 
-    private static func transfer(socket: String, uploading file: URL? = nil) async -> Double? {
+    private enum TransferResult { case success(Double), timeout, failed }
+
+    private static func transfer(socket: String, target: VPSTestTarget, uploading file: URL? = nil) async -> TransferResult {
         var args = ["--disable", "--silent", "--globoff", "--proto", "=https", "--noproxy", "*",
                     "--unix-socket", socket, "--connect-timeout", "5", "--max-time", "15", "--max-filesize", String(bytes),
                     "--output", "/dev/null"]
@@ -310,9 +397,10 @@ public enum VPSDiagnostics {
         } else {
             args += ["--write-out", "%{http_code} %{size_download} %{time_total}"]
         }
-        args += ["--url", file == nil ? "https://speed.cloudflare.com/__down?bytes=\(bytes)" : "https://speed.cloudflare.com/__up"]
-        guard let result = await run("/usr/bin/curl", args, timeout: 17) else { return nil }
-        return transferRate(status: result.0, report: result.1)
+        args += ["--url", file == nil ? target.downloadURL : target.uploadURL]
+        guard let result = await run("/usr/bin/curl", args, timeout: 17) else { return .failed }
+        if result.0 == 28 { return .timeout }
+        return transferRate(status: result.0, report: result.1).map(TransferResult.success) ?? .failed
     }
 
     // Resolve HostName and Port the same way as the user's existing OpenSSH login.
@@ -330,10 +418,13 @@ public enum VPSDiagnostics {
     private struct Transfers {
         var downloads: [Double]?
         var uploads: [Double]?
+        var downloadTimeouts = 0
+        var uploadTimeouts = 0
         var issue: String?
     }
 
-    private static func measureTransfers(_ target: VPSEndpoint, config: [String]) async -> Transfers {
+    private static func measureTransfers(_ target: VPSEndpoint, config: [String],
+                                         onFlow: @Sendable (VPSTransferFlow?) -> Void) async -> Transfers {
         // sockaddr_un has a short path limit on macOS. Only this user can access either socket.
         let dir = URL(fileURLWithPath: "/private/tmp").appendingPathComponent("concertino-" + UUID().uuidString)
         let file = dir.appendingPathComponent("payload")
@@ -356,38 +447,85 @@ public enum VPSDiagnostics {
         // Control operations use only our private master, never an existing multiplexed session.
         let mux = ["-F", "/dev/null", "-S", control, "-O"]
         let destination = ["--", target.host]
-        let forward = mux + ["forward", "-L", socket + ":speed.cloudflare.com:443"] + destination
+        let forward = mux + ["forward", "-L", socket + ":" + target.testTarget.forwardingAddress] + destination
         var result = Transfers()
         if await run(ssh, forward, timeout: 5)?.0 == 0 {
             result.downloads = []; result.uploads = []
             for _ in 0..<VPSSample.attempts {
-                if let value = await transfer(socket: socket) { result.downloads?.append(value) }
-                if let value = await transfer(socket: socket, uploading: file) { result.uploads?.append(value) }
+                onFlow(VPSTransferFlow(route: nil, direction: .download))
+                switch await transfer(socket: socket, target: target.testTarget) {
+                case .success(let rate): result.downloads?.append(rate)
+                case .timeout: result.downloadTimeouts += 1
+                case .failed: break
+                }
+                onFlow(VPSTransferFlow(route: nil, direction: .upload))
+                switch await transfer(socket: socket, target: target.testTarget, uploading: file) {
+                case .success(let rate): result.uploads?.append(rate)
+                case .timeout: result.uploadTimeouts += 1
+                case .failed: break
+                }
             }
+            onFlow(nil)
             if result.downloads?.isEmpty == true, result.uploads?.isEmpty == true {
-                result.issue = "No transfer to Cloudflare completed through this server."
+                result.issue = "No transfer to the test target completed through this server."
             }
         } else { result.issue = "SSH forwarding is unavailable on this server." }
         _ = await run(ssh, mux + ["exit"] + destination, timeout: 3)
         return result
     }
 
-    public static func test(_ target: VPSEndpoint) async -> VPSSample {
-        await test(target, sshConfiguration: nil)
+    private static func probeRoutes(_ mode: String, target: VPSTestTarget, hosts: [String], probe: VPSRouteProbe, timeout: TimeInterval,
+                                    onFlow: (@Sendable (VPSTransferFlow?) -> Void)? = nil) async -> [VPSRouteReading]? {
+        let args = [probe.script.path, mode, probe.profile.path, probe.engine.path, target.downloadURL, target.uploadURL] + hosts
+        let result = await run("/usr/bin/ruby", args, timeout: timeout, onLine: { line in
+            guard let flow = try? JSONDecoder().decode(VPSTransferFlow.self, from: line) else { return false }
+            onFlow?(flow)
+            return true
+        })
+        onFlow?(nil)
+        guard let (code, output) = result, code == 0,
+              let rows = try? JSONDecoder().decode([VPSRouteReading].self, from: Data(output.utf8)) else { return nil }
+        return rows.sorted { ($0.kind, $0.name) < ($1.kind, $1.name) }
     }
 
-    static func test(_ target: VPSEndpoint, sshConfiguration: URL?) async -> VPSSample {
+    public static func routes(_ target: VPSEndpoint, probe: VPSRouteProbe?) async -> [VPSRouteReading] {
+        guard let probe else { return [] }
+        let settings = await run("/usr/bin/ssh", ["-G"] + target.sshDestination, timeout: 4)
+        let resolved = destination(settings?.1 ?? "", for: target)
+        return await probeRoutes("list", target: target.testTarget, hosts: [target.host, resolved.host], probe: probe, timeout: 5) ?? []
+    }
+
+    public static func test(_ target: VPSEndpoint, probe: VPSRouteProbe? = nil,
+                            onFlow: @escaping @Sendable (VPSTransferFlow?) -> Void = { _ in },
+                            onPing: @escaping @Sendable (VPSPing?) async -> Void = { _ in }) async -> VPSSample {
+        await test(target, sshConfiguration: nil, probe: probe, onFlow: onFlow, onPing: onPing)
+    }
+
+    static func test(_ target: VPSEndpoint, sshConfiguration: URL?, probe: VPSRouteProbe? = nil,
+                     onFlow: @escaping @Sendable (VPSTransferFlow?) -> Void = { _ in },
+                            onPing: @escaping @Sendable (VPSPing?) async -> Void = { _ in }) async -> VPSSample {
         let config = sshConfiguration.map { ["-F", $0.path] } ?? []
         let date = Date()
         let settings = await run("/usr/bin/ssh", config + ["-G"] + target.sshDestination, timeout: 4)
         let resolved = destination(settings?.1 ?? "", for: target)
-        async let loss = ping(resolved.host)
-        var timings: [Double] = []
-        for _ in 0..<VPSSample.attempts {
-            if let time = await connect(host: resolved.host, port: resolved.port) { timings.append(time) }
+        async let pingReading: VPSPing? = {
+            let value = await ping(resolved.host)
+            await onPing(value)
+            return value
+        }()
+        let hosts = [target.host, resolved.host]
+        if let probe, let paths = await probeRoutes("list", target: target.testTarget, hosts: hosts, probe: probe, timeout: 5), !paths.isEmpty {
+            let readings = await probeRoutes("measure", target: target.testTarget, hosts: hosts, probe: probe, timeout: Double(paths.count * VPSSample.attempts * 32 + 20), onFlow: onFlow)
+            let hasMeasurements = readings?.contains { !($0.downloads ?? []).isEmpty || !($0.uploads ?? []).isEmpty } == true
+            let packets = await pingReading
+            return VPSSample(id: date, pingLoss: packets?.loss, tcpMilliseconds: [], downloadMbps: nil, uploadMbps: nil,
+                             transferIssue: hasMeasurements ? nil : "The configured proxy routes could not be tested.",
+                             testTarget: target.testTarget.address, ping: packets, routes: readings?.isEmpty == false ? readings : paths)
         }
-        let rates = await measureTransfers(target, config: config)
-        return await VPSSample(id: date, pingLoss: loss, tcpMilliseconds: timings, downloadMbps: rates.downloads,
-                               uploadMbps: rates.uploads, transferIssue: rates.issue)
+        let rates = await measureTransfers(target, config: config, onFlow: onFlow)
+        let packets = await pingReading
+        return VPSSample(id: date, pingLoss: packets?.loss, tcpMilliseconds: [], downloadMbps: rates.downloads,
+                         uploadMbps: rates.uploads, transferIssue: rates.issue, testTarget: target.testTarget.address, ping: packets,
+                         downloadTimeouts: rates.downloadTimeouts, uploadTimeouts: rates.uploadTimeouts)
     }
 }

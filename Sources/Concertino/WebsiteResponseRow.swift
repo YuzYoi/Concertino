@@ -51,7 +51,7 @@ struct WebsiteResponseRow: View {
                 }
                 Text(lang.text(site.name)).lineLimit(1)
             }.frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 5) {
+            HStack(spacing: 3) {
                 Circle().fill(dot).frame(width: 7, height: 7)
                     .overlay { Circle().strokeBorder(.primary.opacity(0.14), lineWidth: 0.5) }
                 Text(verbatim: "9999").monospacedDigit().fixedSize().hidden()

@@ -249,19 +249,40 @@ private enum LibraryChecks {
                   recent("2026-11-30") == nil && recent("2026-11-29", number: "192.0.2.7") == nil, "ISC coverage and observation window")
         try check(ReputationIndex(data: Data("<html>unavailable</html>".utf8)) == nil &&
                   IPRisk(listings: nil, dropped: nil).finding == nil, "failed feeds do not clear reputation")
+        let oldRun = try JSONDecoder().decode(VPSSample.self, from: Data(#"{"id":1,"pingLoss":8,"tcpMilliseconds":[2]}"#.utf8))
+        try check(oldRun.routes == nil && oldRun.pingLoss == 8, "old VPS results remain readable for log migration")
+        let metadata = try JSONDecoder().decode(VPSRouteReading.self, from: Data(#"{"name":"Test","kind":"AnyTLS","port":9443}"#.utf8))
+        try check(metadata.downloads == nil && metadata.uploads == nil, "configured routes are available before measuring")
         let target = try VPSEndpoint(host: " Example.COM ")
         try check(target.name == "example.com" && target.sshDestination == ["--", "example.com"], "host-only SSH defaults")
         let named = try VPSEndpoint(name: "VPS", host: "[::1]", port: 2222, user: "alice")
         let decoded = try JSONDecoder().decode(VPSEndpoint.self, from: JSONEncoder().encode(named))
         try check(named == decoded && named.id == "alice@[::1]:2222", "IPv6 endpoint round trip")
+        let oldEndpoint = try JSONDecoder().decode(VPSEndpoint.self, from: Data(#"{"name":"VPS","host":"example.org"}"#.utf8))
+        try check(oldEndpoint.testTarget == .standard && oldEndpoint.testTarget.downloadURL == "https://speed.cloudflare.com/__down?bytes=4194304",
+                  "preexisting endpoints use the default speed test")
+        let custom = try VPSTestTarget("https://speed.example.org:8443/check/")
+        let edited = try VPSEndpoint(host: oldEndpoint.host, testTarget: custom)
+        let restored = try JSONDecoder().decode(VPSEndpoint.self, from: JSONEncoder().encode(edited))
+        try check(restored == edited && restored.id == oldEndpoint.id &&
+                  custom.forwardingAddress == "speed.example.org:8443" &&
+                  custom.downloadURL == "https://speed.example.org:8443/check/__down?bytes=4194304" &&
+                  custom.uploadURL == "https://speed.example.org:8443/check/__up", "custom destination round trip and exact requests")
+        let ipv6Target = try VPSTestTarget("https://[2001:db8::1]:8443")
+        try check(ipv6Target.forwardingAddress == "[2001:db8::1]:8443", "IPv6 forwarding destination with an explicit port")
+        for invalid in ["http://test.example", "user:pass@test.example", "test.example:70000", "test.example?query", "test.example#fragment", "test.example/../x"] {
+            try check((try? VPSTestTarget(invalid)) == nil, "reject invalid test target")
+        }
         for host in ["", "-o", "alice@host", "a/b", "a b", "x:y", "ssh://example.com", "a..b"] {
             try check((try? VPSEndpoint(host: host)) == nil, "invalid server entry")
         }
         let resolved = VPSDiagnostics.destination("hostname 192.0.2.1\nport 2222\n", for: target)
         try check(resolved.host == "192.0.2.1" && resolved.port == 2222, "honor SSH alias and port")
-        try check(VPSDiagnostics.packetLoss("4 packets transmitted, 3 received, 25.0% packet loss") == 25 &&
-                  VPSDiagnostics.packetLoss("4 transmitted, 0 received, 100.0% packet loss") == 100 &&
-                  VPSDiagnostics.packetLoss("unknown host") == nil, "separate loss from unavailable ping")
+        let lossy = VPSPing(summary: "25 packets transmitted, 21 packets received, 16.0% packet loss")
+        let short = VPSPing(summary: "4 transmitted, 0 received, 100.0% packet loss")
+        try check(lossy?.received == 21 && lossy?.sent == 25 && lossy?.loss == 16 && short?.loss == 100 &&
+                  VPSPing(summary: "0 packets transmitted, 0 received") == nil &&
+                  VPSPing(summary: "unknown host") == nil, "show actual reply counts and distinguish unavailable ping")
         try check(VPSDiagnostics.transferRate(status: 0, report: "200 4194304 1") == 33.554432 &&
                   VPSDiagnostics.transferRate(status: 28, report: "200 4194304 15") == nil &&
                   VPSDiagnostics.transferRate(status: 0, report: "200 1024 0.1") == nil &&

@@ -28,8 +28,6 @@ struct SessionListView: View {
     let project: Project?
     @EnvironmentObject private var store: AppStore
     @FocusState private var searchFocused: Bool
-    @ViewState private var git: GitTree?
-    @ViewState private var showingGit = false
     private var route: Route { project.map { .project($0.path) } ?? .chats }
     private var agents: [Agent] { Agent.allCases.filter { project?.agents.contains($0) ?? true } }
     private var search: Binding<String> {
@@ -50,22 +48,23 @@ struct SessionListView: View {
                 && (query.isEmpty || s.title.localizedCaseInsensitiveContains(query) || s.uuid.localizedCaseInsensitiveContains(query))
         }
     }
+    private func choice<Value: Equatable>(_ title: String, _ value: Value, in selection: Binding<Value>) -> some View {
+        Toggle(title, isOn: Binding(get: { selection.wrappedValue == value },
+                                    set: { _ in selection.wrappedValue = value }))
+    }
+
     private var filterMenu: some View {
         Menu {
             Section(lang.text("Agent")) {
-                Picker(lang.text("Agent"), selection: filter.agent) {
-                    Text(lang.text("All agents")).tag(nil as Agent?)
-                    ForEach(agents, id: \.self) { agent in
-                        Text(agent.name).tag(Optional(agent))
-                    }
-                }.pickerStyle(.inline).labelsHidden()
+                choice(lang.text("All agents"), nil, in: filter.agent)
+                ForEach(agents, id: \.self) { agent in
+                    choice(agent.name, Optional(agent), in: filter.agent)
+                }
             }
             Section(lang.text("Status")) {
-                Picker(lang.text("Status"), selection: filter.status) {
-                    ForEach(SessionFilter.Status.allCases, id: \.self) { status in
-                        Text(lang.text(status.rawValue)).tag(status)
-                    }
-                }.pickerStyle(.inline).labelsHidden()
+                ForEach(SessionFilter.Status.allCases, id: \.self) { status in
+                    choice(lang.text(status.rawValue), status, in: filter.status)
+                }
             }
             Toggle(lang.text("Include subagents"), isOn: filter.includesSubagents)
         } label: {
@@ -89,10 +88,6 @@ struct SessionListView: View {
                     Image(systemName: project.map { $0.agents.count > 1 ? "link" : "folder" } ?? "bubble.left.and.bubble.right").foregroundStyle(.secondary)
                     Text(project?.name ?? lang.text("Chats")).font(.system(size: 27, weight: .semibold))
                     Spacer()
-                    if let git {
-                        Button(lang.text("Git tree")) { showingGit = true }.controlSize(.small)
-                            .popover(isPresented: $showingGit) { GitBrowser(tree: git) }
-                    }
                 }
                 if let project, !project.path.isEmpty {
                     Text(displayPath(project.path)).font(.callout).foregroundStyle(.secondary)
@@ -132,55 +127,6 @@ struct SessionListView: View {
             }
         }.frame(maxWidth: 690).padding(.horizontal, 34).padding(.top, 18).padding(.bottom, 18)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .task(id: project?.path) {
-                guard let project else { return }
-                let result = await Task.detached { GitTree.read(at: project.path) }.value
-                if !Task.isCancelled { git = result }
-            }
-    }
-}
-
-private struct GitBrowser: View {
-    @Environment(\.appLanguage) private var lang
-    let tree: GitTree
-    @ViewState private var stack: [GitTree.Item] = []
-    @ViewState private var items: [GitTree.Item] = []
-    @ViewState private var isWorktrees = false
-    private var object: String { stack.last?.object ?? "HEAD" }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Picker(lang.text("Git tree"), selection: $isWorktrees) {
-                Text(lang.text("Files at HEAD")).tag(false)
-                Text(lang.text("Worktrees")).tag(true)
-            }.labelsHidden().pickerStyle(.segmented)
-            if isWorktrees {
-                List(tree.worktrees, id: \.self) { worktree in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Label(worktree.branch, systemImage: "arrow.triangle.branch")
-                        Text(displayPath(worktree.path)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                    }.padding(.vertical, 3)
-                }
-            } else {
-                HStack {
-                    Button { stack.removeLast() } label: { Image(systemName: "chevron.backward") }.disabled(stack.isEmpty)
-                    Text((["HEAD"] + stack.map(\.name)).joined(separator: " / ")).lineLimit(1).truncationMode(.head)
-                }.font(.caption)
-                if items.isEmpty {
-                    ContentUnavailableView(lang.text("No committed files"), systemImage: "folder")
-                } else {
-                    List(items, id: \.self) { item in
-                        if item.isFolder {
-                            Button { stack.append(item) } label: { Label(item.name, systemImage: "folder") }.buttonStyle(.plain)
-                        } else { Label(item.name, systemImage: "doc").foregroundStyle(.secondary) }
-                    }
-                }
-            }
-        }.padding(16).frame(width: 365, height: 325)
-            .task(id: object) {
-                let oid = object
-                let result = await Task.detached { tree.items(in: oid) ?? [] }.value
-                if !Task.isCancelled { items = result }
-            }
     }
 }
 

@@ -5,6 +5,7 @@ enum DetailLayout {
     // The refresh control's center and the network content edge share this inset.
     static let trailingControlCenter: CGFloat = 30
     static let refreshWidth: CGFloat = 24
+    static let networkControlSize: CGFloat = 28
 }
 
 enum Surface {
@@ -142,8 +143,19 @@ struct LibraryView: View {
     private func refresh() {
         let now = ProcessInfo.processInfo.systemUptime
         if !reduceMotion, now - refreshSpinStart >= Self.refreshSpinDuration { refreshSpinStart = now }
-        if store.route == .ip { ipRevision += 1 }
-        store.refresh()
+        switch page {
+        case .root(.ip): ipRevision += 1
+        case .root(.vps): vps.refresh()
+        default: store.refresh()
+        }
+    }
+
+    private var refreshDisabled: Bool {
+        switch page {
+        case .root(.ip): return false
+        case .root(.vps): return vps.servers.isEmpty || vps.testing != nil
+        default: return store.loading
+        }
     }
 
     private var refreshGlyph: some View {
@@ -278,13 +290,11 @@ struct LibraryView: View {
                     }
                     Text(lang.text(crumb)).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                     Spacer()
-                    if store.route != .vps {
-                        Button(action: refresh) {
-                            refreshGlyph.frame(width: DetailLayout.refreshWidth, height: 26)
-                        }
-                        .keyboardShortcut("r").buttonStyle(HeaderIconStyle()).disabled(store.route != .ip && store.loading)
-                        .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
+                    Button(action: refresh) {
+                        refreshGlyph.frame(width: DetailLayout.refreshWidth, height: 26)
                     }
+                    .keyboardShortcut("r").buttonStyle(HeaderIconStyle()).disabled(refreshDisabled)
+                    .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
                 }.padding(.leading, sidebar ? 20 : collapsedToggleLeading + toggleWidth + 10)
                     .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.refreshWidth / 2)
                     .frame(height: 2 * windowControlsCenterY)
@@ -369,8 +379,9 @@ struct LibraryView: View {
 
     @ViewBuilder private func rootPage(_ route: Route?) -> some View {
         switch route {
-        case .ip: NetworkIPView(measurements: ipMeasurements, revision: ipRevision, visible: store.libraryVisible, servers: vps.servers)
-        case .vps: NetworkVPSView(store: vps)
+        case .ip: NetworkIPView(measurements: ipMeasurements, revision: ipRevision, visible: store.libraryVisible,
+                                servers: vps.servers, equalColumns: !narrowDetail)
+        case .vps: NetworkVPSView(store: vps, visible: store.libraryVisible)
         case .profile(let agent): ProfileView(agent: agent)
         case .chats: SessionListView(project: nil)
         case .project(let path):
