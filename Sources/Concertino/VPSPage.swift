@@ -10,6 +10,7 @@ private struct VPSEditor: View {
     @ViewState private var host: String
     @ViewState private var port: String
     @ViewState private var login: String
+    @ViewState private var target: String
     @ViewState private var error: String?
 
     init(store: VPSStore, existing: VPSEndpoint?) {
@@ -18,6 +19,7 @@ private struct VPSEditor: View {
         _name = ViewState(initialValue: existing?.name ?? "")
         _host = ViewState(initialValue: existing?.host ?? "")
         _port = ViewState(initialValue: existing?.port.map(String.init) ?? "")
+        _target = ViewState(initialValue: (existing?.testTarget ?? .standard).address)
         _login = ViewState(initialValue: existing?.user ?? "")
     }
 
@@ -29,13 +31,15 @@ private struct VPSEditor: View {
                 field("Name", $name, lang.text("Optional"))
                 field("SSH user", $login, lang.text("SSH configuration"))
                 field("Port", $port, lang.text("SSH configuration or 22"))
-                GridRow {
-                    Text(lang.text("Test target"))
-                    Text(verbatim: "speed.cloudflare.com").foregroundStyle(.secondary)
-                }
+                field("Test target", $target, VPSTestTarget.standard.address)
+                    .help(lang.text("Use an HTTPS service with GET /__down and POST /__up endpoints."))
             }
             Text(lang.text("Refresh checks packet loss and transfers 4 MiB four times in each direction per route."))
                 .font(.caption).foregroundStyle(.secondary)
+            if !target.isEmpty, target != VPSTestTarget.standard.address {
+                Text(lang.text("Use an HTTPS service with GET /__down and POST /__up endpoints."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if let error { Text(lang.text(error)).foregroundStyle(.red).font(.caption) }
             HStack {
                 Spacer()
@@ -53,9 +57,11 @@ private struct VPSEditor: View {
         do {
             let number = UInt16(port)
             guard port.isEmpty || number != nil else { throw VPSEndpoint.Validation.invalidEndpoint }
-            let target = try VPSEndpoint(name: name, host: host, port: number, user: login)
+            let target = try VPSEndpoint(name: name, host: host, port: number, user: login, testTarget: VPSTestTarget(target))
             if store.save(target, replacing: existing) { dismiss() }
             else { error = "This server already exists." }
+        } catch VPSEndpoint.Validation.invalidTarget {
+            error = "Enter an HTTPS test target, such as speed.cloudflare.com."
         } catch { self.error = "Check the host, SSH user and port (1–65535)." }
     }
 }
@@ -87,7 +93,7 @@ struct NetworkVPSView: View {
                 Text(lang.text("Add a hostname, IP address or SSH alias to test a server from this Mac.")).foregroundStyle(.secondary)
             }
             ForEach(store.servers) { server in
-                VPSPanel(server: server, store: store, edit: { editor = .edit(server) }, remove: { removing = server })
+                VPSPanel(server: server, store: store, visible: visible, edit: { editor = .edit(server) }, remove: { removing = server })
             }
         }
         .onChange(of: visible, initial: true) { _, visible in
@@ -105,6 +111,7 @@ private struct VPSPanel: View {
     @Environment(\.appLanguage) private var lang
     let server: VPSEndpoint
     @ObservedObject var store: VPSStore
+    let visible: Bool
     let edit: () -> Void
     let remove: () -> Void
     @ViewState private var configured: [VPSRouteReading]?
@@ -112,11 +119,12 @@ private struct VPSPanel: View {
     var body: some View {
         let run = store.samples[server.id]
         let paths = run.map { $0.routes ?? [] } ?? configured
-        let loss = run?.pingLoss ?? store.losses[server.id]
+        let ping = run?.ping ?? store.pings[server.id]
+        let loss = ping?.loss ?? run?.pingLoss
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(verbatim: server.name).font(.headline)
-                Spacer()
+            NetworkHeading {
+                Text(verbatim: server.name).font(.headline).lineLimit(1).help(server.name)
+            } actions: {
                 if store.testing == server.id { ProgressView().controlSize(.small).accessibilityLabel(lang.text("Checking network")) }
                 Menu {
                     Button(lang.text("Edit"), action: edit)
@@ -124,13 +132,18 @@ private struct VPSPanel: View {
                 } label: {
                     Image(systemName: "ellipsis").frame(width: 26, height: 26)
                 }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(HeaderIconStyle()).fixedSize()
+                    .frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
                     .disabled(store.testing == server.id).help(lang.text("Server options"))
                     .accessibilityLabel(lang.text("Server options"))
             }
-            VPSRouteDiagram(server: server, routes: paths, loss: loss)
+            VPSRouteDiagram(server: server, routes: paths, loss: loss, flow: visible && store.testing == server.id ? store.flow : nil)
             HStack {
                 Text(lang.text("Ping loss")).foregroundStyle(.secondary)
                 Text(verbatim: loss.map(lang.percent) ?? "–").monospacedDigit()
+                if let ping {
+                    Text(lang.text("%@/%@ replies", String(ping.received), String(ping.sent)))
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
             }
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 7) {
                 GridRow {
@@ -142,15 +155,15 @@ private struct VPSPanel: View {
                     ForEach(paths) { route in
                         GridRow {
                             Text(verbatim: "\(route.kind) :\(route.port)").lineLimit(1).help(route.name)
-                            rate(route.downloads, attempts: route.attempts)
-                            rate(route.uploads, attempts: route.attempts)
+                            rate(route.downloads, attempts: route.attempts, timeouts: route.downloadTimeouts)
+                            rate(route.uploads, attempts: route.attempts, timeouts: route.uploadTimeouts)
                         }
                     }
                 } else {
                     GridRow {
                         Text(verbatim: paths == nil ? "–" : "SSH")
-                        rate(run?.downloadMbps, attempts: VPSSample.attempts)
-                        rate(run?.uploadMbps, attempts: VPSSample.attempts)
+                        rate(run?.downloadMbps, attempts: VPSSample.attempts, timeouts: run?.downloadTimeouts)
+                        rate(run?.uploadMbps, attempts: VPSSample.attempts, timeouts: run?.uploadTimeouts)
                     }
                 }
             }.font(.callout).monospacedDigit()
@@ -164,9 +177,19 @@ private struct VPSPanel: View {
         }
     }
 
-    private func rate(_ values: [Double]?, attempts: Int?) -> some View {
-        Text(verbatim: vpsRate(values, lang: lang))
-            .help(values.map { "\($0.count)/\(attempts ?? 0) · " + lang.text("Median of successful transfers") } ?? "–")
+    private func rate(_ values: [Double]?, attempts: Int?, timeouts: Int?) -> some View {
+        let measured = values != nil && attempts != nil
+        let empty = measured && values?.isEmpty == true
+        let title = empty ? lang.text(timeouts == attempts ? "Timed out" : "Failed") : vpsRate(values, lang: lang)
+        return VStack(alignment: .trailing, spacing: 2) {
+            Text(verbatim: title).foregroundStyle(empty ? Color.secondary : .primary)
+            if let values, let attempts {
+                let count = "\(values.count)/\(attempts)"
+                let detail = timeouts.flatMap { $0 > 0 && $0 < attempts ? lang.text("%@ timed out", String($0)) : nil }
+                Text(verbatim: [count, detail].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }.help(lang.text("Median of successful transfers"))
     }
 }
 

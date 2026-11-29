@@ -35,20 +35,20 @@ module VPSRoutes
     end.compact.uniq { |r| r['name'] }
   end
 
-  def transfer(port, user, upload)
-    url = upload ? 'https://speed.cloudflare.com/__up' : "https://speed.cloudflare.com/__down?bytes=#{BYTES}"
+  def transfer(port, user, upload, url)
     size = upload ? 'size_upload' : 'size_download'
-    args = ['/usr/bin/curl', '--disable', '--silent', '--noproxy', '', '--proxy', "http://127.0.0.1:#{port}",
+    args = ['/usr/bin/curl', '--disable', '--silent', '--globoff', '--noproxy', '', '--proxy', "http://127.0.0.1:#{port}",
             '--proxy-user', user, '--connect-timeout', '5', '--max-time', '15', '--max-filesize', BYTES.to_s,
             '--output', '/dev/null', '--write-out', "%{http_code} %{#{size}} %{time_total}"]
     args += ['--data-binary', "@#{upload}", '--header', 'Content-Type: application/octet-stream', '--header', 'Expect:'] if upload
     text, status = Open3.capture2(*args, '--url', url, err: File::NULL)
+    return :timeout if status.exitstatus == 28
     code, count, elapsed = text.split
     return unless status.success? && (200...300).cover?(code.to_i) && count.to_i == BYTES && elapsed.to_f.positive?
     BYTES * 8 / elapsed.to_f / 1_000_000
   end
 
-  def measure(nodes, profile, core)
+  def measure(nodes, profile, core, download_url, upload_url)
     raise 'Core unavailable' unless File.executable?(core)
     Dir.mktmpdir('concertino-vps-', '/private/tmp') do |dir|
       password = SecureRandom.hex(24)
@@ -88,7 +88,7 @@ module VPSRoutes
           end
         end
         raise 'Route unavailable' unless ready
-        results = nodes.map { |r| r.merge('downloads'=>[], 'uploads'=>[], 'attempts'=>ATTEMPTS) }
+        results = nodes.map { |r| r.merge('downloads'=>[], 'uploads'=>[], 'downloadTimeouts'=>0, 'uploadTimeouts'=>0, 'attempts'=>ATTEMPTS) }
         ATTEMPTS.times do |round|
           order = (0...nodes.count).to_a
           order.reverse! if round.odd?
@@ -96,8 +96,14 @@ module VPSRoutes
             port = listeners[i]['port']
             {'downloads'=>nil, 'uploads'=>payload}.each do |key,file|
               raise 'Parent exited' if Process.ppid == 1
-              v = transfer(port, "probe:#{password}", file)
-              results[i][key] << v if v
+              direction = file ? 'upload' : 'download'
+              yield({'route'=>nodes[i]['name'], 'direction'=>direction}) if block_given?
+              v = transfer(port, "probe:#{password}", file, file ? upload_url : download_url)
+              if v == :timeout
+                results[i][direction + 'Timeouts'] += 1
+              elsif v
+                results[i][key] << v
+              end
             end
           end
         end
@@ -115,9 +121,13 @@ end
 
 if __FILE__ == $PROGRAM_NAME
   begin
-    mode, profile, core, *hosts = ARGV
+    mode, profile, core, download_url, upload_url, *hosts = ARGV
     nodes = VPSRoutes.routes(profile, hosts.map(&:downcase))
-    puts JSON.generate(mode == 'measure' && !nodes.empty? ? VPSRoutes.measure(nodes, profile, core) : nodes)
+    STDOUT.sync = true
+    if mode == 'measure' && !nodes.empty?
+      nodes = VPSRoutes.measure(nodes, profile, core, download_url, upload_url) { |flow| puts JSON.generate(flow) }
+    end
+    puts JSON.generate(nodes)
   rescue StandardError
     exit 1
   end

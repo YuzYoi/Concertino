@@ -9,6 +9,21 @@ enum NetworkDestination: String, CaseIterable {
     var route: Route { self == .ip ? .ip : .vps }
 }
 
+struct NetworkHeading<Title: View, Actions: View>: View {
+    var pageTitle = false
+    @ViewBuilder let title: () -> Title
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        HStack(spacing: 8) {
+            title()
+            Spacer(minLength: 6)
+            HStack(spacing: 8) { actions() }
+                .padding(.trailing, -DetailLayout.networkControlSize / 2)
+        }.frame(height: pageTitle ? 34 : DetailLayout.networkControlSize)
+    }
+}
+
 struct NetworkPage<Actions: View, Content: View>: View {
     let destination: NetworkDestination
     @ViewBuilder let actions: () -> Actions
@@ -17,11 +32,13 @@ struct NetworkPage<Actions: View, Content: View>: View {
     var body: some View {
         DetailScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                HStack(spacing: 10) {
-                    Image(systemName: destination.symbol).foregroundStyle(.secondary).accessibilityHidden(true)
-                    Text(verbatim: destination.rawValue).font(.system(size: 27, weight: .semibold))
-                    Spacer()
-                    actions()
+                NetworkHeading(pageTitle: true) {
+                    HStack(spacing: 10) {
+                        Image(systemName: destination.symbol).foregroundStyle(.secondary).accessibilityHidden(true)
+                        Text(verbatim: destination.rawValue).font(.system(size: 27, weight: .semibold))
+                    }
+                } actions: {
+                    actions().frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
                 }
                 content()
             }
@@ -101,7 +118,6 @@ struct IPObservation {
 }
 
 struct IPAddressBlock: View {
-    private static let infoButtonSize: CGFloat = 28
     @Environment(\.appLanguage) private var lang
     let servers: [VPSEndpoint]
     let observations: [IPObservation]?
@@ -123,9 +139,9 @@ struct IPAddressBlock: View {
         let place = current?.place ?? IPPlace(country: assessment?.ipinfoCountry, city: assessment?.englishCity, language: .english)
         let typeSource = assessment?.typeSource ?? server.map { lang.text("Estimated from %@ in your VPS list.", $0.name) }
         return VStack(alignment: .leading, spacing: 3) {
-            HStack {
+            NetworkHeading {
                 Text(verbatim: "IPv4").font(.headline).foregroundStyle(.primary)
-                Spacer()
+            } actions: {
                 if entries.count > 1 {
                     Menu {
                         ForEach(entries, id: \.ip) { entry in
@@ -146,7 +162,7 @@ struct IPAddressBlock: View {
                 } label: {
                     Image(systemName: "info.circle")
                         .font(.system(size: 14))
-                        .frame(width: Self.infoButtonSize, height: Self.infoButtonSize)
+                        .frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
                 }
                 .buttonStyle(HeaderIconStyle()).disabled(assessment == nil)
                 .accessibilityLabel(lang.text("IP evidence")).help(lang.text("IP evidence"))
@@ -156,9 +172,6 @@ struct IPAddressBlock: View {
                     }
                 }
             }
-            // Center the trailing button on the content edge, directly under Refresh.
-            .padding(.trailing, -Self.infoButtonSize / 2)
-            .frame(height: 18)
             Text(verbatim: address).font(.system(.body, design: current == nil ? .default : .monospaced))
                 .foregroundStyle(current == nil ? Color.secondary : .primary)
                 .lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(address)
@@ -280,7 +293,6 @@ struct NetworkIPView: View {
         NetworkPage(destination: .ip) {
             if checking {
                 ProgressView().controlSize(.small).fixedSize()
-                    .frame(width: 0, alignment: .center)
                     .accessibilityLabel(lang.text("Checking network"))
             }
         } content: {

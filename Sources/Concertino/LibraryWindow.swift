@@ -5,6 +5,7 @@ enum DetailLayout {
     // The refresh control's center and the network content edge share this inset.
     static let trailingControlCenter: CGFloat = 30
     static let refreshWidth: CGFloat = 24
+    static let networkControlSize: CGFloat = 28
 }
 
 enum Surface {

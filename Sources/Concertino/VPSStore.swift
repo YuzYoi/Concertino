@@ -12,7 +12,8 @@ import ConcertinoCore
     @Published private var saved: Saved
     @Published private(set) var testing: String?
     @Published private(set) var samples: [String: VPSSample] = [:]
-    @Published private(set) var losses: [String: Double] = [:]
+    @Published private(set) var pings: [String: VPSPing] = [:]
+    @Published private(set) var flow: VPSTransferFlow?
     private let defaults: UserDefaults
     private let logURL: URL
     private let key = "network.vps.v1"
@@ -58,9 +59,9 @@ import ConcertinoCore
         if let old {
             guard testing != old.id, let index = saved.servers.firstIndex(of: old) else { return false }
             saved.servers[index] = server
-            if old.id != server.id {
+            if old.id != server.id || old.testTarget != server.testTarget {
                 samples[old.id] = nil
-                losses[old.id] = nil
+                pings[old.id] = nil
             }
         } else {
             saved.servers.append(server)
@@ -73,7 +74,7 @@ import ConcertinoCore
         guard testing != server.id else { return }
         saved.servers.removeAll { $0.id == server.id }
         samples[server.id] = nil
-        losses[server.id] = nil
+        pings[server.id] = nil
         saved.history[server.id] = nil
         updateLog { $0[server.id] = nil }
         persist()
@@ -97,7 +98,7 @@ import ConcertinoCore
     func beginVisit() {
         guard testing == nil else { return }
         samples = [:]
-        losses = [:]
+        pings = [:]
     }
 
     func refresh() {
@@ -107,12 +108,19 @@ import ConcertinoCore
         beginVisit()
         testing = first.id
         Task {
-            defer { testing = nil }
+            defer { flow = nil; testing = nil }
             for server in queue where servers.contains(server) {
                 testing = server.id
-                let sample = await VPSDiagnostics.test(server, probe: probe) { loss in
-                    await MainActor.run { self.losses[server.id] = loss }
+                let (events, updates) = AsyncStream<VPSTransferFlow?>.makeStream()
+                let activity = Task {
+                    for await event in events { flow = event }
                 }
+                let sample = await VPSDiagnostics.test(server, probe: probe, onFlow: { updates.yield($0) }) { ping in
+                    await MainActor.run { self.pings[server.id] = ping }
+                }
+                updates.finish()
+                await activity.value
+                flow = nil
                 samples[server.id] = sample
                 if !updateLog({ log in log[server.id] = Array(([sample] + (log[server.id] ?? [])).prefix(5)) }) {
                     saved.history[server.id] = Array(([sample] + (saved.history[server.id] ?? [])).prefix(5))

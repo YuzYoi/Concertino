@@ -48,22 +48,23 @@ struct SessionListView: View {
                 && (query.isEmpty || s.title.localizedCaseInsensitiveContains(query) || s.uuid.localizedCaseInsensitiveContains(query))
         }
     }
+    private func choice<Value: Equatable>(_ title: String, _ value: Value, in selection: Binding<Value>) -> some View {
+        Toggle(title, isOn: Binding(get: { selection.wrappedValue == value },
+                                    set: { _ in selection.wrappedValue = value }))
+    }
+
     private var filterMenu: some View {
         Menu {
             Section(lang.text("Agent")) {
-                Picker(lang.text("Agent"), selection: filter.agent) {
-                    Text(lang.text("All agents")).tag(nil as Agent?)
-                    ForEach(agents, id: \.self) { agent in
-                        Text(agent.name).tag(Optional(agent))
-                    }
-                }.pickerStyle(.inline).labelsHidden()
+                choice(lang.text("All agents"), nil, in: filter.agent)
+                ForEach(agents, id: \.self) { agent in
+                    choice(agent.name, Optional(agent), in: filter.agent)
+                }
             }
             Section(lang.text("Status")) {
-                Picker(lang.text("Status"), selection: filter.status) {
-                    ForEach(SessionFilter.Status.allCases, id: \.self) { status in
-                        Text(lang.text(status.rawValue)).tag(status)
-                    }
-                }.pickerStyle(.inline).labelsHidden()
+                ForEach(SessionFilter.Status.allCases, id: \.self) { status in
+                    choice(lang.text(status.rawValue), status, in: filter.status)
+                }
             }
             Toggle(lang.text("Include subagents"), isOn: filter.includesSubagents)
         } label: {

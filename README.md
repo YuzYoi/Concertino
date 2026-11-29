@@ -34,6 +34,6 @@
 
 ### VPS
 
-- Add a server by hostname, IP address or SSH alias. Its route diagram is always visible. Select Refresh to measure packet loss and upload and download speeds. Select a node or connection for details.
-- Concertino sends 25 pings to the server. For matching AnyTLS and VLESS routes in Clash Verge it measures each route separately. Other servers use an existing trusted SSH connection. Each direction uses four 4 MiB transfers to Cloudflare Speedtest and displays the median of completed transfers.
+- Add a server by hostname, IP address or SSH alias. Its route diagram is always visible. Select Refresh to measure packet loss and upload and download speeds. Select a node or connection for details. A small moving note shows the direction of the active transfer.
+- Concertino sends 25 pings to the server and counts replies. For matching AnyTLS and VLESS routes in Clash Verge it measures each route separately. Other servers use an existing trusted SSH connection. Each direction uses four 4 MiB transfers and shows the median of successful transfers, completion count and timeouts. Each server defaults to Cloudflare Speedtest and accepts a custom HTTPS target that supports GET `/__down?bytes=…` and POST `/__up`.
 - The page shows the current test. The last five results per server are kept in the local diagnostic log.
