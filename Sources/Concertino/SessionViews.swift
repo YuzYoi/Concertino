@@ -72,6 +72,7 @@ struct SessionListView: View {
             Image(systemName: "line.3.horizontal.decrease")
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(filter.wrappedValue == SessionFilter() ? Color.primary : Color.accentColor)
+                .frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
         }
         .menuStyle(.button).menuIndicator(.hidden).headerIconStyle().fixedSize()
         .frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
