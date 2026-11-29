@@ -203,3 +203,5 @@
 "%@ timed out" = "%@ 次逾時";
 "Transfers pass through the VPS to %@." = "資料透過 VPS 傳輸至 %@。";
 "No transfer to the test target completed through this server." = "透過這台伺服器至測速目標的傳輸皆未完成。";
+"Relay" = "中繼";
+"Concertino runs the tests on this Mac." = "Concertino 從這台 Mac 發起測速。";

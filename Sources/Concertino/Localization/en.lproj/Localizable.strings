@@ -203,3 +203,5 @@
 "%@ timed out" = "%@ timed out";
 "Transfers pass through the VPS to %@." = "Transfers pass through the VPS to %@.";
 "No transfer to the test target completed through this server." = "No transfer to the test target completed through this server.";
+"Relay" = "Relay";
+"Concertino runs the tests on this Mac." = "Concertino runs the tests on this Mac.";

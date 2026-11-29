@@ -203,3 +203,5 @@
 "%@ timed out" = "%@ 回タイムアウト";
 "Transfers pass through the VPS to %@." = "VPS を経由して %@ とデータを送受信します。";
 "No transfer to the test target completed through this server." = "このサーバーを経由する測定先への転送は、いずれも完了しませんでした。";
+"Relay" = "中継";
+"Concertino runs the tests on this Mac." = "Concertino はこの Mac から測定を行います。";
