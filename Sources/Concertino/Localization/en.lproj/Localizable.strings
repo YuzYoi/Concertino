@@ -69,6 +69,8 @@
 "Some usage records are incomplete" = "Some usage records are incomplete";
 "%@ tokens have no timestamp." = "%@ tokens have no timestamp.";
 "Token activity" = "Token activity";
+"Earlier weeks" = "Earlier weeks";
+"Later weeks" = "Later weeks";
 "Daily token usage" = "Daily token usage";
 "Reading history…" = "Reading history…";
 "Loading usage…" = "Loading usage…";

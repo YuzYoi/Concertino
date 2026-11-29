@@ -194,7 +194,7 @@ enum CodexSource {
                         isChild: meta["thread_source"] as? String == "subagent" || meta["source"] is [String: Any],
                         isSideChat: meta["attached_thread"] as? Bool == true, projectID: nil, sourceFile: file,
                         isProjectless: isProjectless))
-                } catch { index.issues.append(error.localizedDescription) }
+                } catch { continue }
             }
         }
         return index

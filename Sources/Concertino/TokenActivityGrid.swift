@@ -7,24 +7,18 @@ struct TokenActivityGrid: View {
     let tint: Color
     @ViewState private var width: CGFloat = 26 * ActivityGridLayout.pitch + ActivityGridLayout.labelWidth
 
+    @ViewState private var offset = 0
+
     var body: some View {
         let layout = ActivityGridLayout(width: width)
-        ActivityCalendar(activity: activity.recentWeeks(layout.weeks), tint: chartTint, layout: layout)
+        let oldest = activity.tokens.keys.min().flatMap { activity.dates.firstIndex(of: $0) } ?? activity.dates.count
+        let maxOffset = max(0, (activity.dates.count - oldest + 6) / 7 - layout.weeks)
+        let current = min(offset, maxOffset)
+        let calendar = activity.recentWeeks(layout.weeks, endingWeeksAgo: current)
+        ActivityCalendar(activity: calendar, tint: tint, environment: environment, layout: layout,
+                         offset: current, maxOffset: maxOffset, navigate: { offset = $0 })
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
-    }
-
-    private var chartTint: Color {
-        let rgb = tint.resolve(in: environment)
-        let luminance = 0.2126 * rgb.linearRed + 0.7152 * rgb.linearGreen + 0.0722 * rgb.linearBlue
-        // Leave enough contrast for the faintest occupied cell as well as the solid one.
-        let dark = environment.colorScheme == .dark
-        let target: Float = dark ? 0.30 : 0.22
-        guard dark ? luminance < target : luminance > target else { return tint }
-        let endpoint: Float = dark ? 1 : 0
-        let mix = (target - luminance) / (endpoint - luminance)
-        func channel(_ value: Float) -> Double { Double(value + (endpoint - value) * mix) }
-        return Color(.sRGBLinear, red: channel(rgb.linearRed), green: channel(rgb.linearGreen), blue: channel(rgb.linearBlue))
     }
 }
 
@@ -51,11 +45,29 @@ private struct ActivityCalendar: View {
     let activity: TokenActivity
     let tint: Color
     let layout: ActivityGridLayout
+    let offset: Int
+    let maxOffset: Int
+    let navigate: (Int) -> Void
+    private let borderStrength: Double
     private let thresholds: [Int]
 
-    init(activity: TokenActivity, tint: Color, layout: ActivityGridLayout) {
+    init(activity: TokenActivity, tint: Color, environment: EnvironmentValues, layout: ActivityGridLayout,
+         offset: Int, maxOffset: Int, navigate: @escaping (Int) -> Void) {
         self.activity = activity
-        self.tint = tint
+        self.offset = offset
+        self.maxOffset = maxOffset
+        self.navigate = navigate
+        let rgb = tint.resolve(in: environment)
+        let luminance = 0.2126 * rgb.linearRed + 0.7152 * rgb.linearGreen + 0.0722 * rgb.linearBlue
+        if environment.colorScheme == .dark, luminance < 0.30 {
+            let mix = (0.30 - luminance) / (1 - luminance)
+            func lift(_ value: Float) -> Double { Double(value + (1 - value) * mix) }
+            self.tint = Color(.sRGBLinear, red: lift(rgb.linearRed), green: lift(rgb.linearGreen), blue: lift(rgb.linearBlue))
+        } else {
+            self.tint = tint
+        }
+        // A graduated edge keeps very pale accents visible on white without changing their fill.
+        borderStrength = environment.colorScheme == .light ? max(0, Double(luminance) - 0.62) : 0
         self.layout = layout
         let positive = activity.tokens.values.filter { $0 > 0 }.sorted()
         thresholds = positive.isEmpty ? [] : [0.25, 0.50, 0.75].map {
@@ -63,11 +75,11 @@ private struct ActivityCalendar: View {
         }
     }
 
-    private func paint(_ day: Date) -> Color {
+    private func opacity(_ day: Date) -> Double {
         let count = activity.tokens[day, default: 0]
-        guard count > 0 else { return Color(nsColor: .quaternaryLabelColor).opacity(0.44) }
+        guard count > 0 else { return 0 }
         let level = thresholds.filter { count >= $0 }.count
-        return tint.opacity([0.27, 0.48, 0.72, 1][level])
+        return [0.27, 0.48, 0.72, 1][level]
     }
 
     private func dayLabel(_ day: Date) -> String {
@@ -109,13 +121,31 @@ private struct ActivityCalendar: View {
                 grid
             }
             HStack {
+                if maxOffset > 0 {
+                    pageButton(earlier: true)
+                }
                 Text(activity.dates[0].formatted(.dateTime.month().day().locale(lang.locale)))
                 Spacer()
-                Text(activity.today.formatted(.dateTime.month().day().locale(lang.locale)))
+                Text(min(activity.today, activity.dates.last!).formatted(.dateTime.month().day().locale(lang.locale)))
+                if maxOffset > 0 {
+                    pageButton(earlier: false)
+                }
             }.font(.caption2).foregroundStyle(.secondary)
         }
         .onDisappear { hovered = nil }
         .onChange(of: activity.dates.first) { _, _ in hovered = nil }
+    }
+
+    private func pageButton(earlier: Bool) -> some View {
+        let title = lang.text(earlier ? "Earlier weeks" : "Later weeks")
+        return Button {
+            navigate(earlier ? min(maxOffset, offset + layout.weeks) : max(0, offset - layout.weeks))
+        } label: {
+            Image(systemName: earlier ? "chevron.backward" : "chevron.forward")
+                .frame(width: 18, height: 16).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(earlier ? offset == maxOffset : offset == 0)
+        .help(title).accessibilityLabel(title)
     }
 
     private var grid: some View {
@@ -125,9 +155,13 @@ private struct ActivityCalendar: View {
                     ForEach(0..<7) { weekday in
                         let index = week * 7 + weekday, day = activity.dates[index]
                         let future = day > activity.today
-                        RoundedRectangle(cornerRadius: 2.2)
-                            .fill(future ? .clear : paint(day))
+                        let alpha = opacity(day)
+                        let tile = RoundedRectangle(cornerRadius: 2.2)
+                        tile.fill(future ? .clear : alpha > 0 ? tint.opacity(alpha) : Color(nsColor: .quaternaryLabelColor).opacity(0.44))
                             .overlay {
+                                if !future && alpha > 0 && borderStrength > 0 {
+                                    tile.strokeBorder(Color.black.opacity(borderStrength * alpha), lineWidth: 1)
+                                }
                                 if index == hovered { RoundedRectangle(cornerRadius: 2.2).strokeBorder(Color.primary.opacity(0.7)) }
                             }
                             .frame(width: ActivityGridLayout.side, height: ActivityGridLayout.side)

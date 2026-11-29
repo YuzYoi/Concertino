@@ -69,6 +69,8 @@
 "Some usage records are incomplete" = "部分用量记录不完整";
 "%@ tokens have no timestamp." = "%@ 个 token 缺少时间记录。";
 "Token activity" = "Token 用量日历";
+"Earlier weeks" = "更早的几周";
+"Later weeks" = "更近的几周";
 "Daily token usage" = "每日 token 用量";
 "Reading history…" = "正在读取历史记录…";
 "Loading usage…" = "正在读取用量…";

@@ -483,9 +483,9 @@ private enum LibraryChecks {
                   "tokens without dates cannot inflate the next day or be reported as complete")
         try fm.removeItem(at: agFile)
         let missing = await scanner.scan(now: now)
-        try check(missing.profiles[.antigravity]?.issues.isEmpty == false, "missing source must be distinguishable from zero")
+        try check(missing.profiles[.antigravity]?.issues.isEmpty == true, "skip vanished usage files without a profile warning")
         let incomplete = await scanner.tokenActivity(for: .antigravity, in: missing)
-        try check(incomplete.coverage(on: incomplete.today) == .incomplete, "missing local usage is not a zero-token day")
+        try check(incomplete.coverage(on: incomplete.today) == .complete && incomplete.tokens.isEmpty, "skip unavailable session days without adding estimated usage")
         try fm.removeItem(at: registration)
         let oneRegistered = await scanner.scan(now: now)
         try check(oneRegistered.projects.first?.agents == [.codex] && oneRegistered.projects.first?.sessions.count == 1, "removed Antigravity registration must not be restored by its conversations")
@@ -791,6 +791,12 @@ private enum LibraryChecks {
                   "widening adds earlier whole weeks and totals only the displayed dates")
         try check(!narrow.isLoading && !narrow.isIncomplete && wide.isLoading && wide.isIncomplete,
                   "unread or unavailable older history only affects summaries that include it")
+        let earlier = wide.recentWeeks(26, endingWeeksAgo: 16)
+        try check(earlier.dates.first == olderDay && earlier.tokens.values.reduce(0, +) == 11 &&
+                  earlier.dates.last! < wide.today, "paging to earlier weeks excludes newer tokens")
+        let extended = TokenActivity(asOf: now, calendar: pacific, earliestRecord: now.addingTimeInterval(-450 * 86400))
+        try check(extended.dates.count > 364 && extended.dates.first! <= now.addingTimeInterval(-450 * 86400),
+                  "retained history can extend beyond a year")
         let id = "00000000-0000-4000-8000-000000000001"
         for address in ["concertino://session/unknown/" + id, "concertino://session/codex/oops",
                         "concertino://session/antigravity/" + id + "/extra", "https://session/codex/" + id] {

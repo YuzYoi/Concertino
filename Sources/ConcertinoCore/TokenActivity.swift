@@ -11,28 +11,33 @@ public struct TokenActivity: Sendable {
     private var uncertain: Set<Date> = []
     private(set) var pendingThrough: Date?
 
-    public init(asOf: Date, calendar: Calendar = .current) {
+    public init(asOf: Date, calendar: Calendar = .current, earliestRecord: Date? = nil) {
         self.asOf = asOf
         self.calendar = calendar
         let today = calendar.startOfDay(for: asOf)
         self.today = today
         let weekday = (calendar.component(.weekday, from: today) + 5) % 7
-        let first = calendar.date(byAdding: .day, value: -((Self.historyWeeks - 1) * 7 + weekday), to: today)!
-        dates = (0..<(7 * Self.historyWeeks)).map { calendar.date(byAdding: .day, value: $0, to: first)! }
+        let monday = calendar.date(byAdding: .day, value: -weekday, to: today)!
+        let daysBack = earliestRecord.map { calendar.dateComponents([.day], from: calendar.startOfDay(for: $0), to: monday).day ?? 0 } ?? 0
+        let weeks = max(Self.historyWeeks, 1 + (max(0, daysBack) + 6) / 7)
+        let first = calendar.date(byAdding: .day, value: -7 * (weeks - 1), to: monday)!
+        dates = (0..<(7 * weeks)).map { calendar.date(byAdding: .day, value: $0, to: first)! }
         pendingThrough = today
     }
 
     public var isLoading: Bool { pendingThrough != nil }
     public var isIncomplete: Bool { !uncertain.isEmpty }
 
-    public func recentWeeks(_ count: Int) -> Self {
+    public func recentWeeks(_ count: Int, endingWeeksAgo offset: Int = 0) -> Self {
         let weeks = min(max(1, count), dates.count / 7)
         guard weeks < dates.count / 7 else { return self }
         var visible = self
-        visible.dates = Array(dates.suffix(weeks * 7))
+        let end = dates.count - min(max(0, offset), dates.count / 7 - weeks) * 7
+        visible.dates = Array(dates[(end - weeks * 7)..<end])
         let first = visible.dates[0]
-        visible.tokens = tokens.filter { $0.key >= first }
-        visible.uncertain = uncertain.filter { $0 >= first }
+        let range = first...visible.dates[visible.dates.count - 1]
+        visible.tokens = tokens.filter { range.contains($0.key) }
+        visible.uncertain = uncertain.filter { range.contains($0) }
         if let pendingThrough, pendingThrough < first { visible.pendingThrough = nil }
         return visible
     }
