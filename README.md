@@ -27,9 +27,9 @@
 
 ### IP
 
-- Open Network → IP to see the IPv4 and IPv6 addresses reported for this Mac, location and ISP when available, and HTTPS response times to general, AI and social websites. Each site has a bundled logo and a latency indicator.
-- Every five minutes while visible, the page reads Ping0’s free location, ASN and network owner, compares the exit seen by IP.SB (ipify fallback), and times HTTPS HEAD requests through the Mac’s current network settings.
-- Network type uses the most specific available RDAP registration description, then PeeringDB operator roles. The native-IP estimate compares the registration country with IPinfo geolocation (MaxMind GeoLite via RIPEstat as fallback). Concertino scores IPv4 IPsum list hits from 0 to 100 (eight hits reach 100). A Spamhaus DROP match also scores 100 on either IP family. Missing coverage shows a dash.
+- See the IPv4 exit address, location, provider and ASN. Concertino compares Ping0 with IP.SB (ipify fallback) and lets you switch addresses when they see different exits.
+- IP type uses a saved VPS address, a published Amazon EC2 or Google Cloud range, or a specific RDAP registration description. Risk shows IPsum list hits, Spamhaus DROP ranges and recent SANS ISC reports. The native-IP estimate compares RDAP country with IPinfo or MaxMind geolocation.
+- While visible, the page checks each website every five minutes through the Mac’s network settings. It warms the connection, then times a second HTTPS HEAD request to the same address. Redirects count as responses and are not followed.
 
 ### VPS
 

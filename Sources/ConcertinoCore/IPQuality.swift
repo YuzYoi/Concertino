@@ -1,15 +1,19 @@
 import Foundation
 import Network
 
-// A relative count of corroborating lists, never a probability of fraud.
 public struct IPRisk: Sendable {
     public let listings: Int?
     public let dropped: Bool?
+    // nil means the query failed; a successful lookup can report no observations in 30 days.
+    public var recentISCReport: Bool? = nil
+    public var lastReported: String? = nil
 
-    public var score: Int? {
-        if dropped == true { return 100 }
-        guard let listings, dropped != nil || listings > 0 else { return nil }
-        return Int((Double(min(listings, 8)) * 100 / 8).rounded())
+    public var finding: String? {
+        if dropped == true { return "Blocklisted range" }
+        if let listings, listings > 0 { return listings == 1 ? "On 1 list" : "On %@ lists" }
+        if recentISCReport == true { return "Recent reports" }
+        if listings != nil, dropped != nil, recentISCReport != nil { return "No known flags" }
+        return (listings != nil || dropped != nil || recentISCReport != nil) ? "Partial coverage" : nil
     }
 }
 
@@ -34,8 +38,8 @@ private func fetch(_ url: URL, with session: URLSession, limit: Int) async -> Da
     return data
 }
 
-private func json<T: Decodable>(_ type: T.Type, _ url: URL, _ session: URLSession) async -> T? {
-    guard let data = await fetch(url, with: session, limit: 2_000_000) else { return nil }
+private func json<T: Decodable>(_ type: T.Type, _ url: URL, _ session: URLSession, limit: Int = 2_000_000) async -> T? {
+    guard let data = await fetch(url, with: session, limit: limit) else { return nil }
     return try? JSONDecoder().decode(type, from: data)
 }
 
@@ -53,7 +57,6 @@ private struct Location: Decodable {
     }
     let located_resources: [Match]
 }
-private struct Origin: Decodable { let asns: [String] }
 private struct Registration: Decodable {
     struct Remark: Decodable { let title: String?; let description: [String]? }
     let objectClassName: String
@@ -63,13 +66,6 @@ private struct Registration: Decodable {
     let name: String?
     let remarks: [Remark]?
 }
-
-private struct PeeringNetwork: Decodable {
-    let asn: UInt32
-    let info_type: String?
-    let info_types: [String]?
-}
-private struct PeeringResponse: Decodable { let data: [PeeringNetwork] }
 
 private func bytes(_ address: String) -> Data? {
     IPv4Address(address)?.rawValue ?? IPv6Address(address)?.rawValue
@@ -135,13 +131,13 @@ private struct DropIndex {
     let ranges: [IPPrefix]
     let published: Date
 
-    init?(data: Data, family: IPFamily) {
+    init?(data: Data) {
         let decoder = JSONDecoder()
         var ranges: [IPPrefix] = []
         var published: Date?
         for line in data.split(separator: 10) {
             guard let row = try? decoder.decode(Record.self, from: line) else { return nil }
-            if let cidr = row.cidr, let range = IPPrefix(cidr), range.network.count == (family == .v4 ? 4 : 16) {
+            if let cidr = row.cidr, let range = IPPrefix(cidr), range.network.count == 4 {
                 ranges.append(range)
             } else if row.type == "metadata", row.records == ranges.count, let stamp = row.timestamp {
                 published = Date(timeIntervalSince1970: stamp)
@@ -153,9 +149,50 @@ private struct DropIndex {
     }
 }
 
+// Positive matches only. An unpublished range says nothing about residential use.
+private actor CloudHostingRanges {
+    private struct AWS: Decodable {
+        struct Prefix: Decodable { let ip_prefix: String; let service: String }
+        let prefixes: [Prefix]
+    }
+    private struct Google: Decodable {
+        struct Prefix: Decodable { let ipv4Prefix: String?; let service: String }
+        let prefixes: [Prefix]
+    }
+    private var cache: [String: (ranges: [IPPrefix], expires: Date)] = [:]
+
+    private func ranges(_ provider: String, session: URLSession) async -> [IPPrefix] {
+        if let entry = cache[provider], entry.expires > Date() { return entry.ranges }
+        let prefixes: [String]?
+        if provider == "Amazon EC2" {
+            let aws = await json(AWS.self, URL(string: "https://ip-ranges.amazonaws.com/ip-ranges.json")!, session, limit: 8_000_000)
+            prefixes = aws?.prefixes.filter { $0.service == "EC2" }.map(\.ip_prefix)
+        } else {
+            let cloud = await json(Google.self, URL(string: "https://www.gstatic.com/ipranges/cloud.json")!, session)
+            prefixes = cloud?.prefixes.filter { $0.service == "Google Cloud" }.compactMap(\.ipv4Prefix)
+        }
+        let ranges = prefixes?.compactMap(IPPrefix.init) ?? []
+        if !Task.isCancelled {
+            cache[provider] = (ranges, Date().addingTimeInterval(ranges.isEmpty ? 300 : 86400))
+        }
+        return ranges
+    }
+
+    func match(_ address: Data, using session: URLSession) async -> String? {
+        async let amazon = ranges("Amazon EC2", session: session)
+        async let google = ranges("Google Cloud", session: session)
+        let (aws, gcp) = await (amazon, google)
+        if aws.contains(where: { $0.contains(address) }) { return "Amazon EC2" }
+        if gcp.contains(where: { $0.contains(address) }) { return "Google Cloud" }
+        return nil
+    }
+}
+
 public actor IPQualityService {
+    private let cloudRanges = CloudHostingRanges()
     private var reputation: ReputationIndex?
-    private var drops: [IPFamily: DropIndex] = [:]
+    private var drop: DropIndex?
+    private var iscRetryAfter = Date.distantPast
     private var fetched: [String: Date] = [:]
     private var results: [String: (time: Date, quality: IPQuality)] = [:]
     public init() {}
@@ -165,44 +202,76 @@ public actor IPQualityService {
         return (-3600...seconds).contains(Date().timeIntervalSince(date))
     }
 
-    private func risk(_ ip: String, family: IPFamily, session: URLSession) async -> IPRisk {
+    private func risk(_ ip: String, session: URLSession) async -> IPRisk {
         // Download the public lists as a whole. The feed maintainers never receive the lookup address.
-        if family == .v4, !fresh(fetched["IPsum"], seconds: 86400) {
+        async let observed = iscReport(ip, session: session)
+        if !fresh(fetched["IPsum"], seconds: 86400) {
             let url = URL(string: "https://raw.githubusercontent.com/stamparm/ipsum/master/ipsum.txt")!
             if let data = await fetch(url, with: session, limit: 32_000_000), let index = ReputationIndex(data: data) {
                 reputation = index
                 fetched["IPsum"] = Date()
             }
         }
-        if !fresh(fetched[family.rawValue], seconds: 86400) {
-            let filename = family == .v4 ? "drop_v4.json" : "drop_v6.json"
-            let url = URL(string: "https://www.spamhaus.org/drop/" + filename)!
-            if let data = await fetch(url, with: session, limit: 4_000_000), let index = DropIndex(data: data, family: family) {
-                drops[family] = index
-                fetched[family.rawValue] = Date()
+        if !fresh(fetched["DROP"], seconds: 86400) {
+            let url = URL(string: "https://www.spamhaus.org/drop/drop_v4.json")!
+            if let data = await fetch(url, with: session, limit: 4_000_000), let index = DropIndex(data: data) {
+                drop = index
+                fetched["DROP"] = Date()
             }
         }
-        let counts = family == .v4 && fresh(reputation?.published, seconds: 3 * 86400) ? reputation?.counts : nil
-        let index = drops[family]
+        let counts = fresh(reputation?.published, seconds: 3 * 86400) ? reputation?.counts : nil
+        let index = drop
         let dropped = fresh(index?.published, seconds: 3 * 86400) ? bytes(ip).flatMap { address in
             index?.ranges.contains { $0.contains(address) }
         } : nil
-        return IPRisk(listings: counts.map { $0[ip, default: 0] }, dropped: dropped)
+        let report = await observed
+        return IPRisk(listings: counts.map { $0[ip, default: 0] }, dropped: dropped,
+                      recentISCReport: report?.recent, lastReported: report?.date)
     }
 
-    static func networkType(description: String, roles: [String]) -> (String, String)? {
-        let words = Set(description.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
-        // Prefer explicit use of this allocation to the role of its entire AS.
+    private func iscReport(_ ip: String, session: URLSession) async -> (recent: Bool, date: String?)? {
+        guard Date() >= iscRetryAfter, !Task.isCancelled else { return nil }
+        var request = URLRequest(url: URL(string: "https://isc.sans.edu/api/ip/" + ip + "?json")!)
+        request.setValue("Concertino (https://github.com/idealstarry)", forHTTPHeaderField: "User-Agent")
+        guard let (data, response) = try? await session.data(for: request), let http = response as? HTTPURLResponse else { return nil }
+        if http.statusCode == 429 {
+            let retry = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init) ?? 300
+            iscRetryAfter = Date().addingTimeInterval(max(300, retry))
+            return nil
+        }
+        guard http.statusCode == 200, data.count <= 200_000 else { return nil }
+        return Self.parseISC(data, ip: ip, now: Date())
+    }
+
+    static func parseISC(_ data: Data, ip: String, now: Date) -> (recent: Bool, date: String?)? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let row = json["ip"] as? [String: Any], row["number"] as? String == ip,
+              let count = row["count"], let last = row["maxdate"] else { return nil }
+        if last is NSNull, count is NSNull || String(describing: count) == "0" { return (false, nil) }
+        guard let n = Int(String(describing: count)), n > 0, let date = last as? String else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy-MM-dd"
+        guard let day = formatter.date(from: date), formatter.string(from: day) == date,
+              let today = formatter.date(from: formatter.string(from: now)), day <= today else { return nil }
+        return (today.timeIntervalSince(day) < 30 * 86400, date)
+    }
+
+    static func registeredType(_ description: String) -> String? {
+        let lower = description.lowercased()
+        let words = Set(lower.split { !$0.isLetter && !$0.isNumber }.map(String.init))
+        var matches: [String] = []
         if !words.isDisjoint(with: ["hosting", "colocation", "datacenter", "datacentre", "vps"])
-            || description.lowercased().contains("data center") { return ("Hosting", "RDAP") }
-        if !words.isDisjoint(with: ["ftth", "residential", "broadband"]) { return ("Broadband", "RDAP") }
-        if !words.isDisjoint(with: ["cellular", "lte", "5g"]) { return ("Mobile", "RDAP") }
-        let mapping = ["Cable/DSL/ISP": "Access ISP", "NSP": "Transit", "Content": "Content network",
-                       "Educational/Research": "Education", "Enterprise": "Enterprise", "Non-Profit": "Nonprofit",
-                       "Network Services": "Network services", "Government": "Government", "Route Server": "Route server"]
-        let types = Set(roles.compactMap { mapping[$0] })
-        guard let first = types.first else { return nil }
-        return (types.count == 1 ? first : "Mixed network", "PeeringDB · " + roles.joined(separator: ", "))
+            || lower.contains("data center") { matches.append("Hosting") }
+        if !words.isDisjoint(with: ["ftth", "residential", "broadband"]) { matches.append("Broadband") }
+        if !words.isDisjoint(with: ["cellular", "lte", "5g"]) { matches.append("Mobile") }
+        return matches.count == 1 ? matches[0] : nil
+    }
+
+    public static func savedVPS(ip: String, servers: [VPSEndpoint]) -> VPSEndpoint? {
+        guard let address = IPv4Address(ip) else { return nil }
+        return servers.first { IPv4Address($0.host) == address }
     }
 
     private static func ripe(_ endpoint: String, _ ip: String) -> URL {
@@ -216,13 +285,7 @@ public actor IPQualityService {
             struct Answer: Decodable { let type: Int; let data: String }
             let Answer: [Answer]?
         }
-        let name: String
-        if address.count == 4 {
-            name = address.reversed().map(String.init).joined(separator: ".") + ".origin.asn.cymru.com"
-        } else {
-            let hex = address.map { String(format: "%02x", $0) }.joined()
-            name = hex.reversed().map(String.init).joined(separator: ".") + ".origin6.asn.cymru.com"
-        }
+        let name = address.reversed().map(String.init).joined(separator: ".") + ".origin.asn.cymru.com"
         let dnsURL = URL(string: "https://dns.google/resolve?type=TXT&name=" + name)!
         let answers = await json(DNS.self, dnsURL, session)?.Answer ?? []
         let endpoints = ["apnic": "https://rdap.apnic.net/ip/", "arin": "https://rdap.arin.net/registry/ip/",
@@ -256,28 +319,14 @@ public actor IPQualityService {
         return (nil, nil)
     }
 
-    private static func roles(ip: String, asn: String?, session: URLSession) async -> [String] {
-        var number = asn.flatMap { UInt32($0.hasPrefix("AS") ? String($0.dropFirst(2)) : $0) }
-        if number == nil {
-            let origin = await json(RIPE<Origin>.self, ripe("network-info", ip), session)
-            if let asns = origin?.data.asns, asns.count == 1 { number = UInt32(asns[0]) }
-        }
-        guard let number else { return [] }
-        let url = URL(string: "https://www.peeringdb.com/api/net?asn=\(number)&depth=0")!
-        let result = await json(PeeringResponse.self, url, session)
-        guard let item = result?.data.first(where: { $0.asn == number }) else { return [] }
-        if let roles = item.info_types, !roles.isEmpty { return roles }
-        return item.info_type.map { [$0] } ?? []
-    }
-
-    public func lookup(ip: String, asn: String?, family: IPFamily, using session: URLSession) async -> IPQuality {
+    public func lookup(ip: String, using session: URLSession) async -> IPQuality {
         let empty = IPQuality(risk: IPRisk(listings: nil, dropped: nil))
-        guard family.accepts(ip), let address = bytes(ip), !Task.isCancelled else { return empty }
+        guard let address = IPv4Address(ip)?.rawValue, !Task.isCancelled else { return empty }
         if let item = results[ip], fresh(item.time, seconds: 6 * 3600) { return item.quality }
         async let geo = Self.location(ip: ip, session: session)
         async let record = Self.registeredNetwork(ip: ip, address: address, session: session)
-        async let networks = Self.roles(ip: ip, asn: asn, session: session)
-        async let risk = self.risk(ip, family: family, session: session)
+        async let cloud = cloudRanges.match(address, using: session)
+        async let risk = self.risk(ip, session: session)
         var quality = await IPQuality(risk: risk)
         (quality.located, quality.locationSource) = await geo
         var description = ""
@@ -289,9 +338,15 @@ public actor IPQualityService {
             let remarks = reg.remarks?.filter { $0.title?.lowercased() == "description" }.flatMap { $0.description ?? [] } ?? []
             description = ([reg.name ?? ""] + remarks).joined(separator: " ")
         }
-        (quality.networkType, quality.typeSource) = await Self.networkType(description: description, roles: networks) ?? (nil, nil)
-        if !Task.isCancelled, quality.networkType != nil, quality.likelyNative != nil,
-           quality.risk.dropped != nil, family == .v6 || quality.risk.listings != nil {
+        if let provider = await cloud {
+            quality.networkType = "Cloud hosting"
+            quality.typeSource = provider
+        } else if let type = Self.registeredType(description) {
+            quality.networkType = type
+            quality.typeSource = "RDAP · " + description
+        }
+        if !Task.isCancelled, quality.likelyNative != nil, quality.risk.dropped != nil,
+           quality.risk.listings != nil, quality.risk.recentISCReport != nil {
             results = results.filter { fresh($0.value.time, seconds: 6 * 3600) }
             results[ip] = (Date(), quality)
         }

@@ -55,7 +55,7 @@ struct WebsiteResponseRow: View {
                 Text(lang.text("Unavailable"))
                 HStack(spacing: 5) {
                     Text(verbatim: "99999 ms").monospacedDigit()
-                    Text(verbatim: "HTTP 599").font(.caption)
+                    Text(verbatim: "599").font(.caption)
                 }
             }
             .fixedSize().padding(.leading, 12).hidden()
@@ -74,7 +74,7 @@ struct WebsiteResponseRow: View {
             if let reading {
                 Text(verbatim: "\(reading.milliseconds) ms").monospacedDigit()
                 if reading.signal == .httpError {
-                    Text(verbatim: "HTTP \(reading.status)").font(.caption).foregroundStyle(.secondary)
+                    Text(verbatim: String(reading.status)).font(.caption).foregroundStyle(.secondary)
                 }
             } else {
                 Text(finished ? lang.text("Unavailable") : "…").foregroundStyle(.secondary)

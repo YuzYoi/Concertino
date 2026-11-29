@@ -73,7 +73,8 @@ public struct HTTPReading: Sendable {
 
 public enum NetworkDiagnostics {
     public static let sites = [
-        NetworkSite("google", "Google", "https://www.google.com/"),
+        NetworkSite("google", "Google", "https://www.google.com/generate_204"),
+        NetworkSite("youtube", "YouTube", "https://www.youtube.com/generate_204"),
         NetworkSite("bilibili", "Bilibili", "https://www.bilibili.com/"),
         NetworkSite("github", "GitHub", "https://github.com/"),
         NetworkSite("cloudflare", "Cloudflare", "https://www.cloudflare.com/robots.txt"),
@@ -118,14 +119,28 @@ public enum NetworkDiagnostics {
         return Ping0Exit(data: data, family: family)
     }
 
+    private final class FirstResponse: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
     public static func responseTime(_ url: URL, using session: URLSession) async -> HTTPReading? {
         var request = URLRequest(url: url)
         request.httpMethod = "HEAD"
-        let start = ProcessInfo.processInfo.systemUptime
-        guard let (_, response) = try? await session.data(for: request),
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let delegate = FirstResponse()
+        // As with mihomo unified delay, prime the connection, then time a fresh HEAD to the same origin.
+        guard (try? await session.data(for: request, delegate: delegate)) != nil, !Task.isCancelled else { return nil }
+        let clock = ContinuousClock()
+        let start = clock.now
+        guard let (_, response) = try? await session.data(for: request, delegate: delegate),
               let http = response as? HTTPURLResponse else { return nil }
-        let elapsed = ProcessInfo.processInfo.systemUptime - start
-        return HTTPReading(milliseconds: Int((elapsed * 1000).rounded()), status: http.statusCode)
+        let duration = (clock.now - start).components
+        let ms = Double(duration.seconds) * 1000 + Double(duration.attoseconds) / 1e15
+        return HTTPReading(milliseconds: Int(ms.rounded()), status: http.statusCode)
     }
 }
 

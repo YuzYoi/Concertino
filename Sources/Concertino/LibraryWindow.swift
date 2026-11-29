@@ -362,7 +362,7 @@ struct LibraryView: View {
 
     @ViewBuilder private func rootPage(_ route: Route?) -> some View {
         switch route {
-        case .ip: NetworkIPView(measurements: ipMeasurements, revision: ipRevision, visible: store.libraryVisible)
+        case .ip: NetworkIPView(measurements: ipMeasurements, revision: ipRevision, visible: store.libraryVisible, servers: vps.servers)
         case .vps: NetworkVPSView(store: vps)
         case .profile(let agent): ProfileView(agent: agent)
         case .chats: SessionListView(project: nil)

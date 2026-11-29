@@ -38,27 +38,27 @@ struct IPObservation {
     let asn: String?
     let organization: String?
 
-    static func read(_ family: IPFamily, using session: URLSession) async -> [Self] {
-        async let ping0 = NetworkDiagnostics.ping0(family, using: session)
-        async let fallback = NetworkDiagnostics.address(family, using: session)
+    static func read(using session: URLSession) async -> [Self] {
+        async let ping0 = NetworkDiagnostics.ping0(.v4, using: session)
+        async let fallback = NetworkDiagnostics.address(.v4, using: session)
         let (primary, other) = await (ping0, fallback)
-        var observations: [Self] = []
-        if let primary {
-            observations.append(Self(ip: primary.ip, location: primary.location,
-                                     asn: primary.asn, organization: primary.organization))
-        }
-        if let (entry, _) = other, primary?.matches(entry.ip, family: family) != true {
+        let secondary = other.map { entry, _ in
             let place = [entry.city, entry.country].compactMap { $0 }.joined(separator: ", ")
-            observations.append(Self(ip: entry.ip, location: place.isEmpty ? nil : place,
-                                     asn: entry.asn.map { "AS\($0)" }, organization: entry.isp ?? entry.organization))
+            return Self(ip: entry.ip, location: place.isEmpty ? nil : place,
+                        asn: entry.asn.map { "AS\($0)" }, organization: entry.isp ?? entry.organization)
         }
-        return observations
+        guard let primary else { return [secondary].compactMap { $0 } }
+        let sameExit = secondary.flatMap { primary.matches($0.ip, family: .v4) ? $0 : nil }
+        let first = Self(ip: primary.ip, location: primary.location ?? sameExit?.location,
+                         asn: primary.asn ?? sameExit?.asn, organization: primary.organization ?? sameExit?.organization)
+        if sameExit == nil, let secondary { return [first, secondary] }
+        return [first]
     }
 }
 
 struct IPAddressBlock: View {
     @Environment(\.appLanguage) private var lang
-    let family: IPFamily
+    let servers: [VPSEndpoint]
     let observations: [IPObservation]?
     let quality: [String: IPQuality]
     @ViewState private var selectedIP: String?
@@ -68,10 +68,11 @@ struct IPAddressBlock: View {
         let entries = observations ?? []
         let current = entries.first { $0.ip == selectedIP } ?? entries.first
         let address = current?.ip ?? (observations == nil ? "…" : lang.text("Unavailable"))
-        let place = [current?.location, current?.asn].compactMap { $0 }.joined(separator: " · ")
+        let assessment = current.flatMap { quality[$0.ip] }
+        let server = current.flatMap { IPQualityService.savedVPS(ip: $0.ip, servers: servers) }
         return VStack(alignment: .leading, spacing: 3) {
             HStack {
-                Text(verbatim: family.rawValue).font(.headline).foregroundStyle(.primary)
+                Text(verbatim: "IPv4").font(.headline).foregroundStyle(.primary)
                 Spacer()
                 if entries.count > 1 {
                     Menu {
@@ -90,36 +91,41 @@ struct IPAddressBlock: View {
                 .foregroundStyle(current == nil ? Color.secondary : .primary)
                 .lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(address)
                 .frame(height: 18, alignment: .leading)
-            // Reserve the same text lines for pending, unavailable and populated results.
-            Text(verbatim: place).lineLimit(1).help(place)
-                .frame(height: detailLineHeight, alignment: .topLeading)
-            Text(verbatim: current?.organization ?? "").lineLimit(2).help(current?.organization ?? "")
-                .frame(height: 2 * detailLineHeight, alignment: .topLeading)
-            let assessment = current.flatMap { quality[$0.ip] }
-            HStack(alignment: .top, spacing: 10) {
-                metric("IP type", assessment?.networkType.map { lang.text($0) }, assessment?.typeSource)
-                metric("Risk score", assessment?.risk.score.map { "\($0)/100" }, assessment.map(riskExplanation))
-                metric("Native IP", assessment?.likelyNative.map { lang.text($0 ? "Likely native" : "Country mismatch") },
-                       assessment.map { lang.text("Registered %@ · Located %@", $0.registered ?? "–", $0.located ?? "–") + " (RDAP · " + ($0.locationSource ?? "–") + ")" })
-            }.padding(.top, 2)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 10) {
+                    metric("Location", current?.location)
+                    metric("Provider", current?.organization)
+                    metric("ASN", current?.asn)
+                }.frame(minHeight: detailLineHeight * 4 + 6, alignment: .top)
+                HStack(alignment: .top, spacing: 10) {
+                    metric("IP type", server != nil ? "VPS" : assessment?.networkType.map { lang.text($0) },
+                           server.map { lang.text("Matches %@ in your VPS list.", $0.name) } ?? assessment?.typeSource)
+                    metric("Risk", assessment.flatMap { item in
+                        item.risk.finding.map { lang.text($0, String(item.risk.listings ?? 0)) }
+                    }, assessment.map(riskExplanation))
+                    metric("Native IP", assessment?.likelyNative.map { lang.text($0 ? "Likely native" : "Country mismatch") },
+                           assessment.map { lang.text("Registered %@ · Located %@", $0.registered ?? "–", $0.located ?? "–") + " (RDAP · " + ($0.locationSource ?? "–") + ")" })
+                }.frame(minHeight: detailLineHeight * 3 + 3, alignment: .top)
+            }.padding(.top, 8)
         }.font(.caption).foregroundStyle(.secondary)
     }
 
     private func riskExplanation(_ quality: IPQuality) -> String {
-        let count = quality.risk.listings.map(String.init) ?? "–"
-        let drop = quality.risk.dropped.map { lang.text($0 ? "Listed" : "Not listed") } ?? "–"
+        let risk = quality.risk
+        let count = risk.listings.map(String.init) ?? "–"
+        let drop = risk.dropped.map { lang.text($0 ? "Listed" : "Not listed") } ?? "–"
+        let isc = risk.recentISCReport.map { $0 ? (risk.lastReported ?? "–") : lang.text("No recent reports") } ?? "–"
         return lang.text("IPsum lists: %@ · Spamhaus DROP: %@", count, drop)
-            + "\n" + lang.text("Eight list hits or a DROP listing scores 100. Higher means more evidence of abuse.")
-            + (family == .v6 && quality.risk.score == nil ? "\n" + lang.text("IPv6 has no comparable IPsum coverage.") : "")
+            + "\n" + lang.text("SANS ISC (30 days): %@", isc)
     }
 
-    private func metric(_ label: String, _ value: String?, _ detail: String?) -> some View {
+    private func metric(_ label: String, _ value: String?, _ detail: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(lang.text(label)).lineLimit(1)
+            Text(lang.text(label))
             Text(verbatim: value ?? "–").font(.callout).foregroundStyle(.primary)
-                .lineLimit(1).minimumScaleFactor(0.75)
-        }.frame(maxWidth: .infinity, alignment: .leading)
-            .help(detail ?? lang.text("Insufficient data"))
+                .fixedSize(horizontal: false, vertical: true)
+        }.frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
+            .help(detail ?? value ?? lang.text("Insufficient data"))
             .accessibilityElement(children: .combine)
     }
 }
@@ -128,11 +134,11 @@ struct IPAddressBlock: View {
     struct SiteCheck { let reading: HTTPReading? }
 
     private enum Reading {
-        case address(IPFamily, [IPObservation])
+        case address([IPObservation])
         case response(String, HTTPReading?)
     }
 
-    private(set) var addresses: [IPFamily: [IPObservation]] = [:]
+    private(set) var addresses: [IPObservation]?
     private(set) var sites: [String: SiteCheck] = [:]
     private let intelligence = IPQualityService()
     private(set) var quality: [String: IPQuality] = [:]
@@ -141,9 +147,7 @@ struct IPAddressBlock: View {
     func measure(using session: URLSession = NetworkDiagnostics.session()) async {
         defer { session.invalidateAndCancel() }
         await withTaskGroup(of: Reading.self) { group in
-            for family in IPFamily.allCases {
-                group.addTask { .address(family, await IPObservation.read(family, using: session)) }
-            }
+            group.addTask { .address(await IPObservation.read(using: session)) }
             var remaining = NetworkDiagnostics.sites.makeIterator()
             func scheduleNextSite() {
                 guard let site = remaining.next(), !Task.isCancelled else { return }
@@ -156,8 +160,8 @@ struct IPAddressBlock: View {
             for await result in group {
                 guard !Task.isCancelled else { return }
                 switch result {
-                case let .address(family, observations):
-                    addresses[family] = observations
+                case let .address(observations):
+                    addresses = observations
                 case let .response(id, reading):
                     sites[id] = SiteCheck(reading: reading)
                     scheduleNextSite()
@@ -166,24 +170,13 @@ struct IPAddressBlock: View {
         }
         // Finish the latency samples before fetching threat feeds on the same connection.
         guard !Task.isCancelled else { return }
-        let exits = addresses
-        let activeIPs = Set(exits.values.flatMap { $0 }.map(\.ip))
+        let exits = addresses ?? []
+        let activeIPs = Set(exits.map(\.ip))
         quality = quality.filter { activeIPs.contains($0.key) }
-        await withTaskGroup(of: [String: IPQuality].self) { group in
-            for (family, entries) in exits {
-                group.addTask { [intelligence] in
-                    var values: [String: IPQuality] = [:]
-                    for entry in entries {
-                        guard !Task.isCancelled else { break }
-                        values[entry.ip] = await intelligence.lookup(ip: entry.ip, asn: entry.asn, family: family, using: session)
-                    }
-                    return values
-                }
-            }
-            for await values in group {
-                guard !Task.isCancelled else { return }
-                quality.merge(values) { _, new in new }
-            }
+        for entry in exits {
+            let result = await intelligence.lookup(ip: entry.ip, using: session)
+            guard !Task.isCancelled else { return }
+            quality[entry.ip] = result
         }
         if !Task.isCancelled { updated = Date() }
     }
@@ -194,6 +187,7 @@ struct NetworkIPView: View {
     let measurements: IPMeasurements
     let revision: Int
     let visible: Bool
+    var servers: [VPSEndpoint] = []
     @ViewState private var checking = false
 
     var body: some View {
@@ -202,11 +196,10 @@ struct NetworkIPView: View {
                 ProgressView().controlSize(.small).accessibilityLabel(lang.text("Checking network"))
             }
         } content: {
-            ForEach(IPFamily.allCases, id: \.self) { family in
-                IPAddressBlock(family: family, observations: measurements.addresses[family], quality: measurements.quality)
-            }
+            IPAddressBlock(servers: servers, observations: measurements.addresses, quality: measurements.quality)
             VStack(alignment: .leading, spacing: 12) {
                 Text(lang.text("HTTPS response time")).font(.headline)
+                    .help(lang.text("Times a second HEAD request to each site after connecting, up to its first response."))
                 Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 12) {
                     ForEach(NetworkDiagnostics.sites) { site in
                         let check = measurements.sites[site.id]
