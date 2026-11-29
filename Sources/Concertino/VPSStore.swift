@@ -7,6 +7,7 @@ import ConcertinoCore
         var servers: [VPSEndpoint] = []
         // Kept until existing diagnostic records have been migrated successfully.
         var history: [String: [VPSSample]] = [:]
+        var serverRoutes: [String: [VPSServerRoute]]?
     }
 
     @Published private var saved: Saved
@@ -72,6 +73,7 @@ import ConcertinoCore
         if let old {
             guard testing != old.id, let index = saved.servers.firstIndex(of: old) else { return false }
             saved.servers[index] = server
+            if old.id != server.id { saved.serverRoutes?[old.id] = nil }
             if old.id != server.id || old.testTarget != server.testTarget {
                 samples[old.id] = nil
                 samples[server.id] = latest(for: server, in: (try? readLog()) ?? [:])
@@ -88,6 +90,7 @@ import ConcertinoCore
         guard testing != server.id else { return }
         saved.servers.removeAll { $0.id == server.id }
         samples[server.id] = nil
+        saved.serverRoutes?[server.id] = nil
         saved.history[server.id] = nil
         updateLog { $0[server.id] = nil }
         persist()
@@ -105,6 +108,30 @@ import ConcertinoCore
 
     func configuredRoutes(_ server: VPSEndpoint) async -> VPSRoutePlan {
         await VPSDiagnostics.routes(server, probe: probe)
+    }
+
+    func importedRoutes(_ server: VPSEndpoint) -> [VPSServerRoute] { saved.serverRoutes?[server.id] ?? [] }
+
+    func readServerRoutes(_ server: VPSEndpoint) async -> String? {
+        let script = probe.script.deletingLastPathComponent().appendingPathComponent("vps_inbounds.py")
+        let rows: [VPSServerRoute]
+        do {
+            rows = try await VPSDiagnostics.serverRoutes(for: server, script: script)
+        } catch VPSServerReadError.hostKey {
+            return "Verify this server’s SSH host key in Terminal, then try again."
+        } catch VPSServerReadError.ssh {
+            return "SSH unavailable. Verify this server is trusted and your SSH key can sign in."
+        } catch VPSServerReadError.python {
+            return "Reading server routes requires Python 3 on the VPS."
+        } catch {
+            return "Could not read a supported proxy configuration on the VPS."
+        }
+        guard !Task.isCancelled, servers.contains(server) else { return nil }
+        var routes = saved.serverRoutes ?? [:]
+        routes[server.id] = rows
+        saved.serverRoutes = routes
+        persist()
+        return rows.isEmpty ? "No AnyTLS or VLESS routes found in the supported server configurations." : "Server routes updated."
     }
 
     func refresh() {

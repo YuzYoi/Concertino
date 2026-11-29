@@ -9,6 +9,10 @@ struct VPSRouteDiagram: View {
     @InletWidths private var inletWidths = [:]
     let server: VPSEndpoint
     let plan: VPSRoutePlan?
+    let serverRoutes: [VPSServerRoute]
+    let connections: [UInt16: VPSActivity]?
+    let lastReadings: [VPSRouteReading]
+    let testing: Bool
     let loss: Double?
     let flow: VPSTransferFlow?
 
@@ -20,27 +24,43 @@ struct VPSRouteDiagram: View {
     }
 
     private var inlets: [Inlet] {
-        switch plan {
-        case nil:
-            return [Inlet(id: "", title: "…", port: nil, detail: server.id)]
-        case .unavailable:
-            return [Inlet(id: "", title: "–", port: nil, detail: lang.text("Could not read the proxy route configuration."))]
-        case .ssh:
-            return [Inlet(id: "", title: "SSH", port: server.port.map(String.init), detail: server.id)]
-        case .proxy(let routes):
-            return routes.map { route in
+        var branches: [Inlet] = []
+        if case .proxy(let routes) = plan {
+            branches = routes.map { route in
+                let reading = lastReadings.first { $0.name == route.name && $0.port == route.port && $0.kind == route.kind }
                 let detail = [
                     route.name + " · " + String(route.port),
-                    lang.text("Download") + "  " + vpsRate(route.downloads, lang: lang),
-                    lang.text("Upload") + "  " + vpsRate(route.uploads, lang: lang)
+                    lang.text("Download") + "  " + vpsRate(reading?.downloads, lang: lang),
+                    lang.text("Upload") + "  " + vpsRate(reading?.uploads, lang: lang)
                 ].joined(separator: "\n")
                 return Inlet(id: route.name, title: route.kind, port: String(route.port), detail: detail)
             }
         }
+        for entry in serverRoutes {
+            let port = String(entry.port)
+            guard !branches.contains(where: { $0.title == entry.kind.title && $0.port == port }) else { continue }
+            branches.append(Inlet(id: "server:\(entry.kind.rawValue):\(port)", title: entry.kind.title, port: port,
+                                  detail: lang.text("Discovered on the VPS via SSH.")))
+        }
+        if case .ssh = plan {
+            branches.append(Inlet(id: "", title: "SSH", port: server.port.map(String.init), detail: server.id))
+        }
+        if !branches.isEmpty { return branches }
+        if case .unavailable = plan {
+            return [Inlet(id: "", title: "–", port: nil, detail: lang.text("Could not read the proxy route configuration."))]
+        }
+        return [Inlet(id: "", title: "…", port: nil, detail: server.id)]
     }
 
     var body: some View {
         let branches = inlets
+        let ports = branches.compactMap { $0.port.flatMap(UInt16.init) }
+        let live: [VPSActivity?] = branches.map { branch in
+            guard branch.title != "SSH", let port = branch.port.flatMap(UInt16.init),
+                  ports.filter({ $0 == port }).count == 1 else { return nil }
+            return connections?[port]
+        }
+        let moving = live.contains(.transferring)
         let target = server.testTarget
         let macDetail = lang.text("Concertino runs the tests on this Mac.") + "\n" + lang.text("Ping loss") + "  " + (loss.map(lang.percent) ?? "–")
         GeometryReader { geo in
@@ -49,7 +69,7 @@ struct VPSRouteDiagram: View {
             let tracks = branches.enumerated().map { index, branch in
                 graph.track(index, badgeWidth: inletWidths[branch.id] ?? 64)
             }
-            TimelineView(.animation(minimumInterval: 1.0 / 60, paused: flow == nil || reduceMotion)) { clock in
+            TimelineView(.animation(minimumInterval: flow == nil ? 1.0 / 24 : 1.0 / 60, paused: (flow == nil && !moving) || reduceMotion)) { clock in
                 let active = flow.flatMap { event in branches.firstIndex { $0.id == (event.route ?? "") } }
                 let flight = reduceMotion || active == nil ? nil : playback.note(at: clock.date)
                 let branch = flight.flatMap { note in branches.firstIndex { $0.id == (note.flow.route ?? "") } }
@@ -57,7 +77,10 @@ struct VPSRouteDiagram: View {
                 let dash = reduceMotion ? 0 : playback.dashOffset(at: clock.date)
                 ZStack(alignment: .topLeading) {
                     ForEach(Array(branches.enumerated()), id: \.element.id) { index, _ in
-                        connection(tracks[index].tunnel, active: active == index, dash: dash)
+                        let moving = live[index] == .transferring
+                        let phase = reduceMotion ? 0 : -(clock.date.timeIntervalSinceReferenceDate * 10).truncatingRemainder(dividingBy: 7)
+                        connection(tracks[index].tunnel, active: active == index || moving,
+                                   dash: moving ? phase : dash, connected: live[index] != nil)
                     }
                     connection(https, active: active != nil, dash: dash)
                     if let frame, let point = frame.point {
@@ -71,8 +94,21 @@ struct VPSRouteDiagram: View {
                     }
                     ForEach(Array(branches.enumerated()), id: \.element.id) { index, branch in
                         let point = graph.inlet(index)
-                        RouteControl(title: [branch.title, branch.port].compactMap { $0 }.joined(separator: " · "), detail: branch.detail) {
+                        let status: String? = {
+                            guard branch.title == "AnyTLS" || branch.title == "VLESS" else { return nil }
+                            if testing { return nil }
+                            if let port = branch.port.flatMap(UInt16.init), ports.filter({ $0 == port }).count > 1 {
+                                return lang.text("Multiple routes share this port.")
+                            }
+                            switch live[index] {
+                            case .connected: return lang.text("TCP connection to this port")
+                            case .transferring: return lang.text("TCP traffic on this port")
+                            case nil: return lang.text(connections == nil ? "Connection status unavailable" : "No TCP connection observed")
+                            }
+                        }()
+                        RouteControl(title: [branch.title, branch.port].compactMap { $0 }.joined(separator: " · "), detail: [status, branch.detail].compactMap { $0 }.joined(separator: "\n")) {
                             HStack(spacing: 4) {
+                                if live[index] != nil { Circle().fill(Color.primary).frame(width: 4, height: 4) }
                                 Text(verbatim: branch.title).fontWeight(.medium)
                                 if let port = branch.port {
                                     Text(verbatim: port).font(.system(size: 9, design: .monospaced)).foregroundStyle(.secondary)
@@ -80,7 +116,7 @@ struct VPSRouteDiagram: View {
                             }
                             .font(.system(size: 10)).lineLimit(1).padding(.horizontal, 6).frame(minHeight: 20)
                             .background(Surface.paper, in: Capsule())
-                            .overlay { Capsule().strokeBorder(active == index ? Color.primary : Surface.rule, lineWidth: 1) }
+                            .overlay { Capsule().strokeBorder(active == index || live[index] != nil ? Color.primary : Surface.rule, lineWidth: 1) }
                         }
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
                             inletWidths[branch.id] = width
@@ -124,8 +160,8 @@ struct VPSRouteDiagram: View {
 
     private static let computer = NSImage(named: NSImage.computerName)
 
-    private func connection(_ path: Path, active: Bool, dash: CGFloat) -> some View {
-        path.stroke(active ? Color.primary : Color.secondary.opacity(0.42),
+    private func connection(_ path: Path, active: Bool, dash: CGFloat, connected: Bool = false) -> some View {
+        path.stroke(active || connected ? Color.primary : Color.secondary.opacity(0.42),
                     style: StrokeStyle(lineWidth: active ? 1.15 : 1, lineCap: .round,
                                        dash: active ? [3, 4] : [], dashPhase: dash))
             .allowsHitTesting(false).accessibilityHidden(true)

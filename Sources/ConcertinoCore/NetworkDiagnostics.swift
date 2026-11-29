@@ -341,8 +341,8 @@ public enum VPSRoutePlan: Sendable {
 
 public enum VPSDiagnostics {
     // Ignore stdout on background SSH masters so their lifetime cannot hold our read pipe open.
-    private static func run(_ path: String, _ arguments: [String], timeout: TimeInterval, capture: Bool = true,
-                            onLine: (@Sendable (Data) -> Bool)? = nil) async -> (Int32, String)? {
+    static func run(_ path: String, _ arguments: [String], timeout: TimeInterval, capture: Bool = true, input: URL? = nil, includeErrors: Bool = false,
+                    onLine: (@Sendable (Data) -> Bool)? = nil) async -> (Int32, String)? {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
                 let process = Process(), pipe = Pipe()
@@ -352,9 +352,13 @@ public enum VPSDiagnostics {
                 environment["LC_ALL"] = "C"
                 environment["SSH_ASKPASS_REQUIRE"] = "never"
                 process.environment = environment
-                process.standardInput = FileHandle.nullDevice
+                let inputFile: FileHandle?
+                do { inputFile = try input.map { try FileHandle(forReadingFrom: $0) } }
+                catch { continuation.resume(returning: nil); return }
+                defer { try? inputFile?.close() }
+                process.standardInput = inputFile ?? FileHandle.nullDevice
                 if capture { process.standardOutput = pipe } else { process.standardOutput = FileHandle.nullDevice }
-                process.standardError = FileHandle.nullDevice
+                if includeErrors { process.standardError = pipe } else { process.standardError = FileHandle.nullDevice }
                 do { try process.run() } catch { continuation.resume(returning: nil); return }
                 let deadline = DispatchWorkItem { if process.isRunning { process.terminate() } }
                 DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: deadline)

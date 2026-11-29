@@ -166,6 +166,24 @@ private final class RecoveringDropFixture: QualityFixture {
 
 private enum LibraryChecks {
     static func networkRecovery() async throws {
+        let host = "192.0.2.12"
+        let anytls = VPSPeer(address: host, port: 9443)
+        let vless = VPSPeer(address: host, port: 443)
+        let header = ",state,bytes_in,bytes_out,\n"
+        let socket = "tcp4 192.0.2.1:50000<->\(host):9443,Established,"
+        let unrelated = "tcp4 192.0.2.1:50001<->192.0.2.21:9443,Established,70,80,\n"
+        let ended = "tcp4 192.0.2.1:50002<->\(host):443,TimeWait,100,120,\n"
+        guard let idle = VPSSocketSnapshot(table: header + socket + "10,20,\n" + unrelated + ended, addresses: [host]),
+              let active = VPSSocketSnapshot(table: header + socket + "10,30,\n" +
+                "tcp4 192.0.2.1:50003<->\(host):443,Established,22,33,\n", addresses: [host]),
+              let closed = VPSSocketSnapshot(table: header, addresses: [host]) else {
+            throw CheckFailed("parse macOS TCP counters")
+        }
+        try check(idle.activity(since: nil) == [anytls: .connected] && idle.activity(since: idle) == [anytls: .connected],
+                  "established, idle, unrelated and closed sockets stay distinct")
+        try check(active.activity(since: idle) == [anytls: .transferring, vless: .transferring] &&
+                  closed.activity(since: active).isEmpty && VPSSocketSnapshot(table: "permission denied", addresses: [host]) == nil,
+                  "animate only observed traffic and clear disconnected routes")
         _ = RecoveringDropFixture.takeCount()
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [RecoveringDropFixture.self]

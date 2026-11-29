@@ -81,6 +81,7 @@ struct NetworkVPSView: View {
     var visible: Bool
     @ViewState private var editor: VPSEditDestination?
     @ViewState private var removing: VPSEndpoint?
+    @ViewState private var connections: [String: [UInt16: VPSActivity]] = [:]
 
     var body: some View {
         NetworkPage(destination: .vps) {
@@ -93,13 +94,51 @@ struct NetworkVPSView: View {
                 Text(lang.text("Add a hostname, IP address or SSH alias to test a server from this Mac.")).foregroundStyle(.secondary)
             }
             ForEach(store.servers) { server in
-                VPSPanel(server: server, store: store, visible: visible, edit: { editor = .edit(server) }, remove: { removing = server })
+                VPSPanel(server: server, store: store, visible: visible, connections: connections[server.id],
+                         edit: { editor = .edit(server) }, remove: { removing = server })
             }
         }
         .sheet(item: $editor) { item in VPSEditor(store: store, existing: item.server) }
+        .task(id: visible ? store.servers.map(\.id) : []) {
+            connections = [:]
+            guard visible, !store.servers.isEmpty else { return }
+            await monitor(store.servers)
+        }
+        .onDisappear { connections = [:] }
         .confirmationDialog(lang.text("Remove VPS and its test history?"), isPresented: Binding(get: { removing != nil },
                             set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { server in
             Button(lang.text("Remove"), role: .destructive) { store.remove(server) }
+        }
+    }
+
+    @MainActor private func monitor(_ servers: [VPSEndpoint]) async {
+        var previous: VPSSocketSnapshot?
+        var addresses: [String: Set<String>] = [:]
+        var resolveAfter = Date.distantPast
+        while !Task.isCancelled {
+            if Date() >= resolveAfter {
+                for server in servers {
+                    guard !Task.isCancelled else { return }
+                    addresses[server.id] = await VPSDiagnostics.peerAddresses(for: server)
+                }
+                resolveAfter = Date().addingTimeInterval(60)
+            }
+            let peers = Set(addresses.values.joined())
+            let snapshot = peers.isEmpty ? nil : await VPSDiagnostics.connections(to: peers)
+            guard !Task.isCancelled else { return }
+            var states: [String: [UInt16: VPSActivity]] = [:]
+            if let activity = snapshot?.activity(since: previous) {
+                for (id, hosts) in addresses where !hosts.isEmpty {
+                    var ports: [UInt16: VPSActivity] = [:]
+                    for (peer, state) in activity where hosts.contains(peer.address) {
+                        ports[peer.port] = max(state, ports[peer.port] ?? .connected)
+                    }
+                    states[id] = ports
+                }
+            }
+            if connections != states { connections = states }
+            previous = snapshot
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
         }
     }
 }
@@ -109,9 +148,12 @@ private struct VPSPanel: View {
     let server: VPSEndpoint
     @ObservedObject var store: VPSStore
     let visible: Bool
+    let connections: [UInt16: VPSActivity]?
     let edit: () -> Void
     let remove: () -> Void
     @ViewState private var configured: VPSRoutePlan?
+    @ViewState private var readingServer = false
+    @ViewState private var routeMessage: String?
 
     var body: some View {
         let testing = store.testing == server.id
@@ -125,6 +167,8 @@ private struct VPSPanel: View {
             } actions: {
                 if testing { ProgressView().controlSize(.small).accessibilityLabel(lang.text("Checking network")) }
                 Menu {
+                    Button(lang.text("Read routes via SSH")) { routeMessage = nil; readingServer = true }
+                        .disabled(readingServer)
                     Button(lang.text("Edit"), action: edit)
                     Button(lang.text("Remove"), role: .destructive, action: remove)
                 } label: {
@@ -134,7 +178,13 @@ private struct VPSPanel: View {
                     .disabled(testing).help(lang.text("Server options"))
                     .accessibilityLabel(lang.text("Server options"))
             }
-            VPSRouteDiagram(server: server, plan: plan, loss: loss, flow: visible && testing ? store.flow : nil)
+            VPSRouteDiagram(server: server, plan: testing ? store.currentRoutes : (configured ?? plan),
+                            serverRoutes: store.importedRoutes(server), connections: visible && !testing ? connections : nil,
+                            lastReadings: run?.routes ?? [], testing: testing, loss: loss, flow: visible && testing ? store.flow : nil)
+            if readingServer || routeMessage != nil {
+                Text(lang.text(readingServer ? "Reading server routes…" : (routeMessage ?? "")))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             HStack {
                 Text(lang.text("Ping loss")).foregroundStyle(.secondary)
                 Text(verbatim: loss.map(lang.percent) ?? "–").monospacedDigit()
@@ -178,6 +228,11 @@ private struct VPSPanel: View {
             configured = nil
             let routes = await store.configuredRoutes(server)
             if !Task.isCancelled { configured = routes }
+        }
+        .task(id: readingServer) {
+            guard readingServer else { return }
+            let message = await store.readServerRoutes(server)
+            if !Task.isCancelled { routeMessage = message; readingServer = false }
         }
     }
 

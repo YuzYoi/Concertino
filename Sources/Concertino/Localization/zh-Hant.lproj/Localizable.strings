@@ -206,3 +206,16 @@
 "No transfer to the test target completed through this server." = "透過這台伺服器至測速目標的傳輸皆未完成。";
 "Relay" = "中繼";
 "Concertino runs the tests on this Mac." = "Concertino 從這台 Mac 發起測速。";
+"Read routes via SSH" = "透過 SSH 讀取路線";
+"Reading server routes…" = "正在讀取伺服器路線…";
+"No AnyTLS or VLESS routes found in the supported server configurations." = "支援的伺服器設定中沒有 AnyTLS 或 VLESS 路線。";
+"Server routes updated." = "伺服器路線已更新。";
+"Discovered on the VPS via SSH." = "透過 SSH 從 VPS 讀取。";
+"Multiple routes share this port." = "多條路線共用此連接埠。";
+"TCP connection to this port" = "本機已連線至此 TCP 連接埠";
+"TCP traffic on this port" = "此 TCP 連接埠正在收發資料";
+"Connection status unavailable" = "無法讀取連線狀態";
+"No TCP connection observed" = "未觀察到 TCP 連線";
+"Verify this server’s SSH host key in Terminal, then try again." = "請在終端機核對伺服器的 SSH 主機金鑰，然後重試。";
+"Reading server routes requires Python 3 on the VPS." = "讀取伺服器路線需要 VPS 上安裝 Python 3。";
+"Could not read a supported proxy configuration on the VPS." = "無法在 VPS 上讀取支援的代理設定。";
