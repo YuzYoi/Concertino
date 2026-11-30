@@ -1,19 +1,48 @@
 import AppKit
-import CoreText
 
 enum ScoreMark {
-    // Use the system music glyph's vector outline so the clef stays monochrome at status-item size.
-    static let clef: CGPath? = {
-        let font = CTFontCreateWithName("AppleSymbols" as CFString, 96, nil)
-        let text = NSAttributedString(string: "𝄞", attributes: [.font: font])
-        let runs = CTLineGetGlyphRuns(CTLineCreateWithAttributedString(text)) as! [CTRun]
-        guard let run = runs.first, CTRunGetGlyphCount(run) > 0 else { return nil }
-        let attributes = CTRunGetAttributes(run) as NSDictionary
-        let face = (attributes[kCTFontAttributeName] as! CTFont)
-        var glyph: CGGlyph = 0
-        CTRunGetGlyphs(run, CFRange(location: 0, length: 1), &glyph)
-        return CTFontCreatePathForGlyph(face, glyph, nil)
+    // One continuous outline keeps the head, stem and flag joined at menu-bar size.
+    private static let note: CGPath = {
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: 47, y: 33))
+        path.addLine(to: CGPoint(x: 47, y: 86))
+        path.addQuadCurve(to: CGPoint(x: 50, y: 90), control: CGPoint(x: 47, y: 90))
+        path.addQuadCurve(to: CGPoint(x: 54, y: 86), control: CGPoint(x: 52.5, y: 90))
+        path.addCurve(to: CGPoint(x: 68, y: 69), control1: CGPoint(x: 57, y: 79), control2: CGPoint(x: 63, y: 74))
+        path.addCurve(to: CGPoint(x: 66, y: 37), control1: CGPoint(x: 78, y: 59), control2: CGPoint(x: 77, y: 48))
+        path.addQuadCurve(to: CGPoint(x: 63, y: 40), control: CGPoint(x: 61.5, y: 33))
+        path.addCurve(to: CGPoint(x: 54, y: 65), control1: CGPoint(x: 71, y: 53), control2: CGPoint(x: 68, y: 60))
+        path.addLine(to: CGPoint(x: 54, y: 25))
+        path.addCurve(to: CGPoint(x: 36, y: 10), control1: CGPoint(x: 54, y: 17), control2: CGPoint(x: 46, y: 10))
+        path.addCurve(to: CGPoint(x: 24, y: 20), control1: CGPoint(x: 28, y: 9), control2: CGPoint(x: 22, y: 13))
+        path.addCurve(to: CGPoint(x: 47, y: 33), control1: CGPoint(x: 25, y: 28), control2: CGPoint(x: 37, y: 35))
+        path.closeSubpath()
+        return path
     }()
+
+    private static func drawStaff(in context: CGContext, ink: CGColor, phase: CGFloat) {
+        let progress = phase * phase * (3 - 2 * phase)
+        let center = -38 + 176 * progress
+        guard let clear = ink.copy(alpha: 0), let line = ink.copy(alpha: ink.alpha * 0.72),
+              let gradient = CGGradient(colorsSpace: nil, colors: [clear, line, line, clear] as CFArray,
+                                        locations: [0, 0.28, 0.72, 1]) else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.setLineWidth(2.3)
+        context.setLineCap(.round)
+        for line in -2...2 {
+            let near = 46 + CGFloat(line) * 10
+            let far = 52 + CGFloat(line) * 7
+            context.move(to: CGPoint(x: 7, y: near))
+            context.addCurve(to: CGPoint(x: 93, y: far),
+                             control1: CGPoint(x: 33, y: near - 12 + 7 * progress),
+                             control2: CGPoint(x: 64, y: far + 12 - 7 * progress))
+        }
+        context.replacePathWithStrokedPath()
+        context.clip()
+        context.drawLinearGradient(gradient, start: CGPoint(x: center - 45, y: 50),
+                                   end: CGPoint(x: center + 45, y: 50), options: [])
+    }
 
     static func draw(in rect: CGRect, context: CGContext, ink: CGColor, tile: Bool, phase: CGFloat = 0) {
         context.saveGState()
@@ -31,61 +60,15 @@ enum ScoreMark {
             context.setLineWidth(0.65)
             context.addPath(tilePath)
             context.strokePath()
-            context.translateBy(x: 16, y: 16)
-            context.scaleBy(x: 0.68, y: 0.68)
+            context.translateBy(x: 10, y: 10)
+            context.scaleBy(x: 0.80, y: 0.80)
         }
-        context.translateBy(x: 50, y: 50)
-        context.rotate(by: 12 * .pi / 180)
-        context.translateBy(x: -50, y: -50)
-        // Bravura uses a 0.13-space staff stroke and a 7.024-space G clef.
-        // At status-item size, open the stroke slightly for optical legibility.
-        let space: CGFloat = 11.4, gLine: CGFloat = 40
-        let flowing = phase > 0 && phase < 1
-        let envelope = flowing ? pow(sin(.pi * phase), 2) : 0
-        func wave(at x: CGFloat) -> CGFloat {
-            5.6 * envelope * sin(2 * .pi * (x / 100 - phase))
+        if phase > 0 && phase < 1 {
+            drawStaff(in: context, ink: ink, phase: phase)
         }
-        context.setStrokeColor(ink)
         context.setFillColor(ink)
-        context.setLineWidth(space * (side <= 32 ? 0.23 : 0.13))
-        context.setLineCap(.round)
-        for i in 0..<5 {
-            let y = gLine + CGFloat(i - 1) * space
-            context.move(to: CGPoint(x: 7, y: y + wave(at: 7)))
-            if flowing {
-                for segment in 1...16 {
-                    let x = 7 + 86 * CGFloat(segment) / 16
-                    context.addLine(to: CGPoint(x: x, y: y + wave(at: x)))
-                }
-            } else {
-                context.addLine(to: CGPoint(x: 93, y: y))
-            }
-        }
-        context.strokePath()
-        if flowing {
-            // A quarter note passes along the staff and fades before reaching its edge.
-            let x = 56 + 27 * phase
-            context.saveGState()
-            context.translateBy(x: x, y: gLine + space + wave(at: x))
-            context.setAlpha(envelope)
-            context.move(to: CGPoint(x: 5.3, y: 1))
-            context.addLine(to: CGPoint(x: 5.3, y: 27))
-            context.strokePath()
-            context.rotate(by: .pi / 7)
-            context.fillEllipse(in: CGRect(x: -6.5, y: -4.1, width: 13, height: 8.2))
-            context.restoreGState()
-        }
-        if let path = clef {
-            let box = path.boundingBoxOfPath
-            let sx = 2.684 * space / box.width, sy = 7.024 * space / box.height
-            // Slide up the sloping staff. The small optical lift stays inside the G-line stroke.
-            let left = 23 + 0.65 * space
-            context.translateBy(x: 3 * envelope, y: wave(at: left + sx * box.width / 2))
-            context.translateBy(x: left - box.minX * sx, y: gLine + 0.06 * space - 2.632 * space - box.minY * sy)
-            context.scaleBy(x: sx, y: sy)
-            context.addPath(path)
-            context.fillPath()
-        }
+        context.addPath(note)
+        context.fillPath()
     }
 
     static func image(size: NSSize, white: Bool = false, tile: Bool = false, phase: CGFloat = 0) -> NSImage {

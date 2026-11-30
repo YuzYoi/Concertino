@@ -39,7 +39,6 @@ import Darwin
         }
         try fm.copyItem(at: URL(fileURLWithPath: args[1]), to: bundle.appendingPathComponent("Contents/MacOS/Concertino"))
         try fm.copyItem(at: URL(fileURLWithPath: args[2]), to: bundle.appendingPathComponent("Contents/Info.plist"))
-        guard ScoreMark.clef != nil else { throw CocoaError(.fileReadCorruptFile) }
         try icon(at: resources.appendingPathComponent("AppIcon.icns"))
         for flags in [["--force", "--sign", "-"], ["--verify", "--strict"]] {
             let signer = Process()
