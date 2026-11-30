@@ -8,13 +8,10 @@ final class UsageMenu: NSObject, NSMenuDelegate {
     let menu = NSMenu(title: "Concertino")
     private let store: AppStore
     private var codexWindowUpdates = Set<AnyCancellable>()
-    private let vps: VPSStore
-    private var routeTitleUpdates: AnyCancellable?
     private let open: (Agent?) -> Void
 
-    init(store: AppStore, vps: VPSStore, open: @escaping (Agent?) -> Void) {
+    init(store: AppStore, open: @escaping (Agent?) -> Void) {
         self.store = store
-        self.vps = vps
         self.open = open
         super.init()
         menu.delegate = self
@@ -25,13 +22,12 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         let lang = store.language
         let now = Date()
         codexWindowUpdates.removeAll()
-        routeTitleUpdates = nil
         menu.removeAllItems()
         for agent in Agent.allCases {
             let readings = store.readings(for: agent, at: now).filter { [300, 10080].contains($0.minutes) }
             let groups: Set<String> = agent == .antigravity ? ["Gemini"] : Set(readings.map(\.displayGroup))
             for group in groups.isEmpty ? [""] : groups.sorted() {
-                let heading = Self.sectionTitle(agent.name, detail: group)
+                let heading = group.isEmpty ? agent.name : "\(agent.name) · \(group)"
                 menu.addItem(.sectionHeader(title: heading))
                 for minutes in [300, 10080] {
                     let window = lang.quotaWindow(minutes)
@@ -59,27 +55,10 @@ final class UsageMenu: NSObject, NSMenuDelegate {
             }
             menu.addItem(.separator())
         }
-        if !vps.servers.isEmpty {
-            let header = NSMenuItem.sectionHeader(title: "VPS")
-            routeTitleUpdates = vps.traffic.$speed
-                .map { Self.sectionTitle("VPS", detail: $0?.route.kind) }
-                .removeDuplicates()
-                .sink { [weak header] title in
-                    if header?.title != title { header?.title = title }
-                }
-            menu.addItem(header)
-            addReading(VPSMenuSpeed(traffic: vps.traffic, lang: lang), to: NSMenuItem(), in: menu)
-            menu.addItem(.separator())
-        }
         menu.addItem(withTitle: lang.text("Open Concertino"), action: #selector(openWindow), keyEquivalent: "1").target = self
         menu.addItem(withTitle: lang.text("Refresh"), action: #selector(refresh), keyEquivalent: "r").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: lang.text("Quit Concertino"), action: #selector(quit), keyEquivalent: "q").target = self
-    }
-
-    private static func sectionTitle(_ name: String, detail: String?) -> String {
-        guard let detail, !detail.isEmpty else { return name }
-        return "\(name) · \(detail)"
     }
 
     private func addReading(_ content: some View, to item: NSMenuItem, in menu: NSMenu) {
@@ -92,17 +71,15 @@ final class UsageMenu: NSObject, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
-        vps.watch(.menu, visible: true)
         store.refresh(ifOlderThan: 30)
     }
-    func menuDidClose(_ menu: NSMenu) { vps.watch(.menu, visible: false) }
     @objc private func openAgent(_ item: NSMenuItem) { open((item.representedObject as? String).flatMap(Agent.init(rawValue:))) }
     @objc private func openWindow() { open(nil) }
     @objc private func refresh() { store.refresh() }
     @objc private func quit() { NSApp.terminate(nil) }
 }
 
-extension View {
+private extension View {
     func menuReadingLine() -> some View {
         font(.system(size: NSFont.menuFont(ofSize: 0).pointSize))
             .padding(.horizontal, 12)
