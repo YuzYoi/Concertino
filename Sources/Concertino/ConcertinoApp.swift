@@ -13,6 +13,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var libraryWindow: NSWindow?
     private var aboutWindow: NSWindow?
     private var languageObserver: AnyCancellable?
+    private var logoMotionObserver: AnyCancellable?
     private var appearanceObserver: AnyCancellable?
     private var mouseMonitor: Any?
     private var refreshTimer: Timer?
@@ -45,13 +46,14 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         appearanceObserver = store.$appearance.removeDuplicates().sink { NSApp.appearance = $0.native }
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        let item = NSStatusBar.system.statusItem(withLength: 18)
         status = item
         if let button = item.button { statusMotion.attach(to: button) }
+        logoMotionObserver = store.$menuBarLogoFlows.removeDuplicates().sink { [weak self] in self?.statusMotion.setContinuous($0) }
         item.button?.imagePosition = .imageOnly
         item.button?.toolTip = "Concertino"
         item.button?.setAccessibilityLabel("Concertino")
-        usageMenu = UsageMenu(store: store, vps: vps, onOpenMenu: statusMotion.play) { [weak self] agent in
+        usageMenu = UsageMenu(store: store, vps: vps) { [weak self] agent in
             if let agent { self?.store.select(.profile(agent)) }
             self?.openLibrary()
         }

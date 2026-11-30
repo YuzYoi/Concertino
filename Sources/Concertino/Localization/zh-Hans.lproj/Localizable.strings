@@ -1,6 +1,9 @@
 "About Concertino" = "关于 Concertino";
 "Settings" = "设置";
 "Appearance" = "外观";
+"Menu bar animation" = "菜单栏动效";
+"Still" = "静止";
+"Continuous motion" = "持续流动";
 "Light" = "浅色";
 "Dark" = "深色";
 "Follow System" = "跟随系统";
@@ -37,6 +40,7 @@
 "Cancel" = "取消";
 "OK" = "好";
 "Usage" = "用量";
+"Overview" = "总览";
 "Projects" = "项目";
 "Sessions" = "会话";
 "Chats" = "聊天";

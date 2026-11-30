@@ -2,6 +2,7 @@ import SwiftUI
 import ConcertinoCore
 
 enum Route: Hashable {
+    case overview
     case profile(Agent)
     case project(String)
     case chats
@@ -23,6 +24,9 @@ final class AppStore: ObservableObject {
     @Published var appearance: AppAppearance {
         didSet { defaults.set(appearance.rawValue, forKey: "interfaceAppearance") }
     }
+    @Published var menuBarLogoFlows: Bool {
+        didSet { defaults.set(menuBarLogoFlows, forKey: "menuBarLogoFlows") }
+    }
     @Published var libraryVisible = false
     @Published var settingsPresented = false
     @Published var language: AppLanguage
@@ -43,6 +47,7 @@ final class AppStore: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        menuBarLogoFlows = defaults.bool(forKey: "menuBarLogoFlows")
         appearance = defaults.string(forKey: "interfaceAppearance").flatMap(AppAppearance.init(rawValue:)) ?? .system
         language = defaults.string(forKey: "interfaceLanguage").flatMap(AppLanguage.init(rawValue:)) ?? .english
         let home = ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) }
@@ -241,8 +246,12 @@ struct AgentIcon: View {
     private static let codex = mark("ChatGPT")
     private static let antigravity = mark("Antigravity")
 
+    static func image(for agent: Agent) -> Image {
+        Image(nsImage: agent == .codex ? codex : antigravity).renderingMode(.template)
+    }
+
     var body: some View {
-        Image(nsImage: agent == .codex ? Self.codex : Self.antigravity).renderingMode(.template)
+        Self.image(for: agent)
             .resizable().interpolation(.high).scaledToFit().foregroundStyle(.primary)
             .padding(agent == .antigravity ? size * 0.06 : 0)
             .frame(width: size, height: size)

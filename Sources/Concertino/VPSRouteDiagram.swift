@@ -96,12 +96,12 @@ struct VPSRouteDiagram: View {
                     connection(https, active: active != nil, dash: dash)
                     ForEach(liveFrames) { live in
                         if let point = live.frame.point {
-                            RouteNote(direction: live.id.direction).opacity(live.frame.opacity).position(point)
+                            RouteNote(note: live.frame.note, direction: live.id.direction).opacity(live.frame.opacity).position(point)
                                 .accessibilityHidden(true).allowsHitTesting(false)
                         }
                     }
                     if let flight, let frame, let point = frame.point {
-                        RouteNote(direction: flight.flow.direction).opacity(frame.opacity).position(point)
+                        RouteNote(note: frame.note, direction: flight.flow.direction).opacity(frame.opacity).position(point)
                             .accessibilityHidden(true).allowsHitTesting(false)
                     } else if reduceMotion, active != nil, let flow {
                         Image(systemName: flow.direction == .upload ? "chevron.right" : "chevron.left")
@@ -318,6 +318,7 @@ private struct RouteTrack {
 
     struct Frame {
         var point: CGPoint?
+        var note: ScoreMark.Note = .eighth
         var opacity = 1.0
         var node: RouteNode?
         var lift: CGFloat = 0
@@ -336,7 +337,12 @@ private struct RouteTrack {
             if elapsed < travel {
                 let t = elapsed / travel
                 let fade = min(1, min(elapsed, travel - elapsed) / 0.09)
-                return Frame(point: edge.point(at: forward ? t : 1 - t), opacity: opacity * fade)
+                // Keep one glyph in flight and change it while hidden at the next node.
+                let hops = Int(age / cycle) * segments.count + step
+                let first: ScoreMark.Note = forward ? .eighth : .half
+                let notes = ScoreMark.Note.allCases
+                let note = notes[(first.rawValue + hops) % notes.count]
+                return Frame(point: edge.point(at: forward ? t : 1 - t), note: note, opacity: opacity * fade)
             }
             elapsed -= travel
             if elapsed < Self.handoff {
@@ -387,25 +393,25 @@ struct TransferColor: ShapeStyle {
     }
 }
 
-// The oval's center anchors the glyph to the curve, with the stem always upright.
 private struct RouteNote: View {
+    let note: ScoreMark.Note
     let direction: VPSTransferFlow.Direction
+    // Center each Bravura notehead on the route. All five share the same scale.
+    private static let glyphs = ScoreMark.Note.allCases.map { note in
+        let scale: CGFloat = 0.13
+        let head = ScoreMark.noteheadCenter
+        let transform = CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: -head.x * scale, ty: -head.y * scale)
+        return Path(ScoreMark.shared.outline(for: note)).applying(transform)
+    }
 
     var body: some View {
         Canvas { context, size in
             context.translateBy(x: size.width / 2, y: size.height / 2)
-            var head = Path(ellipseIn: CGRect(x: -2.6, y: -1.8, width: 5.2, height: 3.6))
-            head = head.applying(CGAffineTransform(rotationAngle: -.pi / 7))
-            var tail = Path()
-            tail.move(to: CGPoint(x: 2.1, y: -0.6))
-            tail.addLine(to: CGPoint(x: 2.1, y: -8.7))
-            tail.addQuadCurve(to: CGPoint(x: 4.1, y: -3.4), control: CGPoint(x: 6.1, y: -6.2))
-            let stem = tail.strokedPath(StrokeStyle(lineWidth: 0.95, lineCap: .round, lineJoin: .round))
-            head.addPath(stem)
-            context.stroke(head, with: .color(Surface.paper), lineWidth: 1.6)
-            context.fill(head, with: .style(TransferColor(direction: direction)))
+            let glyph = Self.glyphs[note.rawValue]
+            context.stroke(glyph, with: .color(Surface.paper), lineWidth: 1.6)
+            context.fill(glyph, with: .style(TransferColor(direction: direction)))
         }
-        .frame(width: 16, height: 20)
+        .frame(width: 20, height: 30)
     }
 }
 

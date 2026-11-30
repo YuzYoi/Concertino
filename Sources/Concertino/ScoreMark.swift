@@ -1,101 +1,186 @@
 import AppKit
 import CoreText
 
-enum ScoreMark {
-    // Use the system music glyph's vector outline so the clef stays monochrome at status-item size.
-    static let clef: CGPath? = {
-        let font = CTFontCreateWithName("AppleSymbols" as CFString, 96, nil)
-        let text = NSAttributedString(string: "𝄞", attributes: [.font: font])
-        let runs = CTLineGetGlyphRuns(CTLineCreateWithAttributedString(text)) as! [CTRun]
-        guard let run = runs.first, CTRunGetGlyphCount(run) > 0 else { return nil }
-        let attributes = CTRunGetAttributes(run) as NSDictionary
-        let face = (attributes[kCTFontAttributeName] as! CTFont)
-        var glyph: CGGlyph = 0
-        CTRunGetGlyphs(run, CFRange(location: 0, length: 1), &glyph)
-        return CTFontCreatePathForGlyph(face, glyph, nil)
-    }()
+struct ScoreMark {
+    static let period: TimeInterval = 3.2
+    static let duration = 4 * period
+    private static let startAngle: CGFloat = -1.2
+    private static let restDepth = (1 + cos(startAngle)) / 2
+    private static let opacityExponent = log(0.43) / log(smooth((1 - restDepth - 0.06) / (restDepth - 0.06)))
 
-    static func draw(in rect: CGRect, context: CGContext, ink: CGColor, tile: Bool, phase: CGFloat = 0) {
-        context.saveGState()
-        defer { context.restoreGState() }
-        let side = min(rect.width, rect.height)
-        context.translateBy(x: rect.midX - side / 2, y: rect.midY - side / 2)
-        context.scaleBy(x: side / 100, y: side / 100)
-        if tile {
-            let box = CGRect(x: 4, y: 4, width: 92, height: 92)
-            let tilePath = CGPath(roundedRect: box, cornerWidth: 21, cornerHeight: 21, transform: nil)
-            context.setFillColor(CGColor(gray: 1, alpha: 1))
-            context.addPath(tilePath)
-            context.fillPath()
-            context.setStrokeColor(CGColor(gray: 0.88, alpha: 1))
-            context.setLineWidth(0.65)
-            context.addPath(tilePath)
-            context.strokePath()
-            context.translateBy(x: 16, y: 16)
-            context.scaleBy(x: 0.68, y: 0.68)
-        }
-        context.translateBy(x: 50, y: 50)
-        context.rotate(by: 12 * .pi / 180)
-        context.translateBy(x: -50, y: -50)
-        // Bravura uses a 0.13-space staff stroke and a 7.024-space G clef.
-        // At status-item size, open the stroke slightly for optical legibility.
-        let space: CGFloat = 11.4, gLine: CGFloat = 40
-        let flowing = phase > 0 && phase < 1
-        let envelope = flowing ? pow(sin(.pi * phase), 2) : 0
-        func wave(at x: CGFloat) -> CGFloat {
-            5.6 * envelope * sin(2 * .pi * (x / 100 - phase))
-        }
-        context.setStrokeColor(ink)
-        context.setFillColor(ink)
-        context.setLineWidth(space * (side <= 32 ? 0.23 : 0.13))
-        context.setLineCap(.round)
-        for i in 0..<5 {
-            let y = gLine + CGFloat(i - 1) * space
-            context.move(to: CGPoint(x: 7, y: y + wave(at: 7)))
-            if flowing {
-                for segment in 1...16 {
-                    let x = 7 + 86 * CGFloat(segment) / 16
-                    context.addLine(to: CGPoint(x: x, y: y + wave(at: x)))
-                }
-            } else {
-                context.addLine(to: CGPoint(x: 93, y: y))
+    enum Note: Int, CaseIterable {
+        case half, quarter, eighth, sixteenth, dottedQuarter
+    }
+    static let noteheadCenter = CGPoint(x: 17, y: 86)
+
+    enum Placement {
+        case sidebar, menuBar, appIcon
+
+        var viewport: CGRect {
+            switch self {
+            case .sidebar: CGRect(x: 16, y: 3, width: 64, height: 74)
+            case .menuBar: CGRect(x: 14, y: 1, width: 68, height: 78)
+            // The static pair has a different optical center than the full orbit.
+            case .appIcon: CGRect(x: -2, y: -4, width: 88, height: 88)
             }
         }
-        context.strokePath()
-        if flowing {
-            // A quarter note passes along the staff and fades before reaching its edge.
-            let x = 56 + 27 * phase
-            context.saveGState()
-            context.translateBy(x: x, y: gLine + space + wave(at: x))
-            context.setAlpha(envelope)
-            context.move(to: CGPoint(x: 5.3, y: 1))
-            context.addLine(to: CGPoint(x: 5.3, y: 27))
-            context.strokePath()
-            context.rotate(by: .pi / 7)
-            context.fillEllipse(in: CGRect(x: -6.5, y: -4.1, width: 13, height: 8.2))
-            context.restoreGState()
+    }
+
+    private static let parts: [[Note]] = [
+        [.sixteenth, .half, .eighth, .quarter],
+        [.half, .quarter, .sixteenth, .dottedQuarter],
+    ]
+    private let outlines: [CGPath]
+
+    static func fontURL(in bundle: Bundle) -> URL? {
+        bundle.url(forResource: "Bravura", withExtension: "otf", subdirectory: "Marks/Bravura")
+    }
+
+    static let shared: ScoreMark = {
+        var url = fontURL(in: .main)
+        #if SWIFT_PACKAGE
+        if url == nil { url = fontURL(in: .module) }
+        #endif
+        guard let url, let mark = ScoreMark(fontURL: url) else {
+            preconditionFailure("Missing packaged Bravura score glyphs")
         }
-        if let path = clef {
-            let box = path.boundingBoxOfPath
-            let sx = 2.684 * space / box.width, sy = 7.024 * space / box.height
-            // Slide up the sloping staff. The small optical lift stays inside the G-line stroke.
-            let left = 23 + 0.65 * space
-            context.translateBy(x: 3 * envelope, y: wave(at: left + sx * box.width / 2))
-            context.translateBy(x: left - box.minX * sx, y: gLine + 0.06 * space - 2.632 * space - box.minY * sy)
-            context.scaleBy(x: sx, y: sy)
-            context.addPath(path)
+        return mark
+    }()
+
+    init?(fontURL: URL) {
+        guard let provider = CGDataProvider(url: fontURL as CFURL), let face = CGFont(provider) else { return nil }
+        let font = CTFontCreateWithGraphicsFont(face, CGFloat(face.unitsPerEm), nil, nil)
+        let scale = 97.96732 / 1011
+        func outline(_ code: UniChar, x: CGFloat, y: CGFloat) -> CGPath? {
+            var character = code, glyph: CGGlyph = 0
+            var transform = CGAffineTransform(a: scale, b: 0, c: 0, d: -scale, tx: x, ty: y)
+            guard CTFontGetGlyphsForCharacters(font, &character, &glyph, 1) else { return nil }
+            return CTFontCreatePathForGlyph(font, glyph, &transform)
+        }
+        // SMuFL stem-up notes share a notehead anchor. Use the font's augmentation dot as well.
+        let notes = [UniChar(0xe1d3), 0xe1d5, 0xe1d7, 0xe1d9].compactMap {
+            outline($0, x: Self.noteheadCenter.x - 166 * scale, y: Self.noteheadCenter.y)
+        }
+        guard notes.count == 4, let dot = outline(0xe1e7, x: 43, y: 85) else { return nil }
+        let dotted = CGMutablePath()
+        dotted.addPath(notes[Note.quarter.rawValue])
+        dotted.addPath(dot)
+        outlines = notes + [dotted]
+    }
+
+    func outline(for note: Note) -> CGPath { outlines[note.rawValue] }
+
+    private struct Voice {
+        let angle, scale, depth, opacity: CGFloat
+        let path: CGPath
+    }
+
+    private static func smooth(_ value: CGFloat) -> CGFloat {
+        let t = min(1, max(0, value))
+        return t * t * (3 - 2 * t)
+    }
+
+    private static func position(_ a: CGFloat) -> CGPoint {
+        CGPoint(x: 48 + 0.64 * (24 * sin(a) + 5 * cos(a)), y: 36 + 0.64 * (-12 * sin(a) + 5 * cos(a)))
+    }
+
+    private static func noteScale(_ depth: CGFloat) -> CGFloat {
+        0.4265 + (0.5 - 0.353) / cos(startAngle) * (depth - 0.5)
+    }
+
+    private func voice(_ part: Int, time: TimeInterval) -> Voice {
+        let turn = time / Self.period + Self.startAngle / (2 * .pi) + CGFloat(part) * 0.5
+        let angle = turn * 2 * .pi
+        let depth = (1 + cos(angle)) / 2
+        let depthOpacity = pow(Self.smooth((depth - 0.06) / (Self.restDepth - 0.06)), Self.opacityExponent)
+        // Change glyphs at the back of the orbit. Keep only a fraction of a frame transparent
+        // on either side of the swap, then bring the incoming gray note back into view.
+        let passage = floor(turn + 0.5)
+        let offset = turn - passage
+        let secondsFromSwap = (0.5 - abs(offset)) * Self.period
+        let reveal = Self.smooth((secondsFromSwap - 0.012) / (offset < 0 ? 0.12 : 0.16))
+        let faintness = max(0, 1 - depthOpacity / 0.43)
+        let opacity = depthOpacity + 0.205 * faintness * faintness * reveal
+        let scale = Self.noteScale(depth)
+        let position = Self.position(angle)
+        let sequence = Self.parts[part]
+        // Each new note enters on the far side of the orbit, while this voice is fully transparent.
+        let note = sequence[Int(passage) % sequence.count]
+        var transform = CGAffineTransform(a: scale, b: 0, c: 0, d: scale,
+                                          tx: position.x - 32.37438 * scale, ty: position.y - 48.98366 * scale)
+        return Voice(angle: angle, scale: scale, depth: depth, opacity: opacity,
+                     path: outline(for: note).copy(using: &transform)!)
+    }
+
+    private static func trail(in context: CGContext, angle: CGFloat, from: CGFloat, to: CGFloat) {
+        for step in 0...16 {
+            let a = angle - (from + (to - from) * CGFloat(step) / 16)
+            let center = position(a), scale = noteScale((1 + cos(a)) / 2)
+            let head = CGPoint(x: center.x + (noteheadCenter.x - 32.37438) * scale, y: center.y + (noteheadCenter.y - 48.98366) * scale)
+            if step == 0 { context.move(to: head) } else { context.addLine(to: head) }
+        }
+        context.strokePath()
+    }
+
+    func draw(in rect: CGRect, context: CGContext, ink: CGColor, placement: Placement = .sidebar, time: TimeInterval = 0) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        var canvas = rect
+        if placement == .appIcon {
+            let side = min(rect.width, rect.height)
+            let box = CGRect(x: rect.midX - side * 0.46, y: rect.midY - side * 0.46,
+                             width: side * 0.92, height: side * 0.92)
+            let background = CGPath(roundedRect: box, cornerWidth: side * 0.21, cornerHeight: side * 0.21, transform: nil)
+            context.setFillColor(CGColor(gray: 1, alpha: 1))
+            context.setStrokeColor(CGColor(gray: 0.88, alpha: 1))
+            context.setLineWidth(side * 0.0065)
+            context.addPath(background)
+            context.drawPath(using: .fillStroke)
+            canvas = box
+        }
+        let viewport = placement.viewport
+        let fit = min(canvas.width / viewport.width, canvas.height / viewport.height)
+        context.translateBy(x: canvas.midX, y: canvas.midY)
+        context.scaleBy(x: fit, y: -fit)
+        context.translateBy(x: -viewport.midX, y: -viewport.midY)
+        let elapsed = max(0, time).truncatingRemainder(dividingBy: Self.duration)
+        let voices = [voice(0, time: elapsed), voice(1, time: elapsed)].sorted { $0.depth < $1.depth }
+        context.setFillColor(ink)
+        context.setStrokeColor(ink)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        for v in voices where v.opacity > 0 {
+            context.setAlpha(0.34 * v.opacity)
+            context.setLineWidth(2)
+            Self.trail(in: context, angle: v.angle, from: 1.55, to: 1.16)
+            context.setAlpha(0.55 * v.opacity)
+            context.setLineWidth(2.2)
+            Self.trail(in: context, angle: v.angle, from: 0.99, to: 0.55)
+        }
+        // Cut a small clearance in the trails around each note, including its fading silhouette.
+        context.setBlendMode(.destinationOut)
+        for v in voices where v.opacity > 0 {
+            context.setAlpha(v.opacity)
+            context.setLineWidth(9 * v.scale)
+            context.addPath(v.path)
+            context.drawPath(using: .fillStroke)
+        }
+        context.endTransparencyLayer()
+        for v in voices where v.opacity > 0 {
+            context.setAlpha(v.opacity)
+            context.addPath(v.path)
             context.fillPath()
         }
     }
 
-    static func image(size: NSSize, white: Bool = false, tile: Bool = false, phase: CGFloat = 0) -> NSImage {
+    func image(size: NSSize, time: TimeInterval, placement: Placement = .sidebar) -> NSImage {
         let image = NSImage(size: size, flipped: false) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            let ink = white ? NSColor.white : tile ? .black : .labelColor
-            draw(in: rect, context: context, ink: ink.cgColor, tile: tile, phase: phase)
+            draw(in: rect, context: context, ink: CGColor(gray: 0, alpha: 1), placement: placement, time: time)
             return true
         }
-        image.isTemplate = false
+        image.isTemplate = true
         return image
     }
 }

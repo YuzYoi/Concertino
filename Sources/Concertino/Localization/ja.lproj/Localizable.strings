@@ -1,6 +1,9 @@
 "About Concertino" = "Concertino について";
 "Settings" = "設定";
 "Appearance" = "外観";
+"Menu bar animation" = "メニューバーのアニメーション";
+"Still" = "静止";
+"Continuous motion" = "常にアニメーションを表示";
 "Light" = "ライト";
 "Dark" = "ダーク";
 "Follow System" = "システムに合わせる";
@@ -37,6 +40,7 @@
 "Cancel" = "キャンセル";
 "OK" = "OK";
 "Usage" = "使用状況";
+"Overview" = "概要";
 "Projects" = "プロジェクト";
 "Sessions" = "セッション";
 "Chats" = "チャット";

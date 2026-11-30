@@ -75,7 +75,20 @@ struct SettingsView: View {
                 HStack {
                     Text(lang.text("Appearance"))
                     Spacer()
-                    AppearancePicker(selection: $store.appearance)
+                    SettingsModePicker(
+                        selection: $store.appearance, modes: AppAppearance.allCases,
+                        label: lang.text("Appearance"), symbol: { $0.symbol },
+                        title: { lang.text($0.rawValue) }
+                    )
+                }
+                HStack {
+                    Text(lang.text("Menu bar animation"))
+                    Spacer()
+                    SettingsModePicker(
+                        selection: $store.menuBarLogoFlows, modes: [false, true],
+                        label: lang.text("Menu bar animation"), symbol: { $0 ? "play" : "pause" },
+                        title: { lang.text($0 ? "Continuous motion" : "Still") }
+                    )
                 }
                 HStack {
                     Text(lang.text("Language"))
@@ -137,13 +150,16 @@ private struct SettingsInitialFocus: NSViewControllerRepresentable {
     }
 }
 
-private struct AppearancePicker: View {
-    @Environment(\.appLanguage) private var lang
+private struct SettingsModePicker<Mode: Hashable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     @Environment(\.layoutDirection) private var direction
-    @Binding var selection: AppAppearance
-    @FocusState private var focused: AppAppearance?
+    @Binding var selection: Mode
+    let modes: [Mode]
+    let label: String
+    let symbol: (Mode) -> String
+    let title: (Mode) -> String
+    @FocusState private var focused: Mode?
 
     var body: some View {
         options
@@ -152,17 +168,18 @@ private struct AppearancePicker: View {
             .frame(width: 106, height: 32)
             .background(Color.primary.opacity(0.08), in: Capsule())
             .accessibilityElement(children: .contain)
-            .accessibilityLabel(lang.text("Appearance"))
+            .accessibilityLabel(label)
+            .accessibilityValue(title(selection))
     }
 
     private var options: some View {
         HStack(spacing: 0) {
-            ForEach(AppAppearance.allCases, id: \.self) { mode in
-                let title = lang.text(mode.rawValue)
+            ForEach(modes, id: \.self) { mode in
+                let name = title(mode)
                 Button {
                     selection = mode
                 } label: {
-                    Image(systemName: mode.symbol)
+                    Image(systemName: symbol(mode))
                         .font(.system(size: 14, weight: .regular))
                         .foregroundStyle(selection == mode ? Color.primary : .secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -170,20 +187,20 @@ private struct AppearancePicker: View {
                 }
                 .buttonStyle(.plain)
                 .focused($focused, equals: mode)
-                .help(title).accessibilityLabel(title)
+                .help(name).accessibilityLabel(name)
                 .accessibilityAddTraits(selection == mode ? .isSelected : [])
             }
         }
         .onMoveCommand { direction in
-            guard let focused, let i = AppAppearance.allCases.firstIndex(of: focused) else { return }
+            guard let focused, let i = modes.firstIndex(of: focused) else { return }
             let next: Int
             switch direction {
             case .left: next = i - 1
             case .right: next = i + 1
             default: return
             }
-            guard AppAppearance.allCases.indices.contains(next) else { return }
-            let mode = AppAppearance.allCases[next]
+            guard modes.indices.contains(next) else { return }
+            let mode = modes[next]
             self.focused = mode
             selection = mode
         }
@@ -191,7 +208,6 @@ private struct AppearancePicker: View {
 
     private var selectionTrack: some View {
         GeometryReader { bounds in
-            let modes = AppAppearance.allCases
             let width = bounds.size.width / CGFloat(modes.count)
             let index = modes.firstIndex(of: selection) ?? 0
             let slot = direction == .rightToLeft ? modes.count - 1 - index : index
