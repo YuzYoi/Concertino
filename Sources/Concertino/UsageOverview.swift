@@ -10,7 +10,8 @@ struct UsageOverview: View {
         DetailScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 HStack(spacing: 10) {
-                    Image(systemName: Self.symbol).foregroundStyle(.secondary).accessibilityHidden(true)
+                    Image(systemName: Self.symbol).frame(width: DetailLayout.titleIconWidth)
+                        .foregroundStyle(.secondary).accessibilityHidden(true)
                     Text(lang.text("Overview")).font(.system(size: 29, weight: .semibold))
                 }
                 ForEach(Agent.allCases, id: \.self) { agent in
@@ -30,7 +31,7 @@ struct UsageOverview: View {
                 }
             }
             .frame(maxWidth: 650, alignment: .leading)
-            .padding(.horizontal, 36).padding(.top, 20).padding(.bottom, 32)
+            .padding(.horizontal, DetailLayout.pageInset).padding(.top, 20).padding(.bottom, 32)
             .frame(maxWidth: .infinity)
         }
     }

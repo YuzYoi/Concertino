@@ -2,7 +2,9 @@ import SwiftUI
 import ConcertinoCore
 
 enum DetailLayout {
-    // The refresh control's center and the network content edge share this inset.
+    static let pageInset: CGFloat = 36
+    static let titleIconWidth: CGFloat = 18
+    // The refresh control and the network actions share a trailing centerline.
     static let trailingControlCenter: CGFloat = 30
     static let networkControlSize: CGFloat = 28
 }
