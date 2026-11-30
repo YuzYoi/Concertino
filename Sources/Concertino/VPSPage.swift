@@ -89,8 +89,8 @@ struct NetworkVPSView: View {
             }
         }
         .sheet(item: $editor) { item in VPSEditor(store: store, existing: item.server) }
-        .onChange(of: visible, initial: true) { _, visible in store.watch(.page, visible: visible) }
-        .onDisappear { store.watch(.page, visible: false) }
+        .onChange(of: visible, initial: true) { _, visible in store.setPageVisible(visible) }
+        .onDisappear { store.setPageVisible(false) }
         .confirmationDialog(lang.text("Remove VPS and its test history?"), isPresented: Binding(get: { removing != nil },
                             set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { server in
             Button(lang.text("Remove"), role: .destructive) { store.remove(server) }

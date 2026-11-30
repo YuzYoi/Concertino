@@ -6,7 +6,7 @@ import ConcertinoCore
 @main @MainActor
 final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let store = AppStore()
-    private let vps = VPSStore()
+    private lazy var vps = VPSStore()
     private let statusMotion = ScoreMotion()
     private var status: NSStatusItem?
     private var usageMenu: UsageMenu?
@@ -53,7 +53,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         item.button?.imagePosition = .imageOnly
         item.button?.toolTip = "Concertino"
         item.button?.setAccessibilityLabel("Concertino")
-        usageMenu = UsageMenu(store: store, vps: vps) { [weak self] agent in
+        usageMenu = UsageMenu(store: store) { [weak self] agent in
             if let agent { self?.store.select(.profile(agent)) }
             self?.openLibrary()
         }

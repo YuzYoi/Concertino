@@ -4,13 +4,11 @@ import ConcertinoCore
 
 @MainActor final class VPSLiveTraffic: ObservableObject {
     @Published fileprivate(set) var connections: [String: [UInt16: VPSActivity]] = [:]
-    @Published fileprivate(set) var speed: VPSRouteSpeed?
 }
 
 @MainActor final class VPSStore: ObservableObject {
-    enum Observer { case menu, page }
     let traffic = VPSLiveTraffic()
-    private var observers: Set<Observer> = []
+    private var pageVisible = false
     private var monitor: Task<Void, Never>?
     private struct Saved: Codable {
         var servers: [VPSEndpoint] = []
@@ -67,63 +65,48 @@ import ConcertinoCore
 
     private func persist() { defaults.set(try? JSONEncoder().encode(saved), forKey: key) }
 
-    func watch(_ observer: Observer, visible: Bool) {
-        let wasEmpty = observers.isEmpty
-        if visible { observers.insert(observer) } else { observers.remove(observer) }
-        if wasEmpty != observers.isEmpty { restartMonitor() }
+    func setPageVisible(_ visible: Bool) {
+        guard pageVisible != visible else { return }
+        pageVisible = visible
+        restartMonitor()
     }
 
     private func restartMonitor() {
         monitor?.cancel()
         if !traffic.connections.isEmpty { traffic.connections = [:] }
-        if traffic.speed != nil { traffic.speed = nil }
-        guard !observers.isEmpty, !servers.isEmpty else { monitor = nil; return }
+        guard pageVisible, !servers.isEmpty else { monitor = nil; return }
         monitor = Task { await sampleTraffic(servers) }
     }
 
     private func sampleTraffic(_ servers: [VPSEndpoint]) async {
         var previous: VPSSocketSnapshot?
         var addresses: [String: Set<String>] = [:]
-        var routes: [VPSPeer: Set<VPSRoutePort>] = [:]
         var resolveAfter = Date.distantPast
         while !Task.isCancelled {
             if Date() >= resolveAfter {
                 let lastAddresses = addresses
-                let lastRoutes = routes
-                routes.removeAll()
                 for server in servers {
                     let hosts = await VPSDiagnostics.peerAddresses(for: server)
                     guard !Task.isCancelled else { return }
                     addresses[server.id] = hosts
-                    let plan = await configuredRoutes(server)
-                    var ports = importedRoutes(server, supplementing: plan).map { VPSRoutePort(serverID: server.id, kind: $0.kind.title, port: $0.port) }
-                    if case .proxy(let paths) = plan {
-                        ports += paths.map { VPSRoutePort(serverID: server.id, kind: $0.kind, port: $0.port) }
-                    }
-                    for host in hosts {
-                        for port in ports { routes[VPSPeer(address: host, port: port.port), default: []].insert(port) }
-                    }
                 }
-                if addresses != lastAddresses || routes != lastRoutes { previous = nil }
+                if addresses != lastAddresses { previous = nil }
                 resolveAfter = Date().addingTimeInterval(60)
             }
             let peers = Set(addresses.values.joined())
             let snapshot = peers.isEmpty ? nil : await VPSDiagnostics.connections(to: peers)
             guard !Task.isCancelled else { return }
-            let rates = snapshot?.rates(since: previous)
             var connections: [String: [UInt16: VPSActivity]] = [:]
-            if let rates {
+            if let activity = snapshot?.activity(since: previous) {
                 for (id, hosts) in addresses where !hosts.isEmpty {
                     var ports: [UInt16: VPSActivity] = [:]
-                    for (peer, rate) in rates where hosts.contains(peer.address) {
-                        ports[peer.port, default: .connected].formUnion(rate.activity)
+                    for (peer, direction) in activity where hosts.contains(peer.address) {
+                        ports[peer.port, default: .connected].formUnion(direction)
                     }
                     connections[id] = ports
                 }
             }
-            let speed = previous != nil && testing == nil ? rates.flatMap { VPSRouteSpeed.current(rates: $0, routes: routes) } : nil
             if traffic.connections != connections { traffic.connections = connections }
-            if traffic.speed != speed { traffic.speed = speed }
             previous = snapshot
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
         }
