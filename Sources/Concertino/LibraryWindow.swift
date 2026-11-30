@@ -301,7 +301,7 @@ struct LibraryView: View {
     }
     private var rail: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: 4) {
                 SidebarScore()
                 Text("Concertino").font(.system(size: 16, weight: .semibold))
             }.padding(.horizontal, 17).padding(.top, 51).padding(.bottom, 16)

@@ -24,6 +24,9 @@ final class AppStore: ObservableObject {
     @Published var appearance: AppAppearance {
         didSet { defaults.set(appearance.rawValue, forKey: "interfaceAppearance") }
     }
+    @Published var menuBarLogoFlows: Bool {
+        didSet { defaults.set(menuBarLogoFlows, forKey: "menuBarLogoFlows") }
+    }
     @Published var libraryVisible = false
     @Published var settingsPresented = false
     @Published var language: AppLanguage
@@ -44,6 +47,7 @@ final class AppStore: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        menuBarLogoFlows = defaults.bool(forKey: "menuBarLogoFlows")
         appearance = defaults.string(forKey: "interfaceAppearance").flatMap(AppAppearance.init(rawValue:)) ?? .system
         language = defaults.string(forKey: "interfaceLanguage").flatMap(AppLanguage.init(rawValue:)) ?? .english
         let home = ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) }

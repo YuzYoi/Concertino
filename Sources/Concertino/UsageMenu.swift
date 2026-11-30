@@ -10,13 +10,11 @@ final class UsageMenu: NSObject, NSMenuDelegate {
     private var codexWindowUpdates = Set<AnyCancellable>()
     private let vps: VPSStore
     private var routeTitleUpdates: AnyCancellable?
-    private let onOpenMenu: () -> Void
     private let open: (Agent?) -> Void
 
-    init(store: AppStore, vps: VPSStore, onOpenMenu: @escaping () -> Void, open: @escaping (Agent?) -> Void) {
+    init(store: AppStore, vps: VPSStore, open: @escaping (Agent?) -> Void) {
         self.store = store
         self.vps = vps
-        self.onOpenMenu = onOpenMenu
         self.open = open
         super.init()
         menu.delegate = self
@@ -94,7 +92,6 @@ final class UsageMenu: NSObject, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
-        onOpenMenu()
         vps.watch(.menu, visible: true)
         store.refresh(ifOlderThan: 30)
     }

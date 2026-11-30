@@ -2,41 +2,76 @@ import SwiftUI
 
 @MainActor
 final class ScoreMotion: NSObject, ObservableObject {
-    @Published private(set) var phase: CGFloat = 0
+    @Published private(set) var elapsed: TimeInterval = 0
     private weak var statusButton: NSButton?
     private var timer: Timer?
     private var startedAt: TimeInterval = 0
+    private var continuous = false
+    private var displayAsleep = false
+    private var frames: [Int: NSImage] = [:]
+    private let frameRate = 30.0
 
     func attach(to button: NSButton) {
         statusButton = button
-        drawStatusMark()
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(self, selector: #selector(updatePlayback), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        center.addObserver(self, selector: #selector(displaySlept), name: NSWorkspace.screensDidSleepNotification, object: nil)
+        center.addObserver(self, selector: #selector(displayWoke), name: NSWorkspace.screensDidWakeNotification, object: nil)
+        drawStatusMark(frame: 0)
+    }
+
+    func setContinuous(_ value: Bool) {
+        continuous = value
+        updatePlayback()
+    }
+
+    @objc private func displaySlept() { displayAsleep = true; updatePlayback() }
+    @objc private func displayWoke() { displayAsleep = false; updatePlayback() }
+    @objc private func updatePlayback() {
+        if continuous && !displayAsleep && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            play()
+        } else {
+            stop()
+        }
     }
 
     func play() {
         guard timer == nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         startedAt = ProcessInfo.processInfo.systemUptime
-        let clock = Timer(timeInterval: 1.0 / 30, target: self, selector: #selector(advance(_:)), userInfo: nil, repeats: true)
+        let clock = Timer(timeInterval: 1 / frameRate, target: self, selector: #selector(advance), userInfo: nil, repeats: true)
         timer = clock
         RunLoop.main.add(clock, forMode: .common)
     }
 
-    @objc private func advance(_ clock: Timer) {
-        let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
-        if elapsed >= 1 || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            clock.invalidate()
-            timer = nil
-            phase = 0
-        } else {
-            phase = CGFloat(elapsed)
-        }
-        drawStatusMark()
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        if statusButton != nil { drawStatusMark(frame: 0) }
+        if elapsed != 0 { elapsed = 0 }
     }
 
-    private func drawStatusMark() {
+    @objc private func advance() {
+        let time = ProcessInfo.processInfo.systemUptime - startedAt
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, continuous || time < ScoreMark.duration else {
+            stop()
+            return
+        }
+        let position = time.truncatingRemainder(dividingBy: ScoreMark.duration)
+        if statusButton != nil {
+            drawStatusMark(frame: Int(position * frameRate))
+        } else {
+            elapsed = position
+        }
+    }
+
+    private func drawStatusMark(frame: Int) {
         guard let statusButton else { return }
-        // Give the score more height within the same status item width.
-        let image = ScoreMark.image(size: NSSize(width: 25, height: 21), white: true, phase: phase)
-        image.alignmentRect = NSRect(origin: .zero, size: image.size).insetBy(dx: 1.5, dy: 0)
+        if let image = frames[frame] {
+            statusButton.image = image
+            return
+        }
+        let image = ScoreMark.shared.image(size: NSSize(width: 19, height: 21), time: Double(frame) / frameRate, placement: .menuBar)
+        frames[frame] = image
         statusButton.image = image
     }
 }
@@ -46,11 +81,12 @@ struct SidebarScore: View {
     @StateObject private var motion = ScoreMotion()
 
     var body: some View {
-        Image(nsImage: ScoreMark.image(size: NSSize(width: 22, height: 22), white: true, phase: motion.phase))
+        Image(nsImage: ScoreMark.shared.image(size: NSSize(width: 26, height: 26), time: motion.elapsed))
             .renderingMode(.template)
             .foregroundStyle(colorScheme == .dark ? Color.white : Color.black)
             .contentShape(Rectangle())
-            .onHover { if $0 { motion.play() } }
+            .onHover { if $0 { motion.play() } else { motion.stop() } }
+            .onDisappear { motion.stop() }
             .accessibilityHidden(true)
     }
 }
