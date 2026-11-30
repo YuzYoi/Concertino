@@ -242,8 +242,12 @@ struct AgentIcon: View {
     private static let codex = mark("ChatGPT")
     private static let antigravity = mark("Antigravity")
 
+    static func image(for agent: Agent) -> Image {
+        Image(nsImage: agent == .codex ? codex : antigravity).renderingMode(.template)
+    }
+
     var body: some View {
-        Image(nsImage: agent == .codex ? Self.codex : Self.antigravity).renderingMode(.template)
+        Self.image(for: agent)
             .resizable().interpolation(.high).scaledToFit().foregroundStyle(.primary)
             .padding(agent == .antigravity ? size * 0.06 : 0)
             .frame(width: size, height: size)

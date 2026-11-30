@@ -140,7 +140,8 @@ struct LibrarySearchField: View {
     }
 }
 
-struct RailButton<Content: View>: View {
+private struct RailButton<Content: View>: View {
+    let icon: Image
     var selected = false
     let action: () -> Void
     @ViewBuilder let content: () -> Content
@@ -148,14 +149,21 @@ struct RailButton<Content: View>: View {
     @ViewState private var hovered = false
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) { content(); Spacer(minLength: 0) }
-                .font(.system(size: 13)).padding(.horizontal, 10).frame(minHeight: 33)
-                .background {
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(selected ? Surface.selection : hovered ? Color.primary.opacity(0.04) : .clear)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selected)
-                }
-                .contentShape(Rectangle())
+            HStack(spacing: 10) {
+                icon.resizable().interpolation(.high).scaledToFit()
+                    .frame(width: 16, height: 16)
+                    .frame(width: 18, height: 18)
+                    .accessibilityHidden(true)
+                content()
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: 13)).padding(.horizontal, 10).frame(minHeight: 33)
+            .background {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(selected ? Surface.selection : hovered ? Color.primary.opacity(0.04) : .clear)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selected)
+            }
+            .contentShape(Rectangle())
         }.buttonStyle(.plain).onHover { hovered = $0 }
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -287,27 +295,27 @@ struct LibraryView: View {
                     if searching.isEmpty {
                         section("Network")
                         ForEach(NetworkDestination.allCases, id: \.self) { destination in
-                            RailButton(selected: store.route == destination.route, action: { store.select(destination.route) }) {
-                                Image(systemName: destination.symbol).frame(width: 18).accessibilityHidden(true)
+                            RailButton(icon: Image(systemName: destination.symbol), selected: store.route == destination.route,
+                                       action: { store.select(destination.route) }) {
                                 Text(verbatim: destination.rawValue)
                             }
                         }
                         section("Usage")
-                        RailButton(selected: store.route == .overview, action: { store.select(.overview) }) {
-                            Image(systemName: UsageOverview.symbol).frame(width: 18).accessibilityHidden(true)
+                        RailButton(icon: Image(systemName: UsageOverview.symbol), selected: store.route == .overview,
+                                   action: { store.select(.overview) }) {
                             Text(lang.text("Overview"))
                         }
                         ForEach(Agent.allCases, id: \.self) { agent in
-                            RailButton(selected: store.route == .profile(agent) && store.trail.isEmpty,
+                            RailButton(icon: AgentIcon.image(for: agent), selected: store.route == .profile(agent) && store.trail.isEmpty,
                                        action: { store.select(.profile(agent)) }) {
-                                AgentIcon(agent: agent, size: 18); Text(agent.name)
+                                Text(agent.name)
                             }
                         }
                     }
                     section("Projects")
                     ForEach(projects) { project in
-                        RailButton(selected: store.route == .project(project.path), action: { store.select(.project(project.path)) }) {
-                            Image(systemName: "folder").frame(width: 18)
+                        RailButton(icon: Image(systemName: "folder"), selected: store.route == .project(project.path),
+                                   action: { store.select(.project(project.path)) }) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(project.name).lineLimit(1)
                                 if store.library.projects.contains(where: { $0.name == project.name && $0.path != project.path }) {
@@ -317,8 +325,8 @@ struct LibraryView: View {
                         }.help(displayPath(project.path))
                     }
                     if searching.isEmpty || lang.text("Chats").localizedCaseInsensitiveContains(searching) {
-                        RailButton(selected: store.route == .chats, action: { store.select(.chats) }) {
-                            Image(systemName: "bubble.left.and.bubble.right").frame(width: 18)
+                        RailButton(icon: Image(systemName: "bubble.left.and.bubble.right"), selected: store.route == .chats,
+                                   action: { store.select(.chats) }) {
                             Text(lang.text("Chats"))
                         }
                     } else if projects.isEmpty {
@@ -328,15 +336,14 @@ struct LibraryView: View {
                     if !results.isEmpty {
                         section("Sessions")
                         ForEach(results) { session in
-                            RailButton(action: { store.openInLibrary(session.id) }) {
-                                Image(systemName: "bubble.left"); Text(session.title).lineLimit(1)
+                            RailButton(icon: Image(systemName: "bubble.left"), action: { store.openInLibrary(session.id) }) {
+                                Text(session.title).lineLimit(1)
                             }
                         }
                     }
                 }.padding(.horizontal, 8)
             }
-            RailButton(action: { store.settingsPresented = true }) {
-                Image(systemName: "gearshape").frame(width: 18).accessibilityHidden(true)
+            RailButton(icon: Image(systemName: "gearshape"), action: { store.settingsPresented = true }) {
                 Text(lang.text("Settings"))
             }
             .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 11)
