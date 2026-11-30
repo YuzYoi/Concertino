@@ -283,7 +283,18 @@ struct LibraryView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 3) {
                     if searching.isEmpty {
+                        section("Network")
+                        ForEach(NetworkDestination.allCases, id: \.self) { destination in
+                            RailButton(selected: store.route == destination.route, action: { store.select(destination.route) }) {
+                                Image(systemName: destination.symbol).frame(width: 18).accessibilityHidden(true)
+                                Text(verbatim: destination.rawValue)
+                            }
+                        }
                         section("Usage")
+                        RailButton(selected: store.route == .overview, action: { store.select(.overview) }) {
+                            Image(systemName: UsageOverview.symbol).frame(width: 18).accessibilityHidden(true)
+                            Text(lang.text("Overview"))
+                        }
                         ForEach(Agent.allCases, id: \.self) { agent in
                             RailButton(selected: store.route == .profile(agent) && store.trail.isEmpty,
                                        action: { store.select(.profile(agent)) }) {
@@ -310,15 +321,6 @@ struct LibraryView: View {
                         }
                     } else if projects.isEmpty {
                         Text(lang.text("No matching projects")).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10)
-                    }
-                    if searching.isEmpty {
-                        section("Network")
-                        ForEach(NetworkDestination.allCases, id: \.self) { destination in
-                            RailButton(selected: store.route == destination.route, action: { store.select(destination.route) }) {
-                                Image(systemName: destination.symbol).frame(width: 18).accessibilityHidden(true)
-                                Text(verbatim: destination.rawValue)
-                            }
-                        }
                     }
                     let results = store.library.searchSessions(searching)
                     if !results.isEmpty {
@@ -459,6 +461,7 @@ struct LibraryView: View {
         case .ip: NetworkIPView(measurements: ipMeasurements, revision: ipRevision, visible: store.libraryVisible,
                                 servers: vps.servers, equalColumns: !narrowDetail)
         case .vps: NetworkVPSView(store: vps, traffic: vps.traffic, visible: store.libraryVisible)
+        case .overview: UsageOverview()
         case .profile(let agent): ProfileView(agent: agent)
         case .chats: SessionListView(project: nil)
         case .project(let path):

@@ -2,6 +2,7 @@ import SwiftUI
 import ConcertinoCore
 
 enum Route: Hashable {
+    case overview
     case profile(Agent)
     case project(String)
     case chats

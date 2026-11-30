@@ -45,26 +45,7 @@ struct ProfileView: View {
                     Divider()
                     VStack(alignment: .leading, spacing: 10) {
                         Text(lang.text("Usage windows")).font(.headline)
-                        let checked = Date()
-                        let quotas = store.readings(for: agent, at: checked)
-                        if agent == .antigravity || quotas.isEmpty {
-                            ForEach(agent.usageWindowMinutes(for: quotas), id: \.self) { minutes in
-                                if let quota = quotas.first(where: { $0.minutes == minutes }) {
-                                    QuotaRow(quota: quota, tint: store.profileColor(for: agent), now: checked,
-                                             cached: !store.geminiReportIsLive)
-                                } else {
-                                    HStack {
-                                        Text(agent == .antigravity ? "Gemini · \(lang.quotaWindow(minutes))" : lang.quotaWindow(minutes))
-                                        Spacer()
-                                        Text("–").foregroundStyle(.secondary)
-                                    }.font(.callout)
-                                }
-                            }
-                        } else {
-                            ForEach(quotas, id: \.self) { quota in
-                                QuotaRow(quota: quota, tint: store.profileColor(for: agent), now: checked, cached: false)
-                            }
-                        }
+                        AgentQuotaRows(agent: agent)
                     }
                     Divider()
                     TokenActivityGrid(activity: store.activity[agent] ?? TokenActivity(asOf: now), tint: store.profileColor(for: agent))
@@ -108,6 +89,37 @@ struct ProfileView: View {
         .help(unknown ? lang.text("No local records for this window") : "\(lang.tokens(tokens)) · \(lang.timestamp(start)) – \(lang.timestamp(now))")
         .accessibilityElement(children: .ignore).accessibilityLabel(lang.text("%@ usage", lang.text(label)))
         .accessibilityValue(unknown ? lang.text("Unavailable") : lang.tokens(tokens))
+    }
+}
+
+struct AgentQuotaRows: View {
+    @Environment(\.appLanguage) private var lang
+    @EnvironmentObject private var store: AppStore
+    let agent: Agent
+
+    var body: some View {
+        let now = Date()
+        let quotas = store.readings(for: agent, at: now)
+        let tint = store.profileColor(for: agent)
+        VStack(alignment: .leading, spacing: 10) {
+            if agent == .antigravity || quotas.isEmpty {
+                ForEach(agent.usageWindowMinutes(for: quotas), id: \.self) { minutes in
+                    if let quota = quotas.first(where: { $0.minutes == minutes }) {
+                        QuotaRow(quota: quota, tint: tint, now: now, cached: !store.geminiReportIsLive)
+                    } else {
+                        HStack {
+                            Text(agent == .antigravity ? "Gemini · \(lang.quotaWindow(minutes))" : lang.quotaWindow(minutes))
+                            Spacer()
+                            Text("–").foregroundStyle(.secondary).accessibilityLabel(lang.text("Unavailable"))
+                        }.font(.callout)
+                    }
+                }
+            } else {
+                ForEach(quotas, id: \.self) { quota in
+                    QuotaRow(quota: quota, tint: tint, now: now, cached: false)
+                }
+            }
+        }
     }
 }
 
