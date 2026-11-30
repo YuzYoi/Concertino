@@ -9,11 +9,7 @@ struct UsageOverview: View {
     var body: some View {
         DetailScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                HStack(spacing: 10) {
-                    Image(systemName: Self.symbol).frame(width: DetailLayout.titleIconWidth)
-                        .foregroundStyle(.secondary).accessibilityHidden(true)
-                    Text(lang.text("Overview")).font(.system(size: 29, weight: .semibold))
-                }
+                DetailPageTitle(title: lang.text("Overview"), icon: Image(systemName: Self.symbol))
                 ForEach(Agent.allCases, id: \.self) { agent in
                     if agent != Agent.allCases.first { Divider() }
                     VStack(alignment: .leading, spacing: 12) {

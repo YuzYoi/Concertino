@@ -83,12 +83,11 @@ struct SessionListView: View {
         let rows = visible
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 10) {
-                    Image(systemName: project.map { $0.agents.count > 1 ? "link" : "folder" } ?? "bubble.left.and.bubble.right")
-                        .frame(width: DetailLayout.titleIconWidth).foregroundStyle(.secondary)
-                    Text(project?.name ?? lang.text("Chats")).font(.system(size: 27, weight: .semibold))
-                    Spacer()
-                }
+                DetailPageTitle(
+                    title: project?.name ?? lang.text("Chats"),
+                    icon: Image(systemName: project.map { $0.agents.count > 1 ? "link" : "folder" } ?? "bubble.left.and.bubble.right")
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
                 if let project, !project.path.isEmpty {
                     Text(displayPath(project.path)).font(.callout).foregroundStyle(.secondary)
                         .lineLimit(2).textSelection(.enabled)

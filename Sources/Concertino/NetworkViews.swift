@@ -33,11 +33,7 @@ struct NetworkPage<Actions: View, Content: View>: View {
         DetailScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 NetworkHeading(pageTitle: true) {
-                    HStack(spacing: 10) {
-                        Image(systemName: destination.symbol).frame(width: DetailLayout.titleIconWidth)
-                            .foregroundStyle(.secondary).accessibilityHidden(true)
-                        Text(verbatim: destination.rawValue).font(.system(size: 27, weight: .semibold))
-                    }
+                    DetailPageTitle(title: destination.rawValue, icon: Image(systemName: destination.symbol))
                 } actions: {
                     actions().frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
                 }

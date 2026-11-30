@@ -3,10 +3,27 @@ import ConcertinoCore
 
 enum DetailLayout {
     static let pageInset: CGFloat = 36
-    static let titleIconWidth: CGFloat = 18
     // The refresh control and the network actions share a trailing centerline.
     static let trailingControlCenter: CGFloat = 30
     static let networkControlSize: CGFloat = 28
+}
+
+struct DetailPageTitle: View {
+    let title: String
+    let icon: Image
+    var iconStyle: HierarchicalShapeStyle = .secondary
+
+    var body: some View {
+        HStack(spacing: 10) {
+            icon.resizable().scaledToFit()
+                .frame(width: 22, height: 22)
+                .foregroundStyle(iconStyle)
+                .accessibilityHidden(true)
+            Text(verbatim: title)
+                .font(.system(size: 28, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
 }
 
 enum Surface {
