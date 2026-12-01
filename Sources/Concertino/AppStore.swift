@@ -29,6 +29,13 @@ final class AppStore: ObservableObject {
         didSet { defaults.set(menuBarLogoFlows, forKey: "menuBarLogoFlows") }
     }
     @Published var libraryVisible = false
+    @Published private(set) var desktopConnections: [String: DesktopProjectConnection] = [:]
+    @Published private(set) var connectingProjects: Set<String> = []
+    @Published private(set) var connectionErrors: [String: String] = [:]
+    private var connectionRead = 0
+    private static let desktopHelper = Bundle.main.url(forResource: "DesktopSidecar", withExtension: "py", subdirectory: "Probe")
+        ?? Bundle.module.url(forResource: "DesktopSidecar", withExtension: "py", subdirectory: "Probe")
+    private static let helperRevision = DesktopProjectConnection.revision(of: desktopHelper)
     @Published var settingsPresented = false
     @Published var language: AppLanguage
     @Published private(set) var pairs: Set<SessionPair>
@@ -158,6 +165,30 @@ final class AppStore: ObservableObject {
     func select(_ new: Route?) {
         route = new
         trail.removeAll()
+    }
+
+    func refreshDesktopConnections() async {
+        connectionRead += 1
+        let generation = connectionRead, paths = library.projects.map(\.path), revision = Self.helperRevision
+        let snapshot = await Task.detached(priority: .utility) {
+            DesktopProjectConnection.statuses(paths: paths, revision: revision)
+        }.value
+        guard !Task.isCancelled, generation == connectionRead else { return }
+        if desktopConnections != snapshot { desktopConnections = snapshot }
+        let errors = connectionErrors.filter { snapshot[$0.key] != .connected && snapshot[$0.key] != nil }
+        if errors != connectionErrors { connectionErrors = errors }
+    }
+
+    func connectDesktop(path: String, id: String) async {
+        guard let helper = Self.desktopHelper, connectingProjects.insert(path).inserted else { return }
+        defer { connectingProjects.remove(path) }
+        connectionErrors.removeValue(forKey: path)
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                try DesktopProjectConnection.connect(path: path, id: id, helper: helper)
+            }.value
+        } catch { connectionErrors[path] = error.localizedDescription }
+        await refreshDesktopConnections()
     }
     func show(_ session: Session, fromProfile: Bool = false) {
         if trail.isEmpty { openedFromProfile = fromProfile }

@@ -10,12 +10,25 @@ public enum DesktopProjectConnection: Equatable, Sendable {
     }
 
     public static func status(path: String, revision: String?) -> Self {
+        statuses(paths: [path], revision: revision)[path] ?? .missing
+    }
+
+    public static func statuses(paths: [String], revision: String?) -> [String: Self] {
+        guard !paths.isEmpty else { return [:] }
         let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/antigravity")
-        guard let folder = canonicalRoot(path) else { return .missing }
-        let matches = AntigravitySource.folderProjects(at: root).filter {
-            UUID(uuidString: $0.id) != nil && $0.folders.contains(folder)
+        let enabled = DesktopAgentTurn.configuredProjects()
+        var projects: [String: [AntigravitySource.FolderConfig]] = [:]
+        for project in AntigravitySource.folderProjects(at: root) where UUID(uuidString: project.id) != nil {
+            for folder in Set(project.folders) { projects[folder, default: []].append(project) }
         }
-        let configured = matches.filter { DesktopAgentTurn.configured(project: $0.id) }
+        return paths.reduce(into: [:]) { states, path in
+            let matches = canonicalRoot(path).flatMap { projects[$0] } ?? []
+            states[path] = resolve(matches, enabled: enabled, root: root, revision: revision)
+        }
+    }
+
+    private static func resolve(_ matches: [AntigravitySource.FolderConfig], enabled: Set<String>, root: URL, revision: String?) -> Self {
+        let configured = matches.filter { enabled.contains($0.id) }
         let candidates = configured.isEmpty ? matches.filter { $0.sidecar == nil || $0.sidecar?.sidecarId == "concertino-" + $0.id } : configured
         guard !matches.isEmpty else { return .missing }
         guard candidates.count == 1, let project = candidates.first else { return .conflict }

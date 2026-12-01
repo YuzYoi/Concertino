@@ -95,14 +95,10 @@ struct SessionListView: View {
                     Text(lang.text("Conversations outside projects")).font(.callout).foregroundStyle(.secondary)
                 }
             }
-            HStack(spacing: 9) {
-                ForEach(agents, id: \.self) { agent in
-                    HStack(spacing: 4) { AgentIcon(agent: agent, size: 13); Text(agent.name) }
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
             if let project, !project.path.isEmpty {
-                DesktopConnectionRow(path: project.path).id(project.path)
+                DesktopConnectionRow(path: project.path, agents: agents)
+            } else {
+                SessionAgentBadges(agents: agents)
             }
             HStack(spacing: 7) {
                 LibrarySearchField(label: project == nil ? "Search Chats by title or ID" : "Search this project by session title or ID",

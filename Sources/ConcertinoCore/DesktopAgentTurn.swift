@@ -29,15 +29,22 @@ enum DesktopAgentTurn {
     private static var root: URL { fm.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/antigravity") }
 
     static func configured(project: String) -> Bool {
-        guard UUID(uuidString: project) != nil else { return false }
+        configuredProjects().contains(project)
+    }
+
+    static func configuredProjects() -> Set<String> {
         struct Config: Decodable {
             struct Entry: Decodable { let enabled: Bool?; let projectId: String? }
             let sidecars: [String: Entry]?
         }
         let file = root.deletingLastPathComponent().appendingPathComponent("config/config.json")
         guard let data = try? Data(contentsOf: file),
-              let entry = (try? JSONDecoder().decode(Config.self, from: data))?.sidecars?["concertino-" + project] else { return false }
-        return entry.enabled == true && entry.projectId == project
+              let entries = (try? JSONDecoder().decode(Config.self, from: data))?.sidecars else { return [] }
+        return Set(entries.compactMap { name, entry in
+            guard entry.enabled == true, let id = entry.projectId, UUID(uuidString: id) != nil,
+                  name == "concertino-" + id else { return nil }
+            return id
+        })
     }
 
     static func desktopBody(_ uuid: String) -> URL {
