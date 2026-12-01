@@ -1,13 +1,18 @@
 {
   "manifest_version": 3,
   "name": "Concertino · Gemini Usage",
-  "version": "1.0",
+  "version": "1.1",
+  "minimum_chrome_version": "116",
   "description": "Read your displayed Gemini Apps subscription limits on demand.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAlHqslVqsrQcggJodzgZz6h5vAFTQf6mkfSCpJM6oFeSizy5pghO0azGuAyM+bYVoFjUtooaiK54kqhRUjlFCMjRHf8fs3GCESqW2O9Q0c2GwKY2O6H1G/1wMClR4fcepu+39MBio1y2jEyGdQ4YwgcuTFLAqpZnVOrdTEFwLjm6gePTGvcSKPbsl5pKKjcxsASeyNpJDzknql69NmpelzL3KpdLtnjd+1VH7ezCUPsZ2yjkmVkviMWs5vja9CGRc/FEE14nErAUfu2G/KaE7sgCPUxONosbJ4gBHAKNDxjen4EBmR1qtkCxBOUH9RRB7ZiCuqyFl4c4SgT2GDDIkJwIDAQAB",
-  "permissions": ["nativeMessaging"],
+  "permissions": ["nativeMessaging", "offscreen"],
+  "host_permissions": ["https://gemini.google.com/*"],
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; connect-src https://gemini.google.com; object-src 'none'; frame-src 'none'; base-uri 'none'"
+  },
   "content_scripts": [{
     "matches": ["https://gemini.google.com/usage*", "https://gemini.google.com/u/*/usage*"],
-    "js": ["read-usage.js"]
+    "js": ["usage-page.js", "read-usage.js"]
   }],
   "background": { "service_worker": "worker.js" },
   "action": { "default_title": "Read Gemini usage" }

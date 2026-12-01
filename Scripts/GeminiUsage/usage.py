@@ -36,7 +36,7 @@ def install():
     target = APP_DIR / "GeminiUsage"
     extension = target / "extension"
     extension.mkdir(parents=True, exist_ok=True)
-    for name in ("manifest.json", "worker.js", "read-usage.js"):
+    for name in ("manifest.json", "worker.js", "usage-page.js", "read-usage.js", "reader.html", "background-read.js"):
         shutil.copy2(source / name, extension / name)
     script = target / "usage.py"
     shutil.copy2(source / "usage.py", script)

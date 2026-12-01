@@ -20,8 +20,8 @@ The screenshots use sample conversations, addresses and readings.
 
 ### Gemini Apps quota reader
 
-- Run `python3 Scripts/GeminiUsage/usage.py install` and load the printed folder with **Load unpacked** in Chrome’s extensions page. Click **Concertino · Gemini Usage** in the signed-in Chrome profile to read the current and weekly limits from Google’s usage page in a temporary background tab.
-- Run `python3 Scripts/GeminiUsage/usage.py latest` to see the last successful reading, reset times and observation timestamp.
+- Run `python3 Scripts/GeminiUsage/usage.py install` and load the printed folder with **Load unpacked** in Chrome’s extensions page. Click **Concertino · Gemini Usage** to read the current and weekly limits without opening or switching tabs.
+- The extension reads an existing English usage page or requests the official page in the background. If Google returns both limits only after the page runs JavaScript, a closed page may yield no fresh reading. `python3 Scripts/GeminiUsage/usage.py latest` shows the last successful reading with its original timestamp.
 
 ### Token profiles
 
