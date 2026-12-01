@@ -11,6 +11,7 @@ private struct AntigravityTurn: Codable {
 }
 
 public struct AntigravityTurnStatus: Encodable {
+    public let surface: String
     public let status: String
     public let requestID: String
     public let callerURI: String
@@ -59,7 +60,7 @@ public enum AntigravityWorkflow {
         return session
     }
 
-    public static func run(prompt: String, requestID: String, callerContext: String?, projectPath: String?, uri: String?, waitSeconds: Int = 15) throws -> AntigravityTurnStatus {
+    public static func run(prompt: String, requestID: String, callerContext: String?, projectPath: String?, uri: String?, surface: String? = nil, waitSeconds: Int = 15) throws -> AntigravityTurnStatus {
         guard (0...25).contains(waitSeconds), let request = UUID(uuidString: requestID)?.uuidString.lowercased(),
               !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, prompt.utf8.count <= 64_000,
               !prompt.utf8.contains(0) else { throw SourceError.unavailable("Provide a request UUID and a nonempty prompt of up to 64 KB.") }
@@ -81,7 +82,21 @@ public enum AntigravityWorkflow {
         let job = storage.appendingPathComponent("Requests/\(source.uuid)/\(request)")
         let receipt = job.appendingPathComponent("receipt.json")
         let failure = job.appendingPathComponent("error")
-        let ticket = Ticket(prompt: prompt, root: root, target: target)
+        if let surface, !["cli", "desktop"].contains(surface) { throw SourceError.unavailable("Unknown Antigravity surface.") }
+        let surfaceFile = job.appendingPathComponent("surface")
+        let selected = try SessionLinks.withLock(at: job) { () -> String in
+            let stored = try? String(contentsOf: surfaceFile, encoding: .utf8)
+            let legacy = fm.fileExists(atPath: job.appendingPathComponent("input").path)
+            let existing = stored ?? (legacy ? "cli" : nil)
+            if let surface, let existing, surface != existing { throw SourceError.unavailable("This request belongs to another surface.") }
+            let mode: String
+            if let chosen = existing ?? surface { mode = chosen }
+            else if let target { mode = try DesktopAgentTurn.usesDesktop(target) ? "desktop" : "cli" }
+            else { mode = "desktop" }
+            if stored == nil { try Data(mode.utf8).write(to: surfaceFile, options: .atomic) }
+            return mode
+        }
+        let ticket = Ticket(prompt: prompt, root: root, target: target, surface: selected)
         try SessionLinks.withLock(at: job) {
             let fingerprint = digest((target ?? "create") + "\0" + root + "\0" + prompt)
             let key = job.appendingPathComponent("input")
@@ -98,7 +113,7 @@ public enum AntigravityWorkflow {
         repeat {
             if fm.fileExists(atPath: receipt.path) {
                 let turn = try JSONDecoder().decode(AntigravityTurn.self, from: Data(contentsOf: receipt))
-                return AntigravityTurnStatus(status: "completed", requestID: request, callerURI: source.link.absoluteString,
+                return AntigravityTurnStatus(surface: selected, status: "completed", requestID: request, callerURI: source.link.absoluteString,
                                              projectPath: root, uri: turn.uri, projectID: turn.projectID)
             }
             if let reason = try? String(contentsOf: failure, encoding: .utf8) { throw SourceError.unavailable(reason) }
@@ -107,8 +122,9 @@ public enum AntigravityWorkflow {
         } while true
         let outcome = job.appendingPathComponent("outcome.json")
         let recordedID = (try? JSONDecoder().decode(Outcome.self, from: Data(contentsOf: outcome)))?.uuid
-        let id = target ?? recordedID ?? (try? parse(job.appendingPathComponent("pending.ndjson"), initialOnly: true))?.uuid
-        return AntigravityTurnStatus(status: "running", requestID: request, callerURI: source.link.absoluteString,
+        let desktopID = try? String(contentsOf: job.appendingPathComponent("desktop-id"), encoding: .utf8)
+        let id = target ?? desktopID ?? recordedID ?? (try? parse(job.appendingPathComponent("pending.ndjson"), initialOnly: true))?.uuid
+        return AntigravityTurnStatus(surface: selected, status: "running", requestID: request, callerURI: source.link.absoluteString,
                                      projectPath: root, uri: id.map { "concertino://session/antigravity/" + $0 }, projectID: nil)
     }
 
@@ -116,6 +132,7 @@ public enum AntigravityWorkflow {
         let prompt: String
         let root: String
         let target: String?
+        let surface: String?
     }
 
     private static func startWorker(ticket: Ticket, job: URL, owner: String, request: String) throws {
@@ -151,9 +168,68 @@ public enum AntigravityWorkflow {
             let ticket = try JSONDecoder().decode(Ticket.self, from: Data(contentsOf: ticketFile))
             let source = try codexSession(owner)
             guard source.roots.contains(ticket.root) else { throw SourceError.unavailable("The caller's project has changed.") }
-            _ = try finish(source: source, request: request, job: job, ticket: ticket)
+            if ticket.surface == "desktop" {
+                try finishDesktop(source: source, request: request, job: job, ticket: ticket)
+            } else { _ = try finish(source: source, request: request, job: job, ticket: ticket) }
         } catch {
             try? Data(error.localizedDescription.utf8).write(to: job.appendingPathComponent("error"), options: .atomic)
+        }
+    }
+
+    private static func finishDesktop(source: Session, request: String, job: URL, ticket: Ticket) throws {
+        let projects = AntigravitySource.projectPaths(at: agyRoot).filter { $0.value.contains(ticket.root) }
+        let configured = projects.keys.filter { DesktopAgentTurn.configured(project: $0) }
+        guard configured.count == 1, let project = configured.first else {
+            throw SourceError.unavailable("Enable the Concertino desktop sidecar for exactly one native project bound to this folder.")
+        }
+        let lock = ticket.target.map { "chat-" + $0 } ?? "desktop-create-" + source.uuid + "-" + request
+        try SessionLinks.withLock(at: storage.appendingPathComponent("Locks/" + lock)) {
+            var originalCount = 0
+            if let target = ticket.target {
+                guard SessionLinks.pairs(in: SessionLinks.preferences).contains(SessionPair(source.id, "antigravity/" + target)),
+                      try DesktopAgentTurn.usesDesktop(target) else {
+                    throw SourceError.unavailable("A linked desktop conversation is required to continue this turn.")
+                }
+                var session = try indexed(target, root: ticket.root)
+                session.sourceFile = DesktopAgentTurn.desktopBody(target)
+                guard session.projectID == project else { throw SourceError.unavailable("Wrong desktop project.") }
+                let baseline = job.appendingPathComponent("desktop-baseline")
+                if fm.fileExists(atPath: baseline.path) {
+                    originalCount = try JSONDecoder().decode(Int.self, from: Data(contentsOf: baseline))
+                } else {
+                    originalCount = try LocalIndex.messages(for: session).count
+                    try JSONEncoder().encode(originalCount).write(to: baseline, options: .atomic)
+                }
+            }
+            let acknowledgement = try DesktopAgentTurn.send(.init(project: project, target: ticket.target, prompt: ticket.prompt),
+                                                 owner: source.uuid, request: request)
+            let uuid = acknowledgement.uuid
+            try Data(uuid.utf8).write(to: job.appendingPathComponent("desktop-id"), options: .atomic)
+            // The official send call can return before the model responds. Polling this
+            // request reuses its dispatch receipt, including after an MCP disconnect.
+            var idleChecks = 0
+            while true {
+                if fm.fileExists(atPath: DesktopAgentTurn.desktopBody(uuid).path), try DesktopAgentTurn.idle(uuid, project: project) {
+                    var agent = try indexed(uuid, root: ticket.root)
+                    guard agent.projectID == project else { throw SourceError.unavailable("Unexpected desktop project.") }
+                    agent.sourceFile = DesktopAgentTurn.desktopBody(uuid)
+                    let delta = try LocalIndex.messages(for: agent).dropFirst(originalCount)
+                    if let user = delta.firstIndex(where: { $0.isUser && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == acknowledgement.prompt.trimmingCharacters(in: .whitespacesAndNewlines) }),
+                       delta.suffix(from: delta.index(after: user)).first.map({ !$0.isUser }) == true {
+                        if ticket.target == nil { try SessionLinks.set(true, pair: SessionPair(source.id, agent.id), sessions: [source, agent], in: SessionLinks.preferences) }
+                        let result = AntigravityTurn(uri: agent.link.absoluteString, callerURI: source.link.absoluteString, projectPath: ticket.root, projectID: project, requestID: request)
+                        try JSONEncoder().encode(result).write(to: job.appendingPathComponent("receipt.json"), options: .atomic)
+                        return
+                    }
+                    idleChecks += 1
+                    if idleChecks >= 20 {
+                        throw SourceError.unavailable("Desktop is idle without a completed reply. Retry this same request to check again: " + agent.link.absoluteString)
+                    }
+                } else {
+                    idleChecks = 0
+                }
+                Thread.sleep(forTimeInterval: 1)
+            }
         }
     }
 
@@ -213,7 +289,10 @@ public enum AntigravityWorkflow {
     }
 
     private static func matchingProject(_ root: String) throws -> String? {
-        let matches = AntigravitySource.projectPaths(at: agyRoot).filter { $0.value.contains(root) }
+        let configured = AntigravitySource.projectPaths(at: agyRoot).filter { $0.value.contains(root) && DesktopAgentTurn.configured(project: $0.key) }
+        guard configured.count <= 1 else { throw SourceError.unavailable("Multiple desktop sidecars are bound to this folder.") }
+        if let id = configured.keys.first { return id }
+        let matches = AntigravitySource.projectPaths(at: agyRoot, includeSidecars: false).filter { $0.value.contains(root) }
         guard matches.count <= 1 else { throw SourceError.unavailable("Multiple Antigravity projects are bound to this folder.") }
         return matches.keys.first
     }

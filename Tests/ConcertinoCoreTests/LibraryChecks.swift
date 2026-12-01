@@ -541,6 +541,20 @@ private enum LibraryChecks {
         try fm.removeItem(at: agFile)
         try fm.moveItem(at: cliBody, to: agFile)
         try fm.removeItem(at: cliRoot)
+        func sidecarTurn(_ sender: String) -> Data {
+            let envelope = string(2, two) + string(3, "system") + string(4, "follow up")
+                + field(12, field(2, string(1, sender)))
+            return field(114, field(4, envelope))
+        }
+        try database(agFile, """
+            INSERT INTO steps VALUES (2,NULL,\(blob(sidecarTurn("another-sidecar"))));
+            INSERT INTO steps VALUES (3,NULL,\(blob(sidecarTurn("concertino-project A"))));
+            INSERT INTO steps VALUES (4,NULL,\(blob(response)));
+            """)
+        let delegated = try SessionLinkReader.read(linkedURI, home: home)
+        try check(delegated.messages.map(\.text) == ["prompt text", "reply", "follow up", "reply"],
+                  "only follow-ups from this project's Concertino sidecar appear in the transcript")
+        try database(agFile, "DELETE FROM steps WHERE idx >= 2")
         let scanner = LocalIndex(home: home)
         let library = await scanner.scan(now: now)
         try checkSessionHooks(library, home: home, codex: one, antigravity: two)

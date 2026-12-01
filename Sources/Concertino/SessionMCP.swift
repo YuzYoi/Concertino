@@ -28,10 +28,11 @@ enum SessionMCP {
 
     private static func turnTool(resume: Bool) -> Object {
         var properties: Object = [
-            "prompt": ["type": "string", "description": "The user-authorized message to send to the official Antigravity CLI."],
+            "prompt": ["type": "string", "description": "The user-authorized message to send to Antigravity."],
             "request_id": ["type": "string", "format": "uuid", "description": "Generate one UUID per turn. On retry, reuse the same UUID and arguments."],
-            "wait_seconds": ["type": "integer", "minimum": 0, "maximum": 25, "description": "How long this call waits (default 15 seconds). If status is running, repeat with the same request_id and prompt. The CLI continues after disconnection."] as Object,
+            "wait_seconds": ["type": "integer", "minimum": 0, "maximum": 25, "description": "How long this call waits (default 15 seconds). If status is running, repeat with the same request_id and prompt. The dispatched turn continues after disconnection."] as Object,
             "caller_context": ["type": "string", "description": "Use the current Codex prompt hook's caller_context when available."],
+            "surface": ["type": "string", "enum": ["desktop", "cli"], "description": "New chats default to the Antigravity Desktop project sidebar. Leave unset when continuing to reuse the original surface."] as Object,
             "project_path": ["type": "string", "description": "Required when the calling Codex chat has multiple project roots."]
         ]
         if resume { properties["uri"] = ["type": "string", "description": "The linked Antigravity session URI."] }
@@ -102,10 +103,10 @@ enum SessionMCP {
                     var inputs = arguments
                     guard let wait = integer(inputs.removeValue(forKey: "wait_seconds"), default: 15), (0...25).contains(wait),
                           let fields = inputs as? [String: String], let prompt = fields["prompt"], let key = fields["request_id"],
-                          Set(fields.keys).isSubset(of: ["prompt", "request_id", "caller_context", "project_path", "uri"]),
+                          Set(fields.keys).isSubset(of: ["prompt", "request_id", "caller_context", "project_path", "uri", "surface"]),
                           resume == (fields["uri"] != nil) else { return rpcError(id, -32602, "Invalid Antigravity turn arguments") }
                     data = try encoder.encode(AntigravityWorkflow.run(prompt: prompt, requestID: key, callerContext: fields["caller_context"],
-                                                                      projectPath: fields["project_path"], uri: fields["uri"], waitSeconds: wait))
+                                                                      projectPath: fields["project_path"], uri: fields["uri"], surface: fields["surface"], waitSeconds: wait))
                 default: return rpcError(id, -32602, "Unknown tool")
                 }
                 result = ["content": [["type": "text", "text": String(decoding: data, as: UTF8.self)]]]

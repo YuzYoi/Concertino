@@ -86,15 +86,17 @@ enum AntigravitySource {
             let resources: [Resource]?
         }
         let id: String
+        struct Sidecar: Decodable { let sidecarId: String? }
+        let sidecar: Sidecar?
         let projectResources: Resources?
     }
 
-    static func projectPaths(at root: URL) -> [String: [String]] {
+    static func projectPaths(at root: URL, includeSidecars: Bool = true) -> [String: [String]] {
         let config = root.deletingLastPathComponent().appendingPathComponent("config/projects")
         var paths: [String: [String]] = [:]
         for file in (try? FileManager.default.contentsOfDirectory(at: config, includingPropertiesForKeys: nil)) ?? [] {
             guard let data = try? Data(contentsOf: file),
-                  let project = try? JSONDecoder().decode(FolderConfig.self, from: data) else { continue }
+                  let project = try? JSONDecoder().decode(FolderConfig.self, from: data), includeSidecars || project.sidecar == nil else { continue }
             paths[project.id] = (project.projectResources?.resources ?? []).compactMap {
                 canonicalRoot($0.folderUri ?? $0.gitFolder?.folderUri ?? "")
             }
@@ -232,6 +234,15 @@ enum AntigravitySource {
             } else if let response = step.message(20) {
                 text = [response.text(8), response.text(1)].compactMap { $0 }.first { !$0.isEmpty }
                 isUser = false
+            } else if let envelope = step.message(114)?.message(4),
+                      let project = session.projectID,
+                      envelope.text(2)?.lowercased() == session.uuid,
+                      envelope.text(3) == "system",
+                      envelope.message(12)?.message(2)?.text(1) == "concertino-" + project {
+                // Desktop represents messages delivered by our project sidecar as
+                // system events. Only the addressed Concertino message is a chat turn.
+                text = envelope.text(4)
+                isUser = true
             } else { return }
             if let text, !text.isEmpty { messages.append(Message(id: Int(r.number(0)), isUser: isUser, text: text)) }
         }

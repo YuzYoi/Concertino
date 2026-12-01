@@ -31,6 +31,44 @@ def fake_agy():
     print(json.dumps({"event": "result", "result": {"conversation_id": conversation, "status": "SUCCESS"}}), flush=True)
 
 
+def fake_agentapi():
+    home = Path(os.environ["CFFIXED_USER_HOME"])
+    target = os.environ["FIXTURE_DESKTOP_ID"]
+    project = os.environ["FIXTURE_PROJECT_ID"]
+    root = home / ".gemini/antigravity"
+    action, argument, prompt = sys.argv[1:]
+    with (home / "desktop-launches").open("a") as out:
+        out.write(action + "\n")
+
+    def field(tag, payload):
+        def varint(n):
+            result = bytearray()
+            while n > 127:
+                result.append((n & 127) | 128)
+                n >>= 7
+            return result + bytes([n])
+        if isinstance(payload, str):
+            payload = payload.encode()
+        return varint(tag * 8 + 2) + varint(len(payload)) + payload
+
+    if action == "new-conversation":
+        assert argument == "--"
+        with sqlite3.connect(root / "conversation_summaries.db") as db:
+            db.execute("INSERT INTO conversation_summaries VALUES (?, 'native', '[]', datetime('now'), ?, '', 'desktop', 'CASCADE_RUN_STATUS_IDLE', 0)", (target, project))
+        turn = field(19, field(3, field(1, prompt)))
+        receipt = {"newConversation": {"conversationId": target, "prompt": prompt}}
+    else:
+        assert action == "send-message" and argument == target
+        envelope = field(2, target) + field(3, "system") + field(4, prompt) + field(12, field(2, field(1, "concertino-" + project)))
+        turn = field(114, field(4, envelope))
+        receipt = {"sendMessage": {"recipientId": target, "content": prompt}}
+    with sqlite3.connect(root / "conversations" / (target + ".db")) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_payload BLOB)")
+        db.execute("INSERT INTO steps(step_payload) VALUES (?)", (bytes(turn),))
+        db.execute("INSERT INTO steps(step_payload) VALUES (?)", (bytes(field(20, field(1, "answer"))),))
+    print(json.dumps({"response": receipt}))
+
+
 def check(bundle, home):
     # Use a unique bundle ID so the fixture cannot write the user's session-pair preferences.
     contents = home / "Fixture.app/Contents"
@@ -68,7 +106,7 @@ def check(bundle, home):
                                 cwd=project, env=environment, check=True, timeout=20)
         return json.loads(result.stdout)["result"]
 
-    args = {"request_id": str(uuid.uuid4()), "prompt": "fixture", "wait_seconds": 0}
+    args = {"surface": "cli", "request_id": str(uuid.uuid4()), "prompt": "fixture", "wait_seconds": 0}
     create = "create_antigravity_session"
     result = rpc(create, args)
     assert not result.get("isError"), result
@@ -99,10 +137,50 @@ def check(bundle, home):
     partners = rpc("linked_sessions", {"uri": owner_uri})
     assert json.loads(partners["content"][0]["text"])[0]["uri"] == uri
 
+    desktop = home / ".gemini/antigravity"
+    (desktop / "conversations").mkdir(parents=True)
+    native_id, project_id = str(uuid.uuid4()), str(uuid.uuid4())
+    name = "concertino-" + project_id
+    (config / "native.json").write_text(json.dumps({"id": project_id, "sidecar": {"sidecarId": name},
+        "projectResources": {"resources": [{"folderUri": project.as_uri()}]}}))
+    (config.parent / "config.json").write_text(json.dumps({"sidecars": {name: {"enabled": True, "projectId": project_id}}}))
+    with sqlite3.connect(desktop / "conversation_summaries.db") as db:
+        db.execute("CREATE TABLE conversation_summaries (conversation_id, title, workspace_uris, last_modified_time, project_id, parent_conversation_id, source, status, not_fully_idle)")
+    data = desktop / "sidecar_data" / name / "data"
+    data.mkdir(parents=True)
+    api = cli.with_name("agentapi")
+    shutil.copy2(cli, api)
+    runtime = dict(env, PATH=str(api.parent) + os.pathsep + env["PATH"], ANTIGRAVITY_EXECUTABLE_DATA_DIR=str(data),
+                   FIXTURE_DESKTOP_ID=native_id, FIXTURE_PROJECT_ID=project_id)
+    bridge = Path(__file__).resolve().parents[1] / "Scripts/DesktopSidecar.py"
+    process = subprocess.Popen([sys.executable, bridge, "serve", project_id], env=runtime)
+    try:
+        for _ in range(100):
+            if (data / "concertino-turns/ready.json").exists():
+                break
+            time.sleep(0.05)
+        native_uri = "concertino://session/antigravity/" + native_id
+        first = {"request_id": str(uuid.uuid4()), "prompt": "Discuss " + str(uuid.uuid4()), "wait_seconds": 10}
+        second = {"request_id": str(uuid.uuid4()), "prompt": "What did we discuss?", "uri": native_uri, "wait_seconds": 10}
+        for name, arguments in [(create, first), ("continue_antigravity_session", second)]:
+            for _ in range(2):
+                result = rpc(name, arguments)
+                assert not result.get("isError"), result
+                turn = json.loads(result["content"][0]["text"])
+                assert (turn["uri"], turn["surface"], turn["project_id"], turn["status"]) == (native_uri, "desktop", project_id, "completed"), turn
+        transcript = json.loads(rpc("read_session", {"uri": native_uri})["content"][0]["text"])
+        assert [m["text"] for m in transcript["messages"]] == [first["prompt"], "answer", second["prompt"], "answer"]
+        assert (home / "desktop-launches").read_text().splitlines() == ["new-conversation", "send-message"]
+    finally:
+        process.terminate()
+        process.wait(timeout=5)
+
 
 if __name__ == "__main__":
     if Path(sys.argv[0]).name == "agy":
         fake_agy()
+    elif Path(sys.argv[0]).name == "agentapi":
+        fake_agentapi()
     else:
         with tempfile.TemporaryDirectory() as folder:
             check(Path(sys.argv[1]).resolve(), Path(folder).resolve())

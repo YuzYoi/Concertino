@@ -64,7 +64,10 @@ The screenshots use sample conversations, addresses and readings.
 
 - Pair active main conversations from Codex and Antigravity in the same project. Either agent can look up the other conversation.
 - With hooks configured, each agent receives the linked title and `concertino://session/…` address. The local MCP tool `read_session` retrieves the transcript on request.
-- Codex can start an Antigravity conversation in the same project with `create_antigravity_session`. Concertino runs the official `agy` CLI, pairs both chats, and returns the session link. `continue_antigravity_session` sends another turn to that link. Long turns keep running after the call returns. Poll with the same request ID and prompt.
+- Codex can start an Antigravity conversation in the same project with `create_antigravity_session`. With Antigravity Desktop running, Concertino uses its project sidecar to create a chat in **Projects → your project**, pairs it with the calling Codex chat, and returns the session link. `continue_antigravity_session` sends another turn to that link. Long turns keep running after the call returns. Poll with the same request ID and prompt.
+
+- To enable a desktop project, run `python3 Scripts/DesktopSidecar.py install <project-UUID>` once from the repository. Use the existing project's ID from its Antigravity project link. Antigravity manages this per-project background process and delivers follow-ups as **Message from System**. Only explicit requests send messages. See [Google’s sidecar documentation](https://antigravity.google/docs/sidecars/).
+- Set `surface` to `cli` for a CLI-only chat. Continuing an existing link uses its original surface.
 
 <img src="docs/screenshots/linked-session.webp" width="580" alt="A Codex conversation with its transcript, copy-link action and linked Antigravity chat">
 
