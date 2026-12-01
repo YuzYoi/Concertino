@@ -520,6 +520,41 @@ private enum LibraryChecks {
             INSERT INTO steps VALUES (0,\(blob(metadata)),\(blob(user)));
             INSERT INTO steps VALUES (1,\(blob(metadata)),\(blob(response)));
             """)
+        // A real CLI session can be registered twice while only the CLI has the full body.
+        let cliRoot = home.appendingPathComponent(".gemini/antigravity-cli")
+        let cliFiles = cliRoot.appendingPathComponent("conversations")
+        try fm.createDirectory(at: cliFiles, withIntermediateDirectories: true)
+        try fm.copyItem(at: agIndex, to: cliRoot.appendingPathComponent("conversation_summaries.db"))
+        let cliBody = cliFiles.appendingPathComponent(two + ".db")
+        try fm.moveItem(at: agFile, to: cliBody)
+        let linkedURI = "concertino://session/antigravity/" + two
+        let cliOnly = try SessionLinkReader.read(linkedURI, home: home)
+        try check(cliOnly.messages.map(\.text) == ["prompt text", "reply"], "read CLI transcript behind a desktop summary")
+        try fm.copyItem(at: cliBody, to: agFile)
+        try database(agFile, "DELETE FROM steps WHERE idx = 1")
+        let duplicateLibrary = await LocalIndex(home: home).scan(now: now)
+        try check(duplicateLibrary.projects.flatMap(\.sessions).filter { $0.uuid == two }.count == 1 &&
+                  duplicateLibrary.sessions.first { $0.uuid == two }?.sourceFile == cliBody,
+                  "duplicate native summaries produce one row with the complete transcript")
+        let duplicatePage = try SessionLinkReader.read(linkedURI, home: home)
+        try check(duplicatePage.totalMessages == 2, "a stale desktop body cannot hide a newer CLI reply")
+        try fm.removeItem(at: agFile)
+        try fm.moveItem(at: cliBody, to: agFile)
+        try fm.removeItem(at: cliRoot)
+        func sidecarTurn(_ sender: String) -> Data {
+            let envelope = string(2, two) + string(3, "system") + string(4, "follow up")
+                + field(12, field(2, string(1, sender)))
+            return field(114, field(4, envelope))
+        }
+        try database(agFile, """
+            INSERT INTO steps VALUES (2,NULL,\(blob(sidecarTurn("another-sidecar"))));
+            INSERT INTO steps VALUES (3,NULL,\(blob(sidecarTurn("concertino-project A"))));
+            INSERT INTO steps VALUES (4,NULL,\(blob(response)));
+            """)
+        let delegated = try SessionLinkReader.read(linkedURI, home: home)
+        try check(delegated.messages.map(\.text) == ["prompt text", "reply", "follow up", "reply"],
+                  "only follow-ups from this project's Concertino sidecar appear in the transcript")
+        try database(agFile, "DELETE FROM steps WHERE idx >= 2")
         let scanner = LocalIndex(home: home)
         let library = await scanner.scan(now: now)
         try checkSessionHooks(library, home: home, codex: one, antigravity: two)
@@ -880,7 +915,18 @@ private enum LibraryChecks {
         let before = try notice(.codex, codex)
         try check(before == nil && !FileManager.default.fileExists(atPath: directory.path), "unlinked conversations are silent")
         SessionLinks.save([pair], in: defaults)
-        SessionLinks.updateTitles(for: [pair], sessions: library.sessions, in: defaults)
+        try SessionLinks.set(true, pair: pair, sessions: library.sessions, in: defaults, directory: directory)
+        let other = SessionPair("codex/" + UUID().uuidString.lowercased(), pair.first)
+        try SessionLinks.set(true, pair: other, sessions: [], in: UserDefaults(suiteName: suite)!, directory: directory)
+        let afterRemoval = try SessionLinks.set(false, pair: other, sessions: [], in: defaults, directory: directory)
+        try check(afterRemoval == [pair], "removing a pair preserves another writer's link")
+        let callerDir = home.appendingPathComponent("caller-contexts")
+        let hookInput = try JSONEncoder().encode(["session_id": codex, "hook_event_name": "UserPromptSubmit"])
+        let bound = try SessionLinkHook.response(agent: .codex, input: hookInput, preferences: defaults,
+                                                  deliveryDirectory: directory, callerDirectory: callerDir)
+        let key = try AntigravityWorkflow.hookContext(uuid: codex, in: callerDir)
+        try check((bound["hookSpecificOutput"] as? [String: String])?["additionalContext"]?.contains(key) == true,
+                  "the Codex hook supplies a stable caller context independent of titles or recent activity")
         let first = try notice(.codex, codex), second = try notice(.antigravity, antigravity)
         try check(first?.contains("concertino://session/antigravity/" + antigravity) == true && first?.contains("Antigravity sample") == true,
                   "Codex receives the linked conversation without a pasted URI")

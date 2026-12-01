@@ -86,20 +86,67 @@ enum AntigravitySource {
             let resources: [Resource]?
         }
         let id: String
+        struct Sidecar: Decodable { let sidecarId: String? }
+        let sidecar: Sidecar?
         let projectResources: Resources?
     }
 
+    static func projectPaths(at root: URL, includeSidecars: Bool = true) -> [String: [String]] {
+        let config = root.deletingLastPathComponent().appendingPathComponent("config/projects")
+        var paths: [String: [String]] = [:]
+        for file in (try? FileManager.default.contentsOfDirectory(at: config, includingPropertiesForKeys: nil)) ?? [] {
+            guard let data = try? Data(contentsOf: file),
+                  let project = try? JSONDecoder().decode(FolderConfig.self, from: data), includeSidecars || project.sidecar == nil else { continue }
+            paths[project.id] = (project.projectResources?.resources ?? []).compactMap {
+                canonicalRoot($0.folderUri ?? $0.gitFolder?.folderUri ?? "")
+            }
+        }
+        return paths
+    }
+
     static func index(at root: URL) -> SourceIndex {
+        let projectPaths = projectPaths(at: root)
+        let cli = root.deletingLastPathComponent().appendingPathComponent("antigravity-cli")
+        var index = SourceIndex()
+        index.registered = Set(projectPaths.values.joined())
+        var sessions: [String: Session] = [:]
+        for directory in [root, cli] {
+            let source = summaries(at: directory, projectPaths: projectPaths)
+            index.available = index.available || source.available
+            index.issues.append(contentsOf: source.issues)
+            for session in source.sessions {
+                // Desktop metadata wins ties, including archive state that the CLI may not expose.
+                if let previous = sessions[session.uuid], previous.updated >= session.updated { continue }
+                sessions[session.uuid] = session
+            }
+        }
+        index.sessions = sessions.values.map { item in
+            var session = item
+            let desktopBody = root.appendingPathComponent("conversations/\(session.uuid).db")
+            let other = session.sourceFile == desktopBody ? cli : root
+            let candidate = other.appendingPathComponent("conversations/\(session.uuid).db")
+            if FileManager.default.fileExists(atPath: candidate.path),
+               !FileManager.default.fileExists(atPath: session.sourceFile.path) || bodyRank(candidate) > bodyRank(session.sourceFile) {
+                session.sourceFile = candidate
+            }
+            return session
+        }
+        return index
+    }
+
+    private static func bodyRank(_ url: URL) -> (Int64, Date) {
+        do {
+            let db = try ReadDatabase(url)
+            var last: Int64 = -1
+            try db.rows("SELECT idx FROM steps WHERE step_payload IS NOT NULL ORDER BY idx DESC LIMIT 1") { last = $0.number(0) }
+            let stamp = UsageFileStamp(url)
+            return (last, max(stamp?.file ?? .distantPast, stamp?.wal ?? .distantPast))
+        } catch { return (-2, .distantPast) }
+    }
+
+    private static func summaries(at root: URL, projectPaths: [String: [String]]) -> SourceIndex {
         var index = SourceIndex()
         let fm = FileManager.default
-        let config = root.deletingLastPathComponent().appendingPathComponent("config/projects")
-        var projectPaths: [String: [String]] = [:]
-        for file in (try? fm.contentsOfDirectory(at: config, includingPropertiesForKeys: nil)) ?? [] {
-            guard let data = try? Data(contentsOf: file), let project = try? JSONDecoder().decode(FolderConfig.self, from: data) else { continue }
-            let roots = (project.projectResources?.resources ?? []).compactMap { canonicalRoot($0.folderUri ?? $0.gitFolder?.folderUri ?? "") }
-            index.registered.formUnion(roots)
-            projectPaths[project.id] = roots
-        }
         let database = root.appendingPathComponent("conversation_summaries.db")
         guard fm.fileExists(atPath: database.path) else {
             if fm.fileExists(atPath: root.appendingPathComponent("conversations").path) {
@@ -187,6 +234,15 @@ enum AntigravitySource {
             } else if let response = step.message(20) {
                 text = [response.text(8), response.text(1)].compactMap { $0 }.first { !$0.isEmpty }
                 isUser = false
+            } else if let envelope = step.message(114)?.message(4),
+                      let project = session.projectID,
+                      envelope.text(2)?.lowercased() == session.uuid,
+                      envelope.text(3) == "system",
+                      envelope.message(12)?.message(2)?.text(1) == "concertino-" + project {
+                // Desktop represents messages delivered by our project sidecar as
+                // system events. Only the addressed Concertino message is a chat turn.
+                text = envelope.text(4)
+                isUser = true
             } else { return }
             if let text, !text.isEmpty { messages.append(Message(id: Int(r.number(0)), isUser: isUser, text: text)) }
         }

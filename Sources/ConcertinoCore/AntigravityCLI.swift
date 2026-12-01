@@ -2,14 +2,18 @@ import Darwin
 import Foundation
 
 public enum AntigravityCLI {
-    public static func fetch() -> [Quota]? {
+    static var executable: URL? {
         let fm = FileManager.default
         let directories = [fm.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin").path,
                            "/opt/homebrew/bin", "/usr/local/bin"] +
             (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
-        guard let executable = directories.filter({ $0.hasPrefix("/") })
+        return directories.filter({ $0.hasPrefix("/") })
             .map({ URL(fileURLWithPath: $0).appendingPathComponent("agy") })
-            .first(where: { fm.isExecutableFile(atPath: $0.path) }) else { return nil }
+            .first(where: { fm.isExecutableFile(atPath: $0.path) })
+    }
+
+    public static func fetch() -> [Quota]? {
+        guard let executable else { return nil }
         return fetch(using: executable)
     }
 

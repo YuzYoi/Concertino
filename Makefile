@@ -8,7 +8,7 @@ export CLANG_MODULE_CACHE_PATH := $(CURDIR)/.build/clang
 export SWIFTPM_MODULECACHE_OVERRIDE := $(CURDIR)/.build/clang
 APP = build/Concertino.app
 
-.PHONY: app dmg test
+.PHONY: app dmg test test-workflow
 app:
 	swift build $(SWIFT_FLAGS) -c release --product Concertino
 	swiftc -parse-as-library -module-cache-path "$(CLANG_MODULE_CACHE_PATH)" Scripts/PackageApp.swift Sources/Concertino/ScoreMark.swift -o .build/PackageApp
@@ -32,3 +32,6 @@ test:
 	swiftc -O -parse-as-library -DCONCERTINO_PORTABLE_TEST -module-cache-path "$(CLANG_MODULE_CACHE_PATH)" Sources/ConcertinoCore/*.swift Tests/ConcertinoCoreTests/*.swift -o .build/checks/ConcertinoChecks
 	.build/checks/ConcertinoChecks
 	python3 -B -m unittest discover -s Tests/ProbeTests
+
+test-workflow: app
+	python3 -B Tests/WorkflowChecks.py "$(APP)"
