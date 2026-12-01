@@ -18,6 +18,11 @@ The screenshots use sample conversations, addresses and readings.
 
 <img src="docs/screenshots/menu-bar.webp" width="300" alt="The menu bar shows remaining Codex and Gemini quota">
 
+### Gemini Apps quota reader
+
+- Run `python3 Scripts/GeminiUsage/usage.py install` and load the printed folder with **Load unpacked** in Chrome’s extensions page. Click **Concertino · Gemini Usage** in the signed-in Chrome profile to read the current and weekly limits from Google’s usage page in a temporary background tab.
+- Run `python3 Scripts/GeminiUsage/usage.py latest` to see the last successful reading, reset times and observation timestamp.
+
 ### Token profiles
 
 - See tokens used today and over the last seven days. The activity grid shows more weeks when the sidebar is collapsed. Hover over a day to see its token count.
