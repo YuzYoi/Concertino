@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import ConcertinoCore
 
@@ -43,6 +44,8 @@ final class AppStore: ObservableObject {
     let index: LocalIndex
     private var pendingID: String?
     private var toastTask: Task<Void, Never>?
+    private var linkRefreshPending = false
+    private var linkObserver: AnyCancellable?
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
@@ -60,6 +63,18 @@ final class AppStore: ObservableObject {
         pairs = SessionLinks.pairs(in: defaults)
         savedAntigravityQuotas = Quota.savedAntigravityReadings(in: defaults)
         geminiReport = defaults.data(forKey: Self.geminiReportKey).flatMap { try? JSONDecoder().decode([Quota].self, from: $0) }
+        linkObserver = DistributedNotificationCenter.default().publisher(for: SessionLinks.didChange)
+            .receive(on: RunLoop.main).sink { [weak self] _ in
+                guard let self else { return }
+                let current = SessionLinks.pairs(in: self.defaults)
+                let added = current.subtracting(self.pairs)
+                self.pairs = current
+                guard !added.isEmpty else { return }
+                let known = Set(self.library.sessions.map(\.id))
+                if added.contains(where: { !known.contains($0.first) || !known.contains($0.second) }) {
+                    if self.loading { self.linkRefreshPending = true } else { self.reloadLibrary() }
+                }
+            }
     }
     // Only an explicit selection in Settings should change the saved preference.
     func selectLanguage(_ selection: AppLanguage) {
@@ -96,11 +111,16 @@ final class AppStore: ObservableObject {
 
     func refresh(ifOlderThan age: TimeInterval = 0) {
         refreshGeminiQuota(force: age == 0)
-        guard !loading, !ready || Date().timeIntervalSince(library.refreshed) >= age else { return }
+        guard !ready || Date().timeIntervalSince(library.refreshed) >= age else { return }
+        reloadLibrary()
+    }
+
+    private func reloadLibrary() {
+        guard !loading else { return }
         loading = true
         Task {
             library = await index.scan()
-            SessionLinks.updateTitles(for: pairs, sessions: library.sessions, in: defaults)
+            SessionLinks.updateTitles(sessions: library.sessions, in: defaults)
             if !trail.isEmpty {
                 let known = Set(library.sessions.map(\.id))
                 let surviving = trail.filter { known.contains($0) }
@@ -113,6 +133,10 @@ final class AppStore: ObservableObject {
             ready = true
             loading = false
             if let id = pendingID { pendingID = nil; openInLibrary(id) }
+            if linkRefreshPending {
+                linkRefreshPending = false
+                reloadLibrary()
+            }
         }
     }
     private func refreshGeminiQuota(force: Bool) {
@@ -180,14 +204,9 @@ final class AppStore: ObservableObject {
     }
     func setLinked(_ linked: Bool, between a: Session, and b: Session) {
         let pair = SessionPair(a.id, b.id)
-        if linked {
-            guard library.linkCandidates(for: a.id).contains(where: { $0.id == b.id }),
-                  pairs.insert(pair).inserted else { return }
-        } else {
-            guard pairs.remove(pair) != nil else { return }
-        }
-        SessionLinks.updateTitles(for: pairs, sessions: library.sessions, in: defaults)
-        SessionLinks.save(pairs, in: defaults)
+        if linked && !library.linkCandidates(for: a.id).contains(where: { $0.id == b.id }) { return }
+        do { pairs = try SessionLinks.set(linked, pair: pair, sessions: library.sessions, in: defaults) }
+        catch { alert = error.localizedDescription }
     }
     func linked(to session: Session) -> [Session] {
         let ids = Set(pairs.compactMap { $0.partner(of: session.id) })

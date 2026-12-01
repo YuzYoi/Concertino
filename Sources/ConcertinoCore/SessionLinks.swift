@@ -14,6 +14,7 @@ public enum SessionLinks {
     }
 
     public static func pairs(in defaults: UserDefaults) -> Set<SessionPair> {
+        defaults.synchronize()
         guard let data = defaults.data(forKey: "sessionPairs") else { return [] }
         return (try? JSONDecoder().decode(Set<SessionPair>.self, from: data)) ?? []
     }
@@ -22,7 +23,52 @@ public enum SessionLinks {
         if let data = try? JSONEncoder().encode(pairs) { defaults.set(data, forKey: "sessionPairs") }
     }
 
-    public static func updateTitles(for pairs: Set<SessionPair>, sessions: [Session], in defaults: UserDefaults) {
+    public static let didChange = Notification.Name("io.github.idealstarry.concertino.sessionPairsChanged")
+
+    static var supportDirectory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "io.github.idealstarry.concertino", isDirectory: true)
+    }
+
+    static func withLock<T>(at directory: URL, _ body: () throws -> T) throws -> T {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                              attributes: [.posixPermissions: 0o700])
+        let fd = open(directory.path, O_RDONLY)
+        guard fd >= 0 else { throw SourceError.unavailable("Could not open the Concertino store.") }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX) == 0 else { throw SourceError.unavailable("Could not lock the Concertino store.") }
+        defer { flock(fd, LOCK_UN) }
+        return try body()
+    }
+
+    @discardableResult
+    public static func set(_ linked: Bool, pair: SessionPair, sessions: [Session], in defaults: UserDefaults,
+                           directory: URL? = nil) throws -> Set<SessionPair> {
+        let result = try withLock(at: directory ?? supportDirectory) {
+            // Merge only this pair into the most recent value under the cross-process lock.
+            defaults.synchronize()
+            let stored = try defaults.data(forKey: "sessionPairs").map {
+                try JSONDecoder().decode(Set<SessionPair>.self, from: $0)
+            } ?? []
+            var current = stored
+            if linked { current.insert(pair) } else { current.remove(pair) }
+            defaults.set(try JSONEncoder().encode(current), forKey: "sessionPairs")
+            writeTitles(for: current, sessions: sessions, in: defaults)
+            guard defaults.synchronize() else { throw SourceError.unavailable("Could not persist session links.") }
+            return current
+        }
+        DistributedNotificationCenter.default().postNotificationName(didChange, object: nil, userInfo: nil, deliverImmediately: true)
+        return result
+    }
+
+    public static func updateTitles(sessions: [Session], in defaults: UserDefaults) {
+        try? withLock(at: supportDirectory) {
+            writeTitles(for: pairs(in: defaults), sessions: sessions, in: defaults)
+            defaults.synchronize()
+        }
+    }
+
+    private static func writeTitles(for pairs: Set<SessionPair>, sessions: [Session], in defaults: UserDefaults) {
         let ids = Set(pairs.flatMap { [$0.first, $0.second] })
         let saved = defaults.dictionary(forKey: "linkedSessionTitles") as? [String: String] ?? [:]
         var titles = saved.filter { ids.contains($0.key) }
@@ -51,7 +97,7 @@ public enum SessionLinks {
 
 public enum SessionLinkHook {
     public static func response(agent: Agent, input: Data, preferences: UserDefaults,
-                                deliveryDirectory: URL) throws -> [String: Any] {
+                                deliveryDirectory: URL, callerDirectory: URL? = nil) throws -> [String: Any] {
         guard let event = try JSONSerialization.jsonObject(with: input) as? [String: Any],
               let raw = event[agent == .codex ? "session_id" : "conversationId"] as? String,
               let uuid = UUID(uuidString: raw)?.uuidString.lowercased() else { return [:] }
@@ -64,10 +110,18 @@ public enum SessionLinkHook {
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let checkpoint = deliveryDirectory.appendingPathComponent("\(agent.rawValue)-\(uuid).json")
         let snapshot = try encoder.encode(references)
-        guard shouldNotify(at: checkpoint, snapshot: snapshot, empty: references.isEmpty,
-                           repeatForNewPrompt: agent == .codex) else { return [:] }
+        let notify = shouldNotify(at: checkpoint, snapshot: snapshot, empty: references.isEmpty,
+                                  repeatForNewPrompt: agent == .codex)
+        var identity: String?
+        if agent == .codex, let callerDirectory {
+            let key = try AntigravityWorkflow.hookContext(uuid: uuid, in: callerDirectory)
+            identity = "Your Concertino session is \(uri). For user-requested Antigravity turns, use caller_context \(key)."
+        }
+        guard notify || identity != nil else { return [:] }
         let context: String
-        if references.isEmpty {
+        if !notify {
+            context = ""
+        } else if references.isEmpty {
             context = "Concertino link update: this conversation now has no linked sessions. This supersedes earlier link information."
         } else {
             let preview = String(decoding: try encoder.encode(Array(references.prefix(8))), as: UTF8.self)
@@ -78,7 +132,7 @@ public enum SessionLinkHook {
                 """
         }
         switch agent {
-        case .codex: return ["hookSpecificOutput": ["hookEventName": "UserPromptSubmit", "additionalContext": context]]
+        case .codex: return ["hookSpecificOutput": ["hookEventName": "UserPromptSubmit", "additionalContext": [identity, context].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")]]
         case .antigravity: return ["injectSteps": [["systemMessage": ["systemMessage": context]]]]
         }
     }

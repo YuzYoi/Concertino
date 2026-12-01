@@ -26,6 +26,25 @@ enum SessionMCP {
         "annotations": ["readOnlyHint": true, "destructiveHint": false, "openWorldHint": false]
     ]
 
+    private static func turnTool(resume: Bool) -> Object {
+        var properties: Object = [
+            "prompt": ["type": "string", "description": "The user-authorized message to send to the official Antigravity CLI."],
+            "request_id": ["type": "string", "format": "uuid", "description": "Generate one UUID per turn. On retry, reuse the same UUID and arguments."],
+            "wait_seconds": ["type": "integer", "minimum": 0, "maximum": 25, "description": "How long this call waits (default 15 seconds). If status is running, repeat with the same request_id and prompt. The CLI continues after disconnection."] as Object,
+            "caller_context": ["type": "string", "description": "Use the current Codex prompt hook's caller_context when available."],
+            "project_path": ["type": "string", "description": "Required when the calling Codex chat has multiple project roots."]
+        ]
+        if resume { properties["uri"] = ["type": "string", "description": "The linked Antigravity session URI."] }
+        return [
+            "name": resume ? "continue_antigravity_session" : "create_antigravity_session",
+            "description": resume ? "Send a new turn to this linked Antigravity conversation in its original project. Read its reply with read_session."
+                : "Create a real Antigravity conversation in the calling Codex chat's project, send the first prompt, link both chats, and return the URI for read_session.",
+            "inputSchema": ["type": "object", "required": resume ? ["uri", "prompt", "request_id"] : ["prompt", "request_id"],
+                            "additionalProperties": false, "properties": properties] as Object,
+            "annotations": ["readOnlyHint": false, "openWorldHint": true, "idempotentHint": true]
+        ]
+    }
+
     static func run() {
         while let line = readLine() {
             autoreleasepool {
@@ -60,25 +79,33 @@ enum SessionMCP {
                       "serverInfo": ["name": "concertino", "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"],
                       "instructions": "When the user asks about a concertino://session/ link, call read_session with that link to retrieve the referenced conversation."]
         case "ping": result = [:]
-        case "tools/list": result = ["tools": [readTool, linksTool]]
+        case "tools/list": result = ["tools": [readTool, linksTool, turnTool(resume: false), turnTool(resume: true)]]
         case "tools/call":
-            guard let name = params["name"] as? String, let arguments = params["arguments"] as? Object,
-                  let uri = arguments["uri"] as? String else { return rpcError(id, -32602, "Expected a session URI") }
+            guard let name = params["name"] as? String, let arguments = params["arguments"] as? Object else { return rpcError(id, -32602, "Expected tool arguments") }
             do {
                 let encoder = JSONEncoder()
                 encoder.keyEncodingStrategy = .convertToSnakeCase
                 let data: Data
                 switch name {
                 case "read_session":
-                    guard Set(arguments.keys).isSubset(of: ["uri", "offset", "limit"]),
+                    guard let uri = arguments["uri"] as? String, Set(arguments.keys).isSubset(of: ["uri", "offset", "limit"]),
                           let offset = integer(arguments["offset"], default: 0),
                           let limit = integer(arguments["limit"], default: 10_000)
                     else { return rpcError(id, -32602, "Invalid read_session call") }
                     let home = ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) }
                     data = try encoder.encode(SessionLinkReader.read(uri, offset: offset, limit: limit, codexHome: home))
                 case "linked_sessions":
-                    guard arguments.count == 1 else { return rpcError(id, -32602, "Expected only a session URI") }
+                    guard let uri = arguments["uri"] as? String, arguments.count == 1 else { return rpcError(id, -32602, "Expected only a session URI") }
                     data = try encoder.encode(SessionLinks.references(for: uri, in: SessionLinks.preferences))
+                case "create_antigravity_session", "continue_antigravity_session":
+                    let resume = name == "continue_antigravity_session"
+                    var inputs = arguments
+                    guard let wait = integer(inputs.removeValue(forKey: "wait_seconds"), default: 15), (0...25).contains(wait),
+                          let fields = inputs as? [String: String], let prompt = fields["prompt"], let key = fields["request_id"],
+                          Set(fields.keys).isSubset(of: ["prompt", "request_id", "caller_context", "project_path", "uri"]),
+                          resume == (fields["uri"] != nil) else { return rpcError(id, -32602, "Invalid Antigravity turn arguments") }
+                    data = try encoder.encode(AntigravityWorkflow.run(prompt: prompt, requestID: key, callerContext: fields["caller_context"],
+                                                                      projectPath: fields["project_path"], uri: fields["uri"], waitSeconds: wait))
                 default: return rpcError(id, -32602, "Unknown tool")
                 }
                 result = ["content": [["type": "text", "text": String(decoding: data, as: UTF8.self)]]]

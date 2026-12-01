@@ -64,6 +64,7 @@ The screenshots use sample conversations, addresses and readings.
 
 - Pair active main conversations from Codex and Antigravity in the same project. Either agent can look up the other conversation.
 - With hooks configured, each agent receives the linked title and `concertino://session/…` address. The local MCP tool `read_session` retrieves the transcript on request.
+- Codex can start an Antigravity conversation in the same project with `create_antigravity_session`. Concertino runs the official `agy` CLI, pairs both chats, and returns the session link. `continue_antigravity_session` sends another turn to that link. Long turns keep running after the call returns. Poll with the same request ID and prompt.
 
 <img src="docs/screenshots/linked-session.webp" width="580" alt="A Codex conversation with its transcript, copy-link action and linked Antigravity chat">
 

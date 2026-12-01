@@ -1,0 +1,290 @@
+import CryptoKit
+import Darwin
+import Foundation
+
+private struct AntigravityTurn: Codable {
+    let uri: String
+    let callerURI: String
+    let projectPath: String
+    let projectID: String
+    let requestID: String
+}
+
+public struct AntigravityTurnStatus: Encodable {
+    public let status: String
+    public let requestID: String
+    public let callerURI: String
+    public let projectPath: String
+    public let uri: String?
+    public let projectID: String?
+}
+
+public enum AntigravityWorkflow {
+    private static let fm = FileManager.default
+    private static var agyRoot: URL { fm.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/antigravity") }
+    private static var storage: URL { SessionLinks.supportDirectory.appendingPathComponent("AgentTurns") }
+
+    // A shared MCP host may lack a thread ID. The Codex prompt hook hands the actual
+    // caller an opaque context, so a title, project path or arbitrary URI cannot select a chat.
+    static func hookContext(uuid: String, in directory: URL) throws -> String {
+        let file = directory.appendingPathComponent(uuid)
+        return try SessionLinks.withLock(at: directory) {
+            if !fm.fileExists(atPath: file.path) {
+                try Data(UUID().uuidString.lowercased().utf8).write(to: file, options: .atomic)
+            }
+            return uuid + "." + (try String(contentsOf: file, encoding: .utf8))
+        }
+    }
+
+    private static func caller(_ context: String?) throws -> Session {
+        let env = ProcessInfo.processInfo.environment
+        var uuid = env["CODEX_THREAD_ID"].flatMap(UUID.init(uuidString:))?.uuidString.lowercased()
+        if let context {
+            let parts = context.split(separator: ".")
+            guard parts.count == 2, let id = UUID(uuidString: String(parts[0]))?.uuidString.lowercased(),
+                  uuid == nil || uuid == id,
+                  let saved = try? String(contentsOf: SessionLinks.supportDirectory.appendingPathComponent("CallerContexts/" + id), encoding: .utf8),
+                  saved == String(parts[1]) else { throw SourceError.unavailable("Invalid Codex caller context.") }
+            uuid = id
+        }
+        guard let uuid else { throw SourceError.unavailable("Pass the caller_context supplied by the Codex prompt hook.") }
+        return try codexSession(uuid)
+    }
+
+    private static func codexSession(_ uuid: String) throws -> Session {
+        let home = ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) } ?? fm.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
+        guard let session = CodexSource.index(at: home).sessions.first(where: { $0.uuid == uuid }), session.canLink else {
+            throw SourceError.unavailable("The calling Codex chat must be an active main conversation in a local project.")
+        }
+        return session
+    }
+
+    public static func run(prompt: String, requestID: String, callerContext: String?, projectPath: String?, uri: String?, waitSeconds: Int = 15) throws -> AntigravityTurnStatus {
+        guard (0...25).contains(waitSeconds), let request = UUID(uuidString: requestID)?.uuidString.lowercased(),
+              !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, prompt.utf8.count <= 64_000,
+              !prompt.utf8.contains(0) else { throw SourceError.unavailable("Provide a request UUID and a nonempty prompt of up to 64 KB.") }
+        let source = try caller(callerContext)
+        let root: String
+        if let projectPath, let path = canonicalRoot(projectPath), source.roots.contains(path) { root = path }
+        else if projectPath == nil, source.roots.count == 1 { root = source.roots[0] }
+        else { throw SourceError.unavailable("Choose a project_path belonging to this Codex conversation.") }
+
+        let target: String?
+        if let uri {
+            guard let url = URL(string: uri), let id = Session.id(from: url), id.hasPrefix("antigravity/"),
+                  SessionLinks.pairs(in: SessionLinks.preferences).contains(SessionPair(id, source.id)) else {
+                throw SourceError.unavailable("Use an Antigravity session link paired with the calling Codex chat.")
+            }
+            target = String(id.dropFirst("antigravity/".count))
+        } else { target = nil }
+
+        let job = storage.appendingPathComponent("Requests/\(source.uuid)/\(request)")
+        let receipt = job.appendingPathComponent("receipt.json")
+        let failure = job.appendingPathComponent("error")
+        let ticket = Ticket(prompt: prompt, root: root, target: target)
+        try SessionLinks.withLock(at: job) {
+            let fingerprint = digest((target ?? "create") + "\0" + root + "\0" + prompt)
+            let key = job.appendingPathComponent("input")
+            if fm.fileExists(atPath: key.path) {
+                guard try String(contentsOf: key, encoding: .utf8) == fingerprint else {
+                    throw SourceError.unavailable("This request_id belongs to a different turn.")
+                }
+            } else { try Data(fingerprint.utf8).write(to: key, options: .atomic) }
+            if !fm.fileExists(atPath: receipt.path) {
+                try startWorker(ticket: ticket, job: job, owner: source.uuid, request: request)
+            }
+        }
+        let deadline = ProcessInfo.processInfo.systemUptime + Double(waitSeconds)
+        repeat {
+            if fm.fileExists(atPath: receipt.path) {
+                let turn = try JSONDecoder().decode(AntigravityTurn.self, from: Data(contentsOf: receipt))
+                return AntigravityTurnStatus(status: "completed", requestID: request, callerURI: source.link.absoluteString,
+                                             projectPath: root, uri: turn.uri, projectID: turn.projectID)
+            }
+            if let reason = try? String(contentsOf: failure, encoding: .utf8) { throw SourceError.unavailable(reason) }
+            if ProcessInfo.processInfo.systemUptime >= deadline { break }
+            Thread.sleep(forTimeInterval: 0.1)
+        } while true
+        let outcome = job.appendingPathComponent("outcome.json")
+        let recordedID = (try? JSONDecoder().decode(Outcome.self, from: Data(contentsOf: outcome)))?.uuid
+        let id = target ?? recordedID ?? (try? parse(job.appendingPathComponent("pending.ndjson"), initialOnly: true))?.uuid
+        return AntigravityTurnStatus(status: "running", requestID: request, callerURI: source.link.absoluteString,
+                                     projectPath: root, uri: id.map { "concertino://session/antigravity/" + $0 }, projectID: nil)
+    }
+
+    private struct Ticket: Codable {
+        let prompt: String
+        let root: String
+        let target: String?
+    }
+
+    private static func startWorker(ticket: Ticket, job: URL, owner: String, request: String) throws {
+        // Pass the locked file description as stdin. The worker owns it even if the MCP
+        // host exits immediately. Another host polling this request cannot launch it twice.
+        let fd = open(job.appendingPathComponent("worker.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw SourceError.unavailable("Could not open the turn lock.") }
+        let lock = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? lock.close() }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            if errno == EWOULDBLOCK { return }
+            throw SourceError.unavailable("Could not lock the Antigravity turn.")
+        }
+        try JSONEncoder().encode(ticket).write(to: job.appendingPathComponent("ticket.json"), options: .atomic)
+        let errorFile = job.appendingPathComponent("error")
+        if fm.fileExists(atPath: errorFile.path) { try fm.removeItem(at: errorFile) }
+        let worker = Process()
+        worker.executableURL = Bundle.main.executableURL
+        worker.arguments = ["--antigravity-turn-worker", owner, request]
+        worker.standardInput = lock
+        worker.standardOutput = FileHandle.nullDevice
+        worker.standardError = FileHandle.nullDevice
+        try worker.run()
+    }
+
+    public static func work(owner: String, request: String) {
+        guard UUID(uuidString: owner)?.uuidString.lowercased() == owner,
+              UUID(uuidString: request)?.uuidString.lowercased() == request else { return }
+        let job = storage.appendingPathComponent("Requests/\(owner)/\(request)")
+        let ticketFile = job.appendingPathComponent("ticket.json")
+        defer { try? fm.removeItem(at: ticketFile) }
+        do {
+            let ticket = try JSONDecoder().decode(Ticket.self, from: Data(contentsOf: ticketFile))
+            let source = try codexSession(owner)
+            guard source.roots.contains(ticket.root) else { throw SourceError.unavailable("The caller's project has changed.") }
+            _ = try finish(source: source, request: request, job: job, ticket: ticket)
+        } catch {
+            try? Data(error.localizedDescription.utf8).write(to: job.appendingPathComponent("error"), options: .atomic)
+        }
+    }
+
+    private static func finish(source: Session, request: String, job: URL, ticket: Ticket) throws -> AntigravityTurn {
+        let root = ticket.root, target = ticket.target, prompt = ticket.prompt
+        let receipt = job.appendingPathComponent("receipt.json")
+        func perform() throws -> AntigravityTurn {
+            let log = job.appendingPathComponent("pending.ndjson")
+            let normalized = job.appendingPathComponent("outcome.json")
+            let outcome: Outcome
+            if fm.fileExists(atPath: normalized.path) {
+                outcome = try JSONDecoder().decode(Outcome.self, from: Data(contentsOf: normalized))
+            } else {
+                if !fm.fileExists(atPath: log.path) {
+                    let args: [String]
+                    if let target {
+                        guard SessionLinks.pairs(in: SessionLinks.preferences).contains(SessionPair(source.id, "antigravity/" + target)) else {
+                            throw SourceError.unavailable("The conversation is no longer linked to this caller.")
+                        }
+                        _ = try indexed(target, root: root)
+                        args = ["--conversation", target]
+                    } else {
+                        args = try matchingProject(root).map { ["--project", $0] } ?? ["--new-project"]
+                    }
+                    try launch(prompt, args: args, root: root, log: log)
+                }
+                // The CLI writes the ID here itself, even if the MCP client disconnects.
+                // Replaying this request recovers that ID and never launches a second turn.
+                outcome = try parse(log)
+                if outcome.complete {
+                    try JSONEncoder().encode(outcome).write(to: normalized, options: .atomic)
+                    try? fm.removeItem(at: log)
+                }
+            }
+            let uuid = outcome.uuid
+            let link = "concertino://session/antigravity/" + uuid
+            do {
+                guard target == nil || uuid == target, outcome.cwd.flatMap(canonicalRoot) == root else {
+                    throw SourceError.unavailable("The CLI returned an unexpected conversation or working directory.")
+                }
+                let agent = try indexed(uuid, root: root)
+                if target == nil { try SessionLinks.set(true, pair: SessionPair(source.id, agent.id), sessions: [source, agent], in: SessionLinks.preferences) }
+                guard outcome.success else { throw SourceError.unavailable(outcome.complete ? "The CLI did not complete the turn successfully." : "The CLI has not emitted a final result.") }
+                let result = AntigravityTurn(uri: link, callerURI: source.link.absoluteString, projectPath: root,
+                                            projectID: agent.projectID!, requestID: request)
+                try JSONEncoder().encode(result).write(to: receipt, options: .atomic)
+                return result
+            } catch {
+                throw SourceError.unavailable("\(error.localizedDescription) Recover this conversation with \(link). Replay the same request_id to finish pairing.")
+            }
+        }
+        if let target {
+            return try SessionLinks.withLock(at: storage.appendingPathComponent("Locks/chat-" + target), perform)
+        }
+        if try matchingProject(root) != nil { return try perform() }
+        return try SessionLinks.withLock(at: storage.appendingPathComponent("Locks/project-" + digest(root)), perform)
+    }
+
+    private static func matchingProject(_ root: String) throws -> String? {
+        let matches = AntigravitySource.projectPaths(at: agyRoot).filter { $0.value.contains(root) }
+        guard matches.count <= 1 else { throw SourceError.unavailable("Multiple Antigravity projects are bound to this folder.") }
+        return matches.keys.first
+    }
+
+    private static func indexed(_ uuid: String, root: String) throws -> Session {
+        for attempt in 0..<10 {
+            let index = AntigravitySource.index(at: agyRoot)
+            if let session = index.sessions.first(where: { $0.uuid == uuid }), session.canLink, session.roots.contains(root),
+               let pid = session.projectID, AntigravitySource.projectPaths(at: agyRoot)[pid]?.contains(root) == true {
+                return session
+            }
+            if attempt < 9 { Thread.sleep(forTimeInterval: 0.2) }
+        }
+        throw SourceError.unavailable("Antigravity has not indexed this conversation in a native project bound to the calling folder.")
+    }
+
+    private static func digest(_ value: String) -> String {
+        SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private struct Outcome: Codable {
+        var uuid: String
+        var cwd: String?
+        var complete: Bool
+        var success: Bool
+    }
+
+    private static func parse(_ log: URL, initialOnly: Bool = false) throws -> Outcome {
+        // Read one event at a time; CLI tool output is not copied into the receipt or sent to Codex.
+        guard let stream = fopen(log.path, "r") else { throw SourceError.unavailable("Cannot read the pending CLI turn.") }
+        defer { fclose(stream) }
+        var buffer: UnsafeMutablePointer<CChar>?, capacity = 0, outcome: Outcome?
+        defer { free(buffer) }
+        while true {
+            let count = getline(&buffer, &capacity, stream)
+            guard count > 0, let buffer else { break }
+            guard let event = try? JSONSerialization.jsonObject(with: Data(bytes: buffer, count: count)) as? [String: Any] else { continue }
+            if event["event"] as? String == "init", let raw = event["conversation_id"] as? String,
+               let id = UUID(uuidString: raw)?.uuidString.lowercased() {
+                outcome = Outcome(uuid: id, cwd: (event["init"] as? [String: Any])?["cwd"] as? String, complete: false, success: false)
+                if initialOnly { break }
+            }
+            if event["event"] as? String == "result", let result = event["result"] as? [String: Any],
+               let raw = result["conversation_id"] as? String, let id = UUID(uuidString: raw)?.uuidString.lowercased() {
+                guard outcome?.uuid == id else { throw SourceError.unavailable("Mismatched CLI result ID: concertino://session/antigravity/" + id) }
+                outcome?.complete = true
+                outcome?.success = result["status"] as? String == "SUCCESS" && result["finished_reason"] == nil
+            }
+        }
+        guard let outcome else { throw SourceError.unavailable("agy did not report a conversation ID. Check the official CLI login, project access and native session list before starting a new request.") }
+        return outcome
+    }
+
+    private static func launch(_ prompt: String, args: [String], root: String, log: URL) throws {
+        guard let executable = AntigravityCLI.executable else { throw SourceError.unavailable("Install the official agy CLI first.") }
+        let process = Process()
+        process.executableURL = executable
+        process.currentDirectoryURL = URL(fileURLWithPath: root, isDirectory: true)
+        process.arguments = args + ["--output-format", "stream-json", "--disable-slash-commands", "-p", prompt]
+        var environment = ProcessInfo.processInfo.environment
+        environment.removeValue(forKey: "CODEX_THREAD_ID")
+        process.environment = environment
+        guard fm.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+            throw SourceError.unavailable("Could not create the CLI recovery file.")
+        }
+        let output = try FileHandle(forWritingTo: log)
+        defer { try? output.close() }
+        process.standardOutput = output
+        process.standardInput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { try? fm.removeItem(at: log); throw error }
+        process.waitUntilExit()
+    }
+}

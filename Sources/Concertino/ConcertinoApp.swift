@@ -20,6 +20,10 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     static func main() {
         let arguments = Array(CommandLine.arguments.dropFirst())
+        if arguments.count == 3, arguments.first == "--antigravity-turn-worker" {
+            AntigravityWorkflow.work(owner: arguments[1], request: arguments[2])
+            return
+        }
         if arguments == ["--mcp"] {
             SessionMCP.run()
             return
@@ -31,7 +35,8 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 let domain = Bundle.main.bundleIdentifier ?? "io.github.idealstarry.concertino"
                 let directory = support.appendingPathComponent(domain).appendingPathComponent("DeliveredLinks", isDirectory: true)
                 result = (try? SessionLinkHook.response(agent: agent, input: FileHandle.standardInput.readDataToEndOfFile(),
-                    preferences: SessionLinks.preferences, deliveryDirectory: directory)) ?? [:]
+                    preferences: SessionLinks.preferences, deliveryDirectory: directory,
+                    callerDirectory: directory.deletingLastPathComponent().appendingPathComponent("CallerContexts"))) ?? [:]
             }
             let data = (try? JSONSerialization.data(withJSONObject: result)) ?? Data("{}".utf8)
             FileHandle.standardOutput.write(data + Data([10]))
