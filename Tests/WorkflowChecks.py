@@ -13,6 +13,26 @@ import uuid
 from pathlib import Path
 
 
+def field(tag, payload):
+    def varint(n):
+        result = bytearray()
+        while n > 127:
+            result.append((n & 127) | 128)
+            n >>= 7
+        return result + bytes([n])
+    if isinstance(payload, str):
+        payload = payload.encode()
+    return varint(tag * 8 + 2) + varint(len(payload)) + payload
+
+
+def append_cli_message(path, text, user):
+    path.parent.mkdir(exist_ok=True)
+    step = field(19, field(3, field(1, text))) if user else field(20, field(1, text))
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_payload BLOB)")
+        db.execute("INSERT INTO steps(step_payload) VALUES (?)", (bytes(step),))
+
+
 def fake_agy():
     if sys.argv[1:] == ["models"]:
         print("gemini-4-neon-high\tGemini 4 Neon (High)")
@@ -22,7 +42,10 @@ def fake_agy():
     assert sys.argv[sys.argv.index("--model") + 1] == "gemini-4-neon"
     assert sys.argv[sys.argv.index("--effort") + 1] == "high"
     assert "--print-timeout" not in sys.argv
-    assert sys.argv[sys.argv.index("--project") + 1] == "fixture-project"
+    if "--conversation" in sys.argv:
+        assert sys.argv[sys.argv.index("--conversation") + 1] == conversation
+    else:
+        assert sys.argv[sys.argv.index("--project") + 1] == "fixture-project"
     assert "CODEX_THREAD_ID" not in os.environ
     with (home / "launches").open("a") as launches:
         launches.write("one turn\n")
@@ -33,7 +56,8 @@ def fake_agy():
         time.sleep(0.1)
     else:
         raise RuntimeError("The test did not release the CLI")
-    print(json.dumps({"event": "result", "result": {"conversation_id": conversation, "status": "SUCCESS"}}), flush=True)
+    answer = "second answer" if "--conversation" in sys.argv else "first answer"
+    print(json.dumps({"event": "result", "result": {"conversation_id": conversation, "status": "SUCCESS", "response": answer}}), flush=True)
 
 
 def fake_agentapi():
@@ -49,17 +73,6 @@ def fake_agentapi():
     argument, prompt = sys.argv[-2:]
     with (home / "desktop-launches").open("a") as out:
         out.write(action + "\n")
-
-    def field(tag, payload):
-        def varint(n):
-            result = bytearray()
-            while n > 127:
-                result.append((n & 127) | 128)
-                n >>= 7
-            return result + bytes([n])
-        if isinstance(payload, str):
-            payload = payload.encode()
-        return varint(tag * 8 + 2) + varint(len(payload)) + payload
 
     if action == "new-conversation":
         assert argument == "--"
@@ -77,10 +90,15 @@ def fake_agentapi():
         db.execute("CREATE TABLE IF NOT EXISTS gen_metadata (idx INTEGER PRIMARY KEY, data BLOB)")
         req = str(uuid.uuid4())
         label = "Gemini 4 Neon (High)" if "fallback" not in prompt else "Gemini 4 Carbon (Low)"
+        if (home / "manual-model").exists():
+            label = (home / "manual-model").read_text()
         raw = field(1, field(4, field(11, req)) + field(19, "provider-variant") + field(21, label))
         db.execute("INSERT INTO gen_metadata(data) VALUES (?)", (bytes(raw),))
         db.execute("INSERT INTO steps(step_payload) VALUES (?)", (bytes(turn),))
         db.execute("INSERT INTO steps(step_payload, metadata) VALUES (?,?)", (bytes(field(20, field(1, "answer"))), bytes(field(9, field(11, req)))))
+    if prompt == "disconnect test":
+        with sqlite3.connect(root / "conversation_summaries.db") as db:
+            db.execute("UPDATE conversation_summaries SET status='CASCADE_RUN_STATUS_RUNNING' WHERE conversation_id=?", (target,))
     print(json.dumps({"response": receipt}))
 
 
@@ -143,14 +161,42 @@ def check(bundle, home):
     assert rpc(create, args, shared)["isError"]
     assert rpc(create, dict(args, caller_context=context), dict(env, CODEX_THREAD_ID=str(uuid.uuid4())))["isError"]
     (home / "finish").touch()
+
+    def status(name, arguments, expected):
+        reply = rpc(name, dict(arguments, wait_seconds=5))
+        assert not reply.get("isError"), reply
+        actual = json.loads(reply["content"][0]["text"])
+        assert actual["status"] == expected, actual
+        return actual
+
+    body = root / "conversations" / (target + ".db")
+    assert status(create, args, "syncing")["uri"] == uri
+    owner_uri = "concertino://session/codex/" + owner
+    partners = rpc("linked_sessions", {"uri": owner_uri})
+    assert json.loads(partners["content"][0]["text"])[0]["uri"] == uri
+    append_cli_message(body, args["prompt"], user=True)
+    append_cli_message(body, "intermediate output", user=False)
+    status(create, args, "syncing")
+    append_cli_message(body, "first answer", user=False)
     completed = rpc(create, dict(args, wait_seconds=10, caller_context=context), shared)
     assert not completed.get("isError"), completed
     assert json.loads(completed["content"][0]["text"])["uri"] == uri
     assert json.loads(completed["content"][0]["text"])["status"] == "completed"
     assert (home / "launches").read_text().splitlines() == ["one turn"]
-    owner_uri = "concertino://session/codex/" + owner
-    partners = rpc("linked_sessions", {"uri": owner_uri})
-    assert json.loads(partners["content"][0]["text"])[0]["uri"] == uri
+    # Repeat the same prompt: an old answer must never complete the new turn.
+    follow = "continue_antigravity_session"
+    cli_next = dict(args, uri=uri, request_id=str(uuid.uuid4()))
+    del cli_next["surface"]
+    status(follow, cli_next, "syncing")
+    append_cli_message(body, cli_next["prompt"], user=True)
+    status(follow, cli_next, "syncing")
+    blocked = rpc(follow, dict(cli_next, wait_seconds=5, request_id=str(uuid.uuid4())))
+    assert blocked.get("isError") and "prior CLI turn" in blocked["content"][0]["text"], blocked
+    append_cli_message(body, "second answer", user=False)
+    status(follow, cli_next, "completed")
+    transcript = json.loads(rpc("read_session", {"uri": uri})["content"][0]["text"])
+    assert [m["text"] for m in transcript["messages"]] == ["fixture", "intermediate output", "first answer", "fixture", "second answer"]
+    assert (home / "launches").read_text().splitlines() == ["one turn"] * 2
 
     desktop = home / ".gemini/antigravity"
     (desktop / "conversations").mkdir(parents=True)
@@ -187,13 +233,60 @@ def check(bundle, home):
         assert rpc(create, dict(first, effort="low"))["isError"]
         invalid = rpc(create, dict(first, effort="max", request_id=str(uuid.uuid4())))
         assert invalid["isError"] and "variant unavailable" in invalid["content"][0]["text"]
-        wrong = rpc("continue_antigravity_session", dict(second, model="gemini-4-carbon", effort="low", request_id=str(uuid.uuid4())))
-        assert wrong["isError"] and "Last reply" in wrong["content"][0]["text"]
         transcript = json.loads(rpc("read_session", {"uri": native_uri})["content"][0]["text"])
         assert [m["text"] for m in transcript["messages"]] == [first["prompt"], "answer", second["prompt"], "answer"]
         assert (home / "desktop-launches").read_text().splitlines() == ["new-conversation", "send-message"]
+        # A desktop index entry remains authoritative while the body is missing.
+        native_body = desktop / "conversations" / (native_id + ".db")
+        delayed = native_body.with_suffix(".delayed")
+        native_body.rename(delayed)
+        missing = dict(second, request_id=str(uuid.uuid4()), prompt="After sync")
+        try:
+            failed = rpc(follow, missing)
+            assert failed.get("isError") and "desktop transcript" in failed["content"][0]["text"], failed
+            assert rpc(follow, dict(missing, surface="cli")).get("isError")
+            assert (home / "launches").read_text().splitlines() == ["one turn"] * 2
+        finally:
+            delayed.rename(native_body)
+        # An older version may have pinned CLI before launching anything.
+        support = home / "Library/Application Support" / domain / "AgentTurns/Requests" / owner
+        (support / missing["request_id"] / "surface").write_text("cli")
+        assert status(follow, missing, "completed")["surface"] == "desktop"
+        assert (support / missing["request_id"] / "surface").read_text() == "desktop"
+
+        uncertain = dict(missing, request_id=str(uuid.uuid4()))
+        old_job = support / uncertain["request_id"]
+        old_job.mkdir()
+        (old_job / "surface").write_text("cli")
+        (old_job / "pending.ndjson").touch()
+        failed = rpc(follow, uncertain)
+        assert failed.get("isError") and "earlier version" in failed["content"][0]["text"], failed
+        assert (home / "launches").read_text().splitlines() == ["one turn"] * 2
+
+        # Simulate selecting Medium in the native UI immediately before this message.
+        (home / "manual-model").write_text("Gemini 4 Neon (Medium)")
+        changed = dict(second, model="gemini-4-neon", effort="medium", prompt="After manual switch", request_id=str(uuid.uuid4()))
+        assert status(follow, changed, "completed")["observed_model"] == "Gemini 4 Neon (Medium)"
+        (home / "manual-model").unlink()
         fallback = rpc("continue_antigravity_session", dict(second, request_id=str(uuid.uuid4()), prompt="simulate fallback"))
         assert fallback["isError"] and "Gemini 4 Carbon (Low)" in fallback["content"][0]["text"]
+
+        # Stop the sidecar after delivery but before the native session becomes idle.
+        offline_turn = dict(second, prompt="disconnect test", request_id=str(uuid.uuid4()))
+        status(follow, offline_turn, "running")
+        queue = data / "concertino-turns"
+        assert (queue / (owner + "_" + offline_turn["request_id"] + ".result")).exists()
+        process.terminate()
+        process.wait(timeout=5)
+        before = (home / "desktop-launches").read_text()
+        for attempt in [offline_turn, dict(second, request_id=str(uuid.uuid4()), prompt="While offline")]:
+            result = rpc(follow, dict(attempt, wait_seconds=5))
+            assert result.get("isError") and "offline" in result["content"][0]["text"], result
+        process = subprocess.Popen([sys.executable, bridge, "serve", project_id], env=runtime)
+        with sqlite3.connect(desktop / "conversation_summaries.db") as db:
+            db.execute("UPDATE conversation_summaries SET status='CASCADE_RUN_STATUS_IDLE' WHERE conversation_id=?", (native_id,))
+        status(follow, offline_turn, "completed")
+        assert (home / "desktop-launches").read_text() == before
     finally:
         process.terminate()
         process.wait(timeout=5)
@@ -207,4 +300,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory() as folder:
             check(Path(sys.argv[1]).resolve(), Path(folder).resolve())
-        print("Workflow disconnect, replay, and caller binding checks passed.")
+        print("Workflow origin, disconnect/replay, transcript sync, manual model selection, and caller binding checks passed.")

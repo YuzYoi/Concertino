@@ -44,44 +44,56 @@ enum DesktopAgentTurn {
         root.appendingPathComponent("conversations/\(uuid).db")
     }
 
-    static func usesDesktop(_ uuid: String) throws -> Bool {
-        guard UUID(uuidString: uuid) != nil, fm.fileExists(atPath: desktopBody(uuid).path) else { return false }
-        let database = try ReadDatabase(root.appendingPathComponent("conversation_summaries.db"))
-        var found = false
-        try database.rows("SELECT source FROM conversation_summaries WHERE conversation_id='\(uuid)'") {
-            found = !$0.string(0).contains("SOURCE_CLI")
+    static func surface(of uuid: String) throws -> String {
+        guard UUID(uuidString: uuid) != nil else { throw SourceError.unavailable("Invalid conversation ID.") }
+        let desktop = root.appendingPathComponent("conversation_summaries.db")
+        if fm.fileExists(atPath: desktop.path) {
+            var source: String?
+            try ReadDatabase(desktop).rows("SELECT source FROM conversation_summaries WHERE conversation_id='\(uuid)'") {
+                source = $0.string(0)
+            }
+            if let source { return source.contains("SOURCE_CLI") ? "cli" : "desktop" }
         }
-        return found
+        let cli = root.deletingLastPathComponent().appendingPathComponent("antigravity-cli/conversation_summaries.db")
+        if fm.fileExists(atPath: cli.path) {
+            var found = false
+            try ReadDatabase(cli).rows("SELECT 1 FROM conversation_summaries WHERE conversation_id='\(uuid)'") { _ in found = true }
+            if found { return "cli" }
+        }
+        throw SourceError.unavailable("The session's origin has not synced. Retry the same request after its project index updates.")
+    }
+
+    private static func queue(for project: String) -> URL {
+        root.appendingPathComponent("sidecar_data/concertino-\(project)/data/concertino-turns")
+    }
+
+    static func checkWorker(project: String, needsModelSelection: Bool = false) throws {
+        let queue = queue(for: project)
+        let offline = SourceError.unavailable("The desktop sidecar is offline. Reopen Antigravity and retry the same request.")
+        guard let info = try? JSONDecoder().decode(Ready.self, from: Data(contentsOf: queue.appendingPathComponent("ready.json"))),
+              info.project == project else { throw offline }
+        if needsModelSelection && info.modelSelection != true {
+            throw SourceError.unavailable("Update the Concertino project sidecar before requesting a model.")
+        }
+        let fd = open(queue.appendingPathComponent("worker.lock").path, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else { throw offline }
+        defer { close(fd) }
+        guard flock(fd, LOCK_SH | LOCK_NB) < 0, errno == EWOULDBLOCK else { throw offline }
     }
 
     static func send(_ turn: Request, owner: String, request: String) throws -> Acknowledgement {
-        let queue = root.appendingPathComponent("sidecar_data/concertino-\(turn.project)/data/concertino-turns")
+        let queue = queue(for: turn.project)
         func file(_ ext: String) -> URL { queue.appendingPathComponent("\(owner)_\(request).\(ext)") }
         func exists(_ ext: String) -> Bool { fm.fileExists(atPath: file(ext).path) }
-        func checkWorker() throws {
-            guard let info = try? JSONDecoder().decode(Ready.self, from: Data(contentsOf: queue.appendingPathComponent("ready.json"))),
-                  info.project == turn.project else {
-                throw SourceError.unavailable("Enable the Concertino desktop sidecar for project \(turn.project) and start Antigravity Desktop.")
-            }
-            if turn.model != nil, info.modelSelection != true {
-                throw SourceError.unavailable("Update the Concertino project sidecar before requesting a model.")
-            }
-            let fd = open(queue.appendingPathComponent("worker.lock").path, O_RDONLY | O_CLOEXEC)
-            guard fd >= 0 else { throw SourceError.unavailable("Cannot verify the desktop sidecar.") }
-            defer { close(fd) }
-            guard flock(fd, LOCK_SH | LOCK_NB) < 0, errno == EWOULDBLOCK else {
-                throw SourceError.unavailable("The desktop sidecar is offline. Reopen Antigravity and retry the same request.")
-            }
-        }
         if !exists("result") {
-            try checkWorker()
+            try checkWorker(project: turn.project, needsModelSelection: turn.model != nil)
             // Check in dispatch order so a simultaneous rename cannot hide the ticket.
             if !exists("request") && !exists("claimed") && !exists("result") {
                 try JSONEncoder().encode(turn).write(to: file("request"), options: .atomic)
             }
         }
         while !exists("result") {
-            try checkWorker()
+            try checkWorker(project: turn.project, needsModelSelection: turn.model != nil)
             Thread.sleep(forTimeInterval: 0.5)
         }
         let result = try JSONDecoder().decode(Result.self, from: Data(contentsOf: file("result")))

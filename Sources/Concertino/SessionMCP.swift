@@ -30,10 +30,10 @@ enum SessionMCP {
         var properties: Object = [
             "prompt": ["type": "string", "description": "The user-authorized message to send to Antigravity."],
             "request_id": ["type": "string", "format": "uuid", "description": "Generate one UUID per turn. On retry, reuse the same UUID and arguments."],
-            "wait_seconds": ["type": "integer", "minimum": 0, "maximum": 25, "description": "How long this call waits (default 15 seconds). If status is running, repeat with the same request_id and prompt. The dispatched turn continues after disconnection."] as Object,
+            "wait_seconds": ["type": "integer", "minimum": 0, "maximum": 25, "description": "How long this call waits (default 15 seconds). If status is running or syncing, repeat with the same request_id and prompt. The dispatched turn continues after disconnection."] as Object,
             "caller_context": ["type": "string", "description": "Use the current Codex prompt hook's caller_context when available."],
             "surface": ["type": "string", "enum": ["desktop", "cli"], "description": "New chats default to the Antigravity Desktop project sidebar. Leave unset when continuing to reuse the original surface."] as Object,
-            "model": ["type": "string", "description": "AGY model ID. For a desktop chat pass a model family with effort (e.g. gemini-4-neon + high) or a full variant ID from agy models. Desktop follow-ups can require the current variant, but cannot switch it."],
+            "model": ["type": "string", "description": "AGY model ID. For a desktop chat pass a model family with effort (e.g. gemini-4-neon + high) or a full variant ID from agy models. Desktop follow-ups send using the current desktop selection and verify the resulting reply afterward. Select the desired variant in Desktop first when changing it."],
             "effort": ["type": "string", "enum": ["low", "medium", "high", "xhigh", "max"], "description": "Requested reasoning level, subject to model availability. For desktop also provide model. CLI can override the effort for an individual turn."] as Object,
             "project_path": ["type": "string", "description": "Required when the calling Codex chat has multiple project roots."]
         ]
