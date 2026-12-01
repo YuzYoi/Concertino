@@ -89,19 +89,24 @@ enum AntigravitySource {
         struct Sidecar: Decodable { let sidecarId: String? }
         let sidecar: Sidecar?
         let projectResources: Resources?
+        var folders: [String] {
+            (projectResources?.resources ?? []).compactMap { canonicalRoot($0.folderUri ?? $0.gitFolder?.folderUri ?? "") }
+        }
+    }
+
+    static func folderProjects(at root: URL) -> [FolderConfig] {
+        let config = root.deletingLastPathComponent().appendingPathComponent("config/projects")
+        let files = (try? FileManager.default.contentsOfDirectory(at: config, includingPropertiesForKeys: nil)) ?? []
+        return files.compactMap { file in
+            guard file.pathExtension == "json", let data = try? Data(contentsOf: file) else { return nil }
+            return try? JSONDecoder().decode(FolderConfig.self, from: data)
+        }
     }
 
     static func projectPaths(at root: URL, includeSidecars: Bool = true) -> [String: [String]] {
-        let config = root.deletingLastPathComponent().appendingPathComponent("config/projects")
-        var paths: [String: [String]] = [:]
-        for file in (try? FileManager.default.contentsOfDirectory(at: config, includingPropertiesForKeys: nil)) ?? [] {
-            guard let data = try? Data(contentsOf: file),
-                  let project = try? JSONDecoder().decode(FolderConfig.self, from: data), includeSidecars || project.sidecar == nil else { continue }
-            paths[project.id] = (project.projectResources?.resources ?? []).compactMap {
-                canonicalRoot($0.folderUri ?? $0.gitFolder?.folderUri ?? "")
-            }
+        folderProjects(at: root).reduce(into: [:]) { paths, project in
+            if includeSidecars || project.sidecar == nil { paths[project.id] = project.folders }
         }
-        return paths
     }
 
     static func index(at root: URL) -> SourceIndex {

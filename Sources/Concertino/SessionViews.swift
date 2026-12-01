@@ -101,6 +101,9 @@ struct SessionListView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
+            if let project, !project.path.isEmpty {
+                DesktopConnectionRow(path: project.path).id(project.path)
+            }
             HStack(spacing: 7) {
                 LibrarySearchField(label: project == nil ? "Search Chats by title or ID" : "Search this project by session title or ID",
                                    symbol: "text.magnifyingglass", prompt: "Search this list", text: search, focused: $searchFocused)

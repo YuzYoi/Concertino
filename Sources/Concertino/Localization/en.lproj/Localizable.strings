@@ -231,3 +231,16 @@
 "Verify this server’s SSH host key in Terminal, then try again." = "Verify this server’s SSH host key in Terminal, then try again.";
 "Reading server routes requires Python 3 on the VPS." = "Reading server routes requires Python 3 on the VPS.";
 "Could not read a supported proxy configuration on the VPS." = "Could not read a supported proxy configuration on the VPS.";
+"Antigravity Desktop" = "Antigravity Desktop";
+"Connect" = "Connect";
+"Connected" = "Connected";
+"Connecting…" = "Connecting…";
+"Update connection" = "Update connection";
+"Retry" = "Retry";
+"Offline" = "Offline";
+"Project not added" = "Project not added";
+"Open Antigravity Desktop to reconnect." = "Open Antigravity Desktop to reconnect.";
+"Add this folder to Projects in Antigravity Desktop." = "Add this folder to Projects in Antigravity Desktop.";
+"Check this folder’s project and existing connection in Antigravity Desktop." = "Check this folder’s project and existing connection in Antigravity Desktop.";
+"Start or continue Antigravity conversations in this project from Codex." = "Start or continue Antigravity conversations in this project from Codex.";
+"Connection failed." = "Connection failed.";

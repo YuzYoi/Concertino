@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise disconnect/retry against a packaged MCP server and an isolated stand-in CLI."""
 import json
+import hashlib
 import os
 import plistlib
 import shutil
@@ -34,10 +35,16 @@ def append_cli_message(path, text, user):
 
 
 def fake_agy():
+    home = Path(os.environ["CFFIXED_USER_HOME"])
     if sys.argv[1:] == ["models"]:
+        with (home / "catalog-queries").open("a") as log:
+            log.write("models\n")
+        failure = home / "catalog-offline"
+        if failure.exists():
+            failure.unlink()
+            raise SystemExit(7)
         print("gemini-4-neon-high\tGemini 4 Neon (High)")
         return
-    home = Path(os.environ["CFFIXED_USER_HOME"])
     conversation = os.environ["FIXTURE_CONVERSATION"]
     assert sys.argv[sys.argv.index("--model") + 1] == "gemini-4-neon"
     assert sys.argv[sys.argv.index("--effort") + 1] == "high"
@@ -202,7 +209,7 @@ def check(bundle, home):
     (desktop / "conversations").mkdir(parents=True)
     native_id, project_id = str(uuid.uuid4()), str(uuid.uuid4())
     name = "concertino-" + project_id
-    (config / "native.json").write_text(json.dumps({"id": project_id, "sidecar": {"sidecarId": name},
+    (config / (project_id + ".json")).write_text(json.dumps({"id": project_id, "sidecar": {"sidecarId": name},
         "projectResources": {"resources": [{"folderUri": project.as_uri()}]}}))
     (config.parent / "config.json").write_text(json.dumps({"sidecars": {name: {"enabled": True, "projectId": project_id}}}))
     with sqlite3.connect(desktop / "conversation_summaries.db") as db:
@@ -213,7 +220,9 @@ def check(bundle, home):
     shutil.copy2(cli, api)
     runtime = dict(env, PATH=str(api.parent) + os.pathsep + env["PATH"], ANTIGRAVITY_EXECUTABLE_DATA_DIR=str(data),
                    FIXTURE_DESKTOP_ID=native_id, FIXTURE_PROJECT_ID=project_id)
-    bridge = Path(__file__).resolve().parents[1] / "Scripts/DesktopSidecar.py"
+    bridge = bundle / "Contents/Resources/Probe/DesktopSidecar.py"
+    runtime["CONCERTINO_SIDECAR_REVISION"] = hashlib.sha256(bridge.read_bytes()).hexdigest()
+    installer = [sys.executable, bridge, "install", project_id, "--folder", str(project)]
     process = subprocess.Popen([sys.executable, bridge, "serve", project_id], env=runtime)
     try:
         for _ in range(100):
@@ -223,6 +232,18 @@ def check(bundle, home):
         native_uri = "concertino://session/antigravity/" + native_id
         first = {"model": "gemini-4-neon", "effort": "high", "request_id": str(uuid.uuid4()), "prompt": "Discuss " + str(uuid.uuid4()), "wait_seconds": 10}
         second = {"model": "gemini-4-neon-high", "request_id": str(uuid.uuid4()), "prompt": "What did we discuss?", "uri": native_uri, "wait_seconds": 10}
+        online = subprocess.run(installer, env=runtime, capture_output=True, text=True, timeout=20)
+        assert online.returncode == 0 and "Enabled" in online.stdout, online
+        # Recover an old catalog-only failure, then a new preflight failure, all under one ID.
+        queue = data / "concertino-turns"
+        old_ticket = queue / (owner + "_" + first["request_id"])
+        old_ticket.with_suffix(".claimed").write_text("{}")
+        old_ticket.with_suffix(".result").write_text(json.dumps({"error":
+            "Command '[" + repr(str(cli)) + ", 'models']' returned non-zero exit status 7."}))
+        (home / "catalog-offline").touch()
+        failure = rpc(create, first)
+        assert failure.get("isError") and "Retry this same request" in failure["content"][0]["text"], failure
+        assert not (home / "desktop-launches").exists()
         for name, arguments in [(create, first), ("continue_antigravity_session", second)]:
             for _ in range(2):
                 result = rpc(name, arguments)
@@ -231,6 +252,14 @@ def check(bundle, home):
                 assert (turn["uri"], turn["surface"], turn["project_id"], turn["status"]) == (native_uri, "desktop", project_id, "completed"), turn
                 assert turn["observed_model"] == "Gemini 4 Neon (High)"
         assert rpc(create, dict(first, effort="low"))["isError"]
+        assert (home / "catalog-queries").read_text().splitlines() == ["models"] * 2
+        # Once dispatch has begun even a catalog-like error must never cause another send.
+        guard_id = str(uuid.uuid4())
+        guarded = queue / (owner + "_" + guard_id)
+        guarded.with_suffix(".output").write_text("partial")
+        guarded.with_suffix(".result").write_text(json.dumps({"error": "Delivery uncertain"}))
+        guarded_failure = rpc(create, dict(first, request_id=guard_id))
+        assert guarded_failure.get("isError") and "Delivery uncertain" in guarded_failure["content"][0]["text"]
         invalid = rpc(create, dict(first, effort="max", request_id=str(uuid.uuid4())))
         assert invalid["isError"] and "variant unavailable" in invalid["content"][0]["text"]
         transcript = json.loads(rpc("read_session", {"uri": native_uri})["content"][0]["text"])
@@ -278,6 +307,8 @@ def check(bundle, home):
         assert (queue / (owner + "_" + offline_turn["request_id"] + ".result")).exists()
         process.terminate()
         process.wait(timeout=5)
+        stale = subprocess.run(installer, env=runtime, capture_output=True, text=True, timeout=20)
+        assert stale.returncode == 2 and "Configuration saved" in stale.stdout and "Enabled" not in stale.stdout, stale
         before = (home / "desktop-launches").read_text()
         for attempt in [offline_turn, dict(second, request_id=str(uuid.uuid4()), prompt="While offline")]:
             result = rpc(follow, dict(attempt, wait_seconds=5))
