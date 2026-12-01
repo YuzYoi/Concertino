@@ -94,7 +94,7 @@ def serve(project):
         raise RuntimeError("Antigravity Desktop did not supply agentapi.")
     with (queue / "worker.lock").open("a") as worker:
         fcntl.flock(worker, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        save(queue / "ready.json", {"project": project, "revision": os.environ.get("CONCERTINO_SIDECAR_REVISION"), "pid": os.getpid()})
+        save(queue / "ready.json", {"project": project, "revision": os.environ.get("CONCERTINO_SIDECAR_REVISION"), "pid": os.getpid(), "modelSelection": True})
         for claimed in queue.glob("*.claimed"):
             receipt = claimed.with_suffix(".result")
             if receipt.exists():
@@ -122,7 +122,24 @@ def serve(project):
                     if item["project"] != project:
                         raise ValueError("Project mismatch.")
                     target = item.get("target")
-                    args = ["send-message", str(uuid.UUID(target)), item["prompt"]] if target else ["new-conversation", "--", item["prompt"]]
+                    model = item.get("model")
+                    if target:
+                        if model:
+                            raise ValueError("Desktop send-message cannot switch models.")
+                        args = ["send-message", str(uuid.UUID(target)), item["prompt"]]
+                    else:
+                        args = ["new-conversation"]
+                        if model:
+                            # The desktop client can silently fall back when an ID is unknown.
+                            # Validate the public variant against the signed-in model catalog first.
+                            agy = shutil.which("agy") or str(Path.home() / ".local/bin/agy")
+                            listing = subprocess.run([agy, "models"], stdin=subprocess.DEVNULL, capture_output=True,
+                                                     text=True, timeout=30, check=True)
+                            catalog = dict(line.split("\t", 1) for line in listing.stdout.splitlines() if "\t" in line)
+                            if model not in catalog:
+                                raise ValueError("Model variant unavailable: " + model + ". Available: " + ", ".join(catalog))
+                            args.append("--model=" + model)
+                        args.extend(["--", item["prompt"]])
                     with ticket.with_suffix(".output").open("xb") as output:
                         result = subprocess.run([api, *args], stdin=subprocess.DEVNULL,
                                                 stdout=output, stderr=subprocess.STDOUT, check=False)

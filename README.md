@@ -67,6 +67,8 @@ The screenshots use sample conversations, addresses and readings.
 - Codex can start an Antigravity conversation in the same project with `create_antigravity_session`. With Antigravity Desktop running, Concertino uses its project sidecar to create a chat in **Projects → your project**, pairs it with the calling Codex chat, and returns the session link. `continue_antigravity_session` sends another turn to that link. Long turns keep running after the call returns. Poll with the same request ID and prompt.
 
 - To enable a desktop project, run `python3 Scripts/DesktopSidecar.py install <project-UUID>` once from the repository. Use the existing project's ID from its Antigravity project link. Antigravity manages this per-project background process and delivers follow-ups as **Message from System**. Only explicit requests send messages. See [Google’s sidecar documentation](https://antigravity.google/docs/sidecars/).
+- To create a desktop chat with a specific model, pass e.g. `"model": "gemini-4-neon", "effort": "high"`, or the exact variant ID shown by `agy models`. Concertino checks the catalog before sending and verifies the model recorded for the reply. A mismatch returns an error with the conversation link. Omit both fields to use the desktop default.
+- Desktop follow-ups use the conversation's current selection. Supplying the same variant checks the previous and new reply. To switch models, start a new desktop chat. CLI sessions accept per-turn `model` and `effort` overrides.
 - Set `surface` to `cli` for a CLI-only chat. Continuing an existing link uses its original surface.
 
 <img src="docs/screenshots/linked-session.webp" width="580" alt="A Codex conversation with its transcript, copy-link action and linked Antigravity chat">

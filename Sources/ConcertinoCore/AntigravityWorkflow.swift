@@ -8,6 +8,7 @@ private struct AntigravityTurn: Codable {
     let projectPath: String
     let projectID: String
     let requestID: String
+    var observedModel: String? = nil
 }
 
 public struct AntigravityTurnStatus: Encodable {
@@ -18,6 +19,7 @@ public struct AntigravityTurnStatus: Encodable {
     public let projectPath: String
     public let uri: String?
     public let projectID: String?
+    public var observedModel: String? = nil
 }
 
 public enum AntigravityWorkflow {
@@ -60,7 +62,7 @@ public enum AntigravityWorkflow {
         return session
     }
 
-    public static func run(prompt: String, requestID: String, callerContext: String?, projectPath: String?, uri: String?, surface: String? = nil, waitSeconds: Int = 15) throws -> AntigravityTurnStatus {
+    public static func run(prompt: String, requestID: String, callerContext: String?, projectPath: String?, uri: String?, surface: String? = nil, model: String? = nil, effort: String? = nil, waitSeconds: Int = 15) throws -> AntigravityTurnStatus {
         guard (0...25).contains(waitSeconds), let request = UUID(uuidString: requestID)?.uuidString.lowercased(),
               !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, prompt.utf8.count <= 64_000,
               !prompt.utf8.contains(0) else { throw SourceError.unavailable("Provide a request UUID and a nonempty prompt of up to 64 KB.") }
@@ -96,9 +98,10 @@ public enum AntigravityWorkflow {
             if stored == nil { try Data(mode.utf8).write(to: surfaceFile, options: .atomic) }
             return mode
         }
-        let ticket = Ticket(prompt: prompt, root: root, target: target, surface: selected)
+        let selection = try ModelSelection(model: model, effort: effort, desktop: selected == "desktop")
+        let ticket = Ticket(prompt: prompt, root: root, target: target, surface: selected, selection: selection)
         try SessionLinks.withLock(at: job) {
-            let fingerprint = digest((target ?? "create") + "\0" + root + "\0" + prompt)
+            let fingerprint = digest((target ?? "create") + "\0" + root + "\0" + prompt + (selection?.fingerprint ?? ""))
             let key = job.appendingPathComponent("input")
             if fm.fileExists(atPath: key.path) {
                 guard try String(contentsOf: key, encoding: .utf8) == fingerprint else {
@@ -114,7 +117,7 @@ public enum AntigravityWorkflow {
             if fm.fileExists(atPath: receipt.path) {
                 let turn = try JSONDecoder().decode(AntigravityTurn.self, from: Data(contentsOf: receipt))
                 return AntigravityTurnStatus(surface: selected, status: "completed", requestID: request, callerURI: source.link.absoluteString,
-                                             projectPath: root, uri: turn.uri, projectID: turn.projectID)
+                                             projectPath: root, uri: turn.uri, projectID: turn.projectID, observedModel: turn.observedModel)
             }
             if let reason = try? String(contentsOf: failure, encoding: .utf8) { throw SourceError.unavailable(reason) }
             if ProcessInfo.processInfo.systemUptime >= deadline { break }
@@ -128,11 +131,39 @@ public enum AntigravityWorkflow {
                                      projectPath: root, uri: id.map { "concertino://session/antigravity/" + $0 }, projectID: nil)
     }
 
+    private struct ModelSelection: Codable {
+        static let levels = ["low", "medium", "high", "xhigh", "max"]
+        let model: String?
+        let effort: String?
+
+        init?(model: String?, effort: String?, desktop: Bool) throws {
+            if model == nil && effort == nil { return nil }
+            if let model, model.range(of: #"^[a-z0-9][a-z0-9_.-]{0,127}$"#, options: .regularExpression) == nil || model.contains(where: { $0.isWhitespace }) {
+                throw SourceError.unavailable("Use a model ID from agy models.")
+            }
+            if let effort, !Self.levels.contains(effort) { throw SourceError.unavailable("Unknown reasoning effort.") }
+            if desktop && model == nil { throw SourceError.unavailable("Choose a desktop model as well as an effort level.") }
+            if let tail = model?.split(separator: "-").last, Self.levels.contains(String(tail)), let effort, String(tail) != effort {
+                throw SourceError.unavailable("The model variant and requested effort disagree.")
+            }
+            self.model = model
+            self.effort = effort
+        }
+
+        var fingerprint: String { "\0model=" + (model ?? "") + "\0effort=" + (effort ?? "") }
+        var cliFlags: [String] { (model.map { ["--model", $0] } ?? []) + (effort.map { ["--effort", $0] } ?? []) }
+        var desktopVariant: String? {
+            guard let model, let effort, !model.hasSuffix("-" + effort) else { return model }
+            return model + "-" + effort
+        }
+    }
+
     private struct Ticket: Codable {
         let prompt: String
         let root: String
         let target: String?
         let surface: String?
+        let selection: ModelSelection?
     }
 
     private static func startWorker(ticket: Ticket, job: URL, owner: String, request: String) throws {
@@ -182,6 +213,7 @@ public enum AntigravityWorkflow {
         guard configured.count == 1, let project = configured.first else {
             throw SourceError.unavailable("Enable the Concertino desktop sidecar for exactly one native project bound to this folder.")
         }
+        let variant = ticket.selection?.desktopVariant
         let lock = ticket.target.map { "chat-" + $0 } ?? "desktop-create-" + source.uuid + "-" + request
         try SessionLinks.withLock(at: storage.appendingPathComponent("Locks/" + lock)) {
             var originalCount = 0
@@ -197,11 +229,18 @@ public enum AntigravityWorkflow {
                 if fm.fileExists(atPath: baseline.path) {
                     originalCount = try JSONDecoder().decode(Int.self, from: Data(contentsOf: baseline))
                 } else {
-                    originalCount = try LocalIndex.messages(for: session).count
+                    let prior = try LocalIndex.messages(for: session)
+                    if let variant {
+                        let observed = prior.last(where: { !$0.isUser }).flatMap { try? DesktopAgentTurn.model(in: session.sourceFile, reply: $0.id) }
+                        guard observed?.matches(variant) == true else {
+                            throw SourceError.unavailable("Desktop follow-ups use the existing model. Last reply: " + (observed?.label ?? "unknown") + ". To use " + variant + ", create a new desktop conversation.")
+                        }
+                    }
+                    originalCount = prior.count
                     try JSONEncoder().encode(originalCount).write(to: baseline, options: .atomic)
                 }
             }
-            let acknowledgement = try DesktopAgentTurn.send(.init(project: project, target: ticket.target, prompt: ticket.prompt),
+            let acknowledgement = try DesktopAgentTurn.send(.init(project: project, target: ticket.target, prompt: ticket.prompt, model: ticket.target == nil ? variant : nil),
                                                  owner: source.uuid, request: request)
             let uuid = acknowledgement.uuid
             try Data(uuid.utf8).write(to: job.appendingPathComponent("desktop-id"), options: .atomic)
@@ -215,9 +254,17 @@ public enum AntigravityWorkflow {
                     agent.sourceFile = DesktopAgentTurn.desktopBody(uuid)
                     let delta = try LocalIndex.messages(for: agent).dropFirst(originalCount)
                     if let user = delta.firstIndex(where: { $0.isUser && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == acknowledgement.prompt.trimmingCharacters(in: .whitespacesAndNewlines) }),
-                       delta.suffix(from: delta.index(after: user)).first.map({ !$0.isUser }) == true {
+                       let reply = delta.suffix(from: delta.index(after: user)).prefix(while: { !$0.isUser }).last {
                         if ticket.target == nil { try SessionLinks.set(true, pair: SessionPair(source.id, agent.id), sessions: [source, agent], in: SessionLinks.preferences) }
-                        let result = AntigravityTurn(uri: agent.link.absoluteString, callerURI: source.link.absoluteString, projectPath: ticket.root, projectID: project, requestID: request)
+                        var observed: String?
+                        if let variant {
+                            let evidence = try? DesktopAgentTurn.model(in: agent.sourceFile, reply: reply.id)
+                            guard evidence?.matches(variant) == true else {
+                                throw SourceError.unavailable("Requested " + variant + "; the desktop reply recorded " + (evidence?.label ?? "no verifiable model") + ". Conversation: " + agent.link.absoluteString)
+                            }
+                            observed = evidence?.label
+                        }
+                        let result = AntigravityTurn(uri: agent.link.absoluteString, callerURI: source.link.absoluteString, projectPath: ticket.root, projectID: project, requestID: request, observedModel: observed)
                         try JSONEncoder().encode(result).write(to: job.appendingPathComponent("receipt.json"), options: .atomic)
                         return
                     }
@@ -254,7 +301,7 @@ public enum AntigravityWorkflow {
                     } else {
                         args = try matchingProject(root).map { ["--project", $0] } ?? ["--new-project"]
                     }
-                    try launch(prompt, args: args, root: root, log: log)
+                    try launch(prompt, args: args + (ticket.selection?.cliFlags ?? []), root: root, log: log)
                 }
                 // The CLI writes the ID here itself, even if the MCP client disconnects.
                 // Replaying this request recovers that ID and never launches a second turn.

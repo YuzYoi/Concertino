@@ -14,8 +14,13 @@ from pathlib import Path
 
 
 def fake_agy():
+    if sys.argv[1:] == ["models"]:
+        print("gemini-4-neon-high\tGemini 4 Neon (High)")
+        return
     home = Path(os.environ["CFFIXED_USER_HOME"])
     conversation = os.environ["FIXTURE_CONVERSATION"]
+    assert sys.argv[sys.argv.index("--model") + 1] == "gemini-4-neon"
+    assert sys.argv[sys.argv.index("--effort") + 1] == "high"
     assert "--print-timeout" not in sys.argv
     assert sys.argv[sys.argv.index("--project") + 1] == "fixture-project"
     assert "CODEX_THREAD_ID" not in os.environ
@@ -36,7 +41,12 @@ def fake_agentapi():
     target = os.environ["FIXTURE_DESKTOP_ID"]
     project = os.environ["FIXTURE_PROJECT_ID"]
     root = home / ".gemini/antigravity"
-    action, argument, prompt = sys.argv[1:]
+    action = sys.argv[1]
+    if action == "new-conversation":
+        assert sys.argv[2] == "--model=gemini-4-neon-high"
+    else:
+        assert len(sys.argv) == 4
+    argument, prompt = sys.argv[-2:]
     with (home / "desktop-launches").open("a") as out:
         out.write(action + "\n")
 
@@ -63,9 +73,14 @@ def fake_agentapi():
         turn = field(114, field(4, envelope))
         receipt = {"sendMessage": {"recipientId": target, "content": prompt}}
     with sqlite3.connect(root / "conversations" / (target + ".db")) as db:
-        db.execute("CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_payload BLOB)")
+        db.execute("CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_payload BLOB, metadata BLOB)")
+        db.execute("CREATE TABLE IF NOT EXISTS gen_metadata (idx INTEGER PRIMARY KEY, data BLOB)")
+        req = str(uuid.uuid4())
+        label = "Gemini 4 Neon (High)" if "fallback" not in prompt else "Gemini 4 Carbon (Low)"
+        raw = field(1, field(4, field(11, req)) + field(19, "provider-variant") + field(21, label))
+        db.execute("INSERT INTO gen_metadata(data) VALUES (?)", (bytes(raw),))
         db.execute("INSERT INTO steps(step_payload) VALUES (?)", (bytes(turn),))
-        db.execute("INSERT INTO steps(step_payload) VALUES (?)", (bytes(field(20, field(1, "answer"))),))
+        db.execute("INSERT INTO steps(step_payload, metadata) VALUES (?,?)", (bytes(field(20, field(1, "answer"))), bytes(field(9, field(11, req)))))
     print(json.dumps({"response": receipt}))
 
 
@@ -106,7 +121,7 @@ def check(bundle, home):
                                 cwd=project, env=environment, check=True, timeout=20)
         return json.loads(result.stdout)["result"]
 
-    args = {"surface": "cli", "request_id": str(uuid.uuid4()), "prompt": "fixture", "wait_seconds": 0}
+    args = {"surface": "cli", "model": "gemini-4-neon", "effort": "high", "request_id": str(uuid.uuid4()), "prompt": "fixture", "wait_seconds": 0}
     create = "create_antigravity_session"
     result = rpc(create, args)
     assert not result.get("isError"), result
@@ -160,17 +175,25 @@ def check(bundle, home):
                 break
             time.sleep(0.05)
         native_uri = "concertino://session/antigravity/" + native_id
-        first = {"request_id": str(uuid.uuid4()), "prompt": "Discuss " + str(uuid.uuid4()), "wait_seconds": 10}
-        second = {"request_id": str(uuid.uuid4()), "prompt": "What did we discuss?", "uri": native_uri, "wait_seconds": 10}
+        first = {"model": "gemini-4-neon", "effort": "high", "request_id": str(uuid.uuid4()), "prompt": "Discuss " + str(uuid.uuid4()), "wait_seconds": 10}
+        second = {"model": "gemini-4-neon-high", "request_id": str(uuid.uuid4()), "prompt": "What did we discuss?", "uri": native_uri, "wait_seconds": 10}
         for name, arguments in [(create, first), ("continue_antigravity_session", second)]:
             for _ in range(2):
                 result = rpc(name, arguments)
                 assert not result.get("isError"), result
                 turn = json.loads(result["content"][0]["text"])
                 assert (turn["uri"], turn["surface"], turn["project_id"], turn["status"]) == (native_uri, "desktop", project_id, "completed"), turn
+                assert turn["observed_model"] == "Gemini 4 Neon (High)"
+        assert rpc(create, dict(first, effort="low"))["isError"]
+        invalid = rpc(create, dict(first, effort="max", request_id=str(uuid.uuid4())))
+        assert invalid["isError"] and "variant unavailable" in invalid["content"][0]["text"]
+        wrong = rpc("continue_antigravity_session", dict(second, model="gemini-4-carbon", effort="low", request_id=str(uuid.uuid4())))
+        assert wrong["isError"] and "Last reply" in wrong["content"][0]["text"]
         transcript = json.loads(rpc("read_session", {"uri": native_uri})["content"][0]["text"])
         assert [m["text"] for m in transcript["messages"]] == [first["prompt"], "answer", second["prompt"], "answer"]
         assert (home / "desktop-launches").read_text().splitlines() == ["new-conversation", "send-message"]
+        fallback = rpc("continue_antigravity_session", dict(second, request_id=str(uuid.uuid4()), prompt="simulate fallback"))
+        assert fallback["isError"] and "Gemini 4 Carbon (Low)" in fallback["content"][0]["text"]
     finally:
         process.terminate()
         process.wait(timeout=5)

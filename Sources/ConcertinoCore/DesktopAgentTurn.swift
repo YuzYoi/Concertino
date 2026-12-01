@@ -6,8 +6,9 @@ enum DesktopAgentTurn {
         let project: String
         let target: String?
         let prompt: String
+        let model: String?
     }
-    private struct Ready: Decodable { let project: String }
+    private struct Ready: Decodable { let project: String; let modelSelection: Bool? }
     private struct Result: Decodable { let exitCode: Int?; let error: String? }
     struct Acknowledgement {
         let uuid: String
@@ -62,6 +63,9 @@ enum DesktopAgentTurn {
                   info.project == turn.project else {
                 throw SourceError.unavailable("Enable the Concertino desktop sidecar for project \(turn.project) and start Antigravity Desktop.")
             }
+            if turn.model != nil, info.modelSelection != true {
+                throw SourceError.unavailable("Update the Concertino project sidecar before requesting a model.")
+            }
             let fd = open(queue.appendingPathComponent("worker.lock").path, O_RDONLY | O_CLOEXEC)
             guard fd >= 0 else { throw SourceError.unavailable("Cannot verify the desktop sidecar.") }
             defer { close(fd) }
@@ -95,6 +99,36 @@ enum DesktopAgentTurn {
             return Acknowledgement(uuid: created.conversationId.uuidString.lowercased(), prompt: created.prompt)
         }
         throw SourceError.unavailable("The desktop receipt does not match this request. Inspect " + file("output").path)
+    }
+
+    struct ObservedModel {
+        let id: String
+        let label: String
+
+        func matches(_ variant: String) -> Bool {
+            let normalized = label.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: "-")
+            return id == variant || normalized == variant
+        }
+    }
+
+    static func model(in file: URL, reply: Int) throws -> ObservedModel? {
+        let db = try ReadDatabase(file)
+        var requestID: Data?
+        try db.rows("SELECT metadata FROM steps WHERE idx=\(reply)") {
+            requestID = WireMessage($0.bytes(0)).message(9)?.message(11)?.data
+        }
+        guard let requestID, !requestID.isEmpty, requestID.count <= 512 else { return nil }
+        let hex = requestID.map { String(format: "%02x", $0) }.joined()
+        var observed: ObservedModel?
+        // Match the generation of this reply, excluding prior replies, internal
+        // calls and model names quoted in the prompt.
+        try db.rows("SELECT data FROM gen_metadata WHERE instr(data, X'\(hex)') > 0 ORDER BY idx DESC") { row in
+            guard observed == nil, let generation = WireMessage(row.bytes(0)).message(1),
+                  generation.message(4)?.message(11)?.data == requestID,
+                  let id = generation.text(19), !id.isEmpty else { return }
+            observed = ObservedModel(id: id, label: generation.text(21) ?? id)
+        }
+        return observed
     }
 
     static func idle(_ uuid: String, project: String) throws -> Bool {
