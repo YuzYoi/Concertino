@@ -94,6 +94,7 @@
 "Archived" = "Archived";
 "All sessions" = "All sessions";
 "Include subagents" = "Include subagents";
+"Include Antigravity CLI" = "Include Antigravity CLI";
 "Including subagents" = "Including subagents";
 "Main sessions" = "Main sessions";
 "Subagent" = "Subagent";
@@ -241,3 +242,11 @@
 "Connection failed." = "Connection failed.";
 "Disconnect" = "Disconnect";
 "Codex can start Antigravity Desktop chats in this project. Click to disconnect." = "Codex can start Antigravity Desktop chats in this project. Click to disconnect.";
+"Connecting…" = "Connecting…";
+"Disconnecting…" = "Disconnecting…";
+"Could not connect %@." = "Could not connect %@.";
+"Could not disconnect %@." = "Could not disconnect %@.";
+"The configuration was saved, but Antigravity Desktop did not respond. Open Antigravity Desktop and try again." = "The configuration was saved, but Antigravity Desktop did not respond. Open Antigravity Desktop and try again.";
+"The project connection helper stopped unexpectedly." = "The project connection helper stopped unexpectedly.";
+"The Antigravity project has changed." = "The Antigravity project has changed.";
+"The Antigravity project folder changed. Reopen the project and retry." = "The Antigravity project folder changed. Reopen the project and retry.";

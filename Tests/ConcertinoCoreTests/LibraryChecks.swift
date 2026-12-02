@@ -693,6 +693,45 @@ private enum LibraryChecks {
         let standalone = AntigravitySource.index(at: ag)
         try check(standalone.sessions.filter(\.isProjectless).map(\.uuid) == [chat], "only the native Antigravity marker identifies a chat")
         try check(standalone.sessions.first { $0.uuid == chat }?.roots == [], "a chat's working directory must not create a project membership")
+
+        // The CLI and Desktop can use the exact same native project ID and working directory.
+        try JSONSerialization.data(withJSONObject: agProject).write(to: registration)
+        let mirroredCLI = UUID().uuidString.lowercased()
+        let desktopUntitled = UUID().uuidString.lowercased()
+        let cliOnlyID = UUID().uuidString.lowercased()
+        try database(agIndex, """
+            ALTER TABLE conversation_summaries ADD COLUMN source TEXT;
+            INSERT INTO conversation_summaries VALUES ('\(mirroredCLI)','',\(sqlString(uri)),'2026-01-01','project A','','CORTEX_TRAJECTORY_SOURCE_CLI');
+            INSERT INTO conversation_summaries VALUES ('\(desktopUntitled)','',\(sqlString(uri)),'2026-01-01','project A','','');
+            """)
+        try fm.createDirectory(at: cliFiles, withIntermediateDirectories: true)
+        let cliIndex = cliRoot.appendingPathComponent("conversation_summaries.db")
+        try database(cliIndex, """
+            CREATE TABLE conversation_summaries (conversation_id TEXT,title TEXT,workspace_uris TEXT,last_modified_time TEXT,project_id TEXT);
+            INSERT INTO conversation_summaries VALUES ('\(mirroredCLI)','',\(sqlString(uri)),'2026-01-02','project A');
+            INSERT INTO conversation_summaries VALUES ('\(desktopUntitled)','',\(sqlString(uri)),'2026-01-02','project A');
+            INSERT INTO conversation_summaries VALUES ('\(cliOnlyID)','CLI only',\(sqlString(uri)),'2026-01-02','project A');
+            ALTER TABLE conversation_summaries ADD COLUMN app_data_dir TEXT;
+            UPDATE conversation_summaries SET app_data_dir='antigravity-cli' WHERE conversation_id='\(cliOnlyID)';
+            UPDATE conversation_summaries SET app_data_dir='antigravity' WHERE conversation_id='\(desktopUntitled)';
+            """)
+        try database(cliFiles.appendingPathComponent(mirroredCLI + ".db"), """
+            CREATE TABLE steps (idx INTEGER PRIMARY KEY, metadata BLOB, step_payload BLOB);
+            INSERT INTO steps VALUES (0,NULL,\(blob(user))),(1,NULL,\(blob(response)));
+            """)
+        let mixed = await scanner.scan(now: now)
+        let projectSessions = mixed.projects.first { $0.path == canonicalRoot(folder.path) }?.sessions ?? []
+        let visible = Set(projectSessions.filter(SessionFilter().matches).map(\.uuid))
+        try check(visible.contains(desktopUntitled) && visible.isDisjoint(with: [mirroredCLI, cliOnlyID]),
+                  "project defaults show native Desktop conversations, even untitled or mirrored into a newer CLI index")
+        let cliSessions = projectSessions.filter(SessionFilter(includesAntigravityCLI: true).matches).filter(\.isAntigravityCLI)
+        try check(cliSessions.count == 2 && Set(cliSessions.map(\.uuid)) == [mirroredCLI, cliOnlyID] &&
+                  cliSessions.allSatisfy { $0.canLink && $0.clientName == "Antigravity CLI" },
+                  "explicit CLI filter restores each CLI session once and keeps it linkable")
+        guard let cliSession = mixed.searchSessions(mirroredCLI).first else { throw CheckFailed("CLI session in global search") }
+        let cliPage = try SessionLinkReader.read(cliSession.link.absoluteString, home: home)
+        try check(cliPage.messages.map(\.text) == ["prompt text", "reply"],
+                  "a CLI session hidden from the default project view still opens its transcript")
     }
 
     static func codexSessionVisibility() throws {
@@ -961,6 +1000,16 @@ private enum LibraryChecks {
         disabled["enabled"] = false
         let expected: NSDictionary = ["sidecars": [name: disabled, "other": entry], "theme": "light"]
         try check(updated == expected, "Disconnect must change only the chosen project's enabled preference")
+
+        let helper = config.appendingPathComponent("install.py")
+        try "raise SystemExit(2)".write(to: helper, atomically: true, encoding: .utf8)
+        do {
+            try DesktopProjectConnection.install(path: config.path, id: id, helper: helper)
+            throw CheckFailed("Saving configuration without a ready worker should report a connection failure")
+        } catch SourceError.unavailable(let reason) {
+            try check(reason.contains("configuration was saved") && reason.contains("did not respond"),
+                      "Distinguish saved configuration from an active connection")
+        }
     }
 
     static func linksAndHistory() throws {
@@ -1085,8 +1134,32 @@ private enum LibraryChecks {
 
 #if CONCERTINO_PORTABLE_TEST
 @main enum CheckRunner {
+    // Reuse the compiled test binary as a quota CLI. --help cannot open a
+    // browser even if the production launch restriction regresses.
+    static func quotaFixture() throws {
+        let opener = Process()
+        opener.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        opener.arguments = ["--help"]
+        opener.standardOutput = FileHandle.nullDevice
+        do {
+            try opener.run()
+        } catch {
+            print("Gemini Models\tWeekly Limit Remaining\t61%")
+            return
+        }
+        opener.waitUntilExit()
+        throw CheckFailed("quota subprocess was allowed to launch the system URL opener")
+    }
+
     static func main() async {
         do {
+            if CommandLine.arguments.last == "/usage" {
+                try quotaFixture()
+                return
+            }
+            let runner = URL(fileURLWithPath: CommandLine.arguments[0])
+            let quotas = AntigravityCLI.fetch(using: runner)
+            try check(quotas?.map(\.remainingPercent) == [61], "read quota while blocking the browser launcher")
             try await LibraryChecks.network()
             try await LibraryChecks.networkRecovery()
             try LibraryChecks.profileAccents()

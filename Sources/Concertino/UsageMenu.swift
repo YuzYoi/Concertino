@@ -63,8 +63,9 @@ final class UsageMenu: NSObject, NSMenuDelegate {
 
     private func addReading(_ content: some View, to item: NSMenuItem, in menu: NSMenu) {
         let view = NSHostingView(rootView: content.padding(.horizontal, 4))
+        let width = max(164, ceil(view.fittingSize.width))
         view.sizingOptions = []
-        view.frame = NSRect(x: 0, y: 0, width: 164, height: 24)
+        view.frame = NSRect(x: 0, y: 0, width: width, height: 24)
         view.autoresizingMask = [.width]
         item.view = view
         menu.addItem(item)
@@ -102,7 +103,8 @@ private struct UsageMenuRow: View {
         let reading = store.readings(for: agent, at: now).first { $0.minutes == minutes && $0.displayGroup == group }
         let current = reading.flatMap { $0.hasEnded(at: now) ? nil : $0 }
         let window = lang.quotaWindow(minutes)
-        let value = current.map { lang.text("%@ left", lang.percent($0.remainingPercent)) } ?? "–"
+        let cached = agent == .antigravity && !store.geminiReportIsLive
+        let value = current?.remainingLabel(in: lang, at: now, cached: cached) ?? "–"
         let description = [agent.name, group, window, value].filter { !$0.isEmpty }.joined(separator: ", ")
         return (value, description)
     }

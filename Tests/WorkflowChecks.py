@@ -102,7 +102,8 @@ def fake_agentapi():
         raw = field(1, field(4, field(11, req)) + field(19, "provider-variant") + field(21, label))
         db.execute("INSERT INTO gen_metadata(data) VALUES (?)", (bytes(raw),))
         db.execute("INSERT INTO steps(step_payload) VALUES (?)", (bytes(turn),))
-        db.execute("INSERT INTO steps(step_payload, metadata) VALUES (?,?)", (bytes(field(20, field(1, "answer"))), bytes(field(9, field(11, req)))))
+        answer = "🎵" * 16500 if prompt == "Long reply" else "answer"
+        db.execute("INSERT INTO steps(step_payload, metadata) VALUES (?,?)", (bytes(field(20, field(1, answer))), bytes(field(9, field(11, req)))))
     if prompt == "disconnect test":
         with sqlite3.connect(root / "conversation_summaries.db") as db:
             db.execute("UPDATE conversation_summaries SET status='CASCADE_RUN_STATUS_RUNNING' WHERE conversation_id=?", (target,))
@@ -137,8 +138,8 @@ def check(bundle, home):
     root = home / ".gemini/antigravity-cli"
     root.mkdir()
     with sqlite3.connect(root / "conversation_summaries.db") as db:
-        db.execute("CREATE TABLE conversation_summaries (conversation_id, title, workspace_uris, last_modified_time, project_id)")
-        db.execute("INSERT INTO conversation_summaries VALUES (?, 'fixture', '[]', datetime('now'), 'fixture-project')", (target,))
+        db.execute("CREATE TABLE conversation_summaries (conversation_id, title, workspace_uris, last_modified_time, project_id, app_data_dir)")
+        db.execute("INSERT INTO conversation_summaries VALUES (?, 'fixture', '[]', datetime('now'), 'fixture-project', 'antigravity-cli')", (target,))
 
     def rpc(name, arguments, environment=env):
         frame = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
@@ -146,7 +147,7 @@ def check(bundle, home):
                                 cwd=project, env=environment, check=True, timeout=20)
         return json.loads(result.stdout)["result"]
 
-    args = {"surface": "cli", "model": "gemini-4-neon", "effort": "high", "request_id": str(uuid.uuid4()), "prompt": "fixture", "wait_seconds": 0}
+    args = {"surface": "cli", "model": "gemini-4-neon", "effort": "high", "request_id": str(uuid.uuid4()), "prompt": "fixture 👩🏽‍💻 e\u0301", "wait_seconds": 0}
     create = "create_antigravity_session"
     result = rpc(create, args)
     assert not result.get("isError"), result
@@ -174,7 +175,15 @@ def check(bundle, home):
         assert not reply.get("isError"), reply
         actual = json.loads(reply["content"][0]["text"])
         assert actual["status"] == expected, actual
+        if expected != "completed":
+            assert "reply_offset" not in actual and "reply_length" not in actual, actual
         return actual
+
+    def direct_reply(turn, message_index, expected):
+        page = rpc("read_session", {"uri": turn["uri"], "offset": turn["reply_offset"], "limit": turn["reply_length"]})
+        messages = json.loads(page["content"][0]["text"])["messages"]
+        assert [(m["message_index"], m["role"], m["character_offset"], m["text"]) for m in messages] == [
+            (message_index, "assistant", 0, expected)], messages
 
     body = root / "conversations" / (target + ".db")
     assert status(create, args, "syncing")["uri"] == uri
@@ -189,6 +198,8 @@ def check(bundle, home):
     assert not completed.get("isError"), completed
     assert json.loads(completed["content"][0]["text"])["uri"] == uri
     assert json.loads(completed["content"][0]["text"])["status"] == "completed"
+    first_cli_turn = json.loads(completed["content"][0]["text"])
+    direct_reply(first_cli_turn, 2, "first answer")
     assert (home / "launches").read_text().splitlines() == ["one turn"]
     # Repeat the same prompt: an old answer must never complete the new turn.
     follow = "continue_antigravity_session"
@@ -200,9 +211,10 @@ def check(bundle, home):
     blocked = rpc(follow, dict(cli_next, wait_seconds=5, request_id=str(uuid.uuid4())))
     assert blocked.get("isError") and "prior CLI turn" in blocked["content"][0]["text"], blocked
     append_cli_message(body, "second answer", user=False)
-    status(follow, cli_next, "completed")
+    direct_reply(status(follow, cli_next, "completed"), 4, "second answer")
+    direct_reply(status(create, args, "completed"), 2, "first answer")
     transcript = json.loads(rpc("read_session", {"uri": uri})["content"][0]["text"])
-    assert [m["text"] for m in transcript["messages"]] == ["fixture", "intermediate output", "first answer", "fixture", "second answer"]
+    assert [m["text"] for m in transcript["messages"]] == [args["prompt"], "intermediate output", "first answer", args["prompt"], "second answer"]
     assert (home / "launches").read_text().splitlines() == ["one turn"] * 2
 
     desktop = home / ".gemini/antigravity"
@@ -251,6 +263,7 @@ def check(bundle, home):
                 turn = json.loads(result["content"][0]["text"])
                 assert (turn["uri"], turn["surface"], turn["project_id"], turn["status"]) == (native_uri, "desktop", project_id, "completed"), turn
                 assert turn["observed_model"] == "Gemini 4 Neon (High)"
+                direct_reply(turn, 1 if name == create else 3, "answer")
         assert rpc(create, dict(first, effort="low"))["isError"]
         assert (home / "catalog-queries").read_text().splitlines() == ["models"] * 2
         # Once dispatch has begun even a catalog-like error must never cause another send.
@@ -318,6 +331,64 @@ def check(bundle, home):
             db.execute("UPDATE conversation_summaries SET status='CASCADE_RUN_STATUS_IDLE' WHERE conversation_id=?", (native_id,))
         status(follow, offline_turn, "completed")
         assert (home / "desktop-launches").read_text() == before
+
+        # The CLI mirror explicitly describes a desktop chat, even before Desktop indexes it.
+        desktop_index = desktop / "conversation_summaries.db"
+        cli_index = root / "conversation_summaries.db"
+        with sqlite3.connect(desktop_index) as db:
+            db.execute("DELETE FROM conversation_summaries WHERE conversation_id=?", (native_id,))
+            db.execute("ALTER TABLE conversation_summaries RENAME COLUMN source TO old_source")
+            db.execute("ALTER TABLE conversation_summaries ADD COLUMN app_data_dir")
+        with sqlite3.connect(cli_index) as db:
+            db.execute("INSERT INTO conversation_summaries VALUES (?, 'native mirror', '[]', datetime('now'), ?, 'antigravity')", (native_id, project_id))
+        recovered = dict(second, request_id=str(uuid.uuid4()), prompt="Read the final reply 👩🏽‍💻")
+        wrong = rpc(follow, dict(recovered, surface="cli"))
+        assert wrong.get("isError") and "desktop surface" in wrong["content"][0]["text"], wrong
+        waiting = rpc(follow, recovered)
+        assert waiting.get("isError") and "Retry this same request" in waiting["content"][0]["text"], waiting
+        with sqlite3.connect(cli_index) as db:
+            db.execute("UPDATE conversation_summaries SET app_data_dir=NULL WHERE conversation_id=?", (native_id,))
+        unknown = rpc(follow, recovered)
+        assert unknown.get("isError") and "origin has not synced" in unknown["content"][0]["text"], unknown
+        assert (home / "desktop-launches").read_text() == before
+        assert (home / "launches").read_text().splitlines() == ["one turn"] * 2
+
+        # Once an older native schema supplies the data directory, the same request can safely resume.
+        with sqlite3.connect(desktop_index) as db:
+            db.execute("INSERT INTO conversation_summaries VALUES (?, 'native', '[]', datetime('now'), ?, '', '', 'CASCADE_RUN_STATUS_IDLE', 0, 'antigravity')", (native_id, project_id))
+        with sqlite3.connect(cli_index) as db:
+            db.execute("UPDATE conversation_summaries SET app_data_dir='antigravity-cli' WHERE conversation_id=?", (native_id,))
+        conflict = rpc(follow, recovered)
+        assert conflict.get("isError") and "origin has not synced" in conflict["content"][0]["text"], conflict
+        assert (home / "desktop-launches").read_text() == before
+        with sqlite3.connect(cli_index) as db:
+            db.execute("UPDATE conversation_summaries SET app_data_dir='antigravity' WHERE conversation_id=?", (native_id,))
+        for i in range(120):
+            append_cli_message(native_body, f"Message {i} 👨‍👧 " + "字" * 120, user=i % 2 == 0)
+        turn = status(follow, recovered, "completed")
+        assert turn["surface"] == "desktop" and turn["reply_offset"] > 10000
+        page = json.loads(rpc("read_session", {"uri": native_uri, "offset": turn["reply_offset"]})["content"][0]["text"])
+        direct_reply(turn, page["total_messages"] - 1, "answer")
+        direct_reply(status(create, first, "completed"), 1, "answer")
+        assert (home / "desktop-launches").read_text() == before + "send-message\n"
+        long_turn = status(follow, dict(second, request_id=str(uuid.uuid4()), prompt="Long reply"), "completed")
+        assert long_turn["reply_length"] == 16500
+        def read_page(offset, limit):
+            result = rpc("read_session", {"uri": native_uri, "offset": offset, "limit": limit})
+            return json.loads(result["content"][0]["text"])
+        head = read_page(long_turn["reply_offset"], 16000)
+        tail = read_page(head["next_offset"], 500)
+        assert head["messages"][0]["text"] + tail["messages"][0]["text"] == "🎵" * 16500
+        assert tail["messages"][0]["character_offset"] == 16000
+
+        # Receipts from earlier releases remain replayable without sending again.
+        old_receipt = support / recovered["request_id"] / "receipt.json"
+        legacy = json.loads(old_receipt.read_text())
+        del legacy["replyOffset"], legacy["replyLength"]
+        old_receipt.write_text(json.dumps(legacy))
+        replay = status(follow, recovered, "completed")
+        assert replay["uri"] == native_uri and "reply_offset" not in replay
+        assert (home / "desktop-launches").read_text() == before + "send-message\n" * 2
     finally:
         process.terminate()
         process.wait(timeout=5)
@@ -331,4 +402,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory() as folder:
             check(Path(sys.argv[1]).resolve(), Path(folder).resolve())
-        print("Workflow origin, disconnect/replay, transcript sync, manual model selection, and caller binding checks passed.")
+        print("Workflow origin, disconnect/replay, direct and paged replies, transcript sync, model selection and caller binding checks passed.")

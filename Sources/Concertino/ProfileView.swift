@@ -132,8 +132,7 @@ private struct QuotaRow: View {
     var body: some View {
         let expired = quota.hasEnded(at: now)
         let window = lang.quotaWindow(quota.minutes)
-        let label = expired ? "%@ left (previous window)" : (cached ? "%@ left (last recorded)" : "%@ left")
-        let remaining = lang.text(label, lang.percent(quota.remainingPercent))
+        let remaining = quota.remainingLabel(in: lang, at: now, cached: cached)
         VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text(quota.displayGroup.isEmpty ? window : "\(quota.displayGroup) · \(window)").font(.callout.weight(.medium))

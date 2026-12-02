@@ -94,6 +94,7 @@
 "Archived" = "アーカイブ済み";
 "All sessions" = "すべてのセッション";
 "Include subagents" = "サブエージェントを含める";
+"Include Antigravity CLI" = "Antigravity CLI を含める";
 "Including subagents" = "サブエージェントを含む";
 "Main sessions" = "メインセッション";
 "Subagent" = "サブエージェント";
@@ -241,3 +242,11 @@
 "Connection failed." = "接続に失敗しました。";
 "Disconnect" = "接続を解除";
 "Codex can start Antigravity Desktop chats in this project. Click to disconnect." = "Codex からこのプロジェクトに Antigravity デスクトップの会話を作成できます。クリックで接続を解除します。";
+"Connecting…" = "接続中…";
+"Disconnecting…" = "切断中…";
+"Could not connect %@." = "%@ に接続できませんでした。";
+"Could not disconnect %@." = "%@ の接続を解除できませんでした。";
+"The configuration was saved, but Antigravity Desktop did not respond. Open Antigravity Desktop and try again." = "設定は保存されましたが、Antigravity Desktop から応答がありませんでした。Antigravity Desktop を開いて、もう一度お試しください。";
+"The project connection helper stopped unexpectedly." = "プロジェクト接続用のプログラムが予期せず終了しました。";
+"The Antigravity project has changed." = "Antigravity のプロジェクトが変更されました。";
+"The Antigravity project folder changed. Reopen the project and retry." = "Antigravity のプロジェクトフォルダが変更されました。プロジェクトを開き直してお試しください。";

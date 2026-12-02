@@ -12,7 +12,7 @@ enum SessionMCP {
             "type": "object", "required": ["uri"], "additionalProperties": false,
             "properties": [
                 "uri": ["type": "string", "description": "The complete Concertino session link."],
-                "offset": ["type": "integer", "minimum": 0, "description": "Use next_offset from the preceding page."],
+                "offset": ["type": "integer", "minimum": 0, "description": "Use reply_offset from a completed Antigravity turn to read its final reply directly, or next_offset from a preceding page."],
                 "limit": ["type": "integer", "minimum": 1, "maximum": 16000, "description": "Maximum characters in the page. Defaults to 10000."]
             ] as Object
         ] as Object,
@@ -40,8 +40,9 @@ enum SessionMCP {
         if resume { properties["uri"] = ["type": "string", "description": "The linked Antigravity session URI."] }
         return [
             "name": resume ? "continue_antigravity_session" : "create_antigravity_session",
-            "description": resume ? "Send a new turn to this linked Antigravity conversation in its original project. Read its reply with read_session."
-                : "Create a real Antigravity conversation in the calling Codex chat's project, send the first prompt, link both chats, and return the URI for read_session.",
+            "description": (resume ? "Send a new turn to this linked Antigravity conversation in its original project."
+                : "Create a real Antigravity conversation in the calling Codex chat's project, send the first prompt and link both chats.")
+                + " On completion, call read_session with uri, offset=reply_offset and limit=min(reply_length, 16000). For a longer reply, page with next_offset until reply_length characters have been read.",
             "inputSchema": ["type": "object", "required": resume ? ["uri", "prompt", "request_id"] : ["prompt", "request_id"],
                             "additionalProperties": false, "properties": properties] as Object,
             "annotations": ["readOnlyHint": false, "openWorldHint": true, "idempotentHint": true]

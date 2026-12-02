@@ -67,9 +67,9 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.installMenus(language)
             self?.aboutWindow?.title = language.text("About Concertino")
         }
-        store.refreshLocalRecords()
+        store.refreshInBackground()
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.store.refreshLocalRecords(ifOlderThan: 45) }
+            Task { @MainActor in self?.store.refreshInBackground(ifOlderThan: 45) }
         }
     }
 

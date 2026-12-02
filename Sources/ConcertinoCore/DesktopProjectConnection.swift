@@ -70,7 +70,7 @@ public enum DesktopProjectConnection: Equatable, Sendable {
         }
     }
 
-    private static func install(path: String, id: String, helper: URL) throws {
+    static func install(path: String, id: String, helper: URL) throws {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         task.arguments = [helper.path, "install", id, "--folder", path]
@@ -81,10 +81,12 @@ public enum DesktopProjectConnection: Equatable, Sendable {
         try task.run()
         let details = errors.fileHandleForReading.readDataToEndOfFile()
         task.waitUntilExit()
-        // Exit 2 means configuration was saved while the desktop runtime was offline.
-        guard [0, 2].contains(task.terminationStatus) else {
-            throw SourceError.unavailable(String(decoding: details, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+        if task.terminationReason == .exit, task.terminationStatus == 0 { return }
+        if task.terminationReason == .exit, task.terminationStatus == 2 {
+            throw SourceError.unavailable("The configuration was saved, but Antigravity Desktop did not respond. Open Antigravity Desktop and try again.")
         }
+        let reason = String(decoding: details, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        throw SourceError.unavailable(reason.isEmpty ? "The project connection helper stopped unexpectedly." : reason)
     }
 
     static func disable(id: String, in config: URL) throws {

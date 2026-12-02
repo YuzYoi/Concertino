@@ -11,7 +11,7 @@ struct SessionRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title).lineLimit(1)
                 if showAgent {
-                    Text([session.agent.name, session.isChild ? lang.text("Subagent") : nil, session.archived ? lang.text("Archived") : nil]
+                    Text([session.clientName, session.isChild ? lang.text("Subagent") : nil, session.archived ? lang.text("Archived") : nil]
                         .compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -68,6 +68,9 @@ struct SessionListView: View {
                 }
             }
             Toggle(lang.text("Include subagents"), isOn: filter.includesSubagents)
+            if agents.contains(.antigravity) {
+                Toggle(lang.text("Include Antigravity CLI"), isOn: filter.includesAntigravityCLI)
+            }
         } label: {
             Image(systemName: "line.3.horizontal.decrease")
                 .font(.system(size: 15, weight: .medium))
@@ -76,7 +79,9 @@ struct SessionListView: View {
         .help(lang.text("Filter"))
         .accessibilityLabel(lang.text("Filter"))
         .accessibilityValue([filter.wrappedValue.agent?.name ?? lang.text("All agents"), lang.text(filter.wrappedValue.status.rawValue),
-                             lang.text(filter.wrappedValue.includesSubagents ? "Including subagents" : "Main sessions")].joined(separator: ", "))
+                             lang.text(filter.wrappedValue.includesSubagents ? "Including subagents" : "Main sessions"),
+                             filter.wrappedValue.includesAntigravityCLI ? lang.text("Include Antigravity CLI") : nil]
+            .compactMap { $0 }.joined(separator: ", "))
     }
 
     var body: some View {
@@ -145,7 +150,7 @@ struct SessionDetail: View {
             VStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: 7) {
                     AgentIcon(agent: session.agent, size: 23)
-                    Text(session.agent.name)
+                    Text(session.clientName)
                     if session.isChild { Text("· " + lang.text("Subagent")) }
                     if session.archived { Text("· " + lang.text("Archived")) }
                     Spacer()
@@ -260,6 +265,7 @@ private struct PairPicker: View {
                         HStack {
                             AgentIcon(agent: other.agent, size: 22)
                             Text(other.title).lineLimit(2)
+                            if other.isAntigravityCLI { Text("CLI").font(.caption).foregroundStyle(.secondary) }
                             Spacer()
                             Image(systemName: linked ? "checkmark.circle.fill" : "circle")
                                 .foregroundStyle(store.profileColor(for: other.agent))

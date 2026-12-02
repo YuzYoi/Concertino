@@ -76,6 +76,23 @@ struct WireMessage {
 }
 
 enum AntigravitySource {
+    enum Origin: String {
+        case desktop, cli
+
+        init?(source: String, dataDirectory: String) {
+            switch source {
+            case "CORTEX_TRAJECTORY_SOURCE_CLI", "cli": self = .cli
+            case "desktop": self = .desktop
+            default:
+                switch dataDirectory {
+                case "antigravity": self = .desktop
+                case "antigravity-cli": self = .cli
+                default: return nil
+                }
+            }
+        }
+    }
+
     struct FolderConfig: Decodable {
         struct Resources: Decodable {
             struct Resource: Decodable {
@@ -109,19 +126,24 @@ enum AntigravitySource {
         }
     }
 
-    static func index(at root: URL) -> SourceIndex {
+    static func index(at root: URL, conversation: UUID? = nil) -> SourceIndex {
         let projectPaths = projectPaths(at: root)
         let cli = root.deletingLastPathComponent().appendingPathComponent("antigravity-cli")
         var index = SourceIndex()
         index.registered = Set(projectPaths.values.joined())
         var sessions: [String: Session] = [:]
         for directory in [root, cli] {
-            let source = summaries(at: directory, projectPaths: projectPaths)
+            let source = summaries(at: directory, conversation: conversation, projectPaths: projectPaths)
             index.available = index.available || source.available
             index.issues.append(contentsOf: source.issues)
-            for session in source.sessions {
-                // Desktop metadata wins ties, including archive state that the CLI may not expose.
-                if let previous = sessions[session.uuid], previous.updated >= session.updated { continue }
+            for var session in source.sessions {
+                if let previous = sessions[session.uuid] {
+                    let desktop = previous.antigravityOrigin
+                    let mirror = session.antigravityOrigin
+                    if previous.updated >= session.updated { session = previous }
+                    // Dates choose fresh metadata. Conflicting origin evidence must never dispatch a turn.
+                    session.antigravityOrigin = desktop != nil && mirror != nil && desktop != mirror ? nil : desktop ?? mirror
+                }
                 sessions[session.uuid] = session
             }
         }
@@ -149,7 +171,7 @@ enum AntigravitySource {
         } catch { return (-2, .distantPast) }
     }
 
-    private static func summaries(at root: URL, projectPaths: [String: [String]]) -> SourceIndex {
+    private static func summaries(at root: URL, conversation: UUID?, projectPaths: [String: [String]]) -> SourceIndex {
         var index = SourceIndex()
         let fm = FileManager.default
         let database = root.appendingPathComponent("conversation_summaries.db")
@@ -165,6 +187,9 @@ enum AntigravitySource {
             let parent = columns.contains("parent_conversation_id") ? "parent_conversation_id" : "''"
             let project = columns.contains("project_id") ? "project_id" : "''"
             let archiveFlag = columns.contains("archived") ? "archived" : "0"
+            let source = columns.contains("source") ? "source" : "''"
+            let directory = columns.contains("app_data_dir") ? "app_data_dir" : "''"
+            let filter = conversation.map { " WHERE conversation_id = '\($0.uuidString.lowercased())' COLLATE NOCASE" } ?? ""
             var archivedIDs: Set<String> = []
             // Antigravity 2.x stores the archive flag on the conversation's search chunks.
             // Older local indexes can lack the search table entirely.
@@ -175,7 +200,7 @@ enum AntigravitySource {
                     }
                 } catch { index.issues.append("The Antigravity archive index could not be read.") }
             }
-            try db.rows("SELECT conversation_id, title, workspace_uris, strftime('%s', last_modified_time), \(project), \(parent), \(archiveFlag) FROM conversation_summaries") { row in
+            try db.rows("SELECT conversation_id, title, workspace_uris, strftime('%s', last_modified_time), \(project), \(parent), \(archiveFlag), \(source), \(directory) FROM conversation_summaries" + filter) { row in
                 guard let uuid = UUID(uuidString: row.string(0))?.uuidString.lowercased() else { return }
                 let raw = row.string(2)
                 let uris = (try? JSONDecoder().decode([String].self, from: Data(raw.utf8))) ?? [raw]
@@ -189,7 +214,7 @@ enum AntigravitySource {
                     title: row.string(1).isEmpty ? "Untitled session" : row.string(1), roots: roots,
                     created: nil, updated: updated, archived: row.number(6) != 0 || archivedIDs.contains(uuid),
                     isChild: !row.string(5).isEmpty, isSideChat: false, projectID: pid, sourceFile: file,
-                    isProjectless: isProjectless))
+                    isProjectless: isProjectless, antigravityOrigin: Origin(source: row.string(7), dataDirectory: row.string(8))))
             }
             index.available = true
         } catch { index.issues.append(error.localizedDescription) }

@@ -5,7 +5,7 @@ In Settings, choose light, dark or system appearance, change the language and se
 ### Menu bar quotas
 
 - The menu and profile show the percentage of quota left, rounded to a whole number. Codex shows its weekly window and any reported five-hour window. Antigravity shows the Gemini five-hour and weekly windows.
-- Codex reports limits in its session logs. On launch and during automatic updates, Concertino reads local records. Selecting **Refresh** in the menu or on a Usage or Projects page also runs `agy -p /usage` for a new Gemini reading. The CLI may open Google sign-in if its session has expired. If the check fails, the last reading keeps its original timestamp. An expired reading shows a dash in the menu and is labeled as a previous window in the profile.
+- Codex reports limits in its session logs. Concertino checks Gemini quota with `agy -p /usage` at launch and then about every five minutes. Select **Refresh** to check sooner. The quota process can use the CLI’s existing login, and macOS blocks it from opening a browser. If sign-in is needed or a check fails, Concertino keeps the last reading and its timestamp. Automatic updates resume after you sign in through Antigravity. An expired reading shows a dash in the menu and is labeled as a previous window in the profile.
 
 ### Token profiles
 
@@ -14,7 +14,7 @@ In Settings, choose light, dark or system appearance, change the language and se
 
 ### Project sessions
 
-- Browse both agents’ chats in one project. Active hides archived chats and Codex side chats. Filters can show all sessions or include subagents.
+- Browse both agents’ chats in one project. Active hides archived chats and Codex side chats. Use Filter to include subagents or Antigravity CLI sessions. Global search and session links can also open CLI conversations.
 - Concertino uses the project assigned by Codex. For sessions without an assignment it matches the working directory to the nearest registered parent folder. The parent-thread field identifies side chats.
 - Use global search to find conversations across projects and chats.
 
@@ -27,7 +27,7 @@ In Settings, choose light, dark or system appearance, change the language and se
 
 - Pair active main conversations from Codex and Antigravity in the same project. Either agent can look up the other conversation.
 - With hooks configured, each agent receives the linked title and `concertino://session/…` address. The local MCP tool `read_session` retrieves the transcript on request.
-- Codex can start an Antigravity conversation in the same project with `create_antigravity_session`. With Antigravity Desktop running, Concertino uses its project sidecar to create a chat in **Projects → your project**, pairs it with the calling Codex chat, and returns the session link. `continue_antigravity_session` sends another turn to that link. Long turns keep running after the call returns. Poll `running` or `syncing` with the same request ID and prompt. `syncing` means the CLI has finished and its new reply is still being written. If Desktop goes offline, reopen it and retry the same request to recover its reply.
+- Codex can start an Antigravity conversation in the same project with `create_antigravity_session`. With Antigravity Desktop running, Concertino uses its project sidecar to create a chat in **Projects → your project**, pairs it with the calling Codex chat, and returns the session link. `continue_antigravity_session` sends another turn to that link. Long turns keep running after the call returns. Poll `running` or `syncing` with the same request ID and prompt. On completion, pass `uri` and `reply_offset` to `read_session` (as `uri` and `offset`). Read up to `reply_length` characters, paging at 16,000 characters per call for longer replies. Older saved receipts still return the session link. If Desktop goes offline, reopen it and retry the same request to recover its reply.
 
 - Open the project in Concertino and click **Connect** beside the agent names. Both apps must have the same project folder. A gray dot beside **Connect** means the project connection is not ready. A green dot beside **Connected** and on the sidebar folder means Codex can request a new Antigravity Desktop chat in this project through Concertino. Click **Connected** to disconnect this project. Existing conversations and their links stay available. Antigravity delivers follow-ups as **Message from System**. Only explicit requests send messages. See [Google’s sidecar documentation](https://antigravity.google/docs/sidecars/).
 - To create a desktop chat with a specific model, pass e.g. `"model": "gemini-4-neon", "effort": "high"`, or the exact variant ID shown by `agy models`. Concertino checks the catalog before sending and verifies the model recorded for the reply. A mismatch returns an error with the conversation link. Omit both fields to use the desktop default.

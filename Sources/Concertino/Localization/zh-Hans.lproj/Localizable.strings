@@ -94,6 +94,7 @@
 "Archived" = "已归档";
 "All sessions" = "全部会话";
 "Include subagents" = "显示子智能体";
+"Include Antigravity CLI" = "显示 Antigravity CLI";
 "Including subagents" = "包含子智能体";
 "Main sessions" = "主会话";
 "Subagent" = "子智能体";
@@ -241,3 +242,11 @@
 "Connection failed." = "连接失败。";
 "Disconnect" = "断开连接";
 "Codex can start Antigravity Desktop chats in this project. Click to disconnect." = "Codex 可以在此项目中创建 Antigravity 桌面会话。点按可断开连接。";
+"Connecting…" = "正在连接…";
+"Disconnecting…" = "正在断开…";
+"Could not connect %@." = "无法连接项目 %@。";
+"Could not disconnect %@." = "无法断开项目 %@ 的连接。";
+"The configuration was saved, but Antigravity Desktop did not respond. Open Antigravity Desktop and try again." = "配置已保存，但 Antigravity Desktop 未响应。请打开 Antigravity Desktop 后重试。";
+"The project connection helper stopped unexpectedly." = "项目连接程序意外停止。";
+"The Antigravity project has changed." = "Antigravity 项目已更改。";
+"The Antigravity project folder changed. Reopen the project and retry." = "Antigravity 项目文件夹已更改。请重新打开项目后重试。";

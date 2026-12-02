@@ -52,22 +52,12 @@ enum DesktopAgentTurn {
     }
 
     static func surface(of uuid: String) throws -> String {
-        guard UUID(uuidString: uuid) != nil else { throw SourceError.unavailable("Invalid conversation ID.") }
-        let desktop = root.appendingPathComponent("conversation_summaries.db")
-        if fm.fileExists(atPath: desktop.path) {
-            var source: String?
-            try ReadDatabase(desktop).rows("SELECT source FROM conversation_summaries WHERE conversation_id='\(uuid)'") {
-                source = $0.string(0)
-            }
-            if let source { return source.contains("SOURCE_CLI") ? "cli" : "desktop" }
+        guard let id = UUID(uuidString: uuid) else { throw SourceError.unavailable("Invalid conversation ID.") }
+        let index = AntigravitySource.index(at: root, conversation: id)
+        guard let origin = index.sessions.first?.antigravityOrigin else {
+            throw SourceError.unavailable("The session's origin has not synced. Retry the same request after its project index updates.")
         }
-        let cli = root.deletingLastPathComponent().appendingPathComponent("antigravity-cli/conversation_summaries.db")
-        if fm.fileExists(atPath: cli.path) {
-            var found = false
-            try ReadDatabase(cli).rows("SELECT 1 FROM conversation_summaries WHERE conversation_id='\(uuid)'") { _ in found = true }
-            if found { return "cli" }
-        }
-        throw SourceError.unavailable("The session's origin has not synced. Retry the same request after its project index updates.")
+        return origin.rawValue
     }
 
     private static func queue(for project: String) -> URL {
@@ -165,15 +155,21 @@ enum DesktopAgentTurn {
         return observed
     }
 
-    static func idle(_ uuid: String, project: String) throws -> Bool {
-        guard UUID(uuidString: uuid) != nil, UUID(uuidString: project) != nil else { return false }
-        let db = try ReadDatabase(root.appendingPathComponent("conversation_summaries.db"))
-        var idle = false
-        try db.rows("SELECT source, status, not_fully_idle, parent_conversation_id, project_id FROM conversation_summaries WHERE conversation_id='\(uuid)'") { row in
-            guard !row.string(0).contains("SOURCE_CLI"), row.string(3).isEmpty, row.string(4) == project else {
+    static func idle(_ uuid: String, project: String) throws -> Bool? {
+        guard UUID(uuidString: uuid) != nil, UUID(uuidString: project) != nil else { return nil }
+        let file = root.appendingPathComponent("conversation_summaries.db")
+        guard fm.fileExists(atPath: file.path) else { return nil }
+        let db = try ReadDatabase(file)
+        let columns = try db.columns("conversation_summaries")
+        guard columns.isSuperset(of: ["status", "project_id", "conversation_id"]) else { return nil }
+        let parent = columns.contains("parent_conversation_id") ? "parent_conversation_id" : "''"
+        let busy = columns.contains("not_fully_idle") ? "not_fully_idle" : "0"
+        var idle: Bool?
+        try db.rows("SELECT status, \(busy), \(parent), project_id FROM conversation_summaries WHERE conversation_id='\(uuid)'") { row in
+            guard row.string(2).isEmpty, row.string(3) == project, try surface(of: uuid) == "desktop" else {
                 throw SourceError.unavailable("Antigravity recorded this conversation outside the requested desktop project: concertino://session/antigravity/" + uuid)
             }
-            idle = row.string(1) == "CASCADE_RUN_STATUS_IDLE" && row.number(2) == 0
+            idle = row.string(0) == "CASCADE_RUN_STATUS_IDLE" && row.number(1) == 0
         }
         return idle
     }

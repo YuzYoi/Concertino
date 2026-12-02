@@ -94,6 +94,7 @@
 "Archived" = "已封存";
 "All sessions" = "所有對話";
 "Include subagents" = "顯示子代理程式";
+"Include Antigravity CLI" = "顯示 Antigravity CLI";
 "Including subagents" = "包含子代理程式";
 "Main sessions" = "主要對話";
 "Subagent" = "子代理程式";
@@ -241,3 +242,11 @@
 "Connection failed." = "連接失敗。";
 "Disconnect" = "中斷連接";
 "Codex can start Antigravity Desktop chats in this project. Click to disconnect." = "Codex 可以在此專案中建立 Antigravity 桌面對話。按一下即可中斷連接。";
+"Connecting…" = "正在連接…";
+"Disconnecting…" = "正在中斷連接…";
+"Could not connect %@." = "無法連接專案 %@。";
+"Could not disconnect %@." = "無法中斷專案 %@ 的連接。";
+"The configuration was saved, but Antigravity Desktop did not respond. Open Antigravity Desktop and try again." = "設定已儲存，但 Antigravity Desktop 未回應。請開啟 Antigravity Desktop 後再試一次。";
+"The project connection helper stopped unexpectedly." = "專案連接程式意外停止。";
+"The Antigravity project has changed." = "Antigravity 專案已變更。";
+"The Antigravity project folder changed. Reopen the project and retry." = "Antigravity 專案資料夾已變更。請重新開啟專案後再試一次。";

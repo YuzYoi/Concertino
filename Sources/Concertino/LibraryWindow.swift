@@ -366,6 +366,7 @@ struct LibraryView: View {
                         ForEach(results) { session in
                             RailButton(icon: Image(systemName: "bubble.left"), action: { store.openInLibrary(session.id) }) {
                                 Text(session.title).lineLimit(1)
+                                if session.isAntigravityCLI { Text("CLI").font(.caption2).foregroundStyle(.secondary) }
                             }
                         }
                     }
