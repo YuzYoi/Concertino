@@ -1,24 +1,32 @@
 import CryptoKit
 import Darwin
 import Foundation
+import MachO
 
 /// A shared lock belongs to the MCP transport. The kernel releases it on EOF or process exit,
 /// including a crash, and each concurrently connected client holds its own descriptor.
 public final class MCPConnection {
     private let descriptor: Int32
 
-    private static let installation: String = {
+    private static let installation: String? = {
+        // Read the loaded image. A transport can finish its handshake after an
+        // update has already put a different executable at the same path.
+        guard let header = _dyld_get_image_header(0) else { return nil }
+        var address: UnsafeMutableRawPointer? = UnsafeMutableRawPointer(mutating: header)
+        var image = image_offset()
+        backtrace_image_offsets(&address, &image, 1)
+        guard withUnsafeBytes(of: image.uuid, { $0.contains(where: { $0 != 0 }) }) else { return nil }
         let path = Bundle.main.executableURL?.resolvingSymlinksInPath().path ?? CommandLine.arguments[0]
-        // Replacing an app in place changes its inode while existing transports stay live.
-        return SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined()
+        let identity = path + "\n" + UUID(uuid: image.uuid).uuidString
+        return SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
     }()
 
-    private static func file(_ agent: Agent) -> URL {
-        SessionLinks.supportDirectory.appendingPathComponent("MCPConnections/\(installation)/\(agent.rawValue)")
+    private static func file(_ agent: Agent) -> URL? {
+        installation.map { SessionLinks.supportDirectory.appendingPathComponent("MCPConnections/\($0)/\(agent.rawValue)") }
     }
 
     public init?(_ agent: Agent) {
-        let url = Self.file(agent)
+        guard let url = Self.file(agent) else { return nil }
         guard (try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                  withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil else { return nil }
         let fd = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
@@ -30,7 +38,8 @@ public final class MCPConnection {
     deinit { close(descriptor) }
 
     public static func isLive(_ agent: Agent) -> Bool {
-        let fd = open(file(agent).path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        guard let url = file(agent) else { return false }
+        let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
         guard fd >= 0 else { return false }
         defer { close(fd) }
         return flock(fd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK

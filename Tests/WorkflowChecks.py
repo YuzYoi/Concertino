@@ -114,6 +114,13 @@ def fake_agentapi():
 
 def check_mcp_connections(exe, env, directory):
     processes = []
+    images = subprocess.check_output(["dwarfdump", "--uuid", exe], text=True).splitlines()
+    build_id = next(line.split()[1] for line in images if "(" + os.uname().machine + ")" in line)
+    path = str(exe.resolve())
+    # Foundation shortens /private/var and /private/tmp when resolving an app URL.
+    if path.startswith(("/private/var/", "/private/tmp/")):
+        path = path[len("/private"):]
+    installation = hashlib.sha256((path + "\n" + build_id).encode()).hexdigest()
 
     def start(tag=None):
         args = [exe, "--mcp"] + ([tag] if tag else [])
@@ -142,28 +149,36 @@ def check_mcp_connections(exe, env, directory):
         send(child, "ping", 2)  # Ordered barrier after the notification.
 
     def live(host):
-        for path in directory.glob("*/" + host):
-            with path.open("rb") as file:
-                try:
-                    fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    return True
+        marker = directory / installation / host
+        if not marker.exists():
+            return False
+        with marker.open("rb") as file:
+            try:
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
         return False
 
+    # Older builds used only the executable path. Keep that transport live
+    # through handshakes and disconnects for the newly installed build.
+    legacy = directory / hashlib.sha256(path.encode()).hexdigest() / "codex"
+    legacy.parent.mkdir(parents=True)
+    old_transport = legacy.open("wb")
     try:
+        fcntl.flock(old_transport, fcntl.LOCK_SH)
         first = start()
         initialized(first, "codex-mcp-client")
         assert not live("codex"), "initialize alone must not be green"
         finish(first)
         assert live("codex") and not live("antigravity")
-        # A bundled update swaps the executable while the older transport stays open.
+        # Reinstalling the exact same build must still recognize existing transports.
         replacement = exe.with_suffix(".replacement")
         shutil.copy2(exe, replacement)
         replacement.replace(exe)
         second = start("codex")
         initialized(second, "stdio")
         send(second, "tools/list", 3)  # Some clients proceed directly to tool discovery.
-        assert len(list(directory.glob("*/codex"))) == 1, "an app update split the installation identity"
+        assert live("codex") and len(list(directory.glob("*/codex"))) == 2
         ag = start("antigravity")
         finish(ag)
         assert not live("antigravity"), "an unsolicited notification must not be green"
@@ -187,6 +202,7 @@ def check_mcp_connections(exe, env, directory):
         finish(unknown)
         assert not live("codex") and not live("antigravity")
     finally:
+        old_transport.close()
         for child in processes:
             if child.poll() is None:
                 child.kill()

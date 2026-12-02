@@ -16,6 +16,10 @@ public enum CodexWorkflow {
         let model: String?
         let effort: String?
     }
+    private struct FinalFailure: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
     // Persist each irreversible boundary before the RPC and its ID immediately afterwards.
     // If the reply is lost, retries recover by ID or stop without submitting a second prompt.
     private struct Progress: Codable {
@@ -69,6 +73,8 @@ public enum CodexWorkflow {
         let ticket = Ticket(prompt: prompt, root: root, target: target, model: model, effort: effort)
         let job = storage.appendingPathComponent("Requests/\(chat.uuid)/\(key)")
         let receipt = job.appendingPathComponent("receipt.json")
+        let failure = job.appendingPathComponent("failed")
+        let retryable = job.appendingPathComponent("error")
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let hash = Data(SHA256.hash(data: try encoder.encode(ticket)))
@@ -77,8 +83,8 @@ public enum CodexWorkflow {
             if fm.fileExists(atPath: input.path) {
                 guard try Data(contentsOf: input) == hash else { throw SourceError.unavailable("This request_id belongs to a different turn.") }
             } else { try hash.write(to: input, options: .atomic) }
-            if !fm.fileExists(atPath: receipt.path) {
-                try AgentTurnWorker.start(ticket: ticket, job: job, owner: chat.uuid, request: key, command: "--codex-turn-worker")
+            try AgentTurnWorker.start(ticket: ticket, job: job, owner: chat.uuid, request: key, command: "--codex-turn-worker") {
+                ![receipt, failure, retryable].contains { fm.fileExists(atPath: $0.path) }
             }
         }
         let deadline = ProcessInfo.processInfo.systemUptime + Double(waitSeconds)
@@ -86,7 +92,19 @@ public enum CodexWorkflow {
             if fm.fileExists(atPath: receipt.path) {
                 return try JSONDecoder().decode(AgentTurnStatus.self, from: Data(contentsOf: receipt))
             }
-            if let error = try? String(contentsOf: job.appendingPathComponent("error"), encoding: .utf8) { throw SourceError.unavailable(error) }
+            if fm.fileExists(atPath: failure.path) {
+                throw SourceError.unavailable(try String(contentsOf: failure, encoding: .utf8))
+            }
+            // Deliver a recoverable error before allowing the next same-ID retry
+            // to reconcile the original thread/turn with Codex.
+            if fm.fileExists(atPath: retryable.path) {
+                try SessionLinks.withLock(at: job) {
+                    guard fm.fileExists(atPath: retryable.path) else { return }
+                    let message = try String(contentsOf: retryable, encoding: .utf8)
+                    try fm.removeItem(at: retryable)
+                    throw SourceError.unavailable(message)
+                }
+            }
             if fm.fileExists(atPath: job.appendingPathComponent("syncing").path) || ProcessInfo.processInfo.systemUptime >= deadline { break }
             Thread.sleep(forTimeInterval: 0.1)
         } while true
@@ -138,7 +156,8 @@ public enum CodexWorkflow {
         } catch {
             let target = (try? load(job))?.thread
             let message = error.localizedDescription + (target.map { " Conversation: concertino://session/codex/" + $0 } ?? "")
-            try? Data(message.utf8).write(to: job.appendingPathComponent("error"), options: .atomic)
+            let name = error is FinalFailure ? "failed" : "error"
+            try? Data(message.utf8).write(to: job.appendingPathComponent(name), options: .atomic)
         }
     }
 
@@ -157,21 +176,25 @@ public enum CodexWorkflow {
         return id
     }
 
-    private static func checkSelection(_ rpc: CodexAppServer, model: String, effort: String?) throws {
+    private static func checkedModel(_ rpc: CodexAppServer, model: String?, effort: String?) throws -> String {
         var params: Object = [:]
         repeat {
             let page = try rpc.request("model/list", params)
-            guard let models = page["data"] as? [Object] else { break }
-            if let selected = models.first(where: { $0["model"] as? String == model }) {
+            guard let models = page["data"] as? [Object] else { throw SourceError.unavailable("Codex returned an unreadable model list.") }
+            let selected = models.first { entry in
+                if let model { return entry["model"] as? String == model }
+                return entry["isDefault"] as? Bool == true
+            }
+            if let selected, let name = selected["model"] as? String {
                 let levels = selected["supportedReasoningEfforts"] as? [Object] ?? []
                 guard effort == nil || levels.contains(where: { $0["reasoningEffort"] as? String == effort }) else {
-                    throw SourceError.unavailable("Codex does not offer that reasoning effort for " + model + ".")
+                    throw FinalFailure(message: "Codex does not offer that reasoning effort for " + name + ".")
                 }
-                return
+                return name
             }
             params["cursor"] = page["nextCursor"] as? String
         } while params["cursor"] != nil
-        throw SourceError.unavailable("The model is not available in this Codex installation.")
+        throw FinalFailure(message: "The model is not available in this Codex installation.")
     }
 
     private static func firstRecord(_ rpc: CodexAppServer, method: String, params: Object,
@@ -208,7 +231,10 @@ public enum CodexWorkflow {
         let project = try matchingProject(rpc, root: ticket.root)
         guard progress.project == nil || progress.project == project else { throw SourceError.unavailable("The Codex project assignment changed.") }
         progress.project = project
-        if let model = ticket.model, !progress.submitting { try checkSelection(rpc, model: model, effort: ticket.effort) }
+        var selectedModel = ticket.model
+        if let model = ticket.model, !progress.submitting {
+            selectedModel = try checkedModel(rpc, model: model, effort: ticket.effort)
+        }
         var params: Object = ["cwd": ticket.root]
         params["model"] = ticket.model
         if let target = progress.thread ?? ticket.target {
@@ -248,6 +274,12 @@ public enum CodexWorkflow {
             progress.model = response["model"] as? String
         } else {
             guard !progress.creating else { throw SourceError.unavailable("Codex creation was interrupted before its ID was recorded. Check the project before starting another request.") }
+            if selectedModel == nil, let effort = ticket.effort {
+                let settings = try rpc.request("config/read", ["cwd": ticket.root, "includeLayers": false])
+                guard let config = settings["config"] as? Object else { throw SourceError.unavailable("Codex did not provide the project’s model configuration.") }
+                selectedModel = try checkedModel(rpc, model: config["model"] as? String, effort: effort)
+                params["model"] = selectedModel
+            }
             params["projectId"] = project
             progress.creating = true
             try save(progress)
@@ -263,8 +295,11 @@ public enum CodexWorkflow {
             }
         }
         guard let target = progress.thread else { throw SourceError.unavailable("Missing Codex thread ID.") }
-        if let model = ticket.model, model != progress.model { throw SourceError.unavailable("Codex did not select the requested model.") }
-        if ticket.model == nil, let effort = ticket.effort, let model = progress.model { try checkSelection(rpc, model: model, effort: effort) }
+        if let selectedModel, selectedModel != progress.model { throw SourceError.unavailable("Codex did not select the requested model.") }
+        if selectedModel == nil, let effort = ticket.effort {
+            guard let model = progress.model else { throw SourceError.unavailable("Codex did not report the resumed chat’s model.") }
+            _ = try checkedModel(rpc, model: model, effort: effort)
+        }
         var turnParams: Object = ["threadId": target, "input": [["type": "text", "text": ticket.prompt]], "clientUserMessageId": request]
         turnParams["model"] = ticket.model
         turnParams["effort"] = ticket.effort
@@ -282,7 +317,9 @@ public enum CodexWorkflow {
     private static func finish(_ turn: Object, rpc: CodexAppServer, thread: String, progress: inout Progress) throws {
         guard turn["status"] as? String == "completed" else {
             let reason = (turn["error"] as? Object)?["message"] as? String ?? (turn["status"] as? String ?? "unknown status")
-            throw SourceError.unavailable("Codex turn did not complete: " + String(reason.prefix(320)))
+            let message = "Codex turn did not complete: " + String(reason.prefix(320))
+            if let status = turn["status"] as? String, ["failed", "interrupted"].contains(status) { throw FinalFailure(message: message) }
+            throw SourceError.unavailable(message)
         }
         guard let id = turn["id"] as? String else { throw SourceError.unavailable("Missing Codex turn ID.") }
         func finalMessage(_ item: Object) -> Bool {

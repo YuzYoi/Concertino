@@ -15,7 +15,8 @@ public struct AgentTurnStatus: Codable {
 }
 
 enum AgentTurnWorker {
-    static func start<T: Encodable>(ticket: T, job: URL, owner: String, request: String, command: String) throws {
+    static func start<T: Encodable>(ticket: T, job: URL, owner: String, request: String, command: String,
+                                    shouldStart: () -> Bool = { true }) throws {
         // Pass the locked file description as stdin. The worker owns it even if the MCP
         // host exits immediately. Another host polling this request cannot launch it twice.
         let fd = open(job.appendingPathComponent("worker.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
@@ -26,6 +27,8 @@ enum AgentTurnWorker {
             if errno == EWOULDBLOCK { return }
             throw SourceError.unavailable("Could not lock the agent turn.")
         }
+        // The previous worker may have published its result just before releasing the lock.
+        guard shouldStart() else { return }
         try JSONEncoder().encode(ticket).write(to: job.appendingPathComponent("ticket.json"), options: .atomic)
         for name in ["error", "syncing"] {
             let transient = job.appendingPathComponent(name)

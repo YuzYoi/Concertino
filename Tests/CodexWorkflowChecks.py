@@ -39,11 +39,23 @@ def fake_app_server():
             result = {}
         elif method == "project/list":
             result = {"data": [{"id": "codex-project", "roots": [{"path": str(project)}]}]}
+        elif method == "config/read":
+            assert Path(params["cwd"]).samefile(project)
+            setting = project / "fixture-model-setting"
+            result = {"config": {"model": setting.read_text() if setting.exists() else None}}
         elif method == "model/list":
-            result = {"data": [{"model": "fixture-model", "supportedReasoningEfforts": [
-                {"reasoningEffort": e} for e in ("low", "medium")]}]}
+            with (home / "catalog-calls").open("a") as log:
+                log.write("model/list\n")
+            if not params.get("cursor"):
+                result = {"data": [{"model": "project-model", "isDefault": False,
+                                    "supportedReasoningEfforts": [{"reasoningEffort": "high"}]}], "nextCursor": "next"}
+            else:
+                result = {"data": [{"model": "fixture-model", "isDefault": True, "supportedReasoningEfforts": [
+                    {"reasoningEffort": e} for e in ("low", "medium")]}]}
         elif method == "thread/start":
+            (home / "thread-start-attempted").touch()
             assert state is None and Path(params["cwd"]).samefile(project) and params["projectId"] == "codex-project", (state, params, project)
+            assert params.get("model") == "fixture-model"
             state = {"id": str(uuid.uuid4()), "cwd": str(project), "projectId": "codex-project", "turns": []}
             record("session_meta", {"id": state["id"], "cwd": str(project)})
             persist()
@@ -135,14 +147,37 @@ def check_reverse(exe, env, home, project, source_uri):
     for changed in ({"caller_context": source_id + "." + str(uuid.uuid4())}, {"project_path": str(home)},
                     {"model": "absent-model"}, {"effort": "unsupported"}):
         call(create, dict(args, request_id=str(uuid.uuid4()), **changed), expected_error=True)
-    assert not (home / "codex-test-state").exists()
-    assert call(create, dict(args, wait_seconds=0))["status"] == "running"
-    first = call(create, args)
+    # A zero-wait client may have disconnected before the worker saw the error.
+    bad = dict(args, model="absent-model", request_id=str(uuid.uuid4()), wait_seconds=0)
+    call_frame = {"name": create, "arguments": bad}
+    for _ in range(60):
+        result = request("tools/call", call_frame)["result"]
+        if result.get("isError"):
+            break
+        assert json.loads(result["content"][0]["text"])["status"] == "running"
+        time.sleep(0.05)
+    else:
+        raise AssertionError("zero-wait polling never delivered the terminal failure")
+    catalog = home / "catalog-calls"
+    calls = catalog.read_bytes()
+    for _ in range(4):
+        assert "not available" in call(create, bad, expected_error=True)
+    assert catalog.read_bytes() == calls
+
+    implicit = {k: v for k, v in args.items() if k != "model"}
+    assert "fixture-model" in call(create, dict(implicit, request_id=str(uuid.uuid4()), effort="high"), expected_error=True)
+    setting = project / "fixture-model-setting"
+    setting.write_text("project-model")
+    assert "project-model" in call(create, dict(implicit, request_id=str(uuid.uuid4()), effort="low"), expected_error=True)
+    setting.unlink()
+    assert not (home / "thread-start-attempted").exists() and not (home / "codex-test-state").exists()
+    assert call(create, dict(implicit, wait_seconds=0))["status"] == "running"
+    first = call(create, implicit)
     assert first["status"] == "completed" and Path(first["project_path"]).samefile(project), first
     assert first["caller_uri"] == source_uri and first["project_id"] == "codex-project"
     uri = first["uri"]
-    assert first == call(create, args)
-    call(create, dict(args, prompt="an incompatible retry"), expected_error=True)
+    assert first == call(create, implicit)
+    call(create, dict(implicit, prompt="an incompatible retry"), expected_error=True)
     for source, target in ((uri, source_uri), (source_uri, uri)):
         assert target in [p["uri"] for p in call("linked_sessions", {"uri": source})]
     follow = dict(args, request_id=str(uuid.uuid4()), uri=uri, effort="medium", prompt="Recall the marker.")
