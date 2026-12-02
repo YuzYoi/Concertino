@@ -250,3 +250,15 @@
 "The project connection helper stopped unexpectedly." = "專案連接程式意外停止。";
 "The Antigravity project has changed." = "Antigravity 專案已變更。";
 "The Antigravity project folder changed. Reopen the project and retry." = "Antigravity 專案資料夾已變更。請重新開啟專案後再試一次。";
+"Waiting for %@" = "等待 %@ 連線";
+"Reload MCP servers in %@ or reopen the client." = "在 %@ 中重新載入 MCP 伺服器，或重新開啟用戶端。";
+"Repair" = "修復";
+"Try again" = "重試";
+"Concertino MCP · %@" = "Concertino MCP · %@";
+"Another MCP server already uses the name concertino." = "名稱 concertino 已由其他 MCP 伺服器使用。";
+"The MCP configuration could not be read." = "無法讀取 MCP 設定。";
+"The client could not save the MCP configuration." = "用戶端無法儲存 MCP 設定。";
+"The configuration changed. Try again." = "設定已變更，請重試。";
+"Move Concertino to Applications and open it there to connect." = "請將 Concertino 移到「應用程式」，從該處開啟後再連線。";
+"Install Codex or its CLI to connect." = "請先安裝 Codex 或其 CLI。";
+"Codex could not read or update its settings." = "Codex 無法讀取或更新其設定。";

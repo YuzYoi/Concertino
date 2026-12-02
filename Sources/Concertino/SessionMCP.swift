@@ -49,13 +49,30 @@ enum SessionMCP {
         ]
     }
 
-    static func run() {
+    static func run(client: Agent?) {
+        var pending: Agent?
+        var connection: MCPConnection?
+        defer { withExtendedLifetime(connection) {} }
         while let line = readLine() {
             autoreleasepool {
                 let reply: Object?
                 do {
                     let json = try JSONSerialization.jsonObject(with: Data(line.utf8), options: .fragmentsAllowed)
                     reply = respond(json)
+                    if let request = json as? Object, request["jsonrpc"] as? String == "2.0" {
+                        switch request["method"] as? String {
+                        case "initialize" where reply?["result"] != nil:
+                            let params = request["params"] as? Object
+                            let info = params?["clientInfo"] as? Object
+                            if info?["name"] is String, params?["protocolVersion"] is String {
+                                pending = client ?? MCPConnection.client(named: info?["name"] as? String)
+                            }
+                        case "notifications/initialized" where request["id"] == nil:
+                            if connection == nil, let pending { connection = MCPConnection(pending) }
+                            pending = nil
+                        default: break
+                        }
+                    }
                 } catch { reply = rpcError(NSNull(), -32700, "Parse error") }
                 if let reply, var bytes = try? JSONSerialization.data(withJSONObject: reply) {
                     bytes.append(10)

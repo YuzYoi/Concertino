@@ -1112,6 +1112,65 @@ private enum LibraryChecks {
         try? JSONDecoder().decode(SessionPair.self, from: JSONEncoder().encode(pair))
     }
 
+    static func mcpRegistration() throws {
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: home) }
+        let appPath = "Concertino.app/Contents/MacOS/Concertino"
+        let new = home.appendingPathComponent("new/" + appPath)
+        let old = home.appendingPathComponent("old/" + appPath)
+        let cli = ProcessInfo.processInfo.environment["CONCERTINO_TEST_CODEX"].map { URL(fileURLWithPath: $0) }
+        let setup = MCPRegistration(home: home, executable: new, codexHome: home.appendingPathComponent(".codex"), codexCommand: cli)
+        let moved = MCPRegistration(home: home, executable: old, codexHome: home.appendingPathComponent(".codex"), codexCommand: cli)
+        for agent in Agent.allCases where agent == .antigravity || cli != nil {
+            let file = setup.configFile(agent)
+            let fresh = try setup.registration(agent)
+            try check(fresh == .missing && !fm.fileExists(atPath: file.path), "inspection leaves unconfigured client alone")
+            let installed = try moved.registration(agent, connect: true)
+            let needsRepair = try setup.registration(agent)
+            try check(installed == .ready && needsRepair == .repair, "register and detect moved MCP")
+            if agent == .codex {
+                let toml = """
+                # keep this comment
+                [mcp_servers.concertino]
+                command = "\(old.path)"
+                args = ["--mcp"]
+                enabled = false
+                enabled_tools = ["read_session"]
+                tool_timeout_sec = 37
+                [mcp_servers.fixture]
+                command = "other"
+                """
+                try toml.write(to: file, atomically: true, encoding: .utf8)
+            } else {
+                let json: [String: Any] = ["custom": 3, "mcpServers": ["other": ["command": "other"],
+                    "concertino": ["command": old.path, "args": ["--mcp"], "disabled": true, "env": ["KEEP": "fixture"]]]]
+                try JSONSerialization.data(withJSONObject: json).write(to: file)
+            }
+            let repaired = try setup.registration(agent, connect: true)
+            let verified = try setup.registration(agent)
+            let after = try String(contentsOf: file, encoding: .utf8)
+            try check(repaired == .ready && verified == .ready && after.contains("other"), "repair and re-read client configuration")
+            if agent == .codex {
+                try check(after.contains("# keep this comment") && after.contains("read_session") && after.contains("37"), "Codex permissions and timeouts survive repair")
+            } else {
+                try check(after.contains("KEEP") && after.contains("custom"), "Antigravity settings survive repair")
+            }
+            _ = try setup.registration(agent, connect: true)
+            let again = try String(contentsOf: file, encoding: .utf8)
+            try check(after == again, "idempotent registration")
+            let collision = agent == .codex ? "[mcp_servers.concertino]\ncommand=\"other\"\n" : #"{"mcpServers":{"concertino":{"serverUrl":"https://example.test"}}}"#
+            try collision.write(to: file, atomically: true, encoding: .utf8)
+            do {
+                _ = try setup.registration(agent, connect: true)
+                throw CheckFailed("accepted conflicting MCP registration")
+            } catch MCPRegistration.Problem.conflict {}
+            let preserved = try String(contentsOf: file, encoding: .utf8)
+            try check(preserved == collision, "conflicting entry preserved")
+        }
+    }
+
     static func localSmoke() async throws {
         guard ProcessInfo.processInfo.environment["CONCERTINO_CHECK_LOCAL"] == "1" else { return }
         let start = Date(), index = LocalIndex(), library = await index.scan()
@@ -1168,6 +1227,7 @@ private enum LibraryChecks {
             try LibraryChecks.projectMembershipAndRecents()
             try LibraryChecks.linkCandidates()
             try LibraryChecks.linksAndHistory()
+            try LibraryChecks.mcpRegistration()
             try LibraryChecks.projectDisconnect()
             try await LibraryChecks.localSmoke()
             print("Concertino checks passed.")
@@ -1187,6 +1247,7 @@ final class LibraryTests: XCTestCase {
     func testProjectMembershipAndRecents() throws { try LibraryChecks.projectMembershipAndRecents() }
     func testLinkCandidates() throws { try LibraryChecks.linkCandidates() }
     func testLinksAndHistory() throws { try LibraryChecks.linksAndHistory() }
+    func testMCPRegistration() throws { try LibraryChecks.mcpRegistration() }
     func testProjectDisconnect() throws { try LibraryChecks.projectDisconnect() }
 }
 #endif

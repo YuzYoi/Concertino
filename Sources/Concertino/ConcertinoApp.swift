@@ -24,8 +24,10 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             AntigravityWorkflow.work(owner: arguments[1], request: arguments[2])
             return
         }
-        if arguments == ["--mcp"] {
-            SessionMCP.run()
+        if arguments.first == "--mcp" {
+            let client = arguments.count == 2 ? Agent(rawValue: arguments[1]) : nil
+            guard arguments.count == 1 || client != nil else { return }
+            SessionMCP.run(client: client)
             return
         }
         if arguments.first == "--session-hook" {

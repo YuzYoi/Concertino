@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Exercise disconnect/retry against a packaged MCP server and an isolated stand-in CLI."""
 import json
+import fcntl
+import select
 import hashlib
 import os
 import plistlib
@@ -110,6 +112,82 @@ def fake_agentapi():
     print(json.dumps({"response": receipt}))
 
 
+def check_mcp_connections(exe, env, directory):
+    processes = []
+
+    def start(tag=None):
+        args = [exe, "--mcp"] + ([tag] if tag else [])
+        child = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, text=True)
+        processes.append(child)
+        return child
+
+    def send(child, method, request_id=None, params=None):
+        frame = {"jsonrpc": "2.0", "method": method}
+        if request_id is not None:
+            frame["id"] = request_id
+        if params is not None:
+            frame["params"] = params
+        child.stdin.write(json.dumps(frame) + "\n")
+        child.stdin.flush()
+        if request_id is not None:
+            assert select.select([child.stdout], [], [], 5)[0], "MCP reply timed out"
+            return json.loads(child.stdout.readline())["result"]
+
+    def initialized(child, name):
+        send(child, "initialize", 1, {"protocolVersion": "2025-11-25", "capabilities": {},
+                                      "clientInfo": {"name": name, "version": "1"}})
+
+    def finish(child):
+        send(child, "notifications/initialized")
+        send(child, "ping", 2)  # Ordered barrier after the notification.
+
+    def live(host):
+        for path in directory.glob("*/" + host):
+            with path.open("rb") as file:
+                try:
+                    fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return True
+        return False
+
+    try:
+        first = start()
+        initialized(first, "codex-mcp-client")
+        assert not live("codex"), "initialize alone must not be green"
+        finish(first)
+        assert live("codex") and not live("antigravity")
+        second = start("codex")
+        initialized(second, "stdio")
+        finish(second)
+        ag = start("antigravity")
+        finish(ag)
+        assert not live("antigravity"), "an unsolicited notification must not be green"
+        initialized(ag, "stdio")
+        finish(ag)
+        assert live("antigravity")
+        assert "read_session" in [t["name"] for t in send(ag, "tools/list", 3)["tools"]]
+        first.stdin.close()
+        first.wait(timeout=5)
+        assert live("codex"), "another Codex transport is still active"
+        second.kill()
+        second.wait(timeout=5)
+        assert not live("codex") and live("antigravity")
+        ag.stdin.close()
+        ag.wait(timeout=5)
+        assert not live("antigravity")
+        unknown = start()
+        initialized(unknown, "unknown-client")
+        finish(unknown)
+        assert not live("codex") and not live("antigravity")
+    finally:
+        for child in processes:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=5)
+            child.stdin.close()
+            child.stdout.close()
+
+
 def check(bundle, home):
     # Use a unique bundle ID so the fixture cannot write the user's session-pair preferences.
     contents = home / "Fixture.app/Contents"
@@ -123,6 +201,7 @@ def check(bundle, home):
     owner, target = str(uuid.uuid4()), str(uuid.uuid4())
     env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), CODEX_HOME=str(home / ".codex"),
                CODEX_THREAD_ID=owner, FIXTURE_CONVERSATION=target)
+    check_mcp_connections(exe, env, home / "Library/Application Support" / domain / "MCPConnections")
     cli = home / ".local/bin/agy"
     cli.parent.mkdir(parents=True)
     cli.write_text("#!" + sys.executable + "\n" + Path(__file__).read_text())

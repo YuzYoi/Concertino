@@ -25,6 +25,8 @@ In Settings, choose light, dark or system appearance, change the language and se
 
 ### Linked sessions
 
+- Open **Settings → Concertino MCP** and click **Connect** for each client you use. The MCP server ships inside Concertino. A waiting status means the configuration is saved. Reload the client’s MCP servers or reopen the client to use it. **Connected** with a green dot means that client has an active MCP connection. If you move the app, use **Repair** to update the path.
+
 - Pair active main conversations from Codex and Antigravity in the same project. Either agent can look up the other conversation.
 - With hooks configured, each agent receives the linked title and `concertino://session/…` address. The local MCP tool `read_session` retrieves the transcript on request.
 - Codex can start an Antigravity conversation in the same project with `create_antigravity_session`. With Antigravity Desktop running, Concertino uses its project sidecar to create a chat in **Projects → your project**, pairs it with the calling Codex chat, and returns the session link. `continue_antigravity_session` sends another turn to that link. Long turns keep running after the call returns. Poll `running` or `syncing` with the same request ID and prompt. On completion, pass `uri` and `reply_offset` to `read_session` (as `uri` and `offset`). Read up to `reply_length` characters, paging at 16,000 characters per call for longer replies. Older saved receipts still return the session link. If Desktop goes offline, reopen it and retry the same request to recover its reply.
