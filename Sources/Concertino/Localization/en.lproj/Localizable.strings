@@ -238,10 +238,10 @@
 "Project not added" = "Project not added";
 "Add this folder to Projects in Antigravity Desktop." = "Add this folder to Projects in Antigravity Desktop.";
 "Check this folder’s project and existing connection in Antigravity Desktop." = "Check this folder’s project and existing connection in Antigravity Desktop.";
-"Let Codex and Antigravity start or continue each other’s chats in this project." = "Let Codex and Antigravity start or continue each other’s chats in this project.";
+"Connect this project and allow Antigravity to create, continue, read, and look up linked chats through Concertino." = "Connect this project and allow Antigravity to create, continue, read, and look up linked chats through Concertino.";
 "Connection failed." = "Connection failed.";
 "Disconnect" = "Disconnect";
-"Project connected. Each agent manages its own tool permissions. Click to disconnect." = "Project connected. Each agent manages its own tool permissions. Click to disconnect.";
+"Concertino tools are allowed in this project. Click to disconnect." = "Concertino tools are allowed in this project. Click to disconnect.";
 "Connecting…" = "Connecting…";
 "Disconnecting…" = "Disconnecting…";
 "Could not connect %@." = "Could not connect %@.";

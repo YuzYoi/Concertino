@@ -238,10 +238,10 @@
 "Project not added" = "尚未加入專案";
 "Add this folder to Projects in Antigravity Desktop." = "請先在 Antigravity 桌面版的專案中加入此資料夾。";
 "Check this folder’s project and existing connection in Antigravity Desktop." = "請在 Antigravity 桌面版檢查此資料夾所屬的專案和現有連接。";
-"Let Codex and Antigravity start or continue each other’s chats in this project." = "允許 Codex 與 Antigravity 在此專案中為對方建立或接續對話。";
+"Connect this project and allow Antigravity to create, continue, read, and look up linked chats through Concertino." = "連接此專案，允許 Antigravity 透過 Concertino 建立、接續、讀取及查詢關聯對話。";
 "Connection failed." = "連接失敗。";
 "Disconnect" = "中斷連接";
-"Project connected. Each agent manages its own tool permissions. Click to disconnect." = "專案已連線。工具呼叫由各用戶端授權。按一下即可中斷連線。";
+"Concertino tools are allowed in this project. Click to disconnect." = "此專案已授權 Concertino 工具。按一下即可中斷連線。";
 "Connecting…" = "正在連接…";
 "Disconnecting…" = "正在中斷連接…";
 "Could not connect %@." = "無法連接專案 %@。";

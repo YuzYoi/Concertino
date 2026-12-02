@@ -993,8 +993,26 @@ private enum LibraryChecks {
         let entry: [String: Any] = ["projectId": id, "enabled": true, "custom": "keep"]
         let settings: [String: Any] = ["sidecars": [name: entry, "other": entry], "theme": "light"]
         try JSONSerialization.data(withJSONObject: settings).write(to: file)
+        let folder = config.appendingPathComponent("sidecars/" + name)
+        let projects = config.appendingPathComponent("projects")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: projects, withIntermediateDirectories: true)
+        let projectFile = projects.appendingPathComponent(id + ".json")
+        let originalGrants = ["allow": ["mcp(concertino/read_session)", "command(git status)"],
+                              "deny": ["command(rm)"], "ask": ["mcp(another/tool)"]]
+        let project: [String: Any] = ["id": id, "other": "preserved",
+            "permissionGrants": ["v2Migrated": true, "permissionGrants": originalGrants] as [String: Any]]
+        try JSONSerialization.data(withJSONObject: project).write(to: projectFile)
+        try ProjectMCPGrants.set(true, project: id, config: config)
+        try ProjectMCPGrants.set(true, project: id, config: config)
+        let enabled = try JSONDecoder().decode(AntigravitySource.FolderConfig.self, from: Data(contentsOf: projectFile))
+        let allow = enabled.permissionGrants?.permissionGrants?.allow ?? []
+        try check(Set(allow) == Set(ProjectMCPGrants.rules + ["command(git status)"]) && allow.count == 5,
+                  "Connect should grant exactly the four advertised tools without duplicate rules")
         try DesktopProjectConnection.disable(id: id, in: config)
         try DesktopProjectConnection.disable(id: id, in: config)
+        let restored = try JSONSerialization.jsonObject(with: Data(contentsOf: projectFile)) as? NSDictionary
+        try check(restored == project as NSDictionary, "Disconnect should preserve existing user permissions and project settings")
         let updated = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? NSDictionary
         var disabled = entry
         disabled["enabled"] = false

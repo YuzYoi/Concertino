@@ -45,6 +45,8 @@ public enum DesktopProjectConnection: Equatable, Sendable {
         let script = root.deletingLastPathComponent().appendingPathComponent("config/sidecars/" + name + "/bridge.py")
         if let revision, Self.revision(of: script) != revision { return .update(id) }
         guard project.sidecar?.sidecarId == name else { return .offline(id) }
+        let grants = Set(project.permissionGrants?.permissionGrants?.allow ?? [])
+        guard grants.isSuperset(of: ProjectMCPGrants.rules) else { return .update(id) }
         do {
             let liveRevision = try DesktopAgentTurn.checkWorker(project: id)
             return revision == nil || liveRevision == revision ? .connected(id) : .offline(id)
@@ -63,6 +65,8 @@ public enum DesktopProjectConnection: Equatable, Sendable {
             }
             if enabled {
                 try install(path: path, id: id, helper: helper)
+                let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/config")
+                try ProjectMCPGrants.set(true, project: id, config: config)
             } else {
                 let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/config")
                 try disable(id: id, in: config)
@@ -103,6 +107,7 @@ public enum DesktopProjectConnection: Equatable, Sendable {
               var entry = sidecars[name] as? [String: Any], entry["projectId"] as? String == id else {
             throw SourceError.unavailable("The Antigravity project has changed.")
         }
+        try ProjectMCPGrants.set(false, project: id, config: config)
         entry["enabled"] = false
         sidecars[name] = entry
         settings["sidecars"] = sidecars

@@ -105,6 +105,11 @@ enum AntigravitySource {
         let id: String
         struct Sidecar: Decodable { let sidecarId: String? }
         let sidecar: Sidecar?
+        struct Grants: Decodable {
+            struct Rules: Decodable { let allow: [String]? }
+            let permissionGrants: Rules?
+        }
+        let permissionGrants: Grants?
         let projectResources: Resources?
         var folders: [String] {
             (projectResources?.resources ?? []).compactMap { canonicalRoot($0.folderUri ?? $0.gitFolder?.folderUri ?? "") }
