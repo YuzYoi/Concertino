@@ -5,7 +5,7 @@ In Settings, choose light, dark or system appearance, change the language and se
 ### Menu bar quotas
 
 - The menu and profile show the percentage of quota left, rounded to a whole number. Codex shows its weekly window and any reported five-hour window. Antigravity shows the Gemini five-hour and weekly windows.
-- Codex reports limits in its session logs. Concertino runs the installed Antigravity CLI’s `agy -p /usage` on refresh, with automatic checks spaced at least five minutes apart. If a check fails, the last Gemini reading keeps its original timestamp. An expired reading shows a dash in the menu and is labeled as a previous window in the profile.
+- Codex reports limits in its session logs. On launch and during automatic updates, Concertino reads local records. Selecting **Refresh** in the menu or on a Usage or Projects page also runs `agy -p /usage` for a new Gemini reading. The CLI may open Google sign-in if its session has expired. If the check fails, the last reading keeps its original timestamp. An expired reading shows a dash in the menu and is labeled as a previous window in the profile.
 
 ### Token profiles
 

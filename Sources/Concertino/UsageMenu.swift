@@ -71,11 +71,11 @@ final class UsageMenu: NSObject, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
-        store.refresh(ifOlderThan: 30)
+        store.refreshLocalRecords(ifOlderThan: 30)
     }
     @objc private func openAgent(_ item: NSMenuItem) { open((item.representedObject as? String).flatMap(Agent.init(rawValue:))) }
     @objc private func openWindow() { open(nil) }
-    @objc private func refresh() { store.refresh() }
+    @objc private func refresh() { store.refreshFromUserAction() }
     @objc private func quit() { NSApp.terminate(nil) }
 }
 

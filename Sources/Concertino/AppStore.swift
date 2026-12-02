@@ -44,7 +44,6 @@ final class AppStore: ObservableObject {
     @Published private var geminiReport: [Quota]?
     @Published private(set) var geminiReportIsLive = false
     private var quotaRefreshInFlight = false
-    private var lastQuotaAttempt: Date?
     @Published private var profileAccents: [Agent: ProfileAccent]
     @Published private(set) var activity: [Agent: TokenActivity] = [:]
     private var readingActivity: Set<Agent> = []
@@ -116,8 +115,7 @@ final class AppStore: ObservableObject {
     }
     private func showActivity(_ result: TokenActivity, for agent: Agent) { activity[agent] = result }
 
-    func refresh(ifOlderThan age: TimeInterval = 0) {
-        refreshGeminiQuota(force: age == 0)
+    func refreshLocalRecords(ifOlderThan age: TimeInterval = 0) {
         guard !ready || Date().timeIntervalSince(library.refreshed) >= age else { return }
         reloadLibrary()
     }
@@ -146,12 +144,11 @@ final class AppStore: ObservableObject {
             }
         }
     }
-    private func refreshGeminiQuota(force: Bool) {
-        let now = Date()
+    // agy can start browser sign-in. Only a user pressing Refresh may run it.
+    func refreshFromUserAction() {
+        refreshLocalRecords()
         guard !quotaRefreshInFlight else { return }
-        if !force, let lastQuotaAttempt, now.timeIntervalSince(lastQuotaAttempt) < 300 { return }
         quotaRefreshInFlight = true
-        lastQuotaAttempt = now
         Task {
             let report = await Task.detached(priority: .utility) { AntigravityCLI.fetch() }.value
             if let report {
@@ -213,7 +210,7 @@ final class AppStore: ObservableObject {
     func receive(_ link: URL) {
         guard let id = Session.id(from: link) else { alert = "This Concertino session link is invalid."; return }
         if ready && library.sessions.contains(where: { $0.id == id }) { openInLibrary(id) }
-        else { pendingID = id; refresh() }
+        else { pendingID = id; refreshLocalRecords() }
     }
     func openInLibrary(_ id: String) {
         guard let session = library.sessions.first(where: { $0.id == id }) else {

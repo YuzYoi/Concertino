@@ -67,9 +67,9 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.installMenus(language)
             self?.aboutWindow?.title = language.text("About Concertino")
         }
-        store.refresh()
+        store.refreshLocalRecords()
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.store.refresh(ifOlderThan: 45) }
+            Task { @MainActor in self?.store.refreshLocalRecords(ifOlderThan: 45) }
         }
     }
 
@@ -117,7 +117,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let window = libraryWindow, window.attachedSheet == nil {
             window.makeFirstResponder(nil)
         }
-        store.refresh(ifOlderThan: 20)
+        store.refreshLocalRecords(ifOlderThan: 20)
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -146,7 +146,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
     }
-    func applicationDidBecomeActive(_ notification: Notification) { store.refresh(ifOlderThan: 45) }
+    func applicationDidBecomeActive(_ notification: Notification) { store.refreshLocalRecords(ifOlderThan: 45) }
     @objc private func openAbout() {
         if aboutWindow == nil {
             let host = NSHostingController(rootView: AboutView())

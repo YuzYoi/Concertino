@@ -258,7 +258,7 @@ struct LibraryView: View {
         switch page {
         case .root(.ip): ipRevision += 1
         case .root(.vps): vps.refresh()
-        default: store.refresh()
+        default: store.refreshFromUserAction()
         }
     }
 
