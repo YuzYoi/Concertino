@@ -25,7 +25,7 @@ In Settings, choose light, dark or system appearance, change the language and se
 
 ### Linked sessions
 
-- Open **Settings → Concertino MCP** and click **Connect** for each client you use. The MCP server ships inside Concertino. A waiting status means the configuration is saved. Reload the client’s MCP servers or reopen the client to use it. **Connected** with a green dot means that client has an active MCP connection. If you move the app, use **Repair** to update the path.
+- Open **Settings → Concertino MCP** and click **Connect** for each client you use. The MCP server ships inside Concertino. After setup, use **Open** to launch the desktop client or **Restart** to quit and reopen it. For a CLI-only installation, start a new CLI session. **Connected** with a green dot means that client has an active MCP connection. If you move the app, use **Repair** to update the path.
 
 - Pair active main conversations from Codex and Antigravity in the same project. Either agent can look up the other conversation.
 - With hooks configured, each agent receives the linked title and `concertino://session/…` address. The local MCP tool `read_session` retrieves the transcript on request.

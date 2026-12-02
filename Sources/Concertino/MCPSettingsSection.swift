@@ -46,24 +46,43 @@ private struct MCPClientRow: View {
     @ViewState private var showError = false
     @ViewState private var revision = 0
     @ViewState private var retryWrite = false
+    @ObservedObject private var launches = MCPClientLaunches.shared
+    @ViewState private var client: MCPDesktopClient?
+    @ViewState private var launchError: String?
 
     var body: some View {
         HStack(spacing: 8) {
             AgentIcon(agent: agent, size: 16)
             Text(verbatim: agent.name)
             Spacer()
-            if busy || (state == nil && error == nil) {
-                ProgressView().controlSize(.small)
+            if busy || launches.pending.contains(agent) || (state == nil && error == nil) {
+                ProgressView().controlSize(.small).accessibilityLabel(lang.text("Connecting…"))
             } else if let error {
                 Button(lang.text("Unavailable")) { showError = true }
                     .help(lang.text(error))
             } else if state == .ready {
-                HStack(spacing: 5) {
-                    Circle().fill(live ? Color.green : .gray).frame(width: 6, height: 6)
-                    Text(live ? lang.text("Connected") : lang.text("Waiting for %@", agent.name))
+                if live {
+                    HStack(spacing: 5) {
+                        Circle().fill(.green).frame(width: 6, height: 6)
+                        Text(lang.text("Connected"))
+                    }
+                    .font(.callout).foregroundStyle(.secondary)
+                } else if let client {
+                    Button(lang.text(client.running == nil ? "Open" : "Restart")) {
+                        Task {
+                            do { try await launches.perform(client, for: agent) }
+                            catch {
+                                let reason = error as? MCPDesktopClient.LaunchError ?? .open
+                                launchError = lang.text(reason.rawValue, client.name)
+                                showError = true
+                            }
+                        }
+                    }
+                    .help(lang.text(client.running == nil ? "Open %@ to load Concertino MCP." : "Quit and reopen %@ to load Concertino MCP.", client.name))
+                } else {
+                    Text(lang.text("Configured")).font(.callout).foregroundStyle(.secondary)
+                        .help(lang.text("Open a new %@ session to load Concertino MCP.", agent.name))
                 }
-                .font(.callout).foregroundStyle(.secondary)
-                .help(live ? lang.text("Connected") : lang.text("Reload MCP servers in %@ or reopen the client.", agent.name))
             } else {
                 Button(lang.text(state == .repair ? "Repair" : "Connect")) {
                     busy = true
@@ -74,6 +93,8 @@ private struct MCPClientRow: View {
         .frame(minHeight: 24)
         .controlSize(.small).buttonBorderShape(.capsule)
         .task(id: revision) {
+            let identifier = MCPDesktopClient.bundleID(for: agent)
+            let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier)
             var connect = busy
             var recheck = true
             while !Task.isCancelled {
@@ -84,6 +105,9 @@ private struct MCPClientRow: View {
                     state = value
                     error = nil
                     live = value == .ready && MCPConnection.isLive(agent)
+                    if value == .ready && !live {
+                        client = MCPDesktopClient.locate(identifier, installedAt: installed)
+                    }
                 } catch {
                     guard !Task.isCancelled else { return }
                     self.error = (error as? MCPRegistration.Problem)?.rawValue ?? "The MCP configuration could not be read."
@@ -96,8 +120,10 @@ private struct MCPClientRow: View {
             }
         }
         .alert(lang.text("Concertino MCP · %@", agent.name), isPresented: $showError) {
-            Button(lang.text("Try again")) { busy = retryWrite; error = nil; revision += 1 }
-            Button(lang.text("OK"), role: .cancel) {}
-        } message: { Text(lang.text(error ?? "")) }
+            if launchError == nil {
+                Button(lang.text("Try again")) { busy = retryWrite; error = nil; revision += 1 }
+            }
+            Button(lang.text("OK"), role: .cancel) { launchError = nil }
+        } message: { Text(launchError ?? lang.text(error ?? "")) }
     }
 }

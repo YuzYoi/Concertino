@@ -67,7 +67,9 @@ enum SessionMCP {
                             if info?["name"] is String, params?["protocolVersion"] is String {
                                 pending = client ?? MCPConnection.client(named: info?["name"] as? String)
                             }
-                        case "notifications/initialized" where request["id"] == nil:
+                        case "notifications/initialized" where request["id"] == nil,
+                             "tools/list" where reply?["result"] != nil,
+                             "tools/call" where reply?["result"] != nil:
                             if connection == nil, let pending { connection = MCPConnection(pending) }
                             pending = nil
                         default: break

@@ -250,8 +250,6 @@
 "The project connection helper stopped unexpectedly." = "The project connection helper stopped unexpectedly.";
 "The Antigravity project has changed." = "The Antigravity project has changed.";
 "The Antigravity project folder changed. Reopen the project and retry." = "The Antigravity project folder changed. Reopen the project and retry.";
-"Waiting for %@" = "Waiting for %@";
-"Reload MCP servers in %@ or reopen the client." = "Reload MCP servers in %@ or reopen the client.";
 "Repair" = "Repair";
 "Try again" = "Try again";
 "Concertino MCP · %@" = "Concertino MCP · %@";
@@ -262,3 +260,10 @@
 "Move Concertino to Applications and open it there to connect." = "Move Concertino to Applications and open it there to connect.";
 "Install Codex or its CLI to connect." = "Install Codex or its CLI to connect.";
 "Codex could not read or update its settings." = "Codex could not read or update its settings.";
+"Restart" = "Restart";
+"Configured" = "Configured";
+"Open %@ to load Concertino MCP." = "Open %@ to load Concertino MCP.";
+"Quit and reopen %@ to load Concertino MCP." = "Quit and reopen %@ to load Concertino MCP.";
+"Open a new %@ session to load Concertino MCP." = "Open a new %@ session to load Concertino MCP.";
+"%@ did not quit. Finish any open prompts and try again." = "%@ did not quit. Finish any open prompts and try again.";
+"Could not open %@." = "Could not open %@.";

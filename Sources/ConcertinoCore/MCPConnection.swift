@@ -9,10 +9,8 @@ public final class MCPConnection {
 
     private static let installation: String = {
         let path = Bundle.main.executableURL?.resolvingSymlinksInPath().path ?? CommandLine.arguments[0]
-        var info = stat()
-        stat(path, &info)
-        let key = "\(path):\(info.st_dev):\(info.st_ino)"
-        return SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+        // Replacing an app in place changes its inode while existing transports stay live.
+        return SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined()
     }()
 
     private static func file(_ agent: Agent) -> URL {

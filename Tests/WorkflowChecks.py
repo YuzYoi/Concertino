@@ -156,12 +156,19 @@ def check_mcp_connections(exe, env, directory):
         assert not live("codex"), "initialize alone must not be green"
         finish(first)
         assert live("codex") and not live("antigravity")
+        # A bundled update swaps the executable while the older transport stays open.
+        replacement = exe.with_suffix(".replacement")
+        shutil.copy2(exe, replacement)
+        replacement.replace(exe)
         second = start("codex")
         initialized(second, "stdio")
-        finish(second)
+        send(second, "tools/list", 3)  # Some clients proceed directly to tool discovery.
+        assert len(list(directory.glob("*/codex"))) == 1, "an app update split the installation identity"
         ag = start("antigravity")
         finish(ag)
         assert not live("antigravity"), "an unsolicited notification must not be green"
+        send(ag, "tools/list", 3)
+        assert not live("antigravity"), "discovery before initialize must not be green"
         initialized(ag, "stdio")
         finish(ag)
         assert live("antigravity")

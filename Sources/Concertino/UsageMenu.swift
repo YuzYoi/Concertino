@@ -103,8 +103,7 @@ private struct UsageMenuRow: View {
         let reading = store.readings(for: agent, at: now).first { $0.minutes == minutes && $0.displayGroup == group }
         let current = reading.flatMap { $0.hasEnded(at: now) ? nil : $0 }
         let window = lang.quotaWindow(minutes)
-        let cached = agent == .antigravity && !store.geminiReportIsLive
-        let value = current?.remainingLabel(in: lang, at: now, cached: cached) ?? "–"
+        let value = current.map { lang.text("%@ left", lang.percent($0.remainingPercent)) } ?? "–"
         let description = [agent.name, group, window, value].filter { !$0.isEmpty }.joined(separator: ", ")
         return (value, description)
     }
