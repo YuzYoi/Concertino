@@ -234,13 +234,10 @@
 "Antigravity Desktop" = "Antigravity 桌面版";
 "Connect" = "連接";
 "Connected" = "已連接";
-"Connecting…" = "正在連接…";
-"Update connection" = "更新連接";
-"Retry" = "重試";
-"Offline" = "離線";
 "Project not added" = "尚未加入專案";
-"Open Antigravity Desktop to reconnect." = "開啟 Antigravity 桌面版即可重新連接。";
 "Add this folder to Projects in Antigravity Desktop." = "請先在 Antigravity 桌面版的專案中加入此資料夾。";
 "Check this folder’s project and existing connection in Antigravity Desktop." = "請在 Antigravity 桌面版檢查此資料夾所屬的專案和現有連接。";
 "Start or continue Antigravity conversations in this project from Codex." = "從 Codex 發起或繼續此專案中的 Antigravity 對話。";
 "Connection failed." = "連接失敗。";
+"Disconnect" = "中斷連接";
+"Codex can start Antigravity Desktop chats in this project. Click to disconnect." = "Codex 可以在此專案中建立 Antigravity 桌面對話。按一下即可中斷連接。";

@@ -85,7 +85,7 @@ struct SessionListView: View {
             VStack(alignment: .leading, spacing: 6) {
                 DetailPageTitle(
                     title: project?.name ?? lang.text("Chats"),
-                    icon: Image(systemName: project.map { $0.agents.count > 1 ? "link" : "folder" } ?? "bubble.left.and.bubble.right")
+                    icon: Image(systemName: project == nil ? "bubble.left.and.bubble.right" : "folder")
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if let project, !project.path.isEmpty {
@@ -126,7 +126,7 @@ struct SessionListView: View {
             }
         }.frame(maxWidth: .infinity)
             .padding(.leading, DetailLayout.pageInset).padding(.trailing, trailingInset)
-            .padding(.top, 18).padding(.bottom, 18)
+            .padding(.top, DetailLayout.pageTopInset).padding(.bottom, 18)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }

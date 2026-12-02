@@ -174,18 +174,18 @@ final class AppStore: ObservableObject {
             DesktopProjectConnection.statuses(paths: paths, revision: revision)
         }.value
         guard !Task.isCancelled, generation == connectionRead else { return }
+        let errors = connectionErrors.filter { path, _ in snapshot[path] != nil && snapshot[path] == desktopConnections[path] }
         if desktopConnections != snapshot { desktopConnections = snapshot }
-        let errors = connectionErrors.filter { snapshot[$0.key] != .connected && snapshot[$0.key] != nil }
         if errors != connectionErrors { connectionErrors = errors }
     }
 
-    func connectDesktop(path: String, id: String) async {
+    func setDesktopConnection(_ enabled: Bool, path: String, id: String) async {
         guard let helper = Self.desktopHelper, connectingProjects.insert(path).inserted else { return }
         defer { connectingProjects.remove(path) }
         connectionErrors.removeValue(forKey: path)
         do {
             try await Task.detached(priority: .userInitiated) {
-                try DesktopProjectConnection.connect(path: path, id: id, helper: helper)
+                try DesktopProjectConnection.setEnabled(enabled, path: path, id: id, helper: helper)
             }.value
         } catch { connectionErrors[path] = error.localizedDescription }
         await refreshDesktopConnections()

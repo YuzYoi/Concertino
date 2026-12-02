@@ -3,6 +3,7 @@ import ConcertinoCore
 
 struct SessionAgentBadges: View {
     let agents: [Agent]
+    @ScaledMetric(relativeTo: .caption) private var rowHeight: CGFloat = 20
 
     var body: some View {
         HStack(spacing: 10) {
@@ -14,6 +15,7 @@ struct SessionAgentBadges: View {
             }
         }
         .font(.caption).foregroundStyle(.secondary)
+        .frame(minHeight: rowHeight)
     }
 }
 
@@ -27,61 +29,62 @@ struct DesktopConnectionRow: View {
     private let purpose = "Start or continue Antigravity conversations in this project from Codex."
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 9) { SessionAgentBadges(agents: agents); control }
-                    .fixedSize(horizontal: true, vertical: false)
-                VStack(alignment: .leading, spacing: 5) { SessionAgentBadges(agents: agents); control }
-            }
-            if let hint {
-                Text(hint).font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 9) { SessionAgentBadges(agents: agents); control }
+                .fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 5) { SessionAgentBadges(agents: agents); control }
         }
-        .help(lang.text(purpose))
     }
 
     @ViewBuilder private var control: some View {
-        if store.connectingProjects.contains(path) {
-            HStack(spacing: 5) {
-                ProgressView().controlSize(.mini)
-                Text(lang.text("Connecting…"))
-            }.font(.caption).foregroundStyle(.secondary)
-        } else {
-            switch state {
-            case .available(let id): action("Connect", id: id)
-            case .update(let id): action("Update connection", id: id)
-            case .connected:
-                HStack(spacing: 5) {
-                    Circle().fill(.green).frame(width: 6, height: 6).accessibilityHidden(true)
-                    Text(lang.text("Connected"))
-                }.font(.caption).foregroundStyle(.secondary)
-            case .offline(let id):
-                HStack(spacing: 6) {
-                    Text(lang.text("Offline")).font(.caption).foregroundStyle(.secondary)
-                    action("Retry", id: id)
-                }
-            case .conflict: Text(lang.text("Unavailable")).font(.caption).foregroundStyle(.secondary)
-            case .missing, nil: EmptyView()
-            }
-        }
-    }
-
-    private var hint: String? {
-        if let error = store.connectionErrors[path] { return lang.text("Connection failed.") + " " + error }
-        if store.connectingProjects.contains(path) { return nil }
         switch state {
-        case .available: return lang.text(purpose)
-        case .offline: return lang.text("Open Antigravity Desktop to reconnect.")
-        case .missing where agents.contains(.antigravity): return lang.text("Add this folder to Projects in Antigravity Desktop.")
-        case .conflict: return lang.text("Check this folder’s project and existing connection in Antigravity Desktop.")
-        default: return nil
+        case .connected(let id), .available(let id):
+            connectButton(id: id)
+        case .update(let id), .offline(let id):
+            connectButton(id: id)
+                .contextMenu {
+                    Button(lang.text("Disconnect")) { Task { await store.setDesktopConnection(false, path: path, id: id) } }
+                }
+        case .conflict:
+            connectButton(id: nil)
+        case .missing where agents.contains(.antigravity):
+            connectButton(id: nil)
+        case nil:
+            connectButton(id: nil).hidden()
+        case .missing:
+            EmptyView()
         }
     }
 
-    @ViewBuilder private func action(_ title: String, id: String) -> some View {
-        let button = Button(lang.text(title)) { Task { await store.connectDesktop(path: path, id: id) } }
-            .accessibilityHint(lang.text(purpose)).controlSize(.small).buttonBorderShape(.capsule)
+    private var hint: String {
+        if let error = store.connectionErrors[path] { return lang.text("Connection failed.") + " " + error }
+        switch state {
+        case .connected: return lang.text("Codex can start Antigravity Desktop chats in this project. Click to disconnect.")
+        case .missing: return lang.text("Add this folder to Projects in Antigravity Desktop.")
+        case .conflict: return lang.text("Check this folder’s project and existing connection in Antigravity Desktop.")
+        default: return lang.text(purpose)
+        }
+    }
+
+    @ViewBuilder private func connectButton(id: String?) -> some View {
+        let connected = state?.isConnected == true
+        let title = lang.text(connected ? "Connected" : "Connect")
+        let button = Button {
+            if let id { Task { await store.setDesktopConnection(!connected, path: path, id: id) } }
+        } label: {
+            HStack(spacing: 5) {
+                Circle().fill(connected ? Color.green : .gray).frame(width: 6, height: 6)
+                ZStack {
+                    Text(lang.text("Connect")).hidden()
+                    Text(lang.text("Connected")).hidden()
+                    Text(title)
+                }
+            }
+            .fixedSize()
+        }
+        .disabled(id == nil || store.connectingProjects.contains(path))
+        .help(hint).accessibilityLabel(title).accessibilityHint(hint)
+        .controlSize(.small).buttonBorderShape(.capsule)
         #if compiler(>=6.2)
         if #available(macOS 26, *) { button.buttonStyle(.glass) } else { button.buttonStyle(.bordered) }
         #else

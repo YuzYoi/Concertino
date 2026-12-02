@@ -41,7 +41,7 @@ struct NetworkPage<Actions: View, Content: View>: View {
             }
             .frame(maxWidth: 650, alignment: .leading)
             .padding(.leading, DetailLayout.pageInset).padding(.trailing, DetailLayout.trailingControlCenter)
-            .padding(.top, 20).padding(.bottom, 32)
+            .padding(.top, DetailLayout.pageTopInset).padding(.bottom, 32)
             .frame(maxWidth: .infinity)
         }
     }

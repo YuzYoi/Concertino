@@ -3,6 +3,7 @@ import ConcertinoCore
 
 enum DetailLayout {
     static let pageInset: CGFloat = 36
+    static let pageTopInset: CGFloat = 20
     // The refresh control and the network actions share a trailing centerline.
     static let trailingControlCenter: CGFloat = 30
     static let networkControlSize: CGFloat = 28
@@ -339,7 +340,7 @@ struct LibraryView: View {
                     }
                     section("Projects")
                     ForEach(projects) { project in
-                        let connected = store.desktopConnections[project.path] == .connected
+                        let connected = store.desktopConnections[project.path]?.isConnected == true
                         RailButton(icon: Image(systemName: "folder"), connected: connected, selected: store.route == .project(project.path),
                                    action: { store.select(.project(project.path)) }) {
                             VStack(alignment: .leading, spacing: 2) {
