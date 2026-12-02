@@ -945,6 +945,24 @@ private enum LibraryChecks {
         try check(relinked == second, "linking again after removal delivers a fresh reference")
     }
 
+    static func projectDisconnect() throws {
+        let config = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: config) }
+        let file = config.appendingPathComponent("config.json")
+        let id = UUID().uuidString.lowercased(), name = "concertino-" + id
+        let entry: [String: Any] = ["projectId": id, "enabled": true, "custom": "keep"]
+        let settings: [String: Any] = ["sidecars": [name: entry, "other": entry], "theme": "light"]
+        try JSONSerialization.data(withJSONObject: settings).write(to: file)
+        try DesktopProjectConnection.disable(id: id, in: config)
+        try DesktopProjectConnection.disable(id: id, in: config)
+        let updated = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? NSDictionary
+        var disabled = entry
+        disabled["enabled"] = false
+        let expected: NSDictionary = ["sidecars": [name: disabled, "other": entry], "theme": "light"]
+        try check(updated == expected, "Disconnect must change only the chosen project's enabled preference")
+    }
+
     static func linksAndHistory() throws {
         var pacific = Calendar(identifier: .gregorian)
         pacific.timeZone = TimeZone(identifier: "America/Los_Angeles")!
@@ -1077,6 +1095,7 @@ private enum LibraryChecks {
             try LibraryChecks.projectMembershipAndRecents()
             try LibraryChecks.linkCandidates()
             try LibraryChecks.linksAndHistory()
+            try LibraryChecks.projectDisconnect()
             try await LibraryChecks.localSmoke()
             print("Concertino checks passed.")
         } catch {
@@ -1095,5 +1114,6 @@ final class LibraryTests: XCTestCase {
     func testProjectMembershipAndRecents() throws { try LibraryChecks.projectMembershipAndRecents() }
     func testLinkCandidates() throws { try LibraryChecks.linkCandidates() }
     func testLinksAndHistory() throws { try LibraryChecks.linksAndHistory() }
+    func testProjectDisconnect() throws { try LibraryChecks.projectDisconnect() }
 }
 #endif

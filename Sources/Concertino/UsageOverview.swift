@@ -27,7 +27,7 @@ struct UsageOverview: View {
                 }
             }
             .frame(maxWidth: 650, alignment: .leading)
-            .padding(.horizontal, DetailLayout.pageInset).padding(.top, 20).padding(.bottom, 32)
+            .padding(.horizontal, DetailLayout.pageInset).padding(.top, DetailLayout.pageTopInset).padding(.bottom, 32)
             .frame(maxWidth: .infinity)
         }
     }

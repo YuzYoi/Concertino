@@ -85,7 +85,7 @@ struct SessionListView: View {
             VStack(alignment: .leading, spacing: 6) {
                 DetailPageTitle(
                     title: project?.name ?? lang.text("Chats"),
-                    icon: Image(systemName: project.map { $0.agents.count > 1 ? "link" : "folder" } ?? "bubble.left.and.bubble.right")
+                    icon: Image(systemName: project == nil ? "bubble.left.and.bubble.right" : "folder")
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if let project, !project.path.isEmpty {
@@ -95,11 +95,10 @@ struct SessionListView: View {
                     Text(lang.text("Conversations outside projects")).font(.callout).foregroundStyle(.secondary)
                 }
             }
-            HStack(spacing: 9) {
-                ForEach(agents, id: \.self) { agent in
-                    HStack(spacing: 4) { AgentIcon(agent: agent, size: 13); Text(agent.name) }
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+            if let project, !project.path.isEmpty {
+                DesktopConnectionRow(path: project.path, agents: agents)
+            } else {
+                SessionAgentBadges(agents: agents)
             }
             HStack(spacing: 7) {
                 LibrarySearchField(label: project == nil ? "Search Chats by title or ID" : "Search this project by session title or ID",
@@ -127,7 +126,7 @@ struct SessionListView: View {
             }
         }.frame(maxWidth: .infinity)
             .padding(.leading, DetailLayout.pageInset).padding(.trailing, trailingInset)
-            .padding(.top, 18).padding(.bottom, 18)
+            .padding(.top, DetailLayout.pageTopInset).padding(.bottom, 18)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }

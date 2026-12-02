@@ -1,0 +1,111 @@
+import CryptoKit
+import Darwin
+import Foundation
+
+public enum DesktopProjectConnection: Equatable, Sendable {
+    case missing, conflict, available(String), offline(String), update(String), connected(String)
+
+    public var isConnected: Bool {
+        if case .connected = self { return true }
+        return false
+    }
+
+    public static func revision(of helper: URL?) -> String? {
+        guard let helper, let data = try? Data(contentsOf: helper) else { return nil }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    public static func status(path: String, revision: String?) -> Self {
+        statuses(paths: [path], revision: revision)[path] ?? .missing
+    }
+
+    public static func statuses(paths: [String], revision: String?) -> [String: Self] {
+        guard !paths.isEmpty else { return [:] }
+        let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/antigravity")
+        let enabled = DesktopAgentTurn.configuredProjects()
+        var projects: [String: [AntigravitySource.FolderConfig]] = [:]
+        for project in AntigravitySource.folderProjects(at: root) where UUID(uuidString: project.id) != nil {
+            for folder in Set(project.folders) { projects[folder, default: []].append(project) }
+        }
+        return paths.reduce(into: [:]) { states, path in
+            let matches = canonicalRoot(path).flatMap { projects[$0] } ?? []
+            states[path] = resolve(matches, enabled: enabled, root: root, revision: revision)
+        }
+    }
+
+    private static func resolve(_ matches: [AntigravitySource.FolderConfig], enabled: Set<String>, root: URL, revision: String?) -> Self {
+        let configured = matches.filter { enabled.contains($0.id) }
+        let candidates = configured.isEmpty ? matches.filter { $0.sidecar == nil || $0.sidecar?.sidecarId == "concertino-" + $0.id } : configured
+        guard !matches.isEmpty else { return .missing }
+        guard candidates.count == 1, let project = candidates.first else { return .conflict }
+        let id = project.id
+        let name = "concertino-" + id
+        guard project.sidecar == nil || project.sidecar?.sidecarId == name else { return .conflict }
+        guard !configured.isEmpty else { return .available(id) }
+        let script = root.deletingLastPathComponent().appendingPathComponent("config/sidecars/" + name + "/bridge.py")
+        if let revision, Self.revision(of: script) != revision { return .update(id) }
+        guard project.sidecar?.sidecarId == name else { return .offline(id) }
+        do {
+            let liveRevision = try DesktopAgentTurn.checkWorker(project: id)
+            return revision == nil || liveRevision == revision ? .connected(id) : .offline(id)
+        } catch { return .offline(id) }
+    }
+
+    public static func setEnabled(_ enabled: Bool, path: String, id: String, helper: URL) throws {
+        guard UUID(uuidString: id) != nil else { throw SourceError.unavailable("Invalid project ID.") }
+        // Installation can keep reconciling the binding for several seconds. Finish it
+        // before applying a disconnect from another Concertino process.
+        try SessionLinks.withLock(at: SessionLinks.supportDirectory.appendingPathComponent("ProjectConnections/" + id)) {
+            let current = status(path: path, revision: revision(of: helper))
+            if current == (enabled ? .connected(id) : .available(id)) { return }
+            guard [.available(id), .connected(id), .update(id), .offline(id)].contains(current) else {
+                throw SourceError.unavailable("The Antigravity project has changed.")
+            }
+            if enabled {
+                try install(path: path, id: id, helper: helper)
+            } else {
+                let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/config")
+                try disable(id: id, in: config)
+            }
+        }
+    }
+
+    private static func install(path: String, id: String, helper: URL) throws {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        task.arguments = [helper.path, "install", id, "--folder", path]
+        task.standardInput = FileHandle.nullDevice
+        task.standardOutput = FileHandle.nullDevice
+        let errors = Pipe()
+        task.standardError = errors
+        try task.run()
+        let details = errors.fileHandleForReading.readDataToEndOfFile()
+        task.waitUntilExit()
+        // Exit 2 means configuration was saved while the desktop runtime was offline.
+        guard [0, 2].contains(task.terminationStatus) else {
+            throw SourceError.unavailable(String(decoding: details, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+    }
+
+    static func disable(id: String, in config: URL) throws {
+        // Coordinate the read/modify/write with DesktopSidecar.py's installer.
+        let fd = open(config.appendingPathComponent(".concertino-sidecars.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw SourceError.unavailable("Could not open the project connection settings.") }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX) == 0 else { throw SourceError.unavailable("Could not lock the project connection settings.") }
+        let file = config.appendingPathComponent("config.json")
+        let original = try Data(contentsOf: file)
+        let name = "concertino-" + id
+        guard var settings = try JSONSerialization.jsonObject(with: original) as? [String: Any],
+              var sidecars = settings["sidecars"] as? [String: Any],
+              var entry = sidecars[name] as? [String: Any], entry["projectId"] as? String == id else {
+            throw SourceError.unavailable("The Antigravity project has changed.")
+        }
+        entry["enabled"] = false
+        sidecars[name] = entry
+        settings["sidecars"] = sidecars
+        let updated = try JSONSerialization.data(withJSONObject: settings, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        guard try Data(contentsOf: file) == original else { throw SourceError.unavailable("The Antigravity settings have changed.") }
+        try updated.write(to: file, options: .atomic)
+    }
+}

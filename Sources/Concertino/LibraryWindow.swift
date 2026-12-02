@@ -3,6 +3,7 @@ import ConcertinoCore
 
 enum DetailLayout {
     static let pageInset: CGFloat = 36
+    static let pageTopInset: CGFloat = 20
     // The refresh control and the network actions share a trailing centerline.
     static let trailingControlCenter: CGFloat = 30
     static let networkControlSize: CGFloat = 28
@@ -159,6 +160,7 @@ struct LibrarySearchField: View {
 
 private struct RailButton<Content: View>: View {
     let icon: Image
+    var connected = false
     var selected = false
     let action: () -> Void
     @ViewBuilder let content: () -> Content
@@ -170,6 +172,13 @@ private struct RailButton<Content: View>: View {
                 icon.resizable().interpolation(.high).scaledToFit()
                     .frame(width: 16, height: 16)
                     .frame(width: 18, height: 18)
+                    .overlay(alignment: .bottomTrailing) {
+                        if connected {
+                            Circle().fill(.green).frame(width: 6, height: 6)
+                                .background(Circle().stroke(Surface.paper, lineWidth: 2))
+                                .offset(x: 1, y: 1)
+                        }
+                    }
                     .accessibilityHidden(true)
                 content()
                 Spacer(minLength: 0)
@@ -331,7 +340,8 @@ struct LibraryView: View {
                     }
                     section("Projects")
                     ForEach(projects) { project in
-                        RailButton(icon: Image(systemName: "folder"), selected: store.route == .project(project.path),
+                        let connected = store.desktopConnections[project.path]?.isConnected == true
+                        RailButton(icon: Image(systemName: "folder"), connected: connected, selected: store.route == .project(project.path),
                                    action: { store.select(.project(project.path)) }) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(project.name).lineLimit(1)
@@ -340,6 +350,7 @@ struct LibraryView: View {
                                 }
                             }
                         }.help(displayPath(project.path))
+                            .accessibilityValue(connected ? lang.text("Connected") : "")
                     }
                     if searching.isEmpty || lang.text("Chats").localizedCaseInsensitiveContains(searching) {
                         RailButton(icon: Image(systemName: "bubble.left.and.bubble.right"), selected: store.route == .chats,
@@ -420,6 +431,13 @@ struct LibraryView: View {
             sidebarToggle.offset(x: sidebar ? railWidth - 12 - toggleWidth : collapsedToggleLeading)
         }
         .background { NativeGlass().allowsHitTesting(false).accessibilityHidden(true) }
+        .task(id: store.libraryVisible ? store.library.projects.map(\.path) : []) {
+            guard store.libraryVisible, !store.library.projects.isEmpty else { return }
+            while !Task.isCancelled {
+                await store.refreshDesktopConnections()
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            }
+        }
         .ignoresSafeArea(.container, edges: .top)
         .sheet(isPresented: $store.settingsPresented) { SettingsView() }
         .background {

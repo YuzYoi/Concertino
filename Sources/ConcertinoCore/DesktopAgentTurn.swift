@@ -8,8 +8,8 @@ enum DesktopAgentTurn {
         let prompt: String
         let model: String?
     }
-    private struct Ready: Decodable { let project: String; let modelSelection: Bool? }
-    private struct Result: Decodable { let exitCode: Int?; let error: String? }
+    private struct Ready: Decodable { let project: String; let revision: String?; let pid: Int32?; let modelSelection: Bool? }
+    private struct Result: Decodable { let exitCode: Int?; let error: String?; let retryable: Bool? }
     struct Acknowledgement {
         let uuid: String
         let prompt: String
@@ -29,15 +29,22 @@ enum DesktopAgentTurn {
     private static var root: URL { fm.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/antigravity") }
 
     static func configured(project: String) -> Bool {
-        guard UUID(uuidString: project) != nil else { return false }
+        configuredProjects().contains(project)
+    }
+
+    static func configuredProjects() -> Set<String> {
         struct Config: Decodable {
             struct Entry: Decodable { let enabled: Bool?; let projectId: String? }
             let sidecars: [String: Entry]?
         }
         let file = root.deletingLastPathComponent().appendingPathComponent("config/config.json")
         guard let data = try? Data(contentsOf: file),
-              let entry = (try? JSONDecoder().decode(Config.self, from: data))?.sidecars?["concertino-" + project] else { return false }
-        return entry.enabled == true && entry.projectId == project
+              let entries = (try? JSONDecoder().decode(Config.self, from: data))?.sidecars else { return [] }
+        return Set(entries.compactMap { name, entry in
+            guard entry.enabled == true, let id = entry.projectId, UUID(uuidString: id) != nil,
+                  name == "concertino-" + id else { return nil }
+            return id
+        })
     }
 
     static func desktopBody(_ uuid: String) -> URL {
@@ -67,24 +74,39 @@ enum DesktopAgentTurn {
         root.appendingPathComponent("sidecar_data/concertino-\(project)/data/concertino-turns")
     }
 
-    static func checkWorker(project: String, needsModelSelection: Bool = false) throws {
+    @discardableResult
+    static func checkWorker(project: String, needsModelSelection: Bool = false) throws -> String? {
         let queue = queue(for: project)
         let offline = SourceError.unavailable("The desktop sidecar is offline. Reopen Antigravity and retry the same request.")
-        guard let info = try? JSONDecoder().decode(Ready.self, from: Data(contentsOf: queue.appendingPathComponent("ready.json"))),
-              info.project == project else { throw offline }
-        if needsModelSelection && info.modelSelection != true {
-            throw SourceError.unavailable("Update the Concertino project sidecar before requesting a model.")
-        }
         let fd = open(queue.appendingPathComponent("worker.lock").path, O_RDONLY | O_CLOEXEC)
         guard fd >= 0 else { throw offline }
         defer { close(fd) }
         guard flock(fd, LOCK_SH | LOCK_NB) < 0, errno == EWOULDBLOCK else { throw offline }
+        guard let info = try? JSONDecoder().decode(Ready.self, from: Data(contentsOf: queue.appendingPathComponent("ready.json"))),
+              info.project == project, let pid = info.pid, pid > 0, kill(pid, 0) == 0 else { throw offline }
+        // Earlier bridges held the same lock but did not write their PID into it.
+        let owner = try FileHandle(fileDescriptor: fd, closeOnDealloc: false).readToEnd() ?? Data()
+        guard owner.isEmpty || String(decoding: owner, as: UTF8.self) == String(pid) else { throw offline }
+        if needsModelSelection && info.modelSelection != true {
+            throw SourceError.unavailable("Update the Concertino project sidecar before requesting a model.")
+        }
+        return info.revision
     }
 
     static func send(_ turn: Request, owner: String, request: String) throws -> Acknowledgement {
         let queue = queue(for: turn.project)
         func file(_ ext: String) -> URL { queue.appendingPathComponent("\(owner)_\(request).\(ext)") }
         func exists(_ ext: String) -> Bool { fm.fileExists(atPath: file(ext).path) }
+        if !exists("output"), let data = try? Data(contentsOf: file("result")),
+           let prior = try? JSONDecoder().decode(Result.self, from: data) {
+            // Older workers saved Python's agy-models failure verbatim and retained the claim.
+            let legacyCatalogError = prior.error?.range(of: #"^Command '\['[^']*/agy', 'models'\]' (returned non-zero exit status|timed out after)"#, options: .regularExpression) != nil
+            if prior.retryable == true || legacyCatalogError {
+                try checkWorker(project: turn.project, needsModelSelection: turn.model != nil)
+                if exists("claimed") { try fm.removeItem(at: file("claimed")) }
+                try fm.removeItem(at: file("result"))
+            }
+        }
         if !exists("result") {
             try checkWorker(project: turn.project, needsModelSelection: turn.model != nil)
             // Check in dispatch order so a simultaneous rename cannot hide the ticket.
