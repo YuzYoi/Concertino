@@ -238,10 +238,10 @@
 "Project not added" = "尚未添加项目";
 "Add this folder to Projects in Antigravity Desktop." = "请先在 Antigravity 桌面端的项目中添加此文件夹。";
 "Check this folder’s project and existing connection in Antigravity Desktop." = "请在 Antigravity 桌面端检查此文件夹的项目归属和已有连接。";
-"Start or continue Antigravity conversations in this project from Codex." = "从 Codex 发起或继续此项目中的 Antigravity 对话。";
+"Let Codex and Antigravity start or continue each other’s chats in this project." = "允许 Codex 与 Antigravity 在这个项目中为对方创建或继续对话。";
 "Connection failed." = "连接失败。";
 "Disconnect" = "断开连接";
-"Codex can start Antigravity Desktop chats in this project. Click to disconnect." = "Codex 可以在此项目中创建 Antigravity 桌面会话。点按可断开连接。";
+"Project connected. Each agent manages its own tool permissions. Click to disconnect." = "项目已连接。工具调用由各客户端授权。点按可断开连接。";
 "Connecting…" = "正在连接…";
 "Disconnecting…" = "正在断开…";
 "Could not connect %@." = "无法连接项目 %@。";

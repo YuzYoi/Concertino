@@ -238,10 +238,10 @@
 "Project not added" = "プロジェクト未追加";
 "Add this folder to Projects in Antigravity Desktop." = "Antigravity デスクトップのプロジェクトにこのフォルダを追加してください。";
 "Check this folder’s project and existing connection in Antigravity Desktop." = "Antigravity デスクトップでこのフォルダのプロジェクトと既存の接続を確認してください。";
-"Start or continue Antigravity conversations in this project from Codex." = "Codex からこのプロジェクトの Antigravity の会話を開始または再開できます。";
+"Let Codex and Antigravity start or continue each other’s chats in this project." = "このプロジェクトで Codex と Antigravity が互いに会話を作成・継続できるようにします。";
 "Connection failed." = "接続に失敗しました。";
 "Disconnect" = "接続を解除";
-"Codex can start Antigravity Desktop chats in this project. Click to disconnect." = "Codex からこのプロジェクトに Antigravity デスクトップの会話を作成できます。クリックで接続を解除します。";
+"Project connected. Each agent manages its own tool permissions. Click to disconnect." = "プロジェクトは接続済みです。ツールの利用は各アプリで許可します。クリックして切断します。";
 "Connecting…" = "接続中…";
 "Disconnecting…" = "切断中…";
 "Could not connect %@." = "%@ に接続できませんでした。";

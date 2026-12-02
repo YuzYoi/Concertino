@@ -238,10 +238,10 @@
 "Project not added" = "Project not added";
 "Add this folder to Projects in Antigravity Desktop." = "Add this folder to Projects in Antigravity Desktop.";
 "Check this folder’s project and existing connection in Antigravity Desktop." = "Check this folder’s project and existing connection in Antigravity Desktop.";
-"Start or continue Antigravity conversations in this project from Codex." = "Start or continue Antigravity conversations in this project from Codex.";
+"Let Codex and Antigravity start or continue each other’s chats in this project." = "Let Codex and Antigravity start or continue each other’s chats in this project.";
 "Connection failed." = "Connection failed.";
 "Disconnect" = "Disconnect";
-"Codex can start Antigravity Desktop chats in this project. Click to disconnect." = "Codex can start Antigravity Desktop chats in this project. Click to disconnect.";
+"Project connected. Each agent manages its own tool permissions. Click to disconnect." = "Project connected. Each agent manages its own tool permissions. Click to disconnect.";
 "Connecting…" = "Connecting…";
 "Disconnecting…" = "Disconnecting…";
 "Could not connect %@." = "Could not connect %@.";

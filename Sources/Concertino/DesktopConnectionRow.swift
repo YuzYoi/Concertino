@@ -26,7 +26,7 @@ struct DesktopConnectionRow: View {
     @EnvironmentObject private var store: AppStore
 
     private var state: DesktopProjectConnection? { store.desktopConnections[path] }
-    private let purpose = "Start or continue Antigravity conversations in this project from Codex."
+    private let purpose = "Let Codex and Antigravity start or continue each other’s chats in this project."
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -67,7 +67,7 @@ struct DesktopConnectionRow: View {
     private var hint: String {
         if let error = store.connectionErrors[path] { return lang.text(error) }
         switch state {
-        case .connected: return lang.text("Codex can start Antigravity Desktop chats in this project. Click to disconnect.")
+        case .connected: return lang.text("Project connected. Each agent manages its own tool permissions. Click to disconnect.")
         case .missing: return lang.text("Add this folder to Projects in Antigravity Desktop.")
         case .conflict: return lang.text("Check this folder’s project and existing connection in Antigravity Desktop.")
         default: return lang.text(purpose)

@@ -267,6 +267,12 @@ enum CodexSource {
     }
 
     static func messages(in session: Session) throws -> [Message] {
+        try transcript(in: session, turn: nil, answer: nil).messages
+    }
+
+    static func transcript(in session: Session, turn: String?, answer: String?) throws -> (messages: [Message], reply: Message?) {
+        var active: String?
+        var reply: Message?
         var messages: [Message] = []
         var lastWasItem: Bool?
         let item = Data("response_item".utf8), message = Data("\"message\"".utf8)
@@ -274,6 +280,11 @@ enum CodexSource {
         let userEvent = Data("user_message".utf8), agentEvent = Data("agent_message".utf8)
         try readLines(session.sourceFile) { line in
             let prefix = line.prefix(512)
+            if turn != nil && (prefix.range(of: Data("task_started".utf8)) != nil || prefix.range(of: Data("turn_context".utf8)) != nil),
+               let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+               let p = event["payload"] as? [String: Any],
+               event["type"] as? String == "turn_context" || p["type"] as? String == "task_started",
+               let id = p["turn_id"] as? String { active = id }
             let isItem = prefix.range(of: item) != nil && prefix.range(of: message) != nil &&
                 (prefix.range(of: user) != nil || prefix.range(of: assistant) != nil)
             let isEvent = prefix.range(of: eventMarker) != nil && (prefix.range(of: userEvent) != nil || prefix.range(of: agentEvent) != nil)
@@ -302,9 +313,10 @@ enum CodexSource {
                 return true
             }
             messages.append(Message(id: messages.count, isUser: isUser, text: text))
+            if let turn, active == turn, !isUser, text == answer { reply = messages.last }
             lastWasItem = fromItem
             return true
         }
-        return messages
+        return (messages, reply)
     }
 }

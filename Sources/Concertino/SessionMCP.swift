@@ -12,7 +12,7 @@ enum SessionMCP {
             "type": "object", "required": ["uri"], "additionalProperties": false,
             "properties": [
                 "uri": ["type": "string", "description": "The complete Concertino session link."],
-                "offset": ["type": "integer", "minimum": 0, "description": "Use reply_offset from a completed Antigravity turn to read its final reply directly, or next_offset from a preceding page."],
+                "offset": ["type": "integer", "minimum": 0, "description": "Use reply_offset from a completed agent turn to read its final reply directly, or next_offset from a preceding page."],
                 "limit": ["type": "integer", "minimum": 1, "maximum": 16000, "description": "Maximum characters in the page. Defaults to 10000."]
             ] as Object
         ] as Object,
@@ -49,7 +49,29 @@ enum SessionMCP {
         ]
     }
 
+    private static func codexTool(resume: Bool) -> Object {
+        var properties: Object = [
+            "prompt": ["type": "string", "description": "The user-authorized message for Codex."],
+            "request_id": ["type": "string", "format": "uuid", "description": "One fresh UUID per turn. Reuse it and the same arguments when polling."],
+            "caller_context": ["type": "string", "description": "The caller_context from this Antigravity conversation’s Concertino hook."],
+            "project_path": ["type": "string", "description": "Choose one of this chat’s project roots when there are multiple."],
+            "model": ["type": "string", "description": "Optional Codex model ID for this turn."],
+            "effort": ["type": "string", "description": "Optional reasoning effort supported by the selected Codex model."],
+            "wait_seconds": ["type": "integer", "minimum": 0, "maximum": 25] as Object
+        ]
+        if resume { properties["uri"] = ["type": "string", "description": "The paired concertino://session/codex/ link."] }
+        return [
+            "name": resume ? "continue_codex_session" : "create_codex_session",
+            "description": (resume ? "Continue the paired Codex Desktop chat in the same project." : "Create a Codex Desktop project chat and pair it with this Antigravity conversation.")
+                + " Poll running or syncing using the same request. Read the completed reply via read_session at reply_offset for reply_length characters (page at 16000).",
+            "inputSchema": ["type": "object", "additionalProperties": false, "properties": properties,
+                            "required": ["caller_context", "prompt", "request_id"] + (resume ? ["uri"] : [])] as Object,
+            "annotations": ["readOnlyHint": false, "openWorldHint": true, "idempotentHint": true]
+        ]
+    }
+
     static func run(client: Agent?) {
+        var host = client ?? MCPConnection.client(named: nil)
         var pending: Agent?
         var connection: MCPConnection?
         defer { withExtendedLifetime(connection) {} }
@@ -58,14 +80,15 @@ enum SessionMCP {
                 let reply: Object?
                 do {
                     let json = try JSONSerialization.jsonObject(with: Data(line.utf8), options: .fragmentsAllowed)
-                    reply = respond(json)
+                    reply = respond(json, client: host)
                     if let request = json as? Object, request["jsonrpc"] as? String == "2.0" {
                         switch request["method"] as? String {
                         case "initialize" where reply?["result"] != nil:
                             let params = request["params"] as? Object
                             let info = params?["clientInfo"] as? Object
                             if info?["name"] is String, params?["protocolVersion"] is String {
-                                pending = client ?? MCPConnection.client(named: info?["name"] as? String)
+                                host = host ?? MCPConnection.client(named: info?["name"] as? String)
+                                pending = host
                             }
                         case "notifications/initialized" where request["id"] == nil,
                              "tools/list" where reply?["result"] != nil,
@@ -88,7 +111,7 @@ enum SessionMCP {
         ["jsonrpc": "2.0", "id": id, "error": ["code": code, "message": message] as Object]
     }
 
-    private static func respond(_ input: Any) -> Object? {
+    private static func respond(_ input: Any, client: Agent?) -> Object? {
         guard let request = input as? Object, request["jsonrpc"] as? String == "2.0",
               let method = request["method"] as? String else { return rpcError(NSNull(), -32600, "Invalid request") }
         guard let id = request["id"] else { return nil }
@@ -102,7 +125,9 @@ enum SessionMCP {
                       "serverInfo": ["name": "concertino", "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"],
                       "instructions": "When the user asks about a concertino://session/ link, call read_session with that link to retrieve the referenced conversation."]
         case "ping": result = [:]
-        case "tools/list": result = ["tools": [readTool, linksTool, turnTool(resume: false), turnTool(resume: true)]]
+        case "tools/list":
+            let turns = client == .antigravity ? [codexTool(resume: false), codexTool(resume: true)] : [turnTool(resume: false), turnTool(resume: true)]
+            result = ["tools": [readTool, linksTool] + turns]
         case "tools/call":
             guard let name = params["name"] as? String, let arguments = params["arguments"] as? Object else { return rpcError(id, -32602, "Expected tool arguments") }
             do {
@@ -120,13 +145,21 @@ enum SessionMCP {
                 case "linked_sessions":
                     guard let uri = arguments["uri"] as? String, arguments.count == 1 else { return rpcError(id, -32602, "Expected only a session URI") }
                     data = try encoder.encode(SessionLinks.references(for: uri, in: SessionLinks.preferences))
-                case "create_antigravity_session", "continue_antigravity_session":
-                    let resume = name == "continue_antigravity_session"
+                case "create_antigravity_session", "continue_antigravity_session", "create_codex_session", "continue_codex_session":
+                    let reverse = name.hasSuffix("_codex_session")
+                    guard reverse == (client == .antigravity) else { return rpcError(id, -32602, "Invoke this tool from the other agent in its own project chat.") }
+                    let resume = name.hasPrefix("continue_")
                     var inputs = arguments
                     guard let wait = integer(inputs.removeValue(forKey: "wait_seconds"), default: 15), (0...25).contains(wait),
                           let fields = inputs as? [String: String], let prompt = fields["prompt"], let key = fields["request_id"],
                           Set(fields.keys).isSubset(of: ["prompt", "request_id", "caller_context", "project_path", "uri", "surface", "model", "effort"]),
-                          resume == (fields["uri"] != nil) else { return rpcError(id, -32602, "Invalid Antigravity turn arguments") }
+                          resume == (fields["uri"] != nil) else { return rpcError(id, -32602, "Invalid agent turn arguments") }
+                    if reverse {
+                        guard fields["caller_context"] != nil, fields["surface"] == nil else { return rpcError(id, -32602, "Expected the Antigravity caller_context and a desktop project turn.") }
+                        data = try encoder.encode(CodexWorkflow.run(prompt: prompt, requestID: key, callerContext: fields["caller_context"],
+                            projectPath: fields["project_path"], uri: fields["uri"], model: fields["model"], effort: fields["effort"], waitSeconds: wait))
+                        break
+                    }
                     data = try encoder.encode(AntigravityWorkflow.run(prompt: prompt, requestID: key, callerContext: fields["caller_context"],
                                                                       projectPath: fields["project_path"], uri: fields["uri"], surface: fields["surface"], model: fields["model"], effort: fields["effort"], waitSeconds: wait))
                 default: return rpcError(id, -32602, "Unknown tool")

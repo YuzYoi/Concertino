@@ -44,7 +44,10 @@ public struct MCPRegistration {
         if connect && (executable.path.hasPrefix("/Volumes/") || executable.path.contains("/AppTranslocation/")) {
             throw Problem.moveApp
         }
-        if agent == .codex { return try codex(connect: connect) }
+        if agent == .codex {
+            do { return try codex(connect: connect) }
+            catch is SourceError { throw Problem.client }
+        }
         let file = configFile(agent).resolvingSymlinksInPath()
         if connect {
             return try SessionLinks.withLock(at: file.deletingLastPathComponent()) {
@@ -93,21 +96,11 @@ public struct MCPRegistration {
 
     private func codex(connect: Bool) throws -> MCPRegistrationState {
         guard connect || FileManager.default.fileExists(atPath: configFile(.codex).path) else { return .missing }
-        var paths: [String] = []
-        for base in [home.appendingPathComponent("Applications").path, "/Applications"] {
-            paths.append(base + "/Codex.app/Contents/Resources/codex")
-            paths.append(base + "/ChatGPT.app/Contents/Resources/codex-cli/bin/codex")
-        }
-        paths += ["/opt/homebrew/bin/codex", "/usr/local/bin/codex"]
-        for directory in (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":") where directory.hasPrefix("/") {
-            paths.append(String(directory) + "/codex")
-        }
-        let installed = paths.first { FileManager.default.isExecutableFile(atPath: $0) }
-        guard let command = codexCommand ?? installed.map({ URL(fileURLWithPath: $0) }) else { throw Problem.noCodex }
+        guard let command = codexCommand ?? CodexAppServer.executable(home: home) else { throw Problem.noCodex }
         if connect {
             try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         }
-        let rpc = try CodexSettingsRPC(command: command, home: home, codexHome: codexHome)
+        let rpc = try CodexAppServer(command: command, home: home, codexHome: codexHome)
         defer { rpc.close() }
         _ = try rpc.request("initialize", ["clientInfo": ["name": "concertino_settings", "version": "1"]])
         try rpc.send(["method": "initialized"])
@@ -141,65 +134,5 @@ public struct MCPRegistration {
         case noCodex = "Install Codex or its CLI to connect."
         case client = "Codex could not read or update its settings."
         public var errorDescription: String? { rawValue }
-    }
-}
-
-/// Use the client's TOML reader and targeted writer so comments, credentials and
-/// unrelated settings never need to be serialized by Concertino.
-private final class CodexSettingsRPC {
-    private typealias Object = [String: Any]
-    private let process = Process()
-    private let input = Pipe()
-    private let output = Pipe()
-    private var buffered = Data()
-    private var id = 0
-
-    init(command: URL, home: URL, codexHome: URL) throws {
-        process.executableURL = command
-        process.arguments = ["app-server"]
-        process.currentDirectoryURL = home
-        var env = ProcessInfo.processInfo.environment
-        env["CODEX_HOME"] = codexHome.path
-        process.environment = env
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
-        try process.run()
-    }
-
-    func close() {
-        try? input.fileHandleForWriting.close()
-        if process.isRunning { process.terminate() }
-    }
-
-    func send(_ object: [String: Any]) throws {
-        try input.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: object) + Data([10]))
-    }
-
-    func request(_ method: String, _ params: [String: Any]) throws -> [String: Any] {
-        id += 1
-        try send(["id": id, "method": method, "params": params])
-        let deadline = ProcessInfo.processInfo.systemUptime + 6
-        let fd = output.fileHandleForReading.fileDescriptor
-        var bytes = [UInt8](repeating: 0, count: 16_384)
-        while ProcessInfo.processInfo.systemUptime < deadline {
-            if let end = buffered.firstIndex(of: 10) {
-                let line = buffered.prefix(upTo: end)
-                buffered.removeSubrange(...end)
-                guard let message = try JSONSerialization.jsonObject(with: line) as? Object,
-                      message["id"] as? Int == id else { continue }
-                guard let result = message["result"] as? Object else { throw MCPRegistration.Problem.client }
-                return result
-            }
-            var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-            let ready = poll(&event, 1, 250)
-            if ready == 0 || (ready < 0 && errno == EINTR) { continue }
-            guard ready > 0 else { break }
-            let count = Darwin.read(fd, &bytes, bytes.count)
-            guard count > 0, buffered.count + count <= 32 * 1024 * 1024 else { break }
-            buffered.append(contentsOf: bytes.prefix(count))
-        }
-        throw MCPRegistration.Problem.client
     }
 }

@@ -20,6 +20,10 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     static func main() {
         let arguments = Array(CommandLine.arguments.dropFirst())
+        if arguments.count == 3, arguments.first == "--codex-turn-worker" {
+            CodexWorkflow.work(owner: arguments[1], request: arguments[2])
+            return
+        }
         if arguments.count == 3, arguments.first == "--antigravity-turn-worker" {
             AntigravityWorkflow.work(owner: arguments[1], request: arguments[2])
             return

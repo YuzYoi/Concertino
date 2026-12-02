@@ -350,6 +350,8 @@ def check(bundle, home):
                 assert (turn["uri"], turn["surface"], turn["project_id"], turn["status"]) == (native_uri, "desktop", project_id, "completed"), turn
                 assert turn["observed_model"] == "Gemini 4 Neon (High)"
                 direct_reply(turn, 1 if name == create else 3, "answer")
+        from CodexWorkflowChecks import check_reverse
+        check_reverse(exe, env, home, project, native_uri)
         assert rpc(create, dict(first, effort="low"))["isError"]
         assert (home / "catalog-queries").read_text().splitlines() == ["models"] * 2
         # Once dispatch has begun even a catalog-like error must never cause another send.
