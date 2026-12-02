@@ -76,7 +76,6 @@ public enum AntigravityWorkflow {
 
         let job = storage.appendingPathComponent("Requests/\(source.uuid)/\(request)")
         let receipt = job.appendingPathComponent("receipt.json")
-        let failure = job.appendingPathComponent("error")
         if let surface, !["cli", "desktop"].contains(surface) { throw SourceError.unavailable("Unknown Antigravity surface.") }
         let surfaceFile = job.appendingPathComponent("surface")
         let selected = try SessionLinks.withLock(at: job) { () -> String in
@@ -112,8 +111,8 @@ public enum AntigravityWorkflow {
                     throw SourceError.unavailable("This request_id belongs to a different turn.")
                 }
             } else { try Data(fingerprint.utf8).write(to: key, options: .atomic) }
-            if !fm.fileExists(atPath: receipt.path) {
-                try AgentTurnWorker.start(ticket: ticket, job: job, owner: source.uuid, request: request, command: "--antigravity-turn-worker")
+            try AgentTurnWorker.start(ticket: ticket, job: job, owner: source.uuid, request: request, command: "--antigravity-turn-worker") {
+                if selected == "desktop" { _ = try connectedDesktopProject(for: root) }
             }
         }
         let deadline = ProcessInfo.processInfo.systemUptime + Double(waitSeconds)
@@ -124,7 +123,7 @@ public enum AntigravityWorkflow {
                                              projectPath: root, uri: turn.uri, projectID: turn.projectID, observedModel: turn.observedModel,
                                              replyOffset: turn.replyOffset, replyLength: turn.replyLength)
             }
-            if let reason = try? String(contentsOf: failure, encoding: .utf8) { throw SourceError.unavailable(reason) }
+            try AgentTurnWorker.checkFailure(in: job)
             if fm.fileExists(atPath: job.appendingPathComponent("syncing").path) || ProcessInfo.processInfo.systemUptime >= deadline { break }
             Thread.sleep(forTimeInterval: 0.1)
         } while true
@@ -190,12 +189,17 @@ public enum AntigravityWorkflow {
         }
     }
 
-    private static func finishDesktop(source: Session, request: String, job: URL, ticket: Ticket) throws {
-        let projects = AntigravitySource.projectPaths(at: agyRoot).filter { $0.value.contains(ticket.root) }
-        let configured = projects.keys.filter { DesktopAgentTurn.configured(project: $0) }
-        guard configured.count == 1, let project = configured.first else {
-            throw SourceError.unavailable("Enable the Concertino desktop sidecar for exactly one native project bound to this folder.")
+    private static func connectedDesktopProject(for root: String) throws -> String {
+        let projects = AntigravitySource.projectPaths(at: agyRoot).filter { $0.value.contains(root) }
+        let connected = DesktopAgentTurn.configuredProjects().intersection(projects.keys)
+        guard connected.count == 1, let project = connected.first else {
+            throw SourceError.unavailable("Connect exactly one Antigravity Desktop project for this folder in Concertino, then retry the same request.")
         }
+        return project
+    }
+
+    private static func finishDesktop(source: Session, request: String, job: URL, ticket: Ticket) throws {
+        let project = try connectedDesktopProject(for: ticket.root)
         let variant = ticket.selection?.desktopVariant
         let lock = ticket.target.map { "chat-" + $0 } ?? "desktop-create-" + source.uuid + "-" + request
         try SessionLinks.withLock(at: storage.appendingPathComponent("Locks/" + lock)) {

@@ -3,6 +3,11 @@ import Foundation
 
 final class CodexAppServer {
     typealias Object = [String: Any]
+    /// The app server rejected the request at admission, before dispatch.
+    struct Overloaded: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
     private let process = Process()
     private let input = Pipe()
     private let output = Pipe()
@@ -58,8 +63,11 @@ final class CodexAppServer {
             if try handleEvent(message) { continue }
             guard message["id"] as? Int == id else { continue }
             guard let result = message["result"] as? Object else {
-                let details = (message["error"] as? Object)?["message"] as? String ?? "Request failed."
-                throw SourceError.unavailable("Codex " + method + ": " + String(details.prefix(320)))
+                let error = message["error"] as? Object
+                let details = error?["message"] as? String ?? "Request failed."
+                let reason = "Codex " + method + ": " + String(details.prefix(320))
+                if error?["code"] as? Int == -32001 { throw Overloaded(message: reason) }
+                throw SourceError.unavailable(reason)
             }
             return result
         }

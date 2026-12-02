@@ -251,6 +251,11 @@ def check(bundle, home):
 
     args = {"surface": "cli", "model": "gemini-4-neon", "effort": "high", "request_id": str(uuid.uuid4()), "prompt": "fixture 👩🏽‍💻 e\u0301", "wait_seconds": 0}
     create = "create_antigravity_session"
+    first = {"model": "gemini-4-neon", "effort": "high", "request_id": str(uuid.uuid4()), "prompt": "Discuss " + str(uuid.uuid4()), "wait_seconds": 10}
+    for _ in range(5):
+        offline = rpc(create, dict(first, wait_seconds=0))
+        assert offline.get("isError") and "Connect exactly one" in offline["content"][0]["text"], offline
+    assert not (home / "desktop-launches").exists()
     result = rpc(create, args)
     assert not result.get("isError"), result
     assert json.loads(result["content"][0]["text"])["status"] == "running"
@@ -344,7 +349,6 @@ def check(bundle, home):
                 break
             time.sleep(0.05)
         native_uri = "concertino://session/antigravity/" + native_id
-        first = {"model": "gemini-4-neon", "effort": "high", "request_id": str(uuid.uuid4()), "prompt": "Discuss " + str(uuid.uuid4()), "wait_seconds": 10}
         second = {"model": "gemini-4-neon-high", "request_id": str(uuid.uuid4()), "prompt": "What did we discuss?", "uri": native_uri, "wait_seconds": 10}
         online = subprocess.run(installer, env=runtime, capture_output=True, text=True, timeout=20)
         assert online.returncode == 0 and "Enabled" in online.stdout, online
@@ -355,7 +359,16 @@ def check(bundle, home):
         old_ticket.with_suffix(".result").write_text(json.dumps({"error":
             "Command '[" + repr(str(cli)) + ", 'models']' returned non-zero exit status 7."}))
         (home / "catalog-offline").touch()
-        failure = rpc(create, first)
+        failure = rpc(create, dict(first, wait_seconds=0))
+        if not failure.get("isError"):
+            assert json.loads(failure["content"][0]["text"])["status"] == "running"
+            error = home / "Library/Application Support" / domain / "AgentTurns/Requests" / owner / first["request_id"] / "error"
+            for _ in range(150):
+                if error.exists():
+                    break
+                time.sleep(.05)
+            assert error.exists(), "worker did not record its failure"
+            failure = rpc(create, dict(first, wait_seconds=0))
         assert failure.get("isError") and "Retry this same request" in failure["content"][0]["text"], failure
         assert not (home / "desktop-launches").exists()
         for name, arguments in [(create, first), ("continue_antigravity_session", second)]:

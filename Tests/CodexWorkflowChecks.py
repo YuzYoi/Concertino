@@ -33,6 +33,12 @@ def fake_app_server():
         frame = json.loads(line)
         method, params = frame["method"], frame.get("params", {})
         event = None
+        if method in ("thread/start", "turn/start"):
+            refusal = home / ("reject-" + method.split("/")[0])
+            if refusal.exists():
+                refusal.unlink()
+                send({"id": frame["id"], "error": {"code": -32001, "message": "Server overloaded; retry later."}})
+                continue
         if method == "initialized":
             continue
         if method == "initialize":
@@ -54,6 +60,9 @@ def fake_app_server():
                     {"reasoningEffort": e} for e in ("low", "medium")]}]}
         elif method == "thread/start":
             (home / "thread-start-attempted").touch()
+            if (home / "drop-create-reply").exists():
+                (home / "drop-create-reply").unlink()
+                return
             assert state is None and Path(params["cwd"]).samefile(project) and params["projectId"] == "codex-project", (state, params, project)
             assert params.get("model") == "fixture-model"
             state = {"id": str(uuid.uuid4()), "cwd": str(project), "projectId": "codex-project", "turns": []}
@@ -171,6 +180,20 @@ def check_reverse(exe, env, home, project, source_uri):
     assert "project-model" in call(create, dict(implicit, request_id=str(uuid.uuid4()), effort="low"), expected_error=True)
     setting.unlink()
     assert not (home / "thread-start-attempted").exists() and not (home / "codex-test-state").exists()
+    # A dropped connection gives no evidence that a new chat was refused.
+    uncertain = dict(implicit, request_id=str(uuid.uuid4()))
+    (home / "drop-create-reply").touch()
+    assert "Lost contact" in call(create, uncertain, expected_error=True)
+    (home / "thread-start-attempted").unlink()
+    assert "before its ID was recorded" in call(create, uncertain, expected_error=True)
+    assert not (home / "thread-start-attempted").exists()
+
+    # The server explicitly rejected this request before creating a thread.
+    # The same request may be retried even if the server is busy more than once.
+    for _ in range(2):
+        (home / "reject-thread").touch()
+        assert "Server overloaded" in call(create, implicit, expected_error=True)
+        assert not (home / "thread-start-attempted").exists() and not (home / "codex-test-state").exists()
     assert call(create, dict(implicit, wait_seconds=0))["status"] == "running"
     first = call(create, implicit)
     assert first["status"] == "completed" and Path(first["project_path"]).samefile(project), first
@@ -182,6 +205,9 @@ def check_reverse(exe, env, home, project, source_uri):
         assert target in [p["uri"] for p in call("linked_sessions", {"uri": source})]
     follow = dict(args, request_id=str(uuid.uuid4()), uri=uri, effort="medium", prompt="Recall the marker.")
     call(resume, dict(follow, uri="concertino://session/codex/" + str(uuid.uuid4())), expected_error=True)
+    (home / "reject-turn").touch()
+    assert "Server overloaded" in call(resume, follow, expected_error=True)
+    assert len(json.loads((home / "codex-test-state").read_text())["turns"]) == 1
     (home / "lose-ack").touch()
     call(resume, follow, expected_error=True)
     second = call(resume, follow)

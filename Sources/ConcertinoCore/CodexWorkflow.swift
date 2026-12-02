@@ -73,8 +73,6 @@ public enum CodexWorkflow {
         let ticket = Ticket(prompt: prompt, root: root, target: target, model: model, effort: effort)
         let job = storage.appendingPathComponent("Requests/\(chat.uuid)/\(key)")
         let receipt = job.appendingPathComponent("receipt.json")
-        let failure = job.appendingPathComponent("failed")
-        let retryable = job.appendingPathComponent("error")
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let hash = Data(SHA256.hash(data: try encoder.encode(ticket)))
@@ -83,28 +81,14 @@ public enum CodexWorkflow {
             if fm.fileExists(atPath: input.path) {
                 guard try Data(contentsOf: input) == hash else { throw SourceError.unavailable("This request_id belongs to a different turn.") }
             } else { try hash.write(to: input, options: .atomic) }
-            try AgentTurnWorker.start(ticket: ticket, job: job, owner: chat.uuid, request: key, command: "--codex-turn-worker") {
-                ![receipt, failure, retryable].contains { fm.fileExists(atPath: $0.path) }
-            }
+            try AgentTurnWorker.start(ticket: ticket, job: job, owner: chat.uuid, request: key, command: "--codex-turn-worker")
         }
         let deadline = ProcessInfo.processInfo.systemUptime + Double(waitSeconds)
         repeat {
             if fm.fileExists(atPath: receipt.path) {
                 return try JSONDecoder().decode(AgentTurnStatus.self, from: Data(contentsOf: receipt))
             }
-            if fm.fileExists(atPath: failure.path) {
-                throw SourceError.unavailable(try String(contentsOf: failure, encoding: .utf8))
-            }
-            // Deliver a recoverable error before allowing the next same-ID retry
-            // to reconcile the original thread/turn with Codex.
-            if fm.fileExists(atPath: retryable.path) {
-                try SessionLinks.withLock(at: job) {
-                    guard fm.fileExists(atPath: retryable.path) else { return }
-                    let message = try String(contentsOf: retryable, encoding: .utf8)
-                    try fm.removeItem(at: retryable)
-                    throw SourceError.unavailable(message)
-                }
-            }
+            try AgentTurnWorker.checkFailure(in: job)
             if fm.fileExists(atPath: job.appendingPathComponent("syncing").path) || ProcessInfo.processInfo.systemUptime >= deadline { break }
             Thread.sleep(forTimeInterval: 0.1)
         } while true
@@ -228,6 +212,17 @@ public enum CodexWorkflow {
         try rpc.send(["method": "initialized"])
         let file = job.appendingPathComponent("progress.json")
         func save(_ value: Progress) throws { try JSONEncoder().encode(value).write(to: file, options: .atomic) }
+        func start(_ method: String, _ params: Object, marking flag: WritableKeyPath<Progress, Bool>) throws -> Object {
+            progress[keyPath: flag] = true
+            try save(progress)
+            do { return try rpc.request(method, params, timeout: 45) }
+            catch let error as CodexAppServer.Overloaded {
+                // Only a confirmed refusal is safe to retry. A missing reply may mean Codex acted.
+                progress[keyPath: flag] = false
+                try save(progress)
+                throw error
+            }
+        }
         let project = try matchingProject(rpc, root: ticket.root)
         guard progress.project == nil || progress.project == project else { throw SourceError.unavailable("The Codex project assignment changed.") }
         progress.project = project
@@ -281,9 +276,7 @@ public enum CodexWorkflow {
                 params["model"] = selectedModel
             }
             params["projectId"] = project
-            progress.creating = true
-            try save(progress)
-            let response = try rpc.request("thread/start", params, timeout: 45)
+            let response = try start("thread/start", params, marking: \.creating)
             guard let thread = response["thread"] as? Object, let raw = thread["id"] as? String, let id = UUID(uuidString: raw) else {
                 throw SourceError.unavailable("Codex did not return a conversation ID.")
             }
@@ -303,9 +296,7 @@ public enum CodexWorkflow {
         var turnParams: Object = ["threadId": target, "input": [["type": "text", "text": ticket.prompt]], "clientUserMessageId": request]
         turnParams["model"] = ticket.model
         turnParams["effort"] = ticket.effort
-        progress.submitting = true
-        try save(progress)
-        let result = try rpc.request("turn/start", turnParams, timeout: 45)
+        let result = try start("turn/start", turnParams, marking: \.submitting)
         guard let turn = (result["turn"] as? Object)?["id"] as? String else { throw SourceError.unavailable("Codex did not acknowledge the turn.") }
         progress.turn = turn
         try save(progress)
