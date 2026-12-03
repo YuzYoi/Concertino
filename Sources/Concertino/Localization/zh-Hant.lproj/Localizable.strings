@@ -275,3 +275,8 @@
 "Disabled" = "已停用";
 "Enable" = "啟用";
 "Concertino MCP is disabled in the %@ configuration." = "%@ 的設定中已停用 Concertino MCP。";
+"No apps" = "暫無應用程式";
+"Unidentified" = "未辨識";
+"App activity unavailable" = "暫時無法辨識應用程式";
+"No apps observed" = "暫未偵測到應用程式連線";
+"Apps using this VPS" = "使用此 VPS 的應用程式";

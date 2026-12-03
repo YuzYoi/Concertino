@@ -13,6 +13,7 @@ struct VPSRouteDiagram: View {
     let plan: VPSRoutePlan?
     let serverRoutes: [VPSServerRoute]
     let connections: [UInt16: VPSActivity]?
+    var applicationRates: [VPSApplicationRate]? = nil
     let lastReadings: [VPSRouteReading]
     let testing: Bool
     let loss: Double?
@@ -56,6 +57,7 @@ struct VPSRouteDiagram: View {
 
     var body: some View {
         let branches = inlets
+        let rowCount = max(branches.count, testing ? 1 : (applicationRates?.count ?? 0))
         let ports = branches.map { $0.port.flatMap(UInt16.init) }
         let live: [VPSActivity?] = branches.indices.map { index in
             guard branches[index].title != "SSH", let port = ports[index],
@@ -93,7 +95,9 @@ struct VPSRouteDiagram: View {
                         connection(tracks[index].tunnel, active: active == index || moving,
                                    dash: moving ? (activity == .receiving ? phase : -phase) : dash, connected: live[index] != nil)
                     }
-                    connection(https, active: active != nil, dash: dash)
+                    if testing {
+                        connection(https, active: active != nil, dash: dash).transition(.opacity)
+                    }
                     ForEach(liveFrames) { live in
                         if let point = live.frame.point {
                             RouteNote(note: live.frame.note, direction: live.id.direction).opacity(live.frame.opacity).position(point)
@@ -141,11 +145,6 @@ struct VPSRouteDiagram: View {
                         .scaleEffect(arrivalScale(at: .inlet, test: index == branchIndex ? frame : nil, live: liveFrames, inlet: index))
                         .position(point)
                     }
-                    RouteControl(title: "HTTPS", detail: lang.text("Transfers pass through the VPS to %@.", VPSTestTarget.host)) {
-                        Text(verbatim: "HTTPS").font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)
-                            .frame(minWidth: 32, minHeight: 18)
-                    }
-                    .position(x: (graph.vps.x + graph.target.x) / 2, y: graph.vps.y - 10)
                     device("Concertino", detail: macDetail, center: graph.mac, width: graph.labelWidth,
                            scale: arrivalScale(at: .mac, test: frame, live: liveFrames)) {
                         if let computer = Self.computer {
@@ -158,20 +157,35 @@ struct VPSRouteDiagram: View {
                            center: graph.vps, width: graph.labelWidth, scale: arrivalScale(at: .vps, test: frame, live: liveFrames)) {
                         Image(systemName: "server.rack").font(.system(size: 17, weight: .medium)).foregroundStyle(.teal)
                     }
-                    device("Cloudflare", detail: lang.text("Test target") + "\n" + VPSTestTarget.host,
-                           center: graph.target, width: graph.labelWidth, scale: frame?.scale(at: .target) ?? 1) {
-                        if let logo = SiteIcons.images["cloudflare"] {
-                            Image(nsImage: logo).resizable().interpolation(.high).scaledToFit()
-                                .frame(width: 19, height: 19).clipShape(RoundedRectangle(cornerRadius: 4))
-                        } else {
-                            Image(systemName: "network").font(.system(size: 17)).foregroundStyle(.orange)
+                    if testing {
+                        Group {
+                            RouteControl(title: "HTTPS", detail: lang.text("Transfers pass through the VPS to %@.", VPSTestTarget.host)) {
+                                Text(verbatim: "HTTPS").font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)
+                                    .frame(minWidth: 32, minHeight: 18)
+                            }
+                            .position(x: (graph.vps.x + graph.target.x) / 2, y: graph.vps.y - 10)
+                            device("Cloudflare", detail: lang.text("Test target") + "\n" + VPSTestTarget.host,
+                                   center: graph.target, width: graph.labelWidth, scale: frame?.scale(at: .target) ?? 1) {
+                                if let logo = SiteIcons.images["cloudflare"] {
+                                    Image(nsImage: logo).resizable().interpolation(.high).scaledToFit()
+                                        .frame(width: 19, height: 19).clipShape(RoundedRectangle(cornerRadius: 4))
+                                } else {
+                                    Image(systemName: "network").font(.system(size: 17)).foregroundStyle(.orange)
+                                }
+                            }
                         }
+                        .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: 4)))
                     }
                 }
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             }
+            if !testing {
+                ApplicationOutlets(apps: applicationRates, graph: graph)
+                    .transition(reduceMotion ? .identity : .opacity)
+            }
         }
-        .frame(height: max(65, CGFloat(branches.count - 1) * RouteLayout.pitch + 33))
+        .frame(height: max(65, CGFloat(rowCount - 1) * RouteLayout.pitch + 45))
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: testing)
         .onChange(of: flow, initial: true) { _, next in playback.switchTo(next, at: Date()) }
         .onChange(of: notes, initial: true) { _, next in
             let now = Date()
@@ -247,6 +261,14 @@ private struct RouteLayout {
         return RouteTrack(edges: [incoming, outgoing, https])
     }
 
+    func outlet(_ index: Int, count: Int) -> CGPoint {
+        CGPoint(x: target.x, y: target.y + (CGFloat(index) - CGFloat(count - 1) / 2) * Self.pitch)
+    }
+
+    func outletEdge(to point: CGPoint) -> RouteEdge {
+        RouteEdge(from: port(vps, 14.5), to: port(point, -14.5))
+    }
+
     var https: RouteEdge { RouteEdge(from: port(vps, 14.5), to: port(target, -14.5)) }
 
     private func port(_ center: CGPoint, _ inset: CGFloat) -> CGPoint {
@@ -308,6 +330,7 @@ private enum RouteNode: Int { case mac, inlet, vps, target }
 
 private struct RouteTrack {
     let edges: [RouteEdge]
+    var origin: RouteNode = .mac
     private static let speed: CGFloat = 62
     private static let handoff = 0.28
     var tunnel: Path {
@@ -327,7 +350,7 @@ private struct RouteTrack {
     }
 
     func frame(at age: TimeInterval, forward: Bool, through end: RouteNode, opacity: Double = 1) -> Frame {
-        let segments = edges.prefix(end.rawValue)
+        let segments = edges.prefix(end.rawValue - origin.rawValue)
         let cycle = segments.reduce(0) { $0 + $1.length / Self.speed + Self.handoff }
         var elapsed = age.truncatingRemainder(dividingBy: cycle)
         for step in segments.indices {
@@ -346,7 +369,7 @@ private struct RouteTrack {
             }
             elapsed -= travel
             if elapsed < Self.handoff {
-                let node = RouteNode(rawValue: forward ? index + 1 : index)
+                let node = RouteNode(rawValue: origin.rawValue + (forward ? index + 1 : index))
                 let lift = sin(.pi * elapsed / Self.handoff)
                 let amplitude = node == .inlet ? 0.055 : 0.085
                 return Frame(node: node, lift: amplitude * lift * lift * opacity)
@@ -354,6 +377,104 @@ private struct RouteTrack {
             elapsed -= Self.handoff
         }
         return Frame()
+    }
+}
+
+/// Apps at the right are local consumers of this exit: downloads move toward the app.
+private struct ApplicationOutlets: View {
+    let apps: [VPSApplicationRate]?
+    let graph: RouteLayout
+    @Environment(\.appLanguage) private var lang
+    var body: some View {
+        let outlets = apps ?? []
+        ZStack(alignment: .topLeading) {
+            if outlets.isEmpty {
+                let label = lang.text(apps == nil ? "App activity unavailable" : "No apps observed")
+                Image(systemName: "app.dashed").foregroundStyle(.tertiary)
+                    .accessibilityLabel(label).help(label)
+                    .position(graph.target)
+                Text(verbatim: lang.text(apps == nil ? "Unidentified" : "No apps")).font(.caption).foregroundStyle(.secondary)
+                    .position(x: graph.target.x, y: graph.target.y + 21)
+            }
+            ForEach(Array(outlets.enumerated()), id: \.element.id) { index, app in
+                let point = graph.outlet(index, count: outlets.count)
+                ApplicationOutlet(app: app, point: point, edge: graph.outletEdge(to: point), width: graph.labelWidth)
+            }
+        }.frame(width: graph.size.width, height: graph.size.height, alignment: .topLeading)
+    }
+}
+
+private struct ApplicationOutlet: View {
+    let app: VPSApplicationRate
+    let point: CGPoint
+    let edge: RouteEdge
+    let width: CGFloat
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var starts: [VPSTransferFlow.Direction: Date] = [:]
+    @ViewState private var showing = false
+    private var title: String {
+        URL(fileURLWithPath: app.bundlePath).deletingPathExtension().lastPathComponent
+    }
+    private func rate(_ value: Double) -> String {
+        VPSByteRate.formatted(value, locale: lang.locale)
+    }
+
+    var body: some View {
+        let direction = app.rate.activity
+        let track = RouteTrack(edges: [edge], origin: .vps)
+        ZStack(alignment: .topLeading) {
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: direction.isEmpty || reduceMotion)) { clock in
+                let phase = reduceMotion ? 0 : (clock.date.timeIntervalSinceReferenceDate * 10).truncatingRemainder(dividingBy: 7)
+                ZStack(alignment: .topLeading) {
+                    edge.path.stroke(direction.isEmpty ? Color.secondary : .primary, style:
+                        StrokeStyle(lineWidth: 1, lineCap: .round, dash: direction.isEmpty ? [] : [3, 4],
+                                    dashPhase: direction == .sending ? phase : -phase))
+                    ForEach([VPSTransferFlow.Direction.download, .upload], id: \.self) { way in
+                        if direction.contains(way == .upload ? .sending : .receiving), let start = starts[way] {
+                            if reduceMotion {
+                                Image(systemName: way == .upload ? "chevron.left" : "chevron.right")
+                                    .font(.system(size: 8, weight: .bold)).foregroundStyle(TransferColor(direction: way))
+                                    .position(edge.point(at: way == .upload ? 0.4 : 0.6))
+                            } else {
+                                let frame = track.frame(at: max(0, clock.date.timeIntervalSince(start)),
+                                                        forward: way == .download, through: .target)
+                                if let location = frame.point {
+                                    RouteNote(note: frame.note, direction: way).opacity(frame.opacity).position(location)
+                                }
+                            }
+                        }
+                    }
+                }
+            }.allowsHitTesting(false).accessibilityHidden(true)
+            Button { showing.toggle() } label: {
+                VStack(spacing: 3) {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: app.bundlePath))
+                        .resizable().interpolation(.high).scaledToFit()
+                        .frame(width: 24, height: 24).frame(width: 30, height: 28)
+                    Text(verbatim: title).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8).truncationMode(.tail)
+                        .frame(width: width, height: 13)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel(lang.text("Apps using this VPS") + " · " + title)
+                .help(title)
+                .popover(isPresented: $showing) { details }
+                .position(x: point.x, y: point.y + 8)
+        }
+        .onChange(of: direction, initial: true) { _, next in
+            let now = Date()
+            starts = starts.filter { next.contains($0.key == .upload ? .sending : .receiving) }
+            if next.contains(.sending), starts[.upload] == nil { starts[.upload] = now }
+            if next.contains(.receiving), starts[.download] == nil { starts[.download] = now }
+        }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(lang.text("Apps using this VPS")).fontWeight(.semibold)
+            Text(verbatim: title)
+            Text(verbatim: "↓ " + rate(app.rate.download) + "   ↑ " + rate(app.rate.upload))
+                .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+        }.padding(12)
     }
 }
 

@@ -275,3 +275,8 @@
 "Disabled" = "無効";
 "Enable" = "有効にする";
 "Concertino MCP is disabled in the %@ configuration." = "%@ の設定で Concertino MCP が無効になっています。";
+"No apps" = "アプリなし";
+"Unidentified" = "未識別";
+"App activity unavailable" = "アプリの接続状況を取得できません";
+"No apps observed" = "アプリの接続はありません";
+"Apps using this VPS" = "この VPS を使用するアプリ";

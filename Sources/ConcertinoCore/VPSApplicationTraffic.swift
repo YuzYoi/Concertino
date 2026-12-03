@@ -1,0 +1,173 @@
+import Darwin
+import Foundation
+
+/// The two endpoints of the application's connection to the local proxy (or a TUN destination).
+struct VPSClientSocket: Hashable {
+    let source: VPSPeer
+    let destination: VPSPeer
+}
+
+public struct VPSApplicationRate: Identifiable, Equatable, Sendable {
+    public let bundlePath: String
+    public var id: String { bundlePath }
+    public let rate: VPSByteRate
+
+    public init(bundlePath: String, rate: VPSByteRate) {
+        self.bundlePath = bundlePath
+        self.rate = rate
+    }
+
+    public static func matching(_ routes: Set<String>, in applications: [String: [String: VPSByteRate]]) -> [Self] {
+        var totals: [String: VPSByteRate] = [:]
+        for name in routes {
+            for (path, rate) in applications[name] ?? [:] {
+                totals[path, default: VPSByteRate()].upload += rate.upload
+                totals[path, default: VPSByteRate()].download += rate.download
+            }
+        }
+        return totals.map { VPSApplicationRate(bundlePath: $0.key, rate: $0.value) }
+            .sorted { $0.bundlePath < $1.bundlePath }
+    }
+}
+
+public struct VPSApplicationSnapshot: Sendable {
+    private struct Metadata: Decodable {
+        let network: String?
+        let type: String?
+        let processPath: String?
+        let sourceIP, sourcePort, inboundIP, inboundPort, destinationIP, destinationPort: String?
+
+        var clientSocket: VPSClientSocket? {
+            guard network?.lowercased() == "tcp", let ip = sourceIP.flatMap(VPSDiagnostics.numericAddress),
+                  let port = sourcePort.flatMap(UInt16.init) else { return nil }
+            let tun = type?.lowercased() == "tun"
+            guard let remote = (tun ? destinationIP : inboundIP).flatMap(VPSDiagnostics.numericAddress),
+                  let remotePort = (tun ? destinationPort : inboundPort).flatMap(UInt16.init) else { return nil }
+            return VPSClientSocket(source: VPSPeer(address: ip, port: port),
+                                   destination: VPSPeer(address: remote, port: remotePort))
+        }
+    }
+
+    private struct Entry: Decodable {
+        let id: String
+        let chains: [String]
+        let metadata: Metadata
+        let upload, download: UInt64
+        let start: StartTime?
+    }
+
+    private struct StartTime: Decodable {
+        let date: Date?
+
+        init(from decoder: Decoder) throws {
+            guard let text = try? decoder.singleValueContainer().decode(String.self) else { date = nil; return }
+            date = (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text))
+                ?? (try? Date.ISO8601FormatStyle().parse(text))
+        }
+    }
+
+    private struct Response: Decodable {
+        let connections: [Entry]
+        private enum CodingKeys: String, CodingKey { case connections }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            // Mihomo can encode its empty list as null. A missing key is an invalid response.
+            connections = try fields.decode([Entry]?.self, forKey: .connections) ?? []
+        }
+    }
+    private struct Connection: Sendable {
+        let route, bundle: String
+        let upload, download: UInt64
+        let startedAt: Date?
+    }
+    private let connections: [String: Connection]
+    private let observedIDs: Set<String>
+    private let time: TimeInterval
+    private let requestStartedAt: Date
+    private let sampledAt: Date
+
+    static func applicationBundle(for path: String) -> String? {
+        guard path.hasPrefix("/"), !path.hasPrefix("/System/Library/"),
+              !path.hasPrefix("/Library/Apple/"), !path.hasPrefix("/System/Volumes/Preboot/Cryptexes/OS/System/Library/"),
+              let end = path.range(of: ".app/")?.upperBound else { return nil }
+        let binary = (path as NSString).lastPathComponent.lowercased()
+        guard !["verge-mihomo", "mihomo", "clash", "clash-meta", "sing-box"].contains(binary) else { return nil }
+        // A Chrome Helper.app nested in Google Chrome.app belongs to the outer, user-facing app.
+        return String(path[..<path.index(before: end)])
+    }
+
+    static func processPath(_ pid: Int32) -> String? {
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+        return String(cString: buffer)
+    }
+
+    init?(data: Data, sockets: VPSSocketSnapshot?, time: TimeInterval = ProcessInfo.processInfo.systemUptime,
+          requestStartedAt: Date? = nil, sampledAt: Date = Date(),
+          resolve: (Int32) -> String? = Self.processPath) {
+        guard let response = try? JSONDecoder().decode(Response.self, from: data) else { return nil }
+        var result: [String: Connection] = [:]
+        var paths: [Int32: String] = [:]
+        for entry in response.connections {
+            // Mihomo reports the concrete outbound first, followed by its selection groups.
+            guard let route = entry.chains.first, !["DIRECT", "REJECT", "REJECT-DROP", "PASS"].contains(route) else { continue }
+            var path = entry.metadata.processPath ?? ""
+            if path.isEmpty, let socket = entry.metadata.clientSocket, let pid = sockets?.owners[socket], pid > 0 {
+                if paths[pid] == nil { paths[pid] = resolve(pid) ?? "" }
+                path = paths[pid] ?? ""
+            }
+            guard let bundle = Self.applicationBundle(for: path) else { continue }
+            result[entry.id] = Connection(route: route, bundle: bundle, upload: entry.upload, download: entry.download,
+                                          startedAt: entry.start?.date)
+        }
+        self.time = time
+        self.requestStartedAt = requestStartedAt ?? sampledAt
+        self.sampledAt = sampledAt
+        self.connections = result
+        self.observedIDs = Set(response.connections.map(\.id))
+    }
+
+    private func byteDelta(for id: String, connection: Connection, since previous: Self) -> (upload: UInt64, download: UInt64) {
+        if let old = previous.connections[id] {
+            guard old.route == connection.route, old.bundle == connection.bundle else { return (0, 0) }
+            return (connection.upload - min(connection.upload, old.upload), connection.download - min(connection.download, old.download))
+        }
+        // A previously unidentifiable or direct connection may only now have an app or VPS route.
+        guard !previous.observedIDs.contains(id), let start = connection.startedAt,
+              start > previous.requestStartedAt, start <= sampledAt else { return (0, 0) }
+        return (connection.upload, connection.download)
+    }
+
+    public func rates(since previous: Self?) -> [String: [String: VPSByteRate]] {
+        var result: [String: [String: VPSByteRate]] = [:]
+        let interval = previous.map { time - $0.time } ?? 0
+        for (id, current) in connections {
+            var rate = result[current.route]?[current.bundle] ?? VPSByteRate()
+            if let previous, interval > 0 {
+                let bytes = byteDelta(for: id, connection: current, since: previous)
+                rate.upload += Double(bytes.upload) / interval
+                rate.download += Double(bytes.download) / interval
+            }
+            result[current.route, default: [:]][current.bundle] = rate
+        }
+        return result
+    }
+}
+
+extension VPSDiagnostics {
+    public static func applicationConnections(sockets: VPSSocketSnapshot?) async -> VPSApplicationSnapshot? {
+        let name = "verge-mihomo.sock"
+        let paths = ["/var/run/clash-verge-service/users/\(getuid())/" + name,
+                     FileManager.default.temporaryDirectory.appendingPathComponent(name).path]
+        for path in paths {
+            guard (try? FileManager.default.attributesOfItem(atPath: path)[.type] as? FileAttributeType) == .typeSocket else { continue }
+            let args = ["--disable", "--silent", "--fail", "--noproxy", "*", "--max-time", "2", "--max-filesize", "16777216",
+                        "--unix-socket", path, "http://localhost/connections"]
+            let requestedAt = Date()
+            if let (code, body) = await run("/usr/bin/curl", args, timeout: 3), code == 0,
+               let snapshot = VPSApplicationSnapshot(data: Data(body.utf8), sockets: sockets, requestStartedAt: requestedAt) { return snapshot }
+        }
+        return nil
+    }
+}
