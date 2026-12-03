@@ -3,7 +3,22 @@ import Darwin
 import Foundation
 
 public enum DesktopProjectConnection: Equatable, Sendable {
-    case missing, conflict, available(String), offline(String), update(String), connected(String)
+    case missing, conflict, recoverable(String), available(String), offline(String), update(String), connected(String)
+
+    public var unavailableReason: String? {
+        switch self {
+        case .missing: return "Add this folder to Projects in Antigravity Desktop."
+        case .conflict: return "Check this folder’s project and existing connection in Antigravity Desktop."
+        default: return nil
+        }
+    }
+
+    func connectionTarget() throws -> String {
+        switch self {
+        case .recoverable(let id), .available(let id), .offline(let id), .update(let id), .connected(let id): return id
+        default: throw SourceError.unavailable(unavailableReason ?? "The Antigravity project has changed.")
+        }
+    }
 
     public var isConnected: Bool {
         if case .connected = self { return true }
@@ -33,10 +48,18 @@ public enum DesktopProjectConnection: Equatable, Sendable {
         }
     }
 
-    private static func resolve(_ matches: [AntigravitySource.FolderConfig], enabled: Set<String>, root: URL, revision: String?) -> Self {
+    static func resolve(_ matches: [AntigravitySource.FolderConfig], enabled: Set<String>, root: URL, revision: String?) -> Self {
         let configured = matches.filter { enabled.contains($0.id) }
         let candidates = configured.isEmpty ? matches.filter { $0.sidecar == nil || $0.sidecar?.sidecarId == "concertino-" + $0.id } : configured
         guard !matches.isEmpty else { return .missing }
+        if candidates.isEmpty, matches.count == 1, let copy = matches.first,
+           let name = copy.sidecar?.sidecarId, name.hasPrefix("concertino-"),
+           let owner = UUID(uuidString: String(name.dropFirst("concertino-".count))) {
+            let id = owner.uuidString.lowercased()
+            let file = root.deletingLastPathComponent().appendingPathComponent("config/projects/\(id).json")
+            if name == "concertino-" + id, owner != UUID(uuidString: copy.id),
+               !FileManager.default.fileExists(atPath: file.path) { return .recoverable(id) }
+        }
         guard candidates.count == 1, let project = candidates.first else { return .conflict }
         let id = project.id
         let name = "concertino-" + id
@@ -53,18 +76,19 @@ public enum DesktopProjectConnection: Equatable, Sendable {
         } catch { return .offline(id) }
     }
 
-    public static func setEnabled(_ enabled: Bool, path: String, id: String, helper: URL) throws {
+    public static func setEnabled(_ enabled: Bool, path: String, id expected: String?, helper: URL) throws {
+        let id = try expected ?? status(path: path, revision: nil).connectionTarget()
         guard UUID(uuidString: id) != nil else { throw SourceError.unavailable("Invalid project ID.") }
         // Installation can keep reconciling the binding for several seconds. Finish it
         // before applying a disconnect from another Concertino process.
         try SessionLinks.withLock(at: SessionLinks.supportDirectory.appendingPathComponent("ProjectConnections/" + id)) {
             let current = status(path: path, revision: revision(of: helper))
             if current == (enabled ? .connected(id) : .available(id)) { return }
-            guard [.available(id), .connected(id), .update(id), .offline(id)].contains(current) else {
+            guard try current.connectionTarget() == id else {
                 throw SourceError.unavailable("The Antigravity project has changed.")
             }
             if enabled {
-                try install(path: path, id: id, helper: helper)
+                try install(path: path, id: id, helper: helper, restoreProject: current == .recoverable(id))
                 let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/config")
                 try ProjectMCPGrants.set(true, project: id, config: config)
             } else {
@@ -74,10 +98,10 @@ public enum DesktopProjectConnection: Equatable, Sendable {
         }
     }
 
-    static func install(path: String, id: String, helper: URL) throws {
+    static func install(path: String, id: String, helper: URL, restoreProject: Bool = false) throws {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        task.arguments = [helper.path, "install", id, "--folder", path]
+        task.arguments = [helper.path, "install", id, "--folder", path] + (restoreProject ? ["--restore-project"] : [])
         task.standardInput = FileHandle.nullDevice
         task.standardOutput = FileHandle.nullDevice
         let errors = Pipe()

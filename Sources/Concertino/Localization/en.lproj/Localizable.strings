@@ -239,6 +239,7 @@
 "Connected" = "Connected";
 "Project not added" = "Project not added";
 "Add this folder to Projects in Antigravity Desktop." = "Add this folder to Projects in Antigravity Desktop.";
+"Connect will restore this folder’s Antigravity project and set up its Concertino automation." = "Connect will restore this folder’s Antigravity project and set up its Concertino automation.";
 "Check this folder’s project and existing connection in Antigravity Desktop." = "Check this folder’s project and existing connection in Antigravity Desktop.";
 "Connect this project and allow Antigravity to create, continue, read, and look up linked chats through Concertino." = "Connect this project and allow Antigravity to create, continue, read, and look up linked chats through Concertino.";
 "Connection failed." = "Connection failed.";

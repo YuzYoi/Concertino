@@ -239,6 +239,7 @@
 "Connected" = "已連接";
 "Project not added" = "尚未加入專案";
 "Add this folder to Projects in Antigravity Desktop." = "請先在 Antigravity 桌面版的專案中加入此資料夾。";
+"Connect will restore this folder’s Antigravity project and set up its Concertino automation." = "點選連接會還原這個資料夾的 Antigravity 專案，並為它設定 Concertino 自動化。";
 "Check this folder’s project and existing connection in Antigravity Desktop." = "請在 Antigravity 桌面版檢查此資料夾所屬的專案和現有連接。";
 "Connect this project and allow Antigravity to create, continue, read, and look up linked chats through Concertino." = "連接此專案，允許 Antigravity 透過 Concertino 建立、接續、讀取及查詢關聯對話。";
 "Connection failed." = "連接失敗。";

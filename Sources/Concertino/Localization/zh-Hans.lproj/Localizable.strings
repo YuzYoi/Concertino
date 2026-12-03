@@ -239,6 +239,7 @@
 "Connected" = "已连接";
 "Project not added" = "尚未添加项目";
 "Add this folder to Projects in Antigravity Desktop." = "请先在 Antigravity 桌面端的项目中添加此文件夹。";
+"Connect will restore this folder’s Antigravity project and set up its Concertino automation." = "点击连接会恢复这个文件夹的 Antigravity 项目，并为它设置 Concertino 自动化。";
 "Check this folder’s project and existing connection in Antigravity Desktop." = "请在 Antigravity 桌面端检查此文件夹的项目归属和已有连接。";
 "Connect this project and allow Antigravity to create, continue, read, and look up linked chats through Concertino." = "连接此项目，允许 Antigravity 通过 Concertino 创建、续聊、读取和查询关联对话。";
 "Connection failed." = "连接失败。";

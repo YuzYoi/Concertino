@@ -57,9 +57,50 @@ def project_folders(selected):
             yield Path(uri).resolve()
 
 
-def install(project, folder_path=None):
+def restore_project(project_file, project, folder_path):
+    folder = Path(folder_path).resolve(strict=True)
+    if not folder.is_dir():
+        raise ValueError("The project folder is no longer available.")
+    name = "concertino-" + project
+    copy = None
+    for file in project_file.parent.glob("*.json"):
+        record = json.loads(file.read_bytes())
+        same_owner = record.get("sidecar", {}).get("sidecarId") == name
+        if not same_owner and folder not in project_folders(record):
+            continue
+        if (copy is not None or not same_owner or file == project_file
+                or file.stem != record.get("id") or set(project_folders(record)) != {folder}):
+            raise ValueError("The Antigravity project has changed.")
+        copy = record
+    if copy is None:
+        raise ValueError("The Antigravity project has changed.")
+
+    # Restore only the selected folder, retaining the project ID used by desktop conversations.
+    # The automation copy may carry its own tools, permissions and additional resource types.
+    resource = {"folderUri": folder.as_uri()}
+    for item in copy["projectResources"]["resources"]:
+        git = item.get("gitFolder")
+        if git and folder in project_folders({"projectResources": {"resources": [item]}}):
+            resource = {"gitFolder": {"folderUri": folder.as_uri()}}
+            if git.get("defaultBranch"):
+                resource["gitFolder"]["defaultBranch"] = git["defaultBranch"]
+            break
+    restored = {"id": project, "name": folder.name, "projectResources": {"resources": [resource]}}
+    # Publish a complete file without replacing a registration created concurrently by Desktop.
+    with tempfile.NamedTemporaryFile(dir=project_file.parent) as tmp:
+        tmp.write(json.dumps(restored, ensure_ascii=False).encode())
+        tmp.flush()
+        os.fsync(tmp.fileno())
+        os.link(tmp.name, project_file)
+
+
+def install(project, folder_path=None, restore=False):
     config = Path.home() / ".gemini/config"
     project_file = config / "projects" / (project + ".json")
+    if restore and not project_file.exists():
+        if not folder_path:
+            raise ValueError("The project folder is required for recovery.")
+        restore_project(project_file, project, folder_path)
     selected = json.loads(project_file.read_bytes())
     name = "concertino-" + project
     if selected.get("id") != project or selected.get("sidecar", {}).get("sidecarId") not in (None, name):
@@ -245,10 +286,11 @@ if __name__ == "__main__":
     parser.add_argument("action", choices=("install", "serve"))
     parser.add_argument("project", type=lambda x: str(uuid.UUID(x)))
     parser.add_argument("--folder")
+    parser.add_argument("--restore-project", action="store_true")
     args = parser.parse_args()
     if args.action == "install":
         try:
-            install(args.project, args.folder)
+            install(args.project, args.folder, args.restore_project)
         except (OSError, ValueError, RuntimeError) as exc:
             parser.exit(1, str(exc) + "\n")
     else:

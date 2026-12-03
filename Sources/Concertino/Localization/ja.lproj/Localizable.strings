@@ -239,6 +239,7 @@
 "Connected" = "接続済み";
 "Project not added" = "プロジェクト未追加";
 "Add this folder to Projects in Antigravity Desktop." = "Antigravity デスクトップのプロジェクトにこのフォルダを追加してください。";
+"Connect will restore this folder’s Antigravity project and set up its Concertino automation." = "接続すると、このフォルダの Antigravity プロジェクトが復元され、Concertino の自動化が設定されます。";
 "Check this folder’s project and existing connection in Antigravity Desktop." = "Antigravity デスクトップでこのフォルダのプロジェクトと既存の接続を確認してください。";
 "Connect this project and allow Antigravity to create, continue, read, and look up linked chats through Concertino." = "このプロジェクトを接続し、Antigravity に Concertino でのチャットの作成、継続、読み取り、リンクの確認を許可します。";
 "Connection failed." = "接続に失敗しました。";
