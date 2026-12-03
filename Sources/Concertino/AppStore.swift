@@ -35,6 +35,7 @@ final class AppStore: ObservableObject {
     }
     @Published var libraryVisible = false
     @Published private(set) var desktopConnections: [String: DesktopProjectConnection] = [:]
+    @Published private(set) var projectLinks: [String: ProjectLinkStatus] = [:]
     @Published private(set) var pendingConnections: [String: ProjectConnectionAction] = [:]
     @Published private(set) var connectionErrors: [String: String] = [:]
     private var connectionRead = 0
@@ -183,14 +184,24 @@ final class AppStore: ObservableObject {
         trail.removeAll()
     }
 
-    func refreshDesktopConnections() async {
+    func refreshDesktopConnections(recheckHooks: Bool = false) async {
         connectionRead += 1
         let generation = connectionRead, paths = library.projects.map(\.path), revision = Self.helperRevision
-        let snapshot = await Task.detached(priority: .utility) {
-            DesktopProjectConnection.statuses(paths: paths, revision: revision)
+        let (snapshot, clientsConnected) = await Task.detached(priority: .utility) {
+            let states = DesktopProjectConnection.statuses(paths: paths, revision: revision)
+            let registration = MCPRegistration(executable: Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]))
+            let connected = states.values.contains(where: { $0.isConnected }) && Agent.allCases.allSatisfy {
+                MCPConnection.activity($0) == .current && (try? registration.registration($0)) == .ready
+            }
+            return (states, connected)
         }.value
         guard !Task.isCancelled, generation == connectionRead else { return }
+        let enabled = snapshot.compactMap { $0.value.isConnected ? $0.key : nil }
+        let hooks = await CodexHookReader.shared.statuses(for: enabled, recheck: recheckHooks)
+        let links = hooks.mapValues { ProjectLinkStatus(hook: $0, clientsConnected: clientsConnected) }
+        guard !Task.isCancelled, generation == connectionRead else { return }
         let errors = connectionErrors.filter { path, _ in snapshot[path] != nil && snapshot[path] == desktopConnections[path] }
+        if projectLinks != links { projectLinks = links }
         if desktopConnections != snapshot { desktopConnections = snapshot }
         if errors != connectionErrors { connectionErrors = errors }
     }

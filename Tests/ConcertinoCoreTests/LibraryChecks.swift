@@ -1302,6 +1302,67 @@ private enum LibraryChecks {
         try check(activity() == .inactive, "with all transports closed, remaining marker files are inactive")
     }
 
+    static func hookReadiness() throws {
+        let app = URL(fileURLWithPath: "/Applications/Concertino.app/Contents/MacOS/Concertino")
+        let registration = MCPRegistration(executable: app)
+        let command = app.path + " --session-hook codex"
+        func hook(_ changes: [String: Any] = [:]) -> [String: Any] {
+            let base: [String: Any] = ["eventName": "userPromptSubmit", "handlerType": "command",
+                "enabled": true, "trustStatus": "trusted", "matcher": NSNull(), "async": false, "command": command]
+            return base.merging(changes) { _, value in value }
+        }
+        func inventory(_ hooks: [[String: Any]], _ changes: [String: Any] = [:]) -> [String: Any] {
+            ["errors": [], "warnings": [], "hooks": hooks].merging(changes) { _, value in value }
+        }
+        let cases: [([String: Any], CodexHookStatus)] = [
+            (inventory([hook()]), .trusted),
+            (inventory([hook(["trustStatus": "managed"])]), .trusted),
+            (inventory([hook(["trustStatus": "untrusted"])]), .needsTrust),
+            (inventory([hook(["trustStatus": "modified"])]), .needsTrust),
+            (inventory([hook(["enabled": false])]), .disabled),
+            (inventory([]), .missing),
+            (inventory([hook(["command": "/other" + command])]), .missing),
+            (inventory([hook(["command": command + " extra"])]), .missing),
+            (inventory([hook(["eventName": "stop"])]), .missing),
+            (inventory([hook(["async": true])]), .unavailable),
+            (inventory([hook(["matcher": ""])]), .trusted),
+            (inventory([hook(["matcher": "sometimes"])]), .unavailable),
+            (inventory([hook(["matcher": ["pattern": "sometimes"]])]), .unavailable),
+            (inventory([hook(["trustStatus": "future"])]), .unavailable),
+            (inventory([hook()], ["errors": ["invalid configuration"]]), .unavailable),
+            (inventory([hook()], ["warnings": ["partial inventory"]]), .unavailable),
+            ([:], .unavailable)
+        ]
+        for (input, expected) in cases {
+            let result = registration.codexHookStatus(input)
+            try check(result == expected, "Codex hook verdict: expected " + String(describing: expected))
+            for active in [true, false] {
+                let link = ProjectLinkStatus(hook: result, clientsConnected: active)
+                try check((link == .connected) == (expected == .trusted && active),
+                          "project green requires an enabled trusted hook and both current client connections")
+            }
+        }
+        let quoted = MCPRegistration(executable: URL(fileURLWithPath: "/space and 'quote/Concertino"))
+        let installed = #"'/space and '"'"'quote/Concertino' --session-hook codex"#
+        try check(quoted.codexHookStatus(inventory([hook(["command": installed])])) == .trusted,
+                  "recognize installer-quoted paths with spaces and apostrophes")
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let actual = dir.appendingPathComponent("installed app"), alias = dir.appendingPathComponent("shortcut")
+        try Data().write(to: actual)
+        try fm.createSymbolicLink(at: alias, withDestinationURL: actual)
+        let viaAlias = MCPRegistration(executable: alias)
+        let quotedCommand = "'" + actual.path + "' --session-hook codex"
+        try check(viaAlias.codexHookStatus(inventory([hook(["command": quotedCommand])])) == .trusted,
+                  "recognize the same installation behind a filesystem alias")
+        let unsupported = MCPRegistration(executable: app, codexCommand: URL(fileURLWithPath: "/usr/bin/false"))
+        let folders = ["/tmp/one", "/tmp/two"]
+        try check(unsupported.codexHookStatuses(in: folders) == [folders[0]: .unavailable, folders[1]: .unavailable],
+                  "a failed Codex query leaves every requested folder unverified")
+    }
+
     static func mcpRegistration() throws {
         let fm = FileManager.default
         let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -1456,6 +1517,7 @@ private enum LibraryChecks {
             try LibraryChecks.linkCandidates()
             try LibraryChecks.linksAndHistory()
             try LibraryChecks.mcpActivity()
+            try LibraryChecks.hookReadiness()
             try LibraryChecks.mcpRegistration()
             try LibraryChecks.projectConnectionTargets()
             try LibraryChecks.projectDisconnect()
@@ -1478,6 +1540,7 @@ final class LibraryTests: XCTestCase {
     func testLinkCandidates() throws { try LibraryChecks.linkCandidates() }
     func testLinksAndHistory() throws { try LibraryChecks.linksAndHistory() }
     func testMCPActivity() throws { try LibraryChecks.mcpActivity() }
+    func testHookReadiness() throws { try LibraryChecks.hookReadiness() }
     func testMCPRegistration() throws { try LibraryChecks.mcpRegistration() }
     func testProjectConnectionTargets() throws { try LibraryChecks.projectConnectionTargets() }
     func testProjectDisconnect() throws { try LibraryChecks.projectDisconnect() }
