@@ -340,7 +340,7 @@ struct LibraryView: View {
                     }
                     section("Projects")
                     ForEach(projects) { project in
-                        let connected = store.desktopConnections[project.path]?.isConnected == true
+                        let connected = store.projectLinks[project.path] == .connected
                         RailButton(icon: Image(systemName: "folder"), connected: connected, selected: store.route == .project(project.path),
                                    action: { store.select(.project(project.path)) }) {
                             VStack(alignment: .leading, spacing: 2) {
@@ -434,8 +434,10 @@ struct LibraryView: View {
         .background { NativeGlass().allowsHitTesting(false).accessibilityHidden(true) }
         .task(id: store.libraryVisible ? store.library.projects.map(\.path) : []) {
             guard store.libraryVisible, !store.library.projects.isEmpty else { return }
+            var first = true
             while !Task.isCancelled {
-                await store.refreshDesktopConnections()
+                await store.refreshDesktopConnections(recheckHooks: first)
+                first = false
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
             }
         }

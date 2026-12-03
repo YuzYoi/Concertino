@@ -280,3 +280,16 @@
 "App activity unavailable" = "アプリの接続状況を取得できません";
 "No apps observed" = "アプリの接続はありません";
 "Apps using this VPS" = "この VPS を使用するアプリ";
+"Trust required" = "信頼の確認が必要";
+"Hook disabled" = "フックが無効";
+"Hook missing" = "フック未検出";
+"Unverified" = "未確認";
+"Other build" = "別のビルドに接続";
+"Enabled" = "有効";
+"Hook checked for %@" = "フックの確認対象：%@";
+"In Codex Settings → Hooks, trust “Check Concertino session links” under UserPromptSubmit. Then send a new prompt in the project chat." = "Codex の「設定 → Hooks」で UserPromptSubmit 内の「Check Concertino session links」を開き、Trust を選んでください。その後、プロジェクトのチャットで新しいメッセージを送ってください。";
+"Enable “Check Concertino session links” under UserPromptSubmit in Codex Settings → Hooks. Then send a new prompt in the project chat." = "Codex の「設定 → Hooks → UserPromptSubmit」で「Check Concertino session links」を有効にし、プロジェクトのチャットで新しいメッセージを送ってください。";
+"Check that hooks are enabled in Codex. If the Concertino prompt hook is missing, install it for this copy of the app using the README instructions." = "Codex で Hooks が有効か確認してください。Concertino のプロンプトフックが見当たらない場合は、README の手順でこのアプリ用のフックをインストールしてください。";
+"Concertino could not verify the Codex prompt hook. Check UserPromptSubmit in Codex Settings → Hooks." = "Codex のプロンプトフックを確認できませんでした。Codex の「設定 → Hooks」で UserPromptSubmit を確認してください。";
+"The Codex prompt hook is enabled and trusted." = "Codex のプロンプトフックは有効で、信頼されています。";
+"This project is enabled. Check the connection for each client in Settings → Concertino MCP." = "このプロジェクトの連携は有効です。「設定 → Concertino MCP」で両方のクライアントの接続状況を確認してください。";

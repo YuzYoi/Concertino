@@ -43,7 +43,9 @@ public enum AntigravityWorkflow {
                   saved == String(parts[1]) else { throw SourceError.unavailable("Invalid Codex caller context.") }
             uuid = id
         }
-        guard let uuid else { throw SourceError.unavailable("Pass the caller_context supplied by the Codex prompt hook.") }
+        guard let uuid else {
+            throw SourceError.unavailable("Pass the caller_context supplied with this Codex prompt. If it is missing, open /hooks in Codex, check that the Concertino UserPromptSubmit hook is enabled and trusted, then submit a new prompt.")
+        }
         return try codexSession(uuid)
     }
 

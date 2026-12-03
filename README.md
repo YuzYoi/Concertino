@@ -18,8 +18,10 @@ Search a list by title or ID, or press **⌘F** to search the whole library. Ope
 
 ## Using Codex and Antigravity together
 
-1. In **Settings → Concertino MCP**, choose **Set up** for each client. **Configured** means setup is complete. **Connected** means the client has an open connection. Green indicates the current build. Orange means another build is still connected. Use **Enable** for a disabled registration or **Repair** after moving Concertino.
-2. Open the shared project in Concertino and click **Connect** beside the agent names. This lets Antigravity Desktop create, continue, read and look up linked chats for that folder. A saved automation record can restore a previous project registration. Click **Connected** to disconnect. Existing links and your own permissions are preserved.
+1. In **Settings → Concertino MCP**, choose **Set up** for each client. **Configured** means the registration is in place. Green **Connected** means the client is connected to this build. For Codex, Concertino also checks that its prompt hook is enabled and trusted. Click the status for details, including the folder checked. **Other build** means another build at this installation is still connected.
+2. Open the shared project and click **Connect** beside the agent names to allow Antigravity Desktop to create, continue, read and look up chats in that folder. The project turns green when its worker and permissions are ready, both clients are connected to this build and Codex trusts the hook for this folder. Click a warning for the next step. You can disconnect from the same control.
+
+If the hook is missing, enable hooks in Codex and install Concertino’s session hooks from this repository with `python3 Scripts/ConfigureSessionHooks.py /path/to/Concertino.app` (use the copy you run). In **Codex Settings → Hooks → UserPromptSubmit**, open **Check Concertino session links** and choose **Trust**. Then send a new prompt in the project chat. The Codex CLI also offers this review under `/hooks`.
 
 With Antigravity Desktop running, ask Codex to start or continue an Antigravity chat in the project. From the same project in Antigravity Desktop, ask it to start or continue a Codex chat. [Antigravity project permissions](https://antigravity.google/docs/permissions) · [Desktop sidecars](https://antigravity.google/docs/sidecars/)
 

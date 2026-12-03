@@ -280,3 +280,16 @@
 "App activity unavailable" = "暫時無法辨識應用程式";
 "No apps observed" = "暫未偵測到應用程式連線";
 "Apps using this VPS" = "使用此 VPS 的應用程式";
+"Trust required" = "待信任";
+"Hook disabled" = "掛鉤已停用";
+"Hook missing" = "未偵測到掛鉤";
+"Unverified" = "尚未驗證";
+"Other build" = "連到其他版本";
+"Enabled" = "已啟用";
+"Hook checked for %@" = "掛鉤檢查範圍：%@";
+"In Codex Settings → Hooks, trust “Check Concertino session links” under UserPromptSubmit. Then send a new prompt in the project chat." = "在 Codex 的「設定 → Hooks」中，找到 UserPromptSubmit 下的「Check Concertino session links」，選擇 Trust，然後在專案對話中再傳送一則訊息。";
+"Enable “Check Concertino session links” under UserPromptSubmit in Codex Settings → Hooks. Then send a new prompt in the project chat." = "在 Codex 的「設定 → Hooks → UserPromptSubmit」中啟用「Check Concertino session links」，然後在專案對話中再傳送一則訊息。";
+"Check that hooks are enabled in Codex. If the Concertino prompt hook is missing, install it for this copy of the app using the README instructions." = "檢查 Codex 是否已啟用 Hooks。如果缺少 Concertino 的提示掛鉤，請依 README 為目前這份 Concertino 安裝掛鉤。";
+"Concertino could not verify the Codex prompt hook. Check UserPromptSubmit in Codex Settings → Hooks." = "無法驗證 Codex 的提示掛鉤。請在 Codex 的「設定 → Hooks」中檢查 UserPromptSubmit。";
+"The Codex prompt hook is enabled and trusted." = "Codex 提示掛鉤已啟用且受信任。";
+"This project is enabled. Check the connection for each client in Settings → Concertino MCP." = "此專案已啟用連動。請在「設定 → Concertino MCP」中查看兩個用戶端的連線狀態。";

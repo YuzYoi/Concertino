@@ -25,6 +25,7 @@ struct DesktopConnectionRow: View {
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
 
+    @ViewState private var showStatus = false
     private var state: DesktopProjectConnection? { store.desktopConnections[path] }
     private let purpose = "Connect this project and allow Antigravity to create, continue, read, and look up linked chats through Concertino."
 
@@ -68,23 +69,43 @@ struct DesktopConnectionRow: View {
         if let error = store.connectionErrors[path] { return lang.text(error) }
         if let reason = state?.unavailableReason { return lang.text(reason) }
         if case .recoverable = state { return lang.text("Connect will restore this folder’s Antigravity project and set up its Concertino automation.") }
-        if state?.isConnected == true { return lang.text("Concertino tools are allowed in this project. Click to disconnect.") }
+        if state?.isConnected == true {
+            switch store.projectLinks[path] {
+            case .hookIssue(let hook): return lang.text(hook.issue?.detail ?? "Checking MCP configuration")
+            case .waitingForClients: return lang.text("This project is enabled. Check the connection for each client in Settings → Concertino MCP.")
+            case .connected: return lang.text("Concertino tools are allowed in this project. Click to disconnect.")
+            case nil: return lang.text("Checking MCP configuration")
+            }
+        }
         return lang.text(purpose)
     }
 
     @ViewBuilder private func connectButton(id: String?, progress: ProjectConnectionAction? = nil) -> some View {
-        let connected = state?.isConnected == true
-        let title = lang.text(progress?.rawValue ?? (connected ? "Connected" : "Connect"))
+        let enabled = state?.isConnected == true
+        let link = store.projectLinks[path]
+        let connected = enabled && link == .connected
+        let title = lang.text(progress?.rawValue ?? (enabled ? link?.title ?? "Enabled" : "Connect"))
+        let color = enabled && progress == nil ? link?.color ?? .gray : .gray
         let button = Button {
-            Task { await store.setDesktopConnection(!connected, path: path, id: id) }
+            if enabled && !connected { showStatus = true }
+            else { Task { await store.setDesktopConnection(!enabled, path: path, id: id) } }
         } label: {
             HStack(spacing: 4) {
-                Circle().fill(connected && progress == nil ? Color.green : .gray).frame(width: 6, height: 6)
+                Circle().fill(color).frame(width: 6, height: 6)
                 Text(title).lineLimit(1)
             }
             .fixedSize()
         }
         .disabled(progress != nil)
+        .popover(isPresented: $showStatus) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(hint).font(.callout).fixedSize(horizontal: false, vertical: true)
+                Button(lang.text("Disconnect")) {
+                    showStatus = false
+                    Task { await store.setDesktopConnection(false, path: path, id: id) }
+                }
+            }.frame(width: 250, alignment: .leading).padding(12)
+        }
         .help(progress == nil ? hint : title).accessibilityLabel(title).accessibilityHint(progress == nil ? hint : "")
         .controlSize(.small).buttonBorderShape(.capsule)
         #if compiler(>=6.2)
@@ -92,5 +113,23 @@ struct DesktopConnectionRow: View {
         #else
         button.buttonStyle(.bordered)
         #endif
+    }
+}
+
+private extension ProjectLinkStatus {
+    var title: String {
+        switch self {
+        case .connected: "Connected"
+        case .waitingForClients: "Enabled"
+        case .hookIssue(let hook): hook.issue?.title ?? "Unverified"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .connected: .green
+        case .waitingForClients, .hookIssue(.unavailable): .gray
+        case .hookIssue: .orange
+        }
     }
 }

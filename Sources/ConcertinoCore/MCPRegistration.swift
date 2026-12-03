@@ -6,6 +6,19 @@ public enum MCPRegistrationState: Equatable {
     case missing, disabled, repair, ready
 }
 
+public enum CodexHookStatus: Equatable, Sendable {
+    case trusted, needsTrust, disabled, missing, unavailable
+}
+
+public enum ProjectLinkStatus: Equatable, Sendable {
+    case connected, waitingForClients, hookIssue(CodexHookStatus)
+
+    public init(hook: CodexHookStatus, clientsConnected: Bool) {
+        if hook != .trusted { self = .hookIssue(hook) }
+        else { self = clientsConnected ? .connected : .waitingForClients }
+    }
+}
+
 public struct MCPRegistration {
     private typealias Object = [String: Any]
     private let home: URL
@@ -38,6 +51,90 @@ public struct MCPRegistration {
         let enabled = agent == .codex ? server["enabled"] as? Bool != false : server["disabled"] as? Bool != true
         guard enabled else { return .disabled }
         return url == executable ? .ready : .repair
+    }
+
+    /// Ask Codex for its effective hooks and approval verdict for each project.
+    /// A hash in config.toml alone cannot tell us if the command has changed.
+    public func codexHookStatuses(in folders: [String]) -> [String: CodexHookStatus] {
+        var statuses = Dictionary(folders.map { ($0, CodexHookStatus.unavailable) }, uniquingKeysWith: { first, _ in first })
+        guard !folders.isEmpty, let command = codexCommand ?? CodexAppServer.executable(home: home) else { return statuses }
+        do {
+            let rpc = try CodexAppServer(command: command, home: home, codexHome: codexHome)
+            defer { rpc.close() }
+            _ = try rpc.request("initialize", ["clientInfo": ["name": "concertino_settings", "version": "1"],
+                                               "capabilities": ["experimentalApi": true]], timeout: 4)
+            try rpc.send(["method": "initialized"])
+            let response = try rpc.request("hooks/list", ["cwds": folders], timeout: 5)
+            for entry in response["data"] as? [Object] ?? [] {
+                guard let folder = entry["cwd"] as? String, statuses[folder] != nil else { continue }
+                statuses[folder] = codexHookStatus(entry)
+            }
+        } catch { /* Keep unverified folders unavailable, including on older Codex versions. */ }
+        return statuses
+    }
+
+    func codexHookStatus(_ entry: [String: Any]) -> CodexHookStatus {
+        guard let hooks = entry["hooks"] as? [Object],
+              (entry["errors"] as? [Any])?.isEmpty == true,
+              (entry["warnings"] as? [Any])?.isEmpty == true else { return .unavailable }
+        var result = CodexHookStatus.missing
+        for hook in hooks {
+            guard hook["eventName"] as? String == "userPromptSubmit", hook["handlerType"] as? String == "command",
+                  let command = hook["command"] as? String, matchesCodexHook(command) else { continue }
+            let matcher = hook["matcher"]
+            guard let enabled = hook["enabled"] as? Bool, let trust = hook["trustStatus"] as? String,
+                  hook["async"] as? Bool == false,
+                  matcher == nil || matcher is NSNull || matcher as? String == "" else {
+                if result == .missing { result = .unavailable }
+                continue
+            }
+            if !enabled {
+                if result == .missing { result = .disabled }
+            } else if trust == "trusted" || trust == "managed" {
+                return .trusted
+            } else if trust == "untrusted" || trust == "modified" {
+                result = .needsTrust
+            } else if result != .needsTrust {
+                result = .unavailable
+            }
+        }
+        return result
+    }
+
+    /// Accept literal shell paths only. Resolve after unquoting because Darwin may
+    /// report the same executable as either /var/... or /private/var/....
+    private func matchesCodexHook(_ command: String) -> Bool {
+        let suffix = " --session-hook codex"
+        guard command.hasSuffix(suffix) else { return false }
+        let token = String(command.dropLast(suffix.count))
+        let path: String
+        if token.hasPrefix("'"), token.hasSuffix("'"), token.count > 1 {
+            let escapedQuote = "'\"'\"'"
+            path = String(token.dropFirst().dropLast()).replacingOccurrences(of: escapedQuote, with: "'")
+            guard "'" + path.replacingOccurrences(of: "'", with: escapedQuote) + "'" == token else { return false }
+        } else if token.hasPrefix("\""), token.hasSuffix("\""), token.count > 1 {
+            var decoded = ""
+            var escaped = false
+            for c in token.dropFirst().dropLast() {
+                if escaped {
+                    guard "\\\"$`".contains(c) else { return false }
+                    decoded.append(c)
+                    escaped = false
+                } else if c == "\\" {
+                    escaped = true
+                } else {
+                    guard !"\"$`".contains(c) else { return false }
+                    decoded.append(c)
+                }
+            }
+            guard !escaped else { return false }
+            path = decoded
+        } else {
+            guard token.range(of: #"^[A-Za-z0-9_@%+=:,./-]+$"#, options: .regularExpression) != nil else { return false }
+            path = token
+        }
+        guard path.hasPrefix("/"), !path.utf8.contains(0) else { return false }
+        return URL(fileURLWithPath: path).resolvingSymlinksInPath().path == executable.path
     }
 
     /// Inspection is read-only. Writing uses the host's existing entry and only updates

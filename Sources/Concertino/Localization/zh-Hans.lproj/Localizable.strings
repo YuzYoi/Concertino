@@ -280,3 +280,16 @@
 "App activity unavailable" = "暂时无法识别应用";
 "No apps observed" = "暂未发现应用连接";
 "Apps using this VPS" = "使用此 VPS 的应用";
+"Trust required" = "待信任";
+"Hook disabled" = "钩子已停用";
+"Hook missing" = "未检测到钩子";
+"Unverified" = "未验证";
+"Other build" = "连到其他版本";
+"Enabled" = "已启用";
+"Hook checked for %@" = "钩子检查范围：%@";
+"In Codex Settings → Hooks, trust “Check Concertino session links” under UserPromptSubmit. Then send a new prompt in the project chat." = "在 Codex 的「设置 → Hooks」中，找到 UserPromptSubmit 下的「Check Concertino session links」，选择 Trust，然后在项目对话里再发一条消息。";
+"Enable “Check Concertino session links” under UserPromptSubmit in Codex Settings → Hooks. Then send a new prompt in the project chat." = "在 Codex 的「设置 → Hooks → UserPromptSubmit」中启用「Check Concertino session links」，然后在项目对话里再发一条消息。";
+"Check that hooks are enabled in Codex. If the Concertino prompt hook is missing, install it for this copy of the app using the README instructions." = "检查 Codex 是否已启用 Hooks。如果缺少 Concertino 的提示钩子，请按 README 为当前这份 Concertino 安装钩子。";
+"Concertino could not verify the Codex prompt hook. Check UserPromptSubmit in Codex Settings → Hooks." = "无法验证 Codex 的提示钩子。请在 Codex 的「设置 → Hooks」中检查 UserPromptSubmit。";
+"The Codex prompt hook is enabled and trusted." = "Codex 提示钩子已启用并受信任。";
+"This project is enabled. Check the connection for each client in Settings → Concertino MCP." = "此项目已启用联动。请在「设置 → Concertino MCP」中查看两个客户端的连接状态。";

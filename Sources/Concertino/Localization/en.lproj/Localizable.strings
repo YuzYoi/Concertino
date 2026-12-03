@@ -280,3 +280,16 @@
 "App activity unavailable" = "App activity unavailable";
 "No apps observed" = "No apps observed";
 "Apps using this VPS" = "Apps using this VPS";
+"Trust required" = "Trust required";
+"Hook disabled" = "Hook disabled";
+"Hook missing" = "Hook missing";
+"Unverified" = "Unverified";
+"Other build" = "Other build";
+"Enabled" = "Enabled";
+"Hook checked for %@" = "Hook checked for %@";
+"In Codex Settings → Hooks, trust “Check Concertino session links” under UserPromptSubmit. Then send a new prompt in the project chat." = "In Codex Settings → Hooks, trust “Check Concertino session links” under UserPromptSubmit. Then send a new prompt in the project chat.";
+"Enable “Check Concertino session links” under UserPromptSubmit in Codex Settings → Hooks. Then send a new prompt in the project chat." = "Enable “Check Concertino session links” under UserPromptSubmit in Codex Settings → Hooks. Then send a new prompt in the project chat.";
+"Check that hooks are enabled in Codex. If the Concertino prompt hook is missing, install it for this copy of the app using the README instructions." = "Check that hooks are enabled in Codex. If the Concertino prompt hook is missing, install it for this copy of the app using the README instructions.";
+"Concertino could not verify the Codex prompt hook. Check UserPromptSubmit in Codex Settings → Hooks." = "Concertino could not verify the Codex prompt hook. Check UserPromptSubmit in Codex Settings → Hooks.";
+"The Codex prompt hook is enabled and trusted." = "The Codex prompt hook is enabled and trusted.";
+"This project is enabled. Check the connection for each client in Settings → Concertino MCP." = "This project is enabled. Check the connection for each client in Settings → Concertino MCP.";
