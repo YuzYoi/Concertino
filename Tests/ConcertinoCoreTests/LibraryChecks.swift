@@ -1363,6 +1363,47 @@ private enum LibraryChecks {
                   "a failed Codex query leaves every requested folder unverified")
     }
 
+    static func hookQueryRecovery() async throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let one = dir.appendingPathComponent("one").path, two = dir.appendingPathComponent("two").path
+        let config = dir.appendingPathComponent("config.toml")
+        var clock = ContinuousClock.now
+        var batches: [Set<String>] = []
+        var replies: [String: CodexHookStatus] = [two: .trusted]
+        let reader = CodexHookReader(config: config, now: { clock }) { folders in
+            batches.append(Set(folders))
+            clock = clock.advanced(by: .seconds(4)) // Simulate time spent querying Codex.
+            return replies.filter { folders.contains($0.key) }
+        }
+        let first = await reader.statuses(for: [one, two])
+        try check(first == [one: .unavailable, two: .trusted], "an incomplete reply only affects the missing project")
+        clock = clock.advanced(by: .seconds(9))
+        _ = await reader.statuses(for: [one, two])
+        try check(batches == [[one, two]], "ordinary polls wait ten seconds from completion of the failed query")
+        clock = clock.advanced(by: .seconds(1))
+        replies[one] = .unavailable
+        _ = await reader.statuses(for: [one, two])
+        _ = await reader.statuses(for: [one])
+        try check(batches == [[one, two], [one]], "repeated failures renew the interval only for the affected project")
+        clock = clock.advanced(by: .seconds(10))
+        replies[one] = .trusted
+        let recovered = await reader.statuses(for: [one, two])
+        clock = clock.advanced(by: .seconds(60))
+        _ = await reader.statuses(for: [one, two])
+        try check(recovered == [one: .trusted, two: .trusted] && batches == [[one, two], [one], [one]],
+                  "recover on the open page, and keep confirmed hook verdicts cached")
+        replies[one] = .unavailable
+        _ = await reader.statuses(for: [one], recheck: true)
+        replies[one] = .disabled
+        try Data().write(to: config)
+        let edited = await reader.statuses(for: [one])
+        try check(edited[one] == .disabled && batches.count == 5,
+                  "explicit rechecks and configuration edits bypass the interval")
+    }
+
     static func mcpRegistration() throws {
         let fm = FileManager.default
         let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -1518,6 +1559,7 @@ private enum LibraryChecks {
             try LibraryChecks.linksAndHistory()
             try LibraryChecks.mcpActivity()
             try LibraryChecks.hookReadiness()
+            try await LibraryChecks.hookQueryRecovery()
             try LibraryChecks.mcpRegistration()
             try LibraryChecks.projectConnectionTargets()
             try LibraryChecks.projectDisconnect()
@@ -1540,6 +1582,7 @@ final class LibraryTests: XCTestCase {
     func testLinkCandidates() throws { try LibraryChecks.linkCandidates() }
     func testLinksAndHistory() throws { try LibraryChecks.linksAndHistory() }
     func testMCPActivity() throws { try LibraryChecks.mcpActivity() }
+    func testHookQueryRecovery() async throws { try await LibraryChecks.hookQueryRecovery() }
     func testHookReadiness() throws { try LibraryChecks.hookReadiness() }
     func testMCPRegistration() throws { try LibraryChecks.mcpRegistration() }
     func testProjectConnectionTargets() throws { try LibraryChecks.projectConnectionTargets() }
