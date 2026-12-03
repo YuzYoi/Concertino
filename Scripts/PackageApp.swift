@@ -32,6 +32,7 @@ import Darwin
         let resources = bundle.appendingPathComponent("Contents/Resources")
         try fm.createDirectory(at: resources, withIntermediateDirectories: true)
         try fm.copyItem(at: URL(fileURLWithPath: "Sources/Concertino/Marks"), to: resources.appendingPathComponent("Marks"))
+        try fm.copyItem(at: URL(fileURLWithPath: "Sources/CTOML/LICENSE"), to: resources.appendingPathComponent("tomlc17-LICENSE.txt"))
         try fm.copyItem(at: URL(fileURLWithPath: "Sources/Concertino/Probe"), to: resources.appendingPathComponent("Probe"))
         let localization = URL(fileURLWithPath: "Sources/Concertino/Localization")
         for folder in try fm.contentsOfDirectory(at: localization, includingPropertiesForKeys: nil) where folder.pathExtension == "lproj" {

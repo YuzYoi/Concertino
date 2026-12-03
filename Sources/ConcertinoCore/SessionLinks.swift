@@ -109,15 +109,18 @@ public enum SessionLinkHook {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let checkpoint = deliveryDirectory.appendingPathComponent("\(agent.rawValue)-\(uuid).json")
-        let snapshot = try encoder.encode(references)
-        let notify = shouldNotify(at: checkpoint, snapshot: snapshot, empty: references.isEmpty,
-                                  repeatForNewPrompt: agent == .codex)
         var identity: String?
-        if agent == .codex, let callerDirectory {
-            let key = try AntigravityWorkflow.hookContext(uuid: uuid, in: callerDirectory)
-            identity = "Your Concertino session is \(uri). For user-requested Antigravity turns, use caller_context \(key)."
+        if let callerDirectory {
+            let directory = agent == .codex ? callerDirectory : callerDirectory.appendingPathComponent("antigravity")
+            let key = try AntigravityWorkflow.hookContext(uuid: uuid, in: directory)
+            let target = agent == .codex ? "Antigravity" : "Codex"
+            identity = "Your Concertino session is \(uri). For user-requested \(target) turns, use caller_context \(key)."
         }
-        guard notify || identity != nil else { return [:] }
+        var snapshot = try encoder.encode(references)
+        if agent == .antigravity, let identity { snapshot += Data(identity.utf8) }
+        let notify = shouldNotify(at: checkpoint, snapshot: snapshot, empty: references.isEmpty && (agent == .codex || identity == nil),
+                                  repeatForNewPrompt: agent == .codex)
+        guard notify || (agent == .codex && identity != nil) else { return [:] }
         let context: String
         if !notify {
             context = ""
@@ -133,7 +136,7 @@ public enum SessionLinkHook {
         }
         switch agent {
         case .codex: return ["hookSpecificOutput": ["hookEventName": "UserPromptSubmit", "additionalContext": [identity, context].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")]]
-        case .antigravity: return ["injectSteps": [["systemMessage": ["systemMessage": context]]]]
+        case .antigravity: return ["injectSteps": [["systemMessage": ["systemMessage": [identity, context].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")]]]]
         }
     }
 

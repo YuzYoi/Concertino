@@ -26,7 +26,7 @@ struct DesktopConnectionRow: View {
     @EnvironmentObject private var store: AppStore
 
     private var state: DesktopProjectConnection? { store.desktopConnections[path] }
-    private let purpose = "Start or continue Antigravity conversations in this project from Codex."
+    private let purpose = "Connect this project and allow Antigravity to create, continue, read, and look up linked chats through Concertino."
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -37,6 +37,14 @@ struct DesktopConnectionRow: View {
     }
 
     @ViewBuilder private var control: some View {
+        if let action = store.pendingConnections[path] {
+            connectButton(id: nil, progress: action)
+        } else {
+            idleControl
+        }
+    }
+
+    @ViewBuilder private var idleControl: some View {
         switch state {
         case .connected(let id), .available(let id):
             connectButton(id: id)
@@ -57,33 +65,29 @@ struct DesktopConnectionRow: View {
     }
 
     private var hint: String {
-        if let error = store.connectionErrors[path] { return lang.text("Connection failed.") + " " + error }
+        if let error = store.connectionErrors[path] { return lang.text(error) }
         switch state {
-        case .connected: return lang.text("Codex can start Antigravity Desktop chats in this project. Click to disconnect.")
+        case .connected: return lang.text("Concertino tools are allowed in this project. Click to disconnect.")
         case .missing: return lang.text("Add this folder to Projects in Antigravity Desktop.")
         case .conflict: return lang.text("Check this folder’s project and existing connection in Antigravity Desktop.")
         default: return lang.text(purpose)
         }
     }
 
-    @ViewBuilder private func connectButton(id: String?) -> some View {
+    @ViewBuilder private func connectButton(id: String?, progress: ProjectConnectionAction? = nil) -> some View {
         let connected = state?.isConnected == true
-        let title = lang.text(connected ? "Connected" : "Connect")
+        let title = lang.text(progress?.rawValue ?? (connected ? "Connected" : "Connect"))
         let button = Button {
             if let id { Task { await store.setDesktopConnection(!connected, path: path, id: id) } }
         } label: {
-            HStack(spacing: 5) {
-                Circle().fill(connected ? Color.green : .gray).frame(width: 6, height: 6)
-                ZStack {
-                    Text(lang.text("Connect")).hidden()
-                    Text(lang.text("Connected")).hidden()
-                    Text(title)
-                }
+            HStack(spacing: 4) {
+                Circle().fill(connected && progress == nil ? Color.green : .gray).frame(width: 6, height: 6)
+                Text(title).lineLimit(1)
             }
             .fixedSize()
         }
-        .disabled(id == nil || store.connectingProjects.contains(path))
-        .help(hint).accessibilityLabel(title).accessibilityHint(hint)
+        .disabled(id == nil)
+        .help(progress == nil ? hint : title).accessibilityLabel(title).accessibilityHint(progress == nil ? hint : "")
         .controlSize(.small).buttonBorderShape(.capsule)
         #if compiler(>=6.2)
         if #available(macOS 26, *) { button.buttonStyle(.glass) } else { button.buttonStyle(.bordered) }

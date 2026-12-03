@@ -126,6 +126,8 @@ struct SettingsView: View {
                     ), editingPalette: $editingPalette)
                 }
             }
+            Divider()
+            MCPSettingsSection()
             HStack {
                 Spacer()
                 Button(lang.text("Done")) { dismiss() }

@@ -9,18 +9,11 @@ private struct AntigravityTurn: Codable {
     let projectID: String
     let requestID: String
     var observedModel: String? = nil
+    var replyOffset: Int? = nil
+    var replyLength: Int? = nil
 }
 
-public struct AntigravityTurnStatus: Encodable {
-    public let surface: String
-    public let status: String
-    public let requestID: String
-    public let callerURI: String
-    public let projectPath: String
-    public let uri: String?
-    public let projectID: String?
-    public var observedModel: String? = nil
-}
+public typealias AntigravityTurnStatus = AgentTurnStatus
 
 public enum AntigravityWorkflow {
     private static let fm = FileManager.default
@@ -83,7 +76,6 @@ public enum AntigravityWorkflow {
 
         let job = storage.appendingPathComponent("Requests/\(source.uuid)/\(request)")
         let receipt = job.appendingPathComponent("receipt.json")
-        let failure = job.appendingPathComponent("error")
         if let surface, !["cli", "desktop"].contains(surface) { throw SourceError.unavailable("Unknown Antigravity surface.") }
         let surfaceFile = job.appendingPathComponent("surface")
         let selected = try SessionLinks.withLock(at: job) { () -> String in
@@ -91,7 +83,9 @@ public enum AntigravityWorkflow {
             let legacy = fm.fileExists(atPath: job.appendingPathComponent("input").path)
             let existing = stored ?? (legacy ? "cli" : nil)
             let mode: String
-            if let target {
+            if let existing, fm.fileExists(atPath: receipt.path) {
+                mode = existing
+            } else if let target {
                 mode = try DesktopAgentTurn.surface(of: target)
                 if let existing, existing != mode {
                     // Older builds could record CLI while the native desktop body was syncing.
@@ -117,8 +111,8 @@ public enum AntigravityWorkflow {
                     throw SourceError.unavailable("This request_id belongs to a different turn.")
                 }
             } else { try Data(fingerprint.utf8).write(to: key, options: .atomic) }
-            if !fm.fileExists(atPath: receipt.path) {
-                try startWorker(ticket: ticket, job: job, owner: source.uuid, request: request)
+            try AgentTurnWorker.start(ticket: ticket, job: job, owner: source.uuid, request: request, command: "--antigravity-turn-worker") {
+                if selected == "desktop" { _ = try connectedDesktopProject(for: root) }
             }
         }
         let deadline = ProcessInfo.processInfo.systemUptime + Double(waitSeconds)
@@ -126,9 +120,10 @@ public enum AntigravityWorkflow {
             if fm.fileExists(atPath: receipt.path) {
                 let turn = try JSONDecoder().decode(AntigravityTurn.self, from: Data(contentsOf: receipt))
                 return AntigravityTurnStatus(surface: selected, status: "completed", requestID: request, callerURI: source.link.absoluteString,
-                                             projectPath: root, uri: turn.uri, projectID: turn.projectID, observedModel: turn.observedModel)
+                                             projectPath: root, uri: turn.uri, projectID: turn.projectID, observedModel: turn.observedModel,
+                                             replyOffset: turn.replyOffset, replyLength: turn.replyLength)
             }
-            if let reason = try? String(contentsOf: failure, encoding: .utf8) { throw SourceError.unavailable(reason) }
+            try AgentTurnWorker.checkFailure(in: job)
             if fm.fileExists(atPath: job.appendingPathComponent("syncing").path) || ProcessInfo.processInfo.systemUptime >= deadline { break }
             Thread.sleep(forTimeInterval: 0.1)
         } while true
@@ -176,31 +171,6 @@ public enum AntigravityWorkflow {
         let selection: ModelSelection?
     }
 
-    private static func startWorker(ticket: Ticket, job: URL, owner: String, request: String) throws {
-        // Pass the locked file description as stdin. The worker owns it even if the MCP
-        // host exits immediately. Another host polling this request cannot launch it twice.
-        let fd = open(job.appendingPathComponent("worker.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { throw SourceError.unavailable("Could not open the turn lock.") }
-        let lock = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        defer { try? lock.close() }
-        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
-            if errno == EWOULDBLOCK { return }
-            throw SourceError.unavailable("Could not lock the Antigravity turn.")
-        }
-        try JSONEncoder().encode(ticket).write(to: job.appendingPathComponent("ticket.json"), options: .atomic)
-        for name in ["error", "syncing"] {
-            let transient = job.appendingPathComponent(name)
-            if fm.fileExists(atPath: transient.path) { try fm.removeItem(at: transient) }
-        }
-        let worker = Process()
-        worker.executableURL = Bundle.main.executableURL
-        worker.arguments = ["--antigravity-turn-worker", owner, request]
-        worker.standardInput = lock
-        worker.standardOutput = FileHandle.nullDevice
-        worker.standardError = FileHandle.nullDevice
-        try worker.run()
-    }
-
     public static func work(owner: String, request: String) {
         guard UUID(uuidString: owner)?.uuidString.lowercased() == owner,
               UUID(uuidString: request)?.uuidString.lowercased() == request else { return }
@@ -219,12 +189,17 @@ public enum AntigravityWorkflow {
         }
     }
 
-    private static func finishDesktop(source: Session, request: String, job: URL, ticket: Ticket) throws {
-        let projects = AntigravitySource.projectPaths(at: agyRoot).filter { $0.value.contains(ticket.root) }
-        let configured = projects.keys.filter { DesktopAgentTurn.configured(project: $0) }
-        guard configured.count == 1, let project = configured.first else {
-            throw SourceError.unavailable("Enable the Concertino desktop sidecar for exactly one native project bound to this folder.")
+    private static func connectedDesktopProject(for root: String) throws -> String {
+        let projects = AntigravitySource.projectPaths(at: agyRoot).filter { $0.value.contains(root) }
+        let connected = DesktopAgentTurn.configuredProjects().intersection(projects.keys)
+        guard connected.count == 1, let project = connected.first else {
+            throw SourceError.unavailable("Connect exactly one Antigravity Desktop project for this folder in Concertino, then retry the same request.")
         }
+        return project
+    }
+
+    private static func finishDesktop(source: Session, request: String, job: URL, ticket: Ticket) throws {
+        let project = try connectedDesktopProject(for: ticket.root)
         let variant = ticket.selection?.desktopVariant
         let lock = ticket.target.map { "chat-" + $0 } ?? "desktop-create-" + source.uuid + "-" + request
         try SessionLinks.withLock(at: storage.appendingPathComponent("Locks/" + lock)) {
@@ -241,6 +216,9 @@ public enum AntigravityWorkflow {
                 if fm.fileExists(atPath: baseline.path) {
                     originalCount = try JSONDecoder().decode(Int.self, from: Data(contentsOf: baseline))
                 } else {
+                    guard try DesktopAgentTurn.idle(target, project: project) != nil else {
+                        throw SourceError.unavailable("The desktop project index has not synced this conversation. Retry this same request after it appears.")
+                    }
                     guard let prior = try? LocalIndex.messages(for: session) else {
                         throw SourceError.unavailable("The desktop transcript is not readable yet. Retry this same request after it syncs.")
                     }
@@ -256,23 +234,31 @@ public enum AntigravityWorkflow {
             // request reuses its dispatch receipt, including after an MCP disconnect.
             var idleChecks = 0
             while true {
-                if fm.fileExists(atPath: DesktopAgentTurn.desktopBody(uuid).path), try DesktopAgentTurn.idle(uuid, project: project) {
-                    var agent = try indexed(uuid, root: ticket.root)
+                if fm.fileExists(atPath: DesktopAgentTurn.desktopBody(uuid).path), try DesktopAgentTurn.idle(uuid, project: project) == true {
+                    let agent = try indexed(uuid, root: ticket.root)
                     guard agent.projectID == project else { throw SourceError.unavailable("Unexpected desktop project.") }
-                    agent.sourceFile = DesktopAgentTurn.desktopBody(uuid)
-                    let delta = try LocalIndex.messages(for: agent).dropFirst(originalCount)
+                    var native = agent
+                    native.sourceFile = DesktopAgentTurn.desktopBody(uuid)
+                    let messages = try LocalIndex.messages(for: native)
+                    let delta = messages.dropFirst(originalCount)
                     if let user = delta.firstIndex(where: { $0.isUser && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == acknowledgement.prompt.trimmingCharacters(in: .whitespacesAndNewlines) }),
                        let reply = delta.suffix(from: delta.index(after: user)).prefix(while: { !$0.isUser }).last {
+                        let readable = try agent.sourceFile == native.sourceFile ? messages : LocalIndex.messages(for: agent)
+                        guard let offset = SessionLinkReader.offset(of: reply, in: readable) else {
+                            try Data().write(to: job.appendingPathComponent("syncing"), options: .atomic)
+                            return
+                        }
                         if ticket.target == nil { try SessionLinks.set(true, pair: SessionPair(source.id, agent.id), sessions: [source, agent], in: SessionLinks.preferences) }
                         var observed: String?
                         if let variant {
-                            let evidence = try? DesktopAgentTurn.model(in: agent.sourceFile, reply: reply.id)
+                            let evidence = try? DesktopAgentTurn.model(in: native.sourceFile, reply: reply.id)
                             guard evidence?.matches(variant) == true else {
                                 throw SourceError.unavailable("Requested " + variant + "; the desktop reply recorded " + (evidence?.label ?? "no verifiable model") + ". Conversation: " + agent.link.absoluteString)
                             }
                             observed = evidence?.label
                         }
-                        let result = AntigravityTurn(uri: agent.link.absoluteString, callerURI: source.link.absoluteString, projectPath: ticket.root, projectID: project, requestID: request, observedModel: observed)
+                        let result = AntigravityTurn(uri: agent.link.absoluteString, callerURI: source.link.absoluteString, projectPath: ticket.root, projectID: project,
+                                                     requestID: request, observedModel: observed, replyOffset: offset, replyLength: reply.text.count)
                         try JSONEncoder().encode(result).write(to: job.appendingPathComponent("receipt.json"), options: .atomic)
                         return
                     }
@@ -296,12 +282,12 @@ public enum AntigravityWorkflow {
         let replyHash: String?
         let requestID: String
 
-        func isReadable(in messages: [Message]) -> Bool {
+        func reply(in messages: [Message]) -> Message? {
             let delta = messages.drop(while: { $0.id <= afterStep })
-            guard let user = delta.firstIndex(where: { $0.isUser && digest($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) == promptHash }) else { return false }
+            guard let user = delta.firstIndex(where: { $0.isUser && digest($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) == promptHash }) else { return nil }
             let replies = delta[delta.index(after: user)...].prefix(while: { !$0.isUser })
-            guard let replyHash else { return !replies.isEmpty }
-            return replies.contains { digest($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) == replyHash }
+            guard let replyHash else { return replies.last }
+            return replies.last { digest($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) == replyHash }
         }
     }
 
@@ -317,6 +303,7 @@ public enum AntigravityWorkflow {
             if fm.fileExists(atPath: normalized.path) {
                 outcome = try JSONDecoder().decode(Outcome.self, from: Data(contentsOf: normalized))
             } else {
+                var sender: Process?
                 if !fm.fileExists(atPath: log.path) {
                     let args: [String]
                     if let target {
@@ -330,7 +317,7 @@ public enum AntigravityWorkflow {
                         let messages = try LocalIndex.messages(for: session)
                         if let pending, fm.fileExists(atPath: pending.path) {
                             let previous = try JSONDecoder().decode(CLITranscriptTurn.self, from: Data(contentsOf: pending))
-                            guard previous.isReadable(in: messages) else {
+                            guard previous.reply(in: messages) != nil else {
                                 throw SourceError.unavailable("The prior CLI turn is still syncing. Retry after its reply appears.")
                             }
                             try fm.removeItem(at: pending)
@@ -340,11 +327,11 @@ public enum AntigravityWorkflow {
                     } else {
                         args = try matchingProject(root).map { ["--project", $0] } ?? ["--new-project"]
                     }
-                    try launch(prompt, args: args + (ticket.selection?.cliFlags ?? []), root: root, log: log)
+                    sender = try launch(prompt, args: args + (ticket.selection?.cliFlags ?? []), root: root, log: log)
                 }
                 // The CLI writes the ID here itself, even if the MCP client disconnects.
                 // Replaying this request recovers that ID and never launches a second turn.
-                outcome = try parse(log)
+                outcome = try parse(log, waitingFor: sender)
                 if outcome.complete {
                     try JSONEncoder().encode(outcome).write(to: normalized, options: .atomic)
                     try? fm.removeItem(at: log)
@@ -369,19 +356,20 @@ public enum AntigravityWorkflow {
                     let syncFile = chatLock.appendingPathComponent("cli-sync.json")
                     let previous = fm.fileExists(atPath: syncFile.path)
                         ? try JSONDecoder().decode(CLITranscriptTurn.self, from: Data(contentsOf: syncFile)) : nil
-                    let messages = try? LocalIndex.messages(for: agent)
-                    let readable = messages.map(expected.isReadable) ?? false
-                    if !readable, previous == nil || previous?.requestID == request {
+                    let messages = (try? LocalIndex.messages(for: agent)) ?? []
+                    let reply = expected.reply(in: messages)
+                    let offset = reply.flatMap { SessionLinkReader.offset(of: $0, in: messages) }
+                    if offset == nil, previous == nil || previous?.requestID == request {
                         try JSONEncoder().encode(expected).write(to: syncFile, options: .atomic)
                     }
                     if target == nil { try SessionLinks.set(true, pair: SessionPair(source.id, agent.id), sessions: [source, agent], in: SessionLinks.preferences) }
-                    guard readable else {
+                    guard let reply, let offset else {
                         try Data().write(to: job.appendingPathComponent("syncing"), options: .atomic)
                         return
                     }
                     if previous?.requestID == request { try fm.removeItem(at: syncFile) }
                     let result = AntigravityTurn(uri: link, callerURI: source.link.absoluteString, projectPath: root,
-                                                projectID: agent.projectID!, requestID: request)
+                                                projectID: agent.projectID!, requestID: request, replyOffset: offset, replyLength: reply.text.count)
                     try JSONEncoder().encode(result).write(to: receipt, options: .atomic)
                 }
                 // A new conversation's ID only becomes known after launch. Publish its
@@ -410,7 +398,7 @@ public enum AntigravityWorkflow {
 
     private static func indexed(_ uuid: String, root: String) throws -> Session {
         for attempt in 0..<10 {
-            let index = AntigravitySource.index(at: agyRoot)
+            let index = AntigravitySource.index(at: agyRoot, conversation: UUID(uuidString: uuid))
             if let session = index.sessions.first(where: { $0.uuid == uuid }), session.canLink, session.roots.contains(root),
                let pid = session.projectID, AntigravitySource.projectPaths(at: agyRoot)[pid]?.contains(root) == true {
                 return session
@@ -432,14 +420,23 @@ public enum AntigravityWorkflow {
         var replyHash: String?
     }
 
-    private static func parse(_ log: URL, initialOnly: Bool = false) throws -> Outcome {
+    private static func parse(_ log: URL, initialOnly: Bool = false, waitingFor sender: Process? = nil) throws -> Outcome {
         // Read one event at a time; CLI tool output is not copied into the receipt or sent to Codex.
         guard let stream = fopen(log.path, "r") else { throw SourceError.unavailable("Cannot read the pending CLI turn.") }
         defer { fclose(stream) }
         var buffer: UnsafeMutablePointer<CChar>?, capacity = 0, outcome: Outcome?
         defer { free(buffer) }
         while true {
+            let mayAppend = sender?.isRunning == true
+            let offset = ftello(stream)
             let count = getline(&buffer, &capacity, stream)
+            if mayAppend, count < 1 || buffer?[count - 1] != 10 {
+                guard ferror(stream) == 0, fseeko(stream, offset, SEEK_SET) == 0 else {
+                    throw SourceError.unavailable("Could not follow the CLI turn output.")
+                }
+                Thread.sleep(forTimeInterval: 0.25)
+                continue
+            }
             guard count > 0, let buffer else { break }
             guard let event = try? JSONSerialization.jsonObject(with: Data(bytes: buffer, count: count)) as? [String: Any] else { continue }
             if event["event"] as? String == "init", let raw = event["conversation_id"] as? String,
@@ -455,13 +452,14 @@ public enum AntigravityWorkflow {
                     outcome?.replyHash = digest(response)
                 }
                 outcome?.success = result["status"] as? String == "SUCCESS" && result["finished_reason"] == nil
+                break
             }
         }
         guard let outcome else { throw SourceError.unavailable("agy did not report a conversation ID. Check the official CLI login, project access and native session list before starting a new request.") }
         return outcome
     }
 
-    private static func launch(_ prompt: String, args: [String], root: String, log: URL) throws {
+    private static func launch(_ prompt: String, args: [String], root: String, log: URL) throws -> Process {
         guard let executable = AntigravityCLI.executable else { throw SourceError.unavailable("Install the official agy CLI first.") }
         let process = Process()
         process.executableURL = executable
@@ -479,6 +477,6 @@ public enum AntigravityWorkflow {
         process.standardInput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         do { try process.run() } catch { try? fm.removeItem(at: log); throw error }
-        process.waitUntilExit()
+        return process
     }
 }

@@ -20,12 +20,18 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     static func main() {
         let arguments = Array(CommandLine.arguments.dropFirst())
+        if arguments.count == 3, arguments.first == "--codex-turn-worker" {
+            CodexWorkflow.work(owner: arguments[1], request: arguments[2])
+            return
+        }
         if arguments.count == 3, arguments.first == "--antigravity-turn-worker" {
             AntigravityWorkflow.work(owner: arguments[1], request: arguments[2])
             return
         }
-        if arguments == ["--mcp"] {
-            SessionMCP.run()
+        if arguments.first == "--mcp" {
+            let client = arguments.count == 2 ? Agent(rawValue: arguments[1]) : nil
+            guard arguments.count == 1 || client != nil else { return }
+            SessionMCP.run(client: client)
             return
         }
         if arguments.first == "--session-hook" {
@@ -67,9 +73,9 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.installMenus(language)
             self?.aboutWindow?.title = language.text("About Concertino")
         }
-        store.refreshLocalRecords()
+        store.refreshInBackground()
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.store.refreshLocalRecords(ifOlderThan: 45) }
+            Task { @MainActor in self?.store.refreshInBackground(ifOlderThan: 45) }
         }
     }
 

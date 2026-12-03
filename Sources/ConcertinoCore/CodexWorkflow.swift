@@ -1,0 +1,398 @@
+import CryptoKit
+import Foundation
+
+public enum CodexWorkflow {
+    private typealias Object = [String: Any]
+    private static let fm = FileManager.default
+    private static var storage: URL { SessionLinks.supportDirectory.appendingPathComponent("CodexTurns") }
+    private static var codexHome: URL {
+        ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) } ?? fm.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
+    }
+
+    private struct Ticket: Codable {
+        let prompt: String
+        let root: String
+        let target: String?
+        let model: String?
+        let effort: String?
+    }
+    private struct FinalFailure: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+    // Persist each irreversible boundary before the RPC and its ID immediately afterwards.
+    // If the reply is lost, retries recover by ID or stop without submitting a second prompt.
+    private struct Progress: Codable {
+        var project: String?
+        var creating = false
+        var thread: String?
+        var submitting = false
+        var turn: String?
+        var model: String?
+        var answer: String?
+    }
+    private static func source(_ id: UUID) throws -> Session {
+        let root = fm.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/antigravity")
+        guard let chat = AntigravitySource.index(at: root, conversation: id).sessions.first,
+              chat.uuid == id.uuidString.lowercased(), chat.canLink, chat.antigravityOrigin == .desktop,
+              let project = chat.projectID, DesktopAgentTurn.configured(project: project) else {
+            throw SourceError.unavailable("Connect this Antigravity Desktop chat’s project in Concertino first.")
+        }
+        return chat
+    }
+
+    private static func caller(_ context: String?) throws -> Session {
+        let parts = context?.components(separatedBy: ".") ?? []
+        guard parts.count == 2, let id = UUID(uuidString: parts[0]), UUID(uuidString: parts[1]) != nil,
+              let token = try? String(contentsOf: SessionLinks.supportDirectory.appendingPathComponent("CallerContexts/antigravity/" + id.uuidString.lowercased()), encoding: .utf8),
+              token == parts[1] else { throw SourceError.unavailable("Use the caller_context provided to this conversation by the Antigravity hook.") }
+        return try source(id)
+    }
+
+    private static func linked(_ target: String, source: Session) -> Bool {
+        SessionLinks.pairs(in: SessionLinks.preferences).contains(SessionPair(source.id, "codex/" + target))
+    }
+
+    public static func run(prompt: String, requestID: String, callerContext: String?, projectPath: String?,
+                           uri: String?, model: String?, effort: String?, waitSeconds: Int) throws -> AgentTurnStatus {
+        guard let key = UUID(uuidString: requestID)?.uuidString.lowercased(), (0...25).contains(waitSeconds),
+              !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, prompt.utf8.count <= 64_000, !prompt.utf8.contains(0)
+        else { throw SourceError.unavailable("Provide a request UUID and a nonempty prompt of up to 64 KB.") }
+        for selection in [model, effort].compactMap({ $0 }) {
+            guard !selection.isEmpty, selection.utf8.count <= 128 else { throw SourceError.unavailable("Provide a Codex model or reasoning effort from its model list.") }
+        }
+        let chat = try caller(callerContext)
+        guard let root = projectPath.flatMap(canonicalRoot) ?? (projectPath == nil && chat.roots.count == 1 ? chat.roots.first : nil),
+              chat.roots.contains(root) else { throw SourceError.unavailable("Choose a project_path belonging to the calling Antigravity chat.") }
+        let target: String?
+        if let uri {
+            guard let url = URL(string: uri), let id = Session.id(from: url), id.hasPrefix("codex/"),
+                  linked(String(id.dropFirst(6)), source: chat) else { throw SourceError.unavailable("Use a Codex link paired with this Antigravity chat.") }
+            target = String(id.dropFirst(6))
+        } else { target = nil }
+        let ticket = Ticket(prompt: prompt, root: root, target: target, model: model, effort: effort)
+        let job = storage.appendingPathComponent("Requests/\(chat.uuid)/\(key)")
+        let receipt = job.appendingPathComponent("receipt.json")
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let hash = Data(SHA256.hash(data: try encoder.encode(ticket)))
+        try SessionLinks.withLock(at: job) {
+            let input = job.appendingPathComponent("input")
+            if fm.fileExists(atPath: input.path) {
+                guard try Data(contentsOf: input) == hash else { throw SourceError.unavailable("This request_id belongs to a different turn.") }
+            } else { try hash.write(to: input, options: .atomic) }
+            try AgentTurnWorker.start(ticket: ticket, job: job, owner: chat.uuid, request: key, command: "--codex-turn-worker")
+        }
+        let deadline = ProcessInfo.processInfo.systemUptime + Double(waitSeconds)
+        repeat {
+            if fm.fileExists(atPath: receipt.path) {
+                return try JSONDecoder().decode(AgentTurnStatus.self, from: Data(contentsOf: receipt))
+            }
+            try AgentTurnWorker.checkFailure(in: job)
+            if fm.fileExists(atPath: job.appendingPathComponent("syncing").path) || ProcessInfo.processInfo.systemUptime >= deadline { break }
+            Thread.sleep(forTimeInterval: 0.1)
+        } while true
+        let progress = try load(job)
+        return AgentTurnStatus(surface: "desktop", status: fm.fileExists(atPath: job.appendingPathComponent("syncing").path) ? "syncing" : "running",
+            requestID: key, callerURI: chat.link.absoluteString, projectPath: root,
+            uri: (progress.thread ?? target).map { "concertino://session/codex/" + $0 }, projectID: progress.project)
+    }
+
+    private static func load(_ job: URL) throws -> Progress {
+        let file = job.appendingPathComponent("progress.json")
+        return fm.fileExists(atPath: file.path) ? try JSONDecoder().decode(Progress.self, from: Data(contentsOf: file)) : Progress()
+    }
+
+    public static func work(owner: String, request: String) {
+        guard let id = UUID(uuidString: owner), id.uuidString.lowercased() == owner, UUID(uuidString: request)?.uuidString.lowercased() == request else { return }
+        let job = storage.appendingPathComponent("Requests/\(owner)/\(request)")
+        let file = job.appendingPathComponent("ticket.json")
+        defer { try? fm.removeItem(at: file) }
+        do {
+            let ticket = try JSONDecoder().decode(Ticket.self, from: Data(contentsOf: file))
+            let lock = storage.appendingPathComponent("Locks/" + (ticket.target ?? request))
+            try SessionLinks.withLock(at: lock) {
+                let chat = try source(id)
+                guard chat.roots.contains(ticket.root), ticket.target.map({ linked($0, source: chat) }) != false else {
+                    throw SourceError.unavailable("The calling project or session link has changed.")
+                }
+                var progress = try load(job)
+                if progress.answer == nil {
+                    try dispatch(ticket, request: request, job: job, progress: &progress)
+                }
+                guard let target = progress.thread, let turn = progress.turn, let answer = progress.answer,
+                      let native = CodexSource.index(at: codexHome).sessions.first(where: { $0.uuid == target }),
+                      native.canLink, native.roots.contains(ticket.root) else {
+                    try Data().write(to: job.appendingPathComponent("syncing"), options: .atomic)
+                    return
+                }
+                let transcript = try CodexSource.transcript(in: native, turn: turn, answer: answer)
+                guard let reply = transcript.reply, let offset = SessionLinkReader.offset(of: reply, in: transcript.messages) else {
+                    try Data().write(to: job.appendingPathComponent("syncing"), options: .atomic)
+                    return
+                }
+                if ticket.target == nil { try SessionLinks.set(true, pair: SessionPair(chat.id, native.id), sessions: [chat, native], in: SessionLinks.preferences) }
+                let result = AgentTurnStatus(surface: "desktop", status: "completed", requestID: request, callerURI: chat.link.absoluteString,
+                    projectPath: ticket.root, uri: native.link.absoluteString, projectID: progress.project, observedModel: progress.model,
+                    replyOffset: offset, replyLength: reply.text.count)
+                try JSONEncoder().encode(result).write(to: job.appendingPathComponent("receipt.json"), options: .atomic)
+            }
+        } catch {
+            let target = (try? load(job))?.thread
+            let message = error.localizedDescription + (target.map { " Conversation: concertino://session/codex/" + $0 } ?? "")
+            let name = error is FinalFailure ? "failed" : "error"
+            try? Data(message.utf8).write(to: job.appendingPathComponent(name), options: .atomic)
+        }
+    }
+
+    private static func matchingProject(_ rpc: CodexAppServer, root: String) throws -> String {
+        var params: Object = [:], matches = Set<String>()
+        repeat {
+            let page = try rpc.request("project/list", params)
+            guard let projects = page["data"] as? [Object] else { throw SourceError.unavailable("Codex did not provide its desktop projects.") }
+            for project in projects {
+                let roots = project["roots"] as? [Object] ?? []
+                if roots.contains(where: { ($0["path"] as? String).flatMap(canonicalRoot) == root }), let id = project["id"] as? String { matches.insert(id) }
+            }
+            params["cursor"] = page["nextCursor"] as? String
+        } while params["cursor"] != nil
+        guard matches.count == 1, let id = matches.first else { throw SourceError.unavailable("Open this folder in exactly one local Codex Desktop project.") }
+        return id
+    }
+
+    private static func checkedModel(_ rpc: CodexAppServer, model: String?, effort: String?) throws -> String {
+        var params: Object = [:]
+        repeat {
+            let page = try rpc.request("model/list", params)
+            guard let models = page["data"] as? [Object] else { throw SourceError.unavailable("Codex returned an unreadable model list.") }
+            let selected = models.first { entry in
+                if let model { return entry["model"] as? String == model }
+                return entry["isDefault"] as? Bool == true
+            }
+            if let selected, let name = selected["model"] as? String {
+                let levels = selected["supportedReasoningEfforts"] as? [Object] ?? []
+                guard effort == nil || levels.contains(where: { $0["reasoningEffort"] as? String == effort }) else {
+                    throw FinalFailure(message: "Codex does not offer that reasoning effort for " + name + ".")
+                }
+                return name
+            }
+            params["cursor"] = page["nextCursor"] as? String
+        } while params["cursor"] != nil
+        throw FinalFailure(message: "The model is not available in this Codex installation.")
+    }
+
+    private static func firstRecord(_ rpc: CodexAppServer, method: String, params: Object,
+                                    matching: (Object) throws -> Bool) throws -> Object? {
+        var pageParams = params
+        repeat {
+            let page = try rpc.request(method, pageParams)
+            guard let records = page["data"] as? [Object] else { throw SourceError.unavailable("Codex returned an unreadable history page.") }
+            if let record = try records.first(where: matching) { return record }
+            pageParams["cursor"] = page["nextCursor"] as? String
+        } while pageParams["cursor"] != nil
+        return nil
+    }
+
+    private static func item(_ rpc: CodexAppServer, thread: String, turn: String,
+                             matching: (Object) -> Bool) throws -> Object? {
+        let params: Object = ["threadId": thread, "turnId": turn, "sortDirection": "desc", "limit": 20,
+                              "deferOutput": ["commandExecution": true, "mcpToolCall": true]]
+        do {
+            let entry = try firstRecord(rpc, method: "thread/items/list", params: params) { entry in
+                guard entry["turnId"] as? String == turn, let item = entry["item"] as? Object else { return false }
+                return matching(item)
+            }
+            return entry?["item"] as? Object
+        } catch let error as CodexAppServer.RequestError where error.code == -32601 {
+            // Some Codex versions expose turn items only through the full history view.
+            let record = try firstRecord(rpc, method: "thread/turns/list", params: [
+                "threadId": thread, "sortDirection": "desc", "itemsView": "full", "limit": 1
+            ]) { $0["id"] as? String == turn }
+            return (record?["items"] as? [Object])?.last(where: matching)
+        }
+    }
+
+    private static func dispatch(_ ticket: Ticket, request: String, job: URL, progress: inout Progress) throws {
+        guard let executable = CodexAppServer.executable(home: fm.homeDirectoryForCurrentUser) else { throw MCPRegistration.Problem.noCodex }
+        func openServer() throws -> CodexAppServer {
+            let server = try CodexAppServer(command: executable, home: URL(fileURLWithPath: ticket.root), codexHome: codexHome)
+            do {
+                _ = try server.request("initialize", ["clientInfo": ["name": "concertino", "version": "1"], "capabilities": ["experimentalApi": true]])
+                try server.send(["method": "initialized"])
+                return server
+            } catch {
+                server.close()
+                throw error
+            }
+        }
+        var native: Session?
+        func unconfirmedInterruption(_ record: Object, thread: String, turn: String) throws -> Bool {
+            guard record["status"] as? String == "interrupted" else { return false }
+            // A fresh reader can label an unfinished turn interrupted before its owner has finished.
+            if native == nil { native = CodexSource.index(at: codexHome).sessions.first { $0.uuid == thread } }
+            guard let native else { return true }
+            return try !CodexSource.recordedInterruption(in: native, turn: turn)
+        }
+        let rpc = try openServer()
+        defer { rpc.close() }
+        let file = job.appendingPathComponent("progress.json")
+        func save(_ value: Progress) throws { try JSONEncoder().encode(value).write(to: file, options: .atomic) }
+        func start(_ method: String, _ params: Object, marking flag: WritableKeyPath<Progress, Bool>) throws -> Object {
+            progress[keyPath: flag] = true
+            try save(progress)
+            do { return try rpc.request(method, params, timeout: 45) }
+            catch let error as CodexAppServer.Overloaded {
+                // Only a confirmed refusal is safe to retry. A missing reply may mean Codex acted.
+                progress[keyPath: flag] = false
+                try save(progress)
+                throw error
+            }
+        }
+        let project = try matchingProject(rpc, root: ticket.root)
+        guard progress.project == nil || progress.project == project else { throw SourceError.unavailable("The Codex project assignment changed.") }
+        progress.project = project
+        var selectedModel = ticket.model
+        if let model = ticket.model, !progress.submitting {
+            selectedModel = try checkedModel(rpc, model: model, effort: ticket.effort)
+        }
+        var params: Object = ["cwd": ticket.root]
+        params["model"] = ticket.model
+        if let target = progress.thread ?? ticket.target {
+            let info = try rpc.request("thread/read", ["threadId": target, "includeTurns": false])["thread"] as? Object
+            guard info?["projectId"] as? String == project, (info?["cwd"] as? String).flatMap(canonicalRoot) == ticket.root else {
+                throw SourceError.unavailable("This Codex chat belongs to another project or directory.")
+            }
+            let history: Object = ["threadId": target, "sortDirection": "desc", "itemsView": "notLoaded", "limit": 20]
+            if progress.submitting {
+                let existing = try firstRecord(rpc, method: "thread/turns/list", params: history) { row in
+                    guard let id = row["id"] as? String else { return false }
+                    if let known = progress.turn { return known == id }
+                    return try item(rpc, thread: target, turn: id) { $0["type"] as? String == "userMessage" && $0["clientId"] as? String == request } != nil
+                }
+                guard let existing, let id = existing["id"] as? String else { throw SourceError.unavailable("The earlier send has no confirmed turn ID. Check the linked chat before sending again.") }
+                progress.turn = id
+                try save(progress)
+                if try existing["status"] as? String == "inProgress" || unconfirmedInterruption(existing, thread: target, turn: id) {
+                    try Data().write(to: job.appendingPathComponent("syncing"), options: .atomic)
+                    return
+                }
+                progress.answer = try finalAnswer(in: existing) {
+                    try item(rpc, thread: target, turn: id, matching: $0)
+                }
+                try save(progress)
+                return
+            }
+            guard ticket.target == nil || CodexSource.index(at: codexHome).sessions.contains(where: { $0.uuid == target && $0.canLink }) else {
+                throw SourceError.unavailable("Choose an active main Codex chat.")
+            }
+            let latest = try rpc.request("thread/turns/list", history.merging(["limit": 1]) { _, last in last })["data"] as? [Object]
+            guard let latest, latest.first?["status"] as? String != "inProgress",
+                  (info?["status"] as? Object)?["type"] as? String != "active" else { throw SourceError.unavailable("The Codex chat already has a running turn.") }
+            params["excludeTurns"] = true
+            params["threadId"] = target
+            let response = try rpc.request("thread/resume", params, timeout: 45)
+            guard (response["thread"] as? Object)?["id"] as? String == target else { throw SourceError.unavailable("Codex resumed a different chat.") }
+            progress.thread = target
+            progress.model = response["model"] as? String
+        } else {
+            guard !progress.creating else { throw SourceError.unavailable("Codex creation was interrupted before its ID was recorded. Check the project before starting another request.") }
+            if selectedModel == nil, let effort = ticket.effort {
+                let settings = try rpc.request("config/read", ["cwd": ticket.root, "includeLayers": false])
+                guard let config = settings["config"] as? Object else { throw SourceError.unavailable("Codex did not provide the project’s model configuration.") }
+                selectedModel = try checkedModel(rpc, model: config["model"] as? String, effort: effort)
+                params["model"] = selectedModel
+            }
+            params["projectId"] = project
+            let response = try start("thread/start", params, marking: \.creating)
+            guard let thread = response["thread"] as? Object, let raw = thread["id"] as? String, let id = UUID(uuidString: raw) else {
+                throw SourceError.unavailable("Codex did not return a conversation ID.")
+            }
+            progress.thread = id.uuidString.lowercased()
+            progress.model = response["model"] as? String
+            try save(progress)
+            guard thread["projectId"] as? String == project, (thread["cwd"] as? String).flatMap(canonicalRoot) == ticket.root else {
+                throw SourceError.unavailable("Codex did not assign the new chat to the requested project.")
+            }
+        }
+        guard let target = progress.thread else { throw SourceError.unavailable("Missing Codex thread ID.") }
+        if let selectedModel, selectedModel != progress.model { throw SourceError.unavailable("Codex did not select the requested model.") }
+        if selectedModel == nil, let effort = ticket.effort {
+            guard let model = progress.model else { throw SourceError.unavailable("Codex did not report the resumed chat’s model.") }
+            _ = try checkedModel(rpc, model: model, effort: effort)
+        }
+        var turnParams: Object = ["threadId": target, "input": [["type": "text", "text": ticket.prompt]], "clientUserMessageId": request]
+        turnParams["model"] = ticket.model
+        turnParams["effort"] = ticket.effort
+        let result = try start("turn/start", turnParams, marking: \.submitting)
+        guard let turn = (result["turn"] as? Object)?["id"] as? String else { throw SourceError.unavailable("Codex did not acknowledge the turn.") }
+        progress.turn = turn
+        try save(progress)
+
+        // Keep the submitting server alive: it owns the turn and any interaction requests.
+        // An open owner can have a stale view of a turn that is already durable.
+        var useObserver = false
+        var observer: CodexAppServer?
+        defer { observer?.close() }
+        func readHistory<T>(acceptPrimary: (T) -> Bool = { _ in true }, _ read: (CodexAppServer) throws -> T) throws -> T {
+            if !useObserver {
+                do {
+                    let value = try read(rpc)
+                    if acceptPrimary(value) { return value }
+                } catch is CodexAppServer.RequestTimeout {}
+                useObserver = true
+            }
+            let reader = try observer ?? openServer()
+            observer = reader
+            do { return try read(reader) }
+            catch {
+                reader.close()
+                observer = nil
+                throw error
+            }
+        }
+        let completed = try rpc.waitForTurn(thread: target, turn: turn) {
+            func terminal(_ record: Object?) -> Bool {
+                guard let status = record?["status"] as? String else { return false }
+                return status != "inProgress"
+            }
+            do {
+                let record: Object? = try readHistory(acceptPrimary: terminal) { reader in
+                    let record = try firstRecord(reader, method: "thread/turns/list", params: [
+                        "threadId": target, "sortDirection": "desc", "itemsView": "notLoaded", "limit": 20
+                    ]) { $0["id"] as? String == turn }
+                    if let record, try unconfirmedInterruption(record, thread: target, turn: turn) { return nil }
+                    return record
+                }
+                if !terminal(record) {
+                    observer?.close()
+                    observer = nil
+                }
+                return record
+            } catch where useObserver {
+                // The observer may also be temporarily unavailable. Keep listening to the live turn.
+                return nil
+            }
+        }
+        progress.answer = try finalAnswer(in: completed) { matches in
+            try readHistory { reader in try item(reader, thread: target, turn: turn, matching: matches) }
+        }
+        try save(progress)
+    }
+
+    private static func finalAnswer(in turn: Object, readItem: ((Object) -> Bool) throws -> Object?) throws -> String {
+        guard turn["status"] as? String == "completed" else {
+            let reason = (turn["error"] as? Object)?["message"] as? String ?? (turn["status"] as? String ?? "unknown status")
+            let message = "Codex turn did not complete: " + String(reason.prefix(320))
+            if let status = turn["status"] as? String, ["failed", "interrupted"].contains(status) { throw FinalFailure(message: message) }
+            throw SourceError.unavailable(message)
+        }
+        func finalMessage(_ item: Object) -> Bool {
+            item["type"] as? String == "agentMessage" && item["phase"] as? String != "commentary"
+        }
+        // Completion notifications may omit items. Fetch just this turn, newest item first.
+        let inline = (turn["items"] as? [Object])?.last(where: finalMessage)
+        let message = try inline ?? readItem(finalMessage)
+        guard let answer = message?["text"] as? String, !answer.isEmpty else { throw SourceError.unavailable("Codex returned no final text for this turn. Retry the same request after it syncs.") }
+        return answer
+    }
+}

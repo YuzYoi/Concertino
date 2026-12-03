@@ -45,6 +45,8 @@ public enum DesktopProjectConnection: Equatable, Sendable {
         let script = root.deletingLastPathComponent().appendingPathComponent("config/sidecars/" + name + "/bridge.py")
         if let revision, Self.revision(of: script) != revision { return .update(id) }
         guard project.sidecar?.sidecarId == name else { return .offline(id) }
+        let grants = Set(project.permissionGrants?.permissionGrants?.allow ?? [])
+        guard grants.isSuperset(of: ProjectMCPGrants.rules) else { return .update(id) }
         do {
             let liveRevision = try DesktopAgentTurn.checkWorker(project: id)
             return revision == nil || liveRevision == revision ? .connected(id) : .offline(id)
@@ -63,6 +65,8 @@ public enum DesktopProjectConnection: Equatable, Sendable {
             }
             if enabled {
                 try install(path: path, id: id, helper: helper)
+                let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/config")
+                try ProjectMCPGrants.set(true, project: id, config: config)
             } else {
                 let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/config")
                 try disable(id: id, in: config)
@@ -70,7 +74,7 @@ public enum DesktopProjectConnection: Equatable, Sendable {
         }
     }
 
-    private static func install(path: String, id: String, helper: URL) throws {
+    static func install(path: String, id: String, helper: URL) throws {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         task.arguments = [helper.path, "install", id, "--folder", path]
@@ -81,10 +85,12 @@ public enum DesktopProjectConnection: Equatable, Sendable {
         try task.run()
         let details = errors.fileHandleForReading.readDataToEndOfFile()
         task.waitUntilExit()
-        // Exit 2 means configuration was saved while the desktop runtime was offline.
-        guard [0, 2].contains(task.terminationStatus) else {
-            throw SourceError.unavailable(String(decoding: details, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+        if task.terminationReason == .exit, task.terminationStatus == 0 { return }
+        if task.terminationReason == .exit, task.terminationStatus == 2 {
+            throw SourceError.unavailable("The configuration was saved, but Antigravity Desktop did not respond. Open Antigravity Desktop and try again.")
         }
+        let reason = String(decoding: details, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        throw SourceError.unavailable(reason.isEmpty ? "The project connection helper stopped unexpectedly." : reason)
     }
 
     static func disable(id: String, in config: URL) throws {
@@ -101,6 +107,7 @@ public enum DesktopProjectConnection: Equatable, Sendable {
               var entry = sidecars[name] as? [String: Any], entry["projectId"] as? String == id else {
             throw SourceError.unavailable("The Antigravity project has changed.")
         }
+        try ProjectMCPGrants.set(false, project: id, config: config)
         entry["enabled"] = false
         sidecars[name] = entry
         settings["sidecars"] = sidecars

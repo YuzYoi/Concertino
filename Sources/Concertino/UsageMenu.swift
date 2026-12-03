@@ -63,8 +63,9 @@ final class UsageMenu: NSObject, NSMenuDelegate {
 
     private func addReading(_ content: some View, to item: NSMenuItem, in menu: NSMenu) {
         let view = NSHostingView(rootView: content.padding(.horizontal, 4))
+        let width = max(164, ceil(view.fittingSize.width))
         view.sizingOptions = []
-        view.frame = NSRect(x: 0, y: 0, width: 164, height: 24)
+        view.frame = NSRect(x: 0, y: 0, width: width, height: 24)
         view.autoresizingMask = [.width]
         item.view = view
         menu.addItem(item)

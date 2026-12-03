@@ -10,6 +10,11 @@ enum Route: Hashable {
     case ip, vps
 }
 
+enum ProjectConnectionAction: String {
+    case connect = "Connecting…"
+    case disconnect = "Disconnecting…"
+}
+
 @MainActor
 final class AppStore: ObservableObject {
     @Published var library = Library()
@@ -30,7 +35,7 @@ final class AppStore: ObservableObject {
     }
     @Published var libraryVisible = false
     @Published private(set) var desktopConnections: [String: DesktopProjectConnection] = [:]
-    @Published private(set) var connectingProjects: Set<String> = []
+    @Published private(set) var pendingConnections: [String: ProjectConnectionAction] = [:]
     @Published private(set) var connectionErrors: [String: String] = [:]
     private var connectionRead = 0
     private static let desktopHelper = Bundle.main.url(forResource: "DesktopSidecar", withExtension: "py", subdirectory: "Probe")
@@ -44,11 +49,14 @@ final class AppStore: ObservableObject {
     @Published private var geminiReport: [Quota]?
     @Published private(set) var geminiReportIsLive = false
     private var quotaRefreshInFlight = false
+    private var lastQuotaAttempt: ContinuousClock.Instant?
     @Published private var profileAccents: [Agent: ProfileAccent]
     @Published private(set) var activity: [Agent: TokenActivity] = [:]
     private var readingActivity: Set<Agent> = []
     let index: LocalIndex
     private var pendingID: String?
+    private static let missingSession = "This session could not be found on this Mac."
+    private static let invalidLink = "This Concertino session link is invalid."
     private var toastTask: Task<Void, Never>?
     private var linkRefreshPending = false
     private var linkObserver: AnyCancellable?
@@ -120,6 +128,12 @@ final class AppStore: ObservableObject {
         reloadLibrary()
     }
 
+    func refreshInBackground(ifOlderThan age: TimeInterval = 0) {
+        refreshLocalRecords(ifOlderThan: age)
+        if let lastQuotaAttempt, lastQuotaAttempt.duration(to: .now) < .seconds(300) { return }
+        refreshGeminiQuota()
+    }
+
     private func reloadLibrary() {
         guard !loading else { return }
         loading = true
@@ -133,7 +147,7 @@ final class AppStore: ObservableObject {
                 followOpenSession()
             }
             if trail.isEmpty, case .project(let path) = route, !library.projects.contains(where: { $0.path == path }) {
-                select(.profile(.codex))
+                route = .profile(.codex)
             }
             ready = true
             loading = false
@@ -144,11 +158,15 @@ final class AppStore: ObservableObject {
             }
         }
     }
-    // agy can start browser sign-in. Only a user pressing Refresh may run it.
     func refreshFromUserAction() {
         refreshLocalRecords()
+        refreshGeminiQuota()
+    }
+
+    private func refreshGeminiQuota() {
         guard !quotaRefreshInFlight else { return }
         quotaRefreshInFlight = true
+        lastQuotaAttempt = .now
         Task {
             let report = await Task.detached(priority: .utility) { AntigravityCLI.fetch() }.value
             if let report {
@@ -160,6 +178,7 @@ final class AppStore: ObservableObject {
         }
     }
     func select(_ new: Route?) {
+        pendingID = nil
         route = new
         trail.removeAll()
     }
@@ -177,21 +196,29 @@ final class AppStore: ObservableObject {
     }
 
     func setDesktopConnection(_ enabled: Bool, path: String, id: String) async {
-        guard let helper = Self.desktopHelper, connectingProjects.insert(path).inserted else { return }
-        defer { connectingProjects.remove(path) }
+        guard pendingConnections[path] == nil else { return }
+        pendingConnections[path] = enabled ? .connect : .disconnect
+        defer { pendingConnections.removeValue(forKey: path) }
         connectionErrors.removeValue(forKey: path)
         do {
+            guard let helper = Self.desktopHelper else { throw CocoaError(.fileNoSuchFile) }
             try await Task.detached(priority: .userInitiated) {
                 try DesktopProjectConnection.setEnabled(enabled, path: path, id: id, helper: helper)
             }.value
-        } catch { connectionErrors[path] = error.localizedDescription }
+        } catch {
+            let summary = language.text(enabled ? "Could not connect %@." : "Could not disconnect %@.", displayPath(path))
+            connectionErrors[path] = error.localizedDescription
+            alert = summary + "\n\n" + language.text(error.localizedDescription)
+        }
         await refreshDesktopConnections()
     }
     func show(_ session: Session, fromProfile: Bool = false) {
+        pendingID = nil
         if trail.isEmpty { openedFromProfile = fromProfile }
         if trail.last != session.id { trail.append(session.id) }
     }
     func back() {
+        pendingID = nil
         guard !trail.isEmpty else { return }
         trail.removeLast()
         followOpenSession()
@@ -208,13 +235,17 @@ final class AppStore: ObservableObject {
         return owners.first.map { .project($0.path) } ?? .profile(session.agent)
     }
     func receive(_ link: URL) {
-        guard let id = Session.id(from: link) else { alert = "This Concertino session link is invalid."; return }
+        pendingID = nil
+        if alert == Self.missingSession || alert == Self.invalidLink {
+            alert = nil
+        }
+        guard let id = Session.id(from: link) else { alert = Self.invalidLink; return }
         if ready && library.sessions.contains(where: { $0.id == id }) { openInLibrary(id) }
         else { pendingID = id; refreshLocalRecords() }
     }
     func openInLibrary(_ id: String) {
         guard let session = library.sessions.first(where: { $0.id == id }) else {
-            alert = "This session could not be found on this Mac."
+            alert = Self.missingSession
             return
         }
         select(location(of: session))
@@ -268,6 +299,11 @@ extension Agent {
 }
 
 extension Quota {
+    func remainingLabel(in lang: AppLanguage, at date: Date, cached: Bool) -> String {
+        let format = hasEnded(at: date) ? "%@ left (previous window)" : (cached ? "%@ left (last recorded)" : "%@ left")
+        return lang.text(format, lang.percent(remainingPercent))
+    }
+
     func observationLabel(in lang: AppLanguage) -> String {
         let name = source == "Antigravity.app" ? Agent.antigravity.name : lang.text(source)
         return "\(name) · \(lang.timestamp(observed))"

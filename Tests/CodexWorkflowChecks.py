@@ -1,0 +1,367 @@
+"""Exercise the Antigravity-to-Codex MCP path inside WorkflowChecks' private fixture."""
+import json
+import os
+import subprocess
+import sys
+import time
+import traceback
+import uuid
+from pathlib import Path
+
+
+def fake_app_server():
+    assert sys.argv[1:] == ["app-server"]
+    assert "CODEX_THREAD_ID" not in os.environ
+    project = Path.cwd().resolve()
+    home = Path(os.environ["CFFIXED_USER_HOME"])
+    assert project == home / "project" and Path(os.environ["CODEX_HOME"]) == home / ".codex"
+    state_file = home / "codex-test-state"
+    state = json.loads(state_file.read_text()) if state_file.exists() else None
+    stalled = home / "stalled-turn"
+    observer = stalled.exists()
+    fault = home / "stall-after-send"
+
+    def persist():
+        state_file.write_text(json.dumps(state))
+
+    def send(obj):
+        print(json.dumps(obj), flush=True)
+
+    def record(kind, payload):
+        rollout = home / ".codex/sessions" / ("rollout-" + state["id"] + ".jsonl")
+        with rollout.open("a") as file:
+            file.write(json.dumps({"type": kind, "payload": payload}) + "\n")
+
+    for line in sys.stdin:
+        frame = json.loads(line)
+        method, params = frame["method"], frame.get("params", {})
+        if observer:
+            with (home / "observer-requests").open("a") as log:
+                log.write(method + "\n")
+        event = None
+        if method in ("thread/start", "turn/start"):
+            refusal = home / ("reject-" + method.split("/")[0])
+            if refusal.exists():
+                refusal.unlink()
+                send({"id": frame["id"], "error": {"code": -32001, "message": "Server overloaded; retry later."}})
+                continue
+        if method == "initialized":
+            continue
+        if method == "initialize":
+            result = {}
+        elif method == "project/list":
+            result = {"data": [{"id": "codex-project", "roots": [{"path": str(project)}]}]}
+        elif method == "config/read":
+            assert Path(params["cwd"]).samefile(project)
+            setting = project / "fixture-model-setting"
+            result = {"config": {"model": setting.read_text() if setting.exists() else None}}
+        elif method == "model/list":
+            with (home / "catalog-calls").open("a") as log:
+                log.write("model/list\n")
+            if not params.get("cursor"):
+                result = {"data": [{"model": "project-model", "isDefault": False,
+                                    "supportedReasoningEfforts": [{"reasoningEffort": "high"}]}], "nextCursor": "next"}
+            else:
+                result = {"data": [{"model": "fixture-model", "isDefault": True, "supportedReasoningEfforts": [
+                    {"reasoningEffort": e} for e in ("low", "medium")]}]}
+        elif method == "thread/start":
+            (home / "thread-start-attempted").touch()
+            if (home / "drop-create-reply").exists():
+                (home / "drop-create-reply").unlink()
+                return
+            assert state is None and Path(params["cwd"]).samefile(project) and params["projectId"] == "codex-project", (state, params, project)
+            assert params.get("model") == "fixture-model"
+            state = {"id": str(uuid.uuid4()), "cwd": str(project), "projectId": "codex-project", "turns": []}
+            record("session_meta", {"id": state["id"], "cwd": str(project)})
+            persist()
+            result = {"thread": state, "model": "fixture-model"}
+        else:
+            assert params["threadId"] == state["id"]
+            if method in ("thread/read", "thread/resume"):
+                result = {"thread": dict(state, turns=state["turns"] if params.get("includeTurns") else []),
+                          "model": "fixture-model"}
+            elif method == "thread/turns/list":
+                if (home / "busy-on-history").exists():
+                    (home / "busy-on-history").unlink()
+                    send({"id": frame["id"], "error": {"code": -32001, "message": "History temporarily busy"}})
+                    continue
+                turns = list(reversed(state["turns"]))
+                if params.get("itemsView") != "full":
+                    turns = [dict(turn, items=[]) for turn in turns]
+                if (home / "unconfirmed-interruption").exists():
+                    turns[0] = dict(turns[0], status="interrupted")
+                if observer and (home / "pending-interruption").exists():
+                    # A separate native server labels an unfinished persisted turn "interrupted".
+                    turns[0] = dict(turns[0], status="interrupted")
+                    (home / "pending-interruption").unlink()
+                offset = int(params.get("cursor", 0))
+                end = offset + params.get("limit", 50)
+                result = {"data": turns[offset:end], "nextCursor": str(end) if end < len(turns) else None}
+            elif method == "thread/items/list":
+                if observer and fault.read_text() == "after-event":
+                    send({"id": frame["id"], "error": {"code": -32601, "message": "thread/items/list is not supported yet"}})
+                    continue
+                turn = next(t for t in state["turns"] if t["id"] == params["turnId"])
+                items = turn["items"][::-1] if params.get("sortDirection") == "desc" else turn["items"]
+                result = {"data": [{"turnId": turn["id"], "item": item} for item in items]}
+            elif method == "turn/start":
+                prompt = params["input"][0]["text"]
+                if prompt == "Request test approval":
+                    send({"id": "user-decision", "method": "item/commandExecution/requestApproval", "params": {}})
+                    # A headless Concertino worker cannot authorize this action.
+                    decision = json.loads(sys.stdin.readline())
+                    assert "error" in decision and "result" not in decision
+                    return
+                if not state["turns"]:
+                    state["marker"] = prompt.split()[-1]
+                else:
+                    assert state["marker"] not in prompt
+                answer = state["marker"]
+                turn = {"id": str(uuid.uuid4()), "status": "completed", "items": [
+                    {"type": "userMessage", "id": str(uuid.uuid4()), "clientId": params["clientUserMessageId"]},
+                    {"type": "agentMessage", "phase": "final_answer", "id": str(uuid.uuid4()), "text": answer}]}
+                record("event_msg", {"type": "task_started", "turn_id": turn["id"]})
+                for role, body in [("user", prompt), ("assistant", answer)]:
+                    record("response_item", {"type": "message", "role": role, "content": [{"type": "text", "text": body}]})
+                state["turns"].append(turn)
+                state.setdefault("efforts", []).append(params["effort"])
+                persist()
+                result = {"turn": {"id": turn["id"], "status": "inProgress", "items": []}}
+                event = {"method": "turn/completed", "params": {"threadId": state["id"], "turn": dict(turn, items=[])}}
+                if fault.exists():
+                    if fault.read_text() == "without-event":
+                        record("event_msg", {"type": "turn_aborted", "turn_id": str(uuid.uuid4()), "reason": "interrupted"})
+                        (home / "pending-interruption").touch()
+                    if fault.read_text() == "confirmed-abort":
+                        turn["status"] = "interrupted"
+                        record("event_msg", {"type": "turn_aborted", "turn_id": turn["id"], "reason": "interrupted"})
+                        persist()
+                    stalled.write_text(turn["id"])
+                    send({"id": frame["id"], "result": result})
+                    if fault.read_text() == "stale-history":
+                        # Only the submitting process keeps the stale view.
+                        state["turns"][-1] = dict(turn, status="inProgress")
+                        continue
+                    if fault.read_text() == "after-event":
+                        send(event)
+                    # Stay connected but never answer another RPC. A separate server
+                    # can still read this turn from the persisted history.
+                    for _ in sys.stdin:
+                        pass
+                    return
+                if (home / "drop-completion").exists():
+                    # Keep answering RPCs and leave the turn on disk. An unrelated event
+                    # must not satisfy the wait for this request.
+                    (home / "drop-completion").unlink()
+                    (home / "busy-on-history").touch()
+                    event = {"method": "turn/completed", "params": {
+                        "threadId": state["id"], "turn": {"id": str(uuid.uuid4()), "status": "failed"}}}
+                # The host may disconnect, or the worker may lose the send acknowledgement.
+                if (home / "lose-ack").exists():
+                    (home / "lose-ack").unlink()
+                    return
+                if len(state["turns"]) == 1:
+                    time.sleep(0.35)
+                    send(event)
+                    event = None
+            else:
+                raise ValueError(method)
+        send({"id": frame["id"], "result": result})
+        if event:
+            send(event)
+
+
+def check_reverse(exe, env, home, project, source_uri):
+    binary = home / "Applications/Codex.app/Contents/Resources/codex"
+    binary.parent.mkdir(parents=True)
+    binary.write_text("#!" + sys.executable + "\n" + Path(__file__).read_text())
+    binary.chmod(0o700)
+    source_id = source_uri.split("/")[-1]
+    hook = subprocess.run([exe, "--session-hook", "antigravity"], input=json.dumps({"conversationId": source_id}),
+                          text=True, capture_output=True, env=env, check=True)
+    message = json.loads(hook.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
+    context = message.split("caller_context ")[1].split()[0].rstrip(".")
+
+    def request(method, params, host="antigravity"):
+        frame = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+        p = subprocess.run([exe, "--mcp", host], input=json.dumps(frame) + "\n", text=True,
+                           capture_output=True, env=env, cwd=project, timeout=15, check=True)
+        return json.loads(p.stdout)
+
+    def call(tool, args, expected_error=False):
+        reply = request("tools/call", {"name": tool, "arguments": args})["result"]
+        diag = home / "fake-codex-error"
+        assert bool(reply.get("isError")) == expected_error, (reply, diag.read_text() if diag.exists() else "")
+        payload = reply["content"][0]["text"]
+        return payload if expected_error else json.loads(payload)
+
+    create, resume = "create_codex_session", "continue_codex_session"
+    for host, reverse in (("antigravity", True), ("codex", False)):
+        names = {t["name"] for t in request("tools/list", {}, host)["result"]["tools"]}
+        assert (create in names) == (resume in names) == reverse
+        assert ("create_antigravity_session" in names) != reverse
+
+    marker = "CX-" + uuid.uuid4().hex[:8]
+    args = {"request_id": str(uuid.uuid4()), "caller_context": context, "model": "fixture-model",
+            "effort": "low", "prompt": "Remember " + marker, "wait_seconds": 5}
+    for changed in ({"caller_context": source_id + "." + str(uuid.uuid4())}, {"project_path": str(home)},
+                    {"model": "absent-model"}, {"effort": "unsupported"}):
+        call(create, dict(args, request_id=str(uuid.uuid4()), **changed), expected_error=True)
+    # A zero-wait client may have disconnected before the worker saw the error.
+    bad = dict(args, model="absent-model", request_id=str(uuid.uuid4()), wait_seconds=0)
+    call_frame = {"name": create, "arguments": bad}
+    for _ in range(60):
+        result = request("tools/call", call_frame)["result"]
+        if result.get("isError"):
+            break
+        assert json.loads(result["content"][0]["text"])["status"] == "running"
+        time.sleep(0.05)
+    else:
+        raise AssertionError("zero-wait polling never delivered the terminal failure")
+    catalog = home / "catalog-calls"
+    calls = catalog.read_bytes()
+    for _ in range(4):
+        assert "not available" in call(create, bad, expected_error=True)
+    assert catalog.read_bytes() == calls
+
+    implicit = {k: v for k, v in args.items() if k != "model"}
+    assert "fixture-model" in call(create, dict(implicit, request_id=str(uuid.uuid4()), effort="high"), expected_error=True)
+    setting = project / "fixture-model-setting"
+    setting.write_text("project-model")
+    assert "project-model" in call(create, dict(implicit, request_id=str(uuid.uuid4()), effort="low"), expected_error=True)
+    setting.unlink()
+    assert not (home / "thread-start-attempted").exists() and not (home / "codex-test-state").exists()
+    # A dropped connection gives no evidence that a new chat was refused.
+    uncertain = dict(implicit, request_id=str(uuid.uuid4()))
+    (home / "drop-create-reply").touch()
+    assert "Lost contact" in call(create, uncertain, expected_error=True)
+    (home / "thread-start-attempted").unlink()
+    assert "before its ID was recorded" in call(create, uncertain, expected_error=True)
+    assert not (home / "thread-start-attempted").exists()
+
+    # The server explicitly rejected this request before creating a thread.
+    # The same request may be retried even if the server is busy more than once.
+    for _ in range(2):
+        (home / "reject-thread").touch()
+        assert "Server overloaded" in call(create, implicit, expected_error=True)
+        assert not (home / "thread-start-attempted").exists() and not (home / "codex-test-state").exists()
+    assert call(create, dict(implicit, wait_seconds=0))["status"] == "running"
+    first = call(create, implicit)
+    assert first["status"] == "completed" and Path(first["project_path"]).samefile(project), first
+    assert first["caller_uri"] == source_uri and first["project_id"] == "codex-project"
+    uri = first["uri"]
+    assert first == call(create, implicit)
+    call(create, dict(implicit, prompt="an incompatible retry"), expected_error=True)
+    for source, target in ((uri, source_uri), (source_uri, uri)):
+        assert target in [p["uri"] for p in call("linked_sessions", {"uri": source})]
+    follow = dict(args, request_id=str(uuid.uuid4()), uri=uri, effort="medium", prompt="Recall the marker.")
+    call(resume, dict(follow, uri="concertino://session/codex/" + str(uuid.uuid4())), expected_error=True)
+    (home / "reject-turn").touch()
+    assert "Server overloaded" in call(resume, follow, expected_error=True)
+    assert len(json.loads((home / "codex-test-state").read_text())["turns"]) == 1
+    (home / "lose-ack").touch()
+    call(resume, follow, expected_error=True)
+    interruption = home / "unconfirmed-interruption"
+    interruption.touch()
+    try:
+        assert call(resume, follow)["status"] == "syncing"
+    finally:
+        interruption.unlink()
+    second = call(resume, follow)
+    assert second["uri"] == uri and second["status"] == "completed" and second["reply_offset"] > first["reply_offset"]
+    for turn, idx in [(first, 1), (second, 3)]:
+        page = call("read_session", {"uri": uri, "offset": turn["reply_offset"], "limit": turn["reply_length"]})
+        assert [(m["message_index"], m["role"], m["text"]) for m in page["messages"]] == [(idx, "assistant", marker)]
+    assert call(resume, follow) == second
+    state = json.loads((home / "codex-test-state").read_text())
+    assert state["efforts"] == ["low", "medium"] and len(state["turns"]) == 2
+    silent = dict(follow, request_id=str(uuid.uuid4()), prompt="Recall once more.", wait_seconds=3)
+    (home / "drop-completion").touch()
+    assert call(resume, dict(silent, wait_seconds=0))["status"] == "running"
+    for _ in range(6):
+        third = call(resume, silent)
+        if third["status"] == "completed":
+            break
+    assert third["status"] == "completed" and third["uri"] == uri and third == call(resume, silent)
+    assert third["reply_offset"] > second["reply_offset"]
+    page = call("read_session", {"uri": uri, "offset": third["reply_offset"], "limit": third["reply_length"]})
+    assert [m["text"] for m in page["messages"]] == [marker]
+    state = json.loads((home / "codex-test-state").read_text())
+    assert len(state["turns"]) == 3
+    previous = third
+    for count, mode in enumerate(("without-event", "after-event", "confirmed-abort", "stale-history"), start=4):
+        args = dict(follow, request_id=str(uuid.uuid4()), prompt="Check " + mode, wait_seconds=2)
+        stalled = home / "stalled-turn"
+        fault = home / "stall-after-send"
+        trace = home / "observer-requests"
+        fault.write_text(mode)
+        try:
+            assert call(resume, dict(args, wait_seconds=0))["status"] == "running"
+            for _ in range(100):
+                if stalled.exists():
+                    break
+                time.sleep(0.05)
+            assert stalled.exists()
+            messages = call("read_session", {"uri": uri})["messages"]
+            assert [m["text"] for m in messages[-2:]] == [args["prompt"], marker]
+            if mode == "confirmed-abort":
+                # The terminal error remains replayable even after removing the simulated fault.
+                for _ in range(12):
+                    reply = request("tools/call", {"name": resume, "arguments": args})["result"]
+                    if reply.get("isError"):
+                        break
+                assert reply.get("isError") and "interrupted" in reply["content"][0]["text"], reply
+                assert "interrupted" in call(resume, args, expected_error=True)
+                state = json.loads((home / "codex-test-state").read_text())
+                assert len(state["turns"]) == count
+                assert trace.read_text().splitlines() == ["initialize", "initialized", "thread/turns/list"]
+                continue
+            for _ in range(12):
+                recovered = call(resume, args)
+                if recovered["status"] == "completed":
+                    break
+            assert recovered["status"] == "completed", (mode, recovered)
+            assert recovered["uri"] == uri and recovered["reply_offset"] > previous["reply_offset"]
+            page = call("read_session", {"uri": uri, "offset": recovered["reply_offset"], "limit": recovered["reply_length"]})
+            assert [(m["message_index"], m["text"]) for m in page["messages"]] == [(2 * count - 1, marker)]
+            assert call(resume, args) == recovered
+            state = json.loads((home / "codex-test-state").read_text())
+            assert len(state["turns"]) == count and state["turns"][-1]["id"] == stalled.read_text()
+            if mode == "without-event":
+                reads = ["thread/turns/list", "initialize", "initialized", "thread/turns/list", "thread/items/list"]
+            elif mode == "stale-history":
+                reads = ["thread/turns/list", "thread/items/list"]
+            else:
+                reads = ["thread/items/list", "thread/turns/list"]
+            assert trace.read_text().splitlines() == ["initialize", "initialized"] + reads
+            previous = recovered
+        finally:
+            fault.unlink(missing_ok=True)
+            stalled.unlink(missing_ok=True)
+            trace.unlink(missing_ok=True)
+    config = home / ".gemini/config/config.json"
+    original = config.read_bytes()
+    try:
+        config.write_text('{"sidecars":{}}')
+        assert "Connect" in call(resume, dict(follow, request_id=str(uuid.uuid4())), expected_error=True)
+    finally:
+        config.write_bytes(original)
+    state["projectId"] = "another-codex-project"
+    state_file = home / "codex-test-state"
+    state_file.write_text(json.dumps(state))
+    assert "another project" in call(resume, dict(follow, request_id=str(uuid.uuid4())), expected_error=True)
+    state["projectId"] = "codex-project"
+    state_file.write_text(json.dumps(state))
+    denied = call(resume, dict(follow, request_id=str(uuid.uuid4()), prompt="Request test approval"), expected_error=True)
+    assert "user interaction" in denied and uri in denied, denied
+    assert len(json.loads(state_file.read_text())["turns"]) == len(state["turns"])
+    print("Recovered completed turns on a stalled open connection, with or without a completion event; history-only observer, exact replies and single submission passed.")
+    print("Reverse project chat, caller binding, model/effort, lost acknowledgement, exact reply offsets and pairing passed.")
+
+
+if __name__ == "__main__":
+    try:
+        fake_app_server()
+    except Exception:
+        (Path(os.environ["CFFIXED_USER_HOME"]) / "fake-codex-error").write_text(traceback.format_exc())
+        raise

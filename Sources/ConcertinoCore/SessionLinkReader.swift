@@ -16,6 +16,18 @@ public struct SessionTranscriptPage: Encodable {
 }
 
 public enum SessionLinkReader {
+    // Offsets use Swift Characters and concatenate message text with no separators, as read() does below.
+    static func offset(of reply: Message, in messages: [Message]) -> Int? {
+        var position = 0
+        for message in messages {
+            if message.id == reply.id {
+                return !message.isUser && message.text == reply.text ? position : nil
+            }
+            position += message.text.count
+        }
+        return nil
+    }
+
     public static func read(_ uri: String, offset: Int = 0, limit: Int = 10_000,
                             home: URL = FileManager.default.homeDirectoryForCurrentUser,
                             codexHome: URL? = nil) throws -> SessionTranscriptPage {

@@ -17,6 +17,19 @@ public enum AntigravityCLI {
         return fetch(using: executable)
     }
 
+    // Print mode can still invoke /usr/bin/open when an account needs sign-in.
+    // Allow agy and its Keychain helper, but no URL launches or GUI helpers.
+    private static let quotaSandbox = """
+        (version 1)
+        (allow default)
+        (deny process-exec*)
+        (allow process-exec* (literal (param "CLI")) (literal "/usr/bin/security"))
+        (deny lsopen)
+        (deny appleevent-send)
+        (deny mach-lookup (global-name "com.apple.coreservices.launchservicesd")
+                          (global-name "com.apple.lsd.open"))
+        """
+
     static func fetch(using executable: URL, timeout: TimeInterval = 18) -> [Quota]? {
         // An anonymous file avoids pipe backpressure while waiting for a bounded CLI run.
         guard let file = tmpfile() else { return nil }
@@ -24,9 +37,14 @@ public enum AntigravityCLI {
         let output = FileHandle(fileDescriptor: fileno(file), closeOnDealloc: false)
         let finished = DispatchSemaphore(value: 0)
         let process = Process()
-        process.executableURL = executable
-        process.arguments = ["--disable-slash-commands=false", "--log-file", "/dev/null",
+        let cli = executable.resolvingSymlinksInPath().standardizedFileURL.path
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+        process.arguments = ["-D", "CLI=" + cli, "-p", quotaSandbox, cli,
+                             "--disable-slash-commands=false", "--log-file", "/dev/null",
                              "--print-timeout", "12s", "-p", "/usage"]
+        var environment = ProcessInfo.processInfo.environment
+        environment["CI"] = "1"
+        process.environment = environment
         process.currentDirectoryURL = FileManager.default.temporaryDirectory
         process.standardInput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
