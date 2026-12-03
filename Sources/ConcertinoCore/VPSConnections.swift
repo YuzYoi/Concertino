@@ -30,8 +30,16 @@ public struct VPSActivity: OptionSet, Sendable {
 }
 
 public struct VPSByteRate: Equatable, Sendable {
+    public init() {}
     public var upload: Double = 0
     public var download: Double = 0
+
+    public static func formatted(_ bytesPerSecond: Double, locale: Locale) -> String {
+        let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...1)).locale(locale)
+        if bytesPerSecond > 0 && bytesPerSecond < 1 { return "<" + 1.0.formatted(format) + " B/s" }
+        if bytesPerSecond < 1000 { return bytesPerSecond.formatted(format) + " B/s" }
+        return (bytesPerSecond / 1000).formatted(format) + " KB/s"
+    }
 
     public var activity: VPSActivity {
         var activity = VPSActivity.connected
@@ -79,22 +87,37 @@ public struct VPSSocketSnapshot: Sendable {
     private struct Counters { let received: UInt64; let sent: UInt64 }
     private var sockets: [Socket: Counters] = [:]
 
+    private(set) var owners: [VPSClientSocket: Int32] = [:]
+
+    private static func endpoint(_ text: Substring) -> VPSPeer? {
+        guard let split = text.lastIndex(where: { $0 == ":" || $0 == "." }),
+              let port = UInt16(text[text.index(after: split)...]),
+              let address = VPSDiagnostics.numericAddress(String(text[..<split]).trimmingCharacters(in: CharacterSet(charactersIn: "[]"))) else { return nil }
+        return VPSPeer(address: address, port: port)
+    }
+
     private let sampledAt: TimeInterval
 
     init?(table: String, addresses: Set<String>, sampledAt: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         guard table.hasPrefix(",state,bytes_in,bytes_out,") else { return nil }
         self.sampledAt = sampledAt
-        for line in table.split(separator: "\n") where line.hasPrefix("tcp4 ") || line.hasPrefix("tcp6 ") {
+        var pid: Int32?
+        for line in table.split(separator: "\n").dropFirst() {
             let fields = line.split(separator: ",", maxSplits: 4, omittingEmptySubsequences: false)
-            guard fields.count >= 4, fields[1] == "Established",
-                  let arrow = fields[0].range(of: "<->") else { continue }
-            let remote = fields[0][arrow.upperBound...]
-            guard let split = remote.lastIndex(where: { $0 == ":" || $0 == "." }),
-                  let port = UInt16(remote[remote.index(after: split)...]),
-                  let address = VPSDiagnostics.numericAddress(String(remote[..<split]).trimmingCharacters(in: CharacterSet(charactersIn: "[]"))),
-                  addresses.contains(address), let received = UInt64(fields[2]), let sent = UInt64(fields[3]) else { continue }
-            let peer = VPSPeer(address: address, port: port)
-            sockets[Socket(peer: peer, local: String(fields[0][..<arrow.lowerBound]))] = Counters(received: received, sent: sent)
+            guard let label = fields.first else { continue }
+            guard label.hasPrefix("tcp4 ") || label.hasPrefix("tcp6 ") else {
+                pid = label.split(separator: ".").last.flatMap { Int32($0) }
+                continue
+            }
+            guard fields.count >= 4, fields[1] == "Established", let arrow = label.range(of: "<->"),
+                  let peer = Self.endpoint(label[arrow.upperBound...]) else { continue }
+            let local = label[..<arrow.lowerBound]
+            if let pid, let source = Self.endpoint(local.dropFirst(5)) {
+                let pair = VPSClientSocket(source: source, destination: peer)
+                owners[pair] = owners[pair].map { $0 == pid ? pid : -1 } ?? pid
+            }
+            guard addresses.contains(peer.address), let received = UInt64(fields[2]), let sent = UInt64(fields[3]) else { continue }
+            sockets[Socket(peer: peer, local: String(local))] = Counters(received: received, sent: sent)
         }
     }
 
@@ -125,7 +148,13 @@ public enum VPSServerReadError: Error {
 extension VPSDiagnostics {
     static func numericAddress(_ host: String) -> String? {
         if let ip = IPv4Address(host) { return String(describing: ip) }
-        if let ip = IPv6Address(host) { return String(describing: ip) }
+        if let ip = IPv6Address(host) {
+            // Dual-stack sockets can report the same IPv4 peer in mapped IPv6 form.
+            if ip.isIPv4Mapped, let ipv4 = IPv4Address(ip.rawValue.suffix(4)) {
+                return String(describing: ipv4)
+            }
+            return String(describing: ip)
+        }
         return nil
     }
 

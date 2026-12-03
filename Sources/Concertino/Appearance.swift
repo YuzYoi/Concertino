@@ -100,16 +100,7 @@ struct SettingsView: View {
                             }
                         }.labelsHidden().pickerStyle(.inline)
                     } label: {
-                        HStack {
-                            Text(verbatim: store.language.name)
-                            Spacer()
-                            Image(systemName: "chevron.down").font(.caption2)
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(width: 106, height: 30)
-                        .background(Surface.selection.opacity(0.65), in: Capsule())
-                        .overlay { Capsule().strokeBorder(Surface.rule) }
-                        .contentShape(Capsule())
+                        SettingsMenuLabel(title: store.language.name, width: 106, height: 30, centersTitle: true)
                     }
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
                     .accessibilityLabel(lang.text("Language"))
@@ -135,6 +126,48 @@ struct SettingsView: View {
             }
         }.padding(24).frame(width: 404)
             .background { SettingsInitialFocus().allowsHitTesting(false).accessibilityHidden(true) }
+    }
+
+}
+
+struct SettingsMenuLabel: View {
+    let title: String
+    let width: CGFloat
+    let height: CGFloat
+    var centersTitle = false
+
+    var body: some View {
+        let chevronWidth: CGFloat = 11
+        let titleInset = chevronWidth + 6
+        Text(verbatim: title).lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: centersTitle ? .center : .leading)
+            .padding(.leading, titleInset)
+            .padding(.trailing, centersTitle ? titleInset : 0)
+            .overlay(alignment: .leading) {
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)
+                    .frame(width: chevronWidth).accessibilityHidden(true)
+            }
+            .padding(.horizontal, 9)
+            .frame(width: width, height: height)
+            .background { capsuleBackground.allowsHitTesting(false) }
+            .contentShape(Capsule())
+    }
+
+    @ViewBuilder private var capsuleBackground: some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            Capsule().fill(.clear).glassEffect(.regular, in: Capsule())
+        } else {
+            fallback
+        }
+        #else
+        fallback
+        #endif
+    }
+
+    private var fallback: some View {
+        Capsule().fill(Surface.selection.opacity(0.65))
+            .overlay { Capsule().strokeBorder(Surface.rule) }
     }
 }
 

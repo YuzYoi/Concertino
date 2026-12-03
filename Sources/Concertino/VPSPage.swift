@@ -86,6 +86,7 @@ struct NetworkVPSView: View {
             }
             ForEach(store.servers) { server in
                 VPSPanel(server: server, store: store, visible: visible, connections: traffic.connections[server.id],
+                         applications: traffic.applications, profileRevision: traffic.profileRevision,
                          edit: { editor = .edit(server) }, remove: { removing = server })
             }
         }
@@ -115,6 +116,8 @@ private struct VPSPanel: View {
     @ObservedObject var store: VPSStore
     let visible: Bool
     let connections: [UInt16: VPSActivity]?
+    let applications: [String: [String: VPSByteRate]]?
+    let profileRevision: Date?
     let edit: () -> Void
     let remove: () -> Void
     @ViewState private var configured: VPSRoutePlan?
@@ -142,6 +145,7 @@ private struct VPSPanel: View {
             }
             VPSRouteDiagram(server: server, plan: diagramPlan,
                             serverRoutes: store.importedRoutes(server, supplementing: diagramPlan), connections: visible && !testing ? connections : nil,
+                            applicationRates: visible && !testing ? liveApps : nil,
                             lastReadings: run?.routes ?? [], testing: testing, loss: loss, flow: visible && testing ? store.flow : nil)
             HStack {
                 Text(lang.text("Ping loss")).foregroundStyle(.secondary)
@@ -182,12 +186,22 @@ private struct VPSPanel: View {
                 Text(lang.text("Last checked %@", lang.timestamp(run.id))).font(.caption).foregroundStyle(.secondary)
             }
         }
-        .task(id: server) {
+        .task(id: RouteConfiguration(server: server, revision: profileRevision)) {
             configured = nil
             let routes = await store.configuredRoutes(server)
             if !Task.isCancelled { configured = routes }
         }
 
+    }
+
+    private struct RouteConfiguration: Equatable {
+        let server: VPSEndpoint
+        let revision: Date?
+    }
+
+    private var liveApps: [VPSApplicationRate]? {
+        guard let applications, case .proxy(let routes) = configured else { return nil }
+        return VPSApplicationRate.matching(Set(routes.map(\.name)), in: applications)
     }
 
     private func rate(_ values: [Double]?, attempts: Int?, timeouts: Int?) -> some View {

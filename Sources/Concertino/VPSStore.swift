@@ -3,6 +3,8 @@ import Combine
 import ConcertinoCore
 
 @MainActor final class VPSLiveTraffic: ObservableObject {
+    @Published fileprivate(set) var applications: [String: [String: VPSByteRate]]?
+    @Published fileprivate(set) var profileRevision: Date?
     @Published fileprivate(set) var connections: [String: [UInt16: VPSActivity]] = [:]
 }
 
@@ -74,12 +76,15 @@ import ConcertinoCore
 
     private func restartMonitor() {
         monitor?.cancel()
+        if traffic.applications != nil { traffic.applications = nil }
         if !traffic.connections.isEmpty { traffic.connections = [:] }
         guard pageVisible, !servers.isEmpty else { monitor = nil; return }
         monitor = Task { await sampleTraffic(servers) }
     }
 
     private func sampleTraffic(_ servers: [VPSEndpoint]) async {
+        var previousApps: VPSApplicationSnapshot?
+        let profile = probe.profile
         var previous: VPSSocketSnapshot?
         var addresses: [String: Set<String>] = [:]
         var resolveAfter = Date.distantPast
@@ -95,7 +100,15 @@ import ConcertinoCore
                 resolveAfter = Date().addingTimeInterval(60)
             }
             let peers = Set(addresses.values.joined())
-            let snapshot = peers.isEmpty ? nil : await VPSDiagnostics.connections(to: peers)
+            let revision = (try? profile.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            if traffic.profileRevision != revision { traffic.profileRevision = revision; previousApps = nil }
+            let snapshot = await VPSDiagnostics.connections(to: peers)
+            guard !Task.isCancelled else { return }
+            let apps = await VPSDiagnostics.applicationConnections(sockets: snapshot)
+            guard !Task.isCancelled else { return }
+            let rates = apps?.rates(since: previousApps)
+            if traffic.applications != rates { traffic.applications = rates }
+            previousApps = apps
             guard !Task.isCancelled else { return }
             var connections: [String: [UInt16: VPSActivity]] = [:]
             if let activity = snapshot?.activity(since: previous) {

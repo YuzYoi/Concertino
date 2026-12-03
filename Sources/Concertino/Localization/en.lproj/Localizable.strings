@@ -275,3 +275,8 @@
 "Disabled" = "Disabled";
 "Enable" = "Enable";
 "Concertino MCP is disabled in the %@ configuration." = "Concertino MCP is disabled in the %@ configuration.";
+"No apps" = "No apps";
+"Unidentified" = "Unidentified";
+"App activity unavailable" = "App activity unavailable";
+"No apps observed" = "No apps observed";
+"Apps using this VPS" = "Apps using this VPS";

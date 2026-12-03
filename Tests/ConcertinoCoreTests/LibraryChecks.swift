@@ -166,7 +166,114 @@ private final class RecoveringDropFixture: QualityFixture {
 }
 
 private enum LibraryChecks {
+    static func shortApplicationConnections() throws {
+        let proxy = "node", app = "/Applications/ChatGPT.app"
+        func entry(_ id: String, _ start: Any?, _ up: Int, _ down: Int, route: String = "node") -> [String: Any] {
+            var row: [String: Any] = ["id": id, "chains": [route], "upload": up, "download": down,
+                                      "metadata": ["processPath": app + "/Contents/MacOS/ChatGPT"]]
+            row["start"] = start
+            return row
+        }
+        func sample(_ second: Double, _ entries: [[String: Any]]) throws -> VPSApplicationSnapshot {
+            let data = try JSONSerialization.data(withJSONObject: ["connections": entries])
+            guard let snapshot = VPSApplicationSnapshot(data: data, sockets: nil, time: second,
+                requestStartedAt: Date(timeIntervalSince1970: second - 0.1), sampledAt: Date(timeIntervalSince1970: second))
+            else { throw CheckFailed("decode short connection sample") }
+            return snapshot
+        }
+        let baseline = try sample(10, [entry("rerouted", "1970-01-01T00:00:09.99Z", 900, 900, route: "DIRECT")])
+        let stamp = "1970-01-01T08:00:10.500123456+08:00"
+        let first = try sample(12, [entry("once", stamp, 400, 600), entry("near", "1970-01-01T00:00:09.99Z", 6, 0),
+                                    entry("old", "1970-01-01T00:00:09Z", 900, 900),
+                                    entry("future", "1970-01-01T00:00:13Z", 900, 900),
+                                    entry("missing", nil, 900, 900), entry("invalid", 123, 900, 900),
+                                    entry("direct", stamp, 900, 900, route: "DIRECT"),
+                                    entry("rerouted", "1970-01-01T00:00:09.99Z", 900, 900)])
+        let rates = first.rates(since: baseline)
+        try check(rates.count == 1 && rates[proxy]?[app]?.upload == 203 && rates[proxy]?[app]?.download == 300,
+                  "count first bytes only for verified new VPS connections, including during the previous fetch")
+        try check(first.rates(since: nil)[proxy]?[app]?.activity.isEmpty == true, "the first poll only establishes a baseline")
+        let closed = try sample(14, [])
+        try check(closed.rates(since: first).isEmpty, "a connection seen only once leaves no activity after closing")
+        let continued = try sample(14, [entry("once", stamp, 400, 620), entry("old", nil, 1, 1),
+                                        entry("whole", "1970-01-01T00:00:13Z", 0, 10)])
+        let next = continued.rates(since: first)[proxy]?[app]
+        try check(next?.upload == 0 && next?.download == 15, "continuing connections contribute only deltas and counter resets add no traffic")
+    }
+
+    static func applicationTraffic() throws {
+        try shortApplicationConnections()
+        let table = ",state,bytes_in,bytes_out,\nGoogle Chrome H.112,,5,2,\n" +
+            "tcp4 127.0.0.1:50102<->127.0.0.1:7897,Established,12,34,\n"
+        let chrome = "/Applications/Google Chrome.app"
+        let helper = chrome + "/Contents/Frameworks/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper"
+        let chat = "/Applications/ChatGPT.app"
+        func snapshot(_ bytes: Int, download: Int = 100, directBytes: Int = 0, time: Double,
+                      socketTable: String? = nil) throws -> VPSApplicationSnapshot {
+            func row(_ id: String, _ path: String, _ routes: [String], _ port: String = "7897",
+                     direct: Bool = false) -> [String: Any] {
+                ["id": id, "chains": routes, "upload": direct ? directBytes : bytes, "download": direct ? directBytes : download,
+                 "metadata": ["type": "HTTPS", "network": "tcp", "processPath": path, "sourceIP": "127.0.0.1",
+                              "sourcePort": "50102", "inboundIP": "127.0.0.1", "inboundPort": port]]
+            }
+            let rows = [row("a", "", ["node1", "group"]), row("b", helper, ["node2", "group"]),
+                        row("c", chat + "/Contents/MacOS/ChatGPT", ["node1"]),
+                        row("d", "/usr/libexec/apsd", ["node1"]),
+                        row("e", "/Applications/Clash Verge.app/Contents/MacOS/verge-mihomo", ["node1"]),
+                        row("f", helper, ["DIRECT", "node1"], direct: true), row("g", "", ["node1"], "7898"),
+                        row("h", "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder", ["node1"]),
+                        row("i", "/Applications/Safari.app/Contents/MacOS/Safari", ["DIRECT"], direct: true)]
+            let data = try JSONSerialization.data(withJSONObject: ["connections": rows])
+            let sockets = VPSSocketSnapshot(table: socketTable ?? table, addresses: [])
+            guard let snapshot = VPSApplicationSnapshot(data: data, sockets: sockets, time: time, resolve: { $0 == 112 ? helper : nil })
+            else { throw CheckFailed("read current app connections") }
+            return snapshot
+        }
+        let first = try snapshot(40, time: 10)
+        let next = try snapshot(100, time: 12)
+        let rates = next.rates(since: first)
+        let mappedTable = table.replacingOccurrences(of: "tcp4 ", with: "tcp6 ")
+            .replacingOccurrences(of: "127.0.0.1", with: "[::ffff:127.0.0.1]")
+        let mapped = try snapshot(100, time: 12, socketTable: mappedTable)
+        try check(mapped.rates(since: first)["node1"]?[chrome]?.upload == 30,
+                  "IPv4-mapped client sockets match the proxy's IPv4 endpoints")
+        let ipv6Table = mappedTable.replacingOccurrences(of: "::ffff:127.0.0.1", with: "::1")
+        let ipv6 = try snapshot(100, time: 12, socketTable: ipv6Table)
+        try check(ipv6.rates(since: first)["node1"]?[chrome] == nil,
+                  "native IPv6 loopback stays distinct from IPv4 loopback")
+        let apps = VPSApplicationRate.matching(["node1", "node2"], in: rates)
+        try check(Set(apps.map(\.id)) == [chrome, chat] && apps.first(where: { $0.id == chrome })?.rate.upload == 60 &&
+                  apps.first(where: { $0.id == chat })?.rate.upload == 30, "attribute app helpers, exclude system, direct and unmatched local sockets")
+        try check(VPSApplicationRate.matching(["group"], in: rates).isEmpty &&
+                  VPSApplicationRate.matching(["node2"], in: rates).map(\.id) == [chrome], "attribute only the actual VPS route")
+        try check(apps.allSatisfy { $0.rate.activity == .sending } &&
+                  first.rates(since: nil)["node1"]?[chrome]?.activity == .connected &&
+                  next.rates(since: next)["node1"]?[chrome]?.activity == .connected, "idle and first samples do not animate")
+        let directOnlyTraffic = try snapshot(100, directBytes: 8192, time: 14).rates(since: next)
+        let idleApps = VPSApplicationRate.matching(["node1", "node2"], in: directOnlyTraffic)
+        try check(directOnlyTraffic["DIRECT"] == nil && Set(idleApps.map(\.id)) == [chrome, chat] &&
+                  idleApps.allSatisfy { $0.rate.activity.isEmpty },
+                  "direct-only apps stay hidden and direct bytes never animate an app's idle VPS branch")
+        let inbound = try snapshot(100, download: 140, time: 14)
+        try check(inbound.rates(since: next)["node1"]?[chrome]?.activity == .receiving &&
+                  inbound.rates(since: first)["node1"]?[chrome]?.activity == [.sending, .receiving], "app notes follow the actual byte direction")
+        let empty = VPSApplicationSnapshot(data: Data(#"{"connections":[]}"#.utf8), sockets: nil)
+        try check(empty?.rates(since: first).isEmpty == true, "closing the last connection removes its app")
+        let nullList = VPSApplicationSnapshot(data: Data(#"{"connections":null}"#.utf8), sockets: nil)
+        try check(nullList?.rates(since: first).isEmpty == true, "a null connection list also means no active connections")
+        for invalid in [#"{"message":"unavailable"}"#, "{}", #"{"connections":{}}"#] {
+            try check(VPSApplicationSnapshot(data: Data(invalid.utf8), sockets: nil) == nil,
+                      "an invalid connection response must report unavailable application activity")
+        }
+        let locale = Locale(identifier: "en_US")
+        for (rate, expected) in [(0.0, "0 B/s"), (0.01, "<1 B/s"), (13, "13 B/s"), (27, "27 B/s"),
+                                 (999, "999 B/s"), (1000, "1 KB/s"), (1250, "1.2 KB/s")] {
+            try check(VPSByteRate.formatted(rate, locale: locale) == expected, "show the application rate as " + expected)
+        }
+    }
+
     static func networkRecovery() async throws {
+        try applicationTraffic()
         let host = "192.0.2.12"
         let anytls = VPSPeer(address: host, port: 9443)
         let vless = VPSPeer(address: host, port: 443)

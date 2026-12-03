@@ -69,17 +69,8 @@ struct ProfileAccentRow: View {
                 }
             }.pickerStyle(.inline).labelsHidden()
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)
-                    .frame(width: 11)
-                Text(lang.text(accent.preset.rawValue)).lineLimit(1)
-            }
-            .font(.system(size: 12))
-            .padding(.horizontal, 9)
-            .frame(width: 88, height: 27, alignment: .leading)
-            .background(Surface.selection.opacity(0.65), in: Capsule())
-            .overlay { Capsule().strokeBorder(Surface.rule) }
-            .contentShape(Capsule())
+            SettingsMenuLabel(title: lang.text(accent.preset.rawValue), width: 88, height: 27)
+                .font(.system(size: 12))
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
         .frame(width: 88, height: 27)
