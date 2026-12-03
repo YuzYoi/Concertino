@@ -3,12 +3,16 @@ import Darwin
 import Foundation
 import MachO
 
-/// A shared lock belongs to the MCP transport. The kernel releases it on EOF or process exit,
-/// including a crash, and each concurrently connected client holds its own descriptor.
+/// Each initialized stdio transport owns one exclusively locked file for its lifetime.
 public final class MCPConnection {
-    private let descriptor: Int32
+    public enum Activity: Equatable, Sendable {
+        case inactive, current, otherBuild, mixed
+    }
 
-    private static let installation: String? = {
+    private let descriptor: Int32
+    private let marker: URL
+
+    private static let currentBuild: String? = {
         // Read the loaded image. A transport can finish its handshake after an
         // update has already put a different executable at the same path.
         guard let header = _dyld_get_image_header(0) else { return nil }
@@ -16,33 +20,111 @@ public final class MCPConnection {
         var image = image_offset()
         backtrace_image_offsets(&address, &image, 1)
         guard withUnsafeBytes(of: image.uuid, { $0.contains(where: { $0 != 0 }) }) else { return nil }
-        let path = Bundle.main.executableURL?.resolvingSymlinksInPath().path ?? CommandLine.arguments[0]
-        let identity = path + "\n" + UUID(uuid: image.uuid).uuidString
-        return SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+        return UUID(uuid: image.uuid).uuidString
     }()
 
-    private static func file(_ agent: Agent) -> URL? {
-        installation.map { SessionLinks.supportDirectory.appendingPathComponent("MCPConnections/\($0)/\(agent.rawValue)") }
+    private static let executablePath: String = {
+        let executable = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
+        return executable.resolvingSymlinksInPath().standardizedFileURL.path
+    }()
+    private static let installation = digest(executablePath)
+    private static let knownLegacyKeys = NSCache<NSString, NSNumber>()
+    private static var markerRoot: URL { SessionLinks.supportDirectory.appendingPathComponent("MCPConnections") }
+
+    private static func digest(_ identity: String) -> String {
+        SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func directory(_ agent: Agent) -> URL {
+        markerRoot.appendingPathComponent("v2/\(installation)/\(agent.rawValue)", isDirectory: true)
     }
 
     public init?(_ agent: Agent) {
-        guard let url = Self.file(agent) else { return nil }
-        guard (try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+        guard let build = Self.currentBuild else { return nil }
+        let directory = Self.directory(agent)
+        guard (try? FileManager.default.createDirectory(at: directory,
                  withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil else { return nil }
-        let fd = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        let marker = directory.appendingPathComponent("\(build).\(UUID().uuidString)")
+        let fd = open(marker.path, O_RDWR | O_CREAT | O_EXCL | O_EXLOCK | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { return nil }
-        guard flock(fd, LOCK_SH) == 0 else { close(fd); return nil }
         descriptor = fd
+        self.marker = marker
     }
 
-    deinit { close(descriptor) }
+    deinit {
+        unlink(marker.path)
+        close(descriptor)
+    }
 
-    public static func isLive(_ agent: Agent) -> Bool {
-        guard let url = file(agent) else { return false }
-        let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+    public static func activity(_ agent: Agent) -> Activity {
+        guard let currentBuild else { return .inactive }
+        let active = activity(in: directory(agent), currentBuild: currentBuild)
+        guard active == .current || active == .inactive, legacyTransportIsLive(agent) else { return active }
+        return active == .current ? .mixed : .otherBuild
+    }
+
+    static func activity(in hostDirectory: URL, currentBuild: String) -> Activity {
+        guard let current = UUID(uuidString: currentBuild),
+              let files = try? FileManager.default.contentsOfDirectory(at: hostDirectory,
+                  includingPropertiesForKeys: nil, options: .skipsHiddenFiles) else { return .inactive }
+        var hasCurrent = false
+        var hasOther = false
+        for file in files {
+            let parts = file.lastPathComponent.split(separator: ".", omittingEmptySubsequences: false)
+            guard parts.count == 2, let build = UUID(uuidString: String(parts[0])),
+                  UUID(uuidString: String(parts[1])) != nil, isHeld(file) else { continue }
+            if build == current { hasCurrent = true } else { hasOther = true }
+            if hasCurrent && hasOther { return .mixed }
+        }
+        if hasCurrent { return .current }
+        return hasOther ? .otherBuild : .inactive
+    }
+
+    // Older releases keyed a shared lease by the installation path and the loaded build UUID.
+    // The binary on disk can already have changed. Match the kernel-reported UUID of a process
+    // holding the old file so a second installation sharing the same support directory is excluded.
+    private static func legacyTransportIsLive(_ agent: Agent) -> Bool {
+        guard let directories = try? FileManager.default.contentsOfDirectory(at: markerRoot,
+            includingPropertiesForKeys: nil, options: .skipsHiddenFiles) else { return false }
+        for directory in directories {
+            let key = directory.lastPathComponent
+            guard key.utf8.count == 64, key.allSatisfy(\.isHexDigit) else { continue }
+            let file = directory.appendingPathComponent(agent.rawValue)
+            guard isHeld(file, lockType: F_RDLCK) else { continue }
+            if key == installation || knownLegacyKeys.object(forKey: key as NSString) != nil { return true }
+            let count = proc_listpidspath(UInt32(PROC_UID_ONLY), getuid(), file.path, 0, nil, 0)
+            guard count > 0 else { continue }
+            var pids = [pid_t](repeating: 0, count: Int(count) / MemoryLayout<pid_t>.stride + 8)
+            let bytes = pids.withUnsafeMutableBytes {
+                proc_listpidspath(UInt32(PROC_UID_ONLY), getuid(), file.path, 0, $0.baseAddress, Int32($0.count))
+            }
+            for pid in pids.prefix(Int(max(bytes, 0)) / MemoryLayout<pid_t>.stride) where pid != getpid() {
+                var usage = rusage_info_v0()
+                let result = withUnsafeMutablePointer(to: &usage) { pointer in
+                    pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+                        proc_pid_rusage(pid, RUSAGE_INFO_V0, $0)
+                    }
+                }
+                if result == 0, digest(executablePath + "\n" + UUID(uuid: usage.ri_uuid).uuidString) == key {
+                    // Cache only the immutable attribution. Recheck the live lock on every poll.
+                    knownLegacyKeys.setObject(true, forKey: key as NSString)
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private static func isHeld(_ file: URL, lockType: Int32 = F_WRLCK) -> Bool {
+        let fd = open(file.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { return false }
         defer { close(fd) }
-        return flock(fd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return false }
+        // On Darwin, F_GETLK reports BSD shared/exclusive locks without acquiring a
+        // lock of our own. Two Settings readers cannot make one another look connected.
+        var query = flock(l_start: 0, l_len: 0, l_pid: 0, l_type: Int16(F_WRLCK), l_whence: Int16(SEEK_SET))
+        return fcntl(fd, F_GETLK, &query) == 0 && query.l_type == Int16(lockType)
     }
 
     public static func client(named name: String?) -> Agent? {

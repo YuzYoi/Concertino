@@ -72,6 +72,7 @@ struct NetworkVPSView: View {
     var visible: Bool
     @ViewState private var editor: VPSEditDestination?
     @ViewState private var removing: VPSEndpoint?
+    @ViewState private var removalFailed = false
 
     var body: some View {
         NetworkPage(destination: .vps) {
@@ -93,7 +94,15 @@ struct NetworkVPSView: View {
         .onDisappear { store.setPageVisible(false) }
         .confirmationDialog(lang.text("Remove VPS and its test history?"), isPresented: Binding(get: { removing != nil },
                             set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { server in
-            Button(lang.text("Remove"), role: .destructive) { store.remove(server) }
+            Button(lang.text("Remove"), role: .destructive) {
+                if !store.remove(server) { removalFailed = true }
+            }
+            .disabled(store.testing == server.id)
+        }
+        .alert(lang.text("Could not remove the VPS and its test history."), isPresented: $removalFailed) {
+            Button(lang.text("OK")) {}
+        } message: {
+            Text(lang.text("Check that the test history can be read and written, then try again."))
         }
     }
 

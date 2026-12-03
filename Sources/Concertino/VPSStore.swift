@@ -53,8 +53,9 @@ import ConcertinoCore
     }
 
     private func readLog() throws -> [String: [VPSSample]] {
-        guard FileManager.default.fileExists(atPath: logURL.path) else { return [:] }
-        return try JSONDecoder().decode([String: [VPSSample]].self, from: Data(contentsOf: logURL))
+        do {
+            return try JSONDecoder().decode([String: [VPSSample]].self, from: Data(contentsOf: logURL))
+        } catch CocoaError.fileReadNoSuchFile { return [:] }
     }
 
     private func latest(for server: VPSEndpoint, in log: [String: [VPSSample]]) -> VPSSample? {
@@ -112,14 +113,17 @@ import ConcertinoCore
         }
     }
 
+    private func writeLog(_ log: [String: [VPSSample]]) throws {
+        try FileManager.default.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                               attributes: [.posixPermissions: 0o700])
+        try JSONEncoder().encode(log).write(to: logURL, options: .atomic)
+    }
+
     @discardableResult private func updateLog(_ edit: (inout [String: [VPSSample]]) -> Void) -> Bool {
         do {
-            let fm = FileManager.default
             var log = try readLog()
             edit(&log)
-            try fm.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true,
-                                   attributes: [.posixPermissions: 0o700])
-            try JSONEncoder().encode(log).write(to: logURL, options: .atomic)
+            try writeLog(log)
             return true
         } catch { return false }
     }
@@ -143,15 +147,19 @@ import ConcertinoCore
         return true
     }
 
-    func remove(_ server: VPSEndpoint) {
-        guard testing != server.id else { return }
+    @discardableResult func remove(_ server: VPSEndpoint) -> Bool {
+        guard testing != server.id else { return false }
+        do {
+            var log = try readLog()
+            if log.removeValue(forKey: server.id) != nil { try writeLog(log) }
+        } catch { return false }
         saved.servers.removeAll { $0.id == server.id }
         samples[server.id] = nil
         saved.serverRoutes?[server.id] = nil
         saved.history[server.id] = nil
-        updateLog { $0[server.id] = nil }
         persist()
         restartMonitor()
+        return true
     }
 
     private var probe: VPSRouteProbe {

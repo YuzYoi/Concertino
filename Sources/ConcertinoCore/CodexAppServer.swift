@@ -8,6 +8,15 @@ final class CodexAppServer {
         let message: String
         var errorDescription: String? { message }
     }
+    struct RequestError: LocalizedError {
+        let code: Int?
+        let message: String
+        var errorDescription: String? { message }
+    }
+    struct RequestTimeout: LocalizedError {
+        let method: String
+        var errorDescription: String? { "Codex did not answer " + method + " in time. Retry the same request." }
+    }
     private let process = Process()
     private let input = Pipe()
     private let output = Pipe()
@@ -59,7 +68,9 @@ final class CodexAppServer {
         try send(["id": id, "method": method, "params": params])
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
         while true {
-            let message = try receive(until: deadline)
+            guard let message = try receive(until: deadline) else {
+                throw RequestTimeout(method: method)
+            }
             if try handleEvent(message) { continue }
             guard message["id"] as? Int == id else { continue }
             guard let result = message["result"] as? Object else {
@@ -67,17 +78,33 @@ final class CodexAppServer {
                 let details = error?["message"] as? String ?? "Request failed."
                 let reason = "Codex " + method + ": " + String(details.prefix(320))
                 if error?["code"] as? Int == -32001 { throw Overloaded(message: reason) }
-                throw SourceError.unavailable(reason)
+                throw RequestError(code: error?["code"] as? Int, message: reason)
             }
             return result
         }
     }
 
-    func waitForTurn(thread: String, turn: String) throws -> Object {
+    func waitForTurn(thread: String, turn: String, readTurn: () throws -> Object?) throws -> Object {
         let key = thread + "/" + turn
+        var interval: TimeInterval = 3
+        var deadline = ProcessInfo.processInfo.systemUptime + interval
         while true {
             if let result = completed.removeValue(forKey: key) { return result }
-            _ = try handleEvent(receive(until: .infinity))
+            if let message = try receive(until: deadline) {
+                _ = try handleEvent(message)
+                continue
+            }
+            // The turn may already be durable even if its completion event never arrived.
+            let record: Object?
+            do { record = try readTurn() }
+            catch where error is Overloaded || error is RequestError {
+                // A history query can be refused or delayed while the live turn is still running.
+                record = nil
+            }
+            if let result = completed.removeValue(forKey: key) { return result }
+            if let record, let status = record["status"] as? String, status != "inProgress" { return record }
+            interval = min(interval * 2, 30)
+            deadline = ProcessInfo.processInfo.systemUptime + interval
         }
     }
 
@@ -95,7 +122,7 @@ final class CodexAppServer {
         return true
     }
 
-    private func receive(until deadline: TimeInterval) throws -> Object {
+    private func receive(until deadline: TimeInterval) throws -> Object? {
         let fd = output.fileHandleForReading.fileDescriptor
         var bytes = [UInt8](repeating: 0, count: 16_384)
         while ProcessInfo.processInfo.systemUptime < deadline {
@@ -108,11 +135,16 @@ final class CodexAppServer {
             var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
             let ready = poll(&event, 1, 250)
             if ready == 0 || (ready < 0 && errno == EINTR) { continue }
-            guard ready > 0 else { break }
+            guard ready > 0 else { throw lostContact() }
             let count = Darwin.read(fd, &bytes, bytes.count)
-            guard count > 0, buffered.count + count <= 32 * 1024 * 1024 else { break }
+            if count < 0 && errno == EINTR { continue }
+            guard count > 0, buffered.count + count <= 32 * 1024 * 1024 else { throw lostContact() }
             buffered.append(contentsOf: bytes.prefix(count))
         }
-        throw SourceError.unavailable("Lost contact with the Codex app server. Retry the same request.")
+        return nil
+    }
+
+    private func lostContact() -> SourceError {
+        .unavailable("Lost contact with the Codex app server. Retry the same request.")
     }
 }

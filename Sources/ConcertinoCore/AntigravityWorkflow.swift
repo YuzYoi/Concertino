@@ -303,6 +303,7 @@ public enum AntigravityWorkflow {
             if fm.fileExists(atPath: normalized.path) {
                 outcome = try JSONDecoder().decode(Outcome.self, from: Data(contentsOf: normalized))
             } else {
+                var sender: Process?
                 if !fm.fileExists(atPath: log.path) {
                     let args: [String]
                     if let target {
@@ -326,11 +327,11 @@ public enum AntigravityWorkflow {
                     } else {
                         args = try matchingProject(root).map { ["--project", $0] } ?? ["--new-project"]
                     }
-                    try launch(prompt, args: args + (ticket.selection?.cliFlags ?? []), root: root, log: log)
+                    sender = try launch(prompt, args: args + (ticket.selection?.cliFlags ?? []), root: root, log: log)
                 }
                 // The CLI writes the ID here itself, even if the MCP client disconnects.
                 // Replaying this request recovers that ID and never launches a second turn.
-                outcome = try parse(log)
+                outcome = try parse(log, waitingFor: sender)
                 if outcome.complete {
                     try JSONEncoder().encode(outcome).write(to: normalized, options: .atomic)
                     try? fm.removeItem(at: log)
@@ -419,14 +420,23 @@ public enum AntigravityWorkflow {
         var replyHash: String?
     }
 
-    private static func parse(_ log: URL, initialOnly: Bool = false) throws -> Outcome {
+    private static func parse(_ log: URL, initialOnly: Bool = false, waitingFor sender: Process? = nil) throws -> Outcome {
         // Read one event at a time; CLI tool output is not copied into the receipt or sent to Codex.
         guard let stream = fopen(log.path, "r") else { throw SourceError.unavailable("Cannot read the pending CLI turn.") }
         defer { fclose(stream) }
         var buffer: UnsafeMutablePointer<CChar>?, capacity = 0, outcome: Outcome?
         defer { free(buffer) }
         while true {
+            let mayAppend = sender?.isRunning == true
+            let offset = ftello(stream)
             let count = getline(&buffer, &capacity, stream)
+            if mayAppend, count < 1 || buffer?[count - 1] != 10 {
+                guard ferror(stream) == 0, fseeko(stream, offset, SEEK_SET) == 0 else {
+                    throw SourceError.unavailable("Could not follow the CLI turn output.")
+                }
+                Thread.sleep(forTimeInterval: 0.25)
+                continue
+            }
             guard count > 0, let buffer else { break }
             guard let event = try? JSONSerialization.jsonObject(with: Data(bytes: buffer, count: count)) as? [String: Any] else { continue }
             if event["event"] as? String == "init", let raw = event["conversation_id"] as? String,
@@ -442,13 +452,14 @@ public enum AntigravityWorkflow {
                     outcome?.replyHash = digest(response)
                 }
                 outcome?.success = result["status"] as? String == "SUCCESS" && result["finished_reason"] == nil
+                break
             }
         }
         guard let outcome else { throw SourceError.unavailable("agy did not report a conversation ID. Check the official CLI login, project access and native session list before starting a new request.") }
         return outcome
     }
 
-    private static func launch(_ prompt: String, args: [String], root: String, log: URL) throws {
+    private static func launch(_ prompt: String, args: [String], root: String, log: URL) throws -> Process {
         guard let executable = AntigravityCLI.executable else { throw SourceError.unavailable("Install the official agy CLI first.") }
         let process = Process()
         process.executableURL = executable
@@ -466,6 +477,6 @@ public enum AntigravityWorkflow {
         process.standardInput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         do { try process.run() } catch { try? fm.removeItem(at: log); throw error }
-        process.waitUntilExit()
+        return process
     }
 }

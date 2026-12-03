@@ -36,6 +36,14 @@ def append_cli_message(path, text, user):
         db.execute("INSERT INTO steps(step_payload) VALUES (?)", (bytes(step),))
 
 
+def hold_sender(home):
+    for _ in range(600):
+        if (home / "release-senders").exists():
+            return
+        time.sleep(0.05)
+    raise RuntimeError("Test sender still waiting for release")
+
+
 def fake_agy():
     home = Path(os.environ["CFFIXED_USER_HOME"])
     if sys.argv[1:] == ["models"]:
@@ -67,6 +75,11 @@ def fake_agy():
         raise RuntimeError("The test did not release the CLI")
     answer = "second answer" if "--conversation" in sys.argv else "first answer"
     print(json.dumps({"event": "result", "result": {"conversation_id": conversation, "status": "SUCCESS", "response": answer}}), flush=True)
+    if sys.argv[-1] == "Hold CLI after result":
+        path = home / ".gemini/antigravity-cli/conversations" / (conversation + ".db")
+        append_cli_message(path, sys.argv[-1], user=True)
+        append_cli_message(path, answer, user=False)
+        hold_sender(home)
 
 
 def fake_agentapi():
@@ -109,21 +122,23 @@ def fake_agentapi():
     if prompt == "disconnect test":
         with sqlite3.connect(root / "conversation_summaries.db") as db:
             db.execute("UPDATE conversation_summaries SET status='CASCADE_RUN_STATUS_RUNNING' WHERE conversation_id=?", (target,))
-    print(json.dumps({"response": receipt}))
+    print(json.dumps({"response": receipt}), flush=True)
+    if prompt == "Hold desktop sender":
+        hold_sender(home)
 
 
 def check_mcp_connections(exe, env, directory):
     processes = []
     images = subprocess.check_output(["dwarfdump", "--uuid", exe], text=True).splitlines()
     build_id = next(line.split()[1] for line in images if "(" + os.uname().machine + ")" in line)
-    path = str(exe.resolve())
-    # Foundation shortens /private/var and /private/tmp when resolving an app URL.
-    if path.startswith(("/private/var/", "/private/tmp/")):
-        path = path[len("/private"):]
-    installation = hashlib.sha256((path + "\n" + build_id).encode()).hexdigest()
 
-    def start(tag=None):
-        args = [exe, "--mcp"] + ([tag] if tag else [])
+    def canonical_path(binary):
+        path = str(binary.resolve())
+        # Foundation shortens /private/var and /private/tmp when resolving an app URL.
+        return path[len("/private"):] if path.startswith(("/private/var/", "/private/tmp/")) else path
+
+    def start(tag=None, binary=exe):
+        args = [binary, "--mcp"] + ([tag] if tag else [])
         child = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, text=True)
         processes.append(child)
         return child
@@ -148,20 +163,23 @@ def check_mcp_connections(exe, env, directory):
         send(child, "notifications/initialized")
         send(child, "ping", 2)  # Ordered barrier after the notification.
 
-    def live(host):
-        marker = directory / installation / host
-        if not marker.exists():
-            return False
-        with marker.open("rb") as file:
-            try:
-                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return True
-        return False
+    def live(host, binary=exe):
+        installation = hashlib.sha256(canonical_path(binary).encode()).hexdigest()
+        host_directory = directory / "v2" / installation / host
+        leases = set()
+        for marker in host_directory.glob(build_id + ".*"):
+            with marker.open("rb") as file:
+                try:
+                    fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    leases.add(marker.name)
+        return leases
 
-    # Older builds used only the executable path. Keep that transport live
-    # through handshakes and disconnects for the newly installed build.
-    legacy = directory / hashlib.sha256(path.encode()).hexdigest() / "codex"
+    # Keep a legacy shared-lock transport alive throughout the test. Its
+    # opaque path-and-build key cannot identify this installation's version.
+    path = canonical_path(exe)
+    legacy_key = hashlib.sha256((path + "\n" + build_id).encode()).hexdigest()
+    legacy = directory / legacy_key / "codex"
     legacy.parent.mkdir(parents=True)
     old_transport = legacy.open("wb")
     try:
@@ -169,16 +187,30 @@ def check_mcp_connections(exe, env, directory):
         first = start()
         initialized(first, "codex-mcp-client")
         assert not live("codex"), "initialize alone must not be green"
-        finish(first)
-        assert live("codex") and not live("antigravity")
-        # Reinstalling the exact same build must still recognize existing transports.
+        # Complete the handshake after the file on disk has been replaced.
+        # The running transport must identify the Mach-O image it actually loaded.
+        original = exe.with_suffix(".original")
         replacement = exe.with_suffix(".replacement")
-        shutil.copy2(exe, replacement)
+        shutil.copy2(exe, original)
+        shutil.copyfile("/usr/bin/true", replacement)
         replacement.replace(exe)
+        finish(first)
+        assert len(live("codex")) == 1 and not live("antigravity")
+        # Reinstalling the exact same build must still recognize existing transports.
+        original.replace(exe)
         second = start("codex")
         initialized(second, "stdio")
         send(second, "tools/list", 3)  # Some clients proceed directly to tool discovery.
-        assert live("codex") and len(list(directory.glob("*/codex"))) == 2
+        assert len(live("codex")) == 2
+        # A second installation of the identical executable shares the support
+        # directory but can neither claim nor invalidate this app's transports.
+        copy = exe.parents[2].with_name("Second.app")
+        shutil.copytree(exe.parents[2], copy)
+        copied_exe = copy / "Contents/MacOS/Concertino"
+        other = start("codex", binary=copied_exe)
+        initialized(other, "stdio")
+        finish(other)
+        assert len(live("codex", copied_exe)) == 1 and len(live("codex")) == 2
         ag = start("antigravity")
         finish(ag)
         assert not live("antigravity"), "an unsolicited notification must not be green"
@@ -190,10 +222,10 @@ def check_mcp_connections(exe, env, directory):
         assert "read_session" in [t["name"] for t in send(ag, "tools/list", 3)["tools"]]
         first.stdin.close()
         first.wait(timeout=5)
-        assert live("codex"), "another Codex transport is still active"
+        assert len(live("codex")) == 1, "another Codex transport is still active"
         second.kill()
         second.wait(timeout=5)
-        assert not live("codex") and live("antigravity")
+        assert not live("codex") and live("antigravity") and live("codex", copied_exe)
         ag.stdin.close()
         ag.wait(timeout=5)
         assert not live("antigravity")
@@ -506,7 +538,17 @@ def check(bundle, home):
         replay = status(follow, recovered, "completed")
         assert replay["uri"] == native_uri and "reply_offset" not in replay
         assert (home / "desktop-launches").read_text() == before + "send-message\n" * 2
+        desktop_held = dict(second, request_id=str(uuid.uuid4()), prompt="Hold desktop sender")
+        cli_held = dict(cli_next, request_id=str(uuid.uuid4()), prompt="Hold CLI after result")
+        for request in (desktop_held, cli_held):
+            delivered = status(follow, request, "completed")
+            assert delivered["uri"] == request["uri"] and delivered == status(follow, request, "completed")
+        queued = dict(second, request_id=str(uuid.uuid4()), prompt="Next queued turn")
+        assert status(follow, queued, "completed")["uri"] == native_uri
+        assert (home / "desktop-launches").read_text() == before + "send-message\n" * 4
+        assert (home / "launches").read_text().splitlines() == ["one turn"] * 3
     finally:
+        (home / "release-senders").touch()
         process.terminate()
         process.wait(timeout=5)
 

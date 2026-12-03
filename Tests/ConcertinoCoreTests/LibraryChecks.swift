@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import SQLite3
 #if !CONCERTINO_PORTABLE_TEST
@@ -1130,6 +1131,39 @@ private enum LibraryChecks {
         try? JSONDecoder().decode(SessionPair.self, from: JSONEncoder().encode(pair))
     }
 
+    static func mcpActivity() throws {
+        let fm = FileManager.default
+        let host = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: host, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: host) }
+        let current = UUID().uuidString, older = UUID().uuidString
+        func marker(_ build: String, lock: Int32) throws -> FileHandle {
+            let file = host.appendingPathComponent(build + "." + UUID().uuidString)
+            let fd = open(file.path, O_RDWR | O_CREAT | O_EXCL, 0o600)
+            guard fd >= 0 else { throw CheckFailed("could not create a test connection marker") }
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            guard flock(fd, lock | LOCK_NB) == 0 else { throw CheckFailed("could not lock a test connection marker") }
+            return handle
+        }
+        func activity() -> MCPConnection.Activity {
+            MCPConnection.activity(in: host, currentBuild: current)
+        }
+        try check(activity() == .inactive, "no handshake")
+        // Hold a second observer's shared lock on a leftover marker during the
+        // scan. Only the exclusive lock held by a live transport is evidence.
+        let observer = try marker(current, lock: LOCK_SH)
+        defer { try? observer.close() }
+        try check(activity() == .inactive, "overlapping status inspections cannot turn the indicator green")
+        let old = try marker(older, lock: LOCK_EX)
+        try check(activity() == .otherBuild, "only a different build is still connected")
+        let new = try marker(current, lock: LOCK_EX)
+        try check(activity() == .mixed, "a current connection cannot hide an older transport")
+        try old.close()
+        try check(activity() == .current, "an idle marker for the older build does not require an update")
+        try new.close()
+        try check(activity() == .inactive, "with all transports closed, remaining marker files are inactive")
+    }
+
     static func mcpRegistration() throws {
         let fm = FileManager.default
         let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -1141,6 +1175,44 @@ private enum LibraryChecks {
         let cli = ProcessInfo.processInfo.environment["CONCERTINO_TEST_CODEX"].map { URL(fileURLWithPath: $0) }
         let setup = MCPRegistration(home: home, executable: new, codexHome: home.appendingPathComponent(".codex"), codexCommand: cli)
         let moved = MCPRegistration(home: home, executable: old, codexHome: home.appendingPathComponent(".codex"), codexCommand: cli)
+        // Viewing status must work without executing even a configuration-only Codex subprocess.
+        let passive = MCPRegistration(home: home, executable: new, codexHome: home.appendingPathComponent("passive"),
+                                      codexCommand: URL(fileURLWithPath: "/usr/bin/false"))
+        let config = passive.configFile(.codex)
+        try fm.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let passiveTOML = """
+        [mcp_servers."concertino"]
+        command = '\(new.path)'
+        args = [
+          "--mcp", # an inline comment
+          'codex',
+        ]
+        [mcp_servers.other]
+        command = "other"
+        """
+        try passiveTOML.write(to: config, atomically: true, encoding: .utf8)
+        let inspected = try passive.registration(.codex)
+        try check(inspected == .ready, "passive status parses user TOML without running Codex")
+        let untouched = try String(contentsOf: config, encoding: .utf8)
+        try check(untouched == passiveTOML, "inspection preserves the configuration byte for byte")
+        try "[broken".write(to: config, atomically: true, encoding: .utf8)
+        do {
+            _ = try passive.registration(.codex)
+            throw CheckFailed("invalid TOML appeared configured")
+        } catch MCPRegistration.Problem.invalid {}
+        let inline = "mcp_servers.'concertino' = { command = '\(new.path)', args = ['--mcp', 'codex'] }"
+        let disabled = inline.replacingOccurrences(of: " }", with: ", enabled = false }")
+        let unrelated = inline.replacingOccurrences(of: "'concertino'", with: "'other'")
+        for (toml, expected) in [(inline, MCPRegistrationState.ready), (disabled, .disabled), (unrelated, .missing)] {
+            try toml.write(to: config, atomically: true, encoding: .utf8)
+            let state = try passive.registration(.codex)
+            try check(state == expected, "inspect inline, disabled, and unrelated registrations without starting Codex")
+        }
+        try "mcp_servers.concertino = { url = 'https://example.test' }".write(to: config, atomically: true, encoding: .utf8)
+        do {
+            _ = try passive.registration(.codex)
+            throw CheckFailed("another server was identified as Concertino")
+        } catch MCPRegistration.Problem.conflict {}
         for agent in Agent.allCases where agent == .antigravity || cli != nil {
             let file = setup.configFile(agent)
             let fresh = try setup.registration(agent)
@@ -1245,6 +1317,7 @@ private enum LibraryChecks {
             try LibraryChecks.projectMembershipAndRecents()
             try LibraryChecks.linkCandidates()
             try LibraryChecks.linksAndHistory()
+            try LibraryChecks.mcpActivity()
             try LibraryChecks.mcpRegistration()
             try LibraryChecks.projectDisconnect()
             try await LibraryChecks.localSmoke()
@@ -1265,6 +1338,7 @@ final class LibraryTests: XCTestCase {
     func testProjectMembershipAndRecents() throws { try LibraryChecks.projectMembershipAndRecents() }
     func testLinkCandidates() throws { try LibraryChecks.linkCandidates() }
     func testLinksAndHistory() throws { try LibraryChecks.linksAndHistory() }
+    func testMCPActivity() throws { try LibraryChecks.mcpActivity() }
     func testMCPRegistration() throws { try LibraryChecks.mcpRegistration() }
     func testProjectDisconnect() throws { try LibraryChecks.projectDisconnect() }
 }

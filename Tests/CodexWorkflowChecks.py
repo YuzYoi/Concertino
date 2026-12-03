@@ -17,6 +17,9 @@ def fake_app_server():
     assert project == home / "project" and Path(os.environ["CODEX_HOME"]) == home / ".codex"
     state_file = home / "codex-test-state"
     state = json.loads(state_file.read_text()) if state_file.exists() else None
+    stalled = home / "stalled-turn"
+    observer = stalled.exists()
+    fault = home / "stall-after-send"
 
     def persist():
         state_file.write_text(json.dumps(state))
@@ -32,6 +35,9 @@ def fake_app_server():
     for line in sys.stdin:
         frame = json.loads(line)
         method, params = frame["method"], frame.get("params", {})
+        if observer:
+            with (home / "observer-requests").open("a") as log:
+                log.write(method + "\n")
         event = None
         if method in ("thread/start", "turn/start"):
             refusal = home / ("reject-" + method.split("/")[0])
@@ -75,9 +81,26 @@ def fake_app_server():
                 result = {"thread": dict(state, turns=state["turns"] if params.get("includeTurns") else []),
                           "model": "fixture-model"}
             elif method == "thread/turns/list":
-                turns = [dict(turn, items=[]) for turn in reversed(state["turns"])]
-                result = {"data": turns[:params.get("limit", 50)]}
+                if (home / "busy-on-history").exists():
+                    (home / "busy-on-history").unlink()
+                    send({"id": frame["id"], "error": {"code": -32001, "message": "History temporarily busy"}})
+                    continue
+                turns = list(reversed(state["turns"]))
+                if params.get("itemsView") != "full":
+                    turns = [dict(turn, items=[]) for turn in turns]
+                if (home / "unconfirmed-interruption").exists():
+                    turns[0] = dict(turns[0], status="interrupted")
+                if observer and (home / "pending-interruption").exists():
+                    # A separate native server labels an unfinished persisted turn "interrupted".
+                    turns[0] = dict(turns[0], status="interrupted")
+                    (home / "pending-interruption").unlink()
+                offset = int(params.get("cursor", 0))
+                end = offset + params.get("limit", 50)
+                result = {"data": turns[offset:end], "nextCursor": str(end) if end < len(turns) else None}
             elif method == "thread/items/list":
+                if observer and fault.read_text() == "after-event":
+                    send({"id": frame["id"], "error": {"code": -32601, "message": "thread/items/list is not supported yet"}})
+                    continue
                 turn = next(t for t in state["turns"] if t["id"] == params["turnId"])
                 items = turn["items"][::-1] if params.get("sortDirection") == "desc" else turn["items"]
                 result = {"data": [{"turnId": turn["id"], "item": item} for item in items]}
@@ -105,6 +128,34 @@ def fake_app_server():
                 persist()
                 result = {"turn": {"id": turn["id"], "status": "inProgress", "items": []}}
                 event = {"method": "turn/completed", "params": {"threadId": state["id"], "turn": dict(turn, items=[])}}
+                if fault.exists():
+                    if fault.read_text() == "without-event":
+                        record("event_msg", {"type": "turn_aborted", "turn_id": str(uuid.uuid4()), "reason": "interrupted"})
+                        (home / "pending-interruption").touch()
+                    if fault.read_text() == "confirmed-abort":
+                        turn["status"] = "interrupted"
+                        record("event_msg", {"type": "turn_aborted", "turn_id": turn["id"], "reason": "interrupted"})
+                        persist()
+                    stalled.write_text(turn["id"])
+                    send({"id": frame["id"], "result": result})
+                    if fault.read_text() == "stale-history":
+                        # Only the submitting process keeps the stale view.
+                        state["turns"][-1] = dict(turn, status="inProgress")
+                        continue
+                    if fault.read_text() == "after-event":
+                        send(event)
+                    # Stay connected but never answer another RPC. A separate server
+                    # can still read this turn from the persisted history.
+                    for _ in sys.stdin:
+                        pass
+                    return
+                if (home / "drop-completion").exists():
+                    # Keep answering RPCs and leave the turn on disk. An unrelated event
+                    # must not satisfy the wait for this request.
+                    (home / "drop-completion").unlink()
+                    (home / "busy-on-history").touch()
+                    event = {"method": "turn/completed", "params": {
+                        "threadId": state["id"], "turn": {"id": str(uuid.uuid4()), "status": "failed"}}}
                 # The host may disconnect, or the worker may lose the send acknowledgement.
                 if (home / "lose-ack").exists():
                     (home / "lose-ack").unlink()
@@ -210,6 +261,12 @@ def check_reverse(exe, env, home, project, source_uri):
     assert len(json.loads((home / "codex-test-state").read_text())["turns"]) == 1
     (home / "lose-ack").touch()
     call(resume, follow, expected_error=True)
+    interruption = home / "unconfirmed-interruption"
+    interruption.touch()
+    try:
+        assert call(resume, follow)["status"] == "syncing"
+    finally:
+        interruption.unlink()
     second = call(resume, follow)
     assert second["uri"] == uri and second["status"] == "completed" and second["reply_offset"] > first["reply_offset"]
     for turn, idx in [(first, 1), (second, 3)]:
@@ -218,6 +275,70 @@ def check_reverse(exe, env, home, project, source_uri):
     assert call(resume, follow) == second
     state = json.loads((home / "codex-test-state").read_text())
     assert state["efforts"] == ["low", "medium"] and len(state["turns"]) == 2
+    silent = dict(follow, request_id=str(uuid.uuid4()), prompt="Recall once more.", wait_seconds=3)
+    (home / "drop-completion").touch()
+    assert call(resume, dict(silent, wait_seconds=0))["status"] == "running"
+    for _ in range(6):
+        third = call(resume, silent)
+        if third["status"] == "completed":
+            break
+    assert third["status"] == "completed" and third["uri"] == uri and third == call(resume, silent)
+    assert third["reply_offset"] > second["reply_offset"]
+    page = call("read_session", {"uri": uri, "offset": third["reply_offset"], "limit": third["reply_length"]})
+    assert [m["text"] for m in page["messages"]] == [marker]
+    state = json.loads((home / "codex-test-state").read_text())
+    assert len(state["turns"]) == 3
+    previous = third
+    for count, mode in enumerate(("without-event", "after-event", "confirmed-abort", "stale-history"), start=4):
+        args = dict(follow, request_id=str(uuid.uuid4()), prompt="Check " + mode, wait_seconds=2)
+        stalled = home / "stalled-turn"
+        fault = home / "stall-after-send"
+        trace = home / "observer-requests"
+        fault.write_text(mode)
+        try:
+            assert call(resume, dict(args, wait_seconds=0))["status"] == "running"
+            for _ in range(100):
+                if stalled.exists():
+                    break
+                time.sleep(0.05)
+            assert stalled.exists()
+            messages = call("read_session", {"uri": uri})["messages"]
+            assert [m["text"] for m in messages[-2:]] == [args["prompt"], marker]
+            if mode == "confirmed-abort":
+                # The terminal error remains replayable even after removing the simulated fault.
+                for _ in range(12):
+                    reply = request("tools/call", {"name": resume, "arguments": args})["result"]
+                    if reply.get("isError"):
+                        break
+                assert reply.get("isError") and "interrupted" in reply["content"][0]["text"], reply
+                assert "interrupted" in call(resume, args, expected_error=True)
+                state = json.loads((home / "codex-test-state").read_text())
+                assert len(state["turns"]) == count
+                assert trace.read_text().splitlines() == ["initialize", "initialized", "thread/turns/list"]
+                continue
+            for _ in range(12):
+                recovered = call(resume, args)
+                if recovered["status"] == "completed":
+                    break
+            assert recovered["status"] == "completed", (mode, recovered)
+            assert recovered["uri"] == uri and recovered["reply_offset"] > previous["reply_offset"]
+            page = call("read_session", {"uri": uri, "offset": recovered["reply_offset"], "limit": recovered["reply_length"]})
+            assert [(m["message_index"], m["text"]) for m in page["messages"]] == [(2 * count - 1, marker)]
+            assert call(resume, args) == recovered
+            state = json.loads((home / "codex-test-state").read_text())
+            assert len(state["turns"]) == count and state["turns"][-1]["id"] == stalled.read_text()
+            if mode == "without-event":
+                reads = ["thread/turns/list", "initialize", "initialized", "thread/turns/list", "thread/items/list"]
+            elif mode == "stale-history":
+                reads = ["thread/turns/list", "thread/items/list"]
+            else:
+                reads = ["thread/items/list", "thread/turns/list"]
+            assert trace.read_text().splitlines() == ["initialize", "initialized"] + reads
+            previous = recovered
+        finally:
+            fault.unlink(missing_ok=True)
+            stalled.unlink(missing_ok=True)
+            trace.unlink(missing_ok=True)
     config = home / ".gemini/config/config.json"
     original = config.read_bytes()
     try:
@@ -233,7 +354,8 @@ def check_reverse(exe, env, home, project, source_uri):
     state_file.write_text(json.dumps(state))
     denied = call(resume, dict(follow, request_id=str(uuid.uuid4()), prompt="Request test approval"), expected_error=True)
     assert "user interaction" in denied and uri in denied, denied
-    assert len(json.loads(state_file.read_text())["turns"]) == 2
+    assert len(json.loads(state_file.read_text())["turns"]) == len(state["turns"])
+    print("Recovered completed turns on a stalled open connection, with or without a completion event; history-only observer, exact replies and single submission passed.")
     print("Reverse project chat, caller binding, model/effort, lost acknowledgement, exact reply offsets and pairing passed.")
 
 

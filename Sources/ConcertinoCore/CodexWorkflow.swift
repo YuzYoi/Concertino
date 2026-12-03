@@ -197,19 +197,44 @@ public enum CodexWorkflow {
                              matching: (Object) -> Bool) throws -> Object? {
         let params: Object = ["threadId": thread, "turnId": turn, "sortDirection": "desc", "limit": 20,
                               "deferOutput": ["commandExecution": true, "mcpToolCall": true]]
-        let entry = try firstRecord(rpc, method: "thread/items/list", params: params) { entry in
-            guard entry["turnId"] as? String == turn, let item = entry["item"] as? Object else { return false }
-            return matching(item)
+        do {
+            let entry = try firstRecord(rpc, method: "thread/items/list", params: params) { entry in
+                guard entry["turnId"] as? String == turn, let item = entry["item"] as? Object else { return false }
+                return matching(item)
+            }
+            return entry?["item"] as? Object
+        } catch let error as CodexAppServer.RequestError where error.code == -32601 {
+            // Some Codex versions expose turn items only through the full history view.
+            let record = try firstRecord(rpc, method: "thread/turns/list", params: [
+                "threadId": thread, "sortDirection": "desc", "itemsView": "full", "limit": 1
+            ]) { $0["id"] as? String == turn }
+            return (record?["items"] as? [Object])?.last(where: matching)
         }
-        return entry?["item"] as? Object
     }
 
     private static func dispatch(_ ticket: Ticket, request: String, job: URL, progress: inout Progress) throws {
         guard let executable = CodexAppServer.executable(home: fm.homeDirectoryForCurrentUser) else { throw MCPRegistration.Problem.noCodex }
-        let rpc = try CodexAppServer(command: executable, home: URL(fileURLWithPath: ticket.root), codexHome: codexHome)
+        func openServer() throws -> CodexAppServer {
+            let server = try CodexAppServer(command: executable, home: URL(fileURLWithPath: ticket.root), codexHome: codexHome)
+            do {
+                _ = try server.request("initialize", ["clientInfo": ["name": "concertino", "version": "1"], "capabilities": ["experimentalApi": true]])
+                try server.send(["method": "initialized"])
+                return server
+            } catch {
+                server.close()
+                throw error
+            }
+        }
+        var native: Session?
+        func unconfirmedInterruption(_ record: Object, thread: String, turn: String) throws -> Bool {
+            guard record["status"] as? String == "interrupted" else { return false }
+            // A fresh reader can label an unfinished turn interrupted before its owner has finished.
+            if native == nil { native = CodexSource.index(at: codexHome).sessions.first { $0.uuid == thread } }
+            guard let native else { return true }
+            return try !CodexSource.recordedInterruption(in: native, turn: turn)
+        }
+        let rpc = try openServer()
         defer { rpc.close() }
-        _ = try rpc.request("initialize", ["clientInfo": ["name": "concertino", "version": "1"], "capabilities": ["experimentalApi": true]])
-        try rpc.send(["method": "initialized"])
         let file = job.appendingPathComponent("progress.json")
         func save(_ value: Progress) throws { try JSONEncoder().encode(value).write(to: file, options: .atomic) }
         func start(_ method: String, _ params: Object, marking flag: WritableKeyPath<Progress, Bool>) throws -> Object {
@@ -247,11 +272,13 @@ public enum CodexWorkflow {
                 guard let existing, let id = existing["id"] as? String else { throw SourceError.unavailable("The earlier send has no confirmed turn ID. Check the linked chat before sending again.") }
                 progress.turn = id
                 try save(progress)
-                if existing["status"] as? String == "inProgress" {
+                if try existing["status"] as? String == "inProgress" || unconfirmedInterruption(existing, thread: target, turn: id) {
                     try Data().write(to: job.appendingPathComponent("syncing"), options: .atomic)
                     return
                 }
-                try finish(existing, rpc: rpc, thread: target, progress: &progress)
+                progress.answer = try finalAnswer(in: existing) {
+                    try item(rpc, thread: target, turn: id, matching: $0)
+                }
                 try save(progress)
                 return
             }
@@ -300,26 +327,72 @@ public enum CodexWorkflow {
         guard let turn = (result["turn"] as? Object)?["id"] as? String else { throw SourceError.unavailable("Codex did not acknowledge the turn.") }
         progress.turn = turn
         try save(progress)
-        let completed = try rpc.waitForTurn(thread: target, turn: turn)
-        try finish(completed, rpc: rpc, thread: target, progress: &progress)
+
+        // Keep the submitting server alive: it owns the turn and any interaction requests.
+        // An open owner can have a stale view of a turn that is already durable.
+        var useObserver = false
+        var observer: CodexAppServer?
+        defer { observer?.close() }
+        func readHistory<T>(acceptPrimary: (T) -> Bool = { _ in true }, _ read: (CodexAppServer) throws -> T) throws -> T {
+            if !useObserver {
+                do {
+                    let value = try read(rpc)
+                    if acceptPrimary(value) { return value }
+                } catch is CodexAppServer.RequestTimeout {}
+                useObserver = true
+            }
+            let reader = try observer ?? openServer()
+            observer = reader
+            do { return try read(reader) }
+            catch {
+                reader.close()
+                observer = nil
+                throw error
+            }
+        }
+        let completed = try rpc.waitForTurn(thread: target, turn: turn) {
+            func terminal(_ record: Object?) -> Bool {
+                guard let status = record?["status"] as? String else { return false }
+                return status != "inProgress"
+            }
+            do {
+                let record: Object? = try readHistory(acceptPrimary: terminal) { reader in
+                    let record = try firstRecord(reader, method: "thread/turns/list", params: [
+                        "threadId": target, "sortDirection": "desc", "itemsView": "notLoaded", "limit": 20
+                    ]) { $0["id"] as? String == turn }
+                    if let record, try unconfirmedInterruption(record, thread: target, turn: turn) { return nil }
+                    return record
+                }
+                if !terminal(record) {
+                    observer?.close()
+                    observer = nil
+                }
+                return record
+            } catch where useObserver {
+                // The observer may also be temporarily unavailable. Keep listening to the live turn.
+                return nil
+            }
+        }
+        progress.answer = try finalAnswer(in: completed) { matches in
+            try readHistory { reader in try item(reader, thread: target, turn: turn, matching: matches) }
+        }
         try save(progress)
     }
 
-    private static func finish(_ turn: Object, rpc: CodexAppServer, thread: String, progress: inout Progress) throws {
+    private static func finalAnswer(in turn: Object, readItem: ((Object) -> Bool) throws -> Object?) throws -> String {
         guard turn["status"] as? String == "completed" else {
             let reason = (turn["error"] as? Object)?["message"] as? String ?? (turn["status"] as? String ?? "unknown status")
             let message = "Codex turn did not complete: " + String(reason.prefix(320))
             if let status = turn["status"] as? String, ["failed", "interrupted"].contains(status) { throw FinalFailure(message: message) }
             throw SourceError.unavailable(message)
         }
-        guard let id = turn["id"] as? String else { throw SourceError.unavailable("Missing Codex turn ID.") }
         func finalMessage(_ item: Object) -> Bool {
             item["type"] as? String == "agentMessage" && item["phase"] as? String != "commentary"
         }
         // Completion notifications may omit items. Fetch just this turn, newest item first.
         let inline = (turn["items"] as? [Object])?.last(where: finalMessage)
-        let message = try inline ?? item(rpc, thread: thread, turn: id, matching: finalMessage)
+        let message = try inline ?? readItem(finalMessage)
         guard let answer = message?["text"] as? String, !answer.isEmpty else { throw SourceError.unavailable("Codex returned no final text for this turn. Retry the same request after it syncs.") }
-        progress.answer = answer
+        return answer
     }
 }

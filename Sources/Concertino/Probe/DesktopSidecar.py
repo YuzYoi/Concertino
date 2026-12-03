@@ -118,6 +118,44 @@ def configure_project(config, name, project):
             save(path, settings)
 
 
+def acknowledgement(output, item):
+    try:
+        envelope = json.loads(output.read_bytes())
+        response = envelope["response"]
+        target = item.get("target")
+        if target:
+            sent = response["sendMessage"]
+            if uuid.UUID(sent["recipientId"]) != uuid.UUID(target) or sent["content"] not in (item["prompt"], "-- " + item["prompt"]):
+                return None
+        else:
+            created = response["newConversation"]
+            uuid.UUID(created["conversationId"])
+            if created["prompt"] != item["prompt"]:
+                return None
+        return envelope
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
+def dispatch(api, args, item, output, finishing):
+    with output.open("xb") as stream:
+        sender = subprocess.Popen([api, *args], stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT)
+    size = 0
+    while True:
+        try:
+            return {"exitCode": sender.wait(timeout=0.5)}
+        except subprocess.TimeoutExpired:
+            written = output.stat().st_size
+            if written != size:
+                size = written
+                delivered = acknowledgement(output, item)
+                if delivered is not None:
+                    # The command has acknowledged dispatch. The Swift worker independently
+                    # checks the idle conversation and transcript before publishing the reply.
+                    finishing.append(sender)
+                    return {"exitCode": 0, "acknowledgement": delivered}
+
+
 def serve(project):
     data = Path(os.environ["ANTIGRAVITY_EXECUTABLE_DATA_DIR"])
     queue = data / "concertino-turns"
@@ -148,7 +186,9 @@ def serve(project):
                 save(receipt, {"exitCode": 0})
             except (OSError, ValueError, KeyError):
                 save(receipt, {"error": "Desktop stopped while delivering the turn. Delivery is uncertain. Inspect " + str(claimed) + " before sending again."})
+        finishing = []
         while True:
+            finishing = [sender for sender in finishing if sender.poll() is None]
             for ticket in sorted(queue.glob("*.request")):
                 key = ticket.stem
                 if not re.fullmatch(r"[a-f0-9-]{36}_[a-f0-9-]{36}", key):
@@ -191,10 +231,8 @@ def serve(project):
                                 raise ValueError("Model variant unavailable: " + model + ". Available: " + ", ".join(catalog))
                             args.append("--model=" + model)
                         args.extend(["--", item["prompt"]])
-                    with ticket.with_suffix(".output").open("xb") as output:
-                        result = subprocess.run([api, *args], stdin=subprocess.DEVNULL,
-                                                stdout=output, stderr=subprocess.STDOUT, check=False)
-                    save(ticket.with_suffix(".result"), {"exitCode": result.returncode})
+                    result = dispatch(api, args, item, ticket.with_suffix(".output"), finishing)
+                    save(ticket.with_suffix(".result"), result)
                     claimed.unlink()
                 except Exception as exc:
                     save(ticket.with_suffix(".result"), {"error": str(exc)})

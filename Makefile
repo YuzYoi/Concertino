@@ -29,7 +29,8 @@ dmg: app
 
 test:
 	mkdir -p .build/checks
-	swiftc -O -parse-as-library -DCONCERTINO_PORTABLE_TEST -module-cache-path "$(CLANG_MODULE_CACHE_PATH)" Sources/ConcertinoCore/*.swift Tests/ConcertinoCoreTests/*.swift -o .build/checks/ConcertinoChecks
+	$(CC) -O2 -std=c17 -I Sources/CTOML/include -c Sources/CTOML/tomlc17.c -o .build/checks/tomlc17.o
+	swiftc -O -parse-as-library -DCONCERTINO_PORTABLE_TEST -module-cache-path "$(CLANG_MODULE_CACHE_PATH)" -I Sources/CTOML/include Sources/ConcertinoCore/*.swift Tests/ConcertinoCoreTests/*.swift .build/checks/tomlc17.o -o .build/checks/ConcertinoChecks
 	.build/checks/ConcertinoChecks
 	python3 -B -m unittest discover -s Tests/ProbeTests
 

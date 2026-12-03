@@ -270,6 +270,21 @@ enum CodexSource {
         try transcript(in: session, turn: nil, answer: nil).messages
     }
 
+    static func recordedInterruption(in session: Session, turn: String) throws -> Bool {
+        let marker = Data("turn_aborted".utf8)
+        var found = false
+        try readLines(session.sourceFile) { line in
+            guard line.prefix(512).range(of: marker) != nil,
+                  let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  event["type"] as? String == "event_msg",
+                  let payload = event["payload"] as? [String: Any],
+                  payload["type"] as? String == "turn_aborted", payload["turn_id"] as? String == turn else { return true }
+            found = true
+            return false
+        }
+        return found
+    }
+
     static func transcript(in session: Session, turn: String?, answer: String?) throws -> (messages: [Message], reply: Message?) {
         var active: String?
         var reply: Message?

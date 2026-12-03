@@ -9,7 +9,12 @@ enum DesktopAgentTurn {
         let model: String?
     }
     private struct Ready: Decodable { let project: String; let revision: String?; let pid: Int32?; let modelSelection: Bool? }
-    private struct Result: Decodable { let exitCode: Int?; let error: String?; let retryable: Bool? }
+    private struct Result: Decodable {
+        let exitCode: Int?
+        let error: String?
+        let retryable: Bool?
+        let acknowledgement: Envelope?
+    }
     struct Acknowledgement {
         let uuid: String
         let prompt: String
@@ -112,7 +117,8 @@ enum DesktopAgentTurn {
         guard result.exitCode == 0 else {
             throw SourceError.unavailable("The project sidecar could not send this turn. " + (result.error ?? "Inspect the agentapi response at \(file("output").path)."))
         }
-        let response = try JSONDecoder().decode(Envelope.self, from: Data(contentsOf: file("output"))).response
+        let envelope = try result.acknowledgement ?? JSONDecoder().decode(Envelope.self, from: Data(contentsOf: file("output")))
+        let response = envelope.response
         if let target = turn.target, let message = response.sendMessage,
            message.recipientId.uuidString.lowercased() == target,
            message.content == turn.prompt || message.content == "-- " + turn.prompt {

@@ -1,8 +1,9 @@
+import CTOML
 import Darwin
 import Foundation
 
 public enum MCPRegistrationState: Equatable {
-    case missing, repair, ready
+    case missing, disabled, repair, ready
 }
 
 public struct MCPRegistration {
@@ -35,7 +36,8 @@ public struct MCPRegistration {
         let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
         guard url == executable || path.hasSuffix("/Concertino.app/Contents/MacOS/Concertino") else { throw Problem.conflict }
         let enabled = agent == .codex ? server["enabled"] as? Bool != false : server["disabled"] as? Bool != true
-        return enabled && url == executable ? .ready : .repair
+        guard enabled else { return .disabled }
+        return url == executable ? .ready : .repair
     }
 
     /// Inspection is read-only. Writing uses the host's existing entry and only updates
@@ -45,7 +47,8 @@ public struct MCPRegistration {
             throw Problem.moveApp
         }
         if agent == .codex {
-            do { return try codex(connect: connect) }
+            if !connect { return try readCodexRegistration() }
+            do { return try configureCodex() }
             catch is SourceError { throw Problem.client }
         }
         let file = configFile(agent).resolvingSymlinksInPath()
@@ -94,12 +97,46 @@ public struct MCPRegistration {
         return .ready
     }
 
-    private func codex(connect: Bool) throws -> MCPRegistrationState {
-        guard connect || FileManager.default.fileExists(atPath: configFile(.codex).path) else { return .missing }
-        guard let command = codexCommand ?? CodexAppServer.executable(home: home) else { throw Problem.noCodex }
-        if connect {
-            try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    // Settings inspects the user's registration file. The live handshake independently
+    // tells us which build the host actually loaded, including with layered settings.
+    private func readCodexRegistration() throws -> MCPRegistrationState {
+        let fd = open(configFile(.codex).path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
+        guard fd >= 0 else {
+            if errno == ENOENT { return .missing }
+            throw Problem.invalid
         }
+        guard let file = fdopen(fd, "r") else { close(fd); throw Problem.invalid }
+        defer { fclose(file) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { throw Problem.invalid }
+        let document = toml_parse_file(file)
+        defer { toml_free(document) }
+        guard document.ok else { throw Problem.invalid }
+        let servers = toml_get(document.toptab, "mcp_servers")
+        if servers.type == TOML_UNKNOWN { return .missing }
+        guard servers.type == TOML_TABLE else { throw Problem.invalid }
+        let entry = toml_get(servers, "concertino")
+        if entry.type == TOML_UNKNOWN { return .missing }
+        guard entry.type == TOML_TABLE, toml_get(entry, "url").type == TOML_UNKNOWN,
+              toml_get(entry, "serverUrl").type == TOML_UNKNOWN else { throw Problem.conflict }
+        func string(_ datum: toml_datum_t) throws -> String {
+            guard datum.type == TOML_STRING, let value = datum.u.str.ptr else { throw Problem.invalid }
+            // Do not truncate a TOML string containing an embedded NUL into a valid command.
+            guard strlen(value) == Int(datum.u.str.len) else { throw Problem.invalid }
+            return String(cString: value)
+        }
+        let arguments = toml_get(entry, "args")
+        guard arguments.type == TOML_ARRAY else { throw Problem.conflict }
+        let args = try (0..<Int(arguments.u.arr.size)).map { try string(arguments.u.arr.elem[$0]) }
+        let enabled = toml_get(entry, "enabled")
+        guard enabled.type == TOML_UNKNOWN || enabled.type == TOML_BOOLEAN else { throw Problem.invalid }
+        return try state(["command": try string(toml_get(entry, "command")), "args": args,
+                          "enabled": enabled.type == TOML_UNKNOWN || enabled.u.boolean], agent: .codex)
+    }
+
+    private func configureCodex() throws -> MCPRegistrationState {
+        guard let command = codexCommand ?? CodexAppServer.executable(home: home) else { throw Problem.noCodex }
+        try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let rpc = try CodexAppServer(command: command, home: home, codexHome: codexHome)
         defer { rpc.close() }
         _ = try rpc.request("initialize", ["clientInfo": ["name": "concertino_settings", "version": "1"]])
@@ -108,7 +145,7 @@ public struct MCPRegistration {
         guard let config = snapshot["config"] as? Object else { throw Problem.invalid }
         let servers = config["mcp_servers"] as? Object
         let current = try state(servers?["concertino"], agent: .codex)
-        guard connect && current != .ready else { return current }
+        guard current != .ready else { return current }
         let values: Object = ["command": executable.path, "args": ["--mcp", Agent.codex.rawValue], "enabled": true]
         let edits = values.map { ["keyPath": "mcp_servers.concertino." + $0.key, "value": $0.value, "mergeStrategy": "replace"] as Object }
         var params: Object = ["edits": edits]

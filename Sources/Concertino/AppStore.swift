@@ -55,6 +55,8 @@ final class AppStore: ObservableObject {
     private var readingActivity: Set<Agent> = []
     let index: LocalIndex
     private var pendingID: String?
+    private static let missingSession = "This session could not be found on this Mac."
+    private static let invalidLink = "This Concertino session link is invalid."
     private var toastTask: Task<Void, Never>?
     private var linkRefreshPending = false
     private var linkObserver: AnyCancellable?
@@ -145,7 +147,7 @@ final class AppStore: ObservableObject {
                 followOpenSession()
             }
             if trail.isEmpty, case .project(let path) = route, !library.projects.contains(where: { $0.path == path }) {
-                select(.profile(.codex))
+                route = .profile(.codex)
             }
             ready = true
             loading = false
@@ -176,6 +178,7 @@ final class AppStore: ObservableObject {
         }
     }
     func select(_ new: Route?) {
+        pendingID = nil
         route = new
         trail.removeAll()
     }
@@ -210,10 +213,12 @@ final class AppStore: ObservableObject {
         await refreshDesktopConnections()
     }
     func show(_ session: Session, fromProfile: Bool = false) {
+        pendingID = nil
         if trail.isEmpty { openedFromProfile = fromProfile }
         if trail.last != session.id { trail.append(session.id) }
     }
     func back() {
+        pendingID = nil
         guard !trail.isEmpty else { return }
         trail.removeLast()
         followOpenSession()
@@ -230,13 +235,17 @@ final class AppStore: ObservableObject {
         return owners.first.map { .project($0.path) } ?? .profile(session.agent)
     }
     func receive(_ link: URL) {
-        guard let id = Session.id(from: link) else { alert = "This Concertino session link is invalid."; return }
+        pendingID = nil
+        if alert == Self.missingSession || alert == Self.invalidLink {
+            alert = nil
+        }
+        guard let id = Session.id(from: link) else { alert = Self.invalidLink; return }
         if ready && library.sessions.contains(where: { $0.id == id }) { openInLibrary(id) }
         else { pendingID = id; refreshLocalRecords() }
     }
     func openInLibrary(_ id: String) {
         guard let session = library.sessions.first(where: { $0.id == id }) else {
-            alert = "This session could not be found on this Mac."
+            alert = Self.missingSession
             return
         }
         select(location(of: session))
