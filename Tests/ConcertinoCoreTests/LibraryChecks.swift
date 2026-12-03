@@ -985,6 +985,37 @@ private enum LibraryChecks {
         try check(relinked == second, "linking again after removal delivers a fresh reference")
     }
 
+    static func projectConnectionTargets() throws {
+        let root = FileManager.default.temporaryDirectory
+        let nativeID = UUID().uuidString.lowercased()
+        func project(_ id: String, sidecar: String? = nil) throws -> AntigravitySource.FolderConfig {
+            var record: [String: Any] = ["id": id]
+            if let sidecar { record["sidecar"] = ["sidecarId": sidecar] }
+            return try JSONDecoder().decode(AntigravitySource.FolderConfig.self, from: JSONSerialization.data(withJSONObject: record))
+        }
+        func resolve(_ matches: [AntigravitySource.FolderConfig]) -> DesktopProjectConnection {
+            DesktopProjectConnection.resolve(matches, enabled: [], root: root, revision: nil)
+        }
+        let leftover = try project(UUID().uuidString.lowercased(), sidecar: "concertino-" + nativeID)
+        let native = try project(nativeID)
+        let foreign = try project(UUID().uuidString.lowercased(), sidecar: "another-automation")
+        try check(resolve([leftover]) == .recoverable(nativeID), "recover the original desktop project ID from its automation")
+        try check(resolve([leftover, leftover]) == .conflict, "ambiguous copies do not trigger project recovery")
+        try check(resolve([]) == .missing && resolve([foreign]) == .conflict, "distinguish missing projects from existing automation owners")
+        for state in [resolve([]), resolve([foreign])] {
+            do {
+                _ = try state.connectionTarget()
+                throw CheckFailed("an unavailable Connect action must explain the issue")
+            } catch let error as SourceError {
+                try check(error.localizedDescription == state.unavailableReason, "Connect should report the current blocker")
+            }
+        }
+        let target = try resolve([leftover, native]).connectionTarget()
+        try check(target == nativeID, "retry after adding the folder connects to its native project")
+        let secondNative = try project(UUID().uuidString.lowercased())
+        try check(resolve([native, secondNative]) == .conflict, "never guess between two matching projects")
+    }
+
     static func projectDisconnect() throws {
         let config = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
@@ -1319,6 +1350,7 @@ private enum LibraryChecks {
             try LibraryChecks.linksAndHistory()
             try LibraryChecks.mcpActivity()
             try LibraryChecks.mcpRegistration()
+            try LibraryChecks.projectConnectionTargets()
             try LibraryChecks.projectDisconnect()
             try await LibraryChecks.localSmoke()
             print("Concertino checks passed.")
@@ -1340,6 +1372,7 @@ final class LibraryTests: XCTestCase {
     func testLinksAndHistory() throws { try LibraryChecks.linksAndHistory() }
     func testMCPActivity() throws { try LibraryChecks.mcpActivity() }
     func testMCPRegistration() throws { try LibraryChecks.mcpRegistration() }
+    func testProjectConnectionTargets() throws { try LibraryChecks.projectConnectionTargets() }
     func testProjectDisconnect() throws { try LibraryChecks.projectDisconnect() }
 }
 #endif

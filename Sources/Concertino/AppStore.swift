@@ -195,7 +195,7 @@ final class AppStore: ObservableObject {
         if errors != connectionErrors { connectionErrors = errors }
     }
 
-    func setDesktopConnection(_ enabled: Bool, path: String, id: String) async {
+    func setDesktopConnection(_ enabled: Bool, path: String, id: String?) async {
         guard pendingConnections[path] == nil else { return }
         pendingConnections[path] = enabled ? .connect : .disconnect
         defer { pendingConnections.removeValue(forKey: path) }

@@ -239,6 +239,7 @@
 "Connected" = "接続済み";
 "Project not added" = "プロジェクト未追加";
 "Add this folder to Projects in Antigravity Desktop." = "Antigravity デスクトップのプロジェクトにこのフォルダを追加してください。";
+"Connect will restore this folder’s Antigravity project and set up its Concertino automation." = "接続すると、このフォルダの Antigravity プロジェクトが復元され、Concertino の自動化が設定されます。";
 "Check this folder’s project and existing connection in Antigravity Desktop." = "Antigravity デスクトップでこのフォルダのプロジェクトと既存の接続を確認してください。";
 "Connect this project and allow Antigravity to create, continue, read, and look up linked chats through Concertino." = "このプロジェクトを接続し、Antigravity に Concertino でのチャットの作成、継続、読み取り、リンクの確認を許可します。";
 "Connection failed." = "接続に失敗しました。";
@@ -265,11 +266,12 @@
 "Configured" = "設定済み";
 "Set up" = "設定する";
 "Checking MCP configuration" = "MCP 設定を確認中";
-"Other build connected" = "別のビルドに接続中";
 "The configuration is in place. This status updates when %@ connects." = "設定済みです。%@ が接続すると、状態が自動的に更新されます。";
 "%@ has an active connection to this build of Concertino MCP." = "%@ はこのビルドの Concertino MCP に接続しています。";
-"%@ is using another build of Concertino MCP. This status updates when it connects to this build." = "%@ は別のビルドの Concertino MCP に接続しています。このビルドに接続すると、状態が自動的に更新されます。";
-"%@ has active connections to this build and another build. Each client loads updates when it reconnects." = "%@ はこのビルドと別のビルドに接続しています。各クライアントは次の接続時に更新を読み込みます。";
+"%@ is connected to a different build of Concertino MCP." = "%@ は別のビルドの Concertino MCP に接続しています。";
+"%@ is connected to both the current build and a different build of Concertino MCP." = "%@ は現在のビルドと別のビルドの両方に接続しています。";
+"After your tasks finish, open Settings → MCP servers in Codex. Click Restart if shown. Otherwise, quit and reopen Codex (or ChatGPT if you use Codex there)." = "タスクが終わったら、Codex の「設定 → MCP サーバー」を開きます。「Restart（再起動）」があればクリックします。見当たらない場合は Codex を終了して開き直します。ChatGPT 内で Codex を使っている場合は、ChatGPT を開き直してください。";
+"In Antigravity, open Customizations → Installed → MCP Servers. Next to concertino, choose ⋮ → Restart." = "Antigravity で「Customizations → Installed → MCP Servers」を開き、concertino の横にある ⋮ から「Restart」を選びます。";
 "Disabled" = "無効";
 "Enable" = "有効にする";
 "Concertino MCP is disabled in the %@ configuration." = "%@ の設定で Concertino MCP が無効になっています。";

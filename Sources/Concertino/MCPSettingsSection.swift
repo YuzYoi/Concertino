@@ -99,9 +99,17 @@ private struct MCPClientRow: View {
         case .current:
             return ("Connected", "%@ has an active connection to this build of Concertino MCP.", .green)
         case .otherBuild:
-            return ("Other build connected", "%@ is using another build of Concertino MCP. This status updates when it connects to this build.", .orange)
+            return ("Connected", "%@ is connected to a different build of Concertino MCP.", .orange)
         case .mixed:
-            return ("Connected", "%@ has active connections to this build and another build. Each client loads updates when it reconnects.", .green)
+            return ("Connected", "%@ is connected to both the current build and a different build of Concertino MCP.", .orange)
+        }
+    }
+
+    private var reconnectGuide: String? {
+        guard activity == .otherBuild || activity == .mixed else { return nil }
+        switch agent {
+        case .codex: return lang.text("After your tasks finish, open Settings → MCP servers in Codex. Click Restart if shown. Otherwise, quit and reopen Codex (or ChatGPT if you use Codex there).")
+        case .antigravity: return lang.text("In Antigravity, open Customizations → Installed → MCP Servers. Next to concertino, choose ⋮ → Restart.")
         }
     }
 
@@ -120,26 +128,27 @@ private struct MCPClientRow: View {
             Text(verbatim: agent.name)
             Spacer()
             if let status = connectionStatus {
-                let detail = lang.text(status.detail, agent.name)
+                let guide = reconnectGuide
+                let detail = [lang.text(status.detail, agent.name), guide].compactMap { $0 }.joined(separator: "\n\n")
                 Button {
                     showDetails.toggle()
                 } label: {
                     HStack(spacing: 5) {
                         Circle().fill(status.color).frame(width: 6, height: 6)
                         Text(lang.text(status.title))
-                        if activity == .mixed || activity == .otherBuild {
+                        if guide != nil {
                             Image(systemName: "info.circle").accessibilityHidden(true)
                         }
                     }
                 }
                 .buttonStyle(.plain).font(.callout).foregroundStyle(.secondary)
-                .help(detail).accessibilityHint(detail)
+                .accessibilityHint(detail)
                 .popover(isPresented: $showDetails) {
                     Text(detail)
                         .font(.callout)
                         .lineLimit(nil)
-                        .fixedSize(horizontal: false, vertical: true)
                         .frame(width: 256, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(12)
                 }
             }

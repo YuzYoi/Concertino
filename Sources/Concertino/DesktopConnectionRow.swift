@@ -46,7 +46,7 @@ struct DesktopConnectionRow: View {
 
     @ViewBuilder private var idleControl: some View {
         switch state {
-        case .connected(let id), .available(let id):
+        case .connected(let id), .available(let id), .recoverable(let id):
             connectButton(id: id)
         case .update(let id), .offline(let id):
             connectButton(id: id)
@@ -66,19 +66,17 @@ struct DesktopConnectionRow: View {
 
     private var hint: String {
         if let error = store.connectionErrors[path] { return lang.text(error) }
-        switch state {
-        case .connected: return lang.text("Concertino tools are allowed in this project. Click to disconnect.")
-        case .missing: return lang.text("Add this folder to Projects in Antigravity Desktop.")
-        case .conflict: return lang.text("Check this folder’s project and existing connection in Antigravity Desktop.")
-        default: return lang.text(purpose)
-        }
+        if let reason = state?.unavailableReason { return lang.text(reason) }
+        if case .recoverable = state { return lang.text("Connect will restore this folder’s Antigravity project and set up its Concertino automation.") }
+        if state?.isConnected == true { return lang.text("Concertino tools are allowed in this project. Click to disconnect.") }
+        return lang.text(purpose)
     }
 
     @ViewBuilder private func connectButton(id: String?, progress: ProjectConnectionAction? = nil) -> some View {
         let connected = state?.isConnected == true
         let title = lang.text(progress?.rawValue ?? (connected ? "Connected" : "Connect"))
         let button = Button {
-            if let id { Task { await store.setDesktopConnection(!connected, path: path, id: id) } }
+            Task { await store.setDesktopConnection(!connected, path: path, id: id) }
         } label: {
             HStack(spacing: 4) {
                 Circle().fill(connected && progress == nil ? Color.green : .gray).frame(width: 6, height: 6)
@@ -86,7 +84,7 @@ struct DesktopConnectionRow: View {
             }
             .fixedSize()
         }
-        .disabled(id == nil)
+        .disabled(progress != nil)
         .help(progress == nil ? hint : title).accessibilityLabel(title).accessibilityHint(progress == nil ? hint : "")
         .controlSize(.small).buttonBorderShape(.capsule)
         #if compiler(>=6.2)
