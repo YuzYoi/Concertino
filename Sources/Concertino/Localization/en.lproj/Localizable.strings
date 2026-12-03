@@ -265,11 +265,12 @@
 "Configured" = "Configured";
 "Set up" = "Set up";
 "Checking MCP configuration" = "Checking MCP configuration";
-"Other build connected" = "Other build connected";
 "The configuration is in place. This status updates when %@ connects." = "The configuration is in place. This status updates when %@ connects.";
 "%@ has an active connection to this build of Concertino MCP." = "%@ has an active connection to this build of Concertino MCP.";
-"%@ is using another build of Concertino MCP. This status updates when it connects to this build." = "%@ is using another build of Concertino MCP. This status updates when it connects to this build.";
-"%@ has active connections to this build and another build. Each client loads updates when it reconnects." = "%@ has active connections to this build and another build. Each client loads updates when it reconnects.";
+"%@ is connected to a different build of Concertino MCP." = "%@ is connected to a different build of Concertino MCP.";
+"%@ is connected to both the current build and a different build of Concertino MCP." = "%@ is connected to both the current build and a different build of Concertino MCP.";
+"After your tasks finish, open Settings → MCP servers in Codex. Click Restart if shown. Otherwise, quit and reopen Codex (or ChatGPT if you use Codex there)." = "After your tasks finish, open Settings → MCP servers in Codex. Click Restart if shown. Otherwise, quit and reopen Codex (or ChatGPT if you use Codex there).";
+"In Antigravity, open Customizations → Installed → MCP Servers. Next to concertino, choose ⋮ → Restart." = "In Antigravity, open Customizations → Installed → MCP Servers. Next to concertino, choose ⋮ → Restart.";
 "Disabled" = "Disabled";
 "Enable" = "Enable";
 "Concertino MCP is disabled in the %@ configuration." = "Concertino MCP is disabled in the %@ configuration.";

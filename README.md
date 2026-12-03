@@ -25,8 +25,8 @@ In Settings, choose light, dark or system appearance, change the language and se
 
 ### Linked sessions
 
-- The MCP server ships inside Concertino. In **Settings → Concertino MCP**, choose **Set up** for each client you use. **Configured** means the user configuration enables this installation. A disabled registration stays **Disabled** until you choose **Enable** or change it in the client. A green **Connected** means at least one session of that client has completed a handshake with this build and its transport is still open. Each chat has its own tool permissions.
-- After updating Concertino, clients load the new server on their next connection. Settings updates automatically and can show **Other build connected** while an existing session continues. Click the status for details when multiple builds are connected. If you move the app, choose **Repair** to update the configured path. The project’s **Connect** button separately enables the Antigravity Desktop workflow for that project.
+- The MCP server ships inside Concertino. In **Settings → Concertino MCP**, choose **Set up** for each client you use. **Configured** means the user configuration enables this installation. A disabled registration stays **Disabled** until you choose **Enable** or change it in the client. Each chat has its own tool permissions.
+- **Connected** means the client has completed an MCP handshake and the connection is still open. A green dot means all its connections use the current build. An orange dot means at least one uses another build. Click ⓘ for details. Clients load updates on their next connection. If you move the app, choose **Repair** to update the configured path. The project’s **Connect** button separately enables the Antigravity Desktop workflow for that project.
 - To verify an MCP update during development, run the stdio workflow checks against the packaged binary in a temporary home. Leave running desktop clients under user control. Never schedule a client restart or reconnection with `launchd`.
 
 - Pair active main conversations from Codex and Antigravity in the same project. Either agent can look up the other conversation.
