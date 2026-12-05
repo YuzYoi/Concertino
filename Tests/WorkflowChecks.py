@@ -630,6 +630,8 @@ def check(bundle, home):
         settings.write_bytes(original_settings)
         restart_sidecar(project_id, {"FIXTURE_NEW_DESKTOP_ID": str(uuid.uuid4())}, acknowledgement_timeout=6)
         hung = dict(second, request_id=str(uuid.uuid4()), prompt="Stall before acknowledgement", wait_seconds=0)
+        # This fixture appends the native reply without model metadata after the sender exits.
+        hung.pop("model")
         waiting = rpc(follow, hung)
         assert not waiting.get("isError") and json.loads(waiting["content"][0]["text"])["status"] == "running", waiting
         hung_dispatch = queue / (owner + "_" + hung["request_id"])
