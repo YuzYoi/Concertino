@@ -25,6 +25,8 @@ If the hook is missing, enable hooks in Codex and install Concertino’s session
 
 With Antigravity Desktop running, ask Codex to start or continue an Antigravity chat in the project. From the same project in Antigravity Desktop, ask it to start or continue a Codex chat. [Antigravity project permissions](https://antigravity.google/docs/permissions) · [Desktop sidecars](https://antigravity.google/docs/sidecars/)
 
+When Antigravity asks to read a reply, choose **Yes, allow this time** on the tool approval card. If a read is denied and no card appears, you can open the linked chat in its original app.
+
 <details>
 <summary>MCP tools, model choice and retries</summary>
 
