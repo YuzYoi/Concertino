@@ -13,13 +13,15 @@ public struct Session: Identifiable, Hashable, Sendable {
     public let roots: [String]
     public internal(set) var created: Date?
     public let updated: Date
-    public let archived: Bool
+    public internal(set) var archived: Bool
     public let isChild: Bool
     public let isSideChat: Bool
     public let projectID: String?
     public internal(set) var sourceFile: URL
     public internal(set) var isProjectless = false
     var antigravityOrigin: AntigravitySource.Origin? = nil
+    var antigravityMeteringFile: URL? = nil
+    var meteringFile: URL { antigravityMeteringFile ?? sourceFile }
     public var isAntigravityCLI: Bool { antigravityOrigin == .cli }
     public var clientName: String { isAntigravityCLI ? "Antigravity CLI" : agent.name }
     public var id: String { "\(agent.rawValue)/\(uuid)" }
@@ -128,6 +130,19 @@ public struct Profile: Sendable {
     public var issues: [String] = []
     public var available = false
     public var unattributed = 0
+    var usageIndexIncomplete = false
+    private var incompleteUsage: [ClosedRange<Date>] = []
+
+    mutating func markIncompleteUsage(from start: Date?, through end: Date) {
+        incompleteUsage.append(min(start ?? .distantPast, end)...end)
+    }
+
+    public func hasIncompleteUsage(since start: Date, through end: Date, includingStart: Bool = false) -> Bool {
+        if !available || usageIndexIncomplete { return true }
+        return incompleteUsage.contains {
+            $0.lowerBound <= end && (includingStart ? $0.upperBound >= start : $0.upperBound > start)
+        }
+    }
 
     public func tokens(since start: Date, through end: Date, includingStart: Bool = false) -> Int {
         events.lazy.filter { event in

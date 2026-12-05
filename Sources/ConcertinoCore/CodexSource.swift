@@ -15,41 +15,83 @@ private final class TimestampReader {
 // Reads one JSONL record at a time, including Codex's compressed archives.
 // Returning false lets the metadata reader stop immediately after the header.
 private func readLines(_ url: URL, _ visit: (Data) -> Bool) throws {
-    var stream: UnsafeMutablePointer<FILE>?
-    var decompressor: Process?
-    if url.pathExtension == "zst" {
-        let candidates = ["/usr/bin/zstd", "/opt/homebrew/bin/zstd", "/usr/local/bin/zstd"]
-        guard let binary = candidates.first(where: FileManager.default.isExecutableFile(atPath:)) else {
-            throw SourceError.unavailable("Some sessions are compressed. Install zstd to read them.")
+    let file = open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
+    guard file >= 0 else { throw SourceError.unavailable("The session file could not be opened.") }
+    defer { close(file) }
+    var info = stat()
+    guard fstat(file, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
+        throw SourceError.unavailable("The session file is not a regular file.")
+    }
+    if url.pathExtension != "zst" {
+        _ = try readJSONLines(file, waitsForOutput: false, visit)
+        return
+    }
+    let candidates = ["/usr/bin/zstd", "/opt/homebrew/bin/zstd", "/usr/local/bin/zstd"]
+    guard let binary = candidates.first(where: FileManager.default.isExecutableFile(atPath:)) else {
+        throw SourceError.unavailable("Some sessions are compressed. Install zstd to read them.")
+    }
+    let process = Process(), pipe = Pipe()
+    let output = pipe.fileHandleForReading
+    process.executableURL = URL(fileURLWithPath: binary)
+    process.arguments = ["-q", "-d", "-c"]
+    process.standardInput = FileHandle(fileDescriptor: file, closeOnDealloc: false)
+    process.standardOutput = pipe
+    process.standardError = FileHandle.nullDevice
+    try process.run()
+    defer {
+        try? output.close()
+        if process.isRunning {
+            process.terminate()
+            if !waitForRolloutReader(process, seconds: 0.25) { kill(process.processIdentifier, SIGKILL) }
         }
-        let process = Process(), pipe = Pipe()
-        process.executableURL = URL(fileURLWithPath: binary)
-        process.arguments = ["-q", "-d", "-c", "--", url.path]
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        stream = fdopen(dup(pipe.fileHandleForReading.fileDescriptor), "r")
-        try? pipe.fileHandleForReading.close()
-        decompressor = process
-    } else { stream = fopen(url.path, "r") }
-    guard let stream else { throw SourceError.unavailable("The session file could not be opened.") }
-    var buffer: UnsafeMutablePointer<CChar>?, capacity = 0
-    var endedEarly = false
+    }
+    if try readJSONLines(output.fileDescriptor, waitsForOutput: true, visit) {
+        guard waitForRolloutReader(process, seconds: 2), process.terminationStatus == 0 else {
+            throw SourceError.unavailable("The compressed session could not be read.")
+        }
+    }
+}
+
+private func waitForRolloutReader(_ process: Process, seconds: TimeInterval) -> Bool {
+    let clock = ProcessInfo.processInfo
+    let deadline = clock.systemUptime + seconds
+    while process.isRunning, clock.systemUptime < deadline { Thread.sleep(forTimeInterval: 0.01) }
+    return !process.isRunning
+}
+
+private func readJSONLines(_ fd: Int32, waitsForOutput: Bool, _ visit: (Data) -> Bool) throws -> Bool {
+    let maximum = 64 * 1024 * 1024
+    let chunkSize = 64 * 1024
+    var buffer = [UInt8](repeating: 0, count: chunkSize)
+    var remainder = Data()
     while true {
-        let count = getline(&buffer, &capacity, stream)
-        guard count > 0, let buffer else { break }
-        let line = Data(bytesNoCopy: buffer, count: count, deallocator: .none)
-        if !visit(line) { endedEarly = true; break }
+        if waitsForOutput {
+            var input = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&input, 1, 10_000)
+            if ready < 0, errno == EINTR { continue }
+            guard ready > 0 else { throw SourceError.unavailable("The compressed session stopped producing output.") }
+        }
+        let count = Darwin.read(fd, &buffer, chunkSize)
+        if count < 0, errno == EINTR { continue }
+        guard count >= 0 else { throw SourceError.unavailable("Reading the session file was interrupted.") }
+        if count == 0 { return remainder.isEmpty || visit(remainder) }
+        let chunk = Data(buffer.prefix(count))
+        var start = chunk.startIndex
+        while let newline = chunk[start...].firstIndex(of: 10) {
+            let line = chunk[start...newline]
+            if remainder.isEmpty {
+                if !visit(line) { return false }
+            } else {
+                guard remainder.count + line.count <= maximum else { throw SourceError.unavailable("A session record is too large to read.") }
+                remainder.append(line)
+                if !visit(remainder) { return false }
+                remainder.removeAll(keepingCapacity: true)
+            }
+            start = newline + 1
+        }
+        guard remainder.count + chunk.count - start <= maximum else { throw SourceError.unavailable("A session record is too large to read.") }
+        remainder.append(chunk[start...])
     }
-    let failed = ferror(stream) != 0
-    free(buffer)
-    fclose(stream)
-    if let process = decompressor {
-        if endedEarly && process.isRunning { process.terminate() }
-        process.waitUntilExit()
-        if !endedEarly && process.terminationStatus != 0 { throw SourceError.unavailable("The compressed session could not be read.") }
-    }
-    if failed { throw SourceError.unavailable("Reading the session file was interrupted.") }
 }
 
 struct SourceIndex {
@@ -57,6 +99,7 @@ struct SourceIndex {
     var registered: Set<String> = []
     var issues: [String] = []
     var available = false
+    var usageIndexIncomplete = false
 }
 
 enum CodexSource {
@@ -71,6 +114,7 @@ enum CodexSource {
             .sorted { $0.lastPathComponent.compare($1.lastPathComponent, options: .numeric) == .orderedDescending }.first
         var indexed: Set<String> = []
         var indexedFiles: Set<URL> = []
+        var missingRollouts: [String: Int] = [:]
         var hasProjectRegistry = false
         var projectPaths: [String: [String]] = [:]
         let legacyProjects = desktopState["local-projects"] as? [String: [String: Any]]
@@ -156,13 +200,17 @@ enum CodexSource {
                         try? metadata(in: file)
                     }
                     let roots = isProjectless ? [] : sessionRoots(uuid, project: r.string(9), cwd: cwd)
+                    if !fm.fileExists(atPath: file.path) { missingRollouts[uuid] = index.sessions.count }
                     index.sessions.append(Session(agent: .codex, uuid: uuid, title: titleOrFallback(r.string(1)),
                         roots: roots, created: date(r.number(3)), updated: date(r.number(4)), archived: r.number(6) != 0,
                         isChild: r.string(8) == "subagent" || r.string(7).contains("\"subagent\""),
                         isSideChat: isSideChat, projectID: nil, sourceFile: file, isProjectless: isProjectless))
                 }
                 index.available = true
-            } catch { index.issues.append(error.localizedDescription) }
+            } catch {
+                index.issues.append(error.localizedDescription)
+                index.usageIndexIncomplete = true
+            }
         }
         // CLI-only installs and just-created threads may not have a SQLite index entry.
         lazy var titles = readTitles(root.appendingPathComponent("session_index.jsonl"))
@@ -179,7 +227,14 @@ enum CodexSource {
                     // Desktop rollout names can append another UUID after the thread ID.
                     let basename = stem.deletingPathExtension().lastPathComponent.prefix { $0 != "_" }
                     let rawID = meta["id"] as? String ?? String(basename.suffix(36))
-                    guard let id = UUID(uuidString: rawID)?.uuidString.lowercased(), indexed.insert(id).inserted else { continue }
+                    guard let id = UUID(uuidString: rawID)?.uuidString.lowercased() else { continue }
+                    if let slot = missingRollouts.removeValue(forKey: id) {
+                        // Archiving can move the body before SQLite's path is updated.
+                        index.sessions[slot].sourceFile = file
+                        index.sessions[slot].archived = dir == "archived_sessions"
+                        continue
+                    }
+                    guard indexed.insert(id).inserted else { continue }
                     let created = TimestampReader().read(meta["timestamp"] as? String ?? "")
                     let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
                     // The desktop can retain both a marker and a rollout after removing the thread from its index.
@@ -229,8 +284,8 @@ enum CodexSource {
         let clock = TimestampReader()
         var meter = Metering(), previous: Int?
         try readLines(session.sourceFile) { line in
-            let prefix = line.prefix(512)
-            guard prefix.range(of: eventMarker) != nil, prefix.range(of: usageMarker) != nil,
+            // The payload can precede either type field and be longer than any fixed prefix.
+            guard line.range(of: usageMarker) != nil, line.range(of: eventMarker) != nil,
                   let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any], obj["type"] as? String == "event_msg",
                   let payload = obj["payload"] as? [String: Any], payload["type"] as? String == "token_count" else { return true }
             let info = payload["info"] as? [String: Any]
@@ -271,14 +326,22 @@ enum CodexSource {
     }
 
     static func recordedInterruption(in session: Session, turn: String) throws -> Bool {
-        let marker = Data("turn_aborted".utf8)
+        try recordedLifecycleEvent("turn_aborted", in: session, turn: turn)
+    }
+
+    static func recordedCompletion(in session: Session, turn: String) throws -> Bool {
+        try recordedLifecycleEvent("task_complete", in: session, turn: turn)
+    }
+
+    private static func recordedLifecycleEvent(_ type: String, in session: Session, turn: String) throws -> Bool {
+        let marker = Data(type.utf8)
         var found = false
         try readLines(session.sourceFile) { line in
-            guard line.prefix(512).range(of: marker) != nil,
+            guard line.range(of: marker) != nil,
                   let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   event["type"] as? String == "event_msg",
                   let payload = event["payload"] as? [String: Any],
-                  payload["type"] as? String == "turn_aborted", payload["turn_id"] as? String == turn else { return true }
+                  payload["type"] as? String == type, payload["turn_id"] as? String == turn else { return true }
             found = true
             return false
         }

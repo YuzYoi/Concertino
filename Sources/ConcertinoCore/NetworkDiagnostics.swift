@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Network
 
@@ -256,6 +257,7 @@ public struct VPSRouteReading: Identifiable, Codable, Sendable {
     public var downloadTimeouts: Int?
     public var uploadTimeouts: Int?
     public let attempts: Int?
+    public var unavailable: Bool?
     public var id: String { name }
 }
 
@@ -291,6 +293,12 @@ public struct VPSRouteProbe: Sendable {
     }
 }
 
+public struct VPSRouteProfileRevision: Equatable, Sendable {
+    fileprivate let profile: URL
+    fileprivate let stamp: FileStamp?
+    fileprivate let providers: [URL: FileStamp?]?
+}
+
 public enum VPSRoutePlan: Sendable {
     case ssh
     case proxy([VPSRouteReading])
@@ -302,56 +310,115 @@ public enum VPSRoutePlan: Sendable {
 }
 
 public enum VPSDiagnostics {
+    private final class ProbeCancellation: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelled = false
+
+        var isCancelled: Bool { lock.withLock { cancelled } }
+        func cancel() { lock.withLock { cancelled = true } }
+    }
+
     // Ignore stdout on background SSH masters so their lifetime cannot hold our read pipe open.
     static func run(_ path: String, _ arguments: [String], timeout: TimeInterval, capture: Bool = true, input: URL? = nil, includeErrors: Bool = false,
+                    timeoutSignal: Int32 = SIGTERM,
                     onLine: (@Sendable (Data) -> Bool)? = nil) async -> (Int32, String)? {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
-                let process = Process(), pipe = Pipe()
-                process.executableURL = URL(fileURLWithPath: path)
-                process.arguments = arguments
-                var environment = ProcessInfo.processInfo.environment
-                environment["LC_ALL"] = "C"
-                environment["SSH_ASKPASS_REQUIRE"] = "never"
-                process.environment = environment
-                let inputFile: FileHandle?
-                do { inputFile = try input.map { try FileHandle(forReadingFrom: $0) } }
-                catch { continuation.resume(returning: nil); return }
-                defer { try? inputFile?.close() }
-                process.standardInput = inputFile ?? FileHandle.nullDevice
-                if capture { process.standardOutput = pipe } else { process.standardOutput = FileHandle.nullDevice }
-                if includeErrors { process.standardError = pipe } else { process.standardError = FileHandle.nullDevice }
-                do { try process.run() } catch { continuation.resume(returning: nil); return }
-                let deadline = DispatchWorkItem { if process.isRunning { process.terminate() } }
-                DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: deadline)
-                var data = Data()
-                if let onLine {
-                    var pending = Data()
-                    while true {
-                        let chunk = pipe.fileHandleForReading.availableData
-                        if chunk.isEmpty { break }
-                        pending.append(chunk)
-                        while let end = pending.firstIndex(of: 10) {
-                            let line = Data(pending[..<end])
-                            pending.removeSubrange(...end)
-                            if !onLine(line) { data.append(line); data.append(10) }
+        let cancellation = ProbeCancellation()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .utility).async {
+                    guard !cancellation.isCancelled else { continuation.resume(returning: nil); return }
+                    let process = Process(), pipe = Pipe()
+                    process.executableURL = URL(fileURLWithPath: path)
+                    process.arguments = arguments
+                    var environment = ProcessInfo.processInfo.environment
+                    environment["LC_ALL"] = "C"
+                    environment["SSH_ASKPASS_REQUIRE"] = "never"
+                    process.environment = environment
+                    let inputFile: FileHandle?
+                    do { inputFile = try input.map { try FileHandle(forReadingFrom: $0) } }
+                    catch { continuation.resume(returning: nil); return }
+                    defer { try? inputFile?.close() }
+                    process.standardInput = inputFile ?? FileHandle.nullDevice
+                    if capture { process.standardOutput = pipe } else { process.standardOutput = FileHandle.nullDevice }
+                    if includeErrors { process.standardError = pipe } else { process.standardError = FileHandle.nullDevice }
+                    let fd = pipe.fileHandleForReading.fileDescriptor
+                    if capture || includeErrors {
+                        let flags = fcntl(fd, F_GETFL)
+                        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else {
+                            continuation.resume(returning: nil)
+                            return
                         }
                     }
-                    data.append(pending)
-                } else if capture {
-                    data = pipe.fileHandleForReading.readDataToEndOfFile()
+                    do { try process.run() } catch { continuation.resume(returning: nil); return }
+                    let output = readProbeOutput(process, fd: fd, capturesOutput: capture || includeErrors,
+                                                 timeout: timeout, timeoutSignal: timeoutSignal, cancellation: cancellation, onLine: onLine)
+                    continuation.resume(returning: cancellation.isCancelled ? nil : (process.terminationStatus, output))
                 }
-                process.waitUntilExit()
-                deadline.cancel()
-                continuation.resume(returning: (process.terminationStatus, String(decoding: data, as: UTF8.self)))
             }
+        } onCancel: {
+            cancellation.cancel()
         }
     }
 
+    private static func readProbeOutput(_ process: Process, fd: Int32, capturesOutput: Bool, timeout: TimeInterval, timeoutSignal: Int32,
+                                        cancellation: ProbeCancellation, onLine: (@Sendable (Data) -> Bool)?) -> String {
+        func signal(_ value: Int32) {
+            guard process.isRunning else { return }
+            let pid = process.processIdentifier
+            guard pid > 0 else { return }
+            // Signal descendants only when this child owns its process group.
+            let destination = getpgid(pid) == pid ? -pid : pid
+            kill(destination, value)
+        }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(timeout))
+        var terminateAfter: ContinuousClock.Instant?
+        var output = Data(), pending = Data()
+        var buffer = [UInt8](repeating: 0, count: 8192)
+        var eof = !capturesOutput
+        while process.isRunning || !eof {
+            let now = ContinuousClock.now
+            let cancelled = cancellation.isCancelled
+            if terminateAfter == nil, now >= deadline || cancelled {
+                signal(cancelled ? SIGTERM : timeoutSignal)
+                terminateAfter = now.advanced(by: .milliseconds(500))
+            }
+            if let terminateAfter, now >= terminateAfter {
+                signal(SIGKILL)
+                break
+            }
+            if eof {
+                Thread.sleep(forTimeInterval: 0.04)
+                continue
+            }
+            var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&event, 1, 50)
+            if ready < 0, errno != EINTR { eof = true }
+            guard ready > 0 else { continue }
+            let count = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+            if count == 0 || (count < 0 && errno != EAGAIN && errno != EINTR) { eof = true }
+            guard count > 0 else { continue }
+            if let onLine {
+                pending.append(contentsOf: buffer.prefix(count))
+                while let end = pending.firstIndex(of: 10) {
+                    let line = Data(pending[..<end])
+                    pending.removeSubrange(...end)
+                    if !cancelled, !onLine(line) { output.append(line); output.append(10) }
+                }
+            } else {
+                output.append(contentsOf: buffer.prefix(count))
+            }
+        }
+        process.waitUntilExit()
+        output.append(pending)
+        return String(decoding: output, as: UTF8.self)
+    }
+
     private static func ping(_ host: String) async -> VPSPing? {
-        let ipv6 = IPv6Address(host) != nil
+        let peers = await resolvedAddresses(host)
+        let ipv6 = !peers.isEmpty && peers.allSatisfy { IPv6Address($0) != nil }
         let arguments = ["-n", "-q", "-c", "25", "-i", "0.3"] + (ipv6 ? [] : ["-W", "1000"]) + [host]
-        let result = await run(ipv6 ? "/sbin/ping6" : "/sbin/ping", arguments, timeout: 20)
+        // ping and ping6 print their partial statistics when interrupted.
+        let result = await run(ipv6 ? "/sbin/ping6" : "/sbin/ping", arguments, timeout: 20, timeoutSignal: SIGINT)
         return result.flatMap { VPSPing(summary: $0.1) }
     }
 
@@ -418,26 +485,34 @@ public enum VPSDiagnostics {
         let socket = dir.appendingPathComponent("https").path
         let ssh = "/usr/bin/ssh"
         let login = ["-f", "-N", "-T", "-M", "-S", control, "-o", "ControlPersist=30s",
+                     "-o", "Compression=no",
                      "-o", "ClearAllForwardings=yes", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
                      "-o", "UpdateHostKeys=no", "-o", "PermitLocalCommand=no", "-o", "ForwardAgent=no",
                      "-o", "ConnectionAttempts=1", "-o", "ConnectTimeout=5", "-o", "RemoteCommand=none"]
+        let mux = ["-F", "/dev/null", "-S", control, "-O"]
+        let destination = ["--", target.host]
+        func closeMaster() async {
+            let command = mux + ["exit"] + destination
+            _ = await Task.detached(priority: .utility) { await run(ssh, command, timeout: 3) }.value
+        }
         guard await run(ssh, config + login + target.sshDestination, timeout: 10, capture: false)?.0 == 0 else {
+            if FileManager.default.fileExists(atPath: control) { await closeMaster() }
             return Transfers(issue: "SSH unavailable. Verify this server is trusted and your SSH key can sign in.")
         }
         // Control operations use only our private master, never an existing multiplexed session.
-        let mux = ["-F", "/dev/null", "-S", control, "-O"]
-        let destination = ["--", target.host]
         let forward = mux + ["forward", "-L", socket + ":" + (VPSTestTarget.host + ":443")] + destination
         var result = Transfers()
         if await run(ssh, forward, timeout: 5)?.0 == 0 {
             result.downloads = []; result.uploads = []
             for _ in 0..<VPSSample.attempts {
+                guard !Task.isCancelled else { break }
                 onFlow(VPSTransferFlow(route: nil, direction: .download))
                 switch await transfer(socket: socket) {
                 case .success(let rate): result.downloads?.append(rate)
                 case .timeout: result.downloadTimeouts += 1
                 case .failed: break
                 }
+                guard !Task.isCancelled else { break }
                 onFlow(VPSTransferFlow(route: nil, direction: .upload))
                 switch await transfer(socket: socket, uploading: file) {
                 case .success(let rate): result.uploads?.append(rate)
@@ -450,13 +525,13 @@ public enum VPSDiagnostics {
                 result.issue = "No transfer to the test target completed through this server."
             }
         } else { result.issue = "SSH forwarding is unavailable on this server." }
-        _ = await run(ssh, mux + ["exit"] + destination, timeout: 3)
+        await closeMaster()
         return result
     }
 
-    private static func probeRoutes(_ mode: String, hosts: [String], probe: VPSRouteProbe, timeout: TimeInterval,
+    private static func probeRoutes(_ mode: String, host: String, probe: VPSRouteProbe, timeout: TimeInterval,
                                     onFlow: (@Sendable (VPSTransferFlow?) -> Void)? = nil) async -> [VPSRouteReading]? {
-        let args = [probe.script.path, mode, probe.profile.path, probe.engine.path, VPSTestTarget.downloadURL, VPSTestTarget.uploadURL] + hosts
+        let args = [probe.script.path, mode, probe.profile.path, probe.engine.path, VPSTestTarget.downloadURL, VPSTestTarget.uploadURL, host]
         let result = await run("/usr/bin/ruby", args, timeout: timeout, onLine: { line in
             guard let flow = try? JSONDecoder().decode(VPSTransferFlow.self, from: line) else { return false }
             onFlow?(flow)
@@ -468,17 +543,44 @@ public enum VPSDiagnostics {
         return rows.sorted { ($0.kind, $0.name) < ($1.kind, $1.name) }
     }
 
-    private static func routePlan(hosts: [String], probe: VPSRouteProbe) async -> VPSRoutePlan {
-        guard let routes = await probeRoutes("list", hosts: hosts, probe: probe, timeout: 5) else {
+    private static func routePlan(host: String, probe: VPSRouteProbe) async -> VPSRoutePlan {
+        guard let routes = await probeRoutes("list", host: host, probe: probe, timeout: 5) else {
             return .unavailable
         }
         return VPSRoutePlan(routes: routes)
     }
 
     public static func routes(_ target: VPSEndpoint, probe: VPSRouteProbe) async -> VPSRoutePlan {
-        let settings = await run("/usr/bin/ssh", ["-G"] + target.sshDestination, timeout: 4)
-        let resolved = destination(settings?.1 ?? "", for: target)
-        return await routePlan(hosts: [target.host, resolved.host], probe: probe)
+        await routes(target, probe: probe, sshConfiguration: nil)
+    }
+
+    static func routes(_ target: VPSEndpoint, probe: VPSRouteProbe, sshConfiguration: URL?) async -> VPSRoutePlan {
+        let config = sshConfiguration.map { ["-F", $0.path] } ?? []
+        let host = await resolvedHost(target, config: config)
+        return await routePlan(host: host, probe: probe)
+    }
+
+    private static func resolvedHost(_ target: VPSEndpoint, config: [String]) async -> String {
+        let settings = await run("/usr/bin/ssh", config + ["-G"] + target.sshDestination, timeout: 4)
+        // An SSH alias may have unrelated DNS. Match proxies against the effective destination.
+        return destination(settings?.1 ?? "", for: target).host
+    }
+
+    public static func routeProfileRevision(_ probe: VPSRouteProbe, after previous: VPSRouteProfileRevision?) async -> VPSRouteProfileRevision {
+        let stamp = FileStamp(probe.profile)
+        let files: [URL]?
+        if let previous, previous.profile == probe.profile, previous.stamp == stamp, let providers = previous.providers {
+            files = Array(providers.keys)
+        } else if stamp == nil {
+            files = []
+        } else if let (code, output) = await run("/usr/bin/ruby", [probe.script.path, "dependencies", probe.profile.path], timeout: 5),
+                  code == 0, let paths = try? JSONDecoder().decode([String].self, from: Data(output.utf8)) {
+            files = paths.map { URL(fileURLWithPath: $0) }
+        } else {
+            files = nil
+        }
+        let providers = files.map { Dictionary(uniqueKeysWithValues: Set($0).map { ($0, FileStamp($0)) }) }
+        return VPSRouteProfileRevision(profile: probe.profile, stamp: stamp, providers: providers)
     }
 
     public static func test(_ target: VPSEndpoint, probe: VPSRouteProbe? = nil,
@@ -494,16 +596,14 @@ public enum VPSDiagnostics {
                             onPing: @escaping @Sendable (VPSPing?) async -> Void = { _ in }) async -> VPSSample {
         let config = sshConfiguration.map { ["-F", $0.path] } ?? []
         let date = Date()
-        let settings = await run("/usr/bin/ssh", config + ["-G"] + target.sshDestination, timeout: 4)
-        let resolved = destination(settings?.1 ?? "", for: target)
+        let host = await resolvedHost(target, config: config)
         async let pingReading: VPSPing? = {
-            let value = await ping(resolved.host)
+            let value = await ping(host)
             await onPing(value)
             return value
         }()
-        let hosts = [target.host, resolved.host]
         if let probe {
-            let plan = await routePlan(hosts: hosts, probe: probe)
+            let plan = await routePlan(host: host, probe: probe)
             await onRoutes(plan)
             switch plan {
             case .unavailable:
@@ -511,7 +611,7 @@ public enum VPSDiagnostics {
                 return VPSSample(id: date, pingLoss: packets?.loss, tcpMilliseconds: [], downloadMbps: nil, uploadMbps: nil,
                                  transferIssue: nil, testTarget: VPSTestTarget.host, ping: packets, routeLookupFailed: true)
             case .proxy(let paths):
-                let readings = await probeRoutes("measure", hosts: hosts, probe: probe, timeout: Double(paths.count * VPSSample.attempts * 32 + 20), onFlow: onFlow)
+                let readings = await probeRoutes("measure", host: host, probe: probe, timeout: Double(paths.count * VPSSample.attempts * 32 + 20), onFlow: onFlow)
                 let hasMeasurements = readings?.contains { !($0.downloads ?? []).isEmpty || !($0.uploads ?? []).isEmpty } == true
                 let packets = await pingReading
                 return VPSSample(id: date, pingLoss: packets?.loss, tcpMilliseconds: [], downloadMbps: nil, uploadMbps: nil,

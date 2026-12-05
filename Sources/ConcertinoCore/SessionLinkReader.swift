@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public struct SessionTranscriptPage: Encodable {
@@ -15,6 +16,53 @@ public struct SessionTranscriptPage: Encodable {
     public let nextOffset: Int?
 }
 
+struct ReplyReference {
+    let sessionID: String
+    let step: Int?
+    let length: Int
+    let fingerprint: String
+
+    init(sessionID: String, message: Message) {
+        self.init(sessionID: sessionID, step: message.id, length: message.text.count,
+                  fingerprint: Self.hash(message.text))
+    }
+
+    init(sessionID: String, step: Int?, length: Int, fingerprint: String) {
+        self.sessionID = sessionID
+        self.step = step
+        self.length = length
+        self.fingerprint = fingerprint
+    }
+
+    init?(_ token: String, sessionID: String) {
+        let prefix = "v1/" + sessionID + "/"
+        guard token.utf8.count <= 180, token.hasPrefix(prefix) else { return nil }
+        let parts = token.dropFirst(prefix.count).split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 3, let length = Int(parts[1]), length > 0,
+              parts[2].utf8.count == 64,
+              parts[2].utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        let step = Int(parts[0])
+        guard step != nil || parts[0] == "-" else { return nil }
+        self.init(sessionID: sessionID, step: step, length: length, fingerprint: String(parts[2]))
+    }
+
+    var token: String { "v1/\(sessionID)/\(step.map(String.init) ?? "-")/\(length)/\(fingerprint)" }
+
+    static func hash(_ content: String) -> String {
+        SHA256.hash(data: Data(content.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    func index(in messages: [Message]) -> Int? {
+        func matches(_ message: Message) -> Bool {
+            !message.isUser && message.text.count == length && Self.hash(message.text) == fingerprint
+        }
+        // A mirror can insert earlier steps or renumber messages. The preferred
+        // position is only accepted when the full assistant text still matches.
+        if let step, let index = messages.firstIndex(where: { $0.id == step }), matches(messages[index]) { return index }
+        return messages.firstIndex(where: matches)
+    }
+}
+
 public enum SessionLinkReader {
     // Offsets use Swift Characters and concatenate message text with no separators, as read() does below.
     static func offset(of reply: Message, in messages: [Message]) -> Int? {
@@ -28,7 +76,26 @@ public enum SessionLinkReader {
         return nil
     }
 
-    public static func read(_ uri: String, offset: Int = 0, limit: Int = 10_000,
+    static func session(_ id: String, home: URL = FileManager.default.homeDirectoryForCurrentUser, codexHome: URL? = nil) throws -> Session {
+        let source = id.hasPrefix("antigravity/")
+            ? AntigravitySource.index(at: home.appendingPathComponent(".gemini/antigravity"),
+                                      conversation: UUID(uuidString: String(id.dropFirst("antigravity/".count))))
+            : CodexSource.index(at: codexHome ?? home.appendingPathComponent(".codex"))
+        guard let session = source.sessions.first(where: { $0.id == id }) else {
+            throw SourceError.unavailable("The linked session was not found on this Mac.")
+        }
+        return session
+    }
+
+    static func alternateMessages(for session: Session, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> [Message]? {
+        guard session.agent == .antigravity,
+              let body = AntigravitySource.alternateBody(for: session, at: home.appendingPathComponent(".gemini/antigravity")) else { return nil }
+        var alternate = session
+        alternate.sourceFile = body
+        return try? LocalIndex.messages(for: alternate)
+    }
+
+    public static func read(_ uri: String, offset: Int = 0, limit: Int = 10_000, replyRef: String? = nil,
                             home: URL = FileManager.default.homeDirectoryForCurrentUser,
                             codexHome: URL? = nil) throws -> SessionTranscriptPage {
         guard let url = URL(string: uri), let id = Session.id(from: url) else {
@@ -37,11 +104,31 @@ public enum SessionLinkReader {
         guard offset >= 0, (1...16_000).contains(limit) else {
             throw SourceError.unavailable("offset must be nonnegative and limit must be between 1 and 16000.")
         }
-        let source = id.hasPrefix("antigravity/")
-            ? AntigravitySource.index(at: home.appendingPathComponent(".gemini/antigravity"))
-            : CodexSource.index(at: codexHome ?? home.appendingPathComponent(".codex"))
-        guard let session = source.sessions.first(where: { $0.id == id }) else {
-            throw SourceError.unavailable("The linked session was not found on this Mac.")
+        let session = try session(id, home: home, codexHome: codexHome)
+        if let replyRef {
+            guard let reference = ReplyReference(replyRef, sessionID: id) else {
+                throw SourceError.unavailable("Use the reply_ref returned for this Concertino conversation.")
+            }
+            let primary = (try? LocalIndex.messages(for: session)) ?? []
+            let messages: [Message], index: Int
+            if let match = reference.index(in: primary) {
+                (messages, index) = (primary, match)
+            } else if let alternate = alternateMessages(for: session, home: home), let match = reference.index(in: alternate) {
+                (messages, index) = (alternate, match)
+            } else {
+                throw SourceError.unavailable("The confirmed reply is not in the current transcript. Retry this same request after it syncs.")
+            }
+            guard offset <= reference.length else { throw SourceError.unavailable("offset is past the end of the reply.") }
+            let content = messages[index].text
+            let first = content.index(content.startIndex, offsetBy: offset)
+            let length = min(limit, reference.length - offset)
+            let last = content.index(first, offsetBy: length)
+            let passages: [SessionTranscriptPage.Passage] = length == 0 ? [] : [
+                .init(messageIndex: index, role: "assistant", characterOffset: offset, text: String(content[first..<last]))
+            ]
+            let end = offset + length
+            return SessionTranscriptPage(uri: session.link.absoluteString, agent: session.agent.rawValue, title: session.title,
+                totalMessages: messages.count, messages: passages, nextOffset: end < reference.length ? end : nil)
         }
         let messages = try LocalIndex.messages(for: session)
         var passages: [SessionTranscriptPage.Passage] = []

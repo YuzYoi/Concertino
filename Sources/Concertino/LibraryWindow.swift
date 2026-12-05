@@ -50,8 +50,12 @@ struct HeaderIconButton<Label: View>: View {
 struct HeaderIconMenu<Content: View, Label: View>: View {
     @ViewBuilder let content: () -> Content
     @ViewBuilder let label: () -> Label
+    #if compiler(>=6.2)
     @Environment(\.locale) private var locale
+    @Environment(\.appLanguage) private var language
+    @EnvironmentObject private var store: AppStore
     @ViewState private var anchor = NSView()
+    #endif
 
     init(@ViewBuilder content: @escaping () -> Content, @ViewBuilder label: @escaping () -> Label) {
         self.content = content
@@ -59,20 +63,30 @@ struct HeaderIconMenu<Content: View, Label: View>: View {
     }
 
     var body: some View {
+        #if compiler(>=6.2)
         if #available(macOS 26, *) {
             HeaderIconButton(action: openMenu, label: label)
                 .background { MenuAnchor(view: anchor).allowsHitTesting(false).accessibilityHidden(true) }
                 .accessibilityAction(.showMenu, openMenu)
         } else {
-            Menu(content: content, label: label)
-                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(LegacyHeaderIconStyle())
+            legacyMenu
         }
+        #else
+        legacyMenu
+        #endif
     }
 
+    private var legacyMenu: some View {
+        Menu(content: content, label: label)
+            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(LegacyHeaderIconStyle())
+    }
+
+    #if compiler(>=6.2)
     @available(macOS 26, *)
     private func openMenu() {
         guard anchor.window != nil else { return }
-        let menu = NSHostingMenu(rootView: content().environment(\.locale, locale))
+        let menu = NSHostingMenu(rootView: content()
+            .environment(\.locale, locale).environment(\.appLanguage, language).environmentObject(store))
         let below = anchor.isFlipped ? anchor.bounds.maxY + 3 : anchor.bounds.minY - 3
         menu.popUp(positioning: nil, at: NSPoint(x: anchor.bounds.minX, y: below), in: anchor)
     }
@@ -82,6 +96,7 @@ struct HeaderIconMenu<Content: View, Label: View>: View {
         func makeNSView(context: Context) -> NSView { view }
         func updateNSView(_ view: NSView, context: Context) {}
     }
+    #endif
 }
 
 private extension View {
@@ -311,7 +326,11 @@ struct LibraryView: View {
         .frame(width: toggleWidth, height: 2 * windowControlsCenterY)
     }
     private var rail: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let matchingProjects = projects
+        let matchingSessions = store.library.searchSessions(searching)
+        let showsChats = searching.isEmpty || lang.text("Chats").localizedCaseInsensitiveContains(searching)
+
+        return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
                 SidebarScore()
                 Text("Concertino").font(.system(size: 16, weight: .semibold))
@@ -340,8 +359,8 @@ struct LibraryView: View {
                             }
                         }
                     }
-                    section("Projects")
-                    ForEach(projects) { project in
+                    if searching.isEmpty || !matchingProjects.isEmpty { section("Projects") }
+                    ForEach(matchingProjects) { project in
                         let connected = store.projectLinks[project.path] == .connected
                         RailButton(icon: Image(systemName: "folder"), connected: connected, selected: store.route == .project(project.path),
                                    action: { store.select(.project(project.path)) }) {
@@ -354,23 +373,24 @@ struct LibraryView: View {
                         }.help(displayPath(project.path))
                             .accessibilityValue(connected ? lang.text("Connected") : "")
                     }
-                    if searching.isEmpty || lang.text("Chats").localizedCaseInsensitiveContains(searching) {
+                    if showsChats {
                         RailButton(icon: Image(systemName: "bubble.left.and.bubble.right"), selected: store.route == .chats,
                                    action: { store.select(.chats) }) {
                             Text(lang.text("Chats"))
                         }
-                    } else if projects.isEmpty {
-                        Text(lang.text("No matching projects")).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10)
                     }
-                    let results = store.library.searchSessions(searching)
-                    if !results.isEmpty {
+                    if !matchingSessions.isEmpty {
                         section("Sessions")
-                        ForEach(results) { session in
+                        ForEach(matchingSessions) { session in
                             RailButton(icon: Image(systemName: "bubble.left"), action: { store.openInLibrary(session.id) }) {
                                 Text(session.title).lineLimit(1)
                                 if session.isAntigravityCLI { Text("CLI").font(.caption2).foregroundStyle(.secondary) }
                             }
                         }
+                    }
+                    if !showsChats && matchingProjects.isEmpty && matchingSessions.isEmpty {
+                        Text(lang.text("No matching results")).font(.caption).foregroundStyle(.secondary)
+                            .padding(.horizontal, 10).padding(.top, 21)
                     }
                 }.padding(.horizontal, 8)
             }

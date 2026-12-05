@@ -293,20 +293,23 @@ public actor IPQualityService {
         // Download the public lists as a whole. The feed maintainers never receive the lookup address.
         async let observed = iscReport(ip, session: session)
         await refreshReputation(using: session)
-        if !fresh(dropFetchedAt, seconds: 86400) || !fresh(drop?.published, seconds: 3 * 86400) {
+        let now = reputationClock()
+        if !fresh(dropFetchedAt, seconds: 86400, now: now)
+            || !fresh(drop?.published, seconds: Self.reputationMaxAge, now: now) {
             let url = URL(string: "https://www.spamhaus.org/drop/drop_v4.json")!
             if let data = await fetch(url, with: session, limit: 4_000_000), let index = DropIndex(data: data),
-               fresh(index.published, seconds: 3 * 86400) {
+               fresh(index.published, seconds: Self.reputationMaxAge, now: reputationClock()) {
                 drop = index
-                dropFetchedAt = Date()
+                dropFetchedAt = reputationClock()
             }
         }
-        let counts = fresh(reputation?.published, seconds: Self.reputationMaxAge, now: reputationClock()) ? reputation?.counts : nil
+        let report = await observed
+        let checkedAt = reputationClock()
+        let counts = fresh(reputation?.published, seconds: Self.reputationMaxAge, now: checkedAt) ? reputation?.counts : nil
         let index = drop
-        let dropped = fresh(index?.published, seconds: 3 * 86400) ? bytes(ip).flatMap { address in
+        let dropped = fresh(index?.published, seconds: Self.reputationMaxAge, now: checkedAt) ? bytes(ip).flatMap { address in
             index?.ranges.contains { $0.contains(address) }
         } : nil
-        let report = await observed
         return IPRisk(listings: counts.map { $0[ip, default: 0] }, dropped: dropped,
                       recentISCReport: report?.recent, lastReported: report?.date,
                       ipsumPublished: counts == nil ? nil : reputation?.published,
@@ -455,8 +458,10 @@ public actor IPQualityService {
     public func lookup(ip: String, using session: URLSession) async -> IPQuality {
         let empty = IPQuality(risk: IPRisk(listings: nil, dropped: nil))
         guard let address = IPv4Address(ip)?.rawValue, !Task.isCancelled else { return empty }
+        let now = reputationClock()
         if let item = results[ip], fresh(item.time, seconds: 6 * 3600),
-           fresh(item.quality.risk.ipsumPublished, seconds: Self.reputationMaxAge, now: reputationClock()) {
+           fresh(item.quality.risk.ipsumPublished, seconds: Self.reputationMaxAge, now: now),
+           fresh(item.quality.risk.dropPublished, seconds: Self.reputationMaxAge, now: now) {
             return item.quality
         }
         async let ipinfo = json(IPinfo.self, URL(string: "https://ipinfo.io/" + ip + "/json")!, session)
@@ -502,7 +507,7 @@ public actor IPQualityService {
         if !Task.isCancelled, quality.allocated != nil, quality.registered != nil,
            (quality.ipinfoCountry != nil || quality.anycast), quality.maxmindCountry != nil,
            let route = quality.route, route.origins.count == route.authorizations.count, quality.risk.dropped != nil,
-           fresh(dropFetchedAt, seconds: 86400), quality.risk.listings != nil, quality.risk.recentISCReport != nil {
+           fresh(dropFetchedAt, seconds: 86400, now: reputationClock()), quality.risk.listings != nil, quality.risk.recentISCReport != nil {
             results = results.filter { fresh($0.value.time, seconds: 6 * 3600) }
             results[ip] = (Date(), quality)
         }

@@ -16,13 +16,15 @@ CODEX_LABEL = "Check Concertino session links"
 
 
 def configure(document, agent, executable, remove):
+    if not isinstance(document, dict):
+        raise ValueError("The hook configuration must be a JSON object.")
     command = shlex.quote(str(executable)) + " --session-hook " + agent
     handler = {"type": "command", "command": command, "timeout": 5}
     if agent == "antigravity":
         existing = document.get(NAME)
         if existing is not None:
-            entries = existing.get("PreInvocation", [])
-            if len(entries) != 1 or not owned(entries[0], agent):
+            entries = existing.get("PreInvocation") if isinstance(existing, dict) else None
+            if not isinstance(entries, list) or len(entries) != 1 or not owned(entries[0], agent):
                 raise ValueError("Another Antigravity hook uses the Concertino name.")
         if remove:
             document.pop(NAME, None)
@@ -32,14 +34,29 @@ def configure(document, agent, executable, remove):
             document[NAME] = group
         return
 
-    if remove and "hooks" not in document:
-        return
-    events = document.setdefault("hooks", {})
+    events = document.get("hooks")
+    if events is None:
+        if remove:
+            return
+        events = document["hooks"] = {}
+    if not isinstance(events, dict):
+        raise ValueError("Codex hooks must be a JSON object.")
+    entries = events.get("UserPromptSubmit")
+    if entries is None:
+        if remove:
+            return
+        entries = []
+    if not isinstance(entries, list):
+        raise ValueError("Codex UserPromptSubmit hooks must be a JSON array.")
     groups = []
-    for group in events.get("UserPromptSubmit", []):
-        remaining = [item for item in group["hooks"] if not (
-            item.get("statusMessage") == CODEX_LABEL and owned(item, agent))]
-        if remaining or not group["hooks"]:
+    for group in entries:
+        handlers = group.get("hooks") if isinstance(group, dict) else None
+        if not isinstance(handlers, list):
+            groups.append(group)
+            continue
+        remaining = [item for item in handlers if not (
+            isinstance(item, dict) and item.get("statusMessage") == CODEX_LABEL and owned(item, agent))]
+        if remaining or not handlers:
             groups.append(dict(group, hooks=remaining))
     if not remove:
         groups.append({"hooks": [dict(handler, statusMessage=CODEX_LABEL)]})
@@ -50,8 +67,16 @@ def configure(document, agent, executable, remove):
 
 
 def owned(handler, agent):
-    parts = shlex.split(handler.get("command", ""))
-    return (handler.get("type", "command") == "command" and len(parts) == 3
+    if not isinstance(handler, dict) or handler.get("type", "command") != "command":
+        return False
+    command = handler.get("command")
+    if not isinstance(command, str):
+        return False
+    try:
+        parts = shlex.split(command)
+    except ValueError:
+        return False
+    return (len(parts) == 3
             and parts[0].endswith("/Concertino.app/Contents/MacOS/Concertino")
             and parts[1:] == ["--session-hook", agent])
 
@@ -103,7 +128,10 @@ def main():
         parser.error("Choose a built Concertino.app.")
     codex = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
     for path, agent in [(codex / "hooks.json", "codex"), (Path.home() / ".gemini/config/hooks.json", "antigravity")]:
-        update(path, agent, executable, args.remove)
+        try:
+            update(path, agent, executable, args.remove)
+        except (OSError, ValueError, RuntimeError) as error:
+            parser.exit(1, f"{agent}: {error}\n")
         print(f"{agent}: {path}")
 
 

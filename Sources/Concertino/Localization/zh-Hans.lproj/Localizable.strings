@@ -51,7 +51,7 @@
 "Search all projects and chats" = "搜索所有项目和聊天";
 "Clear search" = "清除搜索";
 "No current local projects" = "当前没有本地项目";
-"No matching projects" = "没有匹配的项目";
+"No matching results" = "没有匹配的结果";
 "Reading local records…" = "正在读取本地记录…";
 "Select an agent or project" = "选择一个智能体或项目";
 "Today" = "今天";

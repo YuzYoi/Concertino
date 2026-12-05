@@ -51,7 +51,7 @@
 "Search all projects and chats" = "すべてのプロジェクトとチャットを検索";
 "Clear search" = "検索をクリア";
 "No current local projects" = "現在のローカルプロジェクトはありません";
-"No matching projects" = "一致するプロジェクトはありません";
+"No matching results" = "一致する項目はありません";
 "Reading local records…" = "ローカルの記録を読み込み中…";
 "Select an agent or project" = "エージェントまたはプロジェクトを選択";
 "Today" = "今日";

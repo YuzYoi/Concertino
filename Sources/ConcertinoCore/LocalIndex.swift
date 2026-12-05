@@ -5,8 +5,10 @@ struct UsageFileStamp: Codable, Equatable, Sendable {
     let size: Int
     let wal: Date?
     let walSize: Int?
+    var lastWrite: Date { max(file, wal ?? .distantPast) }
 
     init?(_ url: URL) {
+        let url = url.resolvingSymlinksInPath()
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
         var fileURL = url
         fileURL.removeAllCachedResourceValues()
@@ -26,6 +28,10 @@ public actor LocalIndex {
         let stamp: UsageFileStamp
         let meter: Metering?
         let created: Date?
+
+        func matches(_ stamp: UsageFileStamp, for session: Session) -> Bool {
+            self.stamp == stamp && (session.agent != .codex || created == session.created)
+        }
     }
     private var cache: [URL: Entry] = [:]
     private let codex: URL
@@ -51,24 +57,29 @@ public actor LocalIndex {
             for path in index.registered { registered[path, default: []].insert(agent) }
             var profile = Profile(), seen: Set<String> = []
             profile.available = index.available
+            profile.usageIndexIncomplete = index.usageIndexIncomplete
             profile.issues = index.issues
             var combined = Metering()
             var missingRecent = 0
             for var session in index.sessions {
-                let file = session.sourceFile
+                let file = session.meteringFile
                 guard let stamp = UsageFileStamp(file) else {
-                    if session.updated >= since { missingRecent += 1 }
+                    if session.updated >= since {
+                        missingRecent += 1
+                        profile.markIncompleteUsage(from: session.created ?? session.updated, through: session.updated)
+                    }
                     library.sessions.append(session)
                     continue
                 }
                 // The rollout or SQLite WAL can receive new usage before the session index catches up.
-                let recent = max(session.updated, stamp.file, stamp.wal ?? .distantPast) >= since
+                let lastEvidence = min(now, max(session.updated, stamp.lastWrite))
+                let recent = lastEvidence >= since
                 if session.updated >= historyStart, cache[file] != nil { retained.insert(file) }
                 if recent || (agent == .antigravity && session.updated >= historyStart) {
                     retained.insert(file)
                     do {
                         let entry: Entry
-                        if let old = cache[file], old.stamp == stamp, !recent || old.meter != nil { entry = old }
+                        if let old = cache[file], old.matches(stamp, for: session), !recent || old.meter != nil { entry = old }
                         else {
                             switch agent {
                             case .codex:
@@ -78,7 +89,7 @@ public actor LocalIndex {
                                 entry = Entry(stamp: stamp, meter: recent ? try AntigravitySource.usage(in: db) : nil,
                                               created: try AntigravitySource.created(in: db))
                             }
-                            cache[file] = entry
+                            if UsageFileStamp(file) == stamp { cache[file] = entry }
                         }
                         session.created = entry.created
                         if recent, let meter = entry.meter {
@@ -90,9 +101,13 @@ public actor LocalIndex {
                                 combined.recordQuotas(meter.quotas.values.filter { $0.observed == observed }, observed: observed)
                             }
                             combined.unattributed += meter.unattributed
+                            if meter.unattributed > 0 { profile.markIncompleteUsage(from: session.created, through: lastEvidence) }
                         }
                     } catch {
-                        if recent { missingRecent += 1 }
+                        if recent {
+                            missingRecent += 1
+                            profile.markIncompleteUsage(from: session.created ?? session.updated, through: lastEvidence)
+                        }
                     }
                 }
                 library.sessions.append(session)
@@ -118,30 +133,34 @@ public actor LocalIndex {
         let earliest = sessions.lazy.map { $0.created ?? $0.updated }
             .filter { $0.timeIntervalSince1970 > 0 }.min()
         var result = TokenActivity(asOf: library.refreshed, calendar: calendar, earliestRecord: earliest)
-        if library.profiles[agent]?.available != true {
+        if library.profiles[agent]?.available != true || library.profiles[agent]?.usageIndexIncomplete == true {
             result.markIncomplete(from: nil, through: result.today)
         }
         var seen: Set<String> = []
         var lastReport = Date()
         for (i, session) in sessions.enumerated() {
             if Task.isCancelled { return result }
-            let file = session.sourceFile
+            let file = session.meteringFile
+            let stamp = UsageFileStamp(file)
+            let lastEvidence = min(library.refreshed, max(session.updated, stamp?.lastWrite ?? .distantPast))
             do {
-                guard let stamp = UsageFileStamp(file) else { throw CocoaError(.fileNoSuchFile) }
+                guard let stamp else { throw CocoaError(.fileNoSuchFile) }
                 let meter: Metering
-                if let entry = cache[file], entry.stamp == stamp, let readings = entry.meter {
+                let previous = cache[file]
+                if let previous, previous.matches(stamp, for: session), let readings = previous.meter {
                     meter = readings
                 } else {
                     let files = activityFiles
                     meter = try await Task.detached(priority: .utility) { try files.read(session, stamp: stamp) }.value
-                    if UsageFileStamp(file) == stamp {
-                        cache[file] = Entry(stamp: stamp, meter: meter, created: session.created)
+                    if UsageFileStamp(file) == stamp, cache[file]?.stamp == previous?.stamp, cache[file]?.created == previous?.created {
+                        let created = session.agent == .antigravity ? (previous?.created ?? session.created) : session.created
+                        cache[file] = Entry(stamp: stamp, meter: meter, created: created)
                     }
                 }
                 result.add(meter.events, seen: &seen)
-                if meter.unattributed > 0 { result.markIncomplete(from: session.created, through: session.updated) }
+                if meter.unattributed > 0 { result.markIncomplete(from: session.created, through: lastEvidence) }
             } catch {
-                result.markIncomplete(from: session.created ?? session.updated, through: session.updated)
+                result.markIncomplete(from: session.created ?? session.updated, through: lastEvidence)
             }
             if i + 1 < sessions.count, Date().timeIntervalSince(lastReport) >= 0.4 {
                 result.remaining(through: sessions[i + 1].updated)

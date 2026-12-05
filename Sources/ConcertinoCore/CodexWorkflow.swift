@@ -86,7 +86,12 @@ public enum CodexWorkflow {
         let deadline = ProcessInfo.processInfo.systemUptime + Double(waitSeconds)
         repeat {
             if fm.fileExists(atPath: receipt.path) {
-                return try JSONDecoder().decode(AgentTurnStatus.self, from: Data(contentsOf: receipt))
+                let result = try JSONDecoder().decode(AgentTurnStatus.self, from: Data(contentsOf: receipt))
+                return result.refreshedReply(codexHome: codexHome) { id, _ in
+                    guard let progress = try? load(job), let thread = progress.thread, id == "codex/" + thread,
+                          let answer = progress.answer, answer.count == result.replyLength else { return nil }
+                    return ReplyReference(sessionID: id, step: nil, length: answer.count, fingerprint: ReplyReference.hash(answer))
+                }
             }
             try AgentTurnWorker.checkFailure(in: job)
             if fm.fileExists(atPath: job.appendingPathComponent("syncing").path) || ProcessInfo.processInfo.systemUptime >= deadline { break }
@@ -134,7 +139,7 @@ public enum CodexWorkflow {
                 if ticket.target == nil { try SessionLinks.set(true, pair: SessionPair(chat.id, native.id), sessions: [chat, native], in: SessionLinks.preferences) }
                 let result = AgentTurnStatus(surface: "desktop", status: "completed", requestID: request, callerURI: chat.link.absoluteString,
                     projectPath: ticket.root, uri: native.link.absoluteString, projectID: progress.project, observedModel: progress.model,
-                    replyOffset: offset, replyLength: reply.text.count)
+                    replyOffset: offset, replyLength: reply.text.count, replyRef: ReplyReference(sessionID: native.id, message: reply).token)
                 try JSONEncoder().encode(result).write(to: job.appendingPathComponent("receipt.json"), options: .atomic)
             }
         } catch {
@@ -240,8 +245,10 @@ public enum CodexWorkflow {
             progress[keyPath: flag] = true
             try save(progress)
             do { return try rpc.request(method, params, timeout: 45) }
-            catch let error as CodexAppServer.Overloaded {
-                // Only a confirmed refusal is safe to retry. A missing reply may mean Codex acted.
+            catch where error is CodexAppServer.Overloaded
+                || (error as? CodexAppServer.RequestTimeout)?.unsent == true
+                || (error as? CodexAppServer.WriteFailure)?.unsent == true {
+                // Only a confirmed refusal or a write that sent no bytes is safe to retry.
                 progress[keyPath: flag] = false
                 try save(progress)
                 throw error
@@ -328,46 +335,68 @@ public enum CodexWorkflow {
         try save(progress)
 
         // Keep the submitting server alive: it owns the turn and any interaction requests.
-        // An open owner can have a stale view of a turn that is already durable.
-        var useObserver = false
+        var prefersObserver = false
         var observer: CodexAppServer?
+        var observerSawCompletion = false
+        var durableCompletion = false
         defer { observer?.close() }
-        func readHistory<T>(acceptPrimary: (T) -> Bool = { _ in true }, _ read: (CodexAppServer) throws -> T) throws -> T {
-            if !useObserver {
-                do {
-                    let value = try read(rpc)
-                    if acceptPrimary(value) { return value }
-                } catch is CodexAppServer.RequestTimeout {}
-                useObserver = true
+        func hasDurableCompletion() -> Bool {
+            if !durableCompletion {
+                if native == nil { native = CodexSource.index(at: codexHome).sessions.first { $0.uuid == target } }
+                if let native { durableCompletion = (try? CodexSource.recordedCompletion(in: native, turn: turn)) == true }
+            }
+            return durableCompletion
+        }
+        func readObserver<T>(_ read: (CodexAppServer) throws -> T) throws -> T {
+            let hasCompletion = hasDurableCompletion()
+            // A server opened while the turn was running may retain that snapshot.
+            // Refresh it once when native history proves the turn completed.
+            if hasCompletion, !observerSawCompletion {
+                observer?.close()
+                observer = nil
             }
             let reader = try observer ?? openServer()
             observer = reader
+            observerSawCompletion = hasCompletion
             do { return try read(reader) }
-            catch {
+            catch where CodexAppServer.transportFailed(error) {
                 reader.close()
                 observer = nil
                 throw error
             }
+        }
+        func readHistory<T>(_ read: (CodexAppServer) throws -> T) throws -> T {
+            if !prefersObserver {
+                do { return try read(rpc) }
+                catch where CodexAppServer.transportFailed(error) {
+                    prefersObserver = true
+                }
+            }
+            return try readObserver(read)
         }
         let completed = try rpc.waitForTurn(thread: target, turn: turn) {
             func terminal(_ record: Object?) -> Bool {
                 guard let status = record?["status"] as? String else { return false }
                 return status != "inProgress"
             }
+            func readTurn(_ reader: CodexAppServer) throws -> Object? {
+                let record = try firstRecord(reader, method: "thread/turns/list", params: [
+                    "threadId": target, "sortDirection": "desc", "itemsView": "notLoaded", "limit": 20
+                ]) { $0["id"] as? String == turn }
+                if let record, try unconfirmedInterruption(record, thread: target, turn: turn) { return nil }
+                return record
+            }
             do {
-                let record: Object? = try readHistory(acceptPrimary: terminal) { reader in
-                    let record = try firstRecord(reader, method: "thread/turns/list", params: [
-                        "threadId": target, "sortDirection": "desc", "itemsView": "notLoaded", "limit": 20
-                    ]) { $0["id"] as? String == turn }
-                    if let record, try unconfirmedInterruption(record, thread: target, turn: turn) { return nil }
-                    return record
-                }
-                if !terminal(record) {
-                    observer?.close()
-                    observer = nil
+                let record = try readHistory(readTurn)
+                // A normal in-progress record is expected. Only consult a second
+                // server if the owner's history disagrees with a durable completion.
+                if !prefersObserver, !terminal(record), hasDurableCompletion(),
+                   let fresh = try? readObserver(readTurn), terminal(fresh) {
+                    prefersObserver = true
+                    return fresh
                 }
                 return record
-            } catch where useObserver {
+            } catch where prefersObserver {
                 // The observer may also be temporarily unavailable. Keep listening to the live turn.
                 return nil
             }

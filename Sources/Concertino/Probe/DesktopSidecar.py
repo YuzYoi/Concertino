@@ -37,6 +37,8 @@ def worker_ready(queue, project, revision):
                 fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError:
                 ready = json.loads((queue / "ready.json").read_bytes())
+                if not isinstance(ready, dict):
+                    return False
                 pid = ready.get("pid")
                 if not isinstance(pid, int) or pid <= 0 or str(pid) != lock.read().strip():
                     return False
@@ -48,13 +50,20 @@ def worker_ready(queue, project, revision):
 
 
 def project_folders(selected):
-    for resource in selected.get("projectResources", {}).get("resources", []):
-        uri = resource.get("folderUri") or resource.get("gitFolder", {}).get("folderUri", "")
+    for resource in project_resources(selected):
+        uri = resource.get("folderUri") or (resource.get("gitFolder") or {}).get("folderUri")
+        if not isinstance(uri, str) or not uri:
+            continue
         parts = urlsplit(uri)
         if parts.scheme == "file" and parts.netloc in ("", "localhost"):
             yield Path(unquote(parts.path)).resolve()
         elif Path(uri).is_absolute():
             yield Path(uri).resolve()
+
+
+def project_resources(project):
+    resources = (project.get("projectResources") or {}).get("resources") or []
+    return (resource for resource in resources if isinstance(resource, dict))
 
 
 def restore_project(project_file, project, folder_path):
@@ -65,7 +74,7 @@ def restore_project(project_file, project, folder_path):
     copy = None
     for file in project_file.parent.glob("*.json"):
         record = json.loads(file.read_bytes())
-        same_owner = record.get("sidecar", {}).get("sidecarId") == name
+        same_owner = (record.get("sidecar") or {}).get("sidecarId") == name
         if not same_owner and folder not in project_folders(record):
             continue
         if (copy is not None or not same_owner or file == project_file
@@ -78,7 +87,7 @@ def restore_project(project_file, project, folder_path):
     # Restore only the selected folder, retaining the project ID used by desktop conversations.
     # The automation copy may carry its own tools, permissions and additional resource types.
     resource = {"folderUri": folder.as_uri()}
-    for item in copy["projectResources"]["resources"]:
+    for item in project_resources(copy):
         git = item.get("gitFolder")
         if git and folder in project_folders({"projectResources": {"resources": [item]}}):
             resource = {"gitFolder": {"folderUri": folder.as_uri()}}
@@ -103,7 +112,7 @@ def install(project, folder_path=None, restore=False):
         restore_project(project_file, project, folder_path)
     selected = json.loads(project_file.read_bytes())
     name = "concertino-" + project
-    if selected.get("id") != project or selected.get("sidecar", {}).get("sidecarId") not in (None, name):
+    if selected.get("id") != project or (selected.get("sidecar") or {}).get("sidecarId") not in (None, name):
         raise ValueError("Choose an existing desktop project without another sidecar.")
     if folder_path is not None and Path(folder_path).resolve() not in project_folders(selected):
         raise ValueError("The Antigravity project folder changed. Reopen the project and retry.")
@@ -117,7 +126,7 @@ def install(project, folder_path=None, restore=False):
     original_manifest = json.loads(manifest_file.read_bytes()) if manifest_file.exists() else None
     if original_manifest is not None:
         existing = dict(original_manifest)
-        if set(existing.pop("env", {})) - {"CONCERTINO_SIDECAR_REVISION"} or existing != manifest:
+        if set(existing.pop("env", None) or {}) - {"CONCERTINO_SIDECAR_REVISION"} or existing != manifest:
             raise ValueError("A different sidecar already uses this name.")
     manifest["env"] = {"CONCERTINO_SIDECAR_REVISION": revision}
     bridge = folder / "bridge.py"
@@ -146,11 +155,16 @@ def configure_project(config, name, project):
         fcntl.flock(lock, fcntl.LOCK_EX)
         original = path.read_bytes() if path.exists() else b"{}"
         settings = json.loads(original)
-        entry = settings.setdefault("sidecars", {}).setdefault(name, {})
-        if entry.get("projectId", project) != project:
+        if settings.get("sidecars") is None:
+            settings["sidecars"] = {}
+        sidecars = settings["sidecars"]
+        if sidecars.get(name) is None:
+            sidecars[name] = {}
+        entry = sidecars[name]
+        if entry.get("projectId") not in (None, project):
             current = str(uuid.UUID(entry["projectId"]))
             generated = json.loads((config / "projects" / (current + ".json")).read_bytes())
-            if generated.get("sidecar", {}).get("sidecarId") != name:
+            if (generated.get("sidecar") or {}).get("sidecarId") != name:
                 raise ValueError("Sidecar already belongs to another project.")
         if entry.get("enabled") is not True or entry.get("projectId") != project:
             entry.update(enabled=True, projectId=project)
@@ -189,7 +203,7 @@ def dispatch(api, args, item, output, finishing, acknowledgement_timeout):
     size = 0
     while True:
         try:
-            return {"exitCode": sender.wait(timeout=max(0, min(0.5, deadline - time.monotonic())))}
+            exit_code = sender.wait(timeout=max(0, min(0.5, deadline - time.monotonic())))
         except subprocess.TimeoutExpired:
             written = output.stat().st_size
             if written != size:
@@ -214,6 +228,52 @@ def dispatch(api, args, item, output, finishing, acknowledgement_timeout):
                     return {"exitCode": 0, "acknowledgement": delivered}
                 return {"deliveryUncertain": True, "error":
                         "Desktop did not acknowledge this turn in time. Delivery is uncertain. Check the original conversation before sending again."}
+        else:
+            # A launched sender can close after delivery but before returning a
+            # receipt. A validated receipt is stronger evidence than its exit code.
+            delivered = acknowledgement(output, item)
+            if delivered is not None:
+                return {"exitCode": 0, "acknowledgement": delivered}
+            return {"exitCode": exit_code, "deliveryUncertain": True, "error":
+                    "Desktop stopped before acknowledging this turn. Delivery is uncertain. Check the original conversation before sending again."}
+
+
+def finish_claim(claimed, result):
+    # Publish the receipt before removing the queue marker. Clients must never
+    # see both missing while the handoff is being finalized.
+    save(claimed.with_suffix(".result"), result)
+    if not result.get("deliveryUncertain"):
+        claimed.unlink(missing_ok=True)
+
+
+def recover_claims(queue):
+    for claimed in queue.glob("*.claimed"):
+        receipt = claimed.with_suffix(".result")
+        output = claimed.with_suffix(".output")
+        if receipt.exists():
+            if not output.exists():
+                try:
+                    previous = json.loads(receipt.read_bytes())
+                    if previous.get("exitCode") is None and not previous.get("deliveryUncertain"):
+                        claimed.unlink(missing_ok=True)
+                except (OSError, ValueError, AttributeError):
+                    pass
+            continue
+        # The exclusive output file is created before agentapi can be launched.
+        # An interrupted preflight is safe to repeat; a partial output is not.
+        if not output.exists():
+            finish_claim(claimed, {"retryable": True, "error": "Desktop stopped before dispatch. Retry this same request."})
+            continue
+        try:
+            item = json.loads(claimed.read_bytes())
+            delivered = acknowledgement(output, item)
+        except (OSError, ValueError, TypeError):
+            delivered = None
+        if delivered is not None:
+            finish_claim(claimed, {"exitCode": 0, "acknowledgement": delivered})
+        else:
+            finish_claim(claimed, {"deliveryUncertain": True, "error":
+                                   "Desktop stopped while delivering the turn. Delivery is uncertain. Inspect " + str(claimed) + " before sending again."})
 
 
 def serve(project, acknowledgement_timeout=30):
@@ -225,30 +285,13 @@ def serve(project, acknowledgement_timeout=30):
         raise RuntimeError("Antigravity Desktop did not supply agentapi.")
     with (queue / "worker.lock").open("a") as worker:
         fcntl.flock(worker, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        ready = queue / "ready.json"
+        ready.unlink(missing_ok=True)
         worker.truncate(0)
         worker.write(str(os.getpid()))
         worker.flush()
-        save(queue / "ready.json", {"project": project, "revision": os.environ.get("CONCERTINO_SIDECAR_REVISION"), "pid": os.getpid(), "modelSelection": True})
-        for claimed in queue.glob("*.claimed"):
-            receipt = claimed.with_suffix(".result")
-            if receipt.exists():
-                continue
-            # The exclusive output file is created before agentapi can be launched.
-            # An interrupted preflight is safe to repeat; a partial output is not.
-            if not claimed.with_suffix(".output").exists():
-                claimed.unlink()
-                save(receipt, {"retryable": True, "error": "Desktop stopped before dispatch. Retry this same request."})
-                continue
-            try:
-                item = json.loads(claimed.read_bytes())
-                delivered = acknowledgement(claimed.with_suffix(".output"), item)
-            except (OSError, ValueError, TypeError):
-                delivered = None
-            if delivered is not None:
-                save(receipt, {"exitCode": 0, "acknowledgement": delivered})
-            else:
-                save(receipt, {"deliveryUncertain": True, "error":
-                               "Desktop stopped while delivering the turn. Delivery is uncertain. Inspect " + str(claimed) + " before sending again."})
+        recover_claims(queue)
+        save(ready, {"project": project, "revision": os.environ.get("CONCERTINO_SIDECAR_REVISION"), "pid": os.getpid(), "modelSelection": True})
         finishing = []
         while True:
             finishing = [sender for sender in finishing if sender.poll() is None]
@@ -286,20 +329,19 @@ def serve(project, acknowledgement_timeout=30):
                                     raise ValueError("Empty model catalog")
                             except (OSError, subprocess.SubprocessError, ValueError):
                                 # Nothing has reached agentapi. Only an explicit retry may requeue this ID.
-                                claimed.unlink()
-                                save(ticket.with_suffix(".result"), {"retryable": True, "error":
-                                     "Model catalog unavailable. Retry this same request."})
+                                finish_claim(claimed, {"retryable": True, "error": "Model catalog unavailable. Retry this same request."})
                                 continue
                             if model not in catalog:
                                 raise ValueError("Model variant unavailable: " + model + ". Available: " + ", ".join(catalog))
                             args.append("--model=" + model)
                         args.extend(["--", item["prompt"]])
                     result = dispatch(api, args, item, ticket.with_suffix(".output"), finishing, acknowledgement_timeout)
-                    save(ticket.with_suffix(".result"), result)
-                    if not result.get("deliveryUncertain"):
-                        claimed.unlink()
                 except Exception as exc:
-                    save(ticket.with_suffix(".result"), {"error": str(exc)})
+                    if ticket.with_suffix(".output").exists():
+                        result = {"deliveryUncertain": True, "error": "Delivery is uncertain. " + str(exc)}
+                    else:
+                        result = {"error": str(exc)}
+                finish_claim(claimed, result)
             time.sleep(1)
 
 

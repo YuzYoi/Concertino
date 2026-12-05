@@ -22,10 +22,17 @@ module VPSRoutes
     File.open(file, File::RDONLY | File::NONBLOCK) do |input|
       info = input.stat
       raise 'Invalid proxy profile' unless info.file? && info.size <= MAX_PROFILE_BYTES
-      data = input.read(MAX_PROFILE_BYTES + 1)
-      raise 'Invalid proxy profile' unless data && data.bytesize <= MAX_PROFILE_BYTES
-      [fields(Psych.parse(data).root), data]
+      data = input.read(MAX_PROFILE_BYTES + 1) || ''
+      raise 'Invalid proxy profile' if data.bytesize > MAX_PROFILE_BYTES
+      document = Psych.parse(data)
+      root = document.root if document
+      [yaml_null?(root) ? {} : fields(root), data]
     end
+  end
+
+  def yaml_null?(node)
+    node.nil? || (node.is_a?(Psych::Nodes::Scalar) &&
+      (node.tag == 'tag:yaml.org,2002:null' || (node.plain && node.tag.nil? && ['', '~', 'null'].include?(node.value.downcase))))
   end
 
   def fields(mapping)
@@ -36,33 +43,52 @@ module VPSRoutes
   end
 
   def scalar(node, default = nil)
-    node.is_a?(Psych::Nodes::Scalar) ? node.value : default
+    node.is_a?(Psych::Nodes::Scalar) && !yaml_null?(node) ? node.value : default
   end
 
   def proxy_list(profile, source)
     list = profile['proxies']
-    return [] unless list
+    return [] if yaml_null?(list)
     raise 'Invalid proxy list' unless list.is_a?(Psych::Nodes::Sequence)
     list.children.map do |mapping|
       parts = fields(mapping)
       values = parts.transform_values { |node| scalar(node) }
       # A merge or alias can supply a dialer that the simple metadata view cannot see.
-      if parts.key?('<<') || (parts.key?('dialer-proxy') && values['dialer-proxy'].nil?)
+      if parts.key?('<<') || (!yaml_null?(parts['dialer-proxy']) && values['dialer-proxy'].nil?)
         values['dialer-proxy'] = 'unresolved'
       end
       {parts: values, source: source}
     end
   end
 
-  def local_provider(provider, directory)
+  def provider_definitions(profile)
+    providers = profile['proxy-providers']
+    yaml_null?(providers) ? [] : fields(providers).values.reject { |definition| yaml_null?(definition) }
+  end
+
+  def local_provider_path(provider, directory)
     path = scalar(provider['path'])
-    raise 'Invalid local provider path' if path.to_s.empty?
-    profile, data = read_profile(File.expand_path(path, directory))
+    File.expand_path(path, directory) unless path.to_s.empty?
+  end
+
+  def dependencies(profile)
+    config, = read_profile(profile)
+    provider_definitions(config).map do |definition|
+      next unless definition.is_a?(Psych::Nodes::Mapping)
+      provider = fields(definition)
+      local_provider_path(provider, File.dirname(profile)) if scalar(provider['type']) == 'file'
+    end.compact.uniq.sort
+  end
+
+  def local_provider(provider, directory)
+    path = local_provider_path(provider, directory)
+    raise 'Invalid local provider path' unless path
+    profile, data = read_profile(path)
     matching = scalar(provider['filter'])
     excluded = scalar(provider['exclude-filter'])
-    excluded_types = scalar(provider['exclude-type'], '').split('|')
-    filters = {'filter' => matching, 'exclude-filter' => excluded, 'exclude-type' => scalar(provider['exclude-type'])}.compact
-    overrides = provider['override'] ? fields(provider['override']) : {}
+    excluded_types = scalar(provider['exclude-type'], '').downcase.split('|')
+    filters = {'filter' => matching, 'exclude-filter' => excluded, 'exclude-type' => scalar(provider['exclude-type'])&.downcase}.compact
+    overrides = yaml_null?(provider['override']) ? {} : fields(provider['override'])
     known = %w[additional-prefix additional-suffix udp skip-cert-verify tfo mptcp ip-version interface-name routing-mark]
     raise 'Unsupported provider override' unless (overrides.keys - known).empty? &&
       overrides.values.all? { |value| value.is_a?(Psych::Nodes::Scalar) }
@@ -91,7 +117,7 @@ module VPSRoutes
       raise 'Invalid proxy name' unless name
       next if include_name && !include_name.match?(name)
       next if exclude_name && exclude_name.match?(name)
-      next if excluded_types.include?(parts['type'])
+      next if excluded_types.include?(parts['type'].to_s.downcase)
       parts['name'] = prefix + name + suffix
       node
     end.compact
@@ -117,7 +143,7 @@ module VPSRoutes
     []
   end
 
-  def matched_nodes(profile, hosts, resolver: method(:resolve))
+  def matched_nodes(profile, host, resolver: method(:resolve))
     begin
       config, data = read_profile(profile)
     rescue Errno::ENOENT
@@ -125,55 +151,63 @@ module VPSRoutes
     end
     proxies = proxy_list(config, {data: data, settings: {}})
     incomplete = false
-    if config['proxy-providers']
-      fields(config['proxy-providers']).each_value do |definition|
-        begin
-          provider = fields(definition)
-          next unless scalar(provider['type']) == 'file'
-          proxies.concat(local_provider(provider, File.dirname(profile)))
-        rescue StandardError
-          incomplete = true
-        end
+    provider_definitions(config).each do |definition|
+      begin
+        provider = fields(definition)
+        next unless scalar(provider['type']) == 'file'
+        proxies.concat(local_provider(provider, File.dirname(profile)))
+      rescue StandardError
+        incomplete = true
       end
     end
 
     names = proxies.group_by { |node| node[:parts]['name'] }
     candidates = proxies.map do |node|
       proxy = node[:parts]
-      kind = KINDS[proxy['type']]
+      kind = KINDS[proxy['type'].to_s.downcase]
       server = normalized_host(proxy['server'])
       next unless kind && server && proxy['dialer-proxy'].to_s.empty?
       node.merge(server: server, kind: kind)
     end.compact
-    hosts = hosts.map { |host| normalized_host(host) }.compact.uniq
-    exact = candidates.select { |node| hosts.include?(node[:server]) }
+    host = normalized_host(host)
+    raise 'Invalid proxy destination' unless host
+    exact, unmatched = candidates.partition { |node| node[:server] == host }
     addresses = Hash.new do |cache, host|
       ip = numeric_address(host)
       cache[host] = ip ? [ip] : resolver.call(host).map { |value| numeric_address(value) }.compact.uniq
     end
 
-    matching = exact
-    if matching.empty?
-      # Exact configured names are stronger evidence. Only try the bounded DNS
-      # fallback if none match, and require unambiguous hostname/IP equivalence.
-      matching = Timeout.timeout(3) do
-        candidates.select do |node|
+    # Search only the remaining candidates and retain exact matches if DNS cannot
+    # identify one host. If the alias search times out, discard its partial results.
+    aliases = begin
+      Timeout.timeout(3) do
+        unmatched.select do |node|
           server = node[:server]
-          hosts.any? do |host|
-            next false unless numeric_address(host).nil? != numeric_address(server).nil?
-            target_answers = addresses[host]
-            server_answers = addresses[server]
-            same_address = target_answers.length == 1 && target_answers == server_answers
-            incomplete = true if !same_address && !(target_answers & server_answers).empty?
-            same_address
-          end
+          host_ip = numeric_address(host)
+          server_ip = numeric_address(server)
+          next false unless host_ip.nil? != server_ip.nil?
+          literal = host_ip || server_ip
+          name = host_ip ? server : host
+          # A literal pins the address family even if the hostname also has
+          # records for the other family. Multiple answers in its own family
+          # still cannot identify one VPS.
+          answers = addresses[name].select { |address| address.include?(':') == literal.include?(':') }
+          same_address = answers == [literal]
+          incomplete = true if !same_address && answers.include?(literal)
+          same_address
         end
       end
-      resolved_names = matching.reject { |node| numeric_address(node[:server]) }.map { |node| node[:server] }.uniq
-      raise 'Ambiguous proxy hostname' if resolved_names.length > 1
+    rescue Timeout::Error
+      incomplete = true
+      []
+    end
+    resolved_names = aliases.reject { |node| numeric_address(node[:server]) }.map { |node| node[:server] }.uniq
+    if resolved_names.length > 1
+      incomplete = true
+      aliases = []
     end
 
-    routes = matching.map do |node|
+    routes = (exact + aliases).map do |node|
       proxy = node[:parts]
       name = proxy['name']
       port = Integer(proxy['port'].to_s, 10, exception: false)
@@ -188,17 +222,24 @@ module VPSRoutes
     routes
   end
 
-  def routes(profile, hosts, resolver: method(:resolve))
-    matched_nodes(profile, hosts, resolver: resolver).map { |node| node[:metadata] }
+  def routes(profile, host, resolver: method(:resolve))
+    matched_nodes(profile, host, resolver: resolver).map { |node| node[:metadata] }
   end
 
-  def transfer(port, user, upload, url)
+  def exact_name_filter(name)
+    # Mihomo uses Go RE2 syntax and treats backticks as filter separators.
+    pattern = name.gsub(/[\\.+*?()|\[\]{}^$]/) { |char| '\\' + char }.gsub('`') { '\\x60' }
+    '^' + pattern + '$'
+  end
+
+  def transfer(port, password, upload, url)
     size = upload ? 'size_upload' : 'size_download'
-    args = ['/usr/bin/curl', '--disable', '--silent', '--globoff', '--noproxy', '', '--proxy', "http://127.0.0.1:#{port}",
-            '--proxy-user', user, '--connect-timeout', '5', '--max-time', '15', '--max-filesize', BYTES.to_s,
+    args = ['/usr/bin/curl', '--disable', '--config', '-', '--silent', '--globoff', '--proto', '=https',
+            '--noproxy', '', '--proxy', "http://127.0.0.1:#{port}", '--connect-timeout', '5', '--max-time', '15', '--max-filesize', BYTES.to_s,
             '--output', '/dev/null', '--write-out', "%{http_code} %{#{size}} %{time_total}"]
     args += ['--data-binary', "@#{upload}", '--header', 'Content-Type: application/octet-stream', '--header', 'Expect:'] if upload
-    text, status = Open3.capture2(*args, '--url', url, err: File::NULL)
+    credential = "proxy-user = \"probe:#{password}\"\n"
+    text, status = Open3.capture2(*args, '--url', url, stdin_data: credential, err: File::NULL)
     return :timeout if status.exitstatus == 28
     code, count, elapsed = text.split
     return unless status.success? && (200...300).cover?(code.to_i) && count.to_i == BYTES && elapsed.to_f.positive?
@@ -232,7 +273,7 @@ module VPSRoutes
           group = "#{group_prefix}-#{i}"
           provider = provider_ids.fetch(selected[i][:source].object_id)
           groups << {'name' => group, 'type' => 'select', 'use' => [provider],
-                     'filter' => "^#{Regexp.escape(route['name'])}$", 'empty-fallback' => 'REJECT', 'interval' => 0}
+                     'filter' => exact_name_filter(route['name']), 'empty-fallback' => 'REJECT', 'interval' => 0}
           listeners << {'name'=>"listener-#{i}", 'type'=>'http', 'listen'=>'127.0.0.1', 'port'=>sock.addr[1], 'proxy'=>group,
                         'users'=>[{'username'=>'probe','password'=>password}]}
         end
@@ -248,27 +289,35 @@ module VPSRoutes
         child = Process.spawn(core, '-d', dir, '-f', config,
                               in: File::NULL, out: File::NULL, err: File::NULL)
         # A missing or mismatched route must never be timed as a direct connection.
-        ready = nodes.each_index.all? do |i|
-          35.times.any? do
+        pending = nodes.each_index.to_a
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
+        35.times do
+          pending.reject! do |i|
+            next false if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
             info, status = Open3.capture2('/usr/bin/curl','--disable','--silent','--noproxy','*','--max-time','1',
                                          '--unix-socket',controller,"http://localhost/proxies/#{groups[i]['name']}",err: File::NULL)
-            break true if status.success? && (JSON.parse(info)['now'] == nodes[i]['name'] rescue false)
-            sleep 0.08
-            false
+            status.success? && (JSON.parse(info)['now'] == nodes[i]['name'] rescue false)
+          end
+          break if pending.empty? || Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+          sleep 0.08
+        end
+        ready = nodes.each_index.to_a - pending
+        results = nodes.each_with_index.map do |route, i|
+          if pending.include?(i)
+            route.merge('unavailable' => true)
+          else
+            route.merge('downloads'=>[], 'uploads'=>[], 'downloadTimeouts'=>0, 'uploadTimeouts'=>0, 'attempts'=>ATTEMPTS)
           end
         end
-        raise 'Route unavailable' unless ready
-        results = nodes.map { |r| r.merge('downloads'=>[], 'uploads'=>[], 'downloadTimeouts'=>0, 'uploadTimeouts'=>0, 'attempts'=>ATTEMPTS) }
         ATTEMPTS.times do |round|
-          order = (0...nodes.count).to_a
-          order.reverse! if round.odd?
+          order = round.odd? ? ready.reverse : ready
           order.each do |i|
             port = listeners[i]['port']
             {'downloads'=>nil, 'uploads'=>payload}.each do |key,file|
               raise 'Parent exited' if Process.ppid == 1
               direction = file ? 'upload' : 'download'
               yield({'route'=>nodes[i]['name'], 'direction'=>direction}) if block_given?
-              v = transfer(port, "probe:#{password}", file, file ? upload_url : download_url)
+              v = transfer(port, password, file, file ? upload_url : download_url)
               if v == :timeout
                 results[i][direction + 'Timeouts'] += 1
               elsif v
@@ -291,13 +340,15 @@ end
 
 if __FILE__ == $PROGRAM_NAME
   begin
-    mode, profile, core, download_url, upload_url, *hosts = ARGV
+    mode, profile, core, download_url, upload_url, host = ARGV
     STDOUT.sync = true
-    if mode == 'measure'
-      selected = VPSRoutes.matched_nodes(profile, hosts)
+    if mode == 'dependencies'
+      nodes = VPSRoutes.dependencies(profile)
+    elsif mode == 'measure'
+      selected = VPSRoutes.matched_nodes(profile, host)
       nodes = selected.empty? ? [] : VPSRoutes.measure(selected, core, download_url, upload_url) { |flow| puts JSON.generate(flow) }
     else
-      nodes = VPSRoutes.routes(profile, hosts)
+      nodes = VPSRoutes.routes(profile, host)
     end
     puts JSON.generate(nodes)
   rescue StandardError

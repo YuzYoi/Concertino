@@ -75,7 +75,16 @@ def fake_agy():
     else:
         raise RuntimeError("The test did not release the CLI")
     answer = "second answer" if "--conversation" in sys.argv else "first answer"
-    print(json.dumps({"event": "result", "result": {"conversation_id": conversation, "status": "SUCCESS", "response": answer}}), flush=True)
+    if sys.argv[-1] == "CLI reply missing from mirror":
+        path = home / ".gemini/antigravity-cli/conversations" / (conversation + ".db")
+        answer = "Confirmed response in native CLI history"
+        append_cli_message(path, sys.argv[-1], user=True)
+        append_cli_message(path, answer, user=False)
+    if sys.argv[-1] == "CLI exits before final result":
+        path = home / ".gemini/antigravity-cli/conversations" / (conversation + ".db")
+        append_cli_message(path, sys.argv[-1], user=True)
+        sys.exit(1)
+    print(json.dumps({"event": "result", "result": {"conversation_id": conversation, "status": "SUCCESS", "finished_reason": None, "response": answer}}), flush=True)
     if sys.argv[-1] == "Hold CLI after result":
         path = home / ".gemini/antigravity-cli/conversations" / (conversation + ".db")
         append_cli_message(path, sys.argv[-1], user=True)
@@ -128,13 +137,17 @@ def fake_agentapi():
             db.execute("INSERT INTO steps(step_payload) VALUES (?)", (bytes(field(20, field(1, "earlier reply"))),))
         db.execute("INSERT INTO steps(step_payload) VALUES (?)", (bytes(turn),))
         answer = "🎵" * 16500 if prompt == "Long reply" else "answer"
-        if prompt != "Stall before acknowledgement":
+        if prompt == "Exit before acknowledgement":
+            answer = "Native reply from the sender that exited early"
+        if prompt not in {"Stall before acknowledgement", "Origin changes before acknowledgement"}:
             db.execute("INSERT INTO steps(step_payload, metadata) VALUES (?,?)", (bytes(field(20, field(1, answer))), bytes(field(9, field(11, req)))))
     if prompt in {"disconnect test", "Wait to rebind"}:
         with sqlite3.connect(root / "conversation_summaries.db") as db:
             db.execute("UPDATE conversation_summaries SET status='CASCADE_RUN_STATUS_RUNNING' WHERE conversation_id=?", (target,))
     if prompt == "Stall before acknowledgement":
         hold_sender(home)
+    if prompt in {"Exit before acknowledgement", "Origin changes before acknowledgement"}:
+        sys.exit(1)
     print(json.dumps({"response": receipt}), flush=True)
     if prompt == "Hold desktop sender":
         hold_sender(home)
@@ -313,7 +326,7 @@ def check(bundle, home):
     assert pending["status"] == "running" and pending["uri"] == uri, pending
     assert rpc(create, dict(args, prompt="another turn"))["isError"]
     # A different MCP process, without a per-thread environment, resolves the actual hook identity.
-    hook = subprocess.run([exe, "--session-hook", "codex"], input=json.dumps({"session_id": owner, "hook_event_name": "UserPromptSubmit"}),
+    hook = subprocess.run([exe, "--session-hook", "codex"], input=json.dumps({"session_id": owner, "hook_event_name": "UserPromptSubmit", "agent_id": None}),
                           text=True, capture_output=True, env=env, check=True)
     context = json.loads(hook.stdout)["hookSpecificOutput"]["additionalContext"].split("caller_context ")[1].split()[0].rstrip(".")
     shared = dict(env)
@@ -351,6 +364,8 @@ def check(bundle, home):
     assert json.loads(completed["content"][0]["text"])["uri"] == uri
     assert json.loads(completed["content"][0]["text"])["status"] == "completed"
     first_cli_turn = json.loads(completed["content"][0]["text"])
+    null_optionals = rpc(create, dict(args, project_path=None, caller_context=None), env)
+    assert json.loads(null_optionals["content"][0]["text"]) == first_cli_turn
     direct_reply(first_cli_turn, 2, "first answer")
     assert (home / "launches").read_text().splitlines() == ["one turn"]
     # Repeat the same prompt: an old answer must never complete the new turn.
@@ -365,7 +380,7 @@ def check(bundle, home):
     append_cli_message(body, "second answer", user=False)
     direct_reply(status(follow, cli_next, "completed"), 4, "second answer")
     direct_reply(status(create, args, "completed"), 2, "first answer")
-    transcript = json.loads(rpc("read_session", {"uri": uri})["content"][0]["text"])
+    transcript = json.loads(rpc("read_session", {"uri": uri, "offset": None, "limit": None, "reply_ref": None})["content"][0]["text"])
     assert [m["text"] for m in transcript["messages"]] == [args["prompt"], "intermediate output", "first answer", args["prompt"], "second answer"]
     assert (home / "launches").read_text().splitlines() == ["one turn"] * 2
 
@@ -533,7 +548,8 @@ def check(bundle, home):
         direct_reply(turn, page["total_messages"] - 1, "answer")
         direct_reply(status(create, first, "completed"), 1, "answer")
         assert (home / "desktop-launches").read_text() == before + "send-message\n"
-        long_turn = status(follow, dict(second, request_id=str(uuid.uuid4()), prompt="Long reply"), "completed")
+        long_request = dict(second, request_id=str(uuid.uuid4()), prompt="Long reply")
+        long_turn = status(follow, long_request, "completed")
         assert long_turn["reply_length"] == 16500
         def read_page(offset, limit):
             result = rpc("read_session", {"uri": native_uri, "offset": offset, "limit": limit})
@@ -546,7 +562,7 @@ def check(bundle, home):
         # Receipts from earlier releases remain replayable without sending again.
         old_receipt = support / recovered["request_id"] / "receipt.json"
         legacy = json.loads(old_receipt.read_text())
-        del legacy["replyOffset"], legacy["replyLength"]
+        del legacy["replyOffset"], legacy["replyLength"], legacy["replyRef"]
         old_receipt.write_text(json.dumps(legacy))
         replay = status(follow, recovered, "completed")
         assert replay["uri"] == native_uri and "reply_offset" not in replay
@@ -669,7 +685,139 @@ def check(bundle, home):
         assert (home / "desktop-launches").read_text() == launches
         assert status(follow, after_hung, "completed")["uri"] == native_uri
         assert (home / "desktop-launches").read_text().splitlines() == launches.splitlines() + ["send-message"]
-        print("Busy-chat attribution, project rebinding and pre-acknowledgement timeout checks passed.")
+        launches = (home / "desktop-launches").read_text()
+
+        fast = dict(second, request_id=str(uuid.uuid4()), prompt="Exit before acknowledgement")
+        recovered_fast = status(follow, fast, "completed")
+        assert read_page(recovered_fast["reply_offset"], 500)["messages"][0]["text"] == "Native reply from the sender that exited early"
+        fast_dispatch = queue / (owner + "_" + fast["request_id"])
+        outcome = json.loads(fast_dispatch.with_suffix(".result").read_text())
+        assert outcome["exitCode"] == 1 and outcome["deliveryUncertain"] is True
+        # Emulate an older sidecar's durable terminal record for this same dispatch.
+        fast_job = support / fast["request_id"]
+        (fast_job / "receipt.json").unlink()
+        (fast_job / "desktop-reply.json").unlink()
+        fast_dispatch.with_suffix(".result").write_text(json.dumps({"exitCode": 1}))
+        fast_dispatch.with_suffix(".claimed").unlink()
+        assert status(follow, fast, "completed") == recovered_fast
+        assert (home / "desktop-launches").read_text() == launches + "send-message\n"
+
+        # Desktop accepted this prompt before the sidecar lost its acknowledgement.
+        # A temporary change in the conversation index must not reroute either a new
+        # journal or a legacy request whose only delivery evidence is in the queue.
+        migrating = dict(uri=native_uri, request_id=str(uuid.uuid4()), prompt="Origin changes before acknowledgement", wait_seconds=5)
+        failed = rpc(follow, migrating)
+        assert failed.get("isError") and "Delivery is uncertain" in failed["content"][0]["text"], failed
+        migration_job = support / migrating["request_id"]
+        dispatch_surface = migration_job / "dispatch-surface"
+        assert dispatch_surface.read_text() == "desktop" and not (migration_job / "desktop-id").exists()
+        old_cli_launches = (home / "launches").read_text()
+        old_desktop_launches = (home / "desktop-launches").read_text()
+        with sqlite3.connect(desktop_index) as db:
+            native_summary = db.execute("SELECT * FROM conversation_summaries WHERE conversation_id=?", (native_id,)).fetchone()
+            db.execute("DELETE FROM conversation_summaries WHERE conversation_id=?", (native_id,))
+        with sqlite3.connect(cli_index) as db:
+            db.execute("UPDATE conversation_summaries SET app_data_dir='antigravity-cli' WHERE conversation_id=?", (native_id,))
+        for reason in ("already dispatched on another surface", "An earlier version attempted this request"):
+            rejected = rpc(follow, migrating)
+            assert rejected.get("isError") and reason in rejected["content"][0]["text"], rejected
+            dispatch_surface.unlink(missing_ok=True)
+        pending_cli = rpc(follow, dict(migrating, request_id=str(uuid.uuid4())))
+        assert pending_cli.get("isError") and "earlier desktop turn" in pending_cli["content"][0]["text"], pending_cli
+        assert (home / "launches").read_text() == old_cli_launches
+        assert (home / "desktop-launches").read_text() == old_desktop_launches
+        with sqlite3.connect(desktop_index) as db:
+            db.execute("INSERT INTO conversation_summaries VALUES (" + ",".join("?" for _ in native_summary) + ")", native_summary)
+        with sqlite3.connect(cli_index) as db:
+            db.execute("UPDATE conversation_summaries SET app_data_dir='antigravity' WHERE conversation_id=?", (native_id,))
+        migration_reply = "Original desktop reply after its index returned"
+        append_cli_message(native_body, migration_reply, user=False)
+        repaired = status(follow, migrating, "completed")
+        response = rpc("read_session", {"uri":native_uri, "reply_ref":repaired["reply_ref"]})
+        assert json.loads(response["content"][0]["text"])["messages"][0]["text"] == migration_reply
+        assert (home / "desktop-launches").read_text() == old_desktop_launches
+        assert (home / "launches").read_text() == old_cli_launches
+
+        mirror = root / "conversations" / native_body.name
+        shutil.copy2(native_body, mirror)
+        earlier = "An earlier user turn synced after the reply. " * 4
+        with sqlite3.connect(mirror) as db:
+            db.execute("UPDATE steps SET idx = -idx")
+            db.execute("UPDATE steps SET idx = 10 - idx")
+            db.execute("INSERT INTO steps(idx, step_payload) VALUES (0, ?)", (bytes(field(19, field(3, field(1, earlier)))),))
+        append_cli_message(mirror, "A newly synced assistant message", user=False)
+        whole = read_page(0, 500)
+        assert whole["messages"][0]["text"] == earlier
+        # Use the reference from before sync. Both pages must stay within the one reply.
+        def read_ref(offset, limit):
+            response = rpc("read_session", {"uri": native_uri, "reply_ref": long_turn["reply_ref"], "offset": offset, "limit": limit})
+            assert not response.get("isError"), response
+            return json.loads(response["content"][0]["text"])
+        head = read_ref(0, 16000)
+        tail = read_ref(head["next_offset"], 1000)
+        assert head["next_offset"] == 16000 and "next_offset" not in tail
+        assert head["messages"][0]["text"] + tail["messages"][0]["text"] == "🎵" * 16500
+        replay = status(follow, long_request, "completed")
+        assert replay["reply_ref"] == long_turn["reply_ref"]
+        assert replay["reply_offset"] == long_turn["reply_offset"] + len(earlier)
+        old_long_receipt = support / long_request["request_id"] / "receipt.json"
+        legacy = json.loads(old_long_receipt.read_text())
+        del legacy["replyRef"]
+        old_long_receipt.write_text(json.dumps(legacy))
+        assert status(follow, long_request, "completed") == replay
+        # A higher-ranked partial mirror can omit the confirmed reply entirely.
+        with sqlite3.connect(mirror) as db:
+            db.execute("DELETE FROM steps WHERE idx NOT IN (0, (SELECT MAX(idx) FROM steps))")
+        assert read_page(0, 500)["messages"][0]["text"] == first["prompt"]
+        assert read_ref(16000, 1000)["messages"][0]["text"] == "🎵" * 500
+        fallback = status(follow, long_request, "completed")
+        assert fallback["reply_ref"] == long_turn["reply_ref"] and fallback["reply_offset"] == long_turn["reply_offset"]
+        assert (home / "desktop-launches").read_text() == old_desktop_launches
+
+        # A mirror can be ranked ahead at send time, yet the next reply first lands in the native CLI body.
+        cli_mirror = desktop / "conversations" / body.name
+        shutil.copy2(body, cli_mirror)
+        with sqlite3.connect(cli_mirror) as db:
+            db.execute("UPDATE steps SET idx = -idx")
+            db.execute("UPDATE steps SET idx = 100 - idx")
+        append_cli_message(cli_mirror, "Unrelated mirror tail", user=False)
+        distinct = dict(cli_next, request_id=str(uuid.uuid4()), prompt="CLI reply missing from mirror")
+        delivered = status(follow, distinct, "completed")
+        result = rpc("read_session", {"uri":uri, "reply_ref":delivered["reply_ref"]})
+        assert json.loads(result["content"][0]["text"])["messages"][0]["text"] == "Confirmed response in native CLI history"
+        assert status(follow, distinct, "completed") == delivered
+        distinct_job = support / distinct["request_id"]
+        (distinct_job / "receipt.json").unlink()
+        with sqlite3.connect(cli_mirror) as db:
+            (old_cursor,) = db.execute("SELECT MAX(idx) FROM steps").fetchone()
+        (distinct_job / "cli-baseline.json").write_text(json.dumps(old_cursor))
+        assert status(follow, distinct, "completed") == delivered
+
+        no_final = dict(cli_next, request_id=str(uuid.uuid4()), prompt="CLI exits before final result")
+        waiting = status(follow, no_final, "delivery_unconfirmed")
+        assert waiting["uri"] == uri and "reply_ref" not in waiting
+        zero_wait = rpc(follow, dict(no_final, wait_seconds=0))
+        assert json.loads(zero_wait["content"][0]["text"]) == waiting, zero_wait
+        with sqlite3.connect(cli_index) as db:
+            db.execute("UPDATE conversation_summaries SET app_data_dir='antigravity', project_id=? WHERE conversation_id=?", (project_id, target))
+        blocked_desktop = rpc(follow, dict(uri=uri, request_id=str(uuid.uuid4()), prompt="Wait for prior CLI", wait_seconds=5))
+        assert blocked_desktop.get("isError") and "prior CLI turn" in blocked_desktop["content"][0]["text"], blocked_desktop
+        with sqlite3.connect(cli_index) as db:
+            db.execute("UPDATE conversation_summaries SET app_data_dir='antigravity-cli', project_id='fixture-project' WHERE conversation_id=?", (target,))
+        assert (home / "desktop-launches").read_text() == old_desktop_launches
+        observed_text = "Reply visible in history without a final CLI result"
+        append_cli_message(body, observed_text, user=False)
+        observed = status(follow, no_final, "delivery_unconfirmed")
+        result = rpc("read_session", {"uri":uri, "reply_ref":observed["reply_ref"]})
+        assert json.loads(result["content"][0]["text"])["messages"][0]["text"] == observed_text
+        assert status(follow, no_final, "delivery_unconfirmed") == observed
+        with (support / no_final["request_id"] / "pending.ndjson").open("a") as log:
+            log.write(json.dumps({"event": "result", "result": {
+                "conversation_id": target, "status": "SUCCESS", "response": observed_text}}) + "\n")
+        confirmed = status(follow, no_final, "completed")
+        assert confirmed["reply_ref"] == observed["reply_ref"]
+        assert (home / "launches").read_text() == old_cli_launches + "one turn\n" * 2
+        print("Busy-chat attribution, rebinding, missing acknowledgements, and stable reply reads after sync passed.")
     finally:
         (home / "release-senders").touch()
         process.terminate()

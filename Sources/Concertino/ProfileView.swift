@@ -3,14 +3,16 @@ import ConcertinoCore
 
 struct ProfileTokenAmount: View {
     let amount: String
-    let unit: String
+    let unit: String?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(verbatim: amount).font(.system(size: 32, weight: .medium)).monospacedDigit()
                 .lineLimit(1).allowsTightening(true).minimumScaleFactor(0.65)
-            Text(verbatim: unit).font(.callout).foregroundStyle(.secondary)
-                .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            if let unit {
+                Text(verbatim: unit).font(.callout).foregroundStyle(.secondary)
+                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            }
         }
     }
 }
@@ -78,17 +80,26 @@ struct ProfileView: View {
     private func metric(_ profile: Profile, label: String, since start: Date, through now: Date,
                         includingStart: Bool = false) -> some View {
         let tokens = profile.tokens(since: start, through: now, includingStart: includingStart)
-        let unknown = !profile.available || (tokens == 0 && (!profile.issues.isEmpty || profile.unattributed > 0))
+        let incomplete = profile.hasIncompleteUsage(since: start, through: now, includingStart: includingStart)
+        let unknown = incomplete && tokens == 0
+        let isLowerBound = incomplete && tokens > 0
+        let amount = tokens.formatted(.number.notation(.compactName).locale(lang.locale))
+        let tokenLabel = lang.tokens(tokens)
+        let usage = unknown ? lang.text("Unavailable") : (isLowerBound ? lang.text("At least %@", tokenLabel) : tokenLabel)
         return VStack(alignment: .leading, spacing: 9) {
             Text(lang.text(label)).font(.callout).foregroundStyle(.secondary)
-            ProfileTokenAmount(amount: unknown ? "—" : tokens.formatted(.number.notation(.compactName).locale(lang.locale)),
-                               unit: lang.text("tokens"))
+            if isLowerBound {
+                let compactLabel = lang.text(tokens == 1 ? "%@ token" : "%@ tokens", amount)
+                ProfileTokenAmount(amount: lang.text("At least %@", compactLabel), unit: nil)
+            } else {
+                ProfileTokenAmount(amount: unknown ? "—" : amount, unit: lang.text("tokens"))
+            }
             if unknown { Text(lang.text("Unavailable")).font(.caption).foregroundStyle(.secondary) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .help(unknown ? lang.text("No local records for this window") : "\(lang.tokens(tokens)) · \(lang.timestamp(start)) – \(lang.timestamp(now))")
+        .help(unknown ? lang.text("No local records for this window") : "\(usage) · \(lang.timestamp(start)) – \(lang.timestamp(now))")
         .accessibilityElement(children: .ignore).accessibilityLabel(lang.text("%@ usage", lang.text(label)))
-        .accessibilityValue(unknown ? lang.text("Unavailable") : lang.tokens(tokens))
+        .accessibilityValue(usage)
     }
 }
 

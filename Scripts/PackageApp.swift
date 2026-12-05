@@ -33,7 +33,14 @@ import Darwin
         try fm.createDirectory(at: resources, withIntermediateDirectories: true)
         try fm.copyItem(at: URL(fileURLWithPath: "Sources/Concertino/Marks"), to: resources.appendingPathComponent("Marks"))
         try fm.copyItem(at: URL(fileURLWithPath: "Sources/CTOML/LICENSE"), to: resources.appendingPathComponent("tomlc17-LICENSE.txt"))
-        try fm.copyItem(at: URL(fileURLWithPath: "Sources/Concertino/Probe"), to: resources.appendingPathComponent("Probe"))
+        let probe = URL(fileURLWithPath: "Sources/Concertino/Probe")
+        let packagedProbe = resources.appendingPathComponent("Probe")
+        try fm.createDirectory(at: packagedProbe, withIntermediateDirectories: true)
+        for script in try fm.contentsOfDirectory(at: probe, includingPropertiesForKeys: [.isRegularFileKey], options: .skipsHiddenFiles)
+            where ["py", "rb"].contains(script.pathExtension) {
+            guard try script.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { continue }
+            try fm.copyItem(at: script, to: packagedProbe.appendingPathComponent(script.lastPathComponent))
+        }
         let localization = URL(fileURLWithPath: "Sources/Concertino/Localization")
         for folder in try fm.contentsOfDirectory(at: localization, includingPropertiesForKeys: nil) where folder.pathExtension == "lproj" {
             try fm.copyItem(at: folder, to: resources.appendingPathComponent(folder.lastPathComponent))

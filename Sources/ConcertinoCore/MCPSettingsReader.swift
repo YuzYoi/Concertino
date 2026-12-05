@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-private struct FileStamp: Equatable {
+struct FileStamp: Equatable, Sendable {
     let path: String
     let device: dev_t
     let inode: ino_t

@@ -37,9 +37,10 @@ struct ScoreMark {
     }
 
     static let shared: ScoreMark = {
-        var url = fontURL(in: .main)
         #if SWIFT_PACKAGE
-        if url == nil { url = fontURL(in: .module) }
+        let url = fontURL(in: AppResources.bundle)
+        #else
+        let url = fontURL(in: .main)
         #endif
         guard let url, let mark = ScoreMark(fontURL: url) else {
             preconditionFailure("Missing packaged Bravura score glyphs")

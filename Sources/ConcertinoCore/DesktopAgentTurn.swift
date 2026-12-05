@@ -45,13 +45,13 @@ enum DesktopAgentTurn {
     static func configuredProjects() -> Set<String> {
         struct Config: Decodable {
             struct Entry: Decodable { let enabled: Bool?; let projectId: String? }
-            let sidecars: [String: Entry]?
+            let sidecars: [String: Entry?]?
         }
         let file = root.deletingLastPathComponent().appendingPathComponent("config/config.json")
         guard let data = try? Data(contentsOf: file),
               let entries = (try? JSONDecoder().decode(Config.self, from: data))?.sidecars else { return [] }
         return Set(entries.compactMap { name, entry in
-            guard entry.enabled == true, let id = entry.projectId, UUID(uuidString: id) != nil,
+            guard let entry, entry.enabled == true, let id = entry.projectId, UUID(uuidString: id) != nil,
                   name == "concertino-" + id else { return nil }
             return id
         })
@@ -88,11 +88,15 @@ enum DesktopAgentTurn {
 
     static func dispatchRecorded(project: String, owner: String, request: String) -> Bool {
         let files = dispatchFiles(project: project, owner: owner, request: request)
-        if files.exists("output") || files.exists("request") || files.exists("claimed") { return true }
-        guard files.exists("result") else { return false }
-        guard let data = try? Data(contentsOf: files.file("result")),
-              let result = try? JSONDecoder().decode(Result.self, from: data) else { return true }
-        return result.exitCode == 0 || result.deliveryUncertain == true
+        if files.exists("output") { return true }
+        if files.exists("result") {
+            guard let data = try? Data(contentsOf: files.file("result")),
+                  let result = try? JSONDecoder().decode(Result.self, from: data) else { return true }
+            // A preflight error can coexist with a claim left by older workers.
+            // A sender exit code or uncertain receipt still requires recovery.
+            return result.exitCode != nil || result.deliveryUncertain == true || result.acknowledgement != nil
+        }
+        return files.exists("request") || files.exists("claimed")
     }
 
     static func recordedProjects(owner: String, request: String) throws -> [String] {
@@ -159,24 +163,28 @@ enum DesktopAgentTurn {
             Thread.sleep(forTimeInterval: 0.5)
         }
         let result = try JSONDecoder().decode(Result.self, from: Data(contentsOf: file("result")))
-        guard (result.exitCode == 0 || result.deliveryUncertain == true),
-              let envelope = result.acknowledgement ?? (try? JSONDecoder().decode(Envelope.self, from: Data(contentsOf: file("output")))) else {
-            let reason = "The project sidecar could not confirm this turn. "
-                + (result.error ?? "Inspect the agentapi response at \(file("output").path).")
-            if result.deliveryUncertain == true { throw UncertainDelivery(errorDescription: reason) }
-            throw SourceError.unavailable(reason)
+        let output = try? JSONDecoder().decode(Envelope.self, from: Data(contentsOf: file("output")))
+        for envelope in [result.acknowledgement, output].compactMap({ $0 }) {
+            let response = envelope.response
+            if let target = turn.target, let message = response.sendMessage,
+               message.recipientId.uuidString.lowercased() == target,
+               message.content == turn.prompt || message.content == "-- " + turn.prompt {
+                // Early sidecar versions passed "--" as part of the follow-up text.
+                return Acknowledgement(uuid: target, prompt: message.content)
+            }
+            if turn.target == nil, let created = response.newConversation, created.prompt == turn.prompt {
+                return Acknowledgement(uuid: created.conversationId.uuidString.lowercased(), prompt: created.prompt)
+            }
         }
-        let response = envelope.response
-        if let target = turn.target, let message = response.sendMessage,
-           message.recipientId.uuidString.lowercased() == target,
-           message.content == turn.prompt || message.content == "-- " + turn.prompt {
-            // Early sidecar versions passed "--" as part of the follow-up text.
-            return Acknowledgement(uuid: target, prompt: message.content)
+        let reason = "The project sidecar could not confirm this turn. "
+            + (result.error ?? "Inspect the agentapi response at \(file("output").path).")
+        if result.deliveryUncertain == true || exists("output") {
+            // Older workers only persisted an exit code. Once output exists, even a
+            // nonzero exit cannot rule out delivery, so allow native history recovery.
+            let suffix = result.deliveryUncertain == true ? "" : " Delivery is uncertain."
+            throw UncertainDelivery(errorDescription: reason + suffix)
         }
-        if turn.target == nil, let created = response.newConversation, created.prompt == turn.prompt {
-            return Acknowledgement(uuid: created.conversationId.uuidString.lowercased(), prompt: created.prompt)
-        }
-        throw SourceError.unavailable("The desktop receipt does not match this request. Inspect " + file("output").path)
+        throw SourceError.unavailable(reason)
     }
 
     struct ObservedModel {
@@ -184,8 +192,10 @@ enum DesktopAgentTurn {
         let label: String
 
         func matches(_ variant: String) -> Bool {
-            let normalized = label.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: "-")
-            return id == variant || normalized == variant
+            func normalized(_ value: String) -> String {
+                value.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: "-")
+            }
+            return id == variant || normalized(label) == normalized(variant)
         }
     }
 
@@ -219,7 +229,7 @@ enum DesktopAgentTurn {
         let parent = columns.contains("parent_conversation_id") ? "parent_conversation_id" : "''"
         let busy = columns.contains("not_fully_idle") ? "not_fully_idle" : "0"
         var idle: Bool?
-        try db.rows("SELECT status, \(busy), \(parent), project_id FROM conversation_summaries WHERE conversation_id='\(uuid)'") { row in
+        try db.rows("SELECT status, \(busy), \(parent), project_id FROM conversation_summaries WHERE conversation_id='\(uuid)' COLLATE NOCASE") { row in
             guard row.string(2).isEmpty, row.string(3) == project, try surface(of: uuid) == "desktop" else {
                 throw SourceError.unavailable("Antigravity recorded this conversation outside the requested desktop project: concertino://session/antigravity/" + uuid)
             }
