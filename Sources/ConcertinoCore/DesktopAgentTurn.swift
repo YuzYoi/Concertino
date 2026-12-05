@@ -13,6 +13,7 @@ enum DesktopAgentTurn {
         let exitCode: Int?
         let error: String?
         let retryable: Bool?
+        let deliveryUncertain: Bool?
         let acknowledgement: Envelope?
     }
     struct Acknowledgement {
@@ -69,6 +70,40 @@ enum DesktopAgentTurn {
         root.appendingPathComponent("sidecar_data/concertino-\(project)/data/concertino-turns")
     }
 
+    private struct DispatchFiles {
+        let base: URL
+
+        func file(_ ext: String) -> URL { base.appendingPathExtension(ext) }
+        func exists(_ ext: String) -> Bool { fm.fileExists(atPath: file(ext).path) }
+        var exists: Bool { ["request", "claimed", "output", "result"].contains(where: exists) }
+    }
+
+    private static func dispatchFiles(project: String, owner: String, request: String) -> DispatchFiles {
+        DispatchFiles(base: queue(for: project).appendingPathComponent("\(owner)_\(request)"))
+    }
+
+    static func dispatchRecorded(project: String, owner: String, request: String) -> Bool {
+        let files = dispatchFiles(project: project, owner: owner, request: request)
+        if files.exists("output") || files.exists("request") || files.exists("claimed") { return true }
+        guard files.exists("result") else { return false }
+        guard let data = try? Data(contentsOf: files.file("result")),
+              let result = try? JSONDecoder().decode(Result.self, from: data) else { return true }
+        return result.exitCode == 0 || result.deliveryUncertain == true
+    }
+
+    static func recordedProjects(owner: String, request: String) throws -> [String] {
+        let directory = root.appendingPathComponent("sidecar_data")
+        let folders: [String]
+        do { folders = try fm.contentsOfDirectory(atPath: directory.path) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return [] }
+        return folders.compactMap { name in
+            guard name.hasPrefix("concertino-") else { return nil }
+            let project = String(name.dropFirst("concertino-".count))
+            guard UUID(uuidString: project) != nil, dispatchFiles(project: project, owner: owner, request: request).exists else { return nil }
+            return project
+        }
+    }
+
     @discardableResult
     static func checkWorker(project: String, needsModelSelection: Bool = false) throws -> String? {
         let queue = queue(for: project)
@@ -89,9 +124,8 @@ enum DesktopAgentTurn {
     }
 
     static func send(_ turn: Request, owner: String, request: String) throws -> Acknowledgement {
-        let queue = queue(for: turn.project)
-        func file(_ ext: String) -> URL { queue.appendingPathComponent("\(owner)_\(request).\(ext)") }
-        func exists(_ ext: String) -> Bool { fm.fileExists(atPath: file(ext).path) }
+        let files = dispatchFiles(project: turn.project, owner: owner, request: request)
+        let file = files.file, exists = files.exists(_:)
         if !exists("output"), let data = try? Data(contentsOf: file("result")),
            let prior = try? JSONDecoder().decode(Result.self, from: data) {
             // Older workers saved Python's agy-models failure verbatim and retained the claim.
@@ -106,18 +140,25 @@ enum DesktopAgentTurn {
             try checkWorker(project: turn.project, needsModelSelection: turn.model != nil)
             // Check in dispatch order so a simultaneous rename cannot hide the ticket.
             if !exists("request") && !exists("claimed") && !exists("result") {
+                guard !exists("output") else {
+                    throw SourceError.unavailable("The earlier desktop delivery is uncertain. Inspect the original conversation before sending again.")
+                }
                 try JSONEncoder().encode(turn).write(to: file("request"), options: .atomic)
             }
         }
+        let deadline = ProcessInfo.processInfo.systemUptime + 60
         while !exists("result") {
             try checkWorker(project: turn.project, needsModelSelection: turn.model != nil)
+            guard ProcessInfo.processInfo.systemUptime < deadline else {
+                throw SourceError.unavailable("The project sidecar has not confirmed this turn. Retry the same request_id to check delivery.")
+            }
             Thread.sleep(forTimeInterval: 0.5)
         }
         let result = try JSONDecoder().decode(Result.self, from: Data(contentsOf: file("result")))
-        guard result.exitCode == 0 else {
+        guard (result.exitCode == 0 || result.deliveryUncertain == true),
+              let envelope = result.acknowledgement ?? (try? JSONDecoder().decode(Envelope.self, from: Data(contentsOf: file("output")))) else {
             throw SourceError.unavailable("The project sidecar could not send this turn. " + (result.error ?? "Inspect the agentapi response at \(file("output").path)."))
         }
-        let envelope = try result.acknowledgement ?? JSONDecoder().decode(Envelope.self, from: Data(contentsOf: file("output")))
         let response = envelope.response
         if let target = turn.target, let message = response.sendMessage,
            message.recipientId.uuidString.lowercased() == target,

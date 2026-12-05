@@ -256,9 +256,15 @@ enum AntigravitySource {
     }
 
     static func messages(in session: Session) throws -> [Message] {
+        try transcript(in: session).messages
+    }
+
+    static func transcript(in session: Session) throws -> (messages: [Message], sidecarInputs: Set<Int>) {
         let db = try ReadDatabase(session.sourceFile)
         var messages: [Message] = []
+        var sidecarInputs: Set<Int> = []
         try db.rows("SELECT idx, step_payload FROM steps WHERE step_payload IS NOT NULL ORDER BY idx") { r in
+            let id = Int(r.number(0))
             let step = WireMessage(r.bytes(1))
             let text: String?
             let isUser: Bool
@@ -278,9 +284,10 @@ enum AntigravitySource {
                 // system events. Only the addressed Concertino message is a chat turn.
                 text = envelope.text(4)
                 isUser = true
+                sidecarInputs.insert(id)
             } else { return }
-            if let text, !text.isEmpty { messages.append(Message(id: Int(r.number(0)), isUser: isUser, text: text)) }
+            if let text, !text.isEmpty { messages.append(Message(id: id, isUser: isUser, text: text)) }
         }
-        return messages
+        return (messages, sidecarInputs)
     }
 }

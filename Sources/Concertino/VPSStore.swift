@@ -160,16 +160,18 @@ import ConcertinoCore
         return true
     }
 
-    @discardableResult func remove(_ server: VPSEndpoint) -> Bool {
+    @discardableResult func remove(_ server: VPSEndpoint, includingHistory: Bool = true) -> Bool {
         guard testing != server.id else { return false }
-        do {
-            var log = try readLog()
-            if log.removeValue(forKey: server.id) != nil { try writeLog(log) }
-        } catch { return false }
+        if includingHistory {
+            do {
+                var log = try readLog()
+                if log.removeValue(forKey: server.id) != nil { try writeLog(log) }
+            } catch { return false }
+            saved.history[server.id] = nil
+        }
         saved.servers.removeAll { $0.id == server.id }
         samples[server.id] = nil
         saved.serverRoutes?[server.id] = nil
-        saved.history[server.id] = nil
         persist()
         restartMonitor()
         return true

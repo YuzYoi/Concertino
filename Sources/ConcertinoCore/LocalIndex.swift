@@ -53,9 +53,11 @@ public actor LocalIndex {
             profile.available = index.available
             profile.issues = index.issues
             var combined = Metering()
+            var missingRecent = 0
             for var session in index.sessions {
                 let file = session.sourceFile
                 guard let stamp = UsageFileStamp(file) else {
+                    if session.updated >= since { missingRecent += 1 }
                     library.sessions.append(session)
                     continue
                 }
@@ -89,13 +91,17 @@ public actor LocalIndex {
                             }
                             combined.unattributed += meter.unattributed
                         }
-                    } catch { /* The index can outlive an individual usage file. */ }
+                    } catch {
+                        if recent { missingRecent += 1 }
+                    }
                 }
                 library.sessions.append(session)
             }
+            if missingRecent > 0 { profile.issues.append("Missing local usage files for \(missingRecent) recent sessions.") }
             profile.issues = Array(Set(profile.issues)).sorted()
             profile.events = combined.events.sorted { $0.date < $1.date }
             profile.quotas = agent == .codex ? Array(combined.quotas.values) : QuotaHistory.read(quotaHistory, through: now)
+            if agent == .codex { profile.quotaReportDate = combined.latestQuotaReport }
             profile.unattributed = combined.unattributed
             profile.sessions = index.sessions.filter { !$0.isChild }.count
             library.profiles[agent] = profile
@@ -134,7 +140,9 @@ public actor LocalIndex {
                 }
                 result.add(meter.events, seen: &seen)
                 if meter.unattributed > 0 { result.markIncomplete(from: session.created, through: session.updated) }
-            } catch { /* Keep the dated events from readable sessions. */ }
+            } catch {
+                result.markIncomplete(from: session.created ?? session.updated, through: session.updated)
+            }
             if i + 1 < sessions.count, Date().timeIntervalSince(lastReport) >= 0.4 {
                 result.remaining(through: sessions[i + 1].updated)
                 await progress(result)

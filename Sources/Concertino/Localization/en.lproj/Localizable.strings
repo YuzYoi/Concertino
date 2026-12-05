@@ -185,7 +185,8 @@
 "Server options" = "Server options";
 "Remove VPS and its test history?" = "Remove VPS and its test history?";
 "Could not remove the VPS and its test history." = "Could not remove the VPS and its test history.";
-"Check that the test history can be read and written, then try again." = "Check that the test history can be read and written, then try again.";
+"Remove Configuration Only" = "Remove Configuration Only";
+"You can remove the server from this list and keep its test history." = "You can remove the server from this list and keep its test history.";
 "Ping loss" = "Ping loss";
 "Download" = "Download";
 "Upload" = "Upload";

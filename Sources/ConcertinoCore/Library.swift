@@ -123,6 +123,7 @@ struct Metering: Codable, Sendable {
 public struct Profile: Sendable {
     public var events: [UsageEvent] = []
     public var quotas: [Quota] = []
+    var quotaReportDate: Date?
     public var sessions = 0
     public var issues: [String] = []
     public var available = false

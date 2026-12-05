@@ -185,7 +185,8 @@
 "Server options" = "服务器选项";
 "Remove VPS and its test history?" = "移除这台 VPS 和它的测试记录？";
 "Could not remove the VPS and its test history." = "未能移除这台 VPS 及其测试记录。";
-"Check that the test history can be read and written, then try again." = "请确认测试记录可以读写，然后重试。";
+"Remove Configuration Only" = "仅移除配置";
+"You can remove the server from this list and keep its test history." = "你可以从列表中移除这台服务器，并保留其测试记录。";
 "Ping loss" = "Ping 丢包率";
 "Download" = "下载";
 "Upload" = "上传";

@@ -116,7 +116,7 @@ struct AgentQuotaRows: View {
                 }
             } else {
                 ForEach(quotas, id: \.self) { quota in
-                    QuotaRow(quota: quota, tint: tint, now: now, cached: false)
+                    QuotaRow(quota: quota, tint: tint, now: now, cached: store.codexQuotaRefreshFailed)
                 }
             }
         }

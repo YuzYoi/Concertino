@@ -293,18 +293,18 @@ enum CodexSource {
         let item = Data("response_item".utf8), message = Data("\"message\"".utf8)
         let user = Data("\"user\"".utf8), assistant = Data("\"assistant\"".utf8)
         let userEvent = Data("user_message".utf8), agentEvent = Data("agent_message".utf8)
+        let started = Data("task_started".utf8), context = Data("turn_context".utf8)
         try readLines(session.sourceFile) { line in
-            let prefix = line.prefix(512)
-            if turn != nil && (prefix.range(of: Data("task_started".utf8)) != nil || prefix.range(of: Data("turn_context".utf8)) != nil),
-               let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-               let p = event["payload"] as? [String: Any],
-               event["type"] as? String == "turn_context" || p["type"] as? String == "task_started",
-               let id = p["turn_id"] as? String { active = id }
-            let isItem = prefix.range(of: item) != nil && prefix.range(of: message) != nil &&
-                (prefix.range(of: user) != nil || prefix.range(of: assistant) != nil)
-            let isEvent = prefix.range(of: eventMarker) != nil && (prefix.range(of: userEvent) != nil || prefix.range(of: agentEvent) != nil)
-            guard isItem || isEvent, let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-                  let payload = obj["payload"] as? [String: Any], let type = payload["type"] as? String else { return true }
+            // Key order is arbitrary. A long content field can precede the type, role or turn ID.
+            let isItem = line.range(of: item) != nil && line.range(of: message) != nil &&
+                (line.range(of: user) != nil || line.range(of: assistant) != nil)
+            let isEvent = line.range(of: eventMarker) != nil && (line.range(of: userEvent) != nil || line.range(of: agentEvent) != nil)
+            let isBoundary = turn != nil && (line.range(of: started) != nil || line.range(of: context) != nil)
+            guard isItem || isEvent || isBoundary, let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  let payload = obj["payload"] as? [String: Any] else { return true }
+            if isBoundary, obj["type"] as? String == "turn_context" || payload["type"] as? String == "task_started",
+               let id = payload["turn_id"] as? String { active = id }
+            guard let type = payload["type"] as? String else { return true }
             let text: String, isUser: Bool, fromItem: Bool
             if obj["type"] as? String == "response_item", type == "message",
                let role = payload["role"] as? String, ["user", "assistant"].contains(role),

@@ -185,7 +185,8 @@
 "Server options" = "サーバーのオプション";
 "Remove VPS and its test history?" = "この VPS とテスト履歴を削除しますか？";
 "Could not remove the VPS and its test history." = "VPS とテスト履歴を削除できませんでした。";
-"Check that the test history can be read and written, then try again." = "テスト履歴を読み書きできることを確認してから、もう一度お試しください。";
+"Remove Configuration Only" = "設定のみ削除";
+"You can remove the server from this list and keep its test history." = "一覧からサーバーを削除し、テスト履歴を残すことができます。";
 "Ping loss" = "Ping 損失率";
 "Download" = "ダウンロード";
 "Upload" = "アップロード";

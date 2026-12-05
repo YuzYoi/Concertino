@@ -72,7 +72,7 @@ struct NetworkVPSView: View {
     var visible: Bool
     @ViewState private var editor: VPSEditDestination?
     @ViewState private var removing: VPSEndpoint?
-    @ViewState private var removalFailed = false
+    @ViewState private var failedRemoval: VPSEndpoint?
 
     var body: some View {
         NetworkPage(destination: .vps) {
@@ -96,14 +96,19 @@ struct NetworkVPSView: View {
         .confirmationDialog(lang.text("Remove VPS and its test history?"), isPresented: Binding(get: { removing != nil },
                             set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { server in
             Button(lang.text("Remove"), role: .destructive) {
-                if !store.remove(server) { removalFailed = true }
+                if !store.remove(server) { failedRemoval = server }
             }
             .disabled(store.testing == server.id)
         }
-        .alert(lang.text("Could not remove the VPS and its test history."), isPresented: $removalFailed) {
-            Button(lang.text("OK")) {}
-        } message: {
-            Text(lang.text("Check that the test history can be read and written, then try again."))
+        .alert(lang.text("Could not remove the VPS and its test history."),
+               isPresented: Binding(get: { failedRemoval != nil }, set: { if !$0 { failedRemoval = nil } }),
+               presenting: failedRemoval) { server in
+            Button(lang.text("Remove Configuration Only"), role: .destructive) {
+                store.remove(server, includingHistory: false)
+            }.disabled(store.testing == server.id)
+            Button(lang.text("Cancel"), role: .cancel) {}
+        } message: { _ in
+            Text(lang.text("You can remove the server from this list and keep its test history."))
         }
     }
 

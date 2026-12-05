@@ -49,6 +49,10 @@ final class AppStore: ObservableObject {
     private static let geminiReportKey = "antigravityGeminiCLIQuota"
     @Published private var geminiReport: [Quota]?
     @Published private(set) var geminiReportIsLive = false
+    @Published private(set) var refreshingCodexQuota = false
+    @Published private(set) var codexQuotaRefreshFailed = false
+    private var codexReport: CodexQuotaReport?
+    private let codexHome: URL
     private var quotaRefreshInFlight = false
     private var lastQuotaAttempt: ContinuousClock.Instant?
     @Published private var profileAccents: [Agent: ProfileAccent]
@@ -71,7 +75,8 @@ final class AppStore: ObservableObject {
         let home = ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) }
         let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
             .appendingPathComponent("io.github.idealstarry.concertino/activity-v1", isDirectory: true)
-        index = LocalIndex(codexHome: home, activityCacheDirectory: cache)
+        codexHome = home ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
+        index = LocalIndex(codexHome: codexHome, activityCacheDirectory: cache)
         profileAccents = Dictionary(uniqueKeysWithValues: Agent.allCases.map {
             ($0, ProfileAccent.load(for: $0, from: defaults))
         })
@@ -139,7 +144,9 @@ final class AppStore: ObservableObject {
         guard !loading else { return }
         loading = true
         Task {
-            library = await index.scan()
+            var snapshot = await index.scan()
+            codexReport?.apply(to: &snapshot)
+            library = snapshot
             SessionLinks.updateTitles(sessions: library.sessions, in: defaults)
             if !trail.isEmpty {
                 let known = Set(library.sessions.map(\.id))
@@ -159,9 +166,22 @@ final class AppStore: ObservableObject {
             }
         }
     }
-    func refreshFromUserAction() {
+    func refreshFromUserAction(includeCodexQuota: Bool = true) {
         refreshLocalRecords()
         refreshGeminiQuota()
+        guard includeCodexQuota, !refreshingCodexQuota else { return }
+        refreshingCodexQuota = true
+        Task {
+            let report = await Task.detached(priority: .utility) { [codexHome] in
+                CodexQuotaReport.fetch(codexHome: codexHome)
+            }.value
+            if let report {
+                codexReport = report
+                report.apply(to: &library)
+            }
+            codexQuotaRefreshFailed = report == nil
+            refreshingCodexQuota = false
+        }
     }
 
     private func refreshGeminiQuota() {
