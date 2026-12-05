@@ -16,14 +16,15 @@ final class ReadDatabase {
         // WAL databases need their live sidecars. A closed WAL-mode database with no
         // sidecars can still be read on a read-only volume using an immutable handle.
         func open(_ path: String) -> Int32 {
-            sqlite3_open_v2(path, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI | SQLITE_OPEN_NOMUTEX, nil)
+            let result = sqlite3_open_v2(path, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI | SQLITE_OPEN_NOMUTEX, nil)
+            guard result == SQLITE_OK, let handle else { return result }
+            // Validate the schema under the same busy timeout as normal reads.
+            sqlite3_busy_timeout(handle, 1500)
+            return sqlite3_exec(handle, "SELECT count(*) FROM sqlite_schema", nil, nil, nil)
         }
         let fm = FileManager.default
         var result = open(file.path)
-        if result == SQLITE_OK && sqlite3_exec(handle, "SELECT count(*) FROM sqlite_schema", nil, nil, nil) != SQLITE_OK {
-            result = sqlite3_errcode(handle)
-        }
-        if result != SQLITE_OK, fm.fileExists(atPath: file.path),
+        if result != SQLITE_OK, result != SQLITE_BUSY, result != SQLITE_LOCKED, fm.fileExists(atPath: file.path),
            !fm.fileExists(atPath: file.path + "-wal"), !fm.fileExists(atPath: file.path + "-journal") {
             sqlite3_close(handle)
             handle = nil
@@ -34,7 +35,6 @@ final class ReadDatabase {
             throw SourceError.unavailable("Could not read \(file.lastPathComponent).")
         }
         connection = opened
-        sqlite3_busy_timeout(connection, 1500)
     }
     deinit { sqlite3_close(connection) }
 

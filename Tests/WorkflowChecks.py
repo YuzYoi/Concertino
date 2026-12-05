@@ -590,7 +590,10 @@ def check(bundle, home):
         assert not (queue / (owner + "_" + busy["request_id"] + ".request")).exists()
         assert (home / "desktop-launches").read_text() == launches
         with sqlite3.connect(desktop_index) as db:
+            db.execute("BEGIN EXCLUSIVE")
             db.execute("UPDATE conversation_summaries SET status='CASCADE_RUN_STATUS_IDLE' WHERE conversation_id=?", (native_id,))
+            # Let a poll arrive while Desktop is writing the updated index.
+            time.sleep(0.8)
         turn = status(follow, dict(busy, wait_seconds=8), "completed")
         page = read_page(turn["reply_offset"], 500)
         assert page["messages"][0]["text"] == "answer", page
