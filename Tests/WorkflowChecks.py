@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 
@@ -89,6 +90,7 @@ def fake_agentapi():
     root = home / ".gemini/antigravity"
     action = sys.argv[1]
     if action == "new-conversation":
+        target = os.environ.get("FIXTURE_NEW_DESKTOP_ID", target)
         assert sys.argv[2] == "--model=gemini-4-neon-high"
     else:
         assert len(sys.argv) == 4
@@ -99,7 +101,11 @@ def fake_agentapi():
     if action == "new-conversation":
         assert argument == "--"
         with sqlite3.connect(root / "conversation_summaries.db") as db:
-            db.execute("INSERT INTO conversation_summaries VALUES (?, 'native', '[]', datetime('now'), ?, '', 'desktop', 'CASCADE_RUN_STATUS_IDLE', 0)", (target, project))
+            columns = {row[1] for row in db.execute("PRAGMA table_info(conversation_summaries)")}
+            origin, value = ("source", "desktop") if "source" in columns else ("app_data_dir", "antigravity")
+            db.execute("INSERT INTO conversation_summaries (conversation_id,title,workspace_uris,last_modified_time,project_id,"
+                       f"parent_conversation_id,status,not_fully_idle,{origin}) "
+                       "VALUES (?, 'native', '[]', datetime('now'), ?, '', 'CASCADE_RUN_STATUS_IDLE', 0, ?)", (target, project, value))
         turn = field(19, field(3, field(1, prompt)))
         receipt = {"newConversation": {"conversationId": target, "prompt": prompt}}
     else:
@@ -116,12 +122,19 @@ def fake_agentapi():
             label = (home / "manual-model").read_text()
         raw = field(1, field(4, field(11, req)) + field(19, "provider-variant") + field(21, label))
         db.execute("INSERT INTO gen_metadata(data) VALUES (?)", (bytes(raw),))
+        if prompt == "Follow after desktop is idle":
+            # An earlier native reply can arrive late in the transcript after the idle flag.
+            db.execute("INSERT INTO steps(step_payload) VALUES (?)", (bytes(field(19, field(3, field(1, prompt)))),))
+            db.execute("INSERT INTO steps(step_payload) VALUES (?)", (bytes(field(20, field(1, "earlier reply"))),))
         db.execute("INSERT INTO steps(step_payload) VALUES (?)", (bytes(turn),))
         answer = "🎵" * 16500 if prompt == "Long reply" else "answer"
-        db.execute("INSERT INTO steps(step_payload, metadata) VALUES (?,?)", (bytes(field(20, field(1, answer))), bytes(field(9, field(11, req)))))
-    if prompt == "disconnect test":
+        if prompt != "Stall before acknowledgement":
+            db.execute("INSERT INTO steps(step_payload, metadata) VALUES (?,?)", (bytes(field(20, field(1, answer))), bytes(field(9, field(11, req)))))
+    if prompt in {"disconnect test", "Wait to rebind"}:
         with sqlite3.connect(root / "conversation_summaries.db") as db:
             db.execute("UPDATE conversation_summaries SET status='CASCADE_RUN_STATUS_RUNNING' WHERE conversation_id=?", (target,))
+    if prompt == "Stall before acknowledgement":
+        hold_sender(home)
     print(json.dumps({"response": receipt}), flush=True)
     if prompt == "Hold desktop sender":
         hold_sender(home)
@@ -547,6 +560,116 @@ def check(bundle, home):
         assert status(follow, queued, "completed")["uri"] == native_uri
         assert (home / "desktop-launches").read_text() == before + "send-message\n" * 4
         assert (home / "launches").read_text().splitlines() == ["one turn"] * 3
+
+        def wait_for(condition, description):
+            end = time.monotonic() + 8
+            while time.monotonic() < end:
+                if condition():
+                    return
+                time.sleep(0.05)
+            raise AssertionError(description)
+
+        def restart_sidecar(project_id, overrides=None, acknowledgement_timeout=30):
+            nonlocal process
+            process.terminate()
+            process.wait(timeout=5)
+            sidecar_env = dict(runtime, **(overrides or {}))
+            code = "import runpy, sys; runpy.run_path(sys.argv[1])['serve'](sys.argv[2], acknowledgement_timeout=float(sys.argv[3]))"
+            process = subprocess.Popen([sys.executable, "-c", code, bridge, project_id, str(acknowledgement_timeout)], env=sidecar_env)
+            worker_queue = Path(sidecar_env["ANTIGRAVITY_EXECUTABLE_DATA_DIR"]) / "concertino-turns"
+            lock, ready = worker_queue / "worker.lock", worker_queue / "ready.json"
+            wait_for(lambda: lock.exists() and lock.read_text() == str(process.pid)
+                     and ready.exists() and json.loads(ready.read_text())["pid"] == process.pid,
+                     "sidecar did not restart")
+
+        with sqlite3.connect(desktop_index) as db:
+            db.execute("UPDATE conversation_summaries SET status='CASCADE_RUN_STATUS_RUNNING' WHERE conversation_id=?", (native_id,))
+        busy = dict(second, request_id=str(uuid.uuid4()), prompt="Follow after desktop is idle", wait_seconds=1)
+        launches = (home / "desktop-launches").read_text()
+        status(follow, busy, "running")
+        assert not (queue / (owner + "_" + busy["request_id"] + ".request")).exists()
+        assert (home / "desktop-launches").read_text() == launches
+        with sqlite3.connect(desktop_index) as db:
+            db.execute("BEGIN EXCLUSIVE")
+            db.execute("UPDATE conversation_summaries SET status='CASCADE_RUN_STATUS_IDLE' WHERE conversation_id=?", (native_id,))
+            # Let a poll arrive while Desktop is writing the updated index.
+            time.sleep(0.8)
+        turn = status(follow, dict(busy, wait_seconds=8), "completed")
+        page = read_page(turn["reply_offset"], 500)
+        assert page["messages"][0]["text"] == "answer", page
+        assert (home / "desktop-launches").read_text() == launches + "send-message\n"
+
+        replacement = str(uuid.uuid4())
+        restart_sidecar(project_id, {"FIXTURE_NEW_DESKTOP_ID": replacement})
+        pending = dict(first, request_id=str(uuid.uuid4()), prompt="Wait to rebind", wait_seconds=2)
+        status(create, pending, "running")
+        pending_job = support / pending["request_id"]
+        wait_for(lambda: (pending_job / "desktop-id").exists(), "the old project did not acknowledge creation")
+        assert (pending_job / "desktop-id").read_text() == replacement
+        rebound_project, rebound_chat = str(uuid.uuid4()), str(uuid.uuid4())
+        rebound_sidecar = "concertino-" + rebound_project
+        rebound_data = desktop / "sidecar_data" / rebound_sidecar / "data"
+        rebound_data.mkdir(parents=True)
+        (config / (rebound_project + ".json")).write_text(json.dumps({"id": rebound_project, "sidecar": {"sidecarId": rebound_sidecar},
+            "projectResources": {"resources": [{"folderUri": project.as_uri()}]}}))
+        settings = config.parent / "config.json"
+        original_settings = settings.read_bytes()
+        settings.write_text(json.dumps({"sidecars": {rebound_sidecar: {"enabled": True, "projectId": rebound_project}}}))
+        restart_sidecar(rebound_project, {"FIXTURE_NEW_DESKTOP_ID": rebound_chat, "FIXTURE_PROJECT_ID": rebound_project,
+                                         "ANTIGRAVITY_EXECUTABLE_DATA_DIR": str(rebound_data)})
+        wait_for(lambda: (pending_job / "error").exists(), "original worker did not stop")
+        assert rpc(create, pending)["isError"]
+        for legacy in [False, True]:
+            if legacy:
+                (pending_job / "desktop-project").unlink()
+            blocked = rpc(create, pending)
+            assert blocked["isError"] and "original Antigravity project" in blocked["content"][0]["text"], blocked
+            assert replacement in blocked["content"][0]["text"], blocked
+            assert not list((rebound_data / "concertino-turns").glob(owner + "_" + pending["request_id"] + ".*"))
+        with sqlite3.connect(desktop_index) as db:
+            assert db.execute("SELECT COUNT(*) FROM conversation_summaries WHERE conversation_id IN (?, ?)",
+                              (replacement, rebound_chat)).fetchone()[0] == 1
+
+        settings.write_bytes(original_settings)
+        restart_sidecar(project_id, {"FIXTURE_NEW_DESKTOP_ID": str(uuid.uuid4())}, acknowledgement_timeout=6)
+        hung = dict(second, request_id=str(uuid.uuid4()), prompt="Stall before acknowledgement", wait_seconds=0)
+        # This fixture appends the native reply without model metadata after the sender exits.
+        hung.pop("model")
+        waiting = rpc(follow, hung)
+        assert not waiting.get("isError") and json.loads(waiting["content"][0]["text"])["status"] == "running", waiting
+        hung_dispatch = queue / (owner + "_" + hung["request_id"])
+        wait_for(lambda: hung_dispatch.with_suffix(".output").exists(), "the never-acknowledged send did not start")
+        other = dict(first, request_id=str(uuid.uuid4()), prompt="Independent new chat", wait_seconds=12)
+        other_dispatch = queue / (owner + "_" + other["request_id"])
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            next_chat = pool.submit(rpc, create, other)
+            wait_for(lambda: other_dispatch.with_suffix(".request").exists(), "second chat was not queued")
+            assert not hung_dispatch.with_suffix(".result").exists(), "test did not exercise a queued chat during the stall"
+            response = next_chat.result()
+        assert not response.get("isError"), response
+        completed = json.loads(response["content"][0]["text"])
+        assert completed["status"] == "completed" and completed["uri"] != native_uri, completed
+        assert hung_dispatch.with_suffix(".claimed").exists() and hung_dispatch.with_suffix(".output").exists()
+        assert json.loads(hung_dispatch.with_suffix(".result").read_text())["deliveryUncertain"] is True
+        launches = (home / "desktop-launches").read_text()
+        for _ in range(2):
+            failed = rpc(follow, dict(hung, wait_seconds=4))
+            assert failed["isError"] and "Delivery is uncertain" in failed["content"][0]["text"], failed
+        after_hung = dict(second, request_id=str(uuid.uuid4()), prompt="Continue after recovered delivery", wait_seconds=5)
+        still_pending = rpc(follow, after_hung)
+        assert still_pending["isError"] and "awaiting confirmation" in still_pending["content"][0]["text"], still_pending
+        assert (home / "desktop-launches").read_text() == launches
+
+        # Desktop can finish the turn even after its sender exits without a receipt.
+        recovered_text = "Reply delivered without an acknowledgement"
+        append_cli_message(native_body, recovered_text, user=False)
+        recovered_hung = status(follow, hung, "completed")
+        assert read_page(recovered_hung["reply_offset"], 500)["messages"][0]["text"] == recovered_text
+        assert status(follow, hung, "completed") == recovered_hung
+        assert (home / "desktop-launches").read_text() == launches
+        assert status(follow, after_hung, "completed")["uri"] == native_uri
+        assert (home / "desktop-launches").read_text().splitlines() == launches.splitlines() + ["send-message"]
+        print("Busy-chat attribution, project rebinding and pre-acknowledgement timeout checks passed.")
     finally:
         (home / "release-senders").touch()
         process.terminate()

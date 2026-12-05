@@ -178,13 +178,18 @@ def acknowledgement(output, item):
         return None
 
 
-def dispatch(api, args, item, output, finishing):
+def dispatch(api, args, item, output, finishing, acknowledgement_timeout):
     with output.open("xb") as stream:
-        sender = subprocess.Popen([api, *args], stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT)
+        try:
+            sender = subprocess.Popen([api, *args], stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT)
+        except OSError as error:
+            output.unlink()
+            return {"retryable": True, "error": "Could not start agentapi: " + str(error)}
+    deadline = time.monotonic() + acknowledgement_timeout
     size = 0
     while True:
         try:
-            return {"exitCode": sender.wait(timeout=0.5)}
+            return {"exitCode": sender.wait(timeout=max(0, min(0.5, deadline - time.monotonic())))}
         except subprocess.TimeoutExpired:
             written = output.stat().st_size
             if written != size:
@@ -195,9 +200,23 @@ def dispatch(api, args, item, output, finishing):
                     # checks the idle conversation and transcript before publishing the reply.
                     finishing.append(sender)
                     return {"exitCode": 0, "acknowledgement": delivered}
+            if time.monotonic() >= deadline:
+                # Stop the hung sender so unrelated tickets can advance. A timeout is
+                # not evidence that Antigravity failed to receive this message.
+                sender.terminate()
+                try:
+                    sender.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    sender.kill()
+                    finishing.append(sender)
+                delivered = acknowledgement(output, item)
+                if delivered is not None:
+                    return {"exitCode": 0, "acknowledgement": delivered}
+                return {"deliveryUncertain": True, "error":
+                        "Desktop did not acknowledge this turn in time. Delivery is uncertain. Check the original conversation before sending again."}
 
 
-def serve(project):
+def serve(project, acknowledgement_timeout=30):
     data = Path(os.environ["ANTIGRAVITY_EXECUTABLE_DATA_DIR"])
     queue = data / "concertino-turns"
     queue.mkdir(mode=0o700, exist_ok=True)
@@ -221,12 +240,15 @@ def serve(project):
                 save(receipt, {"retryable": True, "error": "Desktop stopped before dispatch. Retry this same request."})
                 continue
             try:
-                response = json.loads(claimed.with_suffix(".output").read_bytes())["response"]
-                if not (response.get("newConversation") or response.get("sendMessage")):
-                    raise ValueError("Missing acknowledgement")
-                save(receipt, {"exitCode": 0})
-            except (OSError, ValueError, KeyError):
-                save(receipt, {"error": "Desktop stopped while delivering the turn. Delivery is uncertain. Inspect " + str(claimed) + " before sending again."})
+                item = json.loads(claimed.read_bytes())
+                delivered = acknowledgement(claimed.with_suffix(".output"), item)
+            except (OSError, ValueError, TypeError):
+                delivered = None
+            if delivered is not None:
+                save(receipt, {"exitCode": 0, "acknowledgement": delivered})
+            else:
+                save(receipt, {"deliveryUncertain": True, "error":
+                               "Desktop stopped while delivering the turn. Delivery is uncertain. Inspect " + str(claimed) + " before sending again."})
         finishing = []
         while True:
             finishing = [sender for sender in finishing if sender.poll() is None]
@@ -272,9 +294,10 @@ def serve(project):
                                 raise ValueError("Model variant unavailable: " + model + ". Available: " + ", ".join(catalog))
                             args.append("--model=" + model)
                         args.extend(["--", item["prompt"]])
-                    result = dispatch(api, args, item, ticket.with_suffix(".output"), finishing)
+                    result = dispatch(api, args, item, ticket.with_suffix(".output"), finishing, acknowledgement_timeout)
                     save(ticket.with_suffix(".result"), result)
-                    claimed.unlink()
+                    if not result.get("deliveryUncertain"):
+                        claimed.unlink()
                 except Exception as exc:
                     save(ticket.with_suffix(".result"), {"error": str(exc)})
             time.sleep(1)

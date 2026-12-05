@@ -754,9 +754,11 @@ private enum LibraryChecks {
         }
         try fm.removeItem(at: agFile)
         let missing = await scanner.scan(now: now)
-        try check(missing.profiles[.antigravity]?.issues.isEmpty == true, "skip vanished usage files without a profile warning")
+        try check(missing.profiles[.antigravity]?.issues == ["Missing local usage files for 1 recent sessions."],
+                  "surface recent usage files that the index still references")
         let incomplete = await scanner.tokenActivity(for: .antigravity, in: missing)
-        try check(incomplete.coverage(on: incomplete.today) == .complete && incomplete.tokens.isEmpty, "skip unavailable session days without adding estimated usage")
+        try check(incomplete.coverage(on: incomplete.today) == .incomplete && incomplete.tokens.isEmpty,
+                  "show missing records as incomplete without adding estimated usage")
         try fm.removeItem(at: registration)
         let oneRegistered = await scanner.scan(now: now)
         try check(oneRegistered.projects.first?.agents == [.codex] && oneRegistered.projects.first?.sessions.count == 1, "removed Antigravity registration must not be restored by its conversations")
@@ -1090,6 +1092,67 @@ private enum LibraryChecks {
         SessionLinks.save([pair], in: defaults)
         let relinked = try notice(.antigravity, antigravity)
         try check(relinked == second, "linking again after removal delivers a fresh reference")
+    }
+
+    static func codexTranscriptKeyOrder() throws {
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let sessions = home.appendingPathComponent(".codex/sessions")
+        try fm.createDirectory(at: sessions, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: home) }
+        let id = UUID().uuidString.lowercased()
+        let file = sessions.appendingPathComponent("rollout-" + id + ".jsonl")
+        let answer = String(repeating: "A long, valid answer. ", count: 60)
+        let lines = [
+            #"{"type":"session_meta","payload":{"id":"\#(id)"}}"#,
+            #"{"type":"event_msg","payload":{"type":"user_message","message":"Question"}}"#,
+            #"{"payload":{"metadata":"\#(answer)","turn_id":"current"},"type":"turn_context"}"#,
+            #"{"payload":{"content":[{"text":"\#(answer)","type":"output_text"}],"role":"assistant","type":"message"},"type":"response_item"}"#,
+            #"{"payload":{"message":"\#(answer)","type":"agent_message"},"type":"event_msg"}"#
+        ]
+        try (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
+        let session = Session(agent: .codex, uuid: id, title: "Fixture", roots: [], created: nil, updated: Date(),
+                              archived: false, isChild: false, isSideChat: false, projectID: nil, sourceFile: file)
+        let transcript = try CodexSource.transcript(in: session, turn: "current", answer: answer)
+        try check(transcript.messages.map(\.text) == ["Question", answer] && transcript.reply?.text == answer,
+                  "decode long messages and the active turn regardless of key order, and deduplicate fallback events")
+        let page = try SessionLinkReader.read(session.link.absoluteString, home: home)
+        try check(page.messages.map(\.text) == ["Question", answer], "return the long assistant reply through read_session")
+    }
+
+    static func codexQuotaRefresh() throws {
+        let time = Date(timeIntervalSince1970: 1_800_000_000)
+        let week = ["windowDurationMins": 10080, "usedPercent": 0, "resetsAt": 1_800_604_800]
+        let codex: [String: Any] = ["limitId": "codex", "primary": week, "secondary": NSNull()]
+        let other: [String: Any] = ["limitId": "other", "primary": week, "secondary": NSNull()]
+        func read(_ reply: [String: Any]) -> CodexQuotaReport? { CodexQuotaReport(reply: reply, observed: time) }
+        guard let live = read(["rateLimits": other, "rateLimitsByLimitId": ["codex": codex]]) else {
+            throw CheckFailed("missing account quota")
+        }
+        try check(live.windows.count == 1 && live.windows.first?.remainingPercent == 100 &&
+                  live.windows.first?.resets == time.addingTimeInterval(604800), "select the Codex account bucket and convert used to remaining")
+        try check(read(["rateLimits": codex]) != nil && read(["rateLimits": other]) == nil &&
+                  read(["rateLimits": ["primary": ["usedPercent": 12]]]) == nil,
+                  "recognize legacy Codex responses and reject results without a usable window")
+        for secondary: [String: Any] in [["usedPercent": 12], ["usedPercent": 12, "windowDurationMins": NSNull()]] {
+            let partial = read(["rateLimits": ["primary": week, "secondary": secondary]])
+            try check(partial?.windows == live.windows, "keep a valid week when another window omits its period")
+        }
+        try check(read(["rateLimits": ["primary": week]])?.windows == live.windows,
+                  "keep a valid week when the other window is omitted")
+        var library = Library()
+        var profile = Profile()
+        profile.quotas = [Quota(minutes: 300, usedPercent: 100, resets: nil, observed: time.addingTimeInterval(-1))]
+        profile.quotaReportDate = profile.quotas.first?.observed
+        library.profiles[.codex] = profile
+        live.apply(to: &library)
+        read([:])?.apply(to: &library)
+        try check(library.profiles[.codex]?.quotas == live.windows, "replace all old windows and preserve the reading after a failed refresh")
+        profile.quotas = []
+        profile.quotaReportDate = time.addingTimeInterval(1)
+        library.profiles[.codex] = profile
+        live.apply(to: &library)
+        try check(library.profiles[.codex]?.quotas.isEmpty == true, "a newer empty session report supersedes a live reading")
     }
 
     static func projectConnectionTargets() throws {
@@ -1551,6 +1614,7 @@ private enum LibraryChecks {
             try check(quotas?.map(\.remainingPercent) == [61], "read quota while blocking the browser launcher")
             try await LibraryChecks.network()
             try await LibraryChecks.networkRecovery()
+            try await IPReputationChecks.recovery()
             try LibraryChecks.profileAccents()
             try await LibraryChecks.adapters()
             try LibraryChecks.codexSessionVisibility()
@@ -1561,6 +1625,8 @@ private enum LibraryChecks {
             try LibraryChecks.hookReadiness()
             try await LibraryChecks.hookQueryRecovery()
             try LibraryChecks.mcpRegistration()
+            try LibraryChecks.codexTranscriptKeyOrder()
+            try LibraryChecks.codexQuotaRefresh()
             try LibraryChecks.projectConnectionTargets()
             try LibraryChecks.projectDisconnect()
             try await LibraryChecks.localSmoke()
@@ -1585,6 +1651,8 @@ final class LibraryTests: XCTestCase {
     func testHookQueryRecovery() async throws { try await LibraryChecks.hookQueryRecovery() }
     func testHookReadiness() throws { try LibraryChecks.hookReadiness() }
     func testMCPRegistration() throws { try LibraryChecks.mcpRegistration() }
+    func testCodexTranscriptKeyOrder() throws { try LibraryChecks.codexTranscriptKeyOrder() }
+    func testCodexQuotaRefresh() throws { try LibraryChecks.codexQuotaRefresh() }
     func testProjectConnectionTargets() throws { try LibraryChecks.projectConnectionTargets() }
     func testProjectDisconnect() throws { try LibraryChecks.projectDisconnect() }
 }

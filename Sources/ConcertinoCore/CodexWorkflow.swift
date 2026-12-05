@@ -217,8 +217,7 @@ public enum CodexWorkflow {
         func openServer() throws -> CodexAppServer {
             let server = try CodexAppServer(command: executable, home: URL(fileURLWithPath: ticket.root), codexHome: codexHome)
             do {
-                _ = try server.request("initialize", ["clientInfo": ["name": "concertino", "version": "1"], "capabilities": ["experimentalApi": true]])
-                try server.send(["method": "initialized"])
+                try server.initialize(experimental: true)
                 return server
             } catch {
                 server.close()

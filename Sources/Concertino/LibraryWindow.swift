@@ -258,7 +258,8 @@ struct LibraryView: View {
         switch page {
         case .root(.ip): ipRevision += 1
         case .root(.vps): vps.refresh()
-        default: store.refreshFromUserAction()
+        case .root(.profile(.codex)), .root(.overview): store.refreshFromUserAction()
+        default: store.refreshFromUserAction(includeCodexQuota: false)
         }
     }
 
@@ -266,6 +267,7 @@ struct LibraryView: View {
         switch page {
         case .root(.ip): return false
         case .root(.vps): return vps.servers.isEmpty || vps.testing != nil
+        case .root(.profile(.codex)), .root(.overview): return store.loading || store.refreshingCodexQuota
         default: return store.loading
         }
     }

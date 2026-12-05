@@ -61,6 +61,12 @@ final class CodexAppServer {
         try input.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: object) + Data([10]))
     }
 
+    func initialize(experimental: Bool = false) throws {
+        _ = try request("initialize", ["clientInfo": ["name": "concertino", "version": "1"],
+                                       "capabilities": ["experimentalApi": experimental]])
+        try send(["method": "initialized"])
+    }
+
     private var completed: [String: Object] = [:]
 
     func request(_ method: String, _ params: Object, timeout: TimeInterval = 10) throws -> Object {

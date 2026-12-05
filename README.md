@@ -4,7 +4,7 @@ Concertino is a menu bar app for macOS 14 and later. It shows Codex and Google A
 
 ## Quota and token usage
 
-The menu shows the percentage of quota left. Codex reports its weekly limit and, when available, its five-hour limit in local session logs. Concertino reads Gemini’s five-hour and weekly limits from `agy -p /usage`.
+The menu shows the percentage of quota left. Concertino reads Codex’s weekly and five-hour windows from local session logs. Choosing **Refresh** in Codex usage, Overview or the menu bar also asks the signed-in Codex client for current limits. If the query fails, the last available reading keeps its original timestamp. Concertino reads Gemini’s five-hour and weekly limits from `agy -p /usage`.
 
 Gemini quota refreshes at launch, about every five minutes, or on **Refresh**. If a check fails, Concertino keeps the last reading and its timestamp. Expired windows show a dash. If a check needs a login, sign in through Antigravity.
 

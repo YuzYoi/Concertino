@@ -241,38 +241,67 @@ private actor CloudHostingRanges {
 }
 
 public actor IPQualityService {
+    private static let reputationMaxAge: TimeInterval = 3 * 86400
     private let cloudRanges = CloudHostingRanges()
+    private let reputationClock: @Sendable () -> Date
     private var reputation: ReputationIndex?
+    private var reputationCheckAt = Date.distantPast
+    private var reputationRefresh: Task<Void, Never>?
     private var drop: DropIndex?
     private var iscRetryAfter = Date.distantPast
-    private var fetched: [String: Date] = [:]
+    private var dropFetchedAt: Date?
     private var results: [String: (time: Date, quality: IPQuality)] = [:]
-    public init() {}
+    public init() {
+        reputationClock = { Date() }
+    }
 
-    private func fresh(_ date: Date?, seconds: TimeInterval) -> Bool {
+    init(reputationClock: @escaping @Sendable () -> Date) {
+        self.reputationClock = reputationClock
+    }
+
+    private func fresh(_ date: Date?, seconds: TimeInterval, now: Date = Date()) -> Bool {
         guard let date else { return false }
-        return (-3600...seconds).contains(Date().timeIntervalSince(date))
+        return (-3600...seconds).contains(now.timeIntervalSince(date))
+    }
+
+    private func refreshReputation(using session: URLSession) async {
+        if let reputationRefresh {
+            await reputationRefresh.value
+            return
+        }
+        guard reputationClock() >= reputationCheckAt, !Task.isCancelled else { return }
+        let refresh = Task {
+            defer { reputationRefresh = nil }
+            let url = URL(string: "https://raw.githubusercontent.com/stamparm/ipsum/master/ipsum.txt")!
+            let data = await fetch(url, with: session, limit: 32_000_000)
+            let now = reputationClock()
+            guard let data, let index = ReputationIndex(data: data),
+                  fresh(index.published, seconds: Self.reputationMaxAge, now: now),
+                  index.published >= (reputation?.published ?? .distantPast) else {
+                reputationCheckAt = now.addingTimeInterval(60)
+                return
+            }
+            reputation = index
+            reputationCheckAt = min(now.addingTimeInterval(86400),
+                                    index.published.addingTimeInterval(Self.reputationMaxAge))
+        }
+        reputationRefresh = refresh
+        await refresh.value
     }
 
     private func risk(_ ip: String, session: URLSession) async -> IPRisk {
         // Download the public lists as a whole. The feed maintainers never receive the lookup address.
         async let observed = iscReport(ip, session: session)
-        if !fresh(fetched["IPsum"], seconds: 86400) {
-            let url = URL(string: "https://raw.githubusercontent.com/stamparm/ipsum/master/ipsum.txt")!
-            if let data = await fetch(url, with: session, limit: 32_000_000), let index = ReputationIndex(data: data) {
-                reputation = index
-                fetched["IPsum"] = Date()
-            }
-        }
-        if !fresh(fetched["DROP"], seconds: 86400) || !fresh(drop?.published, seconds: 3 * 86400) {
+        await refreshReputation(using: session)
+        if !fresh(dropFetchedAt, seconds: 86400) || !fresh(drop?.published, seconds: 3 * 86400) {
             let url = URL(string: "https://www.spamhaus.org/drop/drop_v4.json")!
             if let data = await fetch(url, with: session, limit: 4_000_000), let index = DropIndex(data: data),
                fresh(index.published, seconds: 3 * 86400) {
                 drop = index
-                fetched["DROP"] = Date()
+                dropFetchedAt = Date()
             }
         }
-        let counts = fresh(reputation?.published, seconds: 3 * 86400) ? reputation?.counts : nil
+        let counts = fresh(reputation?.published, seconds: Self.reputationMaxAge, now: reputationClock()) ? reputation?.counts : nil
         let index = drop
         let dropped = fresh(index?.published, seconds: 3 * 86400) ? bytes(ip).flatMap { address in
             index?.ranges.contains { $0.contains(address) }
@@ -426,7 +455,10 @@ public actor IPQualityService {
     public func lookup(ip: String, using session: URLSession) async -> IPQuality {
         let empty = IPQuality(risk: IPRisk(listings: nil, dropped: nil))
         guard let address = IPv4Address(ip)?.rawValue, !Task.isCancelled else { return empty }
-        if let item = results[ip], fresh(item.time, seconds: 6 * 3600) { return item.quality }
+        if let item = results[ip], fresh(item.time, seconds: 6 * 3600),
+           fresh(item.quality.risk.ipsumPublished, seconds: Self.reputationMaxAge, now: reputationClock()) {
+            return item.quality
+        }
         async let ipinfo = json(IPinfo.self, URL(string: "https://ipinfo.io/" + ip + "/json")!, session)
         async let maxmind = Self.maxMindCountry(ip: ip, session: session)
         async let allocation = Self.allocation(ip: ip, address: address, session: session)
@@ -470,7 +502,7 @@ public actor IPQualityService {
         if !Task.isCancelled, quality.allocated != nil, quality.registered != nil,
            (quality.ipinfoCountry != nil || quality.anycast), quality.maxmindCountry != nil,
            let route = quality.route, route.origins.count == route.authorizations.count, quality.risk.dropped != nil,
-           fresh(fetched["DROP"], seconds: 86400), quality.risk.listings != nil, quality.risk.recentISCReport != nil {
+           fresh(dropFetchedAt, seconds: 86400), quality.risk.listings != nil, quality.risk.recentISCReport != nil {
             results = results.filter { fresh($0.value.time, seconds: 6 * 3600) }
             results[ip] = (Date(), quality)
         }
