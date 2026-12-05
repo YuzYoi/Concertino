@@ -160,23 +160,34 @@ extension VPSDiagnostics {
 
     public static func peerAddresses(for target: VPSEndpoint) async -> Set<String> {
         let settings = await run("/usr/bin/ssh", ["-G"] + target.sshDestination, timeout: 4)
-        let host = destination(settings?.1 ?? "", for: target).host
+        return await resolvedAddresses(destination(settings?.1 ?? "", for: target).host)
+    }
+
+    static func resolvedAddresses(_ host: String) async -> Set<String> {
+        guard !Task.isCancelled else { return [] }
         if let ip = numericAddress(host) { return [ip] }
-        var info: UnsafeMutablePointer<addrinfo>?
-        var hints = addrinfo()
-        hints.ai_socktype = SOCK_STREAM
-        guard getaddrinfo(host, nil, &hints, &info) == 0, let first = info else { return [] }
-        defer { freeaddrinfo(first) }
-        var result: Set<String> = []
-        var entry: UnsafeMutablePointer<addrinfo>? = first
-        while let current = entry {
-            let record = current.pointee
-            var output = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            if getnameinfo(record.ai_addr, record.ai_addrlen, &output, socklen_t(output.count), nil, 0, NI_NUMERICHOST) == 0,
-               let ip = numericAddress(String(cString: output)) { result.insert(ip) }
-            entry = record.ai_next
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                var info: UnsafeMutablePointer<addrinfo>?
+                var hints = addrinfo()
+                hints.ai_socktype = SOCK_STREAM
+                guard getaddrinfo(host, nil, &hints, &info) == 0, let first = info else {
+                    continuation.resume(returning: [])
+                    return
+                }
+                defer { freeaddrinfo(first) }
+                var result: Set<String> = []
+                var entry: UnsafeMutablePointer<addrinfo>? = first
+                while let current = entry {
+                    let record = current.pointee
+                    var output = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                    if getnameinfo(record.ai_addr, record.ai_addrlen, &output, socklen_t(output.count), nil, 0, NI_NUMERICHOST) == 0,
+                       let ip = numericAddress(String(cString: output)) { result.insert(ip) }
+                    entry = record.ai_next
+                }
+                continuation.resume(returning: result)
+            }
         }
-        return result
     }
 
     public static func connections(to addresses: Set<String>) async -> VPSSocketSnapshot? {

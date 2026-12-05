@@ -1,5 +1,9 @@
 import SwiftUI
 
+enum AppResources {
+    static var bundle: Bundle { Bundle.main.bundleURL.pathExtension == "app" ? .main : .module }
+}
+
 enum AppLanguage: String, CaseIterable {
     case english = "en", simplifiedChinese = "zh-Hans", traditionalChinese = "zh-Hant", japanese = "ja"
 
@@ -26,7 +30,7 @@ enum AppLanguage: String, CaseIterable {
                 }
                 return nil
             }
-            result[language] = translation(in: .main) ?? translation(in: .module)
+            result[language] = translation(in: AppResources.bundle)
         }
         return result
     }()

@@ -65,11 +65,13 @@ public enum DesktopProjectConnection: Equatable, Sendable {
         let name = "concertino-" + id
         guard project.sidecar == nil || project.sidecar?.sidecarId == name else { return .conflict }
         guard !configured.isEmpty else { return .available(id) }
-        let script = root.deletingLastPathComponent().appendingPathComponent("config/sidecars/" + name + "/bridge.py")
+        let config = root.deletingLastPathComponent().appendingPathComponent("config")
+        let script = config.appendingPathComponent("sidecars/" + name + "/bridge.py")
         if let revision, Self.revision(of: script) != revision { return .update(id) }
         guard project.sidecar?.sidecarId == name else { return .offline(id) }
         let grants = Set(project.permissionGrants?.permissionGrants?.allow ?? [])
-        guard grants.isSuperset(of: ProjectMCPGrants.rules) else { return .update(id) }
+        guard grants.isSuperset(of: ProjectMCPGrants.rules),
+              !ProjectMCPGrants.hasManagedReadGrants(project: id, config: config) else { return .update(id) }
         do {
             let liveRevision = try DesktopAgentTurn.checkWorker(project: id)
             return revision == nil || liveRevision == revision ? .connected(id) : .offline(id)

@@ -12,6 +12,40 @@ public struct AgentTurnStatus: Codable {
     public var observedModel: String? = nil
     public var replyOffset: Int? = nil
     public var replyLength: Int? = nil
+    public var replyRef: String? = nil
+
+    func refreshedReply(codexHome: URL? = nil, legacy: (String, [Message]) -> ReplyReference? = { _, _ in nil }) -> Self {
+        guard let uri, let url = URL(string: uri), let id = Session.id(from: url) else { return self }
+        var result = self
+        result.replyOffset = nil
+        result.replyLength = nil
+        result.replyRef = nil
+        guard replyRef != nil || replyLength != nil else { return result }
+        if let current = try? SessionLinkReader.session(id, codexHome: codexHome) {
+            let messages = (try? LocalIndex.messages(for: current)) ?? []
+            let reference = replyRef.flatMap { ReplyReference($0, sessionID: id) } ?? legacy(id, messages)
+            if let reference, let index = reference.index(in: messages) {
+                result.replyOffset = SessionLinkReader.offset(of: messages[index], in: messages)
+                result.replyRef = reference.token
+                result.replyLength = reference.length
+                return result
+            }
+            if let alternate = SessionLinkReader.alternateMessages(for: current),
+               let confirmed = reference ?? legacy(id, alternate), confirmed.index(in: alternate) != nil {
+                result.replyRef = confirmed.token
+                result.replyLength = confirmed.length
+                return result
+            }
+            if reference != nil { return awaitingReplySync() }
+        }
+        // Older receipts without corroborating evidence can still identify the chat.
+        return replyRef == nil ? result : awaitingReplySync()
+    }
+
+    private func awaitingReplySync() -> Self {
+        Self(surface: surface, status: "syncing", requestID: requestID, callerURI: callerURI,
+             projectPath: projectPath, uri: uri, projectID: projectID, observedModel: observedModel)
+    }
 }
 
 enum AgentTurnWorker {

@@ -41,9 +41,10 @@ public struct MCPRegistration {
     }
 
     private func state(_ entry: Any?, agent: Agent) throws -> MCPRegistrationState {
-        guard let entry else { return .missing }
+        guard let entry, !(entry is NSNull) else { return .missing }
         guard let server = entry as? Object, let path = server["command"] as? String,
-              path.hasPrefix("/"), server["url"] == nil, server["serverUrl"] == nil,
+              path.hasPrefix("/"), server["url"] == nil || server["url"] is NSNull,
+              server["serverUrl"] == nil || server["serverUrl"] is NSNull,
               let args = server["args"] as? [String], args.first == "--mcp",
               args.count == 1 || args == ["--mcp", agent.rawValue] else { throw Problem.conflict }
         let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
@@ -146,7 +147,7 @@ public struct MCPRegistration {
         if agent == .codex {
             if !connect { return try readCodexRegistration() }
             do { return try configureCodex() }
-            catch is SourceError { throw Problem.client }
+            catch where error is SourceError || CodexAppServer.transportFailed(error) { throw Problem.client }
         }
         let file = configFile(agent).resolvingSymlinksInPath()
         if connect {
@@ -205,7 +206,8 @@ public struct MCPRegistration {
         guard let file = fdopen(fd, "r") else { close(fd); throw Problem.invalid }
         defer { fclose(file) }
         var info = stat()
-        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { throw Problem.invalid }
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_size <= 4 * 1024 * 1024 else { throw Problem.invalid }
         let document = toml_parse_file(file)
         defer { toml_free(document) }
         guard document.ok else { throw Problem.invalid }
@@ -219,8 +221,8 @@ public struct MCPRegistration {
         func string(_ datum: toml_datum_t) throws -> String {
             guard datum.type == TOML_STRING, let value = datum.u.str.ptr else { throw Problem.invalid }
             // Do not truncate a TOML string containing an embedded NUL into a valid command.
-            guard strlen(value) == Int(datum.u.str.len) else { throw Problem.invalid }
-            return String(cString: value)
+            guard strlen(value) == Int(datum.u.str.len), let decoded = String(validatingUTF8: value) else { throw Problem.invalid }
+            return decoded
         }
         let arguments = toml_get(entry, "args")
         guard arguments.type == TOML_ARRAY else { throw Problem.conflict }

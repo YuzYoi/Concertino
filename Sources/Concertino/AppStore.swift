@@ -15,6 +15,25 @@ enum ProjectConnectionAction: String {
     case disconnect = "Disconnecting…"
 }
 
+private final class SessionLinkPreferences: @unchecked Sendable {
+    private let defaults: UserDefaults
+    private let queue = DispatchQueue(label: "io.github.idealstarry.concertino.sessionLinks", qos: .utility)
+
+    init(defaults: UserDefaults) { self.defaults = defaults }
+
+    func perform<Result: Sendable>(
+        _ work: @escaping @Sendable (UserDefaults) -> Result,
+        completion: @escaping @MainActor @Sendable (Result) -> Void = { _ in }
+    ) {
+        // UserDefaults is thread-safe. Serialize these operations so older snapshots
+        // cannot finish after a newer change, and keep cross-process locks off the UI thread.
+        queue.async {
+            let result = work(self.defaults)
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+}
+
 @MainActor
 final class AppStore: ObservableObject {
     @Published var library = Library()
@@ -39,12 +58,11 @@ final class AppStore: ObservableObject {
     @Published private(set) var pendingConnections: [String: ProjectConnectionAction] = [:]
     @Published private(set) var connectionErrors: [String: String] = [:]
     private var connectionRead = 0
-    private static let desktopHelper = Bundle.main.url(forResource: "DesktopSidecar", withExtension: "py", subdirectory: "Probe")
-        ?? Bundle.module.url(forResource: "DesktopSidecar", withExtension: "py", subdirectory: "Probe")
+    private static let desktopHelper = AppResources.bundle.url(forResource: "DesktopSidecar", withExtension: "py", subdirectory: "Probe")
     private static let helperRevision = DesktopProjectConnection.revision(of: desktopHelper)
     @Published var settingsPresented = false
     @Published var language: AppLanguage
-    @Published private(set) var pairs: Set<SessionPair>
+    @Published private(set) var pairs: Set<SessionPair> = []
     private let savedAntigravityQuotas: [Quota]
     private static let geminiReportKey = "antigravityGeminiCLIQuota"
     @Published private var geminiReport: [Quota]?
@@ -66,9 +84,11 @@ final class AppStore: ObservableObject {
     private var linkRefreshPending = false
     private var linkObserver: AnyCancellable?
     private let defaults: UserDefaults
+    private let linkPreferences: SessionLinkPreferences
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = SessionLinks.preferences) {
         self.defaults = defaults
+        linkPreferences = SessionLinkPreferences(defaults: defaults)
         menuBarLogoFlows = defaults.bool(forKey: "menuBarLogoFlows")
         appearance = defaults.string(forKey: "interfaceAppearance").flatMap(AppAppearance.init(rawValue:)) ?? .system
         language = defaults.string(forKey: "interfaceLanguage").flatMap(AppLanguage.init(rawValue:)) ?? .english
@@ -80,21 +100,28 @@ final class AppStore: ObservableObject {
         profileAccents = Dictionary(uniqueKeysWithValues: Agent.allCases.map {
             ($0, ProfileAccent.load(for: $0, from: defaults))
         })
-        pairs = SessionLinks.pairs(in: defaults)
         savedAntigravityQuotas = Quota.savedAntigravityReadings(in: defaults)
         geminiReport = defaults.data(forKey: Self.geminiReportKey).flatMap { try? JSONDecoder().decode([Quota].self, from: $0) }
         linkObserver = DistributedNotificationCenter.default().publisher(for: SessionLinks.didChange)
             .receive(on: RunLoop.main).sink { [weak self] _ in
-                guard let self else { return }
-                let current = SessionLinks.pairs(in: self.defaults)
-                let added = current.subtracting(self.pairs)
-                self.pairs = current
-                guard !added.isEmpty else { return }
-                let known = Set(self.library.sessions.map(\.id))
-                if added.contains(where: { !known.contains($0.first) || !known.contains($0.second) }) {
-                    if self.loading { self.linkRefreshPending = true } else { self.reloadLibrary() }
-                }
+                self?.readSessionLinks()
             }
+        readSessionLinks()
+    }
+
+    private func readSessionLinks() {
+        linkPreferences.perform({ SessionLinks.pairs(in: $0) }) { [weak self] in self?.applySessionLinks($0) }
+    }
+
+    private func applySessionLinks(_ current: Set<SessionPair>) {
+        guard current != pairs else { return }
+        let added = current.subtracting(pairs)
+        pairs = current
+        guard ready || loading, !added.isEmpty else { return }
+        let known = Set(library.sessions.map(\.id))
+        if added.contains(where: { !known.contains($0.first) || !known.contains($0.second) }) {
+            if loading { linkRefreshPending = true } else { reloadLibrary() }
+        }
     }
     // Only an explicit selection in Settings should change the saved preference.
     func selectLanguage(_ selection: AppLanguage) {
@@ -147,7 +174,8 @@ final class AppStore: ObservableObject {
             var snapshot = await index.scan()
             codexReport?.apply(to: &snapshot)
             library = snapshot
-            SessionLinks.updateTitles(sessions: library.sessions, in: defaults)
+            let sessions = snapshot.sessions
+            linkPreferences.perform { SessionLinks.updateTitles(sessions: sessions, in: $0) }
             if !trail.isEmpty {
                 let known = Set(library.sessions.map(\.id))
                 let surviving = trail.filter { known.contains($0) }
@@ -159,11 +187,13 @@ final class AppStore: ObservableObject {
             }
             ready = true
             loading = false
-            if let id = pendingID { pendingID = nil; openInLibrary(id) }
-            if linkRefreshPending {
-                linkRefreshPending = false
-                reloadLibrary()
+            let rescan = linkRefreshPending
+            linkRefreshPending = false
+            if let id = pendingID, !rescan || library.sessions.contains(where: { $0.id == id }) {
+                pendingID = nil
+                openInLibrary(id)
             }
+            if rescan { reloadLibrary() }
         }
     }
     func refreshFromUserAction(includeCodexQuota: Bool = true) {
@@ -272,7 +302,10 @@ final class AppStore: ObservableObject {
         }
         guard let id = Session.id(from: link) else { alert = Self.invalidLink; return }
         if ready && library.sessions.contains(where: { $0.id == id }) { openInLibrary(id) }
-        else { pendingID = id; refreshLocalRecords() }
+        else {
+            pendingID = id
+            if loading { linkRefreshPending = true } else { reloadLibrary() }
+        }
     }
     func openInLibrary(_ id: String) {
         guard let session = library.sessions.first(where: { $0.id == id }) else {
@@ -295,8 +328,13 @@ final class AppStore: ObservableObject {
     func setLinked(_ linked: Bool, between a: Session, and b: Session) {
         let pair = SessionPair(a.id, b.id)
         if linked && !library.linkCandidates(for: a.id).contains(where: { $0.id == b.id }) { return }
-        do { pairs = try SessionLinks.set(linked, pair: pair, sessions: library.sessions, in: defaults) }
-        catch { alert = error.localizedDescription }
+        let sessions = library.sessions
+        linkPreferences.perform({ defaults in Result { try SessionLinks.set(linked, pair: pair, sessions: sessions, in: defaults) } }) { [weak self] result in
+            switch result {
+            case .success(let current): self?.applySessionLinks(current)
+            case .failure(let error): self?.alert = error.localizedDescription
+            }
+        }
     }
     func linked(to session: Session) -> [Session] {
         let ids = Set(pairs.compactMap { $0.partner(of: session.id) })
@@ -352,8 +390,7 @@ struct AgentIcon: View {
     var size: CGFloat = 24
 
     private static func mark(_ name: String) -> NSImage {
-        let url = Bundle.main.url(forResource: name, withExtension: "pdf", subdirectory: "Marks")
-            ?? Bundle.module.url(forResource: name, withExtension: "pdf", subdirectory: "Marks")
+        let url = AppResources.bundle.url(forResource: name, withExtension: "pdf", subdirectory: "Marks")
         return url.flatMap { NSImage(contentsOf: $0) } ?? NSImage()
     }
 

@@ -8,15 +8,24 @@ final class ScoreMotion: NSObject, ObservableObject {
     private var startedAt: TimeInterval = 0
     private var continuous = false
     private var displayAsleep = false
+    private var sessionInactive = false
     private var frames: [Int: NSImage] = [:]
     private let frameRate = 30.0
+    private let notifications = NSWorkspace.shared.notificationCenter
+
+    deinit {
+        timer?.invalidate()
+        notifications.removeObserver(self)
+    }
 
     func attach(to button: NSButton) {
         statusButton = button
-        let center = NSWorkspace.shared.notificationCenter
-        center.addObserver(self, selector: #selector(updatePlayback), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
-        center.addObserver(self, selector: #selector(displaySlept), name: NSWorkspace.screensDidSleepNotification, object: nil)
-        center.addObserver(self, selector: #selector(displayWoke), name: NSWorkspace.screensDidWakeNotification, object: nil)
+        notifications.removeObserver(self)
+        notifications.addObserver(self, selector: #selector(updatePlayback), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        notifications.addObserver(self, selector: #selector(displaySlept), name: NSWorkspace.screensDidSleepNotification, object: nil)
+        notifications.addObserver(self, selector: #selector(displayWoke), name: NSWorkspace.screensDidWakeNotification, object: nil)
+        notifications.addObserver(self, selector: #selector(sessionResigned), name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+        notifications.addObserver(self, selector: #selector(sessionActivated), name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
         drawStatusMark(frame: 0)
     }
 
@@ -27,8 +36,10 @@ final class ScoreMotion: NSObject, ObservableObject {
 
     @objc private func displaySlept() { displayAsleep = true; updatePlayback() }
     @objc private func displayWoke() { displayAsleep = false; updatePlayback() }
+    @objc private func sessionResigned() { sessionInactive = true; updatePlayback() }
+    @objc private func sessionActivated() { sessionInactive = false; updatePlayback() }
     @objc private func updatePlayback() {
-        if continuous && !displayAsleep && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if continuous && !displayAsleep && !sessionInactive && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             play()
         } else {
             stop()
@@ -38,7 +49,12 @@ final class ScoreMotion: NSObject, ObservableObject {
     func play() {
         guard timer == nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         startedAt = ProcessInfo.processInfo.systemUptime
-        let clock = Timer(timeInterval: 1 / frameRate, target: self, selector: #selector(advance), userInfo: nil, repeats: true)
+        let clock = Timer(timeInterval: 1 / frameRate, repeats: true) { [weak self] clock in
+            MainActor.assumeIsolated {
+                guard let self else { clock.invalidate(); return }
+                self.advance()
+            }
+        }
         timer = clock
         RunLoop.main.add(clock, forMode: .common)
     }
@@ -46,11 +62,12 @@ final class ScoreMotion: NSObject, ObservableObject {
     func stop() {
         timer?.invalidate()
         timer = nil
+        frames = frames[0].map { [0: $0] } ?? [:]
         if statusButton != nil { drawStatusMark(frame: 0) }
         if elapsed != 0 { elapsed = 0 }
     }
 
-    @objc private func advance() {
+    private func advance() {
         let time = ProcessInfo.processInfo.systemUptime - startedAt
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, continuous || time < ScoreMark.duration else {
             stop()

@@ -562,7 +562,150 @@ private enum LibraryChecks {
                   "normalize six-digit RGB and reject incomplete, signed or alpha values")
     }
 
+    static func restoredCodexRecords() async throws {
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent("concertino-records-" + UUID().uuidString)
+        defer { try? fm.removeItem(at: home) }
+        let codex = home.appendingPathComponent(".codex")
+        let archives = codex.appendingPathComponent("archived_sessions")
+        let activityCache = home.appendingPathComponent("activity")
+        for folder in [archives, activityCache] { try fm.createDirectory(at: folder, withIntermediateDirectories: true) }
+
+        let id = "00000000-0000-4000-8000-000000000001"
+        let missingID = "00000000-0000-4000-8000-000000000002"
+        let bodyName = "rollout-\(id).jsonl"
+        let old = codex.appendingPathComponent("sessions/\(bodyName)")
+        let moved = archives.appendingPathComponent(bodyName)
+        let today = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: 1_750_000_000))
+        let now = today.addingTimeInterval(12 * 3600)
+        let yesterday = now.addingTimeInterval(-86400)
+        let stamp = ISO8601DateFormatter().string(from: yesterday)
+        let padding = String(repeating: "x", count: 600)
+        let meter = #"{"payload":{"info":{"total_token_usage":{"total_tokens":8210}},"rate_limits":{"primary":{"window_minutes":300,"used_percent":1},"secondary":{"window_minutes":10080,"used_percent":2}},"padding":"\#(padding)","type":"token_count"},"timestamp":"\#(stamp)","type":"event_msg"}"#
+        let interrupted = #"{"payload":{"padding":"\#(padding)","type":"turn_aborted","turn_id":"fixture"},"type":"event_msg"}"#
+        let message = #"{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Recovered reply"}]}}"#
+        let header = #"{"type":"session_meta","payload":{"id":"\#(id)"}}"#
+        try ([header, meter, interrupted, message].joined(separator: "\n") + "\n").write(to: moved, atomically: true, encoding: .utf8)
+        let state = codex.appendingPathComponent("state_5.sqlite")
+        let updated = Int(yesterday.timeIntervalSince1970)
+        let older = Int(now.timeIntervalSince1970) - 6 * 86400
+        try database(state, """
+            CREATE TABLE threads (id TEXT,title TEXT,cwd TEXT,created_at INTEGER,updated_at INTEGER,rollout_path TEXT,source TEXT,archived INTEGER);
+            INSERT INTO threads VALUES ('\(id)','Indexed title',\(sqlString(home.path)),\(updated-60),\(updated),\(sqlString(old.path)),'cli',0);
+            INSERT INTO threads VALUES ('\(missingID)','Missing record',\(sqlString(home.path)),\(older),\(older),'/missing.jsonl','cli',0);
+            """)
+
+        let index = LocalIndex(home: home)
+        let library = await index.scan(now: now)
+        guard let session = library.sessions.first(where: { $0.uuid == id }),
+              let profile = library.profiles[.codex],
+              let fileStamp = UsageFileStamp(session.sourceFile) else { throw CheckFailed("restored record fixture") }
+        let reply = try LocalIndex.messages(for: session)
+        try check(session.sourceFile.resolvingSymlinksInPath().path == moved.resolvingSymlinksInPath().path &&
+                  reply.map(\.text) == ["Recovered reply"],
+                  "read the transcript at its current archive path")
+        try check(session.title == "Indexed title" && session.archived && !session.canLink && session.updated == yesterday &&
+                  session.roots.count == 1 && session.roots.first == canonicalRoot(home.path) && library.sessions.count == 2,
+                  "recover the archive without replacing indexed metadata or duplicating the session")
+        let didAbort = try CodexSource.recordedInterruption(in: session, turn: "fixture")
+        try check(didAbort && profile.events.map(\.tokens) == [8210] && Set(profile.quotas.map(\.minutes)) == [300, 10080],
+                  "decode late JSON fields in token_count and interruption events")
+        let week = now.addingTimeInterval(-7 * 86400)
+        try check(profile.tokens(since: today, through: now, includingStart: true) == 0 &&
+                  !profile.hasIncompleteUsage(since: today, through: now, includingStart: true) &&
+                  profile.tokens(since: week, through: now) == 8210 &&
+                  profile.hasIncompleteUsage(since: week, through: now),
+                  "distinguish a verified zero today from a partial weekly total")
+
+        struct LegacyActivityRecord: Encodable {
+            let stamp: UsageFileStamp
+            let source: URL
+            let created: Date?
+            let metering = Metering()
+        }
+        let legacy = LegacyActivityRecord(stamp: fileStamp, source: session.sourceFile, created: session.created)
+        try PropertyListEncoder().encode(legacy).write(to: activityCache.appendingPathComponent("codex-\(id).plist"))
+        let history = await LocalIndex(home: home, activityCacheDirectory: activityCache).tokenActivity(for: .codex, in: library)
+        try check(history.tokens.values.reduce(0, +) == 8210 && history.coverage(on: today) == .complete && history.isIncomplete,
+                  "re-read unversioned Codex usage caches and preserve window coverage")
+    }
+
+    static func codexUsageAfterIndexChanges() async throws {
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent("concertino-index-" + UUID().uuidString)
+        defer { try? fm.removeItem(at: home) }
+        let codex = home.appendingPathComponent(".codex")
+        let sessions = codex.appendingPathComponent("sessions")
+        try fm.createDirectory(at: sessions, withIntermediateDirectories: true)
+        let uuid = UUID().uuidString.lowercased()
+        let missingID = UUID().uuidString.lowercased()
+        let rollout = sessions.appendingPathComponent("rollout-\(uuid).jsonl")
+        let unreadable = sessions.appendingPathComponent("rollout-\(missingID).jsonl.zst")
+        let day = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: 1_750_000_000))
+        let now = day.addingTimeInterval(3600)
+        let iso = ISO8601DateFormatter()
+        let earlierCreation = iso.string(from: day.addingTimeInterval(-2 * 86400))
+        let earlierEvent = iso.string(from: now.addingTimeInterval(-86400))
+        let laterEvent = iso.string(from: now.addingTimeInterval(-60))
+        let records = [
+            #"{"type":"session_meta","payload":{"id":"\#(uuid)","timestamp":"\#(earlierCreation)"}}"#,
+            #"{"type":"event_msg","timestamp":"\#(earlierEvent)","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":200}}}}"#,
+            #"{"type":"event_msg","timestamp":"\#(laterEvent)","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":330}}}}"#
+        ]
+        try records.joined(separator: "\n").write(to: rollout, atomically: true, encoding: .utf8)
+        let index = LocalIndex(home: home)
+        let before = await index.scan(now: now)
+        try check(before.profiles[.codex]?.events.map(\.tokens) == [200, 130], "count both available Codex events before SQLite metadata arrives")
+        if var source = before.sessions.first {
+            for suffix in ["jsonl", "jsonl.zst"] {
+                let special = home.appendingPathComponent("special." + suffix)
+                try check(mkfifo(special.path, 0o600) == 0, "create a non-regular rollout fixture")
+                source.sourceFile = special
+                do {
+                    _ = try CodexSource.usage(in: source)
+                    throw CheckFailed("A FIFO was read as a Codex rollout")
+                } catch SourceError.unavailable(let message) {
+                    try check(message.contains("regular file"), "reject special files before reading or launching zstd")
+                }
+            }
+            if let zstd = ["/usr/bin/zstd", "/opt/homebrew/bin/zstd", "/usr/local/bin/zstd"].first(where: fm.isExecutableFile(atPath:)) {
+                let compressed = home.appendingPathComponent("working.jsonl.zst")
+                let compressor = Process()
+                compressor.executableURL = URL(fileURLWithPath: zstd)
+                compressor.arguments = ["-q", "-o", compressed.path, rollout.path]
+                try compressor.run()
+                compressor.waitUntilExit()
+                try check(compressor.terminationStatus == 0, "write compressed rollout fixture")
+                source.sourceFile = compressed
+                let decoded = try CodexSource.usage(in: source)
+                try check(decoded.events.map(\.tokens) == [200, 130], "read compressed rollover through a validated source descriptor")
+            }
+        } else { throw CheckFailed("missing source for file-reader regression") }
+
+        let stale = Int(now.timeIntervalSince1970) - 10 * 86400
+        try Data("invalid compressed rollout".utf8).write(to: unreadable)
+        try fm.setAttributes([.modificationDate: now.addingTimeInterval(-30)], ofItemAtPath: unreadable.path)
+        try database(codex.appendingPathComponent("state_5.sqlite"), """
+            CREATE TABLE threads (id TEXT,title TEXT,cwd TEXT,created_at INTEGER,updated_at INTEGER,rollout_path TEXT,source TEXT);
+            INSERT INTO threads VALUES ('\(uuid)','New metadata',\(sqlString(home.path)),\(Int(day.timeIntervalSince1970)),\(Int(now.timeIntervalSince1970)),\(sqlString(rollout.path)),'cli');
+            INSERT INTO threads VALUES ('\(missingID)','Unreadable',\(sqlString(home.path)),\(stale),\(stale),\(sqlString(unreadable.path)),'cli');
+            """)
+        let after = await index.scan(now: now)
+        // A stale view can request the calendar after the scan has refreshed the cache.
+        let oldCalendar = await index.tokenActivity(for: .codex, in: before)
+        let calendar = await index.tokenActivity(for: .codex, in: after)
+        try check(after.sessions.first(where: { $0.uuid == uuid })?.created == day &&
+                  after.profiles[.codex]?.events.map(\.tokens) == [130] &&
+                  oldCalendar.tokens.values.reduce(0, +) == 330 && calendar.tokens.values.reduce(0, +) == 130,
+                  "refresh the cutoff and both runtime caches when Codex enriches unchanged rollout metadata")
+        try check(after.profiles[.codex]?.hasIncompleteUsage(since: day, through: now, includingStart: true) == true &&
+                  calendar.coverage(on: day) == .incomplete,
+                  "mark today's coverage incomplete when a recently written rollout fails to load despite a stale index")
+    }
+
     static func adapters() async throws {
+        try await restoredCodexRecords()
+        try await codexUsageAfterIndexChanges()
         let fm = FileManager.default
         let home = fm.temporaryDirectory.appendingPathComponent("concertino-check-" + UUID().uuidString)
         try fm.createDirectory(at: home, withIntermediateDirectories: true)
@@ -647,8 +790,35 @@ private enum LibraryChecks {
         let duplicatePage = try SessionLinkReader.read(linkedURI, home: home)
         try check(duplicatePage.totalMessages == 2, "a stale desktop body cannot hide a newer CLI reply")
         try fm.removeItem(at: agFile)
-        try fm.moveItem(at: cliBody, to: agFile)
+        try fm.copyItem(at: cliBody, to: agFile)
+        for summary in [agIndex, cliRoot.appendingPathComponent("conversation_summaries.db")] {
+            try database(summary, "ALTER TABLE conversation_summaries ADD COLUMN app_data_dir TEXT DEFAULT 'antigravity';")
+        }
+        let mirrorTail = field(20, string(1, "Unrelated mirror tail"))
+        try database(cliBody, "DELETE FROM steps; INSERT INTO steps VALUES (500,NULL,\(blob(mirrorTail))); ")
+        let partialMirrorIndex = LocalIndex(home: home)
+        let partialMirrorLibrary = await partialMirrorIndex.scan(now: now)
+        let original = try SessionLinkReader.read(linkedURI, home: home)
+        let originalRef = ReplyReference(sessionID: "antigravity/" + two, message: Message(id: 1, isUser: false, text: "reply")).token
+        let anchored = try SessionLinkReader.read(linkedURI, replyRef: originalRef, home: home)
+        let partialMirrorCalendar = await partialMirrorIndex.tokenActivity(for: .antigravity, in: partialMirrorLibrary)
+        try check(original.messages.map(\.text) == ["prompt text", "reply"] && anchored.messages.map(\.text) == ["reply"] &&
+                  partialMirrorLibrary.profiles[.antigravity]?.events.map(\.tokens) == [155] &&
+                  partialMirrorCalendar.tokens.values.reduce(0, +) == 155,
+                  "a partial higher-ranked mirror leaves the original transcript, reply reference and usage intact")
+
+        try database(cliBody, "INSERT INTO steps VALUES (100,NULL,\(blob(user))), (101,NULL,\(blob(response))); ")
+        let completeMirrorIndex = LocalIndex(home: home)
+        let completeMirrorLibrary = await completeMirrorIndex.scan(now: now)
+        let expanded = try SessionLinkReader.read(linkedURI, home: home)
+        let completeMirrorCalendar = await LocalIndex(home: home, activityCacheDirectory: home.appendingPathComponent("mirror-cache"))
+            .tokenActivity(for: .antigravity, in: completeMirrorLibrary)
+        try check(expanded.messages.map(\.text) == ["prompt text", "reply", "Unrelated mirror tail"] &&
+                  completeMirrorLibrary.profiles[.antigravity]?.events.map(\.tokens) == [155] &&
+                  completeMirrorCalendar.tokens.values.reduce(0, +) == 155,
+                  "a complete advanced mirror can add text while metering still uses the covered source")
         try fm.removeItem(at: cliRoot)
+        try database(agIndex, "ALTER TABLE conversation_summaries DROP COLUMN app_data_dir")
         func sidecarTurn(_ sender: String) -> Data {
             let envelope = string(2, two) + string(3, "system") + string(4, "follow up")
                 + field(12, field(2, string(1, sender)))
@@ -1204,13 +1374,21 @@ private enum LibraryChecks {
                               "deny": ["command(rm)"], "ask": ["mcp(another/tool)"]]
         let project: [String: Any] = ["id": id, "other": "preserved",
             "permissionGrants": ["v2Migrated": true, "permissionGrants": originalGrants] as [String: Any]]
-        try JSONSerialization.data(withJSONObject: project).write(to: projectFile)
+        let legacyRead = "mcp(concertino/linked_sessions)"
+        var legacy = originalGrants
+        legacy["allow"]?.append(legacyRead)
+        var legacyProject = project
+        legacyProject["permissionGrants"] = ["v2Migrated": true, "permissionGrants": legacy] as [String: Any]
+        try JSONSerialization.data(withJSONObject: legacyProject).write(to: projectFile)
+        try JSONEncoder().encode([legacyRead]).write(to: folder.appendingPathComponent("concertino-managed-grants.json"))
+        try check(ProjectMCPGrants.hasManagedReadGrants(project: id, config: config), "detect older Concertino-owned read grants")
         try ProjectMCPGrants.set(true, project: id, config: config)
         try ProjectMCPGrants.set(true, project: id, config: config)
         let enabled = try JSONDecoder().decode(AntigravitySource.FolderConfig.self, from: Data(contentsOf: projectFile))
         let allow = enabled.permissionGrants?.permissionGrants?.allow ?? []
-        try check(Set(allow) == Set(ProjectMCPGrants.rules + ["command(git status)"]) && allow.count == 5,
-                  "Connect should grant exactly the four advertised tools without duplicate rules")
+        try check(Set(allow) == Set(ProjectMCPGrants.rules + (originalGrants["allow"] ?? [])) && allow.count == 4 &&
+                  !ProjectMCPGrants.hasManagedReadGrants(project: id, config: config),
+                  "Update should remove only earlier automatic reads and retain explicitly permitted tools")
         try DesktopProjectConnection.disable(id: id, in: config)
         try DesktopProjectConnection.disable(id: id, in: config)
         let restored = try JSONSerialization.jsonObject(with: Data(contentsOf: projectFile)) as? NSDictionary
@@ -1220,6 +1398,11 @@ private enum LibraryChecks {
         disabled["enabled"] = false
         let expected: NSDictionary = ["sidecars": [name: disabled, "other": entry], "theme": "light"]
         try check(updated == expected, "Disconnect must change only the chosen project's enabled preference")
+        try JSONSerialization.data(withJSONObject: ["id": id, "permissionGrants": NSNull()]).write(to: projectFile)
+        try ProjectMCPGrants.set(true, project: id, config: config)
+        let explicitNull = try JSONDecoder().decode(AntigravitySource.FolderConfig.self, from: Data(contentsOf: projectFile))
+        try check(explicitNull.permissionGrants?.permissionGrants?.allow == ProjectMCPGrants.rules,
+                  "treat null permissions as an unset configuration without granting arbitrary reads")
 
         let helper = config.appendingPathComponent("install.py")
         try "raise SystemExit(2)".write(to: helper, atomically: true, encoding: .utf8)
@@ -1278,6 +1461,16 @@ private enum LibraryChecks {
         let extended = TokenActivity(asOf: now, calendar: pacific, earliestRecord: now.addingTimeInterval(-450 * 86400))
         try check(extended.dates.count > 364 && extended.dates.first! <= now.addingTimeInterval(-450 * 86400),
                   "retained history can extend beyond a year")
+        var santiago = Calendar(identifier: .gregorian)
+        santiago.timeZone = TimeZone(identifier: "America/Santiago")!
+        let midnightShift = iso.date(from: "2026-09-06T12:00:00Z")!
+        let farPast = Date.distantPast
+        var bounded = TokenActivity(asOf: midnightShift.addingTimeInterval(4 * 86400), calendar: santiago, earliestRecord: farPast)
+        bounded.add([UsageEvent(date: midnightShift, tokens: 13, requestID: nil)], seen: &seen)
+        let shiftedDay = santiago.startOfDay(for: midnightShift)
+        try check(bounded.dates.count == 520 * 7 && bounded.dates.allSatisfy { santiago.startOfDay(for: $0) == $0 } &&
+                  bounded.dates.contains(shiftedDay) && bounded.tokens[shiftedDay] == 13,
+                  "bound the calendar and keep represented dates aligned on midnight DST changes")
         let id = "00000000-0000-4000-8000-000000000001"
         for address in ["concertino://session/unknown/" + id, "concertino://session/codex/oops",
                         "concertino://session/antigravity/" + id + "/extra", "https://session/codex/" + id] {
@@ -1615,6 +1808,8 @@ private enum LibraryChecks {
             try await LibraryChecks.network()
             try await LibraryChecks.networkRecovery()
             try await IPReputationChecks.recovery()
+            try await VPSRouteProfileChecks.recovery()
+            try CodexAppServerChecks.boundedWrites()
             try LibraryChecks.profileAccents()
             try await LibraryChecks.adapters()
             try LibraryChecks.codexSessionVisibility()

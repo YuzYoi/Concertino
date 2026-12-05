@@ -12,7 +12,8 @@ enum SessionMCP {
             "type": "object", "required": ["uri"], "additionalProperties": false,
             "properties": [
                 "uri": ["type": "string", "description": "The complete Concertino session link."],
-                "offset": ["type": "integer", "minimum": 0, "description": "Use reply_offset from a completed agent turn to read its final reply directly, or next_offset from a preceding page."],
+                "reply_ref": ["type": "string", "maxLength": 180, "description": "A stable reply reference returned by a turn for this URI. When present, only that reply is read."],
+                "offset": ["type": "integer", "minimum": 0, "description": "Start at 0 or use next_offset from a preceding page. With reply_ref this is relative to the reply. Otherwise it is relative to the full transcript."],
                 "limit": ["type": "integer", "minimum": 1, "maximum": 16000, "description": "Maximum characters in the page. Defaults to 10000."]
             ] as Object
         ] as Object,
@@ -30,7 +31,7 @@ enum SessionMCP {
         var properties: Object = [
             "prompt": ["type": "string", "description": "The user-authorized message to send to Antigravity."],
             "request_id": ["type": "string", "format": "uuid", "description": "Generate one UUID per turn. On retry, reuse the same UUID and arguments."],
-            "wait_seconds": ["type": "integer", "minimum": 0, "maximum": 25, "description": "How long this call waits (default 15 seconds). If status is running or syncing, repeat with the same request_id and prompt. The dispatched turn continues after disconnection."] as Object,
+            "wait_seconds": ["type": "integer", "minimum": 0, "maximum": 25, "description": "How long this call waits (default 15 seconds). For running, syncing or delivery_unconfirmed, use the same request_id and arguments to check again."] as Object,
             "caller_context": ["type": "string", "description": "Use the current Codex prompt hook's caller_context when available."],
             "surface": ["type": "string", "enum": ["desktop", "cli"], "description": "New chats default to the Antigravity Desktop project sidebar. Leave unset when continuing to reuse the original surface."] as Object,
             "model": ["type": "string", "description": "AGY model ID. For a desktop chat pass a model family with effort (e.g. gemini-4-neon + high) or a full variant ID from agy models. Desktop follow-ups send using the current desktop selection and verify the resulting reply afterward. Select the desired variant in Desktop first when changing it."],
@@ -42,7 +43,7 @@ enum SessionMCP {
             "name": resume ? "continue_antigravity_session" : "create_antigravity_session",
             "description": (resume ? "Send a new turn to this linked Antigravity conversation in its original project."
                 : "Create a real Antigravity conversation in the calling Codex chat's project, send the first prompt and link both chats.")
-                + " On completion, call read_session with uri, offset=reply_offset and limit=min(reply_length, 16000). For a longer reply, page with next_offset until reply_length characters have been read.",
+                + " To read a reply, call read_session with uri and reply_ref when supplied. Start at offset 0 and page with next_offset using the same reply_ref. A CLI status of delivery_unconfirmed identifies a turn without a terminal result. Its reply_ref, if present, points to the text observed in native history.",
             "inputSchema": ["type": "object", "required": resume ? ["uri", "prompt", "request_id"] : ["prompt", "request_id"],
                             "additionalProperties": false, "properties": properties] as Object,
             "annotations": ["readOnlyHint": false, "openWorldHint": true, "idempotentHint": true]
@@ -63,7 +64,7 @@ enum SessionMCP {
         return [
             "name": resume ? "continue_codex_session" : "create_codex_session",
             "description": (resume ? "Continue the paired Codex Desktop chat in the same project." : "Create a Codex Desktop project chat and pair it with this Antigravity conversation.")
-                + " Poll running or syncing using the same request. Read the completed reply via read_session at reply_offset for reply_length characters (page at 16000).",
+                + " Poll running or syncing using the same request. Use uri and reply_ref with read_session to read only the completed reply, starting at offset 0.",
             "inputSchema": ["type": "object", "additionalProperties": false, "properties": properties,
                             "required": ["caller_context", "prompt", "request_id"] + (resume ? ["uri"] : [])] as Object,
             "annotations": ["readOnlyHint": false, "openWorldHint": true, "idempotentHint": true]
@@ -90,7 +91,7 @@ enum SessionMCP {
                                 host = host ?? MCPConnection.client(named: info?["name"] as? String)
                                 pending = host
                             }
-                        case "notifications/initialized" where request["id"] == nil,
+                        case "notifications/initialized" where request["id"] == nil || request["id"] is NSNull,
                              "tools/list" where reply?["result"] != nil,
                              "tools/call" where reply?["result"] != nil:
                             if connection == nil, let pending { connection = MCPConnection(pending) }
@@ -115,6 +116,7 @@ enum SessionMCP {
         guard let request = input as? Object, request["jsonrpc"] as? String == "2.0",
               let method = request["method"] as? String else { return rpcError(NSNull(), -32600, "Invalid request") }
         guard let id = request["id"] else { return nil }
+        if method.hasPrefix("notifications/"), id is NSNull { return nil }
         let params = request["params"] as? Object ?? [:]
         let result: Object
         switch method {
@@ -136,12 +138,14 @@ enum SessionMCP {
                 let data: Data
                 switch name {
                 case "read_session":
-                    guard let uri = arguments["uri"] as? String, Set(arguments.keys).isSubset(of: ["uri", "offset", "limit"]),
+                    let replyRef = arguments["reply_ref"] as? String
+                    guard let uri = arguments["uri"] as? String, Set(arguments.keys).isSubset(of: ["uri", "offset", "limit", "reply_ref"]),
+                          arguments["reply_ref"] == nil || arguments["reply_ref"] is NSNull || replyRef != nil,
                           let offset = integer(arguments["offset"], default: 0),
                           let limit = integer(arguments["limit"], default: 10_000)
                     else { return rpcError(id, -32602, "Invalid read_session call") }
                     let home = ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) }
-                    data = try encoder.encode(SessionLinkReader.read(uri, offset: offset, limit: limit, codexHome: home))
+                    data = try encoder.encode(SessionLinkReader.read(uri, offset: offset, limit: limit, replyRef: replyRef, codexHome: home))
                 case "linked_sessions":
                     guard let uri = arguments["uri"] as? String, arguments.count == 1 else { return rpcError(id, -32602, "Expected only a session URI") }
                     data = try encoder.encode(SessionLinks.references(for: uri, in: SessionLinks.preferences))
@@ -151,8 +155,9 @@ enum SessionMCP {
                     let resume = name.hasPrefix("continue_")
                     var inputs = arguments
                     guard let wait = integer(inputs.removeValue(forKey: "wait_seconds"), default: 15), (0...25).contains(wait),
-                          let fields = inputs as? [String: String], let prompt = fields["prompt"], let key = fields["request_id"],
-                          Set(fields.keys).isSubset(of: ["prompt", "request_id", "caller_context", "project_path", "uri", "surface", "model", "effort"]),
+                          Set(inputs.keys).isSubset(of: ["prompt", "request_id", "caller_context", "project_path", "uri", "surface", "model", "effort"]),
+                          let fields = inputs.filter({ !($0.value is NSNull) }) as? [String: String],
+                          let prompt = fields["prompt"], let key = fields["request_id"],
                           resume == (fields["uri"] != nil) else { return rpcError(id, -32602, "Invalid agent turn arguments") }
                     if reverse {
                         guard fields["caller_context"] != nil, fields["surface"] == nil else { return rpcError(id, -32602, "Expected the Antigravity caller_context and a desktop project turn.") }
@@ -174,7 +179,7 @@ enum SessionMCP {
     }
 
     private static func integer(_ value: Any?, default fallback: Int) -> Int? {
-        guard let value else { return fallback }
+        guard let value, !(value is NSNull) else { return fallback }
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
         return Int(exactly: number)
     }

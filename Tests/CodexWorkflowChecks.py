@@ -20,6 +20,7 @@ def fake_app_server():
     stalled = home / "stalled-turn"
     observer = stalled.exists()
     fault = home / "stall-after-send"
+    slow_history_reads = 0
 
     def persist():
         state_file.write_text(json.dumps(state))
@@ -94,6 +95,16 @@ def fake_app_server():
                     # A separate native server labels an unfinished persisted turn "interrupted".
                     turns[0] = dict(turns[0], status="interrupted")
                     (home / "pending-interruption").unlink()
+                if not observer and fault.exists() and fault.read_text() == "slow-owner" and turns[0]["status"] == "inProgress":
+                    # A healthy owner can report progress before sending a completion notification.
+                    slow_history_reads += 1
+                    if slow_history_reads == 2:
+                        active = state["turns"][-1]
+                        active["status"] = "completed"
+                        turns[0] = dict(turns[0], status="completed")
+                        persist()
+                        record("event_msg", {"type": "task_complete", "turn_id": active["id"]})
+                        send({"id": None, "method": "turn/completed", "params": {"threadId": state["id"], "turn": dict(active, items=[])}})
                 offset = int(params.get("cursor", 0))
                 end = offset + params.get("limit", 50)
                 result = {"data": turns[offset:end], "nextCursor": str(end) if end < len(turns) else None}
@@ -129,20 +140,25 @@ def fake_app_server():
                 result = {"turn": {"id": turn["id"], "status": "inProgress", "items": []}}
                 event = {"method": "turn/completed", "params": {"threadId": state["id"], "turn": dict(turn, items=[])}}
                 if fault.exists():
-                    if fault.read_text() == "without-event":
+                    mode = fault.read_text()
+                    if mode == "without-event":
                         record("event_msg", {"type": "turn_aborted", "turn_id": str(uuid.uuid4()), "reason": "interrupted"})
                         (home / "pending-interruption").touch()
-                    if fault.read_text() == "confirmed-abort":
+                    if mode == "confirmed-abort":
                         turn["status"] = "interrupted"
                         record("event_msg", {"type": "turn_aborted", "turn_id": turn["id"], "reason": "interrupted"})
                         persist()
+                    elif mode != "slow-owner":
+                        record("event_msg", {"type": "task_complete", "turn_id": turn["id"]})
                     stalled.write_text(turn["id"])
                     send({"id": frame["id"], "result": result})
-                    if fault.read_text() == "stale-history":
+                    if mode in ("stale-history", "slow-owner"):
                         # Only the submitting process keeps the stale view.
                         state["turns"][-1] = dict(turn, status="inProgress")
+                        if mode == "slow-owner":
+                            persist()
                         continue
-                    if fault.read_text() == "after-event":
+                    if mode == "after-event":
                         send(event)
                     # Stay connected but never answer another RPC. A separate server
                     # can still read this turn from the persisted history.
@@ -272,6 +288,8 @@ def check_reverse(exe, env, home, project, source_uri):
     for turn, idx in [(first, 1), (second, 3)]:
         page = call("read_session", {"uri": uri, "offset": turn["reply_offset"], "limit": turn["reply_length"]})
         assert [(m["message_index"], m["role"], m["text"]) for m in page["messages"]] == [(idx, "assistant", marker)]
+        reply_page = call("read_session", {"uri": uri, "reply_ref": turn["reply_ref"]})
+        assert reply_page["messages"] == page["messages"] and "next_offset" not in reply_page
     assert call(resume, follow) == second
     state = json.loads((home / "codex-test-state").read_text())
     assert state["efforts"] == ["low", "medium"] and len(state["turns"]) == 2
@@ -289,7 +307,7 @@ def check_reverse(exe, env, home, project, source_uri):
     state = json.loads((home / "codex-test-state").read_text())
     assert len(state["turns"]) == 3
     previous = third
-    for count, mode in enumerate(("without-event", "after-event", "confirmed-abort", "stale-history"), start=4):
+    for count, mode in enumerate(("without-event", "after-event", "confirmed-abort", "stale-history", "slow-owner"), start=4):
         args = dict(follow, request_id=str(uuid.uuid4()), prompt="Check " + mode, wait_seconds=2)
         stalled = home / "stalled-turn"
         fault = home / "stall-after-send"
@@ -328,9 +346,13 @@ def check_reverse(exe, env, home, project, source_uri):
             state = json.loads((home / "codex-test-state").read_text())
             assert len(state["turns"]) == count and state["turns"][-1]["id"] == stalled.read_text()
             if mode == "without-event":
-                reads = ["thread/turns/list", "initialize", "initialized", "thread/turns/list", "thread/items/list"]
+                reads = ["thread/turns/list", "thread/turns/list", "thread/items/list"]
             elif mode == "stale-history":
                 reads = ["thread/turns/list", "thread/items/list"]
+            elif mode == "slow-owner":
+                assert not trace.exists(), "a healthy slow turn started a second app server"
+                previous = recovered
+                continue
             else:
                 reads = ["thread/items/list", "thread/turns/list"]
             assert trace.read_text().splitlines() == ["initialize", "initialized"] + reads
@@ -355,7 +377,7 @@ def check_reverse(exe, env, home, project, source_uri):
     denied = call(resume, dict(follow, request_id=str(uuid.uuid4()), prompt="Request test approval"), expected_error=True)
     assert "user interaction" in denied and uri in denied, denied
     assert len(json.loads(state_file.read_text())["turns"]) == len(state["turns"])
-    print("Recovered completed turns on a stalled open connection, with or without a completion event; history-only observer, exact replies and single submission passed.")
+    print("Recovered completed turns on a stalled open connection and reused its observer. A healthy slow turn stayed on its original server.")
     print("Reverse project chat, caller binding, model/effort, lost acknowledgement, exact reply offsets and pairing passed.")
 
 

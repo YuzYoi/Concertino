@@ -12,6 +12,7 @@ final class ReadDatabase {
     private let connection: OpaquePointer
 
     init(_ file: URL) throws {
+        let file = file.resolvingSymlinksInPath()
         var handle: OpaquePointer?
         // WAL databases need their live sidecars. A closed WAL-mode database with no
         // sidecars can still be read on a read-only volume using an immutable handle.
@@ -63,7 +64,8 @@ struct Row {
     let statement: OpaquePointer
     func string(_ column: Int32) -> String {
         guard let value = sqlite3_column_text(statement, column) else { return "" }
-        return String(cString: value)
+        let size = Int(sqlite3_column_bytes(statement, column))
+        return String(decoding: UnsafeBufferPointer(start: value, count: size), as: UTF8.self)
     }
     func number(_ column: Int32) -> Int64 { sqlite3_column_int64(statement, column) }
     func bytes(_ column: Int32) -> Data {

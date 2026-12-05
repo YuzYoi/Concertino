@@ -4,7 +4,7 @@ import ConcertinoCore
 
 @MainActor final class VPSLiveTraffic: ObservableObject {
     @Published fileprivate(set) var applications: [String: [String: VPSByteRate]]?
-    @Published fileprivate(set) var profileRevision: Date?
+    @Published fileprivate(set) var profileRevision: VPSRouteProfileRevision?
     @Published fileprivate(set) var connections: [String: [UInt16: VPSActivity]] = [:]
 }
 
@@ -78,13 +78,13 @@ import ConcertinoCore
         monitor?.cancel()
         if traffic.applications != nil { traffic.applications = nil }
         if !traffic.connections.isEmpty { traffic.connections = [:] }
-        guard pageVisible, !servers.isEmpty else { monitor = nil; return }
+        guard pageVisible, testing == nil, !servers.isEmpty else { monitor = nil; return }
         monitor = Task { await sampleTraffic(servers) }
     }
 
     private func sampleTraffic(_ servers: [VPSEndpoint]) async {
         var previousApps: VPSApplicationSnapshot?
-        let profile = probe.profile
+        let probe = probe
         var previous: VPSSocketSnapshot?
         var addresses: [String: Set<String>] = [:]
         var resolveAfter = Date.distantPast
@@ -100,8 +100,13 @@ import ConcertinoCore
                 resolveAfter = Date().addingTimeInterval(60)
             }
             let peers = Set(addresses.values.joined())
-            let revision = (try? profile.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-            if traffic.profileRevision != revision { traffic.profileRevision = revision; previousApps = nil }
+            let revision = await VPSDiagnostics.routeProfileRevision(probe, after: traffic.profileRevision)
+            guard !Task.isCancelled else { return }
+            if traffic.profileRevision != revision {
+                traffic.applications = nil
+                traffic.profileRevision = revision
+                previousApps = nil
+            }
             let snapshot = await VPSDiagnostics.connections(to: peers)
             guard !Task.isCancelled else { return }
             let apps = await VPSDiagnostics.applicationConnections(sockets: snapshot)
@@ -200,13 +205,14 @@ import ConcertinoCore
 
     func refresh() {
         guard testing == nil, let first = servers.first else { return }
-        let queue = servers
+        let queue = servers.map(\.id)
         let probe = probe
         currentPing = nil
         testing = first.id
         Task {
             defer { flow = nil; currentPing = nil; currentRoutes = nil; testing = nil }
-            for server in queue where servers.contains(server) {
+            for id in queue {
+                guard let server = servers.first(where: { $0.id == id }) else { continue }
                 currentPing = nil
                 currentRoutes = nil
                 testing = server.id

@@ -141,6 +141,7 @@ enum AntigravitySource {
             let source = summaries(at: directory, conversation: conversation, projectPaths: projectPaths)
             index.available = index.available || source.available
             index.issues.append(contentsOf: source.issues)
+            index.usageIndexIncomplete = index.usageIndexIncomplete || source.usageIndexIncomplete
             for var session in source.sessions {
                 if let previous = sessions[session.uuid] {
                     let desktop = previous.antigravityOrigin
@@ -152,18 +153,68 @@ enum AntigravitySource {
                 sessions[session.uuid] = session
             }
         }
-        index.sessions = sessions.values.map { item in
-            var session = item
-            let desktopBody = root.appendingPathComponent("conversations/\(session.uuid).db")
-            let other = session.sourceFile == desktopBody ? cli : root
-            let candidate = other.appendingPathComponent("conversations/\(session.uuid).db")
-            if FileManager.default.fileExists(atPath: candidate.path),
-               !FileManager.default.fileExists(atPath: session.sourceFile.path) || bodyRank(candidate) > bodyRank(session.sourceFile) {
-                session.sourceFile = candidate
-            }
-            return session
-        }
+        index.sessions = sessions.values.map { selectBody(for: $0, at: root, readsUsage: conversation == nil) }
         return index
+    }
+
+    static func nativeBody(for origin: Origin, conversation: String, at root: URL) -> URL {
+        let directory = origin == .desktop ? root : root.deletingLastPathComponent().appendingPathComponent("antigravity-cli")
+        return directory.appendingPathComponent("conversations/\(conversation).db")
+    }
+
+    static func alternateBody(for session: Session, at root: URL) -> URL? {
+        let desktop = nativeBody(for: .desktop, conversation: session.uuid, at: root)
+        let cli = nativeBody(for: .cli, conversation: session.uuid, at: root)
+        let candidate = session.sourceFile.path == desktop.path ? cli : desktop
+        return FileManager.default.fileExists(atPath: candidate.path) ? candidate : nil
+    }
+
+    private static func selectBody(for item: Session, at root: URL, readsUsage: Bool) -> Session {
+        var preferred = item
+        if let origin = item.antigravityOrigin {
+            preferred.sourceFile = nativeBody(for: origin, conversation: item.uuid, at: root)
+        }
+        guard let alternate = alternateBody(for: preferred, at: root) else { return preferred }
+        var mirror = preferred
+        mirror.sourceFile = alternate
+        if !FileManager.default.fileExists(atPath: preferred.sourceFile.path) { return mirror }
+        let newer = bodyRank(alternate) > bodyRank(preferred.sourceFile)
+        if !newer && item.antigravityOrigin != nil { return preferred }
+        guard let mirrorMessages = try? messages(in: mirror) else { return preferred }
+        guard let preferredMessages = try? messages(in: preferred) else { return mirror }
+
+        // A higher step number can belong to a partial mirror. Require the
+        // original dialogue in order, allowing inserted messages and renumbering.
+        let preservesDialogue = preserves(preferredMessages, in: mirrorMessages)
+        if preservesDialogue && (newer || mirrorMessages.count > preferredMessages.count) {
+            // Transcript sync and usage sync can finish independently. Read one
+            // metering stream to avoid adding replicated events without request IDs.
+            if readsUsage && !preservesUsage(from: preferred.sourceFile, in: alternate) {
+                mirror.antigravityMeteringFile = preferred.sourceFile
+            }
+            return mirror
+        }
+        return preferred
+    }
+
+    private static func preserves(_ original: [Message], in candidate: [Message]) -> Bool {
+        var next = 0
+        for message in candidate where next < original.count {
+            if message.isUser == original[next].isUser, message.text == original[next].text { next += 1 }
+        }
+        return next == original.count
+    }
+
+    private static func preservesUsage(from original: URL, in candidate: URL) -> Bool {
+        guard let known = try? usage(in: ReadDatabase(original)), !known.events.isEmpty || known.unattributed > 0 else { return true }
+        guard let mirrored = try? usage(in: ReadDatabase(candidate)), mirrored.unattributed >= known.unattributed else { return false }
+        var counts: [UsageEvent: Int] = [:]
+        for event in mirrored.events { counts[event, default: 0] += 1 }
+        for event in known.events {
+            guard let count = counts[event], count > 0 else { return false }
+            counts[event] = count - 1
+        }
+        return true
     }
 
     private static func bodyRank(_ url: URL) -> (Int64, Date) {
@@ -183,6 +234,7 @@ enum AntigravitySource {
         guard fm.fileExists(atPath: database.path) else {
             if fm.fileExists(atPath: root.appendingPathComponent("conversations").path) {
                 index.issues.append("This version does not contain a conversation_summaries.db index.")
+                index.usageIndexIncomplete = true
             }
             return index
         }
@@ -222,7 +274,10 @@ enum AntigravitySource {
                     isProjectless: isProjectless, antigravityOrigin: Origin(source: row.string(7), dataDirectory: row.string(8))))
             }
             index.available = true
-        } catch { index.issues.append(error.localizedDescription) }
+        } catch {
+            index.issues.append(error.localizedDescription)
+            index.usageIndexIncomplete = true
+        }
         return index
     }
 

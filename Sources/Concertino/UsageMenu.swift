@@ -74,6 +74,12 @@ final class UsageMenu: NSObject, NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) {
         store.refreshLocalRecords(ifOlderThan: 30)
     }
+
+    func menuDidClose(_ menu: NSMenu) {
+        codexWindowUpdates.removeAll()
+        for item in menu.items where item.view != nil { item.view = nil }
+    }
+
     @objc private func openAgent(_ item: NSMenuItem) { open((item.representedObject as? String).flatMap(Agent.init(rawValue:))) }
     @objc private func openWindow() { open(nil) }
     @objc private func refresh() { store.refreshFromUserAction() }

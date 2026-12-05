@@ -51,7 +51,7 @@
 "Search all projects and chats" = "搜尋所有專案和對話";
 "Clear search" = "清除搜尋";
 "No current local projects" = "目前沒有本機專案";
-"No matching projects" = "沒有符合的專案";
+"No matching results" = "沒有符合的結果";
 "Reading local records…" = "正在讀取本機紀錄…";
 "Select an agent or project" = "選擇一個代理程式或專案";
 "Today" = "今天";

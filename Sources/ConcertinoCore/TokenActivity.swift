@@ -3,11 +3,13 @@ import Foundation
 public struct TokenActivity: Sendable {
     public enum Coverage { case complete, loading, incomplete }
     public static let historyWeeks = 52
+    private static let maximumWeeks = 520
     public private(set) var dates: [Date]
     public let asOf: Date
     public let today: Date
     public private(set) var tokens: [Date: Int] = [:]
     private let calendar: Calendar
+    private let earliestVisibleDay: Date
     private var uncertain: [ClosedRange<Date>] = []
     private(set) var pendingThrough: Date?
 
@@ -17,9 +19,10 @@ public struct TokenActivity: Sendable {
         let today = calendar.startOfDay(for: asOf)
         self.today = today
         let weekday = (calendar.component(.weekday, from: today) + 5) % 7
-        let monday = calendar.date(byAdding: .day, value: -weekday, to: today)!
-        let first = calendar.date(byAdding: .day, value: -7 * (Self.historyWeeks - 1), to: monday)!
-        dates = (0..<(7 * Self.historyWeeks)).map { calendar.date(byAdding: .day, value: $0, to: first)! }
+        let monday = Self.day(-weekday, from: today, in: calendar)
+        let first = Self.day(-7 * (Self.historyWeeks - 1), from: monday, in: calendar)
+        earliestVisibleDay = Self.day(-7 * (Self.maximumWeeks - 1), from: monday, in: calendar)
+        dates = (0..<(7 * Self.historyWeeks)).map { Self.day($0, from: first, in: calendar) }
         pendingThrough = today
         if let earliestRecord { extendHistory(to: calendar.startOfDay(for: earliestRecord)) }
     }
@@ -51,6 +54,7 @@ public struct TokenActivity: Sendable {
         for event in events where event.date.timeIntervalSince1970 > 0 && event.date <= asOf {
             if let id = event.requestID, !seen.insert(id).inserted { continue }
             let day = calendar.startOfDay(for: event.date)
+            guard day >= earliestVisibleDay else { continue }
             tokens[day, default: 0] += event.tokens
             earliest = min(earliest, day)
         }
@@ -60,9 +64,18 @@ public struct TokenActivity: Sendable {
     // A session's first metered request can predate the oldest timestamp in its index.
     private mutating func extendHistory(to day: Date) {
         let first = dates[0]
-        guard day < first, let gap = calendar.dateComponents([.day], from: day, to: first).day else { return }
-        let count = ((gap + 6) / 7) * 7
-        dates.insert(contentsOf: (0..<count).map { calendar.date(byAdding: .day, value: $0 - count, to: first)! }, at: 0)
+        let oldest = max(day, earliestVisibleDay)
+        guard oldest < first else { return }
+        let calendar = self.calendar
+        let midday = { (date: Date) in calendar.date(bySettingHour: 12, minute: 0, second: 0, of: date) ?? date }
+        guard let gap = calendar.dateComponents([.day], from: midday(oldest), to: midday(first)).day else { return }
+        let count = min(((gap + 6) / 7) * 7, Self.maximumWeeks * 7 - dates.count)
+        dates.insert(contentsOf: (-count..<0).map { Self.day($0, from: first, in: calendar) }, at: 0)
+    }
+
+    private static func day(_ offset: Int, from date: Date, in calendar: Calendar) -> Date {
+        let noon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: date) ?? date
+        return calendar.startOfDay(for: calendar.date(byAdding: .day, value: offset, to: noon) ?? date)
     }
 
     mutating func markIncomplete(from start: Date?, through end: Date) {
@@ -86,24 +99,30 @@ struct ActivityFileCache: Sendable {
         let source: URL
         let created: Date?
         let metering: Metering
+        let codexMeteringVersion: Int?
     }
 
     func read(_ session: Session, stamp: UsageFileStamp) throws -> Metering {
         let file = directory?.appendingPathComponent("\(session.agent.rawValue)-\(session.uuid).plist")
+        let source = session.meteringFile
+        // Previous Codex caches could omit usage events whose type followed a long payload.
+        let codexMeteringVersion: Int? = session.agent == .codex ? 1 : nil
         if let file, let data = try? Data(contentsOf: file),
            let record = try? PropertyListDecoder().decode(Record.self, from: data),
-           record.stamp == stamp, record.source == session.sourceFile, record.created == session.created {
+           record.stamp == stamp, record.source == source, record.created == session.created,
+           record.codexMeteringVersion == codexMeteringVersion {
             return record.metering
         }
         let metering: Metering
         switch session.agent {
         case .codex: metering = try CodexSource.usage(in: session)
-        case .antigravity: metering = try AntigravitySource.usage(in: ReadDatabase(session.sourceFile))
+        case .antigravity: metering = try AntigravitySource.usage(in: ReadDatabase(source))
         }
-        if let directory, let file, UsageFileStamp(session.sourceFile) == stamp {
+        if let directory, let file, UsageFileStamp(source) == stamp {
             let encoder = PropertyListEncoder()
             encoder.outputFormat = .binary
-            let record = Record(stamp: stamp, source: session.sourceFile, created: session.created, metering: metering)
+            let record = Record(stamp: stamp, source: source, created: session.created,
+                                metering: metering, codexMeteringVersion: codexMeteringVersion)
             if let data = try? encoder.encode(record) {
                 try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 try? data.write(to: file, options: .atomic)

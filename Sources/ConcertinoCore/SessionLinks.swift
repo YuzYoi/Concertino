@@ -33,10 +33,12 @@ public enum SessionLinks {
     static func withLock<T>(at directory: URL, _ body: () throws -> T) throws -> T {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                               attributes: [.posixPermissions: 0o700])
-        let fd = open(directory.path, O_RDONLY)
+        let fd = open(directory.path, O_RDONLY | O_CLOEXEC)
         guard fd >= 0 else { throw SourceError.unavailable("Could not open the Concertino store.") }
         defer { close(fd) }
-        guard flock(fd, LOCK_EX) == 0 else { throw SourceError.unavailable("Could not lock the Concertino store.") }
+        while flock(fd, LOCK_EX) != 0 {
+            guard errno == EINTR else { throw SourceError.unavailable("Could not lock the Concertino store.") }
+        }
         defer { flock(fd, LOCK_UN) }
         return try body()
     }
@@ -102,7 +104,8 @@ public enum SessionLinkHook {
               let raw = event[agent == .codex ? "session_id" : "conversationId"] as? String,
               let uuid = UUID(uuidString: raw)?.uuidString.lowercased() else { return [:] }
         if agent == .codex {
-            guard event["hook_event_name"] as? String == "UserPromptSubmit", event["agent_id"] == nil else { return [:] }
+            guard event["hook_event_name"] as? String == "UserPromptSubmit",
+                  event["agent_id"] == nil || event["agent_id"] is NSNull else { return [:] }
         }
         let uri = "concertino://session/\(agent.rawValue)/\(uuid)"
         let references = try SessionLinks.references(for: uri, in: preferences)

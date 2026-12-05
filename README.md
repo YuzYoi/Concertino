@@ -19,18 +19,21 @@ Search a list by title or ID, or press **⌘F** to search the whole library. Ope
 ## Using Codex and Antigravity together
 
 1. In **Settings → Concertino MCP**, choose **Set up** for each client. **Configured** means the registration is in place. Green **Connected** means the client is connected to this build. For Codex, Concertino also checks that its prompt hook is enabled and trusted. Click the status for details, including the folder checked. **Other build** means another build at this installation is still connected.
-2. Open the shared project and click **Connect** beside the agent names to allow Antigravity Desktop to create, continue, read and look up chats in that folder. The project turns green when its worker and permissions are ready, both clients are connected to this build and Codex trusts the hook for this folder. Click a warning for the next step. You can disconnect from the same control.
+2. Open the shared project and click **Connect** beside the agent names to let Antigravity Desktop create and continue paired Codex chats. Reading links uses the client's own tool approval settings. Updating an existing connection removes earlier automatic read grants added by Concertino and preserves grants you configured. The project turns green when its worker and permissions are ready, both clients are connected to this build and Codex trusts the hook for this folder. Click a warning for the next step. You can disconnect from the same control.
 
 If the hook is missing, enable hooks in Codex and install Concertino’s session hooks from this repository with `python3 Scripts/ConfigureSessionHooks.py /path/to/Concertino.app` (use the copy you run). In **Codex Settings → Hooks → UserPromptSubmit**, open **Check Concertino session links** and choose **Trust**. Then send a new prompt in the project chat. The Codex CLI also offers this review under `/hooks`.
 
 With Antigravity Desktop running, ask Codex to start or continue an Antigravity chat in the project. From the same project in Antigravity Desktop, ask it to start or continue a Codex chat. [Antigravity project permissions](https://antigravity.google/docs/permissions) · [Desktop sidecars](https://antigravity.google/docs/sidecars/)
+
+When Antigravity asks to read a reply, choose **Yes, allow this time** on the tool approval card. If a read is denied and no card appears, you can open the linked chat in its original app.
 
 <details>
 <summary>MCP tools, model choice and retries</summary>
 
 - Antigravity uses `create_codex_session` and `continue_codex_session`. Both accept a Codex model and reasoning effort for that turn.
 - Codex uses `create_antigravity_session` and `continue_antigravity_session`. New desktop chats use the desktop default or a variant from `agy models`. Change an existing chat’s model in Antigravity Desktop. A variant supplied on a follow-up checks which model replied. For per-turn overrides, create a CLI chat with `surface` set to `cli`.
-- For `running`, `syncing` or a dropped connection, repeat the call with the same `request_id` and arguments. Once complete, call `read_session` with the returned `uri` and `offset` set to `reply_offset`. Read `reply_length` characters in pages of up to 16,000 using `next_offset`. If Codex needs input, open its linked chat.
+- For `running`, `syncing` or a dropped connection, repeat the call with the same `request_id` and arguments. To read a completed reply, pass its `uri` and `reply_ref` to `read_session`. Start at offset 0 and use `next_offset` with the same reference for subsequent pages. The reference identifies the reply even if earlier messages sync later. Some older receipts only identify the conversation. If Codex needs input, open its linked chat.
+- If the CLI returns `delivery_unconfirmed`, use the original `request_id` to check again. A `reply_ref` in this status points to text already in the native chat. The CLI's final result is still unconfirmed.
 
 </details>
 

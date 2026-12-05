@@ -122,7 +122,7 @@ private struct VPSPanel: View {
     let visible: Bool
     let connections: [UInt16: VPSActivity]?
     let applications: [String: [String: VPSByteRate]]?
-    let profileRevision: Date?
+    let profileRevision: VPSRouteProfileRevision?
     let edit: () -> Void
     let remove: () -> Void
     @ViewState private var configured: VPSRoutePlan?
@@ -170,8 +170,13 @@ private struct VPSPanel: View {
                     ForEach(paths) { route in
                         GridRow {
                             Text(verbatim: "\(route.kind) :\(route.port)").lineLimit(1).help(route.name)
-                            rate(route.downloads, attempts: route.attempts, timeouts: route.downloadTimeouts)
-                            rate(route.uploads, attempts: route.attempts, timeouts: route.uploadTimeouts)
+                            if route.unavailable == true {
+                                Text(lang.text("Unavailable")).foregroundStyle(.secondary)
+                                    .gridCellColumns(2).gridCellAnchor(.trailing)
+                            } else {
+                                rate(route.downloads, attempts: route.attempts, timeouts: route.downloadTimeouts)
+                                rate(route.uploads, attempts: route.attempts, timeouts: route.uploadTimeouts)
+                            }
                         }
                     }
                 } else {
@@ -201,7 +206,7 @@ private struct VPSPanel: View {
 
     private struct RouteConfiguration: Equatable {
         let server: VPSEndpoint
-        let revision: Date?
+        let revision: VPSRouteProfileRevision?
     }
 
     private var liveApps: [VPSApplicationRate]? {
