@@ -128,7 +128,8 @@ def fake_agentapi():
             db.execute("INSERT INTO steps(step_payload) VALUES (?)", (bytes(field(20, field(1, "earlier reply"))),))
         db.execute("INSERT INTO steps(step_payload) VALUES (?)", (bytes(turn),))
         answer = "🎵" * 16500 if prompt == "Long reply" else "answer"
-        db.execute("INSERT INTO steps(step_payload, metadata) VALUES (?,?)", (bytes(field(20, field(1, answer))), bytes(field(9, field(11, req)))))
+        if prompt != "Stall before acknowledgement":
+            db.execute("INSERT INTO steps(step_payload, metadata) VALUES (?,?)", (bytes(field(20, field(1, answer))), bytes(field(9, field(11, req)))))
     if prompt in {"disconnect test", "Wait to rebind"}:
         with sqlite3.connect(root / "conversation_summaries.db") as db:
             db.execute("UPDATE conversation_summaries SET status='CASCADE_RUN_STATUS_RUNNING' WHERE conversation_id=?", (target,))
@@ -649,7 +650,20 @@ def check(bundle, home):
         for _ in range(2):
             failed = rpc(follow, dict(hung, wait_seconds=4))
             assert failed["isError"] and "Delivery is uncertain" in failed["content"][0]["text"], failed
+        after_hung = dict(second, request_id=str(uuid.uuid4()), prompt="Continue after recovered delivery", wait_seconds=5)
+        still_pending = rpc(follow, after_hung)
+        assert still_pending["isError"] and "awaiting confirmation" in still_pending["content"][0]["text"], still_pending
         assert (home / "desktop-launches").read_text() == launches
+
+        # Desktop can finish the turn even after its sender exits without a receipt.
+        recovered_text = "Reply delivered without an acknowledgement"
+        append_cli_message(native_body, recovered_text, user=False)
+        recovered_hung = status(follow, hung, "completed")
+        assert read_page(recovered_hung["reply_offset"], 500)["messages"][0]["text"] == recovered_text
+        assert status(follow, hung, "completed") == recovered_hung
+        assert (home / "desktop-launches").read_text() == launches
+        assert status(follow, after_hung, "completed")["uri"] == native_uri
+        assert (home / "desktop-launches").read_text().splitlines() == launches.splitlines() + ["send-message"]
         print("Busy-chat attribution, project rebinding and pre-acknowledgement timeout checks passed.")
     finally:
         (home / "release-senders").touch()

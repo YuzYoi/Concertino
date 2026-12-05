@@ -305,6 +305,7 @@ public enum AntigravityWorkflow {
             // The chat may have spent time waiting for another turn before dispatch.
             _ = try desktopProject(for: ticket, job: job, owner: source.uuid, request: request)
             let uuid: String, prompt: String
+            var uncertain: DesktopAgentTurn.UncertainDelivery?
             if let confirmed {
                 guard UUID(uuidString: confirmed.conversation) != nil,
                       ticket.target == nil || ticket.target == confirmed.conversation else {
@@ -313,12 +314,20 @@ public enum AntigravityWorkflow {
                 uuid = confirmed.conversation
                 prompt = ticket.prompt
             } else {
-                let acknowledgement = try DesktopAgentTurn.send(.init(project: project, target: ticket.target, prompt: ticket.prompt,
-                                                                      model: ticket.target == nil ? variant : nil),
-                                                                owner: source.uuid, request: request)
-                uuid = acknowledgement.uuid
-                prompt = acknowledgement.prompt
-                try Data(uuid.utf8).write(to: job.appendingPathComponent("desktop-id"), options: .atomic)
+                do {
+                    let acknowledgement = try DesktopAgentTurn.send(.init(project: project, target: ticket.target, prompt: ticket.prompt,
+                                                                          model: ticket.target == nil ? variant : nil),
+                                                                    owner: source.uuid, request: request)
+                    try Data(acknowledgement.uuid.utf8).write(to: job.appendingPathComponent("desktop-id"), options: .atomic)
+                    uuid = acknowledgement.uuid
+                    prompt = acknowledgement.prompt
+                } catch let error as DesktopAgentTurn.UncertainDelivery {
+                    // The target and saved step cursor let an existing chat prove delivery from native history.
+                    guard let target = ticket.target, afterStep != nil else { throw error }
+                    uuid = target
+                    prompt = ticket.prompt
+                    uncertain = error
+                }
             }
             // The official send call can return before the model responds. Polling this
             // request reuses its dispatch receipt, including after an MCP disconnect.
@@ -370,6 +379,7 @@ public enum AntigravityWorkflow {
                 } else {
                     idleChecks = 0
                 }
+                if let uncertain { throw uncertain }
                 try DesktopAgentTurn.checkWorker(project: project)
                 Thread.sleep(forTimeInterval: 1)
             }

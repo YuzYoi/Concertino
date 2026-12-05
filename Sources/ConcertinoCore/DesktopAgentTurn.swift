@@ -21,6 +21,10 @@ enum DesktopAgentTurn {
         let prompt: String
     }
 
+    struct UncertainDelivery: LocalizedError {
+        let errorDescription: String?
+    }
+
     private struct Envelope: Decodable {
         struct Response: Decodable {
             struct NewConversation: Decodable { let conversationId: UUID; let prompt: String }
@@ -157,7 +161,10 @@ enum DesktopAgentTurn {
         let result = try JSONDecoder().decode(Result.self, from: Data(contentsOf: file("result")))
         guard (result.exitCode == 0 || result.deliveryUncertain == true),
               let envelope = result.acknowledgement ?? (try? JSONDecoder().decode(Envelope.self, from: Data(contentsOf: file("output")))) else {
-            throw SourceError.unavailable("The project sidecar could not send this turn. " + (result.error ?? "Inspect the agentapi response at \(file("output").path)."))
+            let reason = "The project sidecar could not confirm this turn. "
+                + (result.error ?? "Inspect the agentapi response at \(file("output").path).")
+            if result.deliveryUncertain == true { throw UncertainDelivery(errorDescription: reason) }
+            throw SourceError.unavailable(reason)
         }
         let response = envelope.response
         if let target = turn.target, let message = response.sendMessage,
