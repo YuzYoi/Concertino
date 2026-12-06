@@ -850,6 +850,13 @@ private enum LibraryChecks {
         try check(filter.matches(child), "subagents can be included alongside the other filters")
         filter.status = .active
         try check(!filter.matches(child), "an archived child does not leak into the active filter")
+        let execRun = Session(agent: .codex, uuid: UUID().uuidString, title: "Headless exec", roots: [], created: now,
+                              updated: now, archived: false, isChild: false, isSideChat: false, projectID: nil,
+                              sourceFile: rollout, isHeadlessExec: true)
+        try check(!SessionFilter().matches(execRun), "headless codex exec runs stay hidden from active lists")
+        var allFilter = SessionFilter()
+        allFilter.status = .all
+        try check(allFilter.matches(execRun), "headless codex exec runs remain visible in All sessions")
         guard let cp = library.profiles[.codex], let ap = library.profiles[.antigravity] else { throw CheckFailed("two profiles") }
         try check(cp.tokens(since: now.addingTimeInterval(-18000), through: now) == 25, "duplicate counters and exact boundary")
         try check(cp.tokens(since: now.addingTimeInterval(-604800), through: now) == 105, "weekly delta excludes baseline and future events")

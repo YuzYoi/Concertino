@@ -2,8 +2,8 @@ import SwiftUI
 import ConcertinoCore
 
 enum DetailLayout {
-    static let pageInset: CGFloat = 36
-    static let pageTopInset: CGFloat = 20
+    static let pageInset: CGFloat = 28
+    static let pageTopInset: CGFloat = 16
     // The refresh control and the network actions share a trailing centerline.
     static let trailingControlCenter: CGFloat = 30
     static let networkControlSize: CGFloat = 28
@@ -757,10 +757,10 @@ struct LibraryView: View {
     @ViewBuilder private func rootPage(_ route: Route?, width: CGFloat) -> some View {
         switch route {
         case .ip: NetworkIPView(measurements: ipMeasurements, revision: ipRevision, visible: store.libraryVisible,
-                                servers: vps.servers, equalColumns: width >= DesignTokens.twoColumnBreakpoint)
+                                servers: vps.servers, availableWidth: width)
         case .vps: NetworkVPSView(store: vps, traffic: vps.traffic, visible: store.libraryVisible, availableWidth: width)
-        case .overview: UsageOverview(availableWidth: width)
-        case .profile(let agent): ProfileView(agent: agent)
+        case .overview: UsageOverview(availableWidth: width, ipMeasurements: ipMeasurements, vps: vps)
+        case .profile(let agent): ProfileView(agent: agent, availableWidth: width)
         case .chats: SessionListView(project: nil, availableWidth: width)
         case .project(let path):
             if let project = store.library.projects.first(where: { $0.path == path }) {

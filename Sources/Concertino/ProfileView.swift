@@ -6,8 +6,8 @@ struct ProfileTokenAmount: View {
     let unit: String?
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(verbatim: amount).font(.system(size: 32, weight: .medium)).monospacedDigit()
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text(verbatim: amount).font(.system(size: 28, weight: .medium)).monospacedDigit()
                 .lineLimit(1).allowsTightening(true).minimumScaleFactor(0.65)
             if let unit {
                 Text(verbatim: unit).font(.callout).foregroundStyle(.secondary)
@@ -20,7 +20,10 @@ struct ProfileTokenAmount: View {
 struct ProfileView: View {
     @Environment(\.appLanguage) private var lang
     let agent: Agent
+    var availableWidth: CGFloat = 0
     @EnvironmentObject private var store: AppStore
+
+    private var twoColumns: Bool { availableWidth >= DesignTokens.profileTwoColumnBreakpoint }
 
     var body: some View {
         DetailScrollView {
@@ -28,11 +31,12 @@ struct ProfileView: View {
                 let now = store.library.refreshed
                 let projects = store.projectsByAgent[agent] ?? []
                 let recent = store.recentSessionsByAgent[agent] ?? []
-                VStack(alignment: .leading, spacing: 18) {
-                    VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
                         DetailPageTitle(title: agent.name, icon: AgentIcon.image(for: agent), iconStyle: .primary)
+                        Spacer(minLength: 8)
                         Text(lang.text("%@ sessions  ·  %@ current projects", lang.number(profile.sessions), lang.number(projects.count)))
-                            .font(.system(size: 13)).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                     if !profile.available {
                         SectionCard {
@@ -40,55 +44,181 @@ struct ProfileView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    SectionCard {
-                        HStack(spacing: 24) {
-                            metric(profile, label: "Today", since: Calendar.current.startOfDay(for: now),
-                                   through: now, includingStart: true)
-                            Rectangle().fill(Surface.rule).frame(width: 1, height: 48)
-                            metric(profile, label: "Last 7 Days", since: now.addingTimeInterval(-7 * 86_400), through: now)
-                        }
-                    }
-                    SectionCard {
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack(spacing: 8) {
-                                Text(lang.text("Usage windows")).font(.headline)
-                                if (agent == .antigravity && store.refreshingGeminiQuota) || (agent == .codex && store.refreshingCodexQuota) {
-                                    ProgressView().controlSize(.mini)
+                    if twoColumns {
+                        HStack(alignment: .top, spacing: 14) {
+                            VStack(spacing: 14) {
+                                tokenMetricsCard(profile, now: now)
+                                usageWindowsCard
+                                if !projects.isEmpty {
+                                    projectsCard(projects)
                                 }
                             }
-                            AgentQuotaRows(agent: agent)
-                        }
-                    }
-                    SectionCard {
-                        TokenActivityGrid(activity: store.activity[agent] ?? TokenActivity(asOf: now), tint: store.profileColor(for: agent))
-                            .task(id: now) { store.loadActivity(for: agent) }
-                    }
-                    if !recent.isEmpty {
-                        SectionCard {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(lang.text("Recent sessions")).font(.headline)
-                                ForEach(Array(recent.enumerated()), id: \.element.id) { index, session in
-                                    if index > 0 { Divider().opacity(0.45) }
-                                    Button { store.show(session, fromProfile: true) } label: {
-                                        SessionRow(session: session, showAgent: false)
-                                    }.buttonStyle(.plain)
+                            .frame(width: min(max(340, availableWidth * 0.44), 450), alignment: .top)
+                            VStack(spacing: 14) {
+                                activityCard(now: now)
+                                if !recent.isEmpty {
+                                    recentSessionsCard(recent)
                                 }
+                                incompleteCard(profile)
                             }
+                            .frame(maxWidth: .infinity, alignment: .top)
                         }
-                    }
-                    if !profile.issues.isEmpty || profile.unattributed > 0 {
-                        SectionCard {
-                            DisclosureGroup(lang.text("Some usage records are incomplete")) {
-                                VStack(alignment: .leading) {
-                                    ForEach(profile.issues, id: \.self) { Text(lang.diagnostic($0)) }
-                                    if profile.unattributed > 0 { Text(lang.text("%@ tokens have no timestamp.", lang.number(profile.unattributed))) }
-                                }.font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                            }
+                    } else {
+                        VStack(spacing: 14) {
+                            tokenMetricsCard(profile, now: now)
+                            usageWindowsCard
+                            activityCard(now: now)
+                            if !projects.isEmpty { projectsCard(projects) }
+                            if !recent.isEmpty { recentSessionsCard(recent) }
+                            incompleteCard(profile)
                         }
                     }
                 }
                 .frame(maxWidth: DesignTokens.contentMaxWidth, alignment: .leading)
-                .padding(.horizontal, DetailLayout.pageInset).padding(.top, DetailLayout.pageTopInset).padding(.bottom, 32).frame(maxWidth: .infinity)
+                .padding(.horizontal, DetailLayout.pageInset).padding(.top, DetailLayout.pageTopInset).padding(.bottom, 28)
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private func tokenMetricsCard(_ profile: Profile, now: Date) -> some View {
+        let activity = store.activity[agent]
+        let last7Days = activity.map { act in act.dates.filter { $0 <= act.today }.suffix(7) } ?? []
+        let activeDays7 = activity.map { act in last7Days.filter { act.tokens[$0, default: 0] > 0 }.count }
+        let peakEntry = activity?.tokens.max(by: { $0.value < $1.value })
+        return SectionCard {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 18) {
+                    metric(profile, label: "Today", since: Calendar.current.startOfDay(for: now),
+                           through: now, includingStart: true)
+                    Rectangle().fill(Surface.rule).frame(width: 1, height: 42)
+                    metric(profile, label: "Last 7 Days", since: now.addingTimeInterval(-7 * 86_400), through: now)
+                }
+                if let activeDays7, let peakEntry, peakEntry.value > 0 {
+                    Divider().opacity(0.45)
+                    HStack(spacing: 12) {
+                        HStack(spacing: 4) {
+                            Text(lang.text("Active days (7d)")).lineLimit(1)
+                            Text(verbatim: "\(activeDays7)/7").fontWeight(.medium).foregroundStyle(.primary).monospacedDigit()
+                        }
+                        Spacer(minLength: 6)
+                        HStack(spacing: 4) {
+                            Text(lang.text("Peak day")).lineLimit(1)
+                            Text(verbatim: peakEntry.value.formatted(.number.notation(.compactName).locale(lang.locale)))
+                                .fontWeight(.medium).foregroundStyle(.primary).monospacedDigit()
+                        }
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var usageWindowsCard: some View {
+        SectionCard {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Text(lang.text("Usage windows")).font(.headline)
+                    if (agent == .antigravity && store.refreshingGeminiQuota) || (agent == .codex && store.refreshingCodexQuota) {
+                        ProgressView().controlSize(.mini)
+                    }
+                }
+                AgentQuotaRows(agent: agent)
+            }
+        }
+    }
+
+    private func activityCard(now: Date) -> some View {
+        SectionCard {
+            TokenActivityGrid(activity: store.activity[agent] ?? TokenActivity(asOf: now), tint: store.profileColor(for: agent))
+                .task(id: now) { store.loadActivity(for: agent) }
+        }
+    }
+
+    private func projectsCard(_ projects: [Project]) -> some View {
+        let activeFilter = SessionFilter()
+        let shown = Array(projects.prefix(5))
+        return SectionCard {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Text(lang.text("Projects")).font(.headline)
+                    Spacer()
+                    Text(lang.number(projects.count))
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+                ForEach(Array(shown.enumerated()), id: \.element.id) { index, project in
+                    if index > 0 { Divider().opacity(0.4) }
+                    let connected = store.projectLinks[project.path] == .connected
+                    let count = project.sessions.filter { $0.agent == agent && activeFilter.matches($0) }.count
+                    Button { store.select(.project(project.path)) } label: {
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(connected ? Color.green : Color.secondary.opacity(0.32))
+                                .frame(width: 6, height: 6)
+                            Text(verbatim: project.name).font(.callout).foregroundStyle(.primary).lineLimit(1)
+                            Spacer(minLength: 6)
+                            Text(lang.text("%@ active", lang.number(count)))
+                                .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                            Image(systemName: "chevron.forward").font(.system(size: 9)).foregroundStyle(.tertiary)
+                        }
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(displayPath(project.path))
+                }
+            }
+        }
+    }
+
+    private func recentSessionsCard(_ recent: [Session]) -> some View {
+        SectionCard {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(lang.text("Recent sessions")).font(.headline)
+                ForEach(Array(recent.enumerated()), id: \.element.id) { index, session in
+                    if index > 0 { Divider().opacity(0.45) }
+                    let hasLink = !store.linked(to: session).isEmpty
+                    let projectLabel = session.roots.first.map { URL(fileURLWithPath: $0).lastPathComponent }
+                    Button { store.show(session, fromProfile: true) } label: {
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title)
+                                    .font(.callout).foregroundStyle(.primary).lineLimit(1)
+                                if projectLabel != nil || hasLink {
+                                    HStack(spacing: 6) {
+                                        if let projectLabel {
+                                            Text(verbatim: projectLabel).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                        }
+                                        if hasLink {
+                                            Label(lang.text("Linked"), systemImage: "link")
+                                                .font(.caption2).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(minLength: 6)
+                            Text(lang.timestamp(session.updated))
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            Image(systemName: "chevron.forward").font(.caption2).foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
+                        }
+                        .padding(.vertical, 3)
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func incompleteCard(_ profile: Profile) -> some View {
+        if !profile.issues.isEmpty || profile.unattributed > 0 {
+            SectionCard {
+                DisclosureGroup(lang.text("Some usage records are incomplete")) {
+                    VStack(alignment: .leading) {
+                        ForEach(profile.issues, id: \.self) { Text(lang.diagnostic($0)) }
+                        if profile.unattributed > 0 { Text(lang.text("%@ tokens have no timestamp.", lang.number(profile.unattributed))) }
+                    }.font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         }
     }
@@ -102,8 +232,8 @@ struct ProfileView: View {
         let amount = tokens.formatted(.number.notation(.compactName).locale(lang.locale))
         let tokenLabel = lang.tokens(tokens)
         let usage = unknown ? lang.text("Unavailable") : (isLowerBound ? lang.text("At least %@", tokenLabel) : tokenLabel)
-        return VStack(alignment: .leading, spacing: 9) {
-            Text(lang.text(label)).font(.callout).foregroundStyle(.secondary)
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(lang.text(label)).font(.caption).foregroundStyle(.secondary)
             if isLowerBound {
                 let compactLabel = lang.text(tokens == 1 ? "%@ token" : "%@ tokens", amount)
                 ProfileTokenAmount(amount: lang.text("At least %@", compactLabel), unit: nil)

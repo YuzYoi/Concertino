@@ -288,3 +288,14 @@
 "Syncing" = "同步中";
 "Completed" = "已完成";
 "Unconfirmed" = "待确认";
+"Idle" = "空闲";
+"%@ connected" = "%@ 个已连接";
+"%@ linked pairs" = "%@ 组已关联";
+"%@ sessions" = "%@ 个会话";
+"Open IP to check" = "打开 IP 页面检测";
+"%@ servers · %@" = "%@ 台服务器 · %@";
+"No VPS configured" = "暂未配置 VPS";
+"Active days (7d)" = "近 7 天活跃";
+"Peak day" = "单日峰值";
+"Linked" = "已关联";
+"Median %@ ms · %@/%@ fast" = "中位 %@ ms · %@/%@ 较快";

@@ -11,7 +11,7 @@ struct LiveLoopsCard: View {
 
     var body: some View {
         SectionCard {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: loops.isEmpty ? 8 : 12) {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.trianglehead.2.clockwise.rotate.90")
                         .font(.system(size: 13, weight: .semibold))
@@ -24,19 +24,17 @@ struct LiveLoopsCard: View {
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.green)
                         }
-                        .padding(.horizontal, 8).padding(.vertical, 2)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
                         .background(Color.green.opacity(0.12), in: Capsule())
                     }
                     Spacer()
-                    if !loops.isEmpty {
-                        Text(lang.text("Last 24 hours"))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+                    Text(lang.text(loops.isEmpty ? "Idle" : "Last 24 hours"))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
 
                 if loops.isEmpty {
                     Text(lang.text("No recent Codex and Antigravity handoffs. Ask either agent in a connected project to start or continue a chat in the other."))
-                        .font(.callout).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else if activeCount > 0 {
                     TimelineView(.periodic(from: .now, by: 1)) { clock in

@@ -1,18 +1,20 @@
 import SwiftUI
 
 enum DesignTokens {
-    static let defaultWindowSize = NSSize(width: 1040, height: 700)
+    static let defaultWindowSize = NSSize(width: 1080, height: 720)
     static let minimumWindowSize = NSSize(width: 720, height: 520)
 
-    static let railExpandedWidth: CGFloat = 224
+    static let railExpandedWidth: CGFloat = 220
     static let railCompactWidth: CGFloat = 82
-    static let masterListWidth: CGFloat = 296
-    static let splitDetailBreakpoint: CGFloat = 700
-    static let twoColumnBreakpoint: CGFloat = 740
-    static let contentMaxWidth: CGFloat = 960
+    static let masterListWidth: CGFloat = 290
+    static let splitDetailBreakpoint: CGFloat = 680
+    static let twoColumnBreakpoint: CGFloat = 720
+    static let profileTwoColumnBreakpoint: CGFloat = 780
+    static let networkTwoColumnBreakpoint: CGFloat = 820
+    static let contentMaxWidth: CGFloat = 1040
 
-    static let cardRadius: CGFloat = 12
-    static let cardPadding: CGFloat = 16
+    static let cardRadius: CGFloat = 11
+    static let cardPadding: CGFloat = 14
     static let controlRadius: CGFloat = 8
 }
 

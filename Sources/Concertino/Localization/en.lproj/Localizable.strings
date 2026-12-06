@@ -288,3 +288,14 @@
 "Syncing" = "Syncing";
 "Completed" = "Completed";
 "Unconfirmed" = "Unconfirmed";
+"Idle" = "Idle";
+"%@ connected" = "%@ connected";
+"%@ linked pairs" = "%@ linked pairs";
+"%@ sessions" = "%@ sessions";
+"Open IP to check" = "Open IP to check";
+"%@ servers · %@" = "%@ servers · %@";
+"No VPS configured" = "No VPS configured";
+"Active days (7d)" = "Active days (7d)";
+"Peak day" = "Peak day";
+"Linked" = "Linked";
+"Median %@ ms · %@/%@ fast" = "Median %@ ms · %@/%@ fast";

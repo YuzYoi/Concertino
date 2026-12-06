@@ -19,6 +19,7 @@ public struct Session: Identifiable, Hashable, Sendable {
     public let projectID: String?
     public internal(set) var sourceFile: URL
     public internal(set) var isProjectless = false
+    public var isHeadlessExec = false
     var antigravityOrigin: AntigravitySource.Origin? = nil
     var antigravityMeteringFile: URL? = nil
     var meteringFile: URL { antigravityMeteringFile ?? sourceFile }
@@ -65,7 +66,7 @@ public struct SessionFilter: Equatable, Sendable {
         guard (agent == nil || agent == session.agent), (includesSubagents || !session.isChild),
               (includesAntigravityCLI || !session.isAntigravityCLI) else { return false }
         switch status {
-        case .active: return !session.archived && !session.isSideChat
+        case .active: return !session.archived && !session.isSideChat && !session.isHeadlessExec
         case .archived: return session.archived
         case .all: return true
         }

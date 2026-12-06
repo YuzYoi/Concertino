@@ -300,24 +300,27 @@ struct SessionDetail: View {
                 let linked = store.linked(to: session)
                 if session.canLink || !linked.isEmpty {
                     let hasCandidates = !store.library.linkCandidates(for: session.id).isEmpty
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text(lang.text("Linked sessions")).font(.headline)
-                            Spacer()
-                            if hasCandidates {
-                                Button(lang.text("Link a session…")) { choosing = true }.controlSize(.small)
+                    SectionCard(padding: 12) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Label(lang.text("Linked sessions"), systemImage: "link").font(.headline)
+                                Spacer()
+                                if hasCandidates {
+                                    Button(lang.text("Link a session…")) { choosing = true }.controlSize(.small)
+                                }
                             }
-                        }
-                        if linked.isEmpty {
-                            Text(lang.text(hasCandidates ? "Link a conversation to share its title and link with the other agent." :
-                                           "No active main sessions from the other agent in this project."))
-                                .font(.callout).foregroundStyle(.secondary)
-                        } else {
-                            ForEach(linked) { other in
-                                Button { store.show(other) } label: { SessionRow(session: other) }.buttonStyle(.plain)
-                                    .contextMenu {
-                                        Button(lang.text("Unlink session")) { store.setLinked(false, between: session, and: other) }
-                                    }
+                            if linked.isEmpty {
+                                Text(lang.text(hasCandidates ? "Link a conversation to share its title and link with the other agent." :
+                                               "No active main sessions from the other agent in this project."))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            } else {
+                                ForEach(Array(linked.enumerated()), id: \.element.id) { index, other in
+                                    if index > 0 { Divider().opacity(0.45) }
+                                    Button { store.show(other) } label: { SessionRow(session: other) }.buttonStyle(.plain)
+                                        .contextMenu {
+                                            Button(lang.text("Unlink session")) { store.setLinked(false, between: session, and: other) }
+                                        }
+                                }
                             }
                         }
                     }
@@ -344,7 +347,7 @@ struct SessionDetail: View {
                         }
                     }
                 } else { ProgressView().controlSize(.small) }
-            }.frame(maxWidth: 760, alignment: .leading).padding(.horizontal, 26).padding(.vertical, 22)
+            }.frame(maxWidth: 720, alignment: .leading).padding(.horizontal, 24).padding(.vertical, 18)
                 .frame(maxWidth: .infinity)
         }
         .sheet(isPresented: $choosing) { PairPicker(session: session) }
