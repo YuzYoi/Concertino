@@ -33,7 +33,7 @@ struct NetworkPage<Actions: View, Content: View>: View {
         DetailScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 NetworkHeading(pageTitle: true) {
-                    DetailPageTitle(title: destination.rawValue, icon: Image(systemName: destination.symbol))
+                    DetailPageTitle(title: destination.rawValue, symbol: destination.symbol)
                 } actions: {
                     actions().frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
                 }
@@ -159,6 +159,7 @@ struct IPAddressBlock: View {
                         }
                     } label: {
                         Image(systemName: "arrow.left.arrow.right")
+                            .font(.system(size: DesignTokens.headerIconSize, weight: .medium))
                     }
                         .accessibilityLabel(lang.text("Switch exit address")).help(lang.text("Switch exit address"))
                 }
@@ -166,7 +167,7 @@ struct IPAddressBlock: View {
                     showingEvidence.toggle()
                 } label: {
                     Image(systemName: "info.circle")
-                        .font(.system(size: 14))
+                        .font(.system(size: DesignTokens.headerIconSize, weight: .medium))
                 }
                 .disabled(assessment == nil)
                 .accessibilityLabel(lang.text("IP evidence")).help(lang.text("IP evidence"))

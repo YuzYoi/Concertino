@@ -83,7 +83,7 @@ struct UsageOverview: View {
 
     private var headerBar: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            DetailPageTitle(title: lang.text("Overview"), icon: Image(systemName: Self.symbol))
+            DetailPageTitle(title: lang.text("Overview"), symbol: Self.symbol)
             Spacer(minLength: 8)
             if store.ready {
                 HStack(spacing: 8) {

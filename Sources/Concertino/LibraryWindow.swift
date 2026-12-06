@@ -11,17 +11,33 @@ enum DetailLayout {
 
 struct DetailPageTitle: View {
     let title: String
-    let icon: Image
+    let icon: AppIconSource
     var iconStyle: HierarchicalShapeStyle = .secondary
+
+    init(title: String, symbol: String, iconStyle: HierarchicalShapeStyle = .secondary) {
+        self.title = title
+        self.icon = .symbol(symbol)
+        self.iconStyle = iconStyle
+    }
+
+    init(title: String, agent: Agent, iconStyle: HierarchicalShapeStyle = .primary) {
+        self.title = title
+        self.icon = .agent(agent)
+        self.iconStyle = iconStyle
+    }
 
     var body: some View {
         HStack(spacing: 10) {
-            icon.resizable().scaledToFit()
-                .frame(width: 22, height: 22)
-                .foregroundStyle(iconStyle)
-                .accessibilityHidden(true)
+            OpticalIcon(
+                source: icon,
+                symbolSize: DesignTokens.pageTitleSymbolSize,
+                agentSize: DesignTokens.pageTitleAgentSize,
+                weight: .medium,
+                boxSize: 24
+            )
+            .foregroundStyle(iconStyle)
             Text(verbatim: title)
-                .font(.system(size: 28, weight: .semibold))
+                .font(.system(size: 26, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
         }
     }
@@ -144,14 +160,18 @@ struct LibrarySearchField: View {
 
     var body: some View {
         let field = HStack(spacing: 7) {
-            Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true)
+            Image(systemName: symbol)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 15)
+                .accessibilityHidden(true)
             TextField("", text: $text, prompt: prompt.map { Text(verbatim: lang.text($0)) })
                 .textFieldStyle(.plain).focused($focused).accessibilityLabel(lang.text(label))
             if !text.isEmpty {
                 Button { text = ""; focused = true } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(lang.text("Clear search"))
             }
-        }.font(.system(size: 12))
+        }.font(.system(size: 12.5))
             .padding(.horizontal, 10).frame(height: 30).help(lang.text(label))
         field
             .background {
@@ -167,7 +187,7 @@ struct LibrarySearchField: View {
 }
 
 private struct RailIconButton: View {
-    let icon: Image
+    let icon: AppIconSource
     let label: String
     var badgeColor: Color? = nil
     var selected = false
@@ -177,23 +197,28 @@ private struct RailIconButton: View {
 
     var body: some View {
         Button(action: action) {
-            icon.resizable().interpolation(.high).scaledToFit()
-                .frame(width: 16, height: 16)
-                .foregroundStyle(selected ? Color.primary : .secondary)
-                .frame(width: 44, height: 34)
-                .overlay(alignment: .topTrailing) {
-                    if let badgeColor {
-                        Circle().fill(badgeColor).frame(width: 6, height: 6)
-                            .offset(x: -8, y: 6)
-                    }
+            OpticalIcon(
+                source: icon,
+                symbolSize: DesignTokens.railSymbolSize,
+                agentSize: DesignTokens.railAgentSize,
+                weight: .medium,
+                boxSize: 18
+            )
+            .foregroundStyle(selected ? Color.primary : .secondary)
+            .frame(width: 44, height: 34)
+            .overlay(alignment: .topTrailing) {
+                if let badgeColor {
+                    Circle().fill(badgeColor).frame(width: 6, height: 6)
+                        .offset(x: -8, y: 6)
                 }
-                .background {
-                    RoundedRectangle(cornerRadius: DesignTokens.controlRadius, style: .continuous)
-                        .fill(selected ? Surface.selection : hovered ? Color.primary.opacity(0.05) : .clear)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: selected)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
-                }
-                .contentShape(Rectangle())
+            }
+            .background {
+                RoundedRectangle(cornerRadius: DesignTokens.controlRadius, style: .continuous)
+                    .fill(selected ? Surface.selection : hovered ? Color.primary.opacity(0.05) : .clear)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: selected)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
@@ -247,7 +272,7 @@ private struct CompactProjectBadge: View {
 }
 
 private struct RailButton<Content: View>: View {
-    let icon: Image
+    let icon: AppIconSource
     var connected = false
     var selected = false
     let action: () -> Void
@@ -257,17 +282,21 @@ private struct RailButton<Content: View>: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                icon.resizable().interpolation(.high).scaledToFit()
-                    .frame(width: 16, height: 16)
-                    .frame(width: 18, height: 18)
-                    .overlay(alignment: .bottomTrailing) {
-                        if connected {
-                            Circle().fill(.green).frame(width: 6, height: 6)
-                                .background(Circle().stroke(Surface.paper, lineWidth: 2))
-                                .offset(x: 1, y: 1)
-                        }
+                OpticalIcon(
+                    source: icon,
+                    symbolSize: DesignTokens.railSymbolSize,
+                    agentSize: DesignTokens.railAgentSize,
+                    weight: .medium,
+                    boxSize: 18
+                )
+                .foregroundStyle(selected ? Color.primary : .secondary)
+                .overlay(alignment: .bottomTrailing) {
+                    if connected {
+                        Circle().fill(.green).frame(width: 6, height: 6)
+                            .background(Circle().stroke(Surface.paper, lineWidth: 2))
+                            .offset(x: 1, y: 1)
                     }
-                    .accessibilityHidden(true)
+                }
                 content()
                 Spacer(minLength: 0)
             }
@@ -365,7 +394,7 @@ struct LibraryView: View {
 
     private var refreshGlyph: some View {
         Image(systemName: "arrow.clockwise")
-            .font(.system(size: 13))
+            .font(.system(size: DesignTokens.headerIconSize, weight: .medium))
             // Center the circular stroke inside the button before rotating it.
             .offset(y: -1)
             .frame(width: 18, height: 18)
@@ -417,7 +446,7 @@ struct LibraryView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 3) {
                     if searching.isEmpty {
-                        RailButton(icon: Image(systemName: UsageOverview.symbol), connected: store.hasActiveAgentLoop,
+                        RailButton(icon: .symbol(UsageOverview.symbol), connected: store.hasActiveAgentLoop,
                                    selected: store.route == .overview, action: { store.select(.overview) }) {
                             HStack(spacing: 6) {
                                 Text(lang.text("Overview"))
@@ -434,7 +463,7 @@ struct LibraryView: View {
                         .padding(.top, 2)
                         section("Usage")
                         ForEach(Agent.allCases, id: \.self) { agent in
-                            RailButton(icon: AgentIcon.image(for: agent), selected: store.route == .profile(agent) && store.trail.isEmpty,
+                            RailButton(icon: .agent(agent), selected: store.route == .profile(agent) && store.trail.isEmpty,
                                        action: { store.select(.profile(agent)) }) {
                                 Text(agent.name)
                             }
@@ -443,7 +472,7 @@ struct LibraryView: View {
                     if searching.isEmpty || !matchingProjects.isEmpty { section("Projects") }
                     ForEach(matchingProjects) { project in
                         let connected = store.projectLinks[project.path] == .connected
-                        RailButton(icon: Image(systemName: "folder"), connected: connected, selected: store.route == .project(project.path),
+                        RailButton(icon: .symbol("folder"), connected: connected, selected: store.route == .project(project.path),
                                    action: { store.select(.project(project.path)) }) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(project.name).lineLimit(1)
@@ -455,7 +484,7 @@ struct LibraryView: View {
                             .accessibilityValue(connected ? lang.text("Connected") : "")
                     }
                     if showsChats {
-                        RailButton(icon: Image(systemName: "bubble.left.and.bubble.right"), selected: store.route == .chats,
+                        RailButton(icon: .symbol("bubble.left.and.bubble.right"), selected: store.route == .chats,
                                    action: { store.select(.chats) }) {
                             Text(lang.text("Chats"))
                         }
@@ -463,7 +492,7 @@ struct LibraryView: View {
                     if searching.isEmpty {
                         section("Network")
                         ForEach(NetworkDestination.allCases, id: \.self) { destination in
-                            RailButton(icon: Image(systemName: destination.symbol), selected: store.route == destination.route,
+                            RailButton(icon: .symbol(destination.symbol), selected: store.route == destination.route,
                                        action: { store.select(destination.route) }) {
                                 Text(verbatim: destination.rawValue)
                             }
@@ -472,7 +501,7 @@ struct LibraryView: View {
                     if !matchingSessions.isEmpty {
                         section("Sessions")
                         ForEach(matchingSessions) { session in
-                            RailButton(icon: Image(systemName: "bubble.left"), action: { store.openInLibrary(session.id) }) {
+                            RailButton(icon: .symbol("bubble.left"), action: { store.openInLibrary(session.id) }) {
                                 Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title).lineLimit(1)
                                 if session.isAntigravityCLI { Text("CLI").font(.caption2).foregroundStyle(.secondary) }
                             }
@@ -484,7 +513,7 @@ struct LibraryView: View {
                     }
                 }.padding(.horizontal, 8)
             }
-            RailButton(icon: Image(systemName: "gearshape"), action: { store.settingsPresented = true }) {
+            RailButton(icon: .symbol("gearshape"), action: { store.settingsPresented = true }) {
                 Text(lang.text("Settings"))
             }
             .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 11)
@@ -504,21 +533,21 @@ struct LibraryView: View {
                 .padding(.top, 48).padding(.bottom, 10)
             ScrollView(.vertical) {
                 VStack(spacing: 4) {
-                    RailIconButton(icon: Image(systemName: UsageOverview.symbol),
+                    RailIconButton(icon: .symbol(UsageOverview.symbol),
                                    label: lang.text("Overview"),
                                    badgeColor: store.hasActiveAgentLoop ? .green : nil,
                                    selected: store.route == .overview && store.trail.isEmpty) {
                         store.select(.overview)
                     }
                     ForEach(Agent.allCases, id: \.self) { agent in
-                        RailIconButton(icon: AgentIcon.image(for: agent),
+                        RailIconButton(icon: .agent(agent),
                                        label: agent.name,
                                        selected: store.route == .profile(agent) && store.trail.isEmpty) {
                             store.select(.profile(agent))
                         }
                     }
                     Divider().frame(width: 24).padding(.vertical, 4)
-                    RailIconButton(icon: Image(systemName: "folder"),
+                    RailIconButton(icon: .symbol("folder"),
                                    label: lang.text("Projects"),
                                    selected: projectSelected && !connectedProjects.contains(where: { store.route == .project($0.path) })) {
                         showProjectsPopover.toggle()
@@ -531,14 +560,14 @@ struct LibraryView: View {
                             store.select(.project(project.path))
                         }
                     }
-                    RailIconButton(icon: Image(systemName: "bubble.left.and.bubble.right"),
+                    RailIconButton(icon: .symbol("bubble.left.and.bubble.right"),
                                    label: lang.text("Chats"),
                                    selected: store.route == .chats && store.trail.isEmpty) {
                         store.select(.chats)
                     }
                     Divider().frame(width: 24).padding(.vertical, 4)
                     ForEach(NetworkDestination.allCases, id: \.self) { destination in
-                        RailIconButton(icon: Image(systemName: destination.symbol),
+                        RailIconButton(icon: .symbol(destination.symbol),
                                        label: destination.rawValue,
                                        selected: store.route == destination.route) {
                             store.select(destination.route)
@@ -548,7 +577,7 @@ struct LibraryView: View {
                 .padding(.horizontal, 8)
             }
             .scrollIndicators(.never)
-            RailIconButton(icon: Image(systemName: "gearshape"), label: lang.text("Settings")) {
+            RailIconButton(icon: .symbol("gearshape"), label: lang.text("Settings")) {
                 store.settingsPresented = true
             }
             .padding(.bottom, 10)
@@ -568,7 +597,7 @@ struct LibraryView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(store.library.projects) { project in
                             let connected = store.projectLinks[project.path] == .connected
-                            RailButton(icon: Image(systemName: "folder"), connected: connected,
+                            RailButton(icon: .symbol("folder"), connected: connected,
                                        selected: store.route == .project(project.path)) {
                                 showProjectsPopover = false
                                 store.select(.project(project.path))
@@ -626,6 +655,7 @@ struct LibraryView: View {
                     if store.canGoBack {
                         HeaderIconButton(action: store.back) {
                             Image(systemName: "chevron.backward")
+                                .font(.system(size: DesignTokens.headerIconSize, weight: .medium))
                         }
                         .keyboardShortcut("[", modifiers: .command)
                         .help(lang.text("Back") + " ⌘[").accessibilityLabel(lang.text("Back"))

@@ -1,4 +1,5 @@
 import SwiftUI
+import ConcertinoCore
 
 enum DesignTokens {
     static let defaultWindowSize = NSSize(width: 1080, height: 720)
@@ -16,6 +17,42 @@ enum DesignTokens {
     static let cardRadius: CGFloat = 14
     static let cardPadding: CGFloat = 15
     static let controlRadius: CGFloat = 8
+
+    static let headerIconSize: CGFloat = 13.5
+    static let railSymbolSize: CGFloat = 14.5
+    static let railAgentSize: CGFloat = 15.5
+    static let pageTitleSymbolSize: CGFloat = 20
+    static let pageTitleAgentSize: CGFloat = 22
+    static let chevronSize: CGFloat = 10
+}
+
+/// Renders either an SF Symbol at native optical stroke weight (never stretched via .resizable())
+/// or an Agent vector mark scaled cleanly to match.
+enum AppIconSource {
+    case symbol(String)
+    case agent(Agent)
+}
+
+struct OpticalIcon: View {
+    let source: AppIconSource
+    var symbolSize: CGFloat
+    var agentSize: CGFloat
+    var weight: Font.Weight = .medium
+    var boxSize: CGFloat
+
+    var body: some View {
+        Group {
+            switch source {
+            case .symbol(let name):
+                Image(systemName: name)
+                    .font(.system(size: symbolSize, weight: weight))
+            case .agent(let agent):
+                AgentIcon(agent: agent, size: agentSize)
+            }
+        }
+        .frame(width: boxSize, height: boxSize)
+        .accessibilityHidden(true)
+    }
 }
 
 extension Surface {

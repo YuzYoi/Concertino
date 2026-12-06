@@ -33,7 +33,7 @@ struct ProfileView: View {
                 let recent = store.recentSessionsByAgent[agent] ?? []
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        DetailPageTitle(title: agent.name, icon: AgentIcon.image(for: agent), iconStyle: .primary)
+                        DetailPageTitle(title: agent.name, agent: agent)
                         Spacer(minLength: 8)
                         Text(lang.text("%@ sessions  ·  %@ current projects", lang.number(profile.sessions), lang.number(projects.count)))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)

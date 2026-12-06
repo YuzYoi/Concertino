@@ -86,6 +86,7 @@ struct NetworkVPSView: View {
         NetworkPage(destination: .vps) {
             HeaderIconButton { editor = .add } label: {
                 Image(systemName: "plus")
+                    .font(.system(size: DesignTokens.headerIconSize, weight: .medium))
             }
             .help(lang.text("Add VPS")).accessibilityLabel(lang.text("Add VPS"))
         } content: {

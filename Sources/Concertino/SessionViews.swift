@@ -91,8 +91,8 @@ struct SessionListView: View {
             }
         } label: {
             Image(systemName: "line.3.horizontal.decrease")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(filter.wrappedValue == SessionFilter() ? Color.primary : Color.accentColor)
+                .font(.system(size: DesignTokens.headerIconSize, weight: .medium))
+                .foregroundStyle(filter.wrappedValue == SessionFilter() ? Color.secondary : Color.accentColor)
         }
         .help(lang.text("Filter"))
         .accessibilityLabel(lang.text("Filter"))
@@ -115,20 +115,26 @@ struct SessionListView: View {
         let activeID = store.selectedSessions[route]
         let selected = rows.first(where: { $0.id == activeID }) ?? rows.first
         return HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 12) {
-                VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
-                        Image(systemName: project == nil ? "bubble.left.and.bubble.right" : "folder")
-                            .font(.system(size: 16, weight: .semibold)).foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
+                        OpticalIcon(
+                            source: .symbol(project == nil ? "bubble.left.and.bubble.right" : "folder"),
+                            symbolSize: 15.5,
+                            agentSize: 16,
+                            weight: .medium,
+                            boxSize: 20
+                        )
+                        .foregroundStyle(.secondary)
                         Text(verbatim: project?.name ?? lang.text("Chats"))
-                            .font(.title3.weight(.semibold)).lineLimit(1)
+                            .font(.system(size: 18, weight: .semibold)).lineLimit(1)
                     }
                     if let project, !project.path.isEmpty {
                         Text(displayPath(project.path)).font(.caption).foregroundStyle(.secondary)
                             .lineLimit(1).truncationMode(.middle).help(displayPath(project.path))
                     } else if project == nil {
                         Text(lang.text("Conversations outside projects")).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                 }
                 if let project, !project.path.isEmpty {
@@ -136,9 +142,9 @@ struct SessionListView: View {
                 } else {
                     SessionAgentBadges(agents: agents)
                 }
-                HStack(spacing: 7) {
+                HStack(spacing: 8) {
                     LibrarySearchField(label: project == nil ? "Search Chats by title or ID" : "Search this project by session title or ID",
-                                       symbol: "text.magnifyingglass", prompt: "Search this list", text: search, focused: $searchFocused)
+                                       symbol: "magnifyingglass", prompt: "Search this list", text: search, focused: $searchFocused)
                     filterMenu
                 }
                 Divider()
@@ -187,7 +193,7 @@ struct SessionListView: View {
             VStack(alignment: .leading, spacing: 6) {
                 DetailPageTitle(
                     title: project?.name ?? lang.text("Chats"),
-                    icon: Image(systemName: project == nil ? "bubble.left.and.bubble.right" : "folder")
+                    symbol: project == nil ? "bubble.left.and.bubble.right" : "folder"
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if let project, !project.path.isEmpty {
@@ -202,9 +208,9 @@ struct SessionListView: View {
             } else {
                 SessionAgentBadges(agents: agents)
             }
-            HStack(spacing: 7) {
+            HStack(spacing: 8) {
                 LibrarySearchField(label: project == nil ? "Search Chats by title or ID" : "Search this project by session title or ID",
-                                   symbol: "text.magnifyingglass", prompt: "Search this list", text: search, focused: $searchFocused)
+                                   symbol: "magnifyingglass", prompt: "Search this list", text: search, focused: $searchFocused)
                 filterMenu
             }
             .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2 - trailingInset)
