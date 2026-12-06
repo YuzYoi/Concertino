@@ -10,6 +10,7 @@ final class ScoreMotion: NSObject, ObservableObject {
     private var displayAsleep = false
     private var sessionInactive = false
     private var frames: [Int: NSImage] = [:]
+    private var lastRenderedFrame: Int?
     private let frameRate = 30.0
     private let notifications = NSWorkspace.shared.notificationCenter
 
@@ -63,6 +64,7 @@ final class ScoreMotion: NSObject, ObservableObject {
         timer?.invalidate()
         timer = nil
         frames = frames[0].map { [0: $0] } ?? [:]
+        lastRenderedFrame = nil
         if statusButton != nil { drawStatusMark(frame: 0) }
         if elapsed != 0 { elapsed = 0 }
     }
@@ -82,7 +84,8 @@ final class ScoreMotion: NSObject, ObservableObject {
     }
 
     private func drawStatusMark(frame: Int) {
-        guard let statusButton else { return }
+        guard let statusButton, lastRenderedFrame != frame else { return }
+        lastRenderedFrame = frame
         if let image = frames[frame] {
             statusButton.image = image
             return

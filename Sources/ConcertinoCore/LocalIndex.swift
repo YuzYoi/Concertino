@@ -50,6 +50,7 @@ public actor LocalIndex {
     public func scan(now: Date = Date()) -> Library {
         let since = now.addingTimeInterval(-7 * 86400)
         let historyStart = now.addingTimeInterval(-183 * 86400)
+        let cacheRetention = now.addingTimeInterval(-TimeInterval(TokenActivity.historyWeeks) * 7 * 86400)
         var library = Library(refreshed: now), registered: [String: Set<Agent>] = [:]
         var retained: Set<URL> = []
         for agent in Agent.allCases {
@@ -74,7 +75,7 @@ public actor LocalIndex {
                 // The rollout or SQLite WAL can receive new usage before the session index catches up.
                 let lastEvidence = min(now, max(session.updated, stamp.lastWrite))
                 let recent = lastEvidence >= since
-                if session.updated >= historyStart, cache[file] != nil { retained.insert(file) }
+                if session.updated >= cacheRetention, cache[file] != nil { retained.insert(file) }
                 if recent || (agent == .antigravity && session.updated >= historyStart) {
                     retained.insert(file)
                     do {
@@ -83,7 +84,7 @@ public actor LocalIndex {
                         else {
                             switch agent {
                             case .codex:
-                                entry = Entry(stamp: stamp, meter: try CodexSource.usage(in: session), created: session.created)
+                                entry = Entry(stamp: stamp, meter: try activityFiles.read(session, stamp: stamp), created: session.created)
                             case .antigravity:
                                 let db = try ReadDatabase(file)
                                 entry = Entry(stamp: stamp, meter: recent ? try AntigravitySource.usage(in: db) : nil,

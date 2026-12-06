@@ -6,10 +6,8 @@ enum SiteIcons {
         let monochrome: Set<String> = ["chatgpt", "github"]
         var images: [String: NSImage] = [:]
         for site in NetworkDiagnostics.sites {
-            func url(in bundle: Bundle) -> URL? {
-                bundle.url(forResource: site.id, withExtension: "png", subdirectory: "Marks/Sites")
-            }
-            if let file = url(in: .main) ?? url(in: .module), let image = NSImage(contentsOf: file) {
+            if let file = AppResources.bundle.url(forResource: site.id, withExtension: "png", subdirectory: "Marks/Sites"),
+               let image = NSImage(contentsOf: file) {
                 image.isTemplate = monochrome.contains(site.id)
                 images[site.id] = image
             }
@@ -56,10 +54,8 @@ struct WebsiteResponseRow: View {
             HStack(spacing: 3) {
                 Circle().fill(dot).frame(width: 7, height: 7)
                     .overlay { Circle().strokeBorder(.primary.opacity(0.14), lineWidth: 0.5) }
-                Text(verbatim: "9999").monospacedDigit().fixedSize().hidden()
-                    .overlay {
-                        Text(verbatim: elapsed.map(String.init) ?? (finished ? "-" : "…")).monospacedDigit()
-                    }
+                Text(verbatim: elapsed.map(String.init) ?? (finished ? "-" : "…")).monospacedDigit()
+                    .frame(minWidth: 32, alignment: .trailing)
                 Text(verbatim: "ms").opacity(finished || elapsed != nil ? 1 : 0)
             }
             .foregroundStyle(elapsed == nil ? Color.secondary : .primary)

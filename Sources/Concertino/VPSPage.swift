@@ -47,8 +47,9 @@ private struct VPSEditor: View {
 
     private func save() {
         do {
-            let number = UInt16(port)
-            guard port.isEmpty || number != nil else { throw VPSEndpoint.Validation.invalidEndpoint }
+            let trimmedPort = port.trimmingCharacters(in: .whitespacesAndNewlines)
+            let number = UInt16(trimmedPort)
+            guard trimmedPort.isEmpty || number != nil else { throw VPSEndpoint.Validation.invalidEndpoint }
             let target = try VPSEndpoint(name: name, host: host, port: number, user: login)
             if store.save(target, replacing: existing) { dismiss() }
             else { error = "This server already exists." }
@@ -151,6 +152,7 @@ private struct VPSPanel: View {
             VPSRouteDiagram(server: server, plan: diagramPlan,
                             serverRoutes: store.importedRoutes(server, supplementing: diagramPlan), connections: visible && !testing ? connections : nil,
                             applicationRates: visible && !testing ? liveApps : nil,
+                            showsApplicationOutlets: { if case .ssh = diagramPlan { return false }; return true }(),
                             lastReadings: run?.routes ?? [], testing: testing, loss: loss, flow: visible && testing ? store.flow : nil)
             HStack {
                 Text(lang.text("Ping loss")).foregroundStyle(.secondary)
@@ -187,7 +189,7 @@ private struct VPSPanel: View {
                     }
                 }
             }.font(.callout).monospacedDigit()
-            if case .unavailable = plan {
+            if case .unavailable = diagramPlan {
                 Text(lang.text("Could not read the proxy route configuration.")).font(.caption).foregroundStyle(.secondary)
             } else if let issue = run?.transferIssue {
                 Text(lang.text(issue)).font(.caption).foregroundStyle(.secondary)

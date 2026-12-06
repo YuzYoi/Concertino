@@ -136,6 +136,7 @@ struct AgentQuotaRows: View {
 
 private struct QuotaRow: View {
     @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let quota: Quota
     let tint: Color
     let now: Date
@@ -143,16 +144,18 @@ private struct QuotaRow: View {
     var body: some View {
         let expired = quota.hasEnded(at: now)
         let window = lang.quotaWindow(quota.minutes)
+        let heading = quota.displayGroup.isEmpty ? window : "\(quota.displayGroup) · \(window)"
         let remaining = quota.remainingLabel(in: lang, at: now, cached: cached)
         VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Text(quota.displayGroup.isEmpty ? window : "\(quota.displayGroup) · \(window)").font(.callout.weight(.medium))
+                Text(heading).font(.callout.weight(.medium))
                 Spacer()
                 Text(remaining).font(.callout).monospacedDigit()
             }
             ProgressView(value: quota.remainingPercent, total: 100)
                 .progressViewStyle(.linear).tint(expired || cached ? .secondary : tint)
-                .accessibilityLabel(window).accessibilityValue(remaining)
+                .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: quota.remainingPercent)
+                .accessibilityLabel(heading).accessibilityValue(remaining)
             HStack {
                 Text(verbatim: quota.observationLabel(in: lang))
                 Spacer()

@@ -43,7 +43,7 @@ private struct ActivityGridLayout {
 
 private struct ActivityCalendar: View {
     @Environment(\.appLanguage) private var lang
-    @ViewState private var hovered: Int?
+    @Environment(\.colorSchemeContrast) private var contrast
     let activity: TokenActivity
     let tint: Color
     let layout: ActivityGridLayout
@@ -134,8 +134,6 @@ private struct ActivityCalendar: View {
                 }
             }.font(.caption2).foregroundStyle(.secondary)
         }
-        .onDisappear { hovered = nil }
-        .onChange(of: activity.dates.first) { _, _ in hovered = nil }
     }
 
     private func pageButton(earlier: Bool) -> some View {
@@ -151,43 +149,69 @@ private struct ActivityCalendar: View {
     }
 
     private var grid: some View {
-        HStack(spacing: layout.columnPitch - ActivityGridLayout.side) {
-            ForEach(0..<layout.weeks, id: \.self) { week in
-                VStack(spacing: ActivityGridLayout.gap) {
-                    ForEach(0..<7) { weekday in
-                        let index = week * 7 + weekday, day = activity.dates[index]
-                        let future = day > activity.today
-                        let alpha = opacity(day)
-                        let tile = RoundedRectangle(cornerRadius: 2.2)
-                        tile.fill(future ? .clear : alpha > 0 ? tint.opacity(alpha) : Color(nsColor: .quaternaryLabelColor).opacity(0.44))
-                            .overlay {
-                                if !future && alpha > 0 && borderStrength > 0 {
-                                    tile.strokeBorder(Color.black.opacity(borderStrength * alpha), lineWidth: 1)
-                                }
-                                if index == hovered { RoundedRectangle(cornerRadius: 2.2).strokeBorder(Color.primary.opacity(0.7)) }
-                            }
-                            .frame(width: ActivityGridLayout.side, height: ActivityGridLayout.side)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(dayLabel(day)).accessibilityValue(usageLabel(day))
-                            .accessibilityHidden(future)
+        let emptyColor = Color(nsColor: .quaternaryLabelColor).opacity(contrast == .increased ? 0.8 : 0.44)
+        return Canvas { context, _ in
+            let side = ActivityGridLayout.side
+            let corner = CGSize(width: 2.2, height: 2.2)
+            for week in 0..<layout.weeks {
+                let x = CGFloat(week) * layout.columnPitch
+                for weekday in 0..<7 {
+                    let index = week * 7 + weekday
+                    let day = activity.dates[index]
+                    guard day <= activity.today else { continue }
+                    let rect = CGRect(x: x, y: CGFloat(weekday) * ActivityGridLayout.pitch, width: side, height: side)
+                    let path = Path(roundedRect: rect, cornerSize: corner)
+                    let alpha = opacity(day)
+                    context.fill(path, with: .color(alpha > 0 ? tint.opacity(alpha) : emptyColor))
+                    if alpha > 0 && borderStrength > 0 {
+                        let inset = Path(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerSize: corner)
+                        context.stroke(inset, with: .color(Color.black.opacity(borderStrength * alpha)), lineWidth: 1)
                     }
                 }
             }
         }
         .frame(width: layout.gridWidth, height: layout.gridHeight)
         .overlay {
+            ActivityHoverOverlay(activity: activity, layout: layout, dayLabel: dayLabel, usageLabel: usageLabel)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(lang.text("Daily token usage"))
+        .accessibilityValue(summary)
+    }
+}
+
+private struct ActivityHoverOverlay: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let activity: TokenActivity
+    let layout: ActivityGridLayout
+    let dayLabel: (Date) -> String
+    let usageLabel: (Date) -> String
+    @ViewState private var hovered: Int?
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
             ActivityPointerRegion { point in
                 let selected = point.flatMap(dayIndex(at:))
                 if selected != hovered { hovered = selected }
-            }.accessibilityHidden(true)
-        }
-        .overlay(alignment: .topLeading) {
+            }
             if let hovered, activity.dates.indices.contains(hovered) {
-                tooltip(at: hovered).allowsHitTesting(false).accessibilityHidden(true)
+                let col = CGFloat(hovered / 7)
+                let row = CGFloat(hovered % 7)
+                RoundedRectangle(cornerRadius: 2.2)
+                    .strokeBorder(Color.primary.opacity(0.7), lineWidth: 1)
+                    .frame(width: ActivityGridLayout.side, height: ActivityGridLayout.side)
+                    .offset(x: col * layout.columnPitch, y: row * ActivityGridLayout.pitch)
+                    .allowsHitTesting(false)
+                tooltip(at: hovered)
+                    .allowsHitTesting(false)
+                    .transition(reduceMotion ? .identity : .opacity)
             }
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(lang.text("Daily token usage"))
+        .frame(width: layout.gridWidth, height: layout.gridHeight, alignment: .topLeading)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+        .accessibilityHidden(true)
+        .onDisappear { hovered = nil }
+        .onChange(of: activity.dates.first) { _, _ in hovered = nil }
     }
 
     private func dayIndex(at point: CGPoint) -> Int? {
@@ -227,7 +251,7 @@ private struct ActivityPointerRegion: NSViewRepresentable {
     func makeNSView(context: Context) -> TrackingView {
         let view = TrackingView()
         view.addTrackingArea(NSTrackingArea(rect: .zero,
-            options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved],
+            options: [.activeInKeyWindow, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved],
             owner: view, userInfo: nil))
         return view
     }

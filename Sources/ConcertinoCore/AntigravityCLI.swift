@@ -9,7 +9,10 @@ public enum AntigravityCLI {
             (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
         return directories.filter({ $0.hasPrefix("/") })
             .map({ URL(fileURLWithPath: $0).appendingPathComponent("agy") })
-            .first(where: { fm.isExecutableFile(atPath: $0.path) })
+            .first(where: {
+                var isDir: ObjCBool = false
+                return fm.fileExists(atPath: $0.path, isDirectory: &isDir) && !isDir.boolValue && fm.isExecutableFile(atPath: $0.path)
+            })
     }
 
     public static func fetch() -> [Quota]? {
@@ -44,6 +47,9 @@ public enum AntigravityCLI {
                              "--print-timeout", "12s", "-p", "/usage"]
         var environment = ProcessInfo.processInfo.environment
         environment["CI"] = "1"
+        environment["NO_COLOR"] = "1"
+        environment.removeValue(forKey: "FORCE_COLOR")
+        environment.removeValue(forKey: "CLICOLOR_FORCE")
         process.environment = environment
         process.currentDirectoryURL = FileManager.default.temporaryDirectory
         process.standardInput = FileHandle.nullDevice
@@ -85,7 +91,8 @@ public enum AntigravityCLI {
             default: continue
             }
             let isGemini = Quota.isGeminiGroup(fields[0])
-            guard fields[2].hasSuffix("%"), let remaining = Double(fields[2].dropLast()),
+            guard fields[2].hasSuffix("%"),
+                  let remaining = Double(fields[2].dropLast().trimmingCharacters(in: .whitespaces)),
                   (0...100).contains(remaining) else {
                 if isGemini { return nil }
                 continue

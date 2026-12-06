@@ -57,7 +57,11 @@ import ConcertinoCore
     private func readLog() throws -> [String: [VPSSample]] {
         do {
             return try JSONDecoder().decode([String: [VPSSample]].self, from: Data(contentsOf: logURL))
-        } catch CocoaError.fileReadNoSuchFile { return [:] }
+        } catch CocoaError.fileReadNoSuchFile {
+            return [:]
+        } catch is DecodingError {
+            return [:]
+        }
     }
 
     private func latest(for server: VPSEndpoint, in log: [String: [VPSSample]]) -> VPSSample? {
@@ -84,18 +88,25 @@ import ConcertinoCore
 
     private func sampleTraffic(_ servers: [VPSEndpoint]) async {
         var previousApps: VPSApplicationSnapshot?
+        var missedAppPolls = 0
         let probe = probe
         var previous: VPSSocketSnapshot?
+        var missedSocketPolls = 0
         var addresses: [String: Set<String>] = [:]
         var resolveAfter = Date.distantPast
         while !Task.isCancelled {
             if Date() >= resolveAfter {
                 let lastAddresses = addresses
-                for server in servers {
-                    let hosts = await VPSDiagnostics.peerAddresses(for: server)
-                    guard !Task.isCancelled else { return }
-                    addresses[server.id] = hosts
+                let resolved = await withTaskGroup(of: (String, Set<String>).self) { group in
+                    for server in servers {
+                        group.addTask { (server.id, await VPSDiagnostics.peerAddresses(for: server)) }
+                    }
+                    var next: [String: Set<String>] = [:]
+                    for await (id, hosts) in group { next[id] = hosts }
+                    return next
                 }
+                guard !Task.isCancelled else { return }
+                addresses = resolved
                 if addresses != lastAddresses { previous = nil }
                 resolveAfter = Date().addingTimeInterval(60)
             }
@@ -106,17 +117,29 @@ import ConcertinoCore
                 traffic.applications = nil
                 traffic.profileRevision = revision
                 previousApps = nil
+                missedAppPolls = 0
             }
             let snapshot = await VPSDiagnostics.connections(to: peers)
             guard !Task.isCancelled else { return }
             let apps = await VPSDiagnostics.applicationConnections(sockets: snapshot)
             guard !Task.isCancelled else { return }
-            let rates = apps?.rates(since: previousApps)
-            if traffic.applications != rates { traffic.applications = rates }
-            previousApps = apps
+            if let apps {
+                missedAppPolls = 0
+                let rates = apps.rates(since: previousApps)
+                if traffic.applications != rates { traffic.applications = rates }
+                previousApps = apps
+            } else {
+                missedAppPolls += 1
+                if missedAppPolls >= 2 {
+                    if traffic.applications != nil { traffic.applications = nil }
+                    previousApps = nil
+                }
+            }
             guard !Task.isCancelled else { return }
-            var connections: [String: [UInt16: VPSActivity]] = [:]
-            if let activity = snapshot?.activity(since: previous) {
+            if let snapshot {
+                missedSocketPolls = 0
+                var connections: [String: [UInt16: VPSActivity]] = [:]
+                let activity = snapshot.activity(since: previous)
                 for (id, hosts) in addresses where !hosts.isEmpty {
                     var ports: [UInt16: VPSActivity] = [:]
                     for (peer, direction) in activity where hosts.contains(peer.address) {
@@ -124,9 +147,15 @@ import ConcertinoCore
                     }
                     connections[id] = ports
                 }
+                if traffic.connections != connections { traffic.connections = connections }
+                previous = snapshot
+            } else {
+                missedSocketPolls += 1
+                if missedSocketPolls >= 2 {
+                    if !traffic.connections.isEmpty { traffic.connections = [:] }
+                    previous = nil
+                }
             }
-            if traffic.connections != connections { traffic.connections = connections }
-            previous = snapshot
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
         }
     }

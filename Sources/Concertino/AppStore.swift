@@ -69,6 +69,7 @@ final class AppStore: ObservableObject {
     @Published private(set) var geminiReportIsLive = false
     @Published private(set) var refreshingCodexQuota = false
     @Published private(set) var codexQuotaRefreshFailed = false
+    private var codexQuotaFailedAt: Date?
     private var codexReport: CodexQuotaReport?
     private let codexHome: URL
     private var quotaRefreshInFlight = false
@@ -92,7 +93,7 @@ final class AppStore: ObservableObject {
         menuBarLogoFlows = defaults.bool(forKey: "menuBarLogoFlows")
         appearance = defaults.string(forKey: "interfaceAppearance").flatMap(AppAppearance.init(rawValue:)) ?? .system
         language = defaults.string(forKey: "interfaceLanguage").flatMap(AppLanguage.init(rawValue:)) ?? .english
-        let home = ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) }
+        let home = ProcessInfo.processInfo.environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
         let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
             .appendingPathComponent("io.github.idealstarry.concertino/activity-v1", isDirectory: true)
         codexHome = home ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
@@ -173,6 +174,11 @@ final class AppStore: ObservableObject {
         Task {
             var snapshot = await index.scan()
             codexReport?.apply(to: &snapshot)
+            if codexQuotaRefreshFailed, let failedAt = codexQuotaFailedAt,
+               let reportDate = snapshot.profiles[.codex]?.quotas.map(\.observed).max(), reportDate > failedAt {
+                codexQuotaRefreshFailed = false
+                codexQuotaFailedAt = nil
+            }
             library = snapshot
             let sessions = snapshot.sessions
             linkPreferences.perform { SessionLinks.updateTitles(sessions: sessions, in: $0) }
@@ -210,6 +216,7 @@ final class AppStore: ObservableObject {
                 report.apply(to: &library)
             }
             codexQuotaRefreshFailed = report == nil
+            codexQuotaFailedAt = report == nil ? Date() : nil
             refreshingCodexQuota = false
         }
     }
@@ -237,14 +244,21 @@ final class AppStore: ObservableObject {
     func refreshDesktopConnections(recheckHooks: Bool = false) async {
         connectionRead += 1
         let generation = connectionRead, paths = library.projects.map(\.path), revision = Self.helperRevision
-        let (snapshot, clientsConnected) = await Task.detached(priority: .utility) {
-            let states = DesktopProjectConnection.statuses(paths: paths, revision: revision)
-            let registration = MCPRegistration(executable: Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]))
-            let connected = states.values.contains(where: { $0.isConnected }) && Agent.allCases.allSatisfy {
-                MCPConnection.activity($0) == .current && (try? registration.registration($0)) == .ready
-            }
-            return (states, connected)
+        let snapshot = await Task.detached(priority: .utility) {
+            DesktopProjectConnection.statuses(paths: paths, revision: revision)
         }.value
+        guard !Task.isCancelled, generation == connectionRead else { return }
+        var clientsConnected = false
+        if snapshot.values.contains(where: { $0.isConnected }) {
+            clientsConnected = true
+            for agent in Agent.allCases {
+                let status = await MCPSettingsReader.shared.snapshot(for: agent, recheck: recheckHooks)
+                guard status.activity == .current, case .success(.ready) = status.registration else {
+                    clientsConnected = false
+                    break
+                }
+            }
+        }
         guard !Task.isCancelled, generation == connectionRead else { return }
         let enabled = snapshot.compactMap { $0.value.isConnected ? $0.key : nil }
         let hooks = await CodexHookReader.shared.statuses(for: enabled, recheck: recheckHooks)
@@ -276,7 +290,14 @@ final class AppStore: ObservableObject {
     func show(_ session: Session, fromProfile: Bool = false) {
         pendingID = nil
         if trail.isEmpty { openedFromProfile = fromProfile }
-        if trail.last != session.id { trail.append(session.id) }
+        if let existing = trail.lastIndex(of: session.id) {
+            if existing < trail.count - 1 {
+                trail.removeSubrange((existing + 1)...)
+                followOpenSession()
+            }
+            return
+        }
+        trail.append(session.id)
     }
     func back() {
         pendingID = nil
@@ -320,6 +341,11 @@ final class AppStore: ObservableObject {
         NSPasteboard.general.setString(text, forType: .string)
         toastTask?.cancel()
         toast = feedback
+        if let app = NSApp {
+            NSAccessibility.post(element: app, notification: .announcementRequested,
+                                 userInfo: [.announcement: language.text(feedback),
+                                            .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        }
         toastTask = Task {
             try? await Task.sleep(nanoseconds: 1_800_000_000)
             if !Task.isCancelled { toast = nil }

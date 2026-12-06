@@ -284,7 +284,7 @@ module VPSRoutes
         config = File.join(dir, 'config.json')
         File.write(config, JSON.generate(cfg), perm: 0600)
         payload = File.join(dir, 'payload')
-        File.write(payload, "\0" * BYTES, perm: 0600)
+        File.write(payload, SecureRandom.random_bytes(BYTES), perm: 0600)
         reservations.each(&:close)
         child = Process.spawn(core, '-d', dir, '-f', config,
                               in: File::NULL, out: File::NULL, err: File::NULL)

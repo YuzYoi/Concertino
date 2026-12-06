@@ -212,18 +212,25 @@ private actor CloudHostingRanges {
         let prefixes: [Prefix]
     }
     private var cache: [String: (ranges: [IPPrefix], expires: Date)] = [:]
+    private var inFlight: [String: Task<[IPPrefix], Never>] = [:]
 
     private func ranges(_ provider: String, session: URLSession) async -> [IPPrefix] {
         if let entry = cache[provider], entry.expires > Date() { return entry.ranges }
-        let prefixes: [String]?
-        if provider == "Amazon EC2" {
-            let aws = await json(AWS.self, URL(string: "https://ip-ranges.amazonaws.com/ip-ranges.json")!, session, limit: 8_000_000)
-            prefixes = aws?.prefixes.filter { $0.service == "EC2" }.map(\.ip_prefix)
-        } else {
-            let cloud = await json(Google.self, URL(string: "https://www.gstatic.com/ipranges/cloud.json")!, session)
-            prefixes = cloud?.prefixes.filter { $0.service == "Google Cloud" }.compactMap(\.ipv4Prefix)
+        if let pending = inFlight[provider] { return await pending.value }
+        let task = Task<[IPPrefix], Never> {
+            let prefixes: [String]?
+            if provider == "Amazon EC2" {
+                let aws = await json(AWS.self, URL(string: "https://ip-ranges.amazonaws.com/ip-ranges.json")!, session, limit: 8_000_000)
+                prefixes = aws?.prefixes.filter { $0.service == "EC2" }.map(\.ip_prefix)
+            } else {
+                let cloud = await json(Google.self, URL(string: "https://www.gstatic.com/ipranges/cloud.json")!, session)
+                prefixes = cloud?.prefixes.filter { $0.service == "Google Cloud" }.compactMap(\.ipv4Prefix)
+            }
+            return prefixes?.compactMap(IPPrefix.init) ?? []
         }
-        let ranges = prefixes?.compactMap(IPPrefix.init) ?? []
+        inFlight[provider] = task
+        let ranges = await task.value
+        inFlight[provider] = nil
         if !Task.isCancelled {
             cache[provider] = (ranges, Date().addingTimeInterval(ranges.isEmpty ? 300 : 86400))
         }
@@ -248,6 +255,7 @@ public actor IPQualityService {
     private var reputationCheckAt = Date.distantPast
     private var reputationRefresh: Task<Void, Never>?
     private var drop: DropIndex?
+    private var dropRefresh: Task<Void, Never>?
     private var iscRetryAfter = Date.distantPast
     private var dropFetchedAt: Date?
     private var results: [String: (time: Date, quality: IPQuality)] = [:]
@@ -274,8 +282,14 @@ public actor IPQualityService {
             defer { reputationRefresh = nil }
             let url = URL(string: "https://raw.githubusercontent.com/stamparm/ipsum/master/ipsum.txt")!
             let data = await fetch(url, with: session, limit: 32_000_000)
+            let parsed: ReputationIndex?
+            if let data {
+                parsed = await Task.detached(priority: .utility) { ReputationIndex(data: data) }.value
+            } else {
+                parsed = nil
+            }
             let now = reputationClock()
-            guard let data, let index = ReputationIndex(data: data),
+            guard let index = parsed,
                   fresh(index.published, seconds: Self.reputationMaxAge, now: now),
                   index.published >= (reputation?.published ?? .distantPast) else {
                 reputationCheckAt = now.addingTimeInterval(60)
@@ -296,11 +310,21 @@ public actor IPQualityService {
         let now = reputationClock()
         if !fresh(dropFetchedAt, seconds: 86400, now: now)
             || !fresh(drop?.published, seconds: Self.reputationMaxAge, now: now) {
-            let url = URL(string: "https://www.spamhaus.org/drop/drop_v4.json")!
-            if let data = await fetch(url, with: session, limit: 4_000_000), let index = DropIndex(data: data),
-               fresh(index.published, seconds: Self.reputationMaxAge, now: reputationClock()) {
-                drop = index
-                dropFetchedAt = reputationClock()
+            if let pending = dropRefresh {
+                await pending.value
+            } else {
+                let task = Task {
+                    defer { dropRefresh = nil }
+                    let url = URL(string: "https://www.spamhaus.org/drop/drop_v4.json")!
+                    guard let data = await fetch(url, with: session, limit: 4_000_000) else { return }
+                    let index = await Task.detached(priority: .utility) { DropIndex(data: data) }.value
+                    if let index, fresh(index.published, seconds: Self.reputationMaxAge, now: reputationClock()) {
+                        drop = index
+                        dropFetchedAt = reputationClock()
+                    }
+                }
+                dropRefresh = task
+                await task.value
             }
         }
         let report = await observed
@@ -335,8 +359,19 @@ public actor IPQualityService {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let row = json["ip"] as? [String: Any], row["number"] as? String == ip,
               let count = row["count"], let last = row["maxdate"] else { return nil }
-        if last is NSNull, count is NSNull || String(describing: count) == "0" { return (false, nil) }
-        guard let n = Int(String(describing: count)), n > 0, let date = last as? String else { return nil }
+        let parsedCount: Int?
+        if count is NSNull {
+            parsedCount = nil
+        } else if let number = count as? NSNumber {
+            guard CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+            parsedCount = number.intValue
+        } else if let text = count as? String {
+            parsedCount = Int(text)
+        } else {
+            return nil
+        }
+        if last is NSNull, parsedCount == nil || parsedCount == 0 { return (false, nil) }
+        guard let n = parsedCount, n > 0, let date = last as? String else { return nil }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
