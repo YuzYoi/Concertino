@@ -19,7 +19,7 @@ struct NetworkHeading<Title: View, Actions: View>: View {
             title()
             Spacer(minLength: 6)
             HStack(spacing: 8) { actions() }
-                .padding(.trailing, -DetailLayout.networkControlSize / 2)
+                .padding(.trailing, pageTitle ? -DetailLayout.networkControlSize / 2 : 0)
         }.frame(height: pageTitle ? 34 : DetailLayout.networkControlSize)
     }
 }
@@ -39,7 +39,7 @@ struct NetworkPage<Actions: View, Content: View>: View {
                 }
                 content()
             }
-            .frame(maxWidth: 650, alignment: .leading)
+            .frame(maxWidth: DesignTokens.contentMaxWidth, alignment: .leading)
             .padding(.leading, DetailLayout.pageInset).padding(.trailing, DetailLayout.trailingControlCenter)
             .padding(.top, DetailLayout.pageTopInset).padding(.bottom, 32)
             .frame(maxWidth: .infinity)
@@ -335,14 +335,22 @@ struct NetworkIPView: View {
                     .accessibilityLabel(lang.text("Checking network"))
             }
         } content: {
-            IPAddressBlock(servers: servers, observations: measurements.addresses, quality: measurements.quality, equalColumns: equalColumns)
-            VStack(alignment: .leading, spacing: 12) {
-                Text(lang.text("HTTPS response time")).font(.headline)
-                    .help(lang.text("Warms up once, then shows the median of three HTTPS HEAD response times."))
-                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 12) {
-                    ForEach(NetworkDiagnostics.sites) { site in
-                        let check = measurements.sites[site.id]
-                        WebsiteResponseRow(site: site, reading: check?.reading, finished: check != nil)
+            SectionCard {
+                IPAddressBlock(servers: servers, observations: measurements.addresses, quality: measurements.quality, equalColumns: equalColumns)
+            }
+            SectionCard {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(lang.text("HTTPS response time")).font(.headline)
+                        .help(lang.text("Warms up once, then shows the median of three HTTPS HEAD response times."))
+                    if equalColumns {
+                        let all = NetworkDiagnostics.sites
+                        let split = (all.count + 1) / 2
+                        HStack(alignment: .top, spacing: 28) {
+                            siteGrid(Array(all.prefix(split)))
+                            siteGrid(Array(all.dropFirst(split)))
+                        }
+                    } else {
+                        siteGrid(NetworkDiagnostics.sites)
                     }
                 }
             }
@@ -373,5 +381,15 @@ struct NetworkIPView: View {
             guard visible, measurements.needsPlaceLocalization(for: lang) else { return }
             await measurements.localizePlaces(for: lang)
         }
+    }
+
+    private func siteGrid(_ sites: [NetworkSite]) -> some View {
+        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 12) {
+            ForEach(sites) { site in
+                let check = measurements.sites[site.id]
+                WebsiteResponseRow(site: site, reading: check?.reading, finished: check != nil)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

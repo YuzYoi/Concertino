@@ -92,9 +92,9 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func openLibrary() {
         if libraryWindow == nil {
-            let size = NSSize(width: 640, height: 720)
+            let size = DesignTokens.defaultWindowSize
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-                                  styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                   backing: .buffered, defer: false)
             window.title = "Concertino"
             window.titleVisibility = .hidden
@@ -105,7 +105,6 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.isOpaque = false
             window.backgroundColor = .clear
             window.acceptsMouseMovedEvents = true
-            window.collectionBehavior = [.fullScreenNone]
             window.isReleasedWhenClosed = false
             window.delegate = self
             window.contentView?.superview?.layoutSubtreeIfNeeded()
@@ -116,10 +115,12 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 .modifier(AppEnvironment(store: store)))
             host.sizingOptions = []
             window.contentViewController = host
-            window.setContentSize(size)
-            window.contentMinSize = size
-            window.contentMaxSize = size
-            window.center()
+            window.contentMinSize = DesignTokens.minimumWindowSize
+            if !window.setFrameUsingName("ConcertinoMainWindow") {
+                window.setContentSize(size)
+                window.center()
+            }
+            window.setFrameAutosaveName("ConcertinoMainWindow")
             libraryWindow = window
             mouseMonitor = window.monitorOutsideFieldClicks()
         }

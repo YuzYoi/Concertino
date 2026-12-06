@@ -280,3 +280,11 @@
 "Concertino could not verify the Codex prompt hook. Check UserPromptSubmit in Codex Settings → Hooks." = "無法驗證 Codex 的提示掛鉤。請在 Codex 的「設定 → Hooks」中檢查 UserPromptSubmit。";
 "The Codex prompt hook is enabled and trusted." = "Codex 提示掛鉤已啟用且受信任。";
 "This project is enabled. Check the connection for each client in Settings → Concertino MCP." = "此專案已啟用連動。請在「設定 → Concertino MCP」中查看兩個用戶端的連線狀態。";
+"Agent loops" = "Agent 協作動態";
+"%@ active" = "%@ 個進行中";
+"Last 24 hours" = "最近 24 小時";
+"No recent Codex and Antigravity handoffs. Ask either agent in a connected project to start or continue a chat in the other." = "最近暫無 Codex 與 Antigravity 協作記錄。在已連線專案中，可直接讓任一 Agent 在另一端發起或繼續對話。";
+"Running · %@s" = "執行中 · %@ 秒";
+"Syncing" = "同步中";
+"Completed" = "已完成";
+"Unconfirmed" = "待確認";

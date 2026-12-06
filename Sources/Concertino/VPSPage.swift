@@ -71,9 +71,16 @@ struct NetworkVPSView: View {
     @ObservedObject var store: VPSStore
     @ObservedObject var traffic: VPSLiveTraffic
     var visible: Bool
+    var availableWidth: CGFloat = 0
     @ViewState private var editor: VPSEditDestination?
     @ViewState private var removing: VPSEndpoint?
     @ViewState private var failedRemoval: VPSEndpoint?
+
+    private var columns: [GridItem] {
+        availableWidth >= 920 && store.servers.count > 1
+            ? [GridItem(.flexible(), spacing: 14, alignment: .top), GridItem(.flexible(), spacing: 14, alignment: .top)]
+            : [GridItem(.flexible(), alignment: .top)]
+    }
 
     var body: some View {
         NetworkPage(destination: .vps) {
@@ -83,12 +90,19 @@ struct NetworkVPSView: View {
             .help(lang.text("Add VPS")).accessibilityLabel(lang.text("Add VPS"))
         } content: {
             if store.servers.isEmpty {
-                Text(lang.text("Add a hostname, IP address or SSH alias to test a server from this Mac.")).foregroundStyle(.secondary)
-            }
-            ForEach(store.servers) { server in
-                VPSPanel(server: server, store: store, visible: visible, connections: traffic.connections[server.id],
-                         applications: traffic.applications, profileRevision: traffic.profileRevision,
-                         edit: { editor = .edit(server) }, remove: { removing = server })
+                SectionCard {
+                    Text(lang.text("Add a hostname, IP address or SSH alias to test a server from this Mac.")).foregroundStyle(.secondary)
+                }
+            } else {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
+                    ForEach(store.servers) { server in
+                        SectionCard {
+                            VPSPanel(server: server, store: store, visible: visible, connections: traffic.connections[server.id],
+                                     applications: traffic.applications, profileRevision: traffic.profileRevision,
+                                     edit: { editor = .edit(server) }, remove: { removing = server })
+                        }
+                    }
+                }
             }
         }
         .sheet(item: $editor) { item in VPSEditor(store: store, existing: item.server) }

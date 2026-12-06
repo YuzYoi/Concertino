@@ -235,9 +235,9 @@ private struct ActivityHoverOverlay: View {
                 .lineLimit(1).minimumScaleFactor(0.75)
         }
         .padding(.horizontal, 9).frame(height: height)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7))
-        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(0.12)) }
-        .shadow(color: .black.opacity(0.16), radius: 3, y: 1)
+        .background {
+            GlassSurface(shape: RoundedRectangle(cornerRadius: 8, style: .continuous), shadowRadius: 5)
+        }
         .visualEffect { content, geometry in
             let width = geometry.size.width
             return content.offset(x: min(max(0, x - width / 2), max(0, availableWidth - width)), y: top)

@@ -28,55 +28,66 @@ struct ProfileView: View {
                 let now = store.library.refreshed
                 let projects = store.projectsByAgent[agent] ?? []
                 let recent = store.recentSessionsByAgent[agent] ?? []
-                VStack(alignment: .leading, spacing: 25) {
-                    VStack(alignment: .leading, spacing: 7) {
+                VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 6) {
                         DetailPageTitle(title: agent.name, icon: AgentIcon.image(for: agent), iconStyle: .primary)
                         Text(lang.text("%@ sessions  ·  %@ current projects", lang.number(profile.sessions), lang.number(projects.count)))
                             .font(.system(size: 13)).foregroundStyle(.secondary)
                     }
                     if !profile.available {
-                        Label(lang.text("No local session index is available for this agent."), systemImage: "tray")
-                            .foregroundStyle(.secondary)
-                    }
-                    HStack(spacing: 24) {
-                        metric(profile, label: "Today", since: Calendar.current.startOfDay(for: now),
-                               through: now, includingStart: true)
-                        Rectangle().fill(Surface.rule).frame(width: 1, height: 45)
-                        metric(profile, label: "Last 7 Days", since: now.addingTimeInterval(-7 * 86_400), through: now)
-                    }.padding(.vertical, 5)
-                    Divider()
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 8) {
-                            Text(lang.text("Usage windows")).font(.headline)
-                            if (agent == .antigravity && store.refreshingGeminiQuota) || (agent == .codex && store.refreshingCodexQuota) {
-                                ProgressView().controlSize(.mini)
-                            }
+                        SectionCard {
+                            Label(lang.text("No local session index is available for this agent."), systemImage: "tray")
+                                .foregroundStyle(.secondary)
                         }
-                        AgentQuotaRows(agent: agent)
                     }
-                    Divider()
-                    TokenActivityGrid(activity: store.activity[agent] ?? TokenActivity(asOf: now), tint: store.profileColor(for: agent))
-                        .task(id: now) { store.loadActivity(for: agent) }
+                    SectionCard {
+                        HStack(spacing: 24) {
+                            metric(profile, label: "Today", since: Calendar.current.startOfDay(for: now),
+                                   through: now, includingStart: true)
+                            Rectangle().fill(Surface.rule).frame(width: 1, height: 48)
+                            metric(profile, label: "Last 7 Days", since: now.addingTimeInterval(-7 * 86_400), through: now)
+                        }
+                    }
+                    SectionCard {
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack(spacing: 8) {
+                                Text(lang.text("Usage windows")).font(.headline)
+                                if (agent == .antigravity && store.refreshingGeminiQuota) || (agent == .codex && store.refreshingCodexQuota) {
+                                    ProgressView().controlSize(.mini)
+                                }
+                            }
+                            AgentQuotaRows(agent: agent)
+                        }
+                    }
+                    SectionCard {
+                        TokenActivityGrid(activity: store.activity[agent] ?? TokenActivity(asOf: now), tint: store.profileColor(for: agent))
+                            .task(id: now) { store.loadActivity(for: agent) }
+                    }
                     if !recent.isEmpty {
-                        VStack(alignment: .leading, spacing: 7) {
-                            Text(lang.text("Recent sessions")).font(.headline)
-                            ForEach(recent) { session in
-                                Button { store.show(session, fromProfile: true) } label: {
-                                    SessionRow(session: session, showAgent: false)
-                                }.buttonStyle(.plain)
+                        SectionCard {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(lang.text("Recent sessions")).font(.headline)
+                                ForEach(Array(recent.enumerated()), id: \.element.id) { index, session in
+                                    if index > 0 { Divider().opacity(0.45) }
+                                    Button { store.show(session, fromProfile: true) } label: {
+                                        SessionRow(session: session, showAgent: false)
+                                    }.buttonStyle(.plain)
+                                }
                             }
                         }
                     }
                     if !profile.issues.isEmpty || profile.unattributed > 0 {
-                        DisclosureGroup(lang.text("Some usage records are incomplete")) {
-                            VStack(alignment: .leading) {
-                                ForEach(profile.issues, id: \.self) { Text(lang.diagnostic($0)) }
-                                if profile.unattributed > 0 { Text(lang.text("%@ tokens have no timestamp.", lang.number(profile.unattributed))) }
-                            }.font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                        SectionCard {
+                            DisclosureGroup(lang.text("Some usage records are incomplete")) {
+                                VStack(alignment: .leading) {
+                                    ForEach(profile.issues, id: \.self) { Text(lang.diagnostic($0)) }
+                                    if profile.unattributed > 0 { Text(lang.text("%@ tokens have no timestamp.", lang.number(profile.unattributed))) }
+                                }.font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                            }
                         }
                     }
                 }
-                .frame(maxWidth: 650, alignment: .leading)
+                .frame(maxWidth: DesignTokens.contentMaxWidth, alignment: .leading)
                 .padding(.horizontal, DetailLayout.pageInset).padding(.top, DetailLayout.pageTopInset).padding(.bottom, 32).frame(maxWidth: .infinity)
             }
         }

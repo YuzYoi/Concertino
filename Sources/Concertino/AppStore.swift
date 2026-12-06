@@ -45,7 +45,10 @@ final class AppStore: ObservableObject {
     @Published var route: Route? = .profile(.codex)
     @Published var sessionFilters: [Route: SessionFilter] = [:]
     @Published var sessionSearches: [Route: String] = [:]
+    @Published var selectedSessions: [Route: String] = [:]
     @Published private(set) var trail: [String] = []
+    @Published private(set) var agentLoops: [AgentLoopRecord] = []
+    var hasActiveAgentLoop: Bool { agentLoops.contains(where: \.phase.isActive) }
     private var openedFromProfile = false
     @Published private(set) var loading = false
     @Published private(set) var ready = false
@@ -268,6 +271,12 @@ final class AppStore: ObservableObject {
         pendingID = nil
         route = new
         trail.removeAll()
+    }
+
+    func refreshAgentLoops() async {
+        let snapshot = await Task.detached(priority: .utility) { AgentTurnMonitor.snapshot() }.value
+        guard !Task.isCancelled else { return }
+        if agentLoops != snapshot { agentLoops = snapshot }
     }
 
     func refreshDesktopConnections(recheckHooks: Bool = false) async {
