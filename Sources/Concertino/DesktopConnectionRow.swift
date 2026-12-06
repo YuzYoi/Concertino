@@ -108,6 +108,7 @@ struct DesktopConnectionRow: View {
         }
         .help(progress == nil ? hint : title).accessibilityLabel(title).accessibilityHint(progress == nil ? hint : "")
         .controlSize(.small).buttonBorderShape(.capsule)
+        .onChange(of: connected) { _, isConnected in if isConnected { showStatus = false } }
         #if compiler(>=6.2)
         if #available(macOS 26, *) { button.buttonStyle(.glass) } else { button.buttonStyle(.bordered) }
         #else

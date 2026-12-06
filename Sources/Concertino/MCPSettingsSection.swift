@@ -34,7 +34,6 @@ private struct MCPClientRow: View {
     }
     @ViewState private var verifiedFolder: String?
     @ViewState private var hook: CodexHookStatus?
-    @ViewState private var reader = MCPSettingsReader()
     @ViewState private var state: MCPRegistrationState?
     @ViewState private var activity = MCPConnection.Activity.inactive
     @ViewState private var configuring = false
@@ -52,7 +51,7 @@ private struct MCPClientRow: View {
         guard !configuring else { return }
         configuring = true
         Task {
-            do { try await reader.configure(agent) }
+            do { try await MCPSettingsReader.shared.configure(agent) }
             catch {
                 let reason = (error as? MCPRegistration.Problem)?.rawValue ?? "The client could not save the MCP configuration."
                 alert = ConfigurationError(id: reason, retryWrite: true)
@@ -154,7 +153,7 @@ private struct MCPClientRow: View {
         .task(id: "\(revision)|\(agent == .codex ? hookFolder : "")") {
             var recheck = true
             while !Task.isCancelled {
-                let snapshot = await reader.snapshot(for: agent, recheck: recheck)
+                let snapshot = await MCPSettingsReader.shared.snapshot(for: agent, recheck: recheck)
                 guard !Task.isCancelled else { return }
                 activity = snapshot.activity
                 switch snapshot.registration {

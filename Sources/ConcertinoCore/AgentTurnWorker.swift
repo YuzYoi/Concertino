@@ -77,6 +77,17 @@ enum AgentTurnWorker {
         try worker.run()
     }
 
+    static func isRunning(in job: URL) -> Bool {
+        let fd = open(job.appendingPathComponent("worker.lock").path, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        if flock(fd, LOCK_SH | LOCK_NB) == 0 {
+            flock(fd, LOCK_UN)
+            return false
+        }
+        return errno == EWOULDBLOCK
+    }
+
     static func checkFailure(in job: URL) throws {
         let fm = FileManager.default
         let failure = job.appendingPathComponent("failed")

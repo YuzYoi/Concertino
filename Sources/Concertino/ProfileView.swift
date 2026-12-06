@@ -26,8 +26,8 @@ struct ProfileView: View {
         DetailScrollView {
             if let profile = store.library.profiles[agent] {
                 let now = store.library.refreshed
-                let projects = store.library.projects.filter { $0.agents.contains(agent) }
-                let recent = store.library.recentSessions(for: agent)
+                let projects = store.projectsByAgent[agent] ?? []
+                let recent = store.recentSessionsByAgent[agent] ?? []
                 VStack(alignment: .leading, spacing: 25) {
                     VStack(alignment: .leading, spacing: 7) {
                         DetailPageTitle(title: agent.name, icon: AgentIcon.image(for: agent), iconStyle: .primary)
@@ -46,7 +46,12 @@ struct ProfileView: View {
                     }.padding(.vertical, 5)
                     Divider()
                     VStack(alignment: .leading, spacing: 10) {
-                        Text(lang.text("Usage windows")).font(.headline)
+                        HStack(spacing: 8) {
+                            Text(lang.text("Usage windows")).font(.headline)
+                            if (agent == .antigravity && store.refreshingGeminiQuota) || (agent == .codex && store.refreshingCodexQuota) {
+                                ProgressView().controlSize(.mini)
+                            }
+                        }
                         AgentQuotaRows(agent: agent)
                     }
                     Divider()
@@ -131,11 +136,15 @@ struct AgentQuotaRows: View {
                 }
             }
         }
+        .task(id: agent) {
+            if agent == .antigravity { store.refreshGeminiQuotaIfStale(maxAge: 90) }
+        }
     }
 }
 
 private struct QuotaRow: View {
     @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let quota: Quota
     let tint: Color
     let now: Date
@@ -143,16 +152,18 @@ private struct QuotaRow: View {
     var body: some View {
         let expired = quota.hasEnded(at: now)
         let window = lang.quotaWindow(quota.minutes)
+        let heading = quota.displayGroup.isEmpty ? window : "\(quota.displayGroup) · \(window)"
         let remaining = quota.remainingLabel(in: lang, at: now, cached: cached)
         VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Text(quota.displayGroup.isEmpty ? window : "\(quota.displayGroup) · \(window)").font(.callout.weight(.medium))
+                Text(heading).font(.callout.weight(.medium))
                 Spacer()
                 Text(remaining).font(.callout).monospacedDigit()
             }
             ProgressView(value: quota.remainingPercent, total: 100)
                 .progressViewStyle(.linear).tint(expired || cached ? .secondary : tint)
-                .accessibilityLabel(window).accessibilityValue(remaining)
+                .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: quota.remainingPercent)
+                .accessibilityLabel(heading).accessibilityValue(remaining)
             HStack {
                 Text(verbatim: quota.observationLabel(in: lang))
                 Spacer()

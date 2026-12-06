@@ -50,11 +50,14 @@ enum QuotaHistory {
         func date(_ value: String) -> Date? { fractional.date(from: value) ?? whole.date(from: value) }
         return windows.compactMap { window in
             guard let minutes = window.windowMinutes, [300, 10080].contains(minutes) else { return nil }
-            return window.entries.compactMap { entry -> Quota? in
-                guard let at = date(entry.capturedAt), at <= now, (0...100).contains(entry.usedPercent) else { return nil }
-                return Quota(minutes: minutes, usedPercent: entry.usedPercent, resets: entry.resetsAt.flatMap(date),
-                             observed: at, group: window.name ?? "", source: "CodexBar")
-            }.max { $0.observed < $1.observed }
+            var best: (entry: Observation, at: Date)?
+            for entry in window.entries where (0...100).contains(entry.usedPercent) {
+                guard let at = date(entry.capturedAt), at <= now else { continue }
+                if best == nil || at > best!.at { best = (entry, at) }
+            }
+            guard let best else { return nil }
+            return Quota(minutes: minutes, usedPercent: best.entry.usedPercent, resets: best.entry.resetsAt.flatMap(date),
+                         observed: best.at, group: window.name ?? "", source: "CodexBar")
         }
     }
 }

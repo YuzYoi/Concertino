@@ -54,6 +54,7 @@ struct IPPlace {
 
     init?(country: String?, city: String?, language: AppLanguage) {
         guard let code = country?.uppercased(), code.count == 2,
+              !["EU", "UN", "ZZ"].contains(code),
               Locale.Region.isoRegions.contains(Locale.Region(code)) else { return nil }
         self.country = code
         self.city = city?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -195,6 +196,7 @@ struct IPAddressBlock: View {
                 }
             }.padding(.top, 8)
         }.font(.caption).foregroundStyle(.secondary)
+        .onChange(of: assessment == nil) { _, missing in if missing { showingEvidence = false } }
     }
 
     private func originExplanation(_ quality: IPQuality) -> String {
@@ -236,9 +238,26 @@ struct IPAddressBlock: View {
     private let intelligence = IPQualityService()
     private(set) var quality: [String: IPQuality] = [:]
     private(set) var updated: Date?
+    private var lastMeasuredLanguage: AppLanguage?
+
+    func localizePlaces(for language: AppLanguage, using session: URLSession = NetworkDiagnostics.session()) async {
+        defer { session.invalidateAndCancel() }
+        guard var current = addresses, !current.isEmpty else { return }
+        for index in current.indices {
+            if let place = current[index].place, place.language == language, place.city?.isEmpty == false { continue }
+            if let localized = await IPPlace.read(ip: current[index].ip, language: language, using: session) {
+                guard !Task.isCancelled else { return }
+                current[index].place = localized
+            }
+        }
+        guard !Task.isCancelled else { return }
+        addresses = current
+        lastMeasuredLanguage = language
+    }
 
     func measure(using session: URLSession = NetworkDiagnostics.session(), language: AppLanguage = .english) async {
         defer { session.invalidateAndCancel() }
+        var hadSuccess = false
         await withTaskGroup(of: Reading.self) { group in
             group.addTask { .address(await IPObservation.read(using: session, language: language)) }
             var remaining = NetworkDiagnostics.sites.makeIterator()
@@ -257,8 +276,12 @@ struct IPAddressBlock: View {
                 guard !Task.isCancelled else { return }
                 switch result {
                 case let .address(observations):
-                    addresses = observations
+                    if !observations.isEmpty || addresses == nil {
+                        addresses = observations
+                        if !observations.isEmpty { hadSuccess = true }
+                    }
                 case let .response(id, reading):
+                    if reading != nil { hadSuccess = true }
                     sites[id] = SiteCheck(reading: reading)
                     scheduleNextSite()
                 }
@@ -279,7 +302,19 @@ struct IPAddressBlock: View {
             guard !Task.isCancelled else { return }
             quality[entry.ip] = result
         }
-        if !Task.isCancelled { updated = Date() }
+        if !Task.isCancelled, hadSuccess {
+            updated = Date()
+            lastMeasuredLanguage = language
+        }
+    }
+
+    func isFresh(within age: TimeInterval) -> Bool {
+        guard let updated else { return false }
+        return Date().timeIntervalSince(updated) < age
+    }
+
+    func needsPlaceLocalization(for language: AppLanguage) -> Bool {
+        lastMeasuredLanguage != language && addresses?.isEmpty == false
     }
 }
 
@@ -291,6 +326,7 @@ struct NetworkIPView: View {
     var servers: [VPSEndpoint] = []
     var equalColumns = false
     @ViewState private var checking = false
+    @ViewState private var lastRevision = 0
 
     var body: some View {
         NetworkPage(destination: .ip) {
@@ -314,15 +350,28 @@ struct NetworkIPView: View {
                 .font(.caption).lineLimit(1, reservesSpace: true).foregroundStyle(.secondary)
                 .accessibilityHidden(measurements.updated == nil)
         }
-        .task(id: visible ? "\(revision)/\(lang.rawValue)" : nil) {
+        .task(id: visible ? revision : -1) {
             guard visible else { checking = false; return }
+            let forced = revision != lastRevision
+            lastRevision = revision
+            var initial = true
             while !Task.isCancelled {
-                checking = true
-                await measurements.measure(language: lang)
-                guard !Task.isCancelled else { return }
-                checking = false
+                if !initial || forced || !measurements.isFresh(within: 60) {
+                    checking = true
+                    await measurements.measure(language: lang)
+                    guard !Task.isCancelled else { return }
+                    checking = false
+                } else if measurements.needsPlaceLocalization(for: lang) {
+                    await measurements.localizePlaces(for: lang)
+                    guard !Task.isCancelled else { return }
+                }
+                initial = false
                 do { try await Task.sleep(for: .seconds(300)) } catch { return }
             }
+        }
+        .task(id: visible ? lang : nil) {
+            guard visible, measurements.needsPlaceLocalization(for: lang) else { return }
+            await measurements.localizePlaces(for: lang)
         }
     }
 }

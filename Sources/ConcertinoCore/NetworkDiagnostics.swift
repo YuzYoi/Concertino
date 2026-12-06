@@ -318,8 +318,10 @@ public enum VPSDiagnostics {
         func cancel() { lock.withLock { cancelled = true } }
     }
 
+    private static let maxProbeOutputBytes = 16 * 1024 * 1024
+
     // Ignore stdout on background SSH masters so their lifetime cannot hold our read pipe open.
-    static func run(_ path: String, _ arguments: [String], timeout: TimeInterval, capture: Bool = true, input: URL? = nil, includeErrors: Bool = false,
+    static func run(_ path: String, _ arguments: [String], timeout: TimeInterval, capture: Bool = true,
                     timeoutSignal: Int32 = SIGTERM,
                     onLine: (@Sendable (Data) -> Bool)? = nil) async -> (Int32, String)? {
         let cancellation = ProbeCancellation()
@@ -334,15 +336,11 @@ public enum VPSDiagnostics {
                     environment["LC_ALL"] = "C"
                     environment["SSH_ASKPASS_REQUIRE"] = "never"
                     process.environment = environment
-                    let inputFile: FileHandle?
-                    do { inputFile = try input.map { try FileHandle(forReadingFrom: $0) } }
-                    catch { continuation.resume(returning: nil); return }
-                    defer { try? inputFile?.close() }
-                    process.standardInput = inputFile ?? FileHandle.nullDevice
-                    if capture { process.standardOutput = pipe } else { process.standardOutput = FileHandle.nullDevice }
-                    if includeErrors { process.standardError = pipe } else { process.standardError = FileHandle.nullDevice }
+                    process.standardInput = FileHandle.nullDevice
+                    process.standardOutput = capture ? pipe : FileHandle.nullDevice
+                    process.standardError = FileHandle.nullDevice
                     let fd = pipe.fileHandleForReading.fileDescriptor
-                    if capture || includeErrors {
+                    if capture {
                         let flags = fcntl(fd, F_GETFL)
                         guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else {
                             continuation.resume(returning: nil)
@@ -350,7 +348,7 @@ public enum VPSDiagnostics {
                         }
                     }
                     do { try process.run() } catch { continuation.resume(returning: nil); return }
-                    let output = readProbeOutput(process, fd: fd, capturesOutput: capture || includeErrors,
+                    let output = readProbeOutput(process, fd: fd, capturesOutput: capture,
                                                  timeout: timeout, timeoutSignal: timeoutSignal, cancellation: cancellation, onLine: onLine)
                     continuation.resume(returning: cancellation.isCancelled ? nil : (process.terminationStatus, output))
                 }
@@ -402,10 +400,15 @@ public enum VPSDiagnostics {
                 while let end = pending.firstIndex(of: 10) {
                     let line = Data(pending[..<end])
                     pending.removeSubrange(...end)
-                    if !cancelled, !onLine(line) { output.append(line); output.append(10) }
+                    if !cancelled, !onLine(line), output.count + line.count + 1 <= maxProbeOutputBytes {
+                        output.append(line); output.append(10)
+                    }
                 }
-            } else {
+                if pending.count > maxProbeOutputBytes { pending.removeAll(keepingCapacity: false); eof = true }
+            } else if output.count + count <= maxProbeOutputBytes {
                 output.append(contentsOf: buffer.prefix(count))
+            } else {
+                eof = true
             }
         }
         process.waitUntilExit()
@@ -479,13 +482,21 @@ public enum VPSDiagnostics {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         } catch { return Transfers(issue: "Could not prepare the transfer test.") }
         defer { try? FileManager.default.removeItem(at: dir) }
-        do { try Data(repeating: 0, count: bytes).write(to: file) }
-        catch { return Transfers(issue: "Could not prepare the transfer test.") }
+        do {
+            var payload = Data(count: bytes)
+            let filled = payload.withUnsafeMutableBytes { raw in
+                guard let base = raw.baseAddress else { return false }
+                arc4random_buf(base, bytes)
+                return true
+            }
+            guard filled else { throw CocoaError(.fileWriteUnknown) }
+            try payload.write(to: file)
+        } catch { return Transfers(issue: "Could not prepare the transfer test.") }
         let control = dir.appendingPathComponent("control").path
         let socket = dir.appendingPathComponent("https").path
         let ssh = "/usr/bin/ssh"
         let login = ["-f", "-N", "-T", "-M", "-S", control, "-o", "ControlPersist=30s",
-                     "-o", "Compression=no",
+                     "-o", "Compression=no", "-o", "ForwardX11=no",
                      "-o", "ClearAllForwardings=yes", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
                      "-o", "UpdateHostKeys=no", "-o", "PermitLocalCommand=no", "-o", "ForwardAgent=no",
                      "-o", "ConnectionAttempts=1", "-o", "ConnectTimeout=5", "-o", "RemoteCommand=none"]
@@ -569,8 +580,8 @@ public enum VPSDiagnostics {
     public static func routeProfileRevision(_ probe: VPSRouteProbe, after previous: VPSRouteProfileRevision?) async -> VPSRouteProfileRevision {
         let stamp = FileStamp(probe.profile)
         let files: [URL]?
-        if let previous, previous.profile == probe.profile, previous.stamp == stamp, let providers = previous.providers {
-            files = Array(providers.keys)
+        if let previous, previous.profile == probe.profile, previous.stamp == stamp {
+            files = previous.providers.map { Array($0.keys) }
         } else if stamp == nil {
             files = []
         } else if let (code, output) = await run("/usr/bin/ruby", [probe.script.path, "dependencies", probe.profile.path], timeout: 5),
@@ -597,23 +608,19 @@ public enum VPSDiagnostics {
         let config = sshConfiguration.map { ["-F", $0.path] } ?? []
         let date = Date()
         let host = await resolvedHost(target, config: config)
-        async let pingReading: VPSPing? = {
-            let value = await ping(host)
-            await onPing(value)
-            return value
-        }()
+        // Measure ICMP loss before transfer saturation so bufferbloat cannot skew packet loss.
+        let packets = await ping(host)
+        await onPing(packets)
         if let probe {
             let plan = await routePlan(host: host, probe: probe)
             await onRoutes(plan)
             switch plan {
             case .unavailable:
-                let packets = await pingReading
                 return VPSSample(id: date, pingLoss: packets?.loss, tcpMilliseconds: [], downloadMbps: nil, uploadMbps: nil,
                                  transferIssue: nil, testTarget: VPSTestTarget.host, ping: packets, routeLookupFailed: true)
             case .proxy(let paths):
                 let readings = await probeRoutes("measure", host: host, probe: probe, timeout: Double(paths.count * VPSSample.attempts * 32 + 20), onFlow: onFlow)
                 let hasMeasurements = readings?.contains { !($0.downloads ?? []).isEmpty || !($0.uploads ?? []).isEmpty } == true
-                let packets = await pingReading
                 return VPSSample(id: date, pingLoss: packets?.loss, tcpMilliseconds: [], downloadMbps: nil, uploadMbps: nil,
                                  transferIssue: hasMeasurements ? nil : "The configured proxy routes could not be tested.",
                                  testTarget: VPSTestTarget.host, ping: packets, routes: readings?.isEmpty == false ? readings : paths)
@@ -624,7 +631,6 @@ public enum VPSDiagnostics {
             await onRoutes(.ssh)
         }
         let rates = await measureTransfers(target, config: config, onFlow: onFlow)
-        let packets = await pingReading
         return VPSSample(id: date, pingLoss: packets?.loss, tcpMilliseconds: [], downloadMbps: rates.downloads,
                          uploadMbps: rates.uploads, transferIssue: rates.issue, testTarget: VPSTestTarget.host, ping: packets,
                          downloadTimeouts: rates.downloadTimeouts, uploadTimeouts: rates.uploadTimeouts)

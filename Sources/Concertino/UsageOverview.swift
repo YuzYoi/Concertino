@@ -17,6 +17,9 @@ struct UsageOverview: View {
                             HStack(spacing: 8) {
                                 AgentIcon(agent: agent, size: 20)
                                 Text(verbatim: agent.name).font(.headline)
+                                if (agent == .antigravity && store.refreshingGeminiQuota) || (agent == .codex && store.refreshingCodexQuota) {
+                                    ProgressView().controlSize(.mini)
+                                }
                                 Spacer()
                                 Image(systemName: "chevron.forward").font(.caption).foregroundStyle(.secondary)
                                     .accessibilityHidden(true)

@@ -31,7 +31,13 @@ public struct ProfileAccent: Codable, Equatable, Sendable {
         let saved = try values.decode(String.self, forKey: .preset)
         let custom = try values.decodeIfPresent(Int.self, forKey: .customRGB)
         customRGB = custom.flatMap { (0...0xFFFFFF).contains($0) ? $0 : nil }
-        preset = saved == "Default" ? .blue : try values.decode(Preset.self, forKey: .preset)
+        if saved == "Default" {
+            preset = .blue
+        } else if let decoded = Preset(rawValue: saved) {
+            preset = decoded
+        } else {
+            throw DecodingError.dataCorruptedError(forKey: .preset, in: values, debugDescription: "Invalid profile accent preset")
+        }
         if preset == .custom { setCustom(customRGB ?? Self.blueRGB) }
     }
 
@@ -48,7 +54,7 @@ public struct ProfileAccent: Codable, Equatable, Sendable {
         preset = Preset.allCases.first { $0.rgb == rgb } ?? .custom
     }
 
-    public static func hex(_ rgb: Int) -> String { String(format: "#%06X", rgb) }
+    public static func hex(_ rgb: Int) -> String { String(format: "#%06X", rgb & 0xFFFFFF) }
 
     public static func parseHex(_ text: String) -> Int? {
         var digits = text.trimmingCharacters(in: .whitespacesAndNewlines)[...]

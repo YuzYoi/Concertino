@@ -266,8 +266,9 @@ private enum LibraryChecks {
                       "an invalid connection response must report unavailable application activity")
         }
         let locale = Locale(identifier: "en_US")
-        for (rate, expected) in [(0.0, "0 B/s"), (0.01, "<1 B/s"), (13, "13 B/s"), (27, "27 B/s"),
-                                 (999, "999 B/s"), (1000, "1 KB/s"), (1250, "1.2 KB/s")] {
+        for (rate, expected) in [(0.0, "0 B/s"), (-5.0, "0 B/s"), (Double.nan, "0 B/s"),
+                                 (0.01, "<1 B/s"), (13, "13 B/s"), (27, "27 B/s"),
+                                 (999, "999 B/s"), (999.96, "1 KB/s"), (1000, "1 KB/s"), (1250, "1.2 KB/s")] {
             try check(VPSByteRate.formatted(rate, locale: locale) == expected, "show the application rate as " + expected)
         }
     }
@@ -297,20 +298,13 @@ private enum LibraryChecks {
                   simultaneous.activity(since: active) == [anytls: [.sending, .receiving]] &&
                   closed.activity(since: active).isEmpty && VPSSocketSnapshot(table: "permission denied", addresses: [host]) == nil,
                   "track both directions across sockets and clear disconnected routes")
-        let a = VPSRoutePort(serverID: host, kind: "AnyTLS", port: anytls.port)
-        let v = VPSRoutePort(serverID: host, kind: "VLESS", port: vless.port)
-        let routes: [VPSPeer: Set<VPSRoutePort>] = [anytls: [a], vless: [v]]
         let busy = active.rates(since: idle)
-        try check(busy[anytls]?.upload == 5 && busy[vless]?.download == 11 &&
-                  VPSRouteSpeed.current(rates: busy, routes: routes) == nil,
-                  "use bytes per elapsed second and do not guess between two moving routes")
-        let single = VPSRouteSpeed.current(rates: simultaneous.rates(since: active), routes: routes)
-        try check(single?.route == a && single?.rate.upload == 3.5 && single?.rate.download == 2.5,
+        try check(busy[anytls]?.upload == 5 && busy[vless]?.download == 11,
+                  "use bytes per elapsed second for each peer")
+        let combined = simultaneous.rates(since: active)
+        try check(combined[anytls]?.upload == 3.5 && combined[anytls]?.download == 2.5 &&
+                  closed.rates(since: active).isEmpty && idle.rates(since: idle)[anytls]?.upload == 0,
                   "combine sockets for the active route in each direction")
-        try check(VPSRouteSpeed.current(rates: busy, routes: [anytls: [a,v]]) == nil &&
-                  VPSRouteSpeed.current(rates: closed.rates(since: active), routes: routes) == nil &&
-                  VPSRouteSpeed.current(rates: idle.rates(since: idle), routes: routes)?.rate.upload == 0,
-                  "distinguish ambiguous and disconnected routes from an idle connection")
         _ = RecoveringDropFixture.takeCount()
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [RecoveringDropFixture.self]
@@ -475,7 +469,10 @@ private enum LibraryChecks {
             return IPQualityService.parseISC(data, ip: "192.0.2.6", now: now)?.recent
         }
         try check(recent("2026-11-29") == true && recent("2026-10-31") == true && recent("2026-10-30") == false &&
-                  recent("2026-11-30") == nil && recent("2026-11-29", number: "192.0.2.7") == nil, "ISC coverage and observation window")
+                  recent("2026-11-30") == nil && recent("2026-11-29", number: "192.0.2.7") == nil &&
+                  IPQualityService.parseISC(Data(#"{"ip":{"number":"192.0.2.6","count":true,"maxdate":"2026-11-29"}}"#.utf8), ip: "192.0.2.6", now: now) == nil &&
+                  IPQualityService.parseISC(Data(#"{"ip":{"number":"192.0.2.6","count":false,"maxdate":null}}"#.utf8), ip: "192.0.2.6", now: now) == nil,
+                  "ISC coverage, observation window and boolean count rejection")
         try check(ReputationIndex(data: Data("<html>unavailable</html>".utf8)) == nil &&
                   IPRisk(listings: nil, dropped: nil).finding == nil, "failed feeds do not clear reputation")
         let oldRun = try JSONDecoder().decode(VPSSample.self, from: Data(#"{"id":1,"pingLoss":8,"tcpMilliseconds":[2]}"#.utf8))
@@ -1262,6 +1259,15 @@ private enum LibraryChecks {
         SessionLinks.save([pair], in: defaults)
         let relinked = try notice(.antigravity, antigravity)
         try check(relinked == second, "linking again after removal delivers a fresh reference")
+        let freshAGY = UUID().uuidString.lowercased()
+        let agyInput = try JSONEncoder().encode(["conversationId": freshAGY])
+        let agyFirst = try SessionLinkHook.response(agent: .antigravity, input: agyInput, preferences: defaults,
+                                                    deliveryDirectory: directory, callerDirectory: callerDir)
+        let agyText = (agyFirst["injectSteps"] as? [[String: [String: String]]])?.first?["systemMessage"]?["systemMessage"]
+        try check(agyText?.contains("caller_context ") == true && agyText?.contains("no linked sessions") == false,
+                  "an unlinked Antigravity conversation receives caller_context without a spurious unlink notice")
+        let spacedUsage = AntigravityCLI.readings(from: "Gemini Models\tFive Hour Limit Remaining\t75 %\t2026-12-06T08:50:49Z\n", observed: Date())
+        try check(spacedUsage?.first?.usedPercent == 25, "Antigravity CLI percentage parser trims spaces before percent")
     }
 
     static func codexTranscriptKeyOrder() throws {

@@ -17,9 +17,8 @@ public struct CodexQuotaReport: Sendable {
         defer { server.close() }
         do {
             try server.initialize()
-            let observed = Date()
             let reply = try server.request("account/rateLimits/read", [:])
-            return Self(reply: reply, observed: observed)
+            return Self(reply: reply, observed: Date())
         } catch { return nil }
     }
 

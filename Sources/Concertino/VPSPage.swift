@@ -47,8 +47,9 @@ private struct VPSEditor: View {
 
     private func save() {
         do {
-            let number = UInt16(port)
-            guard port.isEmpty || number != nil else { throw VPSEndpoint.Validation.invalidEndpoint }
+            let trimmedPort = port.trimmingCharacters(in: .whitespacesAndNewlines)
+            let number = UInt16(trimmedPort)
+            guard trimmedPort.isEmpty || number != nil else { throw VPSEndpoint.Validation.invalidEndpoint }
             let target = try VPSEndpoint(name: name, host: host, port: number, user: login)
             if store.save(target, replacing: existing) { dismiss() }
             else { error = "This server already exists." }
@@ -130,8 +131,9 @@ private struct VPSPanel: View {
     var body: some View {
         let testing = store.testing == server.id
         let run = testing ? nil : store.samples[server.id]
-        let plan = testing ? store.currentRoutes : (run?.routePlan ?? configured)
-        let diagramPlan = testing ? store.currentRoutes : (configured ?? plan)
+        let activeConfigured = configured ?? store.cachedRoutes(for: server, revision: profileRevision)
+        let plan = testing ? store.currentRoutes : (run?.routePlan ?? activeConfigured)
+        let diagramPlan = testing ? store.currentRoutes : (activeConfigured ?? plan)
         let ping = testing ? store.currentPing : run?.ping
         let loss = ping?.loss ?? run?.pingLoss
         VStack(alignment: .leading, spacing: 12) {
@@ -151,6 +153,7 @@ private struct VPSPanel: View {
             VPSRouteDiagram(server: server, plan: diagramPlan,
                             serverRoutes: store.importedRoutes(server, supplementing: diagramPlan), connections: visible && !testing ? connections : nil,
                             applicationRates: visible && !testing ? liveApps : nil,
+                            showsApplicationOutlets: { if case .ssh = diagramPlan { return false }; return true }(),
                             lastReadings: run?.routes ?? [], testing: testing, loss: loss, flow: visible && testing ? store.flow : nil)
             HStack {
                 Text(lang.text("Ping loss")).foregroundStyle(.secondary)
@@ -187,7 +190,7 @@ private struct VPSPanel: View {
                     }
                 }
             }.font(.callout).monospacedDigit()
-            if case .unavailable = plan {
+            if case .unavailable = diagramPlan {
                 Text(lang.text("Could not read the proxy route configuration.")).font(.caption).foregroundStyle(.secondary)
             } else if let issue = run?.transferIssue {
                 Text(lang.text(issue)).font(.caption).foregroundStyle(.secondary)
@@ -197,8 +200,11 @@ private struct VPSPanel: View {
             }
         }
         .task(id: RouteConfiguration(server: server, revision: profileRevision)) {
-            configured = nil
-            let routes = await store.configuredRoutes(server)
+            if let cached = store.cachedRoutes(for: server, revision: profileRevision) {
+                configured = cached
+                if profileRevision != nil { return }
+            }
+            let routes = await store.configuredRoutes(server, revision: profileRevision)
             if !Task.isCancelled { configured = routes }
         }
 
@@ -210,7 +216,8 @@ private struct VPSPanel: View {
     }
 
     private var liveApps: [VPSApplicationRate]? {
-        guard let applications, case .proxy(let routes) = configured else { return nil }
+        let activeConfigured = configured ?? store.cachedRoutes(for: server, revision: profileRevision)
+        guard let applications, case .proxy(let routes) = activeConfigured else { return nil }
         return VPSApplicationRate.matching(Set(routes.map(\.name)), in: applications)
     }
 

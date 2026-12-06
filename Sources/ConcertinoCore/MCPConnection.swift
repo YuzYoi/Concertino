@@ -69,15 +69,30 @@ public final class MCPConnection {
                   includingPropertiesForKeys: nil, options: .skipsHiddenFiles) else { return .inactive }
         var hasCurrent = false
         var hasOther = false
+        let staleBefore = Date().addingTimeInterval(-60)
         for file in files {
             let parts = file.lastPathComponent.split(separator: ".", omittingEmptySubsequences: false)
             guard parts.count == 2, let build = UUID(uuidString: String(parts[0])),
-                  UUID(uuidString: String(parts[1])) != nil, isHeld(file) else { continue }
+                  UUID(uuidString: String(parts[1])) != nil else { continue }
+            guard isHeld(file) else {
+                pruneStaleMarker(file, olderThan: staleBefore)
+                continue
+            }
             if build == current { hasCurrent = true } else { hasOther = true }
             if hasCurrent && hasOther { return .mixed }
         }
         if hasCurrent { return .current }
         return hasOther ? .otherBuild : .inactive
+    }
+
+    private static func pruneStaleMarker(_ file: URL, olderThan cutoff: Date) {
+        let fd = open(file.path, O_RDWR | O_EXLOCK | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return }
+        let modified = Date(timeIntervalSince1970: Double(info.st_mtimespec.tv_sec))
+        if modified < cutoff { unlink(file.path) }
     }
 
     // Older releases keyed a shared lease by the installation path and the loaded build UUID.

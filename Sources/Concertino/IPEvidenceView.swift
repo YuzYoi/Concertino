@@ -12,7 +12,7 @@ struct IPEvidenceView: View {
             details.fixedSize(horizontal: false, vertical: true)
             ScrollView { details }
         }
-        .frame(width: 350).frame(maxHeight: 520).fixedSize(horizontal: false, vertical: true)
+        .frame(width: 350).frame(maxHeight: 520)
         .padding(16)
     }
 

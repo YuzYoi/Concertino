@@ -14,6 +14,7 @@ extension Color {
 
 struct ProfileAccentRow: View {
     @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let agent: Agent
     @Binding var accent: ProfileAccent
     @Binding var editingPalette: Agent?
@@ -36,6 +37,7 @@ struct ProfileAccentRow: View {
             if showHexError {
                 Text(lang.text("Enter six hex digits, such as #A67DF2."))
                     .font(.caption).foregroundStyle(.red)
+                    .transition(reduceMotion ? .identity : .opacity)
             }
             if editingPalette == agent {
                 AccentSpectrum(rgb: Binding(get: { rgb }, set: { value in
@@ -44,8 +46,11 @@ struct ProfileAccentRow: View {
                     accent.setCustom(value)
                 }))
                 .frame(width: 204)
+                .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             }
         }
+        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.86), value: editingPalette == agent)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: showHexError)
     }
 
     private var presetMenu: some View {
@@ -117,14 +122,19 @@ struct ProfileAccentRow: View {
         }
     }
 
-    private static func menuDot(_ rgb: Int) -> Image {
+    @MainActor private static var dotCache: [Int: Image] = [:]
+
+    @MainActor private static func menuDot(_ rgb: Int) -> Image {
+        if let cached = dotCache[rgb] { return cached }
         let dot = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
             let circle = NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
             NSColor(profileRGB: rgb).setFill()
             circle.fill()
             return true
         }
-        return Image(nsImage: dot).renderingMode(.original)
+        let image = Image(nsImage: dot).renderingMode(.original)
+        dotCache[rgb] = image
+        return image
     }
 }
 
@@ -136,7 +146,7 @@ private struct AccentSpectrum: View {
         }
         var rgb: Int {
             let color = NSColor(colorSpace: .sRGB, hue: hue, saturation: saturation, brightness: brightness, alpha: 1)
-            func byte(_ component: CGFloat) -> Int { Int((component * 255).rounded()) }
+            func byte(_ component: CGFloat) -> Int { min(255, max(0, Int((component * 255).rounded()))) }
             return byte(color.redComponent) << 16 | byte(color.greenComponent) << 8 | byte(color.blueComponent)
         }
     }

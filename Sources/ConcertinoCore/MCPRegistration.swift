@@ -19,7 +19,7 @@ public enum ProjectLinkStatus: Equatable, Sendable {
     }
 }
 
-public struct MCPRegistration {
+public struct MCPRegistration: Sendable {
     private typealias Object = [String: Any]
     private let home: URL
     private let executable: URL
@@ -30,7 +30,7 @@ public struct MCPRegistration {
                 executable: URL, codexHome: URL? = nil, codexCommand: URL? = nil) {
         self.home = home
         self.executable = executable.resolvingSymlinksInPath()
-        self.codexHome = codexHome ?? ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) }
+        self.codexHome = codexHome ?? ProcessInfo.processInfo.environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
             ?? home.appendingPathComponent(".codex")
         self.codexCommand = codexCommand
     }
@@ -66,9 +66,15 @@ public struct MCPRegistration {
                                                "capabilities": ["experimentalApi": true]], timeout: 4)
             try rpc.send(["method": "initialized"])
             let response = try rpc.request("hooks/list", ["cwds": folders], timeout: 5)
+            let canonicalFolders = Dictionary(folders.map {
+                (URL(fileURLWithPath: $0).resolvingSymlinksInPath().standardizedFileURL.path, $0)
+            }, uniquingKeysWith: { first, _ in first })
             for entry in response["data"] as? [Object] ?? [] {
-                guard let folder = entry["cwd"] as? String, statuses[folder] != nil else { continue }
-                statuses[folder] = codexHookStatus(entry)
+                guard let folder = entry["cwd"] as? String else { continue }
+                let target = statuses[folder] != nil ? folder
+                    : canonicalFolders[URL(fileURLWithPath: folder).resolvingSymlinksInPath().standardizedFileURL.path]
+                guard let target else { continue }
+                statuses[target] = codexHookStatus(entry)
             }
         } catch { /* Keep unverified folders unavailable, including on older Codex versions. */ }
         return statuses
@@ -185,6 +191,7 @@ public struct MCPRegistration {
         defer { try? fm.removeItem(at: temp) }
         let handle = try FileHandle(forWritingTo: temp)
         try handle.write(contentsOf: bytes + Data([10]))
+        try handle.synchronize()
         try handle.close()
         if original != nil {
             let attrs = try fm.attributesOfItem(atPath: file.path)

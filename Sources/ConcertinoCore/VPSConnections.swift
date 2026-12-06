@@ -35,10 +35,11 @@ public struct VPSByteRate: Equatable, Sendable {
     public var download: Double = 0
 
     public static func formatted(_ bytesPerSecond: Double, locale: Locale) -> String {
+        let rate = bytesPerSecond.isFinite && bytesPerSecond > 0 ? bytesPerSecond : 0
         let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...1)).locale(locale)
-        if bytesPerSecond > 0 && bytesPerSecond < 1 { return "<" + 1.0.formatted(format) + " B/s" }
-        if bytesPerSecond < 1000 { return bytesPerSecond.formatted(format) + " B/s" }
-        return (bytesPerSecond / 1000).formatted(format) + " KB/s"
+        if rate > 0 && rate < 1 { return "<" + 1.0.formatted(format) + " B/s" }
+        if rate < 999.95 { return rate.formatted(format) + " B/s" }
+        return (rate / 1000).formatted(format) + " KB/s"
     }
 
     public var activity: VPSActivity {
@@ -46,36 +47,6 @@ public struct VPSByteRate: Equatable, Sendable {
         if upload > 0 { activity.insert(.sending) }
         if download > 0 { activity.insert(.receiving) }
         return activity
-    }
-}
-
-public struct VPSRoutePort: Hashable, Sendable {
-    public let serverID: String
-    public let kind: String
-    public let port: UInt16
-    public init(serverID: String, kind: String, port: UInt16) {
-        self.serverID = serverID
-        self.kind = kind
-        self.port = port
-    }
-}
-
-public struct VPSRouteSpeed: Equatable, Sendable {
-    public let route: VPSRoutePort
-    public let rate: VPSByteRate
-
-    public static func current(rates: [VPSPeer: VPSByteRate], routes: [VPSPeer: Set<VPSRoutePort>]) -> Self? {
-        let connected = rates.filter { routes[$0.key]?.isEmpty == false }
-        let moving = connected.filter { !$0.value.activity.isEmpty }
-        let candidates = moving.isEmpty ? connected : moving
-        let matches = Set(candidates.keys.flatMap { routes[$0] ?? [] })
-        guard matches.count == 1, let route = matches.first else { return nil }
-        var total = VPSByteRate()
-        for rate in candidates.values {
-            total.upload += rate.upload
-            total.download += rate.download
-        }
-        return Self(route: route, rate: total)
     }
 }
 
@@ -141,10 +112,6 @@ public struct VPSSocketSnapshot: Sendable {
     }
 }
 
-public enum VPSServerReadError: Error {
-    case hostKey, ssh, python, configuration
-}
-
 extension VPSDiagnostics {
     static func numericAddress(_ host: String) -> String? {
         if let ip = IPv4Address(host) { return String(describing: ip) }
@@ -195,25 +162,5 @@ extension VPSDiagnostics {
                                                               "-J", "state,bytes_in,bytes_out"], timeout: 4),
               code == 0 else { return nil }
         return VPSSocketSnapshot(table: table, addresses: addresses)
-    }
-
-    public static func serverRoutes(for target: VPSEndpoint, script: URL) async throws -> [VPSServerRoute] {
-        let options = ["-T", "-S", "none", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
-                       "-o", "UpdateHostKeys=no", "-o", "PermitLocalCommand=no", "-o", "ClearAllForwardings=yes",
-                       "-o", "ForwardAgent=no", "-o", "ForwardX11=no", "-o", "LogLevel=ERROR", "-o", "RemoteCommand=none",
-                       "-o", "ConnectTimeout=5", "-o", "ConnectionAttempts=1"]
-        guard let (code, output) = await run("/usr/bin/ssh", options + target.sshDestination + ["python3 -"],
-                                             timeout: 12, input: script, includeErrors: true) else { throw VPSServerReadError.ssh }
-        if code == 255 {
-            if output.contains("Host key verification failed") || output.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
-                throw VPSServerReadError.hostKey
-            }
-            throw VPSServerReadError.ssh
-        }
-        if code == 127 { throw VPSServerReadError.python }
-        guard code == 0,
-              let rows = try? JSONDecoder().decode([VPSServerRoute].self, from: Data(output.utf8)),
-              rows.allSatisfy({ $0.port > 0 }) else { throw VPSServerReadError.configuration }
-        return rows
     }
 }

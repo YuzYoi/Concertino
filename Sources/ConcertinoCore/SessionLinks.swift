@@ -121,14 +121,16 @@ public enum SessionLinkHook {
         }
         var snapshot = try encoder.encode(references)
         if agent == .antigravity, let identity { snapshot += Data(identity.utf8) }
-        let notify = shouldNotify(at: checkpoint, snapshot: snapshot, empty: references.isEmpty && (agent == .codex || identity == nil),
-                                  repeatForNewPrompt: agent == .codex)
-        guard notify || (agent == .codex && identity != nil) else { return [:] }
+        let delivery = shouldNotify(at: checkpoint, snapshot: snapshot, empty: references.isEmpty && (agent == .codex || identity == nil),
+                                    repeatForNewPrompt: agent == .codex)
+        guard delivery.notify || (agent == .codex && identity != nil) else { return [:] }
         let context: String
-        if !notify {
+        if !delivery.notify {
             context = ""
         } else if references.isEmpty {
-            context = "Concertino link update: this conversation now has no linked sessions. This supersedes earlier link information."
+            context = delivery.hadPriorLinks
+                ? "Concertino link update: this conversation now has no linked sessions. This supersedes earlier link information."
+                : ""
         } else {
             let preview = String(decoding: try encoder.encode(Array(references.prefix(8))), as: UTF8.self)
             context = """
@@ -145,24 +147,27 @@ public enum SessionLinkHook {
 
     // Antigravity retains injected steps across model calls. Record only what this
     // particular conversation received, including a transition back to no links.
-    private static func shouldNotify(at file: URL, snapshot: Data, empty: Bool, repeatForNewPrompt: Bool) -> Bool {
+    private static func shouldNotify(at file: URL, snapshot: Data, empty: Bool, repeatForNewPrompt: Bool) -> (notify: Bool, hadPriorLinks: Bool) {
         let fm = FileManager.default, directory = file.deletingLastPathComponent()
-        if empty && !fm.fileExists(atPath: file.path) { return false }
+        if empty && !fm.fileExists(atPath: file.path) { return (false, false) }
         do {
             try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            let lock = open(directory.path, O_RDONLY)
-            guard lock >= 0 else { return !empty }
+            let lock = open(directory.path, O_RDONLY | O_CLOEXEC)
+            guard lock >= 0 else { return (!empty, false) }
             defer { close(lock) }
-            guard flock(lock, LOCK_EX) == 0 else { return !empty }
+            while flock(lock, LOCK_EX) != 0 {
+                guard errno == EINTR else { return (!empty, false) }
+            }
             defer { flock(lock, LOCK_UN) }
             let previous = try? Data(contentsOf: file)
+            let hadPriorLinks = previous.map { !$0.starts(with: Data("[]".utf8)) } ?? false
             if empty {
-                guard previous != nil else { return false }
+                guard previous != nil else { return (false, false) }
                 try fm.removeItem(at: file)
             } else if previous != snapshot {
                 try snapshot.write(to: file, options: .atomic)
-            } else { return repeatForNewPrompt }
-            return true
-        } catch { return !empty }
+            } else { return (repeatForNewPrompt, hadPriorLinks) }
+            return (true, hadPriorLinks)
+        } catch { return (!empty, false) }
     }
 }

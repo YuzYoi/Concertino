@@ -19,6 +19,7 @@ struct SessionRow: View {
             Text(lang.timestamp(session.updated))
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             Image(systemName: "chevron.forward").font(.caption2).foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
         }.padding(.vertical, 5).contentShape(Rectangle())
     }
 }
@@ -136,6 +137,31 @@ struct SessionListView: View {
     }
 }
 
+@MainActor
+private enum SessionTranscriptCache {
+    private struct Entry {
+        let updated: Date
+        let messages: [Message]
+    }
+    private static var order: [String] = []
+    private static var entries: [String: Entry] = [:]
+    private static let capacity = 12
+
+    static func messages(for session: Session) -> [Message]? {
+        entries[session.id]?.messages
+    }
+
+    static func store(_ messages: [Message], for session: Session) {
+        entries[session.id] = Entry(updated: session.updated, messages: messages)
+        order.removeAll { $0 == session.id }
+        order.append(session.id)
+        while order.count > capacity {
+            let evicted = order.removeFirst()
+            entries.removeValue(forKey: evicted)
+        }
+    }
+}
+
 struct SessionDetail: View {
     @Environment(\.appLanguage) private var lang
     let session: Session
@@ -144,6 +170,11 @@ struct SessionDetail: View {
     @ViewState private var readError: String?
     @ViewState private var choosing = false
     @ViewState private var showingAll = false
+
+    init(session: Session) {
+        self.session = session
+        _messages = ViewState(initialValue: SessionTranscriptCache.messages(for: session))
+    }
 
     var body: some View {
         DetailScrollView {
@@ -227,12 +258,14 @@ struct SessionDetail: View {
             do {
                 let result = try await Task.detached(priority: .userInitiated) { try LocalIndex.messages(for: session) }.value
                 guard !Task.isCancelled else { return }
+                SessionTranscriptCache.store(result, for: session)
                 messages = result
                 readError = nil
             } catch {
                 guard !Task.isCancelled else { return }
-                messages = nil
-                readError = error.localizedDescription
+                if messages == nil {
+                    readError = error.localizedDescription
+                }
             }
         }
     }
@@ -264,13 +297,15 @@ private struct PairPicker: View {
                     Button { store.setLinked(!linked, between: session, and: other) } label: {
                         HStack {
                             AgentIcon(agent: other.agent, size: 22)
-                            Text(other.title).lineLimit(2)
+                            Text(other.title == "Untitled session" ? lang.text("Untitled session") : other.title).lineLimit(2)
                             if other.isAntigravityCLI { Text("CLI").font(.caption).foregroundStyle(.secondary) }
                             Spacer()
                             Image(systemName: linked ? "checkmark.circle.fill" : "circle")
                                 .foregroundStyle(store.profileColor(for: other.agent))
+                                .accessibilityHidden(true)
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)
+                        .accessibilityAddTraits(linked ? .isSelected : [])
                 }.listStyle(.inset)
             }
             HStack { Spacer(); Button(lang.text("Done")) { dismiss() }.keyboardShortcut(.defaultAction) }

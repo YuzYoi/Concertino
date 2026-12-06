@@ -42,10 +42,16 @@ private struct CachedRead<Value> {
 public actor CodexHookReader {
     public static let shared: CodexHookReader = {
         let registration = MCPRegistration(executable: Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]))
-        return CodexHookReader(config: registration.configFile(.codex), query: registration.codexHookStatuses(in:))
+        return CodexHookReader(config: registration.configFile(.codex), asyncQuery: { folders in
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .utility).async {
+                    continuation.resume(returning: registration.codexHookStatuses(in: folders))
+                }
+            }
+        })
     }()
     private let config: URL
-    private let query: ([String]) -> [String: CodexHookStatus]
+    private let query: ([String]) async -> [String: CodexHookStatus]
     private let now: () -> ContinuousClock.Instant
     private var cache: [String: CachedRead<CodexHookStatus>] = [:]
 
@@ -53,10 +59,17 @@ public actor CodexHookReader {
          query: @escaping ([String]) -> [String: CodexHookStatus]) {
         self.config = config
         self.now = now
-        self.query = query
+        self.query = { query($0) }
     }
 
-    public func statuses(for folders: [String], recheck: Bool = false) -> [String: CodexHookStatus] {
+    init(config: URL, now: @escaping () -> ContinuousClock.Instant = { .now },
+         asyncQuery: @escaping ([String]) async -> [String: CodexHookStatus]) {
+        self.config = config
+        self.now = now
+        self.query = asyncQuery
+    }
+
+    public func statuses(for folders: [String], recheck: Bool = false) async -> [String: CodexHookStatus] {
         guard !folders.isEmpty else { return [:] }
         let globalFiles = [config, config.deletingLastPathComponent().appendingPathComponent("hooks.json")]
         let checkedAt = now()
@@ -73,7 +86,7 @@ public actor CodexHookReader {
             if recheck || cache[folder]?.isCurrent(for: stamps, at: checkedAt) != true { changed[folder] = stamps }
         }
         if !changed.isEmpty {
-            let results = query(Array(changed.keys))
+            let results = await query(Array(changed.keys))
             let completedAt = now()
             for (folder, files) in changed {
                 let status = results[folder] ?? .unavailable
@@ -85,13 +98,14 @@ public actor CodexHookReader {
 }
 
 public actor MCPSettingsReader {
+    public static let shared = MCPSettingsReader()
     private let registration = MCPRegistration(executable: Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]))
-    private var cached: CachedRead<Result<MCPRegistrationState, Error>>?
+    private var cached: [Agent: CachedRead<Result<MCPRegistrationState, Error>>] = [:]
 
     public init() {}
 
     public func configure(_ agent: Agent) throws {
-        cached = nil
+        cached[agent] = nil
         _ = try registration.registration(agent, connect: true)
     }
 
@@ -99,8 +113,8 @@ public actor MCPSettingsReader {
         -> (registration: Result<MCPRegistrationState, Error>, activity: MCPConnection.Activity) {
         let current = FileStamp(registration.configFile(agent))
         let result: Result<MCPRegistrationState, Error>
-        if !recheck, let current, let cached, cached.isCurrent(for: [current], at: .now) {
-            result = cached.value
+        if !recheck, let entry = cached[agent], entry.isCurrent(for: [current], at: .now) {
+            result = entry.value
         } else {
             result = Result { try registration.registration(agent) }
             let failed: Bool
@@ -108,7 +122,7 @@ public actor MCPSettingsReader {
             case .success: failed = false
             case .failure: failed = true
             }
-            cached = CachedRead(files: [current], value: result, failed: failed, at: .now)
+            cached[agent] = CachedRead(files: [current], value: result, failed: failed, at: .now)
         }
         return (result, MCPConnection.activity(agent))
     }

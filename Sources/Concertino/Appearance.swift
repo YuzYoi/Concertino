@@ -44,15 +44,36 @@ extension NSWindow {
     }
 }
 
-struct NativeGlass: NSViewRepresentable {
+struct NativeGlass: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        NativeGlassRepresentable(reduceTransparency: reduceTransparency)
+            .id(reduceTransparency)
+    }
+}
+
+private struct NativeGlassRepresentable: NSViewRepresentable {
+    let reduceTransparency: Bool
+
     func makeNSView(context: Context) -> NSView {
-        // Use the public AppKit glass view when installed, including builds made with an older SDK.
-        if #available(macOS 26, *), !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
-           let type = NSClassFromString("NSGlassEffectView") as? NSView.Type {
-            let glass = type.init()
-            glass.setValue(16, forKey: "cornerRadius")
-            glass.setValue(NSView(), forKey: "contentView")
-            return glass
+        if !reduceTransparency, !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+            #if compiler(>=6.2)
+            if #available(macOS 26, *) {
+                let glass = NSGlassEffectView()
+                glass.cornerRadius = 16
+                glass.contentView = NSView()
+                return glass
+            }
+            #else
+            if #available(macOS 26, *),
+               let type = NSClassFromString("NSGlassEffectView") as? NSView.Type {
+                let glass = type.init()
+                if glass.responds(to: Selector(("setCornerRadius:"))) { glass.setValue(16, forKey: "cornerRadius") }
+                if glass.responds(to: Selector(("setContentView:"))) { glass.setValue(NSView(), forKey: "contentView") }
+                return glass
+            }
+            #endif
         }
         let visual = NSVisualEffectView()
         visual.blendingMode = .behindWindow
@@ -226,12 +247,13 @@ private struct SettingsModePicker<Mode: Hashable>: View {
                 .accessibilityAddTraits(selection == mode ? .isSelected : [])
             }
         }
-        .onMoveCommand { direction in
+        .onMoveCommand { move in
             guard let focused, let i = modes.firstIndex(of: focused) else { return }
+            let step = direction == .rightToLeft ? -1 : 1
             let next: Int
-            switch direction {
-            case .left: next = i - 1
-            case .right: next = i + 1
+            switch move {
+            case .left: next = i - step
+            case .right: next = i + step
             default: return
             }
             guard modes.indices.contains(next) else { return }

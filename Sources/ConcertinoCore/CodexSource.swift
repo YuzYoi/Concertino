@@ -103,6 +103,44 @@ struct SourceIndex {
 }
 
 enum CodexSource {
+    static func session(uuid rawUUID: String, at root: URL) -> Session? {
+        guard let uuid = UUID(uuidString: rawUUID)?.uuidString.lowercased() else { return nil }
+        let fm = FileManager.default
+        let state = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil))?
+            .compactMap { url -> (Int, URL)? in
+                let name = url.lastPathComponent
+                guard name.hasPrefix("state_"), name.hasSuffix(".sqlite"),
+                      let n = Int(name.dropFirst(6).dropLast(7)) else { return nil }
+                return (n, url)
+            }
+            .max { $0.0 < $1.0 }?.1
+        if let state, let db = try? ReadDatabase(state), let columns = try? db.columns("threads") {
+            let title = columns.contains("name") ? "COALESCE(NULLIF(name, ''), title)" : "title"
+            let kind = columns.contains("thread_source") ? "COALESCE(thread_source, '')" : "''"
+            let archived = columns.contains("archived") ? "archived" : "0"
+            let hasAttachmentColumn = columns.contains("attached_thread_parent_id")
+            let parent = hasAttachmentColumn ? "attached_thread_parent_id" : "NULL"
+            var found: Session?
+            try? db.rows("SELECT id, \(title), cwd, created_at, updated_at, rollout_path, \(archived), source, \(kind), \(parent) FROM threads WHERE lower(id) = '\(uuid)' LIMIT 1") { r in
+                guard r.string(8) != "guardian_review" else { return }
+                var file = URL(fileURLWithPath: r.string(5))
+                if file.pathExtension == "jsonl", !fm.fileExists(atPath: file.path),
+                   fm.fileExists(atPath: file.path + ".zst") { file = file.appendingPathExtension("zst") }
+                guard fm.fileExists(atPath: file.path) else { return }
+                let cwd = canonicalRoot(r.string(2))
+                let isSideChat = hasAttachmentColumn ? !r.string(9).isEmpty
+                    : (try? metadata(in: file)?["attached_thread"] as? Bool) == true
+                found = Session(agent: .codex, uuid: uuid, title: titleOrFallback(r.string(1)),
+                    roots: cwd.map { [$0] } ?? [], created: date(r.number(3)), updated: date(r.number(4)),
+                    archived: r.number(6) != 0,
+                    isChild: r.string(8) == "subagent" || r.string(7).contains("\"subagent\""),
+                    isSideChat: isSideChat, projectID: nil, sourceFile: file, isProjectless: cwd == nil)
+            }
+            if let found { return found }
+        }
+        return index(at: root).sessions.first { $0.uuid == uuid }
+    }
+
     static func index(at root: URL) -> SourceIndex {
         var index = SourceIndex()
         let fm = FileManager.default

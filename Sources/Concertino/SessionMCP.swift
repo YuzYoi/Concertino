@@ -1,9 +1,21 @@
+import Darwin
 import Foundation
 import CoreFoundation
 import ConcertinoCore
 
 enum SessionMCP {
     private typealias Object = [String: Any]
+    private final class LineWriter: @unchecked Sendable {
+        private let lock = NSLock()
+
+        func write(_ reply: Object) {
+            guard var bytes = try? JSONSerialization.data(withJSONObject: reply) else { return }
+            bytes.append(10)
+            lock.lock()
+            defer { lock.unlock() }
+            try? FileHandle.standardOutput.write(contentsOf: bytes)
+        }
+    }
     private static let protocols = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
     private static let readTool: Object = [
         "name": "read_session",
@@ -31,7 +43,7 @@ enum SessionMCP {
         var properties: Object = [
             "prompt": ["type": "string", "description": "The user-authorized message to send to Antigravity."],
             "request_id": ["type": "string", "format": "uuid", "description": "Generate one UUID per turn. On retry, reuse the same UUID and arguments."],
-            "wait_seconds": ["type": "integer", "minimum": 0, "maximum": 25, "description": "How long this call waits (default 15 seconds). For running, syncing or delivery_unconfirmed, use the same request_id and arguments to check again."] as Object,
+            "wait_seconds": ["type": "integer", "minimum": 0, "maximum": 60, "description": "How long this call waits (default 20 seconds, up to 60). For running, syncing or delivery_unconfirmed, reuse the same request_id and arguments to keep polling until completed."] as Object,
             "caller_context": ["type": "string", "description": "Use the current Codex prompt hook's caller_context when available."],
             "surface": ["type": "string", "enum": ["desktop", "cli"], "description": "New chats default to the Antigravity Desktop project sidebar. Leave unset when continuing to reuse the original surface."] as Object,
             "model": ["type": "string", "description": "AGY model ID. For a desktop chat pass a model family with effort (e.g. gemini-4-neon + high) or a full variant ID from agy models. Desktop follow-ups send using the current desktop selection and verify the resulting reply afterward. Select the desired variant in Desktop first when changing it."],
@@ -58,13 +70,13 @@ enum SessionMCP {
             "project_path": ["type": "string", "description": "Choose one of this chat’s project roots when there are multiple."],
             "model": ["type": "string", "description": "Optional Codex model ID for this turn."],
             "effort": ["type": "string", "description": "Optional reasoning effort supported by the selected Codex model."],
-            "wait_seconds": ["type": "integer", "minimum": 0, "maximum": 25] as Object
+            "wait_seconds": ["type": "integer", "minimum": 0, "maximum": 60, "description": "How long this call waits (default 20 seconds, up to 60). Use a larger value like 45–60 for multi-step Codex tasks to minimize polling."] as Object
         ]
         if resume { properties["uri"] = ["type": "string", "description": "The paired concertino://session/codex/ link."] }
         return [
             "name": resume ? "continue_codex_session" : "create_codex_session",
-            "description": (resume ? "Continue the paired Codex Desktop chat in the same project." : "Create a Codex Desktop project chat and pair it with this Antigravity conversation.")
-                + " Poll running or syncing using the same request. Use uri and reply_ref with read_session to read only the completed reply, starting at offset 0.",
+            "description": (resume ? "Continue the paired Codex Desktop chat in the same project." : "Create a Codex Desktop project chat and pair it immediately with this Antigravity conversation.")
+                + " Poll running or syncing using the same request_id and arguments until status is completed. Then call read_session with uri and reply_ref starting at offset 0 to sync Codex’s reply.",
             "inputSchema": ["type": "object", "additionalProperties": false, "properties": properties,
                             "required": ["caller_context", "prompt", "request_id"] + (resume ? ["uri"] : [])] as Object,
             "annotations": ["readOnlyHint": false, "openWorldHint": true, "idempotentHint": true]
@@ -72,38 +84,62 @@ enum SessionMCP {
     }
 
     static func run(client: Agent?) {
+        signal(SIGPIPE, SIG_IGN)
         var host = client ?? MCPConnection.client(named: nil)
         var pending: Agent?
         var connection: MCPConnection?
-        defer { withExtendedLifetime(connection) {} }
+        let writer = LineWriter()
+        let toolQueue = DispatchQueue(label: "io.github.idealstarry.concertino.mcp.tools", qos: .userInitiated, attributes: .concurrent)
+        let inFlight = DispatchGroup()
+        defer {
+            inFlight.wait()
+            withExtendedLifetime(connection) {}
+        }
         while let line = readLine() {
+            guard !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
             autoreleasepool {
-                let reply: Object?
+                let json: Any
                 do {
-                    let json = try JSONSerialization.jsonObject(with: Data(line.utf8), options: .fragmentsAllowed)
-                    reply = respond(json, client: host)
-                    if let request = json as? Object, request["jsonrpc"] as? String == "2.0" {
-                        switch request["method"] as? String {
-                        case "initialize" where reply?["result"] != nil:
-                            let params = request["params"] as? Object
-                            let info = params?["clientInfo"] as? Object
-                            if info?["name"] is String, params?["protocolVersion"] is String {
-                                host = host ?? MCPConnection.client(named: info?["name"] as? String)
-                                pending = host
+                    json = try JSONSerialization.jsonObject(with: Data(line.utf8), options: .fragmentsAllowed)
+                } catch {
+                    writer.write(rpcError(NSNull(), -32700, "Parse error"))
+                    return
+                }
+                if let request = json as? Object, request["jsonrpc"] as? String == "2.0",
+                   request["method"] as? String == "tools/call",
+                   request["id"] != nil {
+                    if connection == nil, let pending { connection = MCPConnection(pending) }
+                    pending = nil
+                    let activeHost = host
+                    inFlight.enter()
+                    toolQueue.async {
+                        defer { inFlight.leave() }
+                        autoreleasepool {
+                            if let reply = respond(request, client: activeHost, writer: writer) {
+                                writer.write(reply)
                             }
-                        case "notifications/initialized" where request["id"] == nil || request["id"] is NSNull,
-                             "tools/list" where reply?["result"] != nil,
-                             "tools/call" where reply?["result"] != nil:
-                            if connection == nil, let pending { connection = MCPConnection(pending) }
-                            pending = nil
-                        default: break
                         }
                     }
-                } catch { reply = rpcError(NSNull(), -32700, "Parse error") }
-                if let reply, var bytes = try? JSONSerialization.data(withJSONObject: reply) {
-                    bytes.append(10)
-                    FileHandle.standardOutput.write(bytes)
+                    return
                 }
+                let reply = respond(json, client: host, writer: writer)
+                if let request = json as? Object, request["jsonrpc"] as? String == "2.0" {
+                    switch request["method"] as? String {
+                    case "initialize" where reply?["result"] != nil:
+                        let params = request["params"] as? Object
+                        let info = params?["clientInfo"] as? Object
+                        if info?["name"] is String, params?["protocolVersion"] is String {
+                            host = host ?? MCPConnection.client(named: info?["name"] as? String)
+                            pending = host
+                        }
+                    case "notifications/initialized" where request["id"] == nil || request["id"] is NSNull,
+                         "tools/list" where reply?["result"] != nil:
+                        if connection == nil, let pending { connection = MCPConnection(pending) }
+                        pending = nil
+                    default: break
+                    }
+                }
+                if let reply { writer.write(reply) }
             }
         }
     }
@@ -112,7 +148,7 @@ enum SessionMCP {
         ["jsonrpc": "2.0", "id": id, "error": ["code": code, "message": message] as Object]
     }
 
-    private static func respond(_ input: Any, client: Agent?) -> Object? {
+    private static func respond(_ input: Any, client: Agent?, writer: LineWriter) -> Object? {
         guard let request = input as? Object, request["jsonrpc"] as? String == "2.0",
               let method = request["method"] as? String else { return rpcError(NSNull(), -32600, "Invalid request") }
         guard let id = request["id"] else { return nil }
@@ -144,7 +180,7 @@ enum SessionMCP {
                           let offset = integer(arguments["offset"], default: 0),
                           let limit = integer(arguments["limit"], default: 10_000)
                     else { return rpcError(id, -32602, "Invalid read_session call") }
-                    let home = ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) }
+                    let home = ProcessInfo.processInfo.environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
                     data = try encoder.encode(SessionLinkReader.read(uri, offset: offset, limit: limit, replyRef: replyRef, codexHome: home))
                 case "linked_sessions":
                     guard let uri = arguments["uri"] as? String, arguments.count == 1 else { return rpcError(id, -32602, "Expected only a session URI") }
@@ -154,19 +190,32 @@ enum SessionMCP {
                     guard reverse == (client == .antigravity) else { return rpcError(id, -32602, "Invoke this tool from the other agent in its own project chat.") }
                     let resume = name.hasPrefix("continue_")
                     var inputs = arguments
-                    guard let wait = integer(inputs.removeValue(forKey: "wait_seconds"), default: 15), (0...25).contains(wait),
+                    guard let wait = integer(inputs.removeValue(forKey: "wait_seconds"), default: 20), (0...60).contains(wait),
                           Set(inputs.keys).isSubset(of: ["prompt", "request_id", "caller_context", "project_path", "uri", "surface", "model", "effort"]),
                           let fields = inputs.filter({ !($0.value is NSNull) }) as? [String: String],
                           let prompt = fields["prompt"], let key = fields["request_id"],
                           resume == (fields["uri"] != nil) else { return rpcError(id, -32602, "Invalid agent turn arguments") }
+                    let meta = params["_meta"] as? Object
+                    let token = meta?["progressToken"].flatMap { ($0 is String || $0 is NSNumber) ? $0 : nil }
+                    let progress: ((Int, Int) -> Void)? = token.map { token in
+                        { elapsed, total in
+                            writer.write([
+                                "jsonrpc": "2.0",
+                                "method": "notifications/progress",
+                                "params": ["progressToken": token, "progress": elapsed, "total": total] as Object
+                            ])
+                        }
+                    }
                     if reverse {
                         guard fields["caller_context"] != nil, fields["surface"] == nil else { return rpcError(id, -32602, "Expected the Antigravity caller_context and a desktop project turn.") }
                         data = try encoder.encode(CodexWorkflow.run(prompt: prompt, requestID: key, callerContext: fields["caller_context"],
-                            projectPath: fields["project_path"], uri: fields["uri"], model: fields["model"], effort: fields["effort"], waitSeconds: wait))
+                            projectPath: fields["project_path"], uri: fields["uri"], model: fields["model"], effort: fields["effort"],
+                            waitSeconds: wait, onProgress: progress))
                         break
                     }
                     data = try encoder.encode(AntigravityWorkflow.run(prompt: prompt, requestID: key, callerContext: fields["caller_context"],
-                                                                      projectPath: fields["project_path"], uri: fields["uri"], surface: fields["surface"], model: fields["model"], effort: fields["effort"], waitSeconds: wait))
+                                                                      projectPath: fields["project_path"], uri: fields["uri"], surface: fields["surface"],
+                                                                      model: fields["model"], effort: fields["effort"], waitSeconds: wait, onProgress: progress))
                 default: return rpcError(id, -32602, "Unknown tool")
                 }
                 result = ["content": [["type": "text", "text": String(decoding: data, as: UTF8.self)]]]

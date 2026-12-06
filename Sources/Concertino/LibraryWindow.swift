@@ -202,7 +202,8 @@ private struct RailButton<Content: View>: View {
             .background {
                 RoundedRectangle(cornerRadius: 8)
                     .fill(selected ? Surface.selection : hovered ? Color.primary.opacity(0.04) : .clear)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selected)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: selected)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
             }
             .contentShape(Rectangle())
         }.buttonStyle(.plain).onHover { hovered = $0 }
@@ -224,6 +225,8 @@ struct LibraryView: View {
     private struct Arrival: Equatable {
         let page: Page
         let offsetX: CGFloat
+        let fadeDepth: Double
+        let duration: TimeInterval
     }
 
     @Environment(\.appLanguage) private var lang
@@ -282,7 +285,9 @@ struct LibraryView: View {
         switch page {
         case .root(.ip): return false
         case .root(.vps): return vps.servers.isEmpty || vps.testing != nil
-        case .root(.profile(.codex)), .root(.overview): return store.loading || store.refreshingCodexQuota
+        case .root(.overview): return store.loading || store.refreshingCodexQuota || store.refreshingGeminiQuota
+        case .root(.profile(.codex)): return store.loading || store.refreshingCodexQuota
+        case .root(.profile(.antigravity)): return store.loading || store.refreshingGeminiQuota
         default: return store.loading
         }
     }
@@ -318,6 +323,7 @@ struct LibraryView: View {
                     }
                 }.stroke(style: StrokeStyle(lineWidth: 0.85, lineCap: .round))
                     .opacity(sidebar ? 0 : 1)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: sidebar)
             }
                 .frame(width: 15, height: 12)
         }
@@ -327,7 +333,7 @@ struct LibraryView: View {
     }
     private var rail: some View {
         let matchingProjects = projects
-        let matchingSessions = store.library.searchSessions(searching)
+        let matchingSessions = searching.isEmpty ? [] : store.library.searchSessions(searching)
         let showsChats = searching.isEmpty || lang.text("Chats").localizedCaseInsensitiveContains(searching)
 
         return VStack(alignment: .leading, spacing: 0) {
@@ -366,7 +372,7 @@ struct LibraryView: View {
                                    action: { store.select(.project(project.path)) }) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(project.name).lineLimit(1)
-                                if store.library.projects.contains(where: { $0.name == project.name && $0.path != project.path }) {
+                                if store.duplicateProjectNames.contains(project.name) {
                                     Text(displayPath(project.path)).font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
                                 }
                             }
@@ -383,7 +389,7 @@ struct LibraryView: View {
                         section("Sessions")
                         ForEach(matchingSessions) { session in
                             RailButton(icon: Image(systemName: "bubble.left"), action: { store.openInLibrary(session.id) }) {
-                                Text(session.title).lineLimit(1)
+                                Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title).lineLimit(1)
                                 if session.isAntigravityCLI { Text("CLI").font(.caption2).foregroundStyle(.secondary) }
                             }
                         }
@@ -426,15 +432,19 @@ struct LibraryView: View {
                         }
                         .keyboardShortcut("[", modifiers: .command)
                         .help(lang.text("Back")).accessibilityLabel(lang.text("Back"))
+                        .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .leading)))
                     }
                     Text(lang.text(crumb)).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                        .contentTransition(.opacity)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: crumb)
                     Spacer()
                     HeaderIconButton(action: refresh) {
                         refreshGlyph
                     }
                     .keyboardShortcut("r").disabled(refreshDisabled)
                     .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
-                }.padding(.leading, sidebar ? 20 : collapsedToggleLeading + toggleWidth + 10)
+                }.animation(reduceMotion ? nil : .snappy(duration: 0.2), value: store.trail.isEmpty)
+                    .padding(.leading, sidebar ? 20 : collapsedToggleLeading + toggleWidth + 10)
                     .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2)
                     .frame(height: 2 * windowControlsCenterY)
                     .frame(height: headerHeight, alignment: .top)
@@ -473,9 +483,12 @@ struct LibraryView: View {
         .alert(lang.text("Open Session Link"), isPresented: $enteringLink) {
             TextField("concertino://session/…", text: $enteredLink)
             Button(lang.text("Open")) {
-                if let url = URL(string: enteredLink.trimmingCharacters(in: .whitespacesAndNewlines)) {
-                    store.receive(url)
-                } else { store.alert = "This Concertino session link is invalid." }
+                let raw = enteredLink.trimmingCharacters(in: .whitespacesAndNewlines)
+                Task { @MainActor in
+                    if let url = URL(string: raw), !raw.isEmpty {
+                        store.receive(url)
+                    } else { store.alert = "This Concertino session link is invalid." }
+                }
             }
             Button(lang.text("Cancel"), role: .cancel) {}
         }
@@ -483,31 +496,47 @@ struct LibraryView: View {
             Button(lang.text("OK")) { store.alert = nil }
         } message: { Text(lang.text(store.alert ?? "")) }
         .overlay(alignment: .bottom) {
-            if let toast = store.toast {
-                Label(lang.text(toast), systemImage: "checkmark").padding(.horizontal, 14).padding(.vertical, 8)
-                    .background(.regularMaterial, in: Capsule()).padding(.bottom, 14)
+            ZStack {
+                if let toast = store.toast {
+                    Label(lang.text(toast), systemImage: "checkmark").padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(.regularMaterial, in: Capsule())
+                        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+                        .padding(.bottom, 14)
+                        .transition(reduceMotion ? .identity : .move(edge: .bottom).combined(with: .opacity))
+                }
             }
+            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.85), value: store.toast)
         }
     }
 
     private var detailPane: some View {
-        let activePage = arrival?.page ?? page
-        let offsetX = reduceMotion ? 0 : arrival?.offsetX ?? 0
+        let activeArrival = arrival?.page == page ? arrival : nil
+        let offsetX = reduceMotion ? 0 : (activeArrival?.offsetX ?? 0)
+        let fadeDepth = reduceMotion ? 0 : (activeArrival?.fadeDepth ?? 0)
+        let duration = activeArrival?.duration ?? 0.13
         return ZStack {
-            detail(for: activePage)
+            detail(for: page)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .id(activePage)
+                .id(page)
                 .transition(.identity)
         }
         .keyframeAnimator(initialValue: 0.0, trigger: arrival) { content, amount in
-            content.offset(x: offsetX * amount)
+            content
+                .offset(x: offsetX * amount)
+                .opacity(1 - fadeDepth * amount)
         } keyframes: { _ in
             MoveKeyframe(1.0)
-            LinearKeyframe(0.0, duration: 0.18, timingCurve: .easeOut)
+            LinearKeyframe(0.0, duration: duration,
+                           timingCurve: .bezier(startControlPoint: .init(x: 0.22, y: 1),
+                                                endControlPoint: .init(x: 0.36, y: 1)))
         }
-        .onChange(of: page, initial: true) { old, new in
+        .onChange(of: page) { old, new in
             let depthChange = new.depth - old.depth
-            arrival = Arrival(page: new, offsetX: CGFloat(depthChange.signum()) * 8)
+            if depthChange != 0 {
+                arrival = Arrival(page: new, offsetX: CGFloat(depthChange.signum()) * 14, fadeDepth: 0.14, duration: 0.22)
+            } else {
+                arrival = Arrival(page: new, offsetX: 0, fadeDepth: 0.08, duration: 0.13)
+            }
         }
     }
 
@@ -534,7 +563,11 @@ struct LibraryView: View {
         case .profile(let agent): ProfileView(agent: agent)
         case .chats: SessionListView(project: nil)
         case .project(let path):
-            if let project = store.library.projects.first(where: { $0.path == path }) { SessionListView(project: project) }
+            if let project = store.library.projects.first(where: { $0.path == path }) {
+                SessionListView(project: project)
+            } else {
+                ContentUnavailableView(lang.text("Select an agent or project"), systemImage: "sidebar.left")
+            }
         case nil: ContentUnavailableView(lang.text("Select an agent or project"), systemImage: "sidebar.left")
         }
     }

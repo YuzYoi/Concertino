@@ -17,6 +17,8 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var appearanceObserver: AnyCancellable?
     private var mouseMonitor: Any?
     private var refreshTimer: Timer?
+    private var launched = false
+    private var pendingOpenURL: URL?
 
     static func main() {
         let arguments = Array(CommandLine.arguments.dropFirst())
@@ -57,7 +59,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         appearanceObserver = store.$appearance.removeDuplicates().sink { NSApp.appearance = $0.native }
-        let item = NSStatusBar.system.statusItem(withLength: 18)
+        let item = NSStatusBar.system.statusItem(withLength: 20)
         status = item
         if let button = item.button { statusMotion.attach(to: button) }
         logoMotionObserver = store.$menuBarLogoFlows.removeDuplicates().sink { [weak self] in self?.statusMotion.setContinuous($0) }
@@ -76,6 +78,11 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         store.refreshInBackground()
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.store.refreshInBackground(ifOlderThan: 45) }
+        }
+        launched = true
+        if let url = pendingOpenURL {
+            pendingOpenURL = nil
+            handleOpenURL(url)
         }
     }
 
@@ -116,20 +123,37 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             libraryWindow = window
             mouseMonitor = window.monitorOutsideFieldClicks()
         }
-        NSApp.setActivationPolicy(.regular)
-        libraryWindow?.deminiaturize(nil)
-        libraryWindow?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        bringToFront(libraryWindow)
         if let window = libraryWindow, window.attachedSheet == nil {
             window.makeFirstResponder(nil)
         }
         store.refreshLocalRecords(ifOlderThan: 20)
     }
 
+    private func bringToFront(_ window: NSWindow?) {
+        NSApp.setActivationPolicy(.regular)
+        window?.deminiaturize(nil)
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        window?.orderFrontRegardless()
+        DispatchQueue.main.async { [weak window] in
+            guard let window, window.isVisible else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let url = urls.last else { return }
-        if url.host == "menu" && url.scheme == "concertino" { togglePanel(); return }
-        if url.host != "library" || url.scheme != "concertino" { store.receive(url) }
+        guard launched else { pendingOpenURL = url; return }
+        handleOpenURL(url)
+    }
+
+    private func handleOpenURL(_ url: URL) {
+        let scheme = url.scheme?.lowercased()
+        let host = url.host?.lowercased()
+        if scheme == "concertino" && host == "menu" { togglePanel(); return }
+        if scheme != "concertino" || host != "library" { store.receive(url) }
         openLibrary()
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -144,7 +168,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         let closing = notification.object as? NSWindow
         if closing === libraryWindow { store.libraryVisible = false }
-        if ![libraryWindow, aboutWindow].compactMap({ $0 }).contains(where: { $0 !== closing && $0.isVisible }) {
+        if ![libraryWindow, aboutWindow].compactMap({ $0 }).contains(where: { $0 !== closing && ($0.isVisible || $0.isMiniaturized) }) {
             NSApp.setActivationPolicy(.accessory)
         }
     }
@@ -169,9 +193,11 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.center()
             aboutWindow = window
         }
-        NSApp.setActivationPolicy(.regular)
-        aboutWindow?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        bringToFront(aboutWindow)
+    }
+    @objc private func openSettings() {
+        openLibrary()
+        store.settingsPresented = true
     }
     private func installMenus(_ lang: AppLanguage) {
         let bar = NSMenu(), appItem = NSMenuItem(), editItem = NSMenuItem(), windowItem = NSMenuItem()
@@ -179,14 +205,23 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let app = NSMenu(title: "Concertino")
         app.addItem(withTitle: lang.text("About Concertino"), action: #selector(openAbout), keyEquivalent: "").target = self
         app.addItem(.separator())
+        app.addItem(withTitle: lang.text("Settings") + "…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        app.addItem(.separator())
+        app.addItem(withTitle: "Hide Concertino", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(.separator())
         app.addItem(withTitle: lang.text("Quit Concertino"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = app
         let edit = NSMenu(title: lang.text("Edit"))
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
         for (name, action, key) in [("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
             edit.addItem(withTitle: lang.text(name), action: NSSelectorFromString(action), keyEquivalent: key)
         }
         editItem.submenu = edit
         let windows = NSMenu(title: lang.text("Window"))
+        windows.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windows.addItem(withTitle: lang.text("Close Window"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         windowItem.submenu = windows
         NSApp.windowsMenu = windows
