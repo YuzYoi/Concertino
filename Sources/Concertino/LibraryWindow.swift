@@ -730,7 +730,7 @@ struct LibraryView: View {
                 do { try await Task.sleep(for: delay) } catch { return }
             }
         }
-        .ignoresSafeArea(.container, edges: store.isFullScreen ? [] : .top)
+        .ignoresSafeArea(.container, edges: .top)
         .sheet(isPresented: $store.settingsPresented) { SettingsView() }
         .background {
             Button("") { setSidebar(true); searchFocus = true }.keyboardShortcut("f").hidden()

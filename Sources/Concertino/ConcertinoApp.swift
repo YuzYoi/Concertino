@@ -169,6 +169,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowWillEnterFullScreen(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === libraryWindow else { return }
+        window.toolbar = nil
         window.isOpaque = true
         window.backgroundColor = .windowBackgroundColor
         store.isFullScreen = true
@@ -186,6 +187,9 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowDidExitFullScreen(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === libraryWindow else { return }
+        window.toolbarStyle = .unifiedCompact
+        window.toolbar = NSToolbar(identifier: "LibraryToolbar")
+        window.titlebarSeparatorStyle = .none
         window.isOpaque = false
         window.backgroundColor = .clear
         store.isFullScreen = false
