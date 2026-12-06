@@ -58,8 +58,8 @@ public enum AntigravityWorkflow {
         return session
     }
 
-    public static func run(prompt: String, requestID: String, callerContext: String?, projectPath: String?, uri: String?, surface: String? = nil, model: String? = nil, effort: String? = nil, waitSeconds: Int = 15) throws -> AntigravityTurnStatus {
-        guard (0...25).contains(waitSeconds), let request = UUID(uuidString: requestID)?.uuidString.lowercased(),
+    public static func run(prompt: String, requestID: String, callerContext: String?, projectPath: String?, uri: String?, surface: String? = nil, model: String? = nil, effort: String? = nil, waitSeconds: Int = 15, onProgress: ((Int, Int) -> Void)? = nil) throws -> AntigravityTurnStatus {
+        guard (0...60).contains(waitSeconds), let request = UUID(uuidString: requestID)?.uuidString.lowercased(),
               !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, prompt.utf8.count <= 64_000,
               !prompt.utf8.contains(0) else { throw SourceError.unavailable("Provide a request UUID and a nonempty prompt of up to 64 KB.") }
         let source = try caller(callerContext)
@@ -130,7 +130,9 @@ public enum AntigravityWorkflow {
                 callerURI: source.link.absoluteString, projectPath: root, uri: turn.uri, projectID: turn.projectID,
                 replyRef: turn.replyRef)
         }
-        let deadline = ProcessInfo.processInfo.systemUptime + Double(waitSeconds)
+        let started = ProcessInfo.processInfo.systemUptime
+        let deadline = started + Double(waitSeconds)
+        var nextProgress = started + 3
         repeat {
             if fm.fileExists(atPath: receipt.path) {
                 let turn = try JSONDecoder().decode(AntigravityTurn.self, from: Data(contentsOf: receipt))
@@ -145,7 +147,17 @@ public enum AntigravityWorkflow {
             if let data = try? Data(contentsOf: unconfirmed) {
                 return try unconfirmedStatus(JSONDecoder().decode(AntigravityTurn.self, from: data))
             }
-            if fm.fileExists(atPath: job.appendingPathComponent("syncing").path) || ProcessInfo.processInfo.systemUptime >= deadline { break }
+            let now = ProcessInfo.processInfo.systemUptime
+            if fm.fileExists(atPath: job.appendingPathComponent("syncing").path) || now >= deadline { break }
+            if now - started >= 0.5, !AgentTurnWorker.isRunning(in: job) {
+                if fm.fileExists(atPath: receipt.path) || fm.fileExists(atPath: unconfirmed.path) { continue }
+                try AgentTurnWorker.checkFailure(in: job)
+                break
+            }
+            if let onProgress, now >= nextProgress {
+                onProgress(min(waitSeconds, Int((now - started).rounded())), waitSeconds)
+                nextProgress = now + 3
+            }
             Thread.sleep(forTimeInterval: 0.1)
         } while true
         if let priorUnconfirmed { return unconfirmedStatus(priorUnconfirmed) }

@@ -123,14 +123,24 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             libraryWindow = window
             mouseMonitor = window.monitorOutsideFieldClicks()
         }
-        NSApp.setActivationPolicy(.regular)
-        libraryWindow?.deminiaturize(nil)
-        libraryWindow?.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        bringToFront(libraryWindow)
         if let window = libraryWindow, window.attachedSheet == nil {
             window.makeFirstResponder(nil)
         }
         store.refreshLocalRecords(ifOlderThan: 20)
+    }
+
+    private func bringToFront(_ window: NSWindow?) {
+        NSApp.setActivationPolicy(.regular)
+        window?.deminiaturize(nil)
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        window?.orderFrontRegardless()
+        DispatchQueue.main.async { [weak window] in
+            guard let window, window.isVisible else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+        }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -183,9 +193,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.center()
             aboutWindow = window
         }
-        NSApp.setActivationPolicy(.regular)
-        aboutWindow?.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        bringToFront(aboutWindow)
     }
     @objc private func openSettings() {
         openLibrary()

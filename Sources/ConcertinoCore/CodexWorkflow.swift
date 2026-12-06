@@ -6,7 +6,8 @@ public enum CodexWorkflow {
     private static let fm = FileManager.default
     private static var storage: URL { SessionLinks.supportDirectory.appendingPathComponent("CodexTurns") }
     private static var codexHome: URL {
-        ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) } ?? fm.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
+        ProcessInfo.processInfo.environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+            ?? fm.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
     }
 
     private struct Ticket: Codable {
@@ -54,8 +55,9 @@ public enum CodexWorkflow {
     }
 
     public static func run(prompt: String, requestID: String, callerContext: String?, projectPath: String?,
-                           uri: String?, model: String?, effort: String?, waitSeconds: Int) throws -> AgentTurnStatus {
-        guard let key = UUID(uuidString: requestID)?.uuidString.lowercased(), (0...25).contains(waitSeconds),
+                           uri: String?, model: String?, effort: String?, waitSeconds: Int,
+                           onProgress: ((Int, Int) -> Void)? = nil) throws -> AgentTurnStatus {
+        guard let key = UUID(uuidString: requestID)?.uuidString.lowercased(), (0...60).contains(waitSeconds),
               !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, prompt.utf8.count <= 64_000, !prompt.utf8.contains(0)
         else { throw SourceError.unavailable("Provide a request UUID and a nonempty prompt of up to 64 KB.") }
         for selection in [model, effort].compactMap({ $0 }) {
@@ -83,7 +85,9 @@ public enum CodexWorkflow {
             } else { try hash.write(to: input, options: .atomic) }
             try AgentTurnWorker.start(ticket: ticket, job: job, owner: chat.uuid, request: key, command: "--codex-turn-worker")
         }
-        let deadline = ProcessInfo.processInfo.systemUptime + Double(waitSeconds)
+        let started = ProcessInfo.processInfo.systemUptime
+        let deadline = started + Double(waitSeconds)
+        var nextProgress = started + 3
         repeat {
             if fm.fileExists(atPath: receipt.path) {
                 let result = try JSONDecoder().decode(AgentTurnStatus.self, from: Data(contentsOf: receipt))
@@ -94,7 +98,17 @@ public enum CodexWorkflow {
                 }
             }
             try AgentTurnWorker.checkFailure(in: job)
-            if fm.fileExists(atPath: job.appendingPathComponent("syncing").path) || ProcessInfo.processInfo.systemUptime >= deadline { break }
+            let now = ProcessInfo.processInfo.systemUptime
+            if fm.fileExists(atPath: job.appendingPathComponent("syncing").path) || now >= deadline { break }
+            if now - started >= 0.5, !AgentTurnWorker.isRunning(in: job) {
+                if fm.fileExists(atPath: receipt.path) { continue }
+                try AgentTurnWorker.checkFailure(in: job)
+                break
+            }
+            if let onProgress, now >= nextProgress {
+                onProgress(min(waitSeconds, Int((now - started).rounded())), waitSeconds)
+                nextProgress = now + 3
+            }
             Thread.sleep(forTimeInterval: 0.1)
         } while true
         let progress = try load(job)
@@ -123,23 +137,46 @@ public enum CodexWorkflow {
                 }
                 var progress = try load(job)
                 if progress.answer == nil {
-                    try dispatch(ticket, request: request, job: job, progress: &progress)
+                    try dispatch(ticket, chat: chat, request: request, job: job, progress: &progress)
                 }
-                guard let target = progress.thread, let turn = progress.turn, let answer = progress.answer,
-                      let native = CodexSource.index(at: codexHome).sessions.first(where: { $0.uuid == target }),
-                      native.canLink, native.roots.contains(ticket.root) else {
+                guard let target = progress.thread, let turn = progress.turn, let answer = progress.answer else {
                     try Data().write(to: job.appendingPathComponent("syncing"), options: .atomic)
                     return
                 }
-                let transcript = try CodexSource.transcript(in: native, turn: turn, answer: answer)
-                guard let reply = transcript.reply, let offset = SessionLinkReader.offset(of: reply, in: transcript.messages) else {
+                // Codex can emit turn/completed slightly before SQLite/rollout flushes finish.
+                // Poll briefly in-worker to avoid an unnecessary syncing round-trip.
+                let syncDeadline = ProcessInfo.processInfo.systemUptime + 2.0
+                var ready: (native: Session, reply: Message, offset: Int)?
+                while true {
+                    let candidate = CodexSource.session(uuid: target, at: codexHome)
+                    let native: Session?
+                    if let candidate, candidate.canLink, candidate.roots.contains(ticket.root) {
+                        native = candidate
+                    } else {
+                        native = CodexSource.index(at: codexHome).sessions.first(where: {
+                            $0.uuid == target && $0.canLink && $0.roots.contains(ticket.root)
+                        })
+                    }
+                    if let native,
+                       let transcript = try? CodexSource.transcript(in: native, turn: turn, answer: answer),
+                       let reply = transcript.reply,
+                       let offset = SessionLinkReader.offset(of: reply, in: transcript.messages) {
+                        ready = (native, reply, offset)
+                        break
+                    }
+                    if ProcessInfo.processInfo.systemUptime >= syncDeadline { break }
+                    Thread.sleep(forTimeInterval: 0.1)
+                }
+                guard let ready else {
                     try Data().write(to: job.appendingPathComponent("syncing"), options: .atomic)
                     return
                 }
-                if ticket.target == nil { try SessionLinks.set(true, pair: SessionPair(chat.id, native.id), sessions: [chat, native], in: SessionLinks.preferences) }
+                if ticket.target == nil {
+                    try SessionLinks.set(true, pair: SessionPair(chat.id, ready.native.id), sessions: [chat, ready.native], in: SessionLinks.preferences)
+                }
                 let result = AgentTurnStatus(surface: "desktop", status: "completed", requestID: request, callerURI: chat.link.absoluteString,
-                    projectPath: ticket.root, uri: native.link.absoluteString, projectID: progress.project, observedModel: progress.model,
-                    replyOffset: offset, replyLength: reply.text.count, replyRef: ReplyReference(sessionID: native.id, message: reply).token)
+                    projectPath: ticket.root, uri: ready.native.link.absoluteString, projectID: progress.project, observedModel: progress.model,
+                    replyOffset: ready.offset, replyLength: ready.reply.text.count, replyRef: ReplyReference(sessionID: ready.native.id, message: ready.reply).token)
                 try JSONEncoder().encode(result).write(to: job.appendingPathComponent("receipt.json"), options: .atomic)
             }
         } catch {
@@ -217,7 +254,7 @@ public enum CodexWorkflow {
         }
     }
 
-    private static func dispatch(_ ticket: Ticket, request: String, job: URL, progress: inout Progress) throws {
+    private static func dispatch(_ ticket: Ticket, chat: Session, request: String, job: URL, progress: inout Progress) throws {
         guard let executable = CodexAppServer.executable(home: fm.homeDirectoryForCurrentUser) else { throw MCPRegistration.Problem.noCodex }
         func openServer() throws -> CodexAppServer {
             let server = try CodexAppServer(command: executable, home: URL(fileURLWithPath: ticket.root), codexHome: codexHome)
@@ -233,7 +270,7 @@ public enum CodexWorkflow {
         func unconfirmedInterruption(_ record: Object, thread: String, turn: String) throws -> Bool {
             guard record["status"] as? String == "interrupted" else { return false }
             // A fresh reader can label an unfinished turn interrupted before its owner has finished.
-            if native == nil { native = CodexSource.index(at: codexHome).sessions.first { $0.uuid == thread } }
+            if native == nil { native = CodexSource.session(uuid: thread, at: codexHome) }
             guard let native else { return true }
             return try !CodexSource.recordedInterruption(in: native, turn: turn)
         }
@@ -319,6 +356,12 @@ public enum CodexWorkflow {
             guard thread["projectId"] as? String == project, (thread["cwd"] as? String).flatMap(canonicalRoot) == ticket.root else {
                 throw SourceError.unavailable("Codex did not assign the new chat to the requested project.")
             }
+            // Pair both chats as soon as the new Codex thread is confirmed so Concertino and
+            // Codex session hooks immediately see the link while the first turn is still running.
+            if ticket.target == nil {
+                _ = try? SessionLinks.set(true, pair: SessionPair(chat.id, "codex/" + id.uuidString.lowercased()),
+                                          sessions: [chat], in: SessionLinks.preferences)
+            }
         }
         guard let target = progress.thread else { throw SourceError.unavailable("Missing Codex thread ID.") }
         if let selectedModel, selectedModel != progress.model { throw SourceError.unavailable("Codex did not select the requested model.") }
@@ -342,7 +385,7 @@ public enum CodexWorkflow {
         defer { observer?.close() }
         func hasDurableCompletion() -> Bool {
             if !durableCompletion {
-                if native == nil { native = CodexSource.index(at: codexHome).sessions.first { $0.uuid == target } }
+                if native == nil { native = CodexSource.session(uuid: target, at: codexHome) }
                 if let native { durableCompletion = (try? CodexSource.recordedCompletion(in: native, turn: turn)) == true }
             }
             return durableCompletion
