@@ -38,6 +38,7 @@ struct DetailPageTitle: View {
             .foregroundStyle(iconStyle)
             Text(verbatim: title)
                 .font(.system(size: 26, weight: .semibold))
+                .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
         }
     }
@@ -695,6 +696,7 @@ struct LibraryView: View {
                 }
                 .frame(width: detailWidth)
                 .background(Surface.canvas)
+                .clipped()
             }
         } else {
             let detailWidth = max(0, windowWidth - compactRailWidth - 1)

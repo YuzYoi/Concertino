@@ -116,10 +116,19 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             host.sizingOptions = []
             host.safeAreaRegions = []
             window.contentViewController = host
+            window.minSize = DesignTokens.minimumWindowSize
             window.contentMinSize = DesignTokens.minimumWindowSize
             if !window.setFrameUsingName("ConcertinoMainWindow") {
                 window.setContentSize(size)
                 window.center()
+            } else {
+                var frame = window.frame
+                let minSize = DesignTokens.minimumWindowSize
+                if frame.width < minSize.width || frame.height < minSize.height {
+                    frame.size.width = max(frame.width, minSize.width)
+                    frame.size.height = max(frame.height, minSize.height)
+                    window.setFrame(frame, display: false)
+                }
             }
             window.setFrameAutosaveName("ConcertinoMainWindow")
             libraryWindow = window
@@ -163,6 +172,15 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if !hasVisibleWindows { togglePanel() }
         return true
     }
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        guard sender === libraryWindow else { return frameSize }
+        let minSize = DesignTokens.minimumWindowSize
+        return NSSize(
+            width: max(frameSize.width, minSize.width),
+            height: max(frameSize.height, minSize.height)
+        )
+    }
+
     func windowDidChangeOcclusionState(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === libraryWindow else { return }
         store.libraryVisible = window.occlusionState.contains(.visible)

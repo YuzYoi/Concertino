@@ -86,7 +86,7 @@ struct UsageOverview: View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             DetailPageTitle(title: lang.text("Overview"), symbol: Self.symbol)
             Spacer(minLength: 8)
-            if store.ready {
+            if store.ready && availableWidth >= 520 {
                 HStack(spacing: 8) {
                     if connectedProjectCount > 0 {
                         summaryPill(

@@ -3,7 +3,7 @@ import ConcertinoCore
 
 enum DesignTokens {
     static let defaultWindowSize = NSSize(width: 1080, height: 720)
-    static let minimumWindowSize = NSSize(width: 720, height: 520)
+    static let minimumWindowSize = NSSize(width: 780, height: 560)
 
     static let railExpandedWidth: CGFloat = 220
     static let railCompactWidth: CGFloat = 54
