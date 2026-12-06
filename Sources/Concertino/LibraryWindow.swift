@@ -205,11 +205,11 @@ private struct RailIconButton: View {
                 boxSize: 18
             )
             .foregroundStyle(selected ? Color.primary : .secondary)
-            .frame(width: 44, height: 34)
+            .frame(width: 36, height: 32)
             .overlay(alignment: .topTrailing) {
                 if let badgeColor {
                     Circle().fill(badgeColor).frame(width: 6, height: 6)
-                        .offset(x: -8, y: 6)
+                        .offset(x: -5, y: 5)
                 }
             }
             .background {
@@ -259,7 +259,7 @@ private struct CompactProjectBadge: View {
                     Circle().fill(.green).frame(width: 6, height: 6)
                         .offset(x: 1, y: 1)
                 }
-                .frame(width: 44, height: 34)
+                .frame(width: 36, height: 32)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -349,7 +349,7 @@ struct LibraryView: View {
     private let railWidth = DesignTokens.railExpandedWidth
     private let compactRailWidth = DesignTokens.railCompactWidth
     private let toggleWidth: CGFloat = 28
-    private var collapsedToggleLeading: CGFloat { compactRailWidth + 1 + 14 }
+    private var collapsedToggleLeading: CGFloat { store.isFullScreen ? 14 : 84 }
     private let headerHeight: CGFloat = 46
     private static let refreshSpinDuration: TimeInterval = 0.56
 
@@ -532,8 +532,6 @@ struct LibraryView: View {
             return false
         }()
         return VStack(spacing: 4) {
-            SidebarScore()
-                .padding(.top, store.isFullScreen ? 14 : 48).padding(.bottom, 10)
             ScrollView(.vertical) {
                 VStack(spacing: 4) {
                     RailIconButton(icon: .symbol(UsageOverview.symbol),
@@ -549,7 +547,7 @@ struct LibraryView: View {
                             store.select(.profile(agent))
                         }
                     }
-                    Divider().frame(width: 24).padding(.vertical, 4)
+                    Divider().frame(width: 20).opacity(0.6).padding(.vertical, 4)
                     RailIconButton(icon: .symbol("folder"),
                                    label: lang.text("Projects"),
                                    selected: projectSelected && !connectedProjects.contains(where: { store.route == .project($0.path) })) {
@@ -568,7 +566,7 @@ struct LibraryView: View {
                                    selected: store.route == .chats && store.trail.isEmpty) {
                         store.select(.chats)
                     }
-                    Divider().frame(width: 24).padding(.vertical, 4)
+                    Divider().frame(width: 20).opacity(0.6).padding(.vertical, 4)
                     ForEach(NetworkDestination.allCases, id: \.self) { destination in
                         RailIconButton(icon: .symbol(destination.symbol),
                                        label: destination.rawValue,
@@ -577,7 +575,8 @@ struct LibraryView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 8)
+                .padding(.top, 10)
+                .padding(.horizontal, 6)
             }
             .scrollIndicators(.never)
             RailIconButton(icon: .symbol("gearshape"), label: lang.text("Settings")) {
@@ -636,69 +635,83 @@ struct LibraryView: View {
         default: return "Usage"
         }
     }
+    private func topHeaderBar(leadingInset: CGFloat) -> some View {
+        HStack(spacing: 8) {
+            if store.canGoBack {
+                HeaderIconButton(action: store.back) {
+                    Image(systemName: "chevron.backward")
+                        .font(.system(size: DesignTokens.headerIconSize, weight: .medium))
+                }
+                .keyboardShortcut("[", modifiers: .command)
+                .help(lang.text("Back") + " ⌘[").accessibilityLabel(lang.text("Back"))
+                .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .leading)))
+            }
+            if store.routeHistory.last == .overview && store.route != .overview {
+                Button(action: store.back) {
+                    Text(lang.text("Overview"))
+                        .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                Image(systemName: "chevron.forward")
+                    .font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            Text(lang.text(crumb)).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                .contentTransition(.opacity)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: crumb)
+            Spacer()
+            GlassControlGroup(spacing: 6) {
+                HeaderIconButton(action: refresh) {
+                    refreshGlyph
+                }
+                .keyboardShortcut("r").disabled(refreshDisabled)
+                .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
+            }
+        }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: store.canGoBack)
+        .padding(.leading, leadingInset)
+        .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2)
+        .frame(height: store.isFullScreen ? headerHeight : 2 * windowControlsCenterY)
+        .frame(height: headerHeight, alignment: .top)
+    }
+
+    @ViewBuilder
     private func columns(windowWidth: CGFloat) -> some View {
-        let activeRailWidth = sidebar ? railWidth : compactRailWidth
-        let detailWidth = max(0, windowWidth - activeRailWidth - 1)
-        let leadingHeaderInset: CGFloat = sidebar ? 20 : 14 + toggleWidth + 10
-        return HStack(spacing: 0) {
-            ZStack(alignment: .topLeading) {
-                if sidebar {
-                    rail
-                        .transition(reduceMotion ? .identity : .opacity)
-                } else {
-                    compactRail
-                        .transition(reduceMotion ? .identity : .opacity)
-                }
-            }
-            .frame(width: activeRailWidth, alignment: .leading)
-            .frame(maxHeight: .infinity, alignment: .topLeading)
-            .background(store.isFullScreen ? Surface.rail : Color.clear)
-            .clipped()
-            Rectangle().fill(Surface.rule).frame(width: 1)
-            VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    if store.canGoBack {
-                        HeaderIconButton(action: store.back) {
-                            Image(systemName: "chevron.backward")
-                                .font(.system(size: DesignTokens.headerIconSize, weight: .medium))
-                        }
-                        .keyboardShortcut("[", modifiers: .command)
-                        .help(lang.text("Back") + " ⌘[").accessibilityLabel(lang.text("Back"))
-                        .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .leading)))
-                    }
-                    if store.routeHistory.last == .overview && store.route != .overview {
-                        Button(action: store.back) {
-                            Text(lang.text("Overview"))
-                                .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        Image(systemName: "chevron.forward")
-                            .font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
-                            .accessibilityHidden(true)
-                    }
-                    Text(lang.text(crumb)).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
-                        .contentTransition(.opacity)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: crumb)
-                    Spacer()
-                    GlassControlGroup(spacing: 6) {
-                        HeaderIconButton(action: refresh) {
-                            refreshGlyph
-                        }
-                        .keyboardShortcut("r").disabled(refreshDisabled)
-                        .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
-                    }
-                }
-                .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: store.canGoBack)
-                .padding(.leading, leadingHeaderInset)
-                .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2)
-                .frame(height: store.isFullScreen ? headerHeight : 2 * windowControlsCenterY)
-                .frame(height: headerHeight, alignment: .top)
-                Divider().opacity(0.45)
-                detailPane(width: detailWidth)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+        if sidebar {
+            let detailWidth = max(0, windowWidth - railWidth - 1)
+            HStack(spacing: 0) {
+                rail
+                    .frame(width: railWidth, alignment: .leading)
+                    .frame(maxHeight: .infinity, alignment: .topLeading)
+                    .background(store.isFullScreen ? Surface.rail : Color.clear)
                     .clipped()
+                Rectangle().fill(Surface.rule).frame(width: 1)
+                VStack(spacing: 0) {
+                    topHeaderBar(leadingInset: 20)
+                    Divider().opacity(0.45)
+                    detailPane(width: detailWidth)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
+                }
+                .frame(width: detailWidth)
+                .background(Surface.canvas)
             }
-            .frame(width: detailWidth)
+        } else {
+            let detailWidth = max(0, windowWidth - compactRailWidth - 1)
+            VStack(spacing: 0) {
+                topHeaderBar(leadingInset: collapsedToggleLeading + toggleWidth + 12)
+                Divider().opacity(0.45)
+                HStack(spacing: 0) {
+                    compactRail
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .background(Color.primary.opacity(0.015))
+                    Rectangle().fill(Surface.rule.opacity(0.65)).frame(width: 1)
+                    detailPane(width: detailWidth)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Surface.canvas)
         }
     }

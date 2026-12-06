@@ -6,7 +6,7 @@ enum DesignTokens {
     static let minimumWindowSize = NSSize(width: 720, height: 520)
 
     static let railExpandedWidth: CGFloat = 220
-    static let railCompactWidth: CGFloat = 82
+    static let railCompactWidth: CGFloat = 54
     static let masterListWidth: CGFloat = 290
     static let splitDetailBreakpoint: CGFloat = 680
     static let twoColumnBreakpoint: CGFloat = 720
