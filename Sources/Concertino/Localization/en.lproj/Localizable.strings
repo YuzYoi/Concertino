@@ -280,7 +280,7 @@
 "Concertino could not verify the Codex prompt hook. Check UserPromptSubmit in Codex Settings → Hooks." = "Concertino could not verify the Codex prompt hook. Check UserPromptSubmit in Codex Settings → Hooks.";
 "The Codex prompt hook is enabled and trusted." = "The Codex prompt hook is enabled and trusted.";
 "This project is enabled. Check the connection for each client in Settings → Concertino MCP." = "This project is enabled. Check the connection for each client in Settings → Concertino MCP.";
-"Agent loops" = "Agent loops";
+"Handoffs" = "Handoffs";
 "%@ active" = "%@ active";
 "Last 24 hours" = "Last 24 hours";
 "No recent Codex and Antigravity handoffs. Ask either agent in a connected project to start or continue a chat in the other." = "No recent Codex and Antigravity handoffs. Ask either agent in a connected project to start or continue a chat in the other.";

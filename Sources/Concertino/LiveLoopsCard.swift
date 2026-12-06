@@ -7,28 +7,45 @@ struct LiveLoopsCard: View {
     @EnvironmentObject private var store: AppStore
     @ViewState private var expanded = false
 
-    private var loops: [AgentLoopRecord] { store.agentLoops }
-    private var activeCount: Int { loops.filter(\.phase.isActive).count }
+    private struct ResolvedHandoff: Identifiable {
+        let record: AgentLoopRecord
+        let caller: Session?
+        let target: Session?
+        var id: String { record.id }
+    }
 
-    private var visibleLoops: [AgentLoopRecord] {
-        if expanded { return loops }
-        let active = loops.filter(\.phase.isActive)
-        let recent = loops.filter { !$0.phase.isActive }.prefix(max(0, 2 - active.count))
-        return active + recent
+    private var handoffs: [ResolvedHandoff] {
+        let byID = Dictionary(uniqueKeysWithValues: store.library.sessions.map { ($0.id, $0) })
+        return store.agentLoops.compactMap { record in
+            let caller = URL(string: record.callerURI).flatMap(Session.id(from:)).flatMap { byID[$0] }
+            let target = record.targetURI.flatMap(URL.init(string:)).flatMap(Session.id(from:)).flatMap { byID[$0] }
+            if !record.phase.isActive {
+                if caller?.archived == true || target?.archived == true { return nil }
+                if caller == nil && target == nil { return nil }
+            }
+            return ResolvedHandoff(record: record, caller: caller, target: target)
+        }
     }
 
     var body: some View {
-        let shown = visibleLoops
-        let hiddenCount = max(0, loops.count - shown.count)
+        let items = handoffs
+        let activeCount = items.filter(\.record.phase.isActive).count
+        let visible: [ResolvedHandoff] = {
+            if expanded { return items }
+            let active = items.filter(\.record.phase.isActive)
+            let recent = items.filter { !$0.record.phase.isActive }.prefix(max(0, 2 - active.count))
+            return active + recent
+        }()
+        let hiddenCount = max(0, items.count - visible.count)
         return SectionCard(accentTint: activeCount > 0 ? .green : .indigo) {
-            VStack(alignment: .leading, spacing: loops.isEmpty ? 10 : 12) {
+            VStack(alignment: .leading, spacing: items.isEmpty ? 10 : 12) {
                 HStack(spacing: 8) {
                     BentoIconBadge(tint: activeCount > 0 ? .green : .indigo) {
                         Image(systemName: "arrow.trianglehead.2.clockwise.rotate.90")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(activeCount > 0 ? Color.green : Color.indigo)
                     }
-                    Text(lang.text("Agent loops")).font(.headline).lineLimit(1)
+                    Text(lang.text("Handoffs")).font(.headline).lineLimit(1)
                     if activeCount > 0 {
                         HStack(spacing: 5) {
                             PulsingDot(color: .green)
@@ -40,23 +57,23 @@ struct LiveLoopsCard: View {
                         .background(Color.green.opacity(0.14), in: Capsule())
                     }
                     Spacer(minLength: 6)
-                    Text(lang.text(loops.isEmpty ? "Idle" : "Last 24 hours"))
+                    Text(lang.text(items.isEmpty ? "Idle" : "Last 24 hours"))
                         .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
 
-                if loops.isEmpty {
+                if items.isEmpty {
                     Text(lang.text("No recent Codex and Antigravity handoffs. Ask either agent in a connected project to start or continue a chat in the other."))
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else if activeCount > 0 {
                     TimelineView(.periodic(from: .now, by: 1)) { clock in
-                        rows(shown, at: clock.date)
+                        rows(visible, at: clock.date)
                     }
                 } else {
-                    rows(shown, at: Date())
+                    rows(visible, at: Date())
                 }
 
-                if hiddenCount > 0 || (expanded && loops.count > 2) {
+                if hiddenCount > 0 || (expanded && items.count > 2) {
                     Button {
                         withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
                             expanded.toggle()
@@ -76,22 +93,24 @@ struct LiveLoopsCard: View {
                 }
             }
         }
-        .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: loops.map(\.id))
+        .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: items.map(\.id))
     }
 
-    private func rows(_ items: [AgentLoopRecord], at now: Date) -> some View {
+    private func rows(_ items: [ResolvedHandoff], at now: Date) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(items) { record in
-                LoopRow(record: record, now: now)
+            ForEach(items) { item in
+                HandoffRow(record: item.record, caller: item.caller, target: item.target, now: now)
             }
         }
     }
 }
 
-private struct LoopRow: View {
+private struct HandoffRow: View {
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
     let record: AgentLoopRecord
+    let caller: Session?
+    let target: Session?
     let now: Date
 
     private var statusColor: Color {
@@ -121,7 +140,21 @@ private struct LoopRow: View {
     }
 
     private var projectLabel: String? {
-        record.projectPath.map { URL(fileURLWithPath: $0).lastPathComponent }
+        let root = record.projectPath ?? target?.roots.first ?? caller?.roots.first
+        return root.map { URL(fileURLWithPath: $0).lastPathComponent }
+    }
+
+    private var summaryText: String? {
+        if record.phase.isActive, let prompt = record.promptPreview, !prompt.isEmpty {
+            return prompt
+        }
+        if let title = target?.title, !title.isEmpty, title != "Untitled session" {
+            return title
+        }
+        if let title = caller?.title, !title.isEmpty, title != "Untitled session" {
+            return title
+        }
+        return record.promptPreview
     }
 
     var body: some View {
@@ -142,11 +175,7 @@ private struct LoopRow: View {
                 }
                 if let projectLabel {
                     Text(verbatim: projectLabel)
-                        .font(.caption.weight(.medium)).foregroundStyle(.primary)
-                        .lineLimit(1).truncationMode(.tail)
-                } else {
-                    Text(verbatim: "\(record.direction.sourceAgent.name) → \(record.direction.targetAgent.name)")
-                        .font(.caption.weight(.medium)).foregroundStyle(.primary)
+                        .font(.caption.weight(.semibold)).foregroundStyle(.primary)
                         .lineLimit(1).truncationMode(.tail)
                 }
                 Spacer(minLength: 6)
@@ -157,14 +186,14 @@ private struct LoopRow: View {
                     .fixedSize(horizontal: true, vertical: false)
             }
 
-            if let prompt = record.promptPreview {
-                Text(verbatim: prompt)
-                    .font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(1).truncationMode(.tail)
-            } else if let error = record.error {
+            if let error = record.error, record.phase == .failed {
                 Text(verbatim: error)
                     .font(.caption).foregroundStyle(.red)
                     .lineLimit(2)
+            } else if let summaryText {
+                Text(verbatim: summaryText)
+                    .font(.caption).foregroundStyle(.primary.opacity(0.82))
+                    .lineLimit(1).truncationMode(.tail)
             }
 
             HStack(spacing: 6) {
@@ -176,11 +205,11 @@ private struct LoopRow: View {
                     Text(verbatim: model).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                if let caller = URL(string: record.callerURI) {
-                    loopLinkChip(agent: record.direction.sourceAgent, url: caller)
+                if let callerURL = URL(string: record.callerURI) {
+                    handoffChip(agent: record.direction.sourceAgent, url: callerURL, title: caller?.title)
                 }
-                if let targetString = record.targetURI, let target = URL(string: targetString) {
-                    loopLinkChip(agent: record.direction.targetAgent, url: target, isTarget: true)
+                if let targetString = record.targetURI, let targetURL = URL(string: targetString) {
+                    handoffChip(agent: record.direction.targetAgent, url: targetURL, title: target?.title, isTarget: true)
                 }
             }
         }
@@ -195,7 +224,7 @@ private struct LoopRow: View {
         }
     }
 
-    private func loopLinkChip(agent: Agent, url: URL, isTarget: Bool = false) -> some View {
+    private func handoffChip(agent: Agent, url: URL, title: String?, isTarget: Bool = false) -> some View {
         Button { store.receive(url) } label: {
             HStack(spacing: 4) {
                 AgentIcon(agent: agent, size: 11)
@@ -213,6 +242,7 @@ private struct LoopRow: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .help(title.map { "\(agent.name) · \($0)" } ?? agent.name)
     }
 }
 
