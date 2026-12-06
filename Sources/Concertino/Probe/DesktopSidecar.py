@@ -138,7 +138,7 @@ def install(project, folder_path=None, restore=False):
     # On initial discovery the app can create a sidecar-owned project and
     # reassign the preference. Bind the original project once it is registered.
     queue = config.parent / "antigravity/sidecar_data" / name / "data/concertino-turns"
-    for _ in range(30):
+    for _ in range(50):
         configure_project(config, name, project)
         registration = json.loads(project_file.read_bytes())
         if registration.get("sidecar", {}).get("sidecarId") == name and worker_ready(queue, project, revision):
@@ -153,24 +153,29 @@ def configure_project(config, name, project):
     path = config / "config.json"
     with (config / ".concertino-sidecars.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        original = path.read_bytes() if path.exists() else b"{}"
-        settings = json.loads(original)
-        if settings.get("sidecars") is None:
-            settings["sidecars"] = {}
-        sidecars = settings["sidecars"]
-        if sidecars.get(name) is None:
-            sidecars[name] = {}
-        entry = sidecars[name]
-        if entry.get("projectId") not in (None, project):
-            current = str(uuid.UUID(entry["projectId"]))
-            generated = json.loads((config / "projects" / (current + ".json")).read_bytes())
-            if (generated.get("sidecar") or {}).get("sidecarId") != name:
-                raise ValueError("Sidecar already belongs to another project.")
-        if entry.get("enabled") is not True or entry.get("projectId") != project:
-            entry.update(enabled=True, projectId=project)
-            if path.exists() and path.read_bytes() != original:
-                raise RuntimeError("Antigravity settings changed; retry installation.")
-            save(path, settings)
+        for attempt in range(4):
+            original = path.read_bytes() if path.exists() else b"{}"
+            settings = json.loads(original)
+            if settings.get("sidecars") is None:
+                settings["sidecars"] = {}
+            sidecars = settings["sidecars"]
+            if sidecars.get(name) is None:
+                sidecars[name] = {}
+            entry = sidecars[name]
+            if entry.get("projectId") not in (None, project):
+                current = str(uuid.UUID(entry["projectId"]))
+                generated = json.loads((config / "projects" / (current + ".json")).read_bytes())
+                if (generated.get("sidecar") or {}).get("sidecarId") != name:
+                    raise ValueError("Sidecar already belongs to another project.")
+            if entry.get("enabled") is not True or entry.get("projectId") != project:
+                entry.update(enabled=True, projectId=project)
+                if path.exists() and path.read_bytes() != original:
+                    if attempt < 3:
+                        time.sleep(0.15)
+                        continue
+                    raise RuntimeError("Antigravity settings changed; retry installation.")
+                save(path, settings)
+            return
 
 
 def acknowledgement(output, item):

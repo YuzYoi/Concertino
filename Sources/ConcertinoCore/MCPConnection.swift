@@ -1,7 +1,6 @@
 import CryptoKit
 import Darwin
 import Foundation
-import MachO
 
 /// Each initialized stdio transport owns one exclusively locked file for its lifetime.
 public final class MCPConnection {
@@ -12,15 +11,22 @@ public final class MCPConnection {
     private let descriptor: Int32
     private let marker: URL
 
+    /// Bump only when MCP tool schemas, stdio framing, or worker contracts change incompatibly.
+    /// Avoids invalidating running Codex/Antigravity MCP transports on UI-only app rebuilds.
+    public static let protocolVersion = "concertino-mcp-protocol-2026-12-06-v1"
+
     private static let currentBuild: String? = {
-        // Read the loaded image. A transport can finish its handshake after an
-        // update has already put a different executable at the same path.
-        guard let header = _dyld_get_image_header(0) else { return nil }
-        var address: UnsafeMutableRawPointer? = UnsafeMutableRawPointer(mutating: header)
-        var image = image_offset()
-        backtrace_image_offsets(&address, &image, 1)
-        guard withUnsafeBytes(of: image.uuid, { $0.contains(where: { $0 != 0 }) }) else { return nil }
-        return UUID(uuid: image.uuid).uuidString
+        let hash = Array(SHA256.hash(data: Data(protocolVersion.utf8)))
+        var bytes = Array(hash.prefix(16))
+        bytes[6] = (bytes[6] & 0x0f) | 0x50
+        bytes[8] = (bytes[8] & 0x3f) | 0x80
+        let tuple: uuid_t = (
+            bytes[0], bytes[1], bytes[2], bytes[3],
+            bytes[4], bytes[5], bytes[6], bytes[7],
+            bytes[8], bytes[9], bytes[10], bytes[11],
+            bytes[12], bytes[13], bytes[14], bytes[15]
+        )
+        return UUID(uuid: tuple).uuidString
     }()
 
     private static let executablePath: String = {
