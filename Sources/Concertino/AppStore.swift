@@ -67,13 +67,14 @@ final class AppStore: ObservableObject {
     private static let geminiReportKey = "antigravityGeminiCLIQuota"
     @Published private var geminiReport: [Quota]?
     @Published private(set) var geminiReportIsLive = false
+    @Published private(set) var refreshingGeminiQuota = false
     @Published private(set) var refreshingCodexQuota = false
     @Published private(set) var codexQuotaRefreshFailed = false
     private var codexQuotaFailedAt: Date?
     private var codexReport: CodexQuotaReport?
     private let codexHome: URL
-    private var quotaRefreshInFlight = false
     private var lastQuotaAttempt: ContinuousClock.Instant?
+    private var lastQuotaSuccess: ContinuousClock.Instant?
     @Published private var profileAccents: [Agent: ProfileAccent]
     @Published private(set) var activity: [Agent: TokenActivity] = [:]
     private var readingActivity: Set<Agent> = []
@@ -164,7 +165,14 @@ final class AppStore: ObservableObject {
 
     func refreshInBackground(ifOlderThan age: TimeInterval = 0) {
         refreshLocalRecords(ifOlderThan: age)
-        if let lastQuotaAttempt, lastQuotaAttempt.duration(to: .now) < .seconds(300) { return }
+        refreshGeminiQuotaIfStale(maxAge: 300, retryAfterFailure: 60)
+    }
+
+    func refreshGeminiQuotaIfStale(maxAge: TimeInterval = 90, retryAfterFailure: TimeInterval = 30) {
+        guard !refreshingGeminiQuota else { return }
+        let now = ContinuousClock.now
+        if let lastQuotaSuccess, lastQuotaSuccess.duration(to: now) < .seconds(maxAge) { return }
+        if let lastQuotaAttempt, lastQuotaAttempt.duration(to: now) < .seconds(retryAfterFailure) { return }
         refreshGeminiQuota()
     }
 
@@ -222,17 +230,18 @@ final class AppStore: ObservableObject {
     }
 
     private func refreshGeminiQuota() {
-        guard !quotaRefreshInFlight else { return }
-        quotaRefreshInFlight = true
+        guard !refreshingGeminiQuota else { return }
+        refreshingGeminiQuota = true
         lastQuotaAttempt = .now
         Task {
             let report = await Task.detached(priority: .utility) { AntigravityCLI.fetch() }.value
             if let report {
                 geminiReport = report
+                lastQuotaSuccess = .now
                 if let data = try? JSONEncoder().encode(report) { defaults.set(data, forKey: Self.geminiReportKey) }
             }
             geminiReportIsLive = report != nil
-            quotaRefreshInFlight = false
+            refreshingGeminiQuota = false
         }
     }
     func select(_ new: Route?) {

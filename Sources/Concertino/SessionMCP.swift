@@ -1,9 +1,21 @@
+import Darwin
 import Foundation
 import CoreFoundation
 import ConcertinoCore
 
 enum SessionMCP {
     private typealias Object = [String: Any]
+    private final class LineWriter: @unchecked Sendable {
+        private let lock = NSLock()
+
+        func write(_ reply: Object) {
+            guard var bytes = try? JSONSerialization.data(withJSONObject: reply) else { return }
+            bytes.append(10)
+            lock.lock()
+            defer { lock.unlock() }
+            try? FileHandle.standardOutput.write(contentsOf: bytes)
+        }
+    }
     private static let protocols = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
     private static let readTool: Object = [
         "name": "read_session",
@@ -72,38 +84,62 @@ enum SessionMCP {
     }
 
     static func run(client: Agent?) {
+        signal(SIGPIPE, SIG_IGN)
         var host = client ?? MCPConnection.client(named: nil)
         var pending: Agent?
         var connection: MCPConnection?
-        defer { withExtendedLifetime(connection) {} }
+        let writer = LineWriter()
+        let toolQueue = DispatchQueue(label: "io.github.idealstarry.concertino.mcp.tools", qos: .userInitiated, attributes: .concurrent)
+        let inFlight = DispatchGroup()
+        defer {
+            inFlight.wait()
+            withExtendedLifetime(connection) {}
+        }
         while let line = readLine() {
+            guard !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
             autoreleasepool {
-                let reply: Object?
+                let json: Any
                 do {
-                    let json = try JSONSerialization.jsonObject(with: Data(line.utf8), options: .fragmentsAllowed)
-                    reply = respond(json, client: host)
-                    if let request = json as? Object, request["jsonrpc"] as? String == "2.0" {
-                        switch request["method"] as? String {
-                        case "initialize" where reply?["result"] != nil:
-                            let params = request["params"] as? Object
-                            let info = params?["clientInfo"] as? Object
-                            if info?["name"] is String, params?["protocolVersion"] is String {
-                                host = host ?? MCPConnection.client(named: info?["name"] as? String)
-                                pending = host
+                    json = try JSONSerialization.jsonObject(with: Data(line.utf8), options: .fragmentsAllowed)
+                } catch {
+                    writer.write(rpcError(NSNull(), -32700, "Parse error"))
+                    return
+                }
+                if let request = json as? Object, request["jsonrpc"] as? String == "2.0",
+                   request["method"] as? String == "tools/call",
+                   request["id"] != nil {
+                    if connection == nil, let pending { connection = MCPConnection(pending) }
+                    pending = nil
+                    let activeHost = host
+                    inFlight.enter()
+                    toolQueue.async {
+                        defer { inFlight.leave() }
+                        autoreleasepool {
+                            if let reply = respond(request, client: activeHost) {
+                                writer.write(reply)
                             }
-                        case "notifications/initialized" where request["id"] == nil || request["id"] is NSNull,
-                             "tools/list" where reply?["result"] != nil,
-                             "tools/call" where reply?["result"] != nil:
-                            if connection == nil, let pending { connection = MCPConnection(pending) }
-                            pending = nil
-                        default: break
                         }
                     }
-                } catch { reply = rpcError(NSNull(), -32700, "Parse error") }
-                if let reply, var bytes = try? JSONSerialization.data(withJSONObject: reply) {
-                    bytes.append(10)
-                    FileHandle.standardOutput.write(bytes)
+                    return
                 }
+                let reply = respond(json, client: host)
+                if let request = json as? Object, request["jsonrpc"] as? String == "2.0" {
+                    switch request["method"] as? String {
+                    case "initialize" where reply?["result"] != nil:
+                        let params = request["params"] as? Object
+                        let info = params?["clientInfo"] as? Object
+                        if info?["name"] is String, params?["protocolVersion"] is String {
+                            host = host ?? MCPConnection.client(named: info?["name"] as? String)
+                            pending = host
+                        }
+                    case "notifications/initialized" where request["id"] == nil || request["id"] is NSNull,
+                         "tools/list" where reply?["result"] != nil:
+                        if connection == nil, let pending { connection = MCPConnection(pending) }
+                        pending = nil
+                    default: break
+                    }
+                }
+                if let reply { writer.write(reply) }
             }
         }
     }
@@ -144,7 +180,7 @@ enum SessionMCP {
                           let offset = integer(arguments["offset"], default: 0),
                           let limit = integer(arguments["limit"], default: 10_000)
                     else { return rpcError(id, -32602, "Invalid read_session call") }
-                    let home = ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) }
+                    let home = ProcessInfo.processInfo.environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
                     data = try encoder.encode(SessionLinkReader.read(uri, offset: offset, limit: limit, replyRef: replyRef, codexHome: home))
                 case "linked_sessions":
                     guard let uri = arguments["uri"] as? String, arguments.count == 1 else { return rpcError(id, -32602, "Expected only a session URI") }

@@ -33,23 +33,48 @@ public enum AntigravityCLI {
                           (global-name "com.apple.lsd.open"))
         """
 
-    static func fetch(using executable: URL, timeout: TimeInterval = 18) -> [Quota]? {
+    private static let proxyKeys = [
+        "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
+        "http_proxy", "https_proxy", "all_proxy",
+        "CURL_CA_BUNDLE", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS",
+        "GRPC_DEFAULT_SSL_ROOTS_FILE_PATH", "PIP_CERT", "REQUESTS_CA_BUNDLE",
+        "AWS_CA_BUNDLE", "npm_config_cafile"
+    ]
+
+    static func fetch(using executable: URL, timeout: TimeInterval = 20) -> [Quota]? {
+        let cli = executable.resolvingSymlinksInPath().standardizedFileURL.path
+        var base = ProcessInfo.processInfo.environment.filter { key, _ in
+            !key.hasPrefix("ANTIGRAVITY_") && !key.hasPrefix("JETSKI_") && !key.hasPrefix("AGY_")
+        }
+        base["CI"] = "1"
+        base["NO_COLOR"] = "1"
+        base.removeValue(forKey: "FORCE_COLOR")
+        base.removeValue(forKey: "CLICOLOR_FORCE")
+
+        if let report = runUsage(cli: cli, timeout: timeout, environment: base) {
+            return report
+        }
+        // If Concertino inherited a stale terminal/agent proxy env var (e.g. a closed local proxy),
+        // retry once without proxy overrides so agy falls back to the macOS system network stack.
+        let hasProxyOverride = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]
+            .contains { !(base[$0] ?? "").isEmpty }
+        guard hasProxyOverride else { return nil }
+        var direct = base
+        for key in proxyKeys { direct.removeValue(forKey: key) }
+        return runUsage(cli: cli, timeout: timeout, environment: direct)
+    }
+
+    private static func runUsage(cli: String, timeout: TimeInterval, environment: [String: String]) -> [Quota]? {
         // An anonymous file avoids pipe backpressure while waiting for a bounded CLI run.
         guard let file = tmpfile() else { return nil }
         defer { fclose(file) }
         let output = FileHandle(fileDescriptor: fileno(file), closeOnDealloc: false)
         let finished = DispatchSemaphore(value: 0)
         let process = Process()
-        let cli = executable.resolvingSymlinksInPath().standardizedFileURL.path
         process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
         process.arguments = ["-D", "CLI=" + cli, "-p", quotaSandbox, cli,
                              "--disable-slash-commands=false", "--log-file", "/dev/null",
-                             "--print-timeout", "12s", "-p", "/usage"]
-        var environment = ProcessInfo.processInfo.environment
-        environment["CI"] = "1"
-        environment["NO_COLOR"] = "1"
-        environment.removeValue(forKey: "FORCE_COLOR")
-        environment.removeValue(forKey: "CLICOLOR_FORCE")
+                             "--print-timeout", "15s", "-p", "/usage"]
         process.environment = environment
         process.currentDirectoryURL = FileManager.default.temporaryDirectory
         process.standardInput = FileHandle.nullDevice

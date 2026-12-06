@@ -282,7 +282,9 @@ struct LibraryView: View {
         switch page {
         case .root(.ip): return false
         case .root(.vps): return vps.servers.isEmpty || vps.testing != nil
-        case .root(.profile(.codex)), .root(.overview): return store.loading || store.refreshingCodexQuota
+        case .root(.overview): return store.loading || store.refreshingCodexQuota || store.refreshingGeminiQuota
+        case .root(.profile(.codex)): return store.loading || store.refreshingCodexQuota
+        case .root(.profile(.antigravity)): return store.loading || store.refreshingGeminiQuota
         default: return store.loading
         }
     }

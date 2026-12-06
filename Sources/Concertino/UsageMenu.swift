@@ -73,6 +73,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         store.refreshLocalRecords(ifOlderThan: 30)
+        store.refreshGeminiQuotaIfStale(maxAge: 60)
     }
 
     func menuDidClose(_ menu: NSMenu) {

@@ -77,11 +77,18 @@ public enum SessionLinkReader {
     }
 
     static func session(_ id: String, home: URL = FileManager.default.homeDirectoryForCurrentUser, codexHome: URL? = nil) throws -> Session {
-        let source = id.hasPrefix("antigravity/")
-            ? AntigravitySource.index(at: home.appendingPathComponent(".gemini/antigravity"),
-                                      conversation: UUID(uuidString: String(id.dropFirst("antigravity/".count))))
-            : CodexSource.index(at: codexHome ?? home.appendingPathComponent(".codex"))
-        guard let session = source.sessions.first(where: { $0.id == id }) else {
+        let session: Session?
+        if id.hasPrefix("antigravity/") {
+            let source = AntigravitySource.index(at: home.appendingPathComponent(".gemini/antigravity"),
+                                                 conversation: UUID(uuidString: String(id.dropFirst("antigravity/".count))))
+            session = source.sessions.first(where: { $0.id == id })
+        } else if id.hasPrefix("codex/") {
+            let uuid = String(id.dropFirst("codex/".count))
+            session = CodexSource.session(uuid: uuid, at: codexHome ?? home.appendingPathComponent(".codex"))
+        } else {
+            session = nil
+        }
+        guard let session else {
             throw SourceError.unavailable("The linked session was not found on this Mac.")
         }
         return session

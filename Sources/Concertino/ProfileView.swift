@@ -46,7 +46,12 @@ struct ProfileView: View {
                     }.padding(.vertical, 5)
                     Divider()
                     VStack(alignment: .leading, spacing: 10) {
-                        Text(lang.text("Usage windows")).font(.headline)
+                        HStack(spacing: 8) {
+                            Text(lang.text("Usage windows")).font(.headline)
+                            if (agent == .antigravity && store.refreshingGeminiQuota) || (agent == .codex && store.refreshingCodexQuota) {
+                                ProgressView().controlSize(.mini)
+                            }
+                        }
                         AgentQuotaRows(agent: agent)
                     }
                     Divider()
@@ -130,6 +135,9 @@ struct AgentQuotaRows: View {
                     QuotaRow(quota: quota, tint: tint, now: now, cached: store.codexQuotaRefreshFailed)
                 }
             }
+        }
+        .task(id: agent) {
+            if agent == .antigravity { store.refreshGeminiQuotaIfStale(maxAge: 90) }
         }
     }
 }

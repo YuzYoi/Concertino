@@ -1259,6 +1259,15 @@ private enum LibraryChecks {
         SessionLinks.save([pair], in: defaults)
         let relinked = try notice(.antigravity, antigravity)
         try check(relinked == second, "linking again after removal delivers a fresh reference")
+        let freshAGY = UUID().uuidString.lowercased()
+        let agyInput = try JSONEncoder().encode(["conversationId": freshAGY])
+        let agyFirst = try SessionLinkHook.response(agent: .antigravity, input: agyInput, preferences: defaults,
+                                                    deliveryDirectory: directory, callerDirectory: callerDir)
+        let agyText = (agyFirst["injectSteps"] as? [[String: [String: String]]])?.first?["systemMessage"]?["systemMessage"]
+        try check(agyText?.contains("caller_context ") == true && agyText?.contains("no linked sessions") == false,
+                  "an unlinked Antigravity conversation receives caller_context without a spurious unlink notice")
+        let spacedUsage = AntigravityCLI.readings(from: "Gemini Models\tFive Hour Limit Remaining\t75 %\t2026-12-06T08:50:49Z\n", observed: Date())
+        try check(spacedUsage?.first?.usedPercent == 25, "Antigravity CLI percentage parser trims spaces before percent")
     }
 
     static func codexTranscriptKeyOrder() throws {
