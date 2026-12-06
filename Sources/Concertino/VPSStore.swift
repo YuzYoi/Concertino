@@ -211,18 +211,35 @@ import ConcertinoCore
         return true
     }
 
-    private var probe: VPSRouteProbe {
-        let resources = Bundle.main.bundleURL.pathExtension == "app" ? Bundle.main : Bundle.module
-        let script = (resources.resourceURL ?? resources.bundleURL).appendingPathComponent("Probe/vps_routes.rb")
-        let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "io.github.clash-verge-rev.clash-verge-rev")
+    private static let clashVergeApp: URL = {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: "io.github.clash-verge-rev.clash-verge-rev")
             ?? URL(fileURLWithPath: "/Applications/Clash Verge.app")
+    }()
+    private var routePlanCache: [String: (revision: VPSRouteProfileRevision?, plan: VPSRoutePlan)] = [:]
+
+    private var probe: VPSRouteProbe {
+        let resources = AppResources.bundle
+        let script = (resources.resourceURL ?? resources.bundleURL).appendingPathComponent("Probe/vps_routes.rb")
         let profile = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/clash-verge.yaml")
-        return VPSRouteProbe(script: script, engine: app.appendingPathComponent("Contents/MacOS/verge-mihomo"), profile: profile)
+        return VPSRouteProbe(script: script, engine: Self.clashVergeApp.appendingPathComponent("Contents/MacOS/verge-mihomo"), profile: profile)
     }
 
-    func configuredRoutes(_ server: VPSEndpoint) async -> VPSRoutePlan {
-        await VPSDiagnostics.routes(server, probe: probe)
+    func cachedRoutes(for server: VPSEndpoint, revision: VPSRouteProfileRevision?) -> VPSRoutePlan? {
+        guard let cached = routePlanCache[server.id] else { return nil }
+        if revision == nil || cached.revision == revision { return cached.plan }
+        return nil
+    }
+
+    func configuredRoutes(_ server: VPSEndpoint, revision: VPSRouteProfileRevision? = nil) async -> VPSRoutePlan {
+        if let cached = routePlanCache[server.id], cached.revision == revision, revision != nil {
+            return cached.plan
+        }
+        let plan = await VPSDiagnostics.routes(server, probe: probe)
+        if !Task.isCancelled {
+            routePlanCache[server.id] = (revision, plan)
+        }
+        return plan
     }
 
     func importedRoutes(_ server: VPSEndpoint, supplementing plan: VPSRoutePlan?) -> [VPSServerRoute] {

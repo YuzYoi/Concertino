@@ -137,6 +137,31 @@ struct SessionListView: View {
     }
 }
 
+@MainActor
+private enum SessionTranscriptCache {
+    private struct Entry {
+        let updated: Date
+        let messages: [Message]
+    }
+    private static var order: [String] = []
+    private static var entries: [String: Entry] = [:]
+    private static let capacity = 12
+
+    static func messages(for session: Session) -> [Message]? {
+        entries[session.id]?.messages
+    }
+
+    static func store(_ messages: [Message], for session: Session) {
+        entries[session.id] = Entry(updated: session.updated, messages: messages)
+        order.removeAll { $0 == session.id }
+        order.append(session.id)
+        while order.count > capacity {
+            let evicted = order.removeFirst()
+            entries.removeValue(forKey: evicted)
+        }
+    }
+}
+
 struct SessionDetail: View {
     @Environment(\.appLanguage) private var lang
     let session: Session
@@ -145,6 +170,11 @@ struct SessionDetail: View {
     @ViewState private var readError: String?
     @ViewState private var choosing = false
     @ViewState private var showingAll = false
+
+    init(session: Session) {
+        self.session = session
+        _messages = ViewState(initialValue: SessionTranscriptCache.messages(for: session))
+    }
 
     var body: some View {
         DetailScrollView {
@@ -228,6 +258,7 @@ struct SessionDetail: View {
             do {
                 let result = try await Task.detached(priority: .userInitiated) { try LocalIndex.messages(for: session) }.value
                 guard !Task.isCancelled else { return }
+                SessionTranscriptCache.store(result, for: session)
                 messages = result
                 readError = nil
             } catch {

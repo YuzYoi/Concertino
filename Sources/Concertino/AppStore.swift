@@ -36,7 +36,12 @@ private final class SessionLinkPreferences: @unchecked Sendable {
 
 @MainActor
 final class AppStore: ObservableObject {
-    @Published var library = Library()
+    @Published var library = Library() {
+        didSet { rebuildLibraryCaches() }
+    }
+    private(set) var projectsByAgent: [Agent: [Project]] = [:]
+    private(set) var recentSessionsByAgent: [Agent: [Session]] = [:]
+    private(set) var duplicateProjectNames: Set<String> = []
     @Published var route: Route? = .profile(.codex)
     @Published var sessionFilters: [Route: SessionFilter] = [:]
     @Published var sessionSearches: [Route: String] = [:]
@@ -108,7 +113,22 @@ final class AppStore: ObservableObject {
             .receive(on: RunLoop.main).sink { [weak self] _ in
                 self?.readSessionLinks()
             }
+        rebuildLibraryCaches()
         readSessionLinks()
+    }
+
+    private func rebuildLibraryCaches() {
+        var byAgent: [Agent: [Project]] = [:]
+        var recent: [Agent: [Session]] = [:]
+        for agent in Agent.allCases {
+            byAgent[agent] = library.projects.filter { $0.agents.contains(agent) }
+            recent[agent] = library.recentSessions(for: agent)
+        }
+        projectsByAgent = byAgent
+        recentSessionsByAgent = recent
+        var counts: [String: Int] = [:]
+        for project in library.projects { counts[project.name, default: 0] += 1 }
+        duplicateProjectNames = Set(counts.compactMap { $0.value > 1 ? $0.key : nil })
     }
 
     private func readSessionLinks() {

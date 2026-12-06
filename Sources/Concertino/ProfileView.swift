@@ -26,8 +26,8 @@ struct ProfileView: View {
         DetailScrollView {
             if let profile = store.library.profiles[agent] {
                 let now = store.library.refreshed
-                let projects = store.library.projects.filter { $0.agents.contains(agent) }
-                let recent = store.library.recentSessions(for: agent)
+                let projects = store.projectsByAgent[agent] ?? []
+                let recent = store.recentSessionsByAgent[agent] ?? []
                 VStack(alignment: .leading, spacing: 25) {
                     VStack(alignment: .leading, spacing: 7) {
                         DetailPageTitle(title: agent.name, icon: AgentIcon.image(for: agent), iconStyle: .primary)

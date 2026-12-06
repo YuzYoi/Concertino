@@ -202,7 +202,8 @@ private struct RailButton<Content: View>: View {
             .background {
                 RoundedRectangle(cornerRadius: 8)
                     .fill(selected ? Surface.selection : hovered ? Color.primary.opacity(0.04) : .clear)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selected)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: selected)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
             }
             .contentShape(Rectangle())
         }.buttonStyle(.plain).onHover { hovered = $0 }
@@ -224,6 +225,8 @@ struct LibraryView: View {
     private struct Arrival: Equatable {
         let page: Page
         let offsetX: CGFloat
+        let fadeDepth: Double
+        let duration: TimeInterval
     }
 
     @Environment(\.appLanguage) private var lang
@@ -330,9 +333,7 @@ struct LibraryView: View {
     }
     private var rail: some View {
         let matchingProjects = projects
-        var nameCounts: [String: Int] = [:]
-        for project in store.library.projects { nameCounts[project.name, default: 0] += 1 }
-        let matchingSessions = store.library.searchSessions(searching)
+        let matchingSessions = searching.isEmpty ? [] : store.library.searchSessions(searching)
         let showsChats = searching.isEmpty || lang.text("Chats").localizedCaseInsensitiveContains(searching)
 
         return VStack(alignment: .leading, spacing: 0) {
@@ -371,7 +372,7 @@ struct LibraryView: View {
                                    action: { store.select(.project(project.path)) }) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(project.name).lineLimit(1)
-                                if (nameCounts[project.name] ?? 0) > 1 {
+                                if store.duplicateProjectNames.contains(project.name) {
                                     Text(displayPath(project.path)).font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
                                 }
                             }
@@ -434,6 +435,8 @@ struct LibraryView: View {
                         .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .leading)))
                     }
                     Text(lang.text(crumb)).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                        .contentTransition(.opacity)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: crumb)
                     Spacer()
                     HeaderIconButton(action: refresh) {
                         refreshGlyph
@@ -507,7 +510,10 @@ struct LibraryView: View {
     }
 
     private var detailPane: some View {
-        let offsetX = reduceMotion || arrival?.page != page ? 0 : (arrival?.offsetX ?? 0)
+        let activeArrival = arrival?.page == page ? arrival : nil
+        let offsetX = reduceMotion ? 0 : (activeArrival?.offsetX ?? 0)
+        let fadeDepth = reduceMotion ? 0 : (activeArrival?.fadeDepth ?? 0)
+        let duration = activeArrival?.duration ?? 0.13
         return ZStack {
             detail(for: page)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -517,17 +523,19 @@ struct LibraryView: View {
         .keyframeAnimator(initialValue: 0.0, trigger: arrival) { content, amount in
             content
                 .offset(x: offsetX * amount)
-                .opacity(offsetX == 0 ? 1 : 1 - 0.14 * amount)
+                .opacity(1 - fadeDepth * amount)
         } keyframes: { _ in
             MoveKeyframe(1.0)
-            LinearKeyframe(0.0, duration: 0.2,
+            LinearKeyframe(0.0, duration: duration,
                            timingCurve: .bezier(startControlPoint: .init(x: 0.22, y: 1),
                                                 endControlPoint: .init(x: 0.36, y: 1)))
         }
         .onChange(of: page) { old, new in
             let depthChange = new.depth - old.depth
             if depthChange != 0 {
-                arrival = Arrival(page: new, offsetX: CGFloat(depthChange.signum()) * 10)
+                arrival = Arrival(page: new, offsetX: CGFloat(depthChange.signum()) * 14, fadeDepth: 0.14, duration: 0.22)
+            } else {
+                arrival = Arrival(page: new, offsetX: 0, fadeDepth: 0.08, duration: 0.13)
             }
         }
     }
