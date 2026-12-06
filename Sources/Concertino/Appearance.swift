@@ -170,25 +170,8 @@ struct SettingsMenuLabel: View {
             }
             .padding(.horizontal, 9)
             .frame(width: width, height: height)
-            .background { capsuleBackground.allowsHitTesting(false) }
+            .background { GlassSurface(shape: Capsule()).allowsHitTesting(false) }
             .contentShape(Capsule())
-    }
-
-    @ViewBuilder private var capsuleBackground: some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            Capsule().fill(.clear).glassEffect(.regular, in: Capsule())
-        } else {
-            fallback
-        }
-        #else
-        fallback
-        #endif
-    }
-
-    private var fallback: some View {
-        Capsule().fill(Surface.selection.opacity(0.65))
-            .overlay { Capsule().strokeBorder(Surface.rule) }
     }
 }
 
@@ -276,21 +259,7 @@ private struct SettingsModePicker<Mode: Hashable>: View {
         .allowsHitTesting(false).accessibilityHidden(true)
     }
 
-    @ViewBuilder private var highlight: some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            Capsule().fill(Color.white.opacity(scheme == .dark ? 0.12 : 0.65))
-                .glassEffect(.regular, in: Capsule())
-        } else {
-            materialHighlight
-        }
-        #else
-        materialHighlight
-        #endif
-    }
-
-    private var materialHighlight: some View {
-        Capsule().fill(.regularMaterial)
-            .overlay { Capsule().strokeBorder(Surface.rule) }
+    private var highlight: some View {
+        GlassSurface(shape: Capsule(), tint: Color.white.opacity(scheme == .dark ? 0.12 : 0.65))
     }
 }

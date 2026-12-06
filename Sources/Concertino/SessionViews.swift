@@ -5,32 +5,49 @@ struct SessionRow: View {
     @Environment(\.appLanguage) private var lang
     let session: Session
     var showAgent = true
+    var compact = false
+    var selected = false
     var body: some View {
         HStack(spacing: 10) {
-            if showAgent { AgentIcon(agent: session.agent, size: 25) }
+            if showAgent { AgentIcon(agent: session.agent, size: compact ? 20 : 25) }
             VStack(alignment: .leading, spacing: 3) {
-                Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title).lineLimit(1)
+                Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title)
+                    .font(compact ? .callout.weight(selected ? .medium : .regular) : .body)
+                    .lineLimit(1)
                 if showAgent {
                     Text([session.clientName, session.isChild ? lang.text("Subagent") : nil, session.archived ? lang.text("Archived") : nil]
-                        .compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                        .compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            Spacer()
+            Spacer(minLength: 6)
             Text(lang.timestamp(session.updated))
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            Image(systemName: "chevron.forward").font(.caption2).foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
-        }.padding(.vertical, 5).contentShape(Rectangle())
+            if !compact {
+                Image(systemName: "chevron.forward").font(.caption2).foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.vertical, compact ? 7 : 5)
+        .padding(.horizontal, compact ? 10 : 0)
+        .background {
+            if compact && selected {
+                RoundedRectangle(cornerRadius: DesignTokens.controlRadius, style: .continuous)
+                    .fill(Surface.selection)
+            }
+        }
+        .contentShape(Rectangle())
     }
 }
 
 struct SessionListView: View {
-    private let trailingInset: CGFloat = 34
     @Environment(\.appLanguage) private var lang
     let project: Project?
+    var availableWidth: CGFloat = 0
     @EnvironmentObject private var store: AppStore
     @FocusState private var searchFocused: Bool
     private var route: Route { project.map { .project($0.path) } ?? .chats }
+    private var isSplit: Bool { availableWidth >= DesignTokens.splitDetailBreakpoint }
+    private var listWidth: CGFloat { min(340, max(DesignTokens.masterListWidth, availableWidth * 0.27)) }
     private var agents: [Agent] { Agent.allCases.filter { project?.agents.contains($0) ?? true } }
     private var search: Binding<String> {
         Binding(get: { store.sessionSearches[route] ?? "" }, set: { store.sessionSearches[route] = $0 })
@@ -74,8 +91,8 @@ struct SessionListView: View {
             }
         } label: {
             Image(systemName: "line.3.horizontal.decrease")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(filter.wrappedValue == SessionFilter() ? Color.primary : Color.accentColor)
+                .font(.system(size: DesignTokens.headerIconSize, weight: .medium))
+                .foregroundStyle(filter.wrappedValue == SessionFilter() ? Color.secondary : Color.accentColor)
         }
         .help(lang.text("Filter"))
         .accessibilityLabel(lang.text("Filter"))
@@ -87,11 +104,96 @@ struct SessionListView: View {
 
     var body: some View {
         let rows = visible
+        if isSplit {
+            splitBody(rows: rows)
+        } else {
+            singleColumnBody(rows: rows)
+        }
+    }
+
+    private func splitBody(rows: [Session]) -> some View {
+        let activeID = store.selectedSessions[route]
+        let selected = rows.first(where: { $0.id == activeID }) ?? rows.first
+        return HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        OpticalIcon(
+                            source: .symbol(project == nil ? "bubble.left.and.bubble.right" : "folder"),
+                            symbolSize: 15.5,
+                            agentSize: 16,
+                            weight: .medium,
+                            boxSize: 20
+                        )
+                        .foregroundStyle(.secondary)
+                        Text(verbatim: project?.name ?? lang.text("Chats"))
+                            .font(.system(size: 18, weight: .semibold)).lineLimit(1)
+                    }
+                    if let project, !project.path.isEmpty {
+                        Text(displayPath(project.path)).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.middle).help(displayPath(project.path))
+                    } else if project == nil {
+                        Text(lang.text("Conversations outside projects")).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                if let project, !project.path.isEmpty {
+                    DesktopConnectionRow(path: project.path, agents: agents)
+                } else {
+                    SessionAgentBadges(agents: agents)
+                }
+                HStack(spacing: 8) {
+                    LibrarySearchField(label: project == nil ? "Search Chats by title or ID" : "Search this project by session title or ID",
+                                       symbol: "magnifyingglass", prompt: "Search this list", text: search, focused: $searchFocused)
+                    filterMenu
+                }
+                Divider()
+                if rows.isEmpty {
+                    ContentUnavailableView(lang.text("No matching sessions"), systemImage: "bubble.left.and.bubble.right")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    DetailScrollView {
+                        LazyVStack(alignment: .leading, spacing: 3) {
+                            ForEach(rows) { session in
+                                let isSelected = selected?.id == session.id
+                                Button {
+                                    store.selectedSessions[route] = session.id
+                                } label: {
+                                    SessionRow(session: session, compact: true, selected: isSelected)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                                .contextMenu {
+                                    Button(lang.text("Copy session link")) { store.copy(session.link.absoluteString, feedback: "Session link copied") }
+                                }
+                            }
+                        }
+                        .padding(.bottom, 12)
+                    }
+                }
+            }
+            .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 8)
+            .frame(width: listWidth)
+            Rectangle().fill(Surface.rule).frame(width: 1)
+            Group {
+                if let selected {
+                    SessionDetail(session: selected)
+                        .id(selected.id)
+                } else {
+                    ContentUnavailableView(lang.text("No matching sessions"), systemImage: "bubble.left.and.bubble.right")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func singleColumnBody(rows: [Session]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
                 DetailPageTitle(
                     title: project?.name ?? lang.text("Chats"),
-                    icon: Image(systemName: project == nil ? "bubble.left.and.bubble.right" : "folder")
+                    symbol: project == nil ? "bubble.left.and.bubble.right" : "folder"
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if let project, !project.path.isEmpty {
@@ -106,12 +208,11 @@ struct SessionListView: View {
             } else {
                 SessionAgentBadges(agents: agents)
             }
-            HStack(spacing: 7) {
+            HStack(spacing: 8) {
                 LibrarySearchField(label: project == nil ? "Search Chats by title or ID" : "Search this project by session title or ID",
-                                   symbol: "text.magnifyingglass", prompt: "Search this list", text: search, focused: $searchFocused)
+                                   symbol: "magnifyingglass", prompt: "Search this list", text: search, focused: $searchFocused)
                 filterMenu
             }
-            .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2 - trailingInset)
             Divider()
             if rows.isEmpty {
                 ContentUnavailableView(lang.text("No matching sessions"), systemImage: "bubble.left.and.bubble.right")
@@ -131,7 +232,7 @@ struct SessionListView: View {
                 }
             }
         }.frame(maxWidth: .infinity)
-            .padding(.leading, DetailLayout.pageInset).padding(.trailing, trailingInset)
+            .padding(.horizontal, DetailLayout.pageInset)
             .padding(.top, DetailLayout.pageTopInset).padding(.bottom, 18)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
@@ -178,50 +279,72 @@ struct SessionDetail: View {
 
     var body: some View {
         DetailScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 7) {
-                    AgentIcon(agent: session.agent, size: 23)
+                    AgentIcon(agent: session.agent, size: 20)
                     Text(session.clientName)
                     if session.isChild { Text("· " + lang.text("Subagent")) }
                     if session.archived { Text("· " + lang.text("Archived")) }
                     Spacer()
                     Text(lang.timestamp(session.updated))
                 }.font(.callout).foregroundStyle(.secondary)
-                Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title).font(.system(size: 24, weight: .semibold)).textSelection(.enabled)
-                if !session.roots.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(session.roots, id: \.self) { path in
-                            if store.library.projects.contains(where: { $0.path == path && $0.agents.contains(session.agent) }) {
-                                Button { store.select(.project(path)) } label: { Label(displayPath(path), systemImage: "folder") }
-                                    .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
-                            } else { Text(displayPath(path)).font(.caption).foregroundStyle(.secondary) }
+                Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title)
+                    .font(.system(size: 22, weight: .semibold)).textSelection(.enabled)
+                HStack(alignment: .center, spacing: 10) {
+                    if !session.roots.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ForEach(session.roots, id: \.self) { path in
+                                if store.library.projects.contains(where: { $0.path == path && $0.agents.contains(session.agent) }) {
+                                    Button { store.select(.project(path)) } label: { Label(displayPath(path), systemImage: "folder") }
+                                        .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                } else {
+                                    Text(displayPath(path)).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                }
+                            }
                         }
                     }
+                    Spacer(minLength: 8)
+                    Button { store.copy(session.link.absoluteString, feedback: "Session link copied") } label: {
+                        Label(lang.text("Copy session link"), systemImage: "link")
+                    }.controlSize(.small)
                 }
-                Button { store.copy(session.link.absoluteString, feedback: "Session link copied") } label: {
-                    Label(lang.text("Copy session link"), systemImage: "link")
-                }.controlSize(.small)
                 let linked = store.linked(to: session)
                 if session.canLink || !linked.isEmpty {
                     let hasCandidates = !store.library.linkCandidates(for: session.id).isEmpty
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text(lang.text("Linked sessions")).font(.headline)
-                            Spacer()
-                            if hasCandidates {
-                                Button(lang.text("Link a session…")) { choosing = true }.controlSize(.small)
+                    SectionCard(padding: 12) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Label(lang.text("Linked sessions"), systemImage: "link").font(.headline)
+                                Spacer()
+                                if hasCandidates {
+                                    Button(lang.text("Link")) { choosing = true }.controlSize(.small)
+                                }
                             }
-                        }
-                        if linked.isEmpty {
-                            Text(lang.text(hasCandidates ? "Link a conversation to share its title and link with the other agent." :
-                                           "No active main sessions from the other agent in this project."))
-                                .font(.callout).foregroundStyle(.secondary)
-                        } else {
-                            ForEach(linked) { other in
-                                Button { store.show(other) } label: { SessionRow(session: other) }.buttonStyle(.plain)
+                            if linked.isEmpty {
+                                Text(lang.text(hasCandidates ? "Link a conversation to share its title and link with the other agent." :
+                                               "No active main sessions from the other agent in this project."))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            } else {
+                                ForEach(Array(linked.enumerated()), id: \.element.id) { index, other in
+                                    if index > 0 { Divider().opacity(0.45) }
+                                    HStack(spacing: 8) {
+                                        Button { store.show(other) } label: { SessionRow(session: other) }.buttonStyle(.plain)
+                                        Button { store.setLinked(false, between: session, and: other) } label: {
+                                            Image(systemName: "xmark")
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .foregroundStyle(.secondary)
+                                                .frame(width: 22, height: 22)
+                                                .background(Surface.selection.opacity(0.65), in: Circle())
+                                                .contentShape(Circle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help(lang.text("Unlink session"))
+                                        .accessibilityLabel(lang.text("Unlink session"))
+                                    }
                                     .contextMenu {
                                         Button(lang.text("Unlink session")) { store.setLinked(false, between: session, and: other) }
                                     }
+                                }
                             }
                         }
                     }
@@ -235,21 +358,26 @@ struct SessionDetail: View {
                     if !showingAll && messages.count > 20 {
                         Button(lang.text("Show %@ earlier messages", lang.number(messages.count - 20))) { showingAll = true }.controlSize(.small)
                     }
-                    LazyVStack(alignment: .leading, spacing: 16) {
+                    LazyVStack(alignment: .leading, spacing: 14) {
                         ForEach(showingAll ? messages[...] : messages.suffix(20)) { message in
                             VStack(alignment: .leading, spacing: 5) {
                                 if !message.isUser {
                                     Text(session.agent.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                                 }
-                                Text(verbatim: message.text).textSelection(.enabled).lineSpacing(2)
-                            }.padding(.horizontal, message.isUser ? 14 : 0).padding(.vertical, message.isUser ? 10 : 3)
-                                .background(message.isUser ? Surface.selection : .clear, in: RoundedRectangle(cornerRadius: 15))
-                                .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
+                                Text(verbatim: message.text).textSelection(.enabled).lineSpacing(2.5)
+                            }
+                            .padding(.horizontal, message.isUser ? 14 : 0)
+                            .padding(.vertical, message.isUser ? 10 : 3)
+                            .background(message.isUser ? Surface.selection : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .frame(maxWidth: message.isUser ? 680 : .infinity, alignment: message.isUser ? .trailing : .leading)
+                            .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
                         }
                     }
                 } else { ProgressView().controlSize(.small) }
-            }.frame(maxWidth: 650, alignment: .leading).padding(.horizontal, 22).padding(.vertical, 22)
-                .frame(maxWidth: .infinity)
+            }
+            .frame(maxWidth: 960, alignment: .leading)
+            .padding(.horizontal, DetailLayout.pageInset).padding(.vertical, 18)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .sheet(isPresented: $choosing) { PairPicker(session: session) }
         // Navigation gives each session its own view. A completed scan also reloads

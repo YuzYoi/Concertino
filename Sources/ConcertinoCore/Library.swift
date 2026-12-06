@@ -19,6 +19,8 @@ public struct Session: Identifiable, Hashable, Sendable {
     public let projectID: String?
     public internal(set) var sourceFile: URL
     public internal(set) var isProjectless = false
+    public var isHeadlessExec = false
+    public var isCodexCLI = false
     var antigravityOrigin: AntigravitySource.Origin? = nil
     var antigravityMeteringFile: URL? = nil
     var meteringFile: URL { antigravityMeteringFile ?? sourceFile }
@@ -26,7 +28,7 @@ public struct Session: Identifiable, Hashable, Sendable {
     public var clientName: String { isAntigravityCLI ? "Antigravity CLI" : agent.name }
     public var id: String { "\(agent.rawValue)/\(uuid)" }
     public var link: URL { URL(string: "concertino://session/\(id)")! }
-    public var canLink: Bool { !roots.isEmpty && SessionFilter(includesAntigravityCLI: true).matches(self) }
+    public var canLink: Bool { !roots.isEmpty && !isCodexCLI && SessionFilter().matches(self) }
 
     public var originalLink: URL? {
         if agent == .codex { return URL(string: "codex://threads/\(uuid)") }
@@ -65,7 +67,7 @@ public struct SessionFilter: Equatable, Sendable {
         guard (agent == nil || agent == session.agent), (includesSubagents || !session.isChild),
               (includesAntigravityCLI || !session.isAntigravityCLI) else { return false }
         switch status {
-        case .active: return !session.archived && !session.isSideChat
+        case .active: return !session.archived && !session.isSideChat && !session.isHeadlessExec
         case .archived: return session.archived
         case .all: return true
         }

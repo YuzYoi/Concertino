@@ -2,26 +2,42 @@ import SwiftUI
 import ConcertinoCore
 
 enum DetailLayout {
-    static let pageInset: CGFloat = 36
-    static let pageTopInset: CGFloat = 20
+    static let pageInset: CGFloat = 24
+    static let pageTopInset: CGFloat = 18
     // The refresh control and the network actions share a trailing centerline.
-    static let trailingControlCenter: CGFloat = 30
+    static let trailingControlCenter: CGFloat = 28
     static let networkControlSize: CGFloat = 28
 }
 
 struct DetailPageTitle: View {
     let title: String
-    let icon: Image
+    let icon: AppIconSource
     var iconStyle: HierarchicalShapeStyle = .secondary
+
+    init(title: String, symbol: String, iconStyle: HierarchicalShapeStyle = .secondary) {
+        self.title = title
+        self.icon = .symbol(symbol)
+        self.iconStyle = iconStyle
+    }
+
+    init(title: String, agent: Agent, iconStyle: HierarchicalShapeStyle = .primary) {
+        self.title = title
+        self.icon = .agent(agent)
+        self.iconStyle = iconStyle
+    }
 
     var body: some View {
         HStack(spacing: 10) {
-            icon.resizable().scaledToFit()
-                .frame(width: 22, height: 22)
-                .foregroundStyle(iconStyle)
-                .accessibilityHidden(true)
+            OpticalIcon(
+                source: icon,
+                symbolSize: DesignTokens.pageTitleSymbolSize,
+                agentSize: DesignTokens.pageTitleAgentSize,
+                weight: .medium,
+                boxSize: 24
+            )
+            .foregroundStyle(iconStyle)
             Text(verbatim: title)
-                .font(.system(size: 28, weight: .semibold))
+                .font(.system(size: 26, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
         }
     }
@@ -144,37 +160,119 @@ struct LibrarySearchField: View {
 
     var body: some View {
         let field = HStack(spacing: 7) {
-            Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true)
+            Image(systemName: symbol)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 15)
+                .accessibilityHidden(true)
             TextField("", text: $text, prompt: prompt.map { Text(verbatim: lang.text($0)) })
                 .textFieldStyle(.plain).focused($focused).accessibilityLabel(lang.text(label))
             if !text.isEmpty {
                 Button { text = ""; focused = true } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(lang.text("Clear search"))
             }
-        }.font(.system(size: 12))
+        }.font(.system(size: 12.5))
             .padding(.horizontal, 10).frame(height: 30).help(lang.text(label))
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            field.background {
-                Capsule().fill(.clear).glassEffect(.regular, in: Capsule())
+        field
+            .background {
+                GlassSurface(shape: Capsule())
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
-                .overlay {
-                    if focused {
-                        Capsule().strokeBorder(Color.accentColor, lineWidth: 1.5).allowsHitTesting(false)
-                    }
+            .overlay {
+                if focused {
+                    Capsule().strokeBorder(Color.accentColor, lineWidth: 1.5).allowsHitTesting(false)
                 }
-        } else {
-            field.background(Surface.selection.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+            }
+    }
+}
+
+private struct RailIconButton: View {
+    let icon: AppIconSource
+    let label: String
+    var badgeColor: Color? = nil
+    var selected = false
+    let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            OpticalIcon(
+                source: icon,
+                symbolSize: DesignTokens.railSymbolSize,
+                agentSize: DesignTokens.railAgentSize,
+                weight: .medium,
+                boxSize: 18
+            )
+            .foregroundStyle(selected ? Color.primary : .secondary)
+            .frame(width: 44, height: 34)
+            .overlay(alignment: .topTrailing) {
+                if let badgeColor {
+                    Circle().fill(badgeColor).frame(width: 6, height: 6)
+                        .offset(x: -8, y: 6)
+                }
+            }
+            .background {
+                RoundedRectangle(cornerRadius: DesignTokens.controlRadius, style: .continuous)
+                    .fill(selected ? Surface.selection : hovered ? Color.primary.opacity(0.05) : .clear)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: selected)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+            }
+            .contentShape(Rectangle())
         }
-        #else
-        field.background(Surface.selection.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
-        #endif
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help(label)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct CompactProjectBadge: View {
+    let project: Project
+    let selected: Bool
+    let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var hovered = false
+
+    private var monogram: String {
+        let trimmed = project.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = trimmed.first else { return "P" }
+        return String(first).uppercased()
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Text(verbatim: monogram)
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .foregroundStyle(selected ? Color.primary : .secondary)
+                .frame(width: 26, height: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(selected ? Surface.selection : Color.primary.opacity(hovered ? 0.09 : 0.05))
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(selected ? Color.primary.opacity(0.22) : Color.primary.opacity(0.08), lineWidth: 1)
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    Circle().fill(.green).frame(width: 6, height: 6)
+                        .offset(x: 1, y: 1)
+                }
+                .frame(width: 44, height: 34)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: selected)
+        .help("\(project.name)\n\(displayPath(project.path))")
+        .accessibilityLabel(project.name)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
 private struct RailButton<Content: View>: View {
-    let icon: Image
+    let icon: AppIconSource
     var connected = false
     var selected = false
     let action: () -> Void
@@ -184,17 +282,21 @@ private struct RailButton<Content: View>: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                icon.resizable().interpolation(.high).scaledToFit()
-                    .frame(width: 16, height: 16)
-                    .frame(width: 18, height: 18)
-                    .overlay(alignment: .bottomTrailing) {
-                        if connected {
-                            Circle().fill(.green).frame(width: 6, height: 6)
-                                .background(Circle().stroke(Surface.paper, lineWidth: 2))
-                                .offset(x: 1, y: 1)
-                        }
+                OpticalIcon(
+                    source: icon,
+                    symbolSize: DesignTokens.railSymbolSize,
+                    agentSize: DesignTokens.railAgentSize,
+                    weight: .medium,
+                    boxSize: 18
+                )
+                .foregroundStyle(selected ? Color.primary : .secondary)
+                .overlay(alignment: .bottomTrailing) {
+                    if connected {
+                        Circle().fill(.green).frame(width: 6, height: 6)
+                            .background(Circle().stroke(Surface.paper, lineWidth: 2))
+                            .offset(x: 1, y: 1)
                     }
-                    .accessibilityHidden(true)
+                }
                 content()
                 Spacer(minLength: 0)
             }
@@ -237,17 +339,18 @@ struct LibraryView: View {
     @ViewState private var enteringLink = false
     @ViewState private var enteredLink = ""
     @ViewState private var sidebar = true
-    @ViewState private var narrowDetail = true
+    @ViewState private var showProjectsPopover = false
     @ViewState private var refreshSpinStart = -TimeInterval.infinity
     @ViewState private var ipRevision = 0
     @ViewState private var ipMeasurements = IPMeasurements()
     @ObservedObject var vps: VPSStore
     @ViewState private var arrival: Arrival?
     @FocusState private var searchFocus: Bool
-    private let railWidth: CGFloat = 214
-    private let toggleWidth: CGFloat = 24
-    private let collapsedToggleLeading: CGFloat = 82
-    private let headerHeight: CGFloat = 45
+    private let railWidth = DesignTokens.railExpandedWidth
+    private let compactRailWidth = DesignTokens.railCompactWidth
+    private let toggleWidth: CGFloat = 28
+    private var collapsedToggleLeading: CGFloat { compactRailWidth + 1 + 14 }
+    private let headerHeight: CGFloat = 46
     private static let refreshSpinDuration: TimeInterval = 0.56
 
     private var projects: [Project] {
@@ -255,15 +358,12 @@ struct LibraryView: View {
     }
     private func setSidebar(_ visible: Bool) {
         guard sidebar != visible else { return }
-        // Keep the document at the wider endpoint while the viewport moves.
         if !visible {
             searchFocus = false
-            narrowDetail = false
+            showProjectsPopover = false
         }
-        withAnimation(reduceMotion ? nil : .smooth(duration: 0.23), completionCriteria: .removed) {
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.24)) {
             sidebar = visible
-        } completion: {
-            if sidebar == visible { narrowDetail = visible }
         }
     }
     private var page: Page {
@@ -294,7 +394,7 @@ struct LibraryView: View {
 
     private var refreshGlyph: some View {
         Image(systemName: "arrow.clockwise")
-            .font(.system(size: 13))
+            .font(.system(size: DesignTokens.headerIconSize, weight: .medium))
             // Center the circular stroke inside the button before rotating it.
             .offset(y: -1)
             .frame(width: 18, height: 18)
@@ -329,7 +429,7 @@ struct LibraryView: View {
         }
         .help(lang.text(sidebar ? "Hide sidebar" : "Show sidebar"))
         .accessibilityLabel(lang.text(sidebar ? "Hide sidebar" : "Show sidebar"))
-        .frame(width: toggleWidth, height: 2 * windowControlsCenterY)
+        .frame(width: toggleWidth, height: store.isFullScreen ? headerHeight : 2 * windowControlsCenterY)
     }
     private var rail: some View {
         let matchingProjects = projects
@@ -340,26 +440,33 @@ struct LibraryView: View {
             HStack(spacing: 4) {
                 SidebarScore()
                 Text("Concertino").font(.system(size: 16, weight: .semibold))
-            }.padding(.horizontal, 17).padding(.top, 51).padding(.bottom, 16)
+            }
+            .padding(.horizontal, 17)
+            .padding(.top, store.isFullScreen ? 14 : 51)
+            .padding(.bottom, 12)
             LibrarySearchField(label: "Search all projects and chats", text: $searching, focused: $searchFocus)
-                .padding(.horizontal, 11)
+                .padding(.horizontal, 11).padding(.bottom, 10)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 3) {
                     if searching.isEmpty {
-                        section("Network")
-                        ForEach(NetworkDestination.allCases, id: \.self) { destination in
-                            RailButton(icon: Image(systemName: destination.symbol), selected: store.route == destination.route,
-                                       action: { store.select(destination.route) }) {
-                                Text(verbatim: destination.rawValue)
+                        RailButton(icon: .symbol(UsageOverview.symbol), connected: store.hasActiveAgentLoop,
+                                   selected: store.route == .overview, action: { store.select(.overview) }) {
+                            HStack(spacing: 6) {
+                                Text(lang.text("Overview"))
+                                if store.hasActiveAgentLoop {
+                                    let active = store.agentLoops.filter(\.phase.isActive).count
+                                    Text(verbatim: String(active))
+                                        .font(.caption2.weight(.semibold)).monospacedDigit()
+                                        .foregroundStyle(.green)
+                                        .padding(.horizontal, 5).padding(.vertical, 1)
+                                        .background(Color.green.opacity(0.14), in: Capsule())
+                                }
                             }
                         }
+                        .padding(.top, 2)
                         section("Usage")
-                        RailButton(icon: Image(systemName: UsageOverview.symbol), selected: store.route == .overview,
-                                   action: { store.select(.overview) }) {
-                            Text(lang.text("Overview"))
-                        }
                         ForEach(Agent.allCases, id: \.self) { agent in
-                            RailButton(icon: AgentIcon.image(for: agent), selected: store.route == .profile(agent) && store.trail.isEmpty,
+                            RailButton(icon: .agent(agent), selected: store.route == .profile(agent) && store.trail.isEmpty,
                                        action: { store.select(.profile(agent)) }) {
                                 Text(agent.name)
                             }
@@ -368,7 +475,7 @@ struct LibraryView: View {
                     if searching.isEmpty || !matchingProjects.isEmpty { section("Projects") }
                     ForEach(matchingProjects) { project in
                         let connected = store.projectLinks[project.path] == .connected
-                        RailButton(icon: Image(systemName: "folder"), connected: connected, selected: store.route == .project(project.path),
+                        RailButton(icon: .symbol("folder"), connected: connected, selected: store.route == .project(project.path),
                                    action: { store.select(.project(project.path)) }) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(project.name).lineLimit(1)
@@ -380,15 +487,24 @@ struct LibraryView: View {
                             .accessibilityValue(connected ? lang.text("Connected") : "")
                     }
                     if showsChats {
-                        RailButton(icon: Image(systemName: "bubble.left.and.bubble.right"), selected: store.route == .chats,
+                        RailButton(icon: .symbol("bubble.left.and.bubble.right"), selected: store.route == .chats,
                                    action: { store.select(.chats) }) {
                             Text(lang.text("Chats"))
+                        }
+                    }
+                    if searching.isEmpty {
+                        section("Network")
+                        ForEach(NetworkDestination.allCases, id: \.self) { destination in
+                            RailButton(icon: .symbol(destination.symbol), selected: store.route == destination.route,
+                                       action: { store.select(destination.route) }) {
+                                Text(verbatim: destination.rawValue)
+                            }
                         }
                     }
                     if !matchingSessions.isEmpty {
                         section("Sessions")
                         ForEach(matchingSessions) { session in
-                            RailButton(icon: Image(systemName: "bubble.left"), action: { store.openInLibrary(session.id) }) {
+                            RailButton(icon: .symbol("bubble.left"), action: { store.openInLibrary(session.id) }) {
                                 Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title).lineLimit(1)
                                 if session.isAntigravityCLI { Text("CLI").font(.caption2).foregroundStyle(.secondary) }
                             }
@@ -400,61 +516,190 @@ struct LibraryView: View {
                     }
                 }.padding(.horizontal, 8)
             }
-            RailButton(icon: Image(systemName: "gearshape"), action: { store.settingsPresented = true }) {
+            RailButton(icon: .symbol("gearshape"), action: { store.settingsPresented = true }) {
                 Text(lang.text("Settings"))
             }
             .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 11)
-        }.frame(width: railWidth).background(Surface.rail.opacity(0.19))
+        }.frame(width: railWidth)
     }
+
+    private var compactRail: some View {
+        let connectedProjects = store.library.projects
+            .filter { store.projectLinks[$0.path] == .connected }
+            .prefix(5)
+        let projectSelected: Bool = {
+            if case .project = store.route { return true }
+            return false
+        }()
+        return VStack(spacing: 4) {
+            SidebarScore()
+                .padding(.top, store.isFullScreen ? 14 : 48).padding(.bottom, 10)
+            ScrollView(.vertical) {
+                VStack(spacing: 4) {
+                    RailIconButton(icon: .symbol(UsageOverview.symbol),
+                                   label: lang.text("Overview"),
+                                   badgeColor: store.hasActiveAgentLoop ? .green : nil,
+                                   selected: store.route == .overview && store.trail.isEmpty) {
+                        store.select(.overview)
+                    }
+                    ForEach(Agent.allCases, id: \.self) { agent in
+                        RailIconButton(icon: .agent(agent),
+                                       label: agent.name,
+                                       selected: store.route == .profile(agent) && store.trail.isEmpty) {
+                            store.select(.profile(agent))
+                        }
+                    }
+                    Divider().frame(width: 24).padding(.vertical, 4)
+                    RailIconButton(icon: .symbol("folder"),
+                                   label: lang.text("Projects"),
+                                   selected: projectSelected && !connectedProjects.contains(where: { store.route == .project($0.path) })) {
+                        showProjectsPopover.toggle()
+                    }
+                    .popover(isPresented: $showProjectsPopover, arrowEdge: .trailing) {
+                        projectsPopover
+                    }
+                    ForEach(Array(connectedProjects)) { project in
+                        CompactProjectBadge(project: project, selected: store.route == .project(project.path)) {
+                            store.select(.project(project.path))
+                        }
+                    }
+                    RailIconButton(icon: .symbol("bubble.left.and.bubble.right"),
+                                   label: lang.text("Chats"),
+                                   selected: store.route == .chats && store.trail.isEmpty) {
+                        store.select(.chats)
+                    }
+                    Divider().frame(width: 24).padding(.vertical, 4)
+                    ForEach(NetworkDestination.allCases, id: \.self) { destination in
+                        RailIconButton(icon: .symbol(destination.symbol),
+                                       label: destination.rawValue,
+                                       selected: store.route == destination.route) {
+                            store.select(destination.route)
+                        }
+                    }
+                }
+                .padding(.horizontal, 8)
+            }
+            .scrollIndicators(.never)
+            RailIconButton(icon: .symbol("gearshape"), label: lang.text("Settings")) {
+                store.settingsPresented = true
+            }
+            .padding(.bottom, 10)
+        }
+        .frame(width: compactRailWidth)
+    }
+
+    private var projectsPopover: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(lang.text("Projects")).font(.headline).padding(.horizontal, 8).padding(.top, 4)
+            if store.library.projects.isEmpty {
+                Text(lang.text("No matching results"))
+                    .font(.callout).foregroundStyle(.secondary)
+                    .padding(.horizontal, 8).padding(.vertical, 6)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(store.library.projects) { project in
+                            let connected = store.projectLinks[project.path] == .connected
+                            RailButton(icon: .symbol("folder"), connected: connected,
+                                       selected: store.route == .project(project.path)) {
+                                showProjectsPopover = false
+                                store.select(.project(project.path))
+                            } content: {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(project.name).lineLimit(1)
+                                    Text(displayPath(project.path))
+                                        .font(.caption2).foregroundStyle(.secondary)
+                                        .lineLimit(1).truncationMode(.head)
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 320)
+            }
+        }
+        .padding(10)
+        .frame(width: 260)
+    }
+
     private func section(_ title: String) -> some View {
         Text(lang.text(title)).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-            .padding(.horizontal, 10).padding(.top, 21).padding(.bottom, 5)
+            .padding(.horizontal, 10).padding(.top, 16).padding(.bottom, 4)
     }
     private var crumb: String {
         if !store.trail.isEmpty { return "Sessions" }
-        switch store.route { case .project: return "Projects"; case .chats: return "Sessions"; case .ip, .vps: return "Network"; default: return "Usage" }
+        switch store.route {
+        case .overview: return "Overview"
+        case .project: return "Projects"
+        case .chats: return "Sessions"
+        case .ip, .vps: return "Network"
+        default: return "Usage"
+        }
     }
     private func columns(windowWidth: CGFloat) -> some View {
-        HStack(spacing: 0) {
-            HStack(spacing: 0) {
-                rail
-                Rectangle().fill(Surface.rule).frame(width: 1)
+        let activeRailWidth = sidebar ? railWidth : compactRailWidth
+        let detailWidth = max(0, windowWidth - activeRailWidth - 1)
+        let leadingHeaderInset: CGFloat = sidebar ? 20 : 14 + toggleWidth + 10
+        return HStack(spacing: 0) {
+            ZStack(alignment: .topLeading) {
+                if sidebar {
+                    rail
+                        .transition(reduceMotion ? .identity : .opacity)
+                } else {
+                    compactRail
+                        .transition(reduceMotion ? .identity : .opacity)
+                }
             }
-            .frame(width: sidebar ? railWidth + 1 : 0, alignment: .trailing)
+            .frame(width: activeRailWidth, alignment: .leading)
+            .frame(maxHeight: .infinity, alignment: .topLeading)
+            .background(store.isFullScreen ? Surface.rail : Color.clear)
             .clipped()
-            .disabled(!sidebar)
-            .accessibilityHidden(!sidebar)
+            Rectangle().fill(Surface.rule).frame(width: 1)
             VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    if !store.trail.isEmpty {
+                HStack(spacing: 8) {
+                    if store.canGoBack {
                         HeaderIconButton(action: store.back) {
                             Image(systemName: "chevron.backward")
+                                .font(.system(size: DesignTokens.headerIconSize, weight: .medium))
                         }
                         .keyboardShortcut("[", modifiers: .command)
-                        .help(lang.text("Back")).accessibilityLabel(lang.text("Back"))
+                        .help(lang.text("Back") + " ⌘[").accessibilityLabel(lang.text("Back"))
                         .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .leading)))
+                    }
+                    if store.routeHistory.last == .overview && store.route != .overview {
+                        Button(action: store.back) {
+                            Text(lang.text("Overview"))
+                                .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        Image(systemName: "chevron.forward")
+                            .font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
                     }
                     Text(lang.text(crumb)).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                         .contentTransition(.opacity)
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: crumb)
                     Spacer()
-                    HeaderIconButton(action: refresh) {
-                        refreshGlyph
+                    GlassControlGroup(spacing: 6) {
+                        HeaderIconButton(action: refresh) {
+                            refreshGlyph
+                        }
+                        .keyboardShortcut("r").disabled(refreshDisabled)
+                        .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
                     }
-                    .keyboardShortcut("r").disabled(refreshDisabled)
-                    .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
-                }.animation(reduceMotion ? nil : .snappy(duration: 0.2), value: store.trail.isEmpty)
-                    .padding(.leading, sidebar ? 20 : collapsedToggleLeading + toggleWidth + 10)
-                    .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2)
-                    .frame(height: 2 * windowControlsCenterY)
-                    .frame(height: headerHeight, alignment: .top)
-                GeometryReader { viewport in
-                    detailPane
-                        .frame(width: max(0, windowWidth - (narrowDetail ? railWidth + 1 : 0)),
-                               height: viewport.size.height)
-                        .animation(nil, value: narrowDetail)
-                }.clipped()
-            }.background(Surface.paper.opacity(0.88))
+                }
+                .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: store.canGoBack)
+                .padding(.leading, leadingHeaderInset)
+                .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2)
+                .frame(height: store.isFullScreen ? headerHeight : 2 * windowControlsCenterY)
+                .frame(height: headerHeight, alignment: .top)
+                Divider().opacity(0.45)
+                detailPane(width: detailWidth)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+            }
+            .frame(width: detailWidth)
+            .background(Surface.canvas)
         }
     }
 
@@ -463,7 +708,13 @@ struct LibraryView: View {
         .overlay(alignment: .topLeading) {
             sidebarToggle.offset(x: sidebar ? railWidth - 12 - toggleWidth : collapsedToggleLeading)
         }
-        .background { NativeGlass().allowsHitTesting(false).accessibilityHidden(true) }
+        .background {
+            if store.isFullScreen {
+                Surface.rail.allowsHitTesting(false).accessibilityHidden(true)
+            } else {
+                NativeGlass().allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
         .task(id: store.libraryVisible ? store.library.projects.map(\.path) : []) {
             guard store.libraryVisible, !store.library.projects.isEmpty else { return }
             var first = true
@@ -471,6 +722,14 @@ struct LibraryView: View {
                 await store.refreshDesktopConnections(recheckHooks: first)
                 first = false
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            }
+        }
+        .task(id: store.libraryVisible) {
+            guard store.libraryVisible else { return }
+            while !Task.isCancelled {
+                await store.refreshAgentLoops()
+                let delay: Duration = store.hasActiveAgentLoop ? .seconds(2) : .seconds(6)
+                do { try await Task.sleep(for: delay) } catch { return }
             }
         }
         .ignoresSafeArea(.container, edges: .top)
@@ -498,10 +757,11 @@ struct LibraryView: View {
         .overlay(alignment: .bottom) {
             ZStack {
                 if let toast = store.toast {
-                    Label(lang.text(toast), systemImage: "checkmark").padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(.regularMaterial, in: Capsule())
-                        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
-                        .padding(.bottom, 14)
+                    Label(lang.text(toast), systemImage: "checkmark")
+                        .font(.callout.weight(.medium))
+                        .padding(.horizontal, 15).padding(.vertical, 9)
+                        .background { GlassSurface(shape: Capsule(), shadowRadius: 8) }
+                        .padding(.bottom, 16)
                         .transition(reduceMotion ? .identity : .move(edge: .bottom).combined(with: .opacity))
                 }
             }
@@ -509,13 +769,13 @@ struct LibraryView: View {
         }
     }
 
-    private var detailPane: some View {
+    private func detailPane(width: CGFloat) -> some View {
         let activeArrival = arrival?.page == page ? arrival : nil
         let offsetX = reduceMotion ? 0 : (activeArrival?.offsetX ?? 0)
         let fadeDepth = reduceMotion ? 0 : (activeArrival?.fadeDepth ?? 0)
         let duration = activeArrival?.duration ?? 0.13
         return ZStack {
-            detail(for: page)
+            detail(for: page, width: width)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .id(page)
                 .transition(.identity)
@@ -540,7 +800,7 @@ struct LibraryView: View {
         }
     }
 
-    @ViewBuilder private func detail(for layer: Page) -> some View {
+    @ViewBuilder private func detail(for layer: Page, width: CGFloat) -> some View {
         if !store.ready && layer != .root(.ip) && layer != .root(.vps) {
             ProgressView(lang.text("Reading local records…")).controlSize(.small)
         } else {
@@ -548,23 +808,23 @@ struct LibraryView: View {
             case .session(let id, _):
                 if let session = store.library.sessions.first(where: { $0.id == id }) {
                     SessionDetail(session: session)
-                } else { rootPage(store.route) }
-            case .root(let route): rootPage(route)
+                } else { rootPage(store.route, width: width) }
+            case .root(let route): rootPage(route, width: width)
             }
         }
     }
 
-    @ViewBuilder private func rootPage(_ route: Route?) -> some View {
+    @ViewBuilder private func rootPage(_ route: Route?, width: CGFloat) -> some View {
         switch route {
         case .ip: NetworkIPView(measurements: ipMeasurements, revision: ipRevision, visible: store.libraryVisible,
-                                servers: vps.servers, equalColumns: !narrowDetail)
-        case .vps: NetworkVPSView(store: vps, traffic: vps.traffic, visible: store.libraryVisible)
-        case .overview: UsageOverview()
-        case .profile(let agent): ProfileView(agent: agent)
-        case .chats: SessionListView(project: nil)
+                                servers: vps.servers, availableWidth: width)
+        case .vps: NetworkVPSView(store: vps, traffic: vps.traffic, visible: store.libraryVisible, availableWidth: width)
+        case .overview: UsageOverview(availableWidth: width, ipMeasurements: ipMeasurements, vps: vps)
+        case .profile(let agent): ProfileView(agent: agent, availableWidth: width)
+        case .chats: SessionListView(project: nil, availableWidth: width)
         case .project(let path):
             if let project = store.library.projects.first(where: { $0.path == path }) {
-                SessionListView(project: project)
+                SessionListView(project: project, availableWidth: width)
             } else {
                 ContentUnavailableView(lang.text("Select an agent or project"), systemImage: "sidebar.left")
             }

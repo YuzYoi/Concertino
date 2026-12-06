@@ -19,7 +19,6 @@ struct NetworkHeading<Title: View, Actions: View>: View {
             title()
             Spacer(minLength: 6)
             HStack(spacing: 8) { actions() }
-                .padding(.trailing, -DetailLayout.networkControlSize / 2)
         }.frame(height: pageTitle ? 34 : DetailLayout.networkControlSize)
     }
 }
@@ -33,15 +32,15 @@ struct NetworkPage<Actions: View, Content: View>: View {
         DetailScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 NetworkHeading(pageTitle: true) {
-                    DetailPageTitle(title: destination.rawValue, icon: Image(systemName: destination.symbol))
+                    DetailPageTitle(title: destination.rawValue, symbol: destination.symbol)
                 } actions: {
                     actions().frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
                 }
                 content()
             }
-            .frame(maxWidth: 650, alignment: .leading)
-            .padding(.leading, DetailLayout.pageInset).padding(.trailing, DetailLayout.trailingControlCenter)
-            .padding(.top, DetailLayout.pageTopInset).padding(.bottom, 32)
+            .frame(maxWidth: DesignTokens.contentMaxWidth, alignment: .leading)
+            .padding(.horizontal, DetailLayout.pageInset)
+            .padding(.top, DetailLayout.pageTopInset).padding(.bottom, 28)
             .frame(maxWidth: .infinity)
         }
     }
@@ -159,6 +158,7 @@ struct IPAddressBlock: View {
                         }
                     } label: {
                         Image(systemName: "arrow.left.arrow.right")
+                            .font(.system(size: DesignTokens.headerIconSize, weight: .medium))
                     }
                         .accessibilityLabel(lang.text("Switch exit address")).help(lang.text("Switch exit address"))
                 }
@@ -166,7 +166,7 @@ struct IPAddressBlock: View {
                     showingEvidence.toggle()
                 } label: {
                     Image(systemName: "info.circle")
-                        .font(.system(size: 14))
+                        .font(.system(size: DesignTokens.headerIconSize, weight: .medium))
                 }
                 .disabled(assessment == nil)
                 .accessibilityLabel(lang.text("IP evidence")).help(lang.text("IP evidence"))
@@ -324,26 +324,64 @@ struct NetworkIPView: View {
     let revision: Int
     let visible: Bool
     var servers: [VPSEndpoint] = []
-    var equalColumns = false
+    var availableWidth: CGFloat = 0
     @ViewState private var checking = false
     @ViewState private var lastRevision = 0
 
+    private var wideLayout: Bool { availableWidth >= DesignTokens.networkTwoColumnBreakpoint }
+    private var equalColumns: Bool { availableWidth >= DesignTokens.twoColumnBreakpoint }
+
+    private var latencySummary: (median: Int, fast: Int, total: Int)? {
+        let all = NetworkDiagnostics.sites
+        let readings = all.compactMap { measurements.sites[$0.id]?.reading }
+        let times = readings.compactMap(\.successfulMilliseconds).sorted()
+        guard !times.isEmpty else { return nil }
+        let fast = readings.filter { $0.signal == .fast }.count
+        return (times[times.count / 2], fast, all.count)
+    }
+
     var body: some View {
+        let primaryIP = measurements.addresses?.first
+        let primaryQuality = primaryIP.flatMap { measurements.quality[$0.ip] }
+        let primaryServer = primaryIP.flatMap { IPQualityService.savedVPS(ip: $0.ip, servers: servers) }
         NetworkPage(destination: .ip) {
             if checking {
                 ProgressView().controlSize(.small).fixedSize()
                     .accessibilityLabel(lang.text("Checking network"))
             }
         } content: {
-            IPAddressBlock(servers: servers, observations: measurements.addresses, quality: measurements.quality, equalColumns: equalColumns)
-            VStack(alignment: .leading, spacing: 12) {
-                Text(lang.text("HTTPS response time")).font(.headline)
-                    .help(lang.text("Warms up once, then shows the median of three HTTPS HEAD response times."))
-                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 12) {
-                    ForEach(NetworkDiagnostics.sites) { site in
-                        let check = measurements.sites[site.id]
-                        WebsiteResponseRow(site: site, reading: check?.reading, finished: check != nil)
+            if wideLayout {
+                HStack(alignment: .top, spacing: 14) {
+                    VStack(spacing: 14) {
+                        SectionCard {
+                            IPAddressBlock(servers: servers, observations: measurements.addresses, quality: measurements.quality, equalColumns: true)
+                        }
+                        if let primaryIP, let primaryQuality {
+                            SectionCard {
+                                IPEvidenceInlineSection(ip: primaryIP.ip, quality: primaryQuality, server: primaryServer)
+                            }
+                        } else if primaryIP != nil {
+                            SectionCard {
+                                HStack(spacing: 8) {
+                                    ProgressView().controlSize(.mini)
+                                    Text(lang.text("IP evidence")).font(.callout).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .top)
+
+                    SectionCard {
+                        responseTimesCard(twoColumns: false, showBars: true)
+                    }
+                    .frame(width: min(max(340, availableWidth * 0.44), 560), alignment: .top)
+                }
+            } else {
+                SectionCard {
+                    IPAddressBlock(servers: servers, observations: measurements.addresses, quality: measurements.quality, equalColumns: equalColumns)
+                }
+                SectionCard {
+                    responseTimesCard(twoColumns: equalColumns, showBars: !equalColumns)
                 }
             }
             Text(measurements.updated.map { lang.text("Last checked %@", lang.timestamp($0)) } ?? " ")
@@ -372,6 +410,116 @@ struct NetworkIPView: View {
         .task(id: visible ? lang : nil) {
             guard visible, measurements.needsPlaceLocalization(for: lang) else { return }
             await measurements.localizePlaces(for: lang)
+        }
+    }
+
+    private func responseTimesCard(twoColumns: Bool, showBars: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(lang.text("HTTPS response time")).font(.headline)
+                    .help(lang.text("Warms up once, then shows the median of three HTTPS HEAD response times."))
+                Spacer(minLength: 6)
+                if let summary = latencySummary {
+                    Text(lang.text("Median %@ ms · %@/%@ fast", String(summary.median), String(summary.fast), String(summary.total)))
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                }
+            }
+            if twoColumns {
+                let all = NetworkDiagnostics.sites
+                let split = (all.count + 1) / 2
+                HStack(alignment: .top, spacing: 24) {
+                    siteGrid(Array(all.prefix(split)), showBars: showBars)
+                    siteGrid(Array(all.dropFirst(split)), showBars: showBars)
+                }
+            } else {
+                siteGrid(NetworkDiagnostics.sites, showBars: showBars)
+            }
+        }
+    }
+
+    private func siteGrid(_ sites: [NetworkSite], showBars: Bool) -> some View {
+        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+            ForEach(sites) { site in
+                let check = measurements.sites[site.id]
+                WebsiteResponseRow(site: site, reading: check?.reading, finished: check != nil, showBar: showBars)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct IPEvidenceInlineSection: View {
+    @Environment(\.appLanguage) private var lang
+    let ip: String
+    let quality: IPQuality
+    let server: VPSEndpoint?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text(lang.text("IP evidence")).font(.headline)
+                Spacer()
+                if let server {
+                    Text(lang.text("Matches saved VPS: %@", server.name))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text(lang.text("Native IP")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                kvRow("RIR allocation", registry(quality.allocated, range: quality.allocationPrefix))
+                kvRow("RDAP registration", registry(quality.registered, range: quality.registeredRange))
+                kvRow("IPinfo", quality.anycast ? "Anycast" : region(quality.ipinfoCountry))
+                kvRow("MaxMind", region(quality.maxmindCountry))
+            }
+            Divider().opacity(0.45)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(lang.text("Routing")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                kvRow("BGP · RIPE RIS", quality.route.map { $0.prefix + " · " + $0.origins.map { "AS\($0)" }.joined(separator: ", ") })
+                kvRow("RPKI", authorization)
+            }
+            Divider().opacity(0.45)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(lang.text("Risk")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                kvRow("IPsum", quality.risk.listings.map { lang.text("List hits: %@", String($0)) })
+                kvRow("Spamhaus DROP", quality.risk.dropped.map { lang.text($0 ? "Listed" : "Not listed") })
+                kvRow("SANS ISC (30 days)", quality.risk.recentISCReport.map { lang.text($0 ? "Recent reports" : "No recent reports") }
+                    .map { [$0, quality.risk.lastReported].compactMap { $0 }.joined(separator: " · ") })
+            }
+        }
+        .font(.callout)
+        .textSelection(.enabled)
+    }
+
+    private var authorization: String? {
+        guard let route = quality.route else { return nil }
+        return route.origins.map { asn in
+            let status: String
+            switch route.authorizations[asn] {
+            case .valid: status = lang.text("Origin authorized")
+            case .invalidASN: status = lang.text("Origin ASN unauthorized")
+            case .invalidLength: status = lang.text("Prefix exceeds authorized length")
+            case .noRecord: status = lang.text("No covering authorization")
+            case nil: status = "–"
+            }
+            return route.origins.count == 1 ? status : "AS\(asn) · " + status
+        }.joined(separator: ", ")
+    }
+
+    private func region(_ code: String?) -> String? {
+        code.flatMap { lang.locale.localizedString(forRegionCode: $0) ?? $0 }
+    }
+
+    private func registry(_ code: String?, range: String?) -> String? {
+        let parts = [region(code), range].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private func kvRow(_ label: String, _ value: String?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(lang.text(label)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Spacer(minLength: 8)
+            Text(verbatim: value ?? "–").font(.caption).foregroundStyle(.primary)
+                .lineLimit(1).truncationMode(.middle)
         }
     }
 }

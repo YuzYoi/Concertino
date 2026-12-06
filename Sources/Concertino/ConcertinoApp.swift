@@ -67,7 +67,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         item.button?.toolTip = "Concertino"
         item.button?.setAccessibilityLabel("Concertino")
         usageMenu = UsageMenu(store: store) { [weak self] agent in
-            if let agent { self?.store.select(.profile(agent)) }
+            self?.store.select(agent.map { .profile($0) } ?? .overview)
             self?.openLibrary()
         }
         item.menu = usageMenu?.menu
@@ -92,9 +92,9 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func openLibrary() {
         if libraryWindow == nil {
-            let size = NSSize(width: 640, height: 720)
+            let size = DesignTokens.defaultWindowSize
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-                                  styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                   backing: .buffered, defer: false)
             window.title = "Concertino"
             window.titleVisibility = .hidden
@@ -105,7 +105,6 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.isOpaque = false
             window.backgroundColor = .clear
             window.acceptsMouseMovedEvents = true
-            window.collectionBehavior = [.fullScreenNone]
             window.isReleasedWhenClosed = false
             window.delegate = self
             window.contentView?.superview?.layoutSubtreeIfNeeded()
@@ -115,12 +114,16 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let host = NSHostingController(rootView: LibraryView(windowControlsCenterY: controlsCenterY, vps: vps)
                 .modifier(AppEnvironment(store: store)))
             host.sizingOptions = []
+            host.safeAreaRegions = []
             window.contentViewController = host
-            window.setContentSize(size)
-            window.contentMinSize = size
-            window.contentMaxSize = size
-            window.center()
+            window.contentMinSize = DesignTokens.minimumWindowSize
+            if !window.setFrameUsingName("ConcertinoMainWindow") {
+                window.setContentSize(size)
+                window.center()
+            }
+            window.setFrameAutosaveName("ConcertinoMainWindow")
             libraryWindow = window
+            store.isFullScreen = window.styleMask.contains(.fullScreen)
             mouseMonitor = window.monitorOutsideFieldClicks()
         }
         bringToFront(libraryWindow)
@@ -163,6 +166,34 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowDidChangeOcclusionState(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === libraryWindow else { return }
         store.libraryVisible = window.occlusionState.contains(.visible)
+    }
+
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === libraryWindow else { return }
+        window.toolbar = nil
+        window.isOpaque = true
+        window.backgroundColor = .windowBackgroundColor
+        store.isFullScreen = true
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === libraryWindow else { return }
+        store.isFullScreen = true
+    }
+
+    func windowWillExitFullScreen(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === libraryWindow else { return }
+        store.isFullScreen = false
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === libraryWindow else { return }
+        window.toolbarStyle = .unifiedCompact
+        window.toolbar = NSToolbar(identifier: "LibraryToolbar")
+        window.titlebarSeparatorStyle = .none
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        store.isFullScreen = false
     }
 
     func windowWillClose(_ notification: Notification) {

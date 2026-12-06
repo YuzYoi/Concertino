@@ -850,6 +850,13 @@ private enum LibraryChecks {
         try check(filter.matches(child), "subagents can be included alongside the other filters")
         filter.status = .active
         try check(!filter.matches(child), "an archived child does not leak into the active filter")
+        let execRun = Session(agent: .codex, uuid: UUID().uuidString, title: "Headless exec", roots: [], created: now,
+                              updated: now, archived: false, isChild: false, isSideChat: false, projectID: nil,
+                              sourceFile: rollout, isHeadlessExec: true)
+        try check(!SessionFilter().matches(execRun), "headless codex exec runs stay hidden from active lists")
+        var allFilter = SessionFilter()
+        allFilter.status = .all
+        try check(allFilter.matches(execRun), "headless codex exec runs remain visible in All sessions")
         guard let cp = library.profiles[.codex], let ap = library.profiles[.antigravity] else { throw CheckFailed("two profiles") }
         try check(cp.tokens(since: now.addingTimeInterval(-18000), through: now) == 25, "duplicate counters and exact boundary")
         try check(cp.tokens(since: now.addingTimeInterval(-604800), through: now) == 105, "weekly delta excludes baseline and future events")
@@ -1003,8 +1010,8 @@ private enum LibraryChecks {
                   "project defaults show native Desktop conversations, even untitled or mirrored into a newer CLI index")
         let cliSessions = projectSessions.filter(SessionFilter(includesAntigravityCLI: true).matches).filter(\.isAntigravityCLI)
         try check(cliSessions.count == 2 && Set(cliSessions.map(\.uuid)) == [mirroredCLI, cliOnlyID] &&
-                  cliSessions.allSatisfy { $0.canLink && $0.clientName == "Antigravity CLI" },
-                  "explicit CLI filter restores each CLI session once and keeps it linkable")
+                  cliSessions.allSatisfy { !$0.canLink && $0.clientName == "Antigravity CLI" },
+                  "explicit CLI filter restores each CLI session once and keeps CLI sessions out of link candidates")
         guard let cliSession = mixed.searchSessions(mirroredCLI).first else { throw CheckFailed("CLI session in global search") }
         let cliPage = try SessionLinkReader.read(cliSession.link.absoluteString, home: home)
         try check(cliPage.messages.map(\.text) == ["prompt text", "reply"],
@@ -1266,6 +1273,11 @@ private enum LibraryChecks {
         let agyText = (agyFirst["injectSteps"] as? [[String: [String: String]]])?.first?["systemMessage"]?["systemMessage"]
         try check(agyText?.contains("caller_context ") == true && agyText?.contains("no linked sessions") == false,
                   "an unlinked Antigravity conversation receives caller_context without a spurious unlink notice")
+        let keptPair = SessionPair("codex/" + UUID().uuidString.lowercased(), "antigravity/" + UUID().uuidString.lowercased())
+        SessionLinks.save([pair, keptPair], in: defaults)
+        let reconciled = SessionLinks.reconcile(sessions: library.sessions, in: defaults, directory: directory)
+        try check(reconciled == [keptPair] && SessionLinks.pairs(in: defaults) == [keptPair],
+                  "reconciling links automatically unlinks archived sessions while preserving unrelated pairs")
         let spacedUsage = AntigravityCLI.readings(from: "Gemini Models\tFive Hour Limit Remaining\t75 %\t2026-12-06T08:50:49Z\n", observed: Date())
         try check(spacedUsage?.first?.usedPercent == 25, "Antigravity CLI percentage parser trims spaces before percent")
     }
@@ -1781,6 +1793,47 @@ private enum LibraryChecks {
         _ = await index.scan()
         print("Repeat scan: \(Date().timeIntervalSince(warm)) s")
     }
+    static func agentTurnMonitor() throws {
+        let fm = FileManager.default
+        let support = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: support, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: support) }
+
+        let owner = UUID().uuidString.lowercased()
+        let activeReq = UUID().uuidString.lowercased()
+        let doneReq = UUID().uuidString.lowercased()
+        let thread = UUID().uuidString.lowercased()
+
+        // Active Antigravity -> Codex turn holding worker.lock
+        let activeJob = support.appendingPathComponent("CodexTurns/Requests/\(owner)/\(activeReq)", isDirectory: true)
+        try fm.createDirectory(at: activeJob, withIntermediateDirectories: true)
+        try Data(#"{"prompt":"Refactor sidebar into an icon rail","root":"/tmp/demo","model":"gpt-5.4","effort":"high"}"#.utf8)
+            .write(to: activeJob.appendingPathComponent("ticket.json"))
+        try Data(#"{"thread":"\#(thread)","model":"gpt-5.4"}"#.utf8)
+            .write(to: activeJob.appendingPathComponent("progress.json"))
+        let lockPath = activeJob.appendingPathComponent("worker.lock").path
+        let fd = open(lockPath, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard fd >= 0, flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw CheckFailed("acquire mock worker lock") }
+        defer { flock(fd, LOCK_UN); close(fd) }
+
+        // Completed Codex -> Antigravity turn
+        let doneJob = support.appendingPathComponent("AgentTurns/Requests/\(owner)/\(doneReq)", isDirectory: true)
+        try fm.createDirectory(at: doneJob, withIntermediateDirectories: true)
+        try Data("desktop".utf8).write(to: doneJob.appendingPathComponent("surface"))
+        try Data(#"{"uri":"concertino://session/antigravity/\#(thread)","observedModel":"gemini-4-neon-high"}"#.utf8)
+            .write(to: doneJob.appendingPathComponent("receipt.json"))
+
+        let snapshot = AgentTurnMonitor.snapshot(supportDirectory: support)
+        try check(snapshot.count == 2 &&
+                  snapshot[0].phase == .running &&
+                  snapshot[0].direction == .antigravityToCodex &&
+                  snapshot[0].targetURI == "concertino://session/codex/" + thread &&
+                  snapshot[0].promptPreview == "Refactor sidebar into an icon rail" &&
+                  snapshot[1].phase == .completed &&
+                  snapshot[1].direction == .codexToAntigravity &&
+                  snapshot[1].model == "gemini-4-neon-high",
+                  "AgentTurnMonitor should surface active turns before completed turns with accurate metadata")
+    }
 }
 
 #if CONCERTINO_PORTABLE_TEST
@@ -1830,6 +1883,7 @@ private enum LibraryChecks {
             try LibraryChecks.codexQuotaRefresh()
             try LibraryChecks.projectConnectionTargets()
             try LibraryChecks.projectDisconnect()
+            try LibraryChecks.agentTurnMonitor()
             try await LibraryChecks.localSmoke()
             print("Concertino checks passed.")
         } catch {
@@ -1856,5 +1910,6 @@ final class LibraryTests: XCTestCase {
     func testCodexQuotaRefresh() throws { try LibraryChecks.codexQuotaRefresh() }
     func testProjectConnectionTargets() throws { try LibraryChecks.projectConnectionTargets() }
     func testProjectDisconnect() throws { try LibraryChecks.projectDisconnect() }
+    func testAgentTurnMonitor() throws { try LibraryChecks.agentTurnMonitor() }
 }
 #endif

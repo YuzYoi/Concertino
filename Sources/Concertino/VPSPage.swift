@@ -71,24 +71,39 @@ struct NetworkVPSView: View {
     @ObservedObject var store: VPSStore
     @ObservedObject var traffic: VPSLiveTraffic
     var visible: Bool
+    var availableWidth: CGFloat = 0
     @ViewState private var editor: VPSEditDestination?
     @ViewState private var removing: VPSEndpoint?
     @ViewState private var failedRemoval: VPSEndpoint?
+
+    private var columns: [GridItem] {
+        availableWidth >= 860 && store.servers.count > 1
+            ? [GridItem(.flexible(), spacing: 14, alignment: .top), GridItem(.flexible(), spacing: 14, alignment: .top)]
+            : [GridItem(.flexible(), alignment: .top)]
+    }
 
     var body: some View {
         NetworkPage(destination: .vps) {
             HeaderIconButton { editor = .add } label: {
                 Image(systemName: "plus")
+                    .font(.system(size: DesignTokens.headerIconSize, weight: .medium))
             }
             .help(lang.text("Add VPS")).accessibilityLabel(lang.text("Add VPS"))
         } content: {
             if store.servers.isEmpty {
-                Text(lang.text("Add a hostname, IP address or SSH alias to test a server from this Mac.")).foregroundStyle(.secondary)
-            }
-            ForEach(store.servers) { server in
-                VPSPanel(server: server, store: store, visible: visible, connections: traffic.connections[server.id],
-                         applications: traffic.applications, profileRevision: traffic.profileRevision,
-                         edit: { editor = .edit(server) }, remove: { removing = server })
+                SectionCard {
+                    Text(lang.text("Add a hostname, IP address or SSH alias to test a server from this Mac.")).foregroundStyle(.secondary)
+                }
+            } else {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
+                    ForEach(store.servers) { server in
+                        SectionCard {
+                            VPSPanel(server: server, store: store, visible: visible, connections: traffic.connections[server.id],
+                                     applications: traffic.applications, profileRevision: traffic.profileRevision,
+                                     edit: { editor = .edit(server) }, remove: { removing = server })
+                        }
+                    }
+                }
             }
         }
         .sheet(item: $editor) { item in VPSEditor(store: store, existing: item.server) }
@@ -165,9 +180,9 @@ private struct VPSPanel: View {
             }
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 7) {
                 GridRow {
-                    Text(lang.text("Route")).frame(maxWidth: .infinity, alignment: .leading)
-                    Text(lang.text("Download")).foregroundStyle(TransferColor(direction: .download)).gridColumnAlignment(.trailing)
-                    Text(lang.text("Upload")).foregroundStyle(TransferColor(direction: .upload)).gridColumnAlignment(.trailing)
+                    Text(lang.text("Route")).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(lang.text("Download")).lineLimit(1).foregroundStyle(TransferColor(direction: .download)).gridColumnAlignment(.trailing)
+                    Text(lang.text("Upload")).lineLimit(1).foregroundStyle(TransferColor(direction: .upload)).gridColumnAlignment(.trailing)
                 }.font(.caption).foregroundStyle(.secondary)
                 if case .proxy(let paths) = plan {
                     ForEach(paths) { route in

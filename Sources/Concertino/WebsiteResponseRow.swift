@@ -21,6 +21,7 @@ struct WebsiteResponseRow: View {
     let site: NetworkSite
     let reading: HTTPReading?
     let finished: Bool
+    var showBar = false
 
     private var dot: Color {
         switch reading?.signal {
@@ -51,6 +52,20 @@ struct WebsiteResponseRow: View {
                 }
                 Text(lang.text(site.name)).lineLimit(1)
             }.frame(maxWidth: .infinity, alignment: .leading)
+            if showBar {
+                let ratio = elapsed.map { min(1.0, max(0.06, Double($0) / 1200.0)) } ?? 0
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.primary.opacity(0.07))
+                        if elapsed != nil {
+                            Capsule().fill(dot.opacity(0.82))
+                                .frame(width: max(4, geo.size.width * ratio))
+                        }
+                    }
+                }
+                .frame(width: 64, height: 5)
+                .accessibilityHidden(true)
+            }
             HStack(spacing: 3) {
                 Circle().fill(dot).frame(width: 7, height: 7)
                     .overlay { Circle().strokeBorder(.primary.opacity(0.14), lineWidth: 0.5) }

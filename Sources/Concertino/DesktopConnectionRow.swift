@@ -3,13 +3,13 @@ import ConcertinoCore
 
 struct SessionAgentBadges: View {
     let agents: [Agent]
-    @ScaledMetric(relativeTo: .caption) private var rowHeight: CGFloat = 20
+    @ScaledMetric(relativeTo: .caption) private var rowHeight: CGFloat = 24
 
     var body: some View {
         HStack(spacing: 10) {
             ForEach(agents, id: \.self) { agent in
-                HStack(spacing: 4) {
-                    AgentIcon(agent: agent, size: 13)
+                HStack(spacing: 5) {
+                    AgentIcon(agent: agent, size: 13.5)
                     Text(agent.name)
                 }
             }

@@ -146,9 +146,12 @@ enum AntigravitySource {
                 if let previous = sessions[session.uuid] {
                     let desktop = previous.antigravityOrigin
                     let mirror = session.antigravityOrigin
+                    let archived = previous.archived || session.archived
                     if previous.updated >= session.updated { session = previous }
                     // Dates choose fresh metadata. Conflicting origin evidence must never dispatch a turn.
                     session.antigravityOrigin = desktop != nil && mirror != nil && desktop != mirror ? nil : desktop ?? mirror
+                    // Never resurrect an archived conversation when a desktop/CLI mirror updates later.
+                    session.archived = archived
                 }
                 sessions[session.uuid] = session
             }

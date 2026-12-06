@@ -114,11 +114,12 @@ struct ProfileAccentRow: View {
             }
         }
         .padding(.horizontal, 8).frame(width: 106, height: 27)
-        .background(Surface.paper, in: Capsule())
+        .background { GlassSurface(shape: Capsule()).allowsHitTesting(false) }
         .overlay {
-            Capsule().strokeBorder(showHexError ? Color.red : hexFocused ? Color.accentColor : Surface.rule,
-                                   lineWidth: hexFocused ? 1.5 : 1)
-                .allowsHitTesting(false)
+            if showHexError || hexFocused {
+                Capsule().strokeBorder(showHexError ? Color.red : Color.accentColor, lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            }
         }
     }
 

@@ -134,7 +134,8 @@ enum CodexSource {
                     roots: cwd.map { [$0] } ?? [], created: date(r.number(3)), updated: date(r.number(4)),
                     archived: r.number(6) != 0,
                     isChild: r.string(8) == "subagent" || r.string(7).contains("\"subagent\""),
-                    isSideChat: isSideChat, projectID: nil, sourceFile: file, isProjectless: cwd == nil)
+                    isSideChat: isSideChat, projectID: nil, sourceFile: file, isProjectless: cwd == nil,
+                    isHeadlessExec: r.string(7) == "exec", isCodexCLI: r.string(7) == "cli")
             }
             if let found { return found }
         }
@@ -242,7 +243,8 @@ enum CodexSource {
                     index.sessions.append(Session(agent: .codex, uuid: uuid, title: titleOrFallback(r.string(1)),
                         roots: roots, created: date(r.number(3)), updated: date(r.number(4)), archived: r.number(6) != 0,
                         isChild: r.string(8) == "subagent" || r.string(7).contains("\"subagent\""),
-                        isSideChat: isSideChat, projectID: nil, sourceFile: file, isProjectless: isProjectless))
+                        isSideChat: isSideChat, projectID: nil, sourceFile: file, isProjectless: isProjectless,
+                        isHeadlessExec: r.string(7) == "exec", isCodexCLI: r.string(7) == "cli"))
                 }
                 index.available = true
             } catch {
@@ -268,8 +270,9 @@ enum CodexSource {
                     guard let id = UUID(uuidString: rawID)?.uuidString.lowercased() else { continue }
                     if let slot = missingRollouts.removeValue(forKey: id) {
                         // Archiving can move the body before SQLite's path is updated.
+                        // Never clear an already-recorded archive bit when locating a missing rollout.
                         index.sessions[slot].sourceFile = file
-                        index.sessions[slot].archived = dir == "archived_sessions"
+                        index.sessions[slot].archived = index.sessions[slot].archived || dir == "archived_sessions"
                         continue
                     }
                     guard indexed.insert(id).inserted else { continue }
@@ -286,7 +289,8 @@ enum CodexSource {
                         archived: dir == "archived_sessions",
                         isChild: meta["thread_source"] as? String == "subagent" || meta["source"] is [String: Any],
                         isSideChat: meta["attached_thread"] as? Bool == true, projectID: nil, sourceFile: file,
-                        isProjectless: isProjectless))
+                        isProjectless: isProjectless, isHeadlessExec: meta["source"] as? String == "exec",
+                        isCodexCLI: meta["source"] as? String == "cli"))
                 } catch { continue }
             }
         }

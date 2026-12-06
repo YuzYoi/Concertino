@@ -189,36 +189,47 @@ private struct ActivityHoverOverlay: View {
     @ViewState private var hovered: Int?
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            ActivityPointerRegion { point in
-                let selected = point.flatMap(dayIndex(at:))
-                if selected != hovered { hovered = selected }
+        Color.clear
+            .contentShape(Rectangle())
+            .frame(width: layout.gridWidth, height: layout.gridHeight)
+            .onContinuousHover(coordinateSpace: .local) { phase in
+                switch phase {
+                case .active(let point):
+                    let selected = dayIndex(at: point)
+                    if selected != hovered { hovered = selected }
+                case .ended:
+                    if hovered != nil { hovered = nil }
+                }
             }
-            if let hovered, activity.dates.indices.contains(hovered) {
-                let col = CGFloat(hovered / 7)
-                let row = CGFloat(hovered % 7)
-                RoundedRectangle(cornerRadius: 2.2)
-                    .strokeBorder(Color.primary.opacity(0.7), lineWidth: 1)
-                    .frame(width: ActivityGridLayout.side, height: ActivityGridLayout.side)
-                    .offset(x: col * layout.columnPitch, y: row * ActivityGridLayout.pitch)
+            .overlay(alignment: .topLeading) {
+                if let hovered, activity.dates.indices.contains(hovered) {
+                    let col = CGFloat(hovered / 7)
+                    let row = CGFloat(hovered % 7)
+                    ZStack(alignment: .topLeading) {
+                        RoundedRectangle(cornerRadius: 2.2)
+                            .strokeBorder(Color.primary.opacity(0.75), lineWidth: 1.2)
+                            .frame(width: ActivityGridLayout.side, height: ActivityGridLayout.side)
+                            .offset(x: col * layout.columnPitch, y: row * ActivityGridLayout.pitch)
+                        tooltip(at: hovered)
+                    }
                     .allowsHitTesting(false)
-                tooltip(at: hovered)
-                    .allowsHitTesting(false)
-                    .transition(reduceMotion ? .identity : .opacity)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: hovered)
+                }
             }
-        }
-        .frame(width: layout.gridWidth, height: layout.gridHeight, alignment: .topLeading)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
-        .accessibilityHidden(true)
-        .onDisappear { hovered = nil }
-        .onChange(of: activity.dates.first) { _, _ in hovered = nil }
+            .accessibilityHidden(true)
+            .onDisappear { hovered = nil }
+            .onChange(of: activity.dates.first) { _, _ in hovered = nil }
     }
 
     private func dayIndex(at point: CGPoint) -> Int? {
-        let column = Int(floor((point.x + (layout.columnPitch - ActivityGridLayout.side) / 2) / layout.columnPitch))
-        let row = Int(floor((point.y + ActivityGridLayout.gap / 2) / ActivityGridLayout.pitch))
-        guard (0..<layout.weeks).contains(column), (0..<7).contains(row) else { return nil }
+        guard point.x >= -2, point.x <= layout.gridWidth + 2,
+              point.y >= -2, point.y <= layout.gridHeight + 2 else { return nil }
+        let rawCol = Int(floor((point.x + (layout.columnPitch - ActivityGridLayout.side) / 2) / layout.columnPitch))
+        let rawRow = Int(floor((point.y + ActivityGridLayout.gap / 2) / ActivityGridLayout.pitch))
+        let column = min(layout.weeks - 1, max(0, rawCol))
+        let row = min(6, max(0, rawRow))
         let index = column * 7 + row
+        guard activity.dates.indices.contains(index) else { return nil }
         return activity.dates[index] <= activity.today ? index : nil
     }
 
@@ -235,36 +246,12 @@ private struct ActivityHoverOverlay: View {
                 .lineLimit(1).minimumScaleFactor(0.75)
         }
         .padding(.horizontal, 9).frame(height: height)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7))
-        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(0.12)) }
-        .shadow(color: .black.opacity(0.16), radius: 3, y: 1)
+        .background {
+            GlassSurface(shape: RoundedRectangle(cornerRadius: 8, style: .continuous), shadowRadius: 5)
+        }
         .visualEffect { content, geometry in
             let width = geometry.size.width
             return content.offset(x: min(max(0, x - width / 2), max(0, availableWidth - width)), y: top)
         }
-    }
-}
-
-private struct ActivityPointerRegion: NSViewRepresentable {
-    let moved: (CGPoint?) -> Void
-
-    func makeNSView(context: Context) -> TrackingView {
-        let view = TrackingView()
-        view.addTrackingArea(NSTrackingArea(rect: .zero,
-            options: [.activeInKeyWindow, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved],
-            owner: view, userInfo: nil))
-        return view
-    }
-    func updateNSView(_ view: TrackingView, context: Context) { view.moved = moved }
-
-    final class TrackingView: NSView {
-        var moved: ((CGPoint?) -> Void)?
-        override var isFlipped: Bool { true }
-
-        override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
-        override func mouseMoved(with event: NSEvent) {
-            moved?(convert(event.locationInWindow, from: nil))
-        }
-        override func mouseExited(with event: NSEvent) { moved?(nil) }
     }
 }
