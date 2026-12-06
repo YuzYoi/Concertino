@@ -125,7 +125,7 @@ private struct LoopRow: View {
                 Text(statusLabel)
                     .font(.caption.weight(record.phase.isActive ? .medium : .regular))
                     .foregroundStyle(record.phase.isActive ? statusColor : .secondary)
-                    .monospacedDigit()
+                    .monospacedDigit().lineLimit(1)
             }
 
             if let prompt = record.promptPreview {

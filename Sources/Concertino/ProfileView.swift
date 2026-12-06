@@ -166,20 +166,22 @@ private struct QuotaRow: View {
         let heading = quota.displayGroup.isEmpty ? window : "\(quota.displayGroup) · \(window)"
         let remaining = quota.remainingLabel(in: lang, at: now, cached: cached)
         VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                Text(heading).font(.callout.weight(.medium))
-                Spacer()
-                Text(remaining).font(.callout).monospacedDigit()
+            HStack(spacing: 8) {
+                Text(heading).font(.callout.weight(.medium)).lineLimit(1)
+                Spacer(minLength: 8)
+                Text(remaining).font(.callout).monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
             }
             ProgressView(value: quota.remainingPercent, total: 100)
                 .progressViewStyle(.linear).tint(expired || cached ? .secondary : tint)
                 .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: quota.remainingPercent)
                 .accessibilityLabel(heading).accessibilityValue(remaining)
-            HStack {
+            HStack(spacing: 8) {
                 Text(verbatim: quota.observationLabel(in: lang))
-                Spacer()
+                    .lineLimit(1).allowsTightening(true).minimumScaleFactor(0.82)
+                Spacer(minLength: 8)
                 if let reset = quota.resets {
                     Text(lang.text(expired ? "Window ended %@" : "Resets %@", lang.timestamp(reset)))
+                        .lineLimit(1).allowsTightening(true).minimumScaleFactor(0.82)
                 }
             }.font(.caption).foregroundStyle(.secondary)
         }

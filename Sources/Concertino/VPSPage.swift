@@ -77,7 +77,7 @@ struct NetworkVPSView: View {
     @ViewState private var failedRemoval: VPSEndpoint?
 
     private var columns: [GridItem] {
-        availableWidth >= 920 && store.servers.count > 1
+        availableWidth >= 960 && store.servers.count > 1
             ? [GridItem(.flexible(), spacing: 14, alignment: .top), GridItem(.flexible(), spacing: 14, alignment: .top)]
             : [GridItem(.flexible(), alignment: .top)]
     }
@@ -179,9 +179,9 @@ private struct VPSPanel: View {
             }
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 7) {
                 GridRow {
-                    Text(lang.text("Route")).frame(maxWidth: .infinity, alignment: .leading)
-                    Text(lang.text("Download")).foregroundStyle(TransferColor(direction: .download)).gridColumnAlignment(.trailing)
-                    Text(lang.text("Upload")).foregroundStyle(TransferColor(direction: .upload)).gridColumnAlignment(.trailing)
+                    Text(lang.text("Route")).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(lang.text("Download")).lineLimit(1).foregroundStyle(TransferColor(direction: .download)).gridColumnAlignment(.trailing)
+                    Text(lang.text("Upload")).lineLimit(1).foregroundStyle(TransferColor(direction: .upload)).gridColumnAlignment(.trailing)
                 }.font(.caption).foregroundStyle(.secondary)
                 if case .proxy(let paths) = plan {
                     ForEach(paths) { route in
