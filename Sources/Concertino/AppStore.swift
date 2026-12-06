@@ -304,7 +304,8 @@ final class AppStore: ObservableObject {
             clientsConnected = true
             for agent in Agent.allCases {
                 let status = await MCPSettingsReader.shared.snapshot(for: agent, recheck: recheckHooks)
-                guard status.activity != .inactive, case .success(.ready) = status.registration else {
+                let transportReady = agent == .codex || status.activity != .inactive
+                guard transportReady, case .success(.ready) = status.registration else {
                     clientsConnected = false
                     break
                 }
