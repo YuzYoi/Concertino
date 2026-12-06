@@ -212,7 +212,9 @@ final class AppStore: ObservableObject {
             }
             library = snapshot
             let sessions = snapshot.sessions
-            linkPreferences.perform { SessionLinks.updateTitles(sessions: sessions, in: $0) }
+            linkPreferences.perform({ SessionLinks.reconcile(sessions: sessions, in: $0) }) { [weak self] current in
+                self?.applySessionLinks(current)
+            }
             if !trail.isEmpty {
                 let known = Set(library.sessions.map(\.id))
                 let surviving = trail.filter { known.contains($0) }
@@ -401,8 +403,9 @@ final class AppStore: ObservableObject {
         }
     }
     func linked(to session: Session) -> [Session] {
+        guard !session.archived else { return [] }
         let ids = Set(pairs.compactMap { $0.partner(of: session.id) })
-        return library.sessions.filter { ids.contains($0.id) }
+        return library.sessions.filter { ids.contains($0.id) && !$0.archived }
     }
     func readings(for agent: Agent, at date: Date, in snapshot: Library? = nil) -> [Quota] {
         var latest: [String: Quota] = [:]

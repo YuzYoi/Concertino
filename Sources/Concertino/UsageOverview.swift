@@ -19,7 +19,7 @@ struct UsageOverview: View {
     private var resolvedPairs: [(id: String, left: Session, right: Session, updated: Date, project: String?)] {
         let byID = Dictionary(uniqueKeysWithValues: store.library.sessions.map { ($0.id, $0) })
         return store.pairs.compactMap { pair in
-            guard let a = byID[pair.first], let b = byID[pair.second] else { return nil }
+            guard let a = byID[pair.first], let b = byID[pair.second], !a.archived, !b.archived else { return nil }
             let ordered = a.agent == .codex ? (a, b) : (b, a)
             let commonRoot = Set(a.roots).intersection(b.roots).first ?? a.roots.first ?? b.roots.first
             let project = commonRoot.map { URL(fileURLWithPath: $0).lastPathComponent }
@@ -51,7 +51,7 @@ struct UsageOverview: View {
                             projectsTileGrid
                             networkMetricPair
                         }
-                        .frame(width: min(max(310, availableWidth * 0.42), 430), alignment: .top)
+                        .frame(maxWidth: .infinity, alignment: .top)
                     }
                 } else {
                     VStack(spacing: 14) {
@@ -143,9 +143,9 @@ struct UsageOverview: View {
                     .contentShape(Rectangle())
                 }.buttonStyle(.plain)
 
-                HStack(alignment: .center, spacing: 16) {
+                HStack(alignment: .center, spacing: 14) {
                     // Left: Circular Quota Ring Gauges
-                    HStack(spacing: 14) {
+                    HStack(spacing: 12) {
                         ForEach(windows, id: \.self) { minutes in
                             let quota = quotas.first(where: { $0.minutes == minutes })
                             QuotaRingTile(
@@ -157,16 +157,20 @@ struct UsageOverview: View {
                             )
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                    Spacer(minLength: 4)
+                    Rectangle()
+                        .fill(Surface.rule)
+                        .frame(width: 1, height: 76)
+                        .opacity(0.65)
 
                     // Right: Hero Today Token KPI + 7-Day Mini Bar Chart
-                    VStack(alignment: .trailing, spacing: 6) {
-                        VStack(alignment: .trailing, spacing: 1) {
-                            Text(lang.text("Today")).font(.caption2).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
                             Text(verbatim: todayTokens.map { $0.formatted(.number.notation(.compactName).locale(lang.locale)) } ?? "—")
-                                .font(.system(size: 24, weight: .semibold)).monospacedDigit().lineLimit(1)
+                                .font(.system(size: 22, weight: .semibold)).monospacedDigit().lineLimit(1)
                                 .minimumScaleFactor(0.75)
+                            Text(lang.text("Today")).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         }
                         if let activity = store.activity[agent] {
                             SevenDayBarChart(activity: activity, tint: tint)
@@ -180,7 +184,7 @@ struct UsageOverview: View {
                             .font(.caption2).lineLimit(1)
                         }
                     }
-                    .frame(minWidth: 108, alignment: .trailing)
+                    .frame(width: 118, alignment: .leading)
                 }
             }
             .frame(maxHeight: .infinity, alignment: .top)
@@ -440,38 +444,38 @@ private struct QuotaRingTile: View {
             return parts.joined(separator: "\n")
         }()
 
-        VStack(spacing: 6) {
+        VStack(spacing: 5) {
             ZStack {
                 Circle()
-                    .stroke(Color.primary.opacity(0.08), lineWidth: 6)
+                    .stroke(Color.primary.opacity(0.08), lineWidth: 5.5)
                 if quota != nil {
                     Circle()
                         .trim(from: 0, to: fraction)
-                        .stroke(ringColor, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                        .stroke(ringColor, style: StrokeStyle(lineWidth: 5.5, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                         .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: fraction)
                 }
                 Text(verbatim: quota.map { lang.percent($0.remainingPercent) } ?? "–")
-                    .font(.system(size: 13, weight: .semibold)).monospacedDigit()
+                    .font(.system(size: 12, weight: .semibold)).monospacedDigit()
                     .foregroundStyle(quota == nil ? Color.secondary : .primary)
                     .lineLimit(1).minimumScaleFactor(0.75)
             }
-            .frame(width: 58, height: 58)
+            .frame(width: 50, height: 50)
 
             VStack(spacing: 1) {
                 Text(verbatim: label)
-                    .font(.caption.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+                    .font(.caption2.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
                 if let reset = quota?.resets {
                     Text(lang.timestamp(reset))
-                        .font(.system(size: 10)).foregroundStyle(.secondary)
-                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .font(.system(size: 9.5)).foregroundStyle(.secondary)
+                        .lineLimit(1).allowsTightening(true).minimumScaleFactor(0.75)
                 } else {
                     Text(" ")
-                        .font(.system(size: 10)).hidden()
+                        .font(.system(size: 9.5)).hidden()
                 }
             }
         }
-        .frame(minWidth: 74)
+        .frame(minWidth: 68, maxWidth: .infinity)
         .help(tooltip)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
@@ -489,16 +493,16 @@ private struct SevenDayBarChart: View {
         let days = Array(activity.dates.filter { $0 <= activity.today }.suffix(7))
         let values = days.map { activity.tokens[$0, default: 0] }
         let peak = max(1, values.max() ?? 1)
-        HStack(alignment: .bottom, spacing: 4) {
+        HStack(alignment: .bottom, spacing: 5) {
             ForEach(Array(values.enumerated()), id: \.offset) { index, count in
-                let ratio = count == 0 ? 0.12 : max(0.22, CGFloat(count) / CGFloat(peak))
+                let ratio = count == 0 ? 0.14 : max(0.22, CGFloat(count) / CGFloat(peak))
                 let isToday = index == values.count - 1
                 RoundedRectangle(cornerRadius: 2.5, style: .continuous)
                     .fill(count == 0 ? Color.primary.opacity(0.08) : tint.opacity(isToday ? 1.0 : 0.62))
-                    .frame(width: 8, height: max(4, 30 * ratio))
+                    .frame(width: 10, height: max(4, 28 * ratio))
             }
         }
-        .frame(height: 30, alignment: .bottom)
+        .frame(height: 28, alignment: .bottom)
         .accessibilityHidden(true)
     }
 }

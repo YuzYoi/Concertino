@@ -1273,6 +1273,11 @@ private enum LibraryChecks {
         let agyText = (agyFirst["injectSteps"] as? [[String: [String: String]]])?.first?["systemMessage"]?["systemMessage"]
         try check(agyText?.contains("caller_context ") == true && agyText?.contains("no linked sessions") == false,
                   "an unlinked Antigravity conversation receives caller_context without a spurious unlink notice")
+        let keptPair = SessionPair("codex/" + UUID().uuidString.lowercased(), "antigravity/" + UUID().uuidString.lowercased())
+        SessionLinks.save([pair, keptPair], in: defaults)
+        let reconciled = SessionLinks.reconcile(sessions: library.sessions, in: defaults, directory: directory)
+        try check(reconciled == [keptPair] && SessionLinks.pairs(in: defaults) == [keptPair],
+                  "reconciling links automatically unlinks archived sessions while preserving unrelated pairs")
         let spacedUsage = AntigravityCLI.readings(from: "Gemini Models\tFive Hour Limit Remaining\t75 %\t2026-12-06T08:50:49Z\n", observed: Date())
         try check(spacedUsage?.first?.usedPercent == 25, "Antigravity CLI percentage parser trims spaces before percent")
     }

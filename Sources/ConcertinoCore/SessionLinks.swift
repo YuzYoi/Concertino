@@ -63,11 +63,32 @@ public enum SessionLinks {
         return result
     }
 
-    public static func updateTitles(sessions: [Session], in defaults: UserDefaults) {
-        try? withLock(at: supportDirectory) {
-            writeTitles(for: pairs(in: defaults), sessions: sessions, in: defaults)
+    @discardableResult
+    public static func reconcile(sessions: [Session], in defaults: UserDefaults,
+                                 directory: URL? = nil) -> Set<SessionPair> {
+        let archivedIDs = Set(sessions.lazy.filter(\.archived).map(\.id))
+        var changed = false
+        let remaining: Set<SessionPair> = (try? withLock(at: directory ?? supportDirectory) {
+            let stored = pairs(in: defaults)
+            let active = archivedIDs.isEmpty
+                ? stored
+                : stored.filter { !archivedIDs.contains($0.first) && !archivedIDs.contains($0.second) }
+            if active != stored {
+                save(active, in: defaults)
+                changed = true
+            }
+            writeTitles(for: active, sessions: sessions, in: defaults)
             defaults.synchronize()
+            return active
+        }) ?? pairs(in: defaults)
+        if changed {
+            DistributedNotificationCenter.default().postNotificationName(didChange, object: nil, userInfo: nil, deliverImmediately: true)
         }
+        return remaining
+    }
+
+    public static func updateTitles(sessions: [Session], in defaults: UserDefaults) {
+        _ = reconcile(sessions: sessions, in: defaults)
     }
 
     private static func writeTitles(for pairs: Set<SessionPair>, sessions: [Session], in defaults: UserDefaults) {
