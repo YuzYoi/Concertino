@@ -429,7 +429,7 @@ struct LibraryView: View {
         }
         .help(lang.text(sidebar ? "Hide sidebar" : "Show sidebar"))
         .accessibilityLabel(lang.text(sidebar ? "Hide sidebar" : "Show sidebar"))
-        .frame(width: toggleWidth, height: 2 * windowControlsCenterY)
+        .frame(width: toggleWidth, height: store.isFullScreen ? headerHeight : 2 * windowControlsCenterY)
     }
     private var rail: some View {
         let matchingProjects = projects
@@ -440,7 +440,10 @@ struct LibraryView: View {
             HStack(spacing: 4) {
                 SidebarScore()
                 Text("Concertino").font(.system(size: 16, weight: .semibold))
-            }.padding(.horizontal, 17).padding(.top, 51).padding(.bottom, 12)
+            }
+            .padding(.horizontal, 17)
+            .padding(.top, store.isFullScreen ? 14 : 51)
+            .padding(.bottom, 12)
             LibrarySearchField(label: "Search all projects and chats", text: $searching, focused: $searchFocus)
                 .padding(.horizontal, 11).padding(.bottom, 10)
             ScrollView {
@@ -530,7 +533,7 @@ struct LibraryView: View {
         }()
         return VStack(spacing: 4) {
             SidebarScore()
-                .padding(.top, 48).padding(.bottom, 10)
+                .padding(.top, store.isFullScreen ? 14 : 48).padding(.bottom, 10)
             ScrollView(.vertical) {
                 VStack(spacing: 4) {
                     RailIconButton(icon: .symbol(UsageOverview.symbol),
@@ -686,7 +689,7 @@ struct LibraryView: View {
                 .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: store.canGoBack)
                 .padding(.leading, leadingHeaderInset)
                 .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2)
-                .frame(height: 2 * windowControlsCenterY)
+                .frame(height: store.isFullScreen ? headerHeight : 2 * windowControlsCenterY)
                 .frame(height: headerHeight, alignment: .top)
                 Divider().opacity(0.45)
                 detailPane(width: detailWidth)
@@ -703,7 +706,13 @@ struct LibraryView: View {
         .overlay(alignment: .topLeading) {
             sidebarToggle.offset(x: sidebar ? railWidth - 12 - toggleWidth : collapsedToggleLeading)
         }
-        .background { NativeGlass().allowsHitTesting(false).accessibilityHidden(true) }
+        .background {
+            if store.isFullScreen {
+                Surface.rail.allowsHitTesting(false).accessibilityHidden(true)
+            } else {
+                NativeGlass().allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
         .task(id: store.libraryVisible ? store.library.projects.map(\.path) : []) {
             guard store.libraryVisible, !store.library.projects.isEmpty else { return }
             var first = true
@@ -721,7 +730,7 @@ struct LibraryView: View {
                 do { try await Task.sleep(for: delay) } catch { return }
             }
         }
-        .ignoresSafeArea(.container, edges: .top)
+        .ignoresSafeArea(.container, edges: store.isFullScreen ? [] : .top)
         .sheet(isPresented: $store.settingsPresented) { SettingsView() }
         .background {
             Button("") { setSidebar(true); searchFocus = true }.keyboardShortcut("f").hidden()

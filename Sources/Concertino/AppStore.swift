@@ -64,6 +64,7 @@ final class AppStore: ObservableObject {
         didSet { defaults.set(menuBarLogoFlows, forKey: "menuBarLogoFlows") }
     }
     @Published var libraryVisible = false
+    @Published var isFullScreen = false
     @Published private(set) var desktopConnections: [String: DesktopProjectConnection] = [:]
     @Published private(set) var projectLinks: [String: ProjectLinkStatus] = [:]
     @Published private(set) var pendingConnections: [String: ProjectConnectionAction] = [:]

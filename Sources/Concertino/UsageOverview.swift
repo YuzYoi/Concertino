@@ -10,6 +10,7 @@ struct UsageOverview: View {
     var ipMeasurements: IPMeasurements?
     @ObservedObject var vps: VPSStore
     @ViewState private var checkingIP = false
+    @ViewState private var pairsExpanded = false
 
     private var twoColumns: Bool { availableWidth >= DesignTokens.twoColumnBreakpoint }
 
@@ -44,13 +45,13 @@ struct UsageOverview: View {
                     HStack(alignment: .top, spacing: 14) {
                         VStack(spacing: 14) {
                             LiveLoopsCard()
-                            pairedSessionsBento
+                            networkMetricPair
                         }
                         .frame(maxWidth: .infinity, alignment: .top)
 
                         VStack(spacing: 14) {
                             projectsTileGrid
-                            networkMetricPair
+                            pairedSessionsBento
                         }
                         .frame(maxWidth: .infinity, alignment: .top)
                     }
@@ -157,7 +158,7 @@ struct UsageOverview: View {
 
                 HStack(alignment: .center, spacing: 14) {
                     // Left: Circular Quota Ring Gauges
-                    HStack(spacing: 12) {
+                    HStack(spacing: 16) {
                         ForEach(windows, id: \.self) { minutes in
                             let quota = quotas.first(where: { $0.minutes == minutes })
                             QuotaRingTile(
@@ -170,11 +171,6 @@ struct UsageOverview: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-
-                    Rectangle()
-                        .fill(Surface.rule)
-                        .frame(width: 1, height: 74)
-                        .opacity(0.6)
 
                     // Right: Hero Today Token KPI + 7-Day Mini Bar Chart
                     VStack(alignment: .leading, spacing: 6) {
@@ -210,7 +206,9 @@ struct UsageOverview: View {
     // MARK: - Row 2 Left: Linked Sessions as Visual Pair Tiles
 
     private var pairedSessionsBento: some View {
-        let pairs = Array(resolvedPairs.prefix(4))
+        let allPairs = resolvedPairs
+        let pairs = pairsExpanded ? allPairs : Array(allPairs.prefix(2))
+        let hiddenCount = max(0, allPairs.count - pairs.count)
         return SectionCard(accentTint: .blue) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
@@ -220,8 +218,8 @@ struct UsageOverview: View {
                     }
                     Text(lang.text("Linked sessions")).font(.headline).lineLimit(1)
                     Spacer()
-                    if !resolvedPairs.isEmpty {
-                        Text(lang.number(resolvedPairs.count))
+                    if !allPairs.isEmpty {
+                        Text(lang.number(allPairs.count))
                             .font(.caption.weight(.medium)).foregroundStyle(.secondary).monospacedDigit()
                     }
                 }
@@ -273,6 +271,24 @@ struct UsageOverview: View {
                                 Button(lang.text("Unlink session")) { store.setLinked(false, between: pair.left, and: pair.right) }
                             }
                         }
+                    }
+                    if hiddenCount > 0 || (pairsExpanded && allPairs.count > 2) {
+                        Button {
+                            withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                                pairsExpanded.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(pairsExpanded ? lang.text("Show less") : lang.text("Show %@ more", lang.number(hiddenCount)))
+                                    .font(.caption.weight(.medium))
+                                Image(systemName: pairsExpanded ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 9, weight: .semibold))
+                            }
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 9).padding(.vertical, 4)
+                            .background(Surface.innerTile, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
             }

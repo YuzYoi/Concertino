@@ -13,7 +13,7 @@ struct LiveLoopsCard: View {
     private var visibleLoops: [AgentLoopRecord] {
         if expanded { return loops }
         let active = loops.filter(\.phase.isActive)
-        let recent = loops.filter { !$0.phase.isActive }.prefix(max(0, 3 - active.count))
+        let recent = loops.filter { !$0.phase.isActive }.prefix(max(0, 2 - active.count))
         return active + recent
     }
 
@@ -56,7 +56,7 @@ struct LiveLoopsCard: View {
                     rows(shown, at: Date())
                 }
 
-                if hiddenCount > 0 || (expanded && loops.count > 3) {
+                if hiddenCount > 0 || (expanded && loops.count > 2) {
                     Button {
                         withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
                             expanded.toggle()

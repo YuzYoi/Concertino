@@ -122,6 +122,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             window.setFrameAutosaveName("ConcertinoMainWindow")
             libraryWindow = window
+            store.isFullScreen = window.styleMask.contains(.fullScreen)
             mouseMonitor = window.monitorOutsideFieldClicks()
         }
         bringToFront(libraryWindow)
@@ -164,6 +165,30 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowDidChangeOcclusionState(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === libraryWindow else { return }
         store.libraryVisible = window.occlusionState.contains(.visible)
+    }
+
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === libraryWindow else { return }
+        window.isOpaque = true
+        window.backgroundColor = .windowBackgroundColor
+        store.isFullScreen = true
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === libraryWindow else { return }
+        store.isFullScreen = true
+    }
+
+    func windowWillExitFullScreen(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === libraryWindow else { return }
+        store.isFullScreen = false
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === libraryWindow else { return }
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        store.isFullScreen = false
     }
 
     func windowWillClose(_ notification: Notification) {
