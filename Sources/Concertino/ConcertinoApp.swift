@@ -67,7 +67,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         item.button?.toolTip = "Concertino"
         item.button?.setAccessibilityLabel("Concertino")
         usageMenu = UsageMenu(store: store) { [weak self] agent in
-            if let agent { self?.store.select(.profile(agent)) }
+            self?.store.select(agent.map { .profile($0) } ?? .overview)
             self?.openLibrary()
         }
         item.menu = usageMenu?.menu
