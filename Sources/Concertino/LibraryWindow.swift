@@ -180,11 +180,11 @@ private struct RailIconButton: View {
             icon.resizable().interpolation(.high).scaledToFit()
                 .frame(width: 16, height: 16)
                 .foregroundStyle(selected ? Color.primary : .secondary)
-                .frame(width: 38, height: 34)
+                .frame(width: 44, height: 34)
                 .overlay(alignment: .topTrailing) {
                     if let badgeColor {
                         Circle().fill(badgeColor).frame(width: 6, height: 6)
-                            .offset(x: -6, y: 6)
+                            .offset(x: -8, y: 6)
                     }
                 }
                 .background {
@@ -234,7 +234,7 @@ private struct CompactProjectBadge: View {
                     Circle().fill(.green).frame(width: 6, height: 6)
                         .offset(x: 1, y: 1)
                 }
-                .frame(width: 38, height: 34)
+                .frame(width: 44, height: 34)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -320,7 +320,7 @@ struct LibraryView: View {
     private let railWidth = DesignTokens.railExpandedWidth
     private let compactRailWidth = DesignTokens.railCompactWidth
     private let toggleWidth: CGFloat = 28
-    private let collapsedToggleLeading: CGFloat = 82
+    private var collapsedToggleLeading: CGFloat { compactRailWidth + 1 + 14 }
     private let headerHeight: CGFloat = 46
     private static let refreshSpinDuration: TimeInterval = 0.56
 
@@ -598,7 +598,7 @@ struct LibraryView: View {
     private func columns(windowWidth: CGFloat) -> some View {
         let activeRailWidth = sidebar ? railWidth : compactRailWidth
         let detailWidth = max(0, windowWidth - activeRailWidth - 1)
-        let leadingHeaderInset: CGFloat = sidebar ? 20 : max(20, collapsedToggleLeading - compactRailWidth + toggleWidth + 10)
+        let leadingHeaderInset: CGFloat = sidebar ? 20 : 14 + toggleWidth + 10
         return HStack(spacing: 0) {
             ZStack(alignment: .topLeading) {
                 if sidebar {
