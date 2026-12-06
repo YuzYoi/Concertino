@@ -4,6 +4,7 @@ import ConcertinoCore
 struct UsageOverview: View {
     static let symbol = "square.grid.2x2"
     @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var store: AppStore
     var availableWidth: CGFloat = 0
     var ipMeasurements: IPMeasurements?
@@ -34,31 +35,33 @@ struct UsageOverview: View {
                 if twoColumns {
                     HStack(alignment: .top, spacing: 14) {
                         ForEach(Agent.allCases, id: \.self) { agent in
-                            agentCard(agent)
+                            agentHeroCard(agent)
                         }
                     }
                     .fixedSize(horizontal: false, vertical: true)
+
                     HStack(alignment: .top, spacing: 14) {
                         VStack(spacing: 14) {
                             LiveLoopsCard()
-                            pairedSessionsCard
+                            pairedSessionsBento
                         }
                         .frame(maxWidth: .infinity, alignment: .top)
+
                         VStack(spacing: 14) {
-                            projectsCard
-                            networkGlanceCard
+                            projectsTileGrid
+                            networkMetricPair
                         }
-                        .frame(width: min(max(300, availableWidth * 0.40), 410), alignment: .top)
+                        .frame(width: min(max(310, availableWidth * 0.42), 430), alignment: .top)
                     }
                 } else {
                     VStack(spacing: 14) {
                         ForEach(Agent.allCases, id: \.self) { agent in
-                            agentCard(agent)
+                            agentHeroCard(agent)
                         }
                         LiveLoopsCard()
-                        pairedSessionsCard
-                        projectsCard
-                        networkGlanceCard
+                        pairedSessionsBento
+                        projectsTileGrid
+                        networkMetricPair
                     }
                 }
             }
@@ -107,15 +110,21 @@ struct UsageOverview: View {
         .background(Surface.selection.opacity(0.75), in: Capsule())
     }
 
-    private func agentCard(_ agent: Agent) -> some View {
+    // MARK: - Row 1: Visual Agent Telemetry Cards (Circular Rings + Hero KPI + 7-Day Bar Chart)
+
+    private func agentHeroCard(_ agent: Agent) -> some View {
+        let now = Date()
+        let ref = store.library.refreshed
         let profile = store.library.profiles[agent]
-        let now = store.library.refreshed
-        let todayTokens = profile?.tokens(since: Calendar.current.startOfDay(for: now), through: now, includingStart: true)
-        let weekTokens = profile?.tokens(since: now.addingTimeInterval(-7 * 86_400), through: now)
-        let activeSessions = store.recentSessionsByAgent[agent]?.count ?? 0
+        let quotas = store.readings(for: agent, at: now)
+        let windows = agent.usageWindowMinutes(for: quotas)
+        let cached = agent == .antigravity ? !store.geminiReportIsLive : store.codexQuotaRefreshFailed
         let tint = store.profileColor(for: agent)
+        let todayTokens = profile?.tokens(since: Calendar.current.startOfDay(for: ref), through: ref, includingStart: true)
+        let weekTokens = profile?.tokens(since: ref.addingTimeInterval(-7 * 86_400), through: ref)
+
         return SectionCard {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 14) {
                 Button { store.select(.profile(agent)) } label: {
                     HStack(spacing: 8) {
                         AgentIcon(agent: agent, size: 19)
@@ -127,47 +136,68 @@ struct UsageOverview: View {
                         if let profile {
                             Text(lang.text("%@ sessions", lang.number(profile.sessions)))
                                 .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
-                        } else if activeSessions > 0 {
-                            Text(lang.text("%@ sessions", lang.number(activeSessions)))
-                                .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                         }
                         Image(systemName: "chevron.forward").font(.caption2).foregroundStyle(.tertiary)
                             .accessibilityHidden(true)
-                    }.contentShape(Rectangle())
+                    }
+                    .contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                AgentQuotaRows(agent: agent)
-                Spacer(minLength: 2)
-                if let todayTokens, let weekTokens {
-                    Divider().opacity(0.45)
-                    HStack(spacing: 12) {
-                        tokenStat(label: "Today", value: todayTokens)
-                        tokenStat(label: "Last 7 Days", value: weekTokens)
-                        Spacer(minLength: 6)
-                        if let activity = store.activity[agent] {
-                            SevenDaySparkbar(activity: activity, tint: tint)
+
+                HStack(alignment: .center, spacing: 16) {
+                    // Left: Circular Quota Ring Gauges
+                    HStack(spacing: 14) {
+                        ForEach(windows, id: \.self) { minutes in
+                            let quota = quotas.first(where: { $0.minutes == minutes })
+                            QuotaRingTile(
+                                label: lang.quotaWindow(minutes),
+                                quota: quota,
+                                tint: tint,
+                                now: now,
+                                cached: cached
+                            )
                         }
                     }
-                    .font(.caption).foregroundStyle(.secondary)
+
+                    Spacer(minLength: 4)
+
+                    // Right: Hero Today Token KPI + 7-Day Mini Bar Chart
+                    VStack(alignment: .trailing, spacing: 6) {
+                        VStack(alignment: .trailing, spacing: 1) {
+                            Text(lang.text("Today")).font(.caption2).foregroundStyle(.secondary)
+                            Text(verbatim: todayTokens.map { $0.formatted(.number.notation(.compactName).locale(lang.locale)) } ?? "—")
+                                .font(.system(size: 24, weight: .semibold)).monospacedDigit().lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
+                        if let activity = store.activity[agent] {
+                            SevenDayBarChart(activity: activity, tint: tint)
+                        }
+                        if let weekTokens {
+                            HStack(spacing: 4) {
+                                Text(lang.text("Last 7 Days")).foregroundStyle(.tertiary)
+                                Text(verbatim: weekTokens.formatted(.number.notation(.compactName).locale(lang.locale)))
+                                    .fontWeight(.medium).foregroundStyle(.secondary).monospacedDigit()
+                            }
+                            .font(.caption2).lineLimit(1)
+                        }
+                    }
+                    .frame(minWidth: 108, alignment: .trailing)
                 }
             }
             .frame(maxHeight: .infinity, alignment: .top)
         }
         .frame(maxHeight: .infinity, alignment: .top)
-    }
-
-    private func tokenStat(label: String, value: Int) -> some View {
-        HStack(spacing: 4) {
-            Text(lang.text(label)).lineLimit(1)
-            Text(verbatim: value.formatted(.number.notation(.compactName).locale(lang.locale)))
-                .fontWeight(.medium).foregroundStyle(.primary).monospacedDigit().lineLimit(1)
+        .task(id: agent) {
+            if agent == .antigravity { store.refreshGeminiQuotaIfStale(maxAge: 90) }
         }
     }
 
-    private var pairedSessionsCard: some View {
-        let pairs = Array(resolvedPairs.prefix(5))
+    // MARK: - Row 2 Left: Linked Sessions as Visual Pair Tiles (No Divided List)
+
+    private var pairedSessionsBento: some View {
+        let pairs = Array(resolvedPairs.prefix(4))
         return SectionCard {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
+                HStack(spacing: 7) {
                     Image(systemName: "link")
                         .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
                     Text(lang.text("Linked sessions")).font(.headline)
@@ -182,30 +212,29 @@ struct UsageOverview: View {
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(Array(pairs.enumerated()), id: \.element.id) { index, pair in
-                            if index > 0 { Divider().opacity(0.45) }
-                            VStack(alignment: .leading, spacing: 5) {
-                                HStack(spacing: 6) {
-                                    pairChip(pair.left)
-                                    Image(systemName: "arrow.left.arrow.right")
-                                        .font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
-                                        .accessibilityHidden(true)
-                                    pairChip(pair.right)
-                                }
-                                HStack(spacing: 6) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 8)], spacing: 8) {
+                        ForEach(pairs, id: \.id) { pair in
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 5) {
                                     if let project = pair.project {
                                         Text(verbatim: project)
-                                            .font(.caption2).foregroundStyle(.secondary)
-                                            .padding(.horizontal, 6).padding(.vertical, 1.5)
-                                            .background(Surface.selection.opacity(0.65), in: Capsule())
+                                            .font(.caption2.weight(.medium)).foregroundStyle(.secondary)
                                             .lineLimit(1)
                                     }
-                                    Spacer()
+                                    Spacer(minLength: 4)
                                     Text(lang.timestamp(pair.updated))
                                         .font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
                                 }
+                                HStack(spacing: 5) {
+                                    pairChip(pair.left)
+                                    Image(systemName: "arrow.left.arrow.right")
+                                        .font(.system(size: 8, weight: .semibold)).foregroundStyle(.tertiary)
+                                        .accessibilityHidden(true)
+                                    pairChip(pair.right)
+                                }
                             }
+                            .padding(9)
+                            .background(Surface.selection.opacity(0.45), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                         }
                     }
                 }
@@ -215,21 +244,23 @@ struct UsageOverview: View {
 
     private func pairChip(_ session: Session) -> some View {
         Button { store.openInLibrary(session.id) } label: {
-            HStack(spacing: 5) {
-                AgentIcon(agent: session.agent, size: 13)
+            HStack(spacing: 4) {
+                AgentIcon(agent: session.agent, size: 12)
                 Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title)
-                    .font(.caption.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+                    .font(.caption2.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 7).padding(.vertical, 4)
-            .background(Surface.selection.opacity(0.5), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .padding(.horizontal, 6).padding(.vertical, 4)
+            .background(Surface.paper.opacity(0.75), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(session.title)
     }
 
-    private var projectsCard: some View {
+    // MARK: - Row 2 Right Top: Projects Tile Grid (2xN Visual Grid, Not a List)
+
+    private var projectsTileGrid: some View {
         let activeFilter = SessionFilter()
         let sortedProjects = store.library.projects.sorted { lhs, rhs in
             let lc = store.projectLinks[lhs.path] == .connected
@@ -237,10 +268,10 @@ struct UsageOverview: View {
             if lc != rc { return lc }
             return (lhs.sessions.first?.updated ?? .distantPast) > (rhs.sessions.first?.updated ?? .distantPast)
         }
-        let shown = Array(sortedProjects.prefix(6))
+        let shown = Array(sortedProjects.prefix(4))
         return SectionCard {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
+                HStack(spacing: 7) {
                     Image(systemName: "folder")
                         .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
                     Text(lang.text("Projects")).font(.headline)
@@ -252,33 +283,44 @@ struct UsageOverview: View {
                     Text(lang.text("No matching results"))
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(Array(shown.enumerated()), id: \.element.id) { index, project in
-                            if index > 0 { Divider().opacity(0.4) }
+                    LazyVGrid(
+                        columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
+                        spacing: 8
+                    ) {
+                        ForEach(shown) { project in
                             let connected = store.projectLinks[project.path] == .connected
                             let activeCount = project.sessions.filter(activeFilter.matches).count
                             Button { store.select(.project(project.path)) } label: {
-                                HStack(spacing: 8) {
-                                    Circle()
-                                        .fill(connected ? Color.green : Color.secondary.opacity(0.32))
-                                        .frame(width: 6, height: 6)
-                                    Text(verbatim: project.name)
-                                        .font(.callout.weight(connected ? .medium : .regular))
-                                        .foregroundStyle(.primary).lineLimit(1)
-                                    Spacer(minLength: 6)
-                                    HStack(spacing: 4) {
-                                        ForEach(Agent.allCases.filter { project.agents.contains($0) }, id: \.self) { agent in
-                                            AgentIcon(agent: agent, size: 13)
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack(spacing: 5) {
+                                        Circle()
+                                            .fill(connected ? Color.green : Color.secondary.opacity(0.32))
+                                            .frame(width: 6, height: 6)
+                                        Spacer()
+                                        HStack(spacing: 4) {
+                                            ForEach(Agent.allCases.filter { project.agents.contains($0) }, id: \.self) { agent in
+                                                AgentIcon(agent: agent, size: 12)
+                                            }
                                         }
                                     }
-                                    Text(lang.number(activeCount))
-                                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                                        .frame(minWidth: 16, alignment: .trailing)
-                                    Image(systemName: "chevron.forward")
-                                        .font(.system(size: 9)).foregroundStyle(.tertiary)
-                                        .accessibilityHidden(true)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(verbatim: project.name)
+                                            .font(.callout.weight(.medium)).foregroundStyle(.primary)
+                                            .lineLimit(1)
+                                        Text(lang.text("%@ active", lang.number(activeCount)))
+                                            .font(.caption2).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                                    }
                                 }
-                                .padding(.vertical, 2)
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .fill(connected ? Color.green.opacity(0.06) : Surface.selection.opacity(0.45))
+                                )
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .strokeBorder(connected ? Color.green.opacity(0.22) : Color.primary.opacity(0.05), lineWidth: 1)
+                                }
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -290,7 +332,9 @@ struct UsageOverview: View {
         }
     }
 
-    private var networkGlanceCard: some View {
+    // MARK: - Row 2 Right Bottom: Side-by-Side Network KPI Tiles (IPv4 + VPS)
+
+    private var networkMetricPair: some View {
         let currentIP = ipMeasurements?.addresses?.first
         let quality = currentIP.flatMap { ipMeasurements?.quality[$0.ip] }
         let location = currentIP?.location(in: lang, quality: quality)?.name
@@ -299,73 +343,145 @@ struct UsageOverview: View {
         let latestVPS = vps.servers.first
         let latestSample = latestVPS.flatMap { vps.samples[$0.id] }
         let vpsRTT = latestSample.flatMap { VPSSample.median($0.tcpMilliseconds) }
-        return SectionCard {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Image(systemName: "globe")
-                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-                    Text(lang.text("Network")).font(.headline)
-                    Spacer()
-                }
-                Button { store.select(.ip) } label: {
-                    HStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: "IPv4").font(.caption2).foregroundStyle(.secondary)
-                            Text(verbatim: currentIP?.ip ?? lang.text("Open IP to check"))
-                                .font(.system(.caption, design: currentIP == nil ? .default : .monospaced).weight(.medium))
-                                .foregroundStyle(currentIP == nil ? Color.secondary : .primary)
-                                .lineLimit(1).truncationMode(.middle)
-                            if let location {
-                                Text(verbatim: [location, quality?.networkType?.rawValue].compactMap { $0 }.joined(separator: " · "))
-                                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                            }
+
+        return HStack(spacing: 12) {
+            // IPv4 KPI Tile
+            Button { store.select(.ip) } label: {
+                SectionCard(padding: 12) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "globe").font(.caption).foregroundStyle(.secondary)
+                            Text(verbatim: "IPv4").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            Spacer()
+                            Image(systemName: "chevron.forward").font(.system(size: 9)).foregroundStyle(.tertiary)
                         }
-                        Spacer(minLength: 6)
                         if let medianMS {
-                            Text(verbatim: "\(medianMS) ms")
-                                .font(.caption.weight(.medium)).monospacedDigit()
-                                .foregroundStyle(medianMS < 300 ? Color.green : (medianMS < 1000 ? Color.orange : Color.red))
-                                .padding(.horizontal, 7).padding(.vertical, 2)
-                                .background(Surface.selection.opacity(0.65), in: Capsule())
-                        }
-                        Image(systemName: "chevron.forward").font(.system(size: 9)).foregroundStyle(.tertiary)
-                    }
-                    .padding(.vertical, 2)
-                    .contentShape(Rectangle())
-                }.buttonStyle(.plain)
-
-                Divider().opacity(0.45)
-
-                Button { store.select(.vps) } label: {
-                    HStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: "VPS").font(.caption2).foregroundStyle(.secondary)
-                            if let latestVPS {
-                                Text(verbatim: vps.servers.count == 1 ? latestVPS.name : lang.text("%@ servers · %@", lang.number(vps.servers.count), latestVPS.name))
-                                    .font(.caption.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
-                            } else {
-                                Text(lang.text("No VPS configured"))
-                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                                Text(verbatim: String(medianMS))
+                                    .font(.system(size: 22, weight: .semibold)).monospacedDigit()
+                                    .foregroundStyle(medianMS < 300 ? Color.green : (medianMS < 1000 ? Color.orange : Color.red))
+                                Text(verbatim: "ms").font(.caption2).foregroundStyle(.secondary)
                             }
+                        } else if let currentIP {
+                            Text(verbatim: currentIP.ip)
+                                .font(.system(.callout, design: .monospaced).weight(.semibold))
+                                .lineLimit(1).truncationMode(.middle)
+                        } else {
+                            Text(lang.text("Open IP to check"))
+                                .font(.callout.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
                         }
-                        Spacer(minLength: 6)
-                        if let vpsRTT {
-                            Text(verbatim: "\(Int(vpsRTT.rounded())) ms")
-                                .font(.caption.weight(.medium)).monospacedDigit().foregroundStyle(.secondary)
-                                .padding(.horizontal, 7).padding(.vertical, 2)
-                                .background(Surface.selection.opacity(0.65), in: Capsule())
-                        }
-                        Image(systemName: "chevron.forward").font(.system(size: 9)).foregroundStyle(.tertiary)
+                        Text(verbatim: location ?? currentIP?.ip ?? "—")
+                            .font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     }
-                    .padding(.vertical, 2)
-                    .contentShape(Rectangle())
-                }.buttonStyle(.plain)
-            }
+                    .frame(maxHeight: .infinity, alignment: .top)
+                }
+                .frame(maxHeight: .infinity, alignment: .top)
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain)
+
+            // VPS KPI Tile
+            Button { store.select(.vps) } label: {
+                SectionCard(padding: 12) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "server.rack").font(.caption).foregroundStyle(.secondary)
+                            Text(verbatim: "VPS").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            Spacer()
+                            Image(systemName: "chevron.forward").font(.system(size: 9)).foregroundStyle(.tertiary)
+                        }
+                        if let vpsRTT {
+                            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                                Text(verbatim: String(Int(vpsRTT.rounded())))
+                                    .font(.system(size: 22, weight: .semibold)).monospacedDigit()
+                                    .foregroundStyle(.primary)
+                                Text(verbatim: "ms").font(.caption2).foregroundStyle(.secondary)
+                            }
+                        } else if !vps.servers.isEmpty {
+                            Text(lang.number(vps.servers.count))
+                                .font(.system(size: 22, weight: .semibold)).monospacedDigit()
+                        } else {
+                            Text(lang.text("No VPS configured"))
+                                .font(.callout.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Text(verbatim: latestVPS?.name ?? "—")
+                            .font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                    }
+                    .frame(maxHeight: .infinity, alignment: .top)
+                }
+                .frame(maxHeight: .infinity, alignment: .top)
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain)
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
-private struct SevenDaySparkbar: View {
+// MARK: - Circular Quota Ring Gauge
+
+private struct QuotaRingTile: View {
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let label: String
+    let quota: Quota?
+    let tint: Color
+    let now: Date
+    let cached: Bool
+
+    var body: some View {
+        let expired = quota?.hasEnded(at: now) ?? false
+        let fraction = quota.map { max(0, min(1, $0.remainingPercent / 100.0)) } ?? 0
+        let ringColor: Color = (quota == nil || expired || cached) ? .secondary : tint
+        let tooltip: String = {
+            guard let quota else { return lang.text("Unavailable") }
+            var parts = [quota.remainingLabel(in: lang, at: now, cached: cached), quota.observationLabel(in: lang)]
+            if let reset = quota.resets {
+                parts.append(lang.text(expired ? "Window ended %@" : "Resets %@", lang.timestamp(reset)))
+            }
+            return parts.joined(separator: "\n")
+        }()
+
+        VStack(spacing: 6) {
+            ZStack {
+                Circle()
+                    .stroke(Color.primary.opacity(0.08), lineWidth: 6)
+                if quota != nil {
+                    Circle()
+                        .trim(from: 0, to: fraction)
+                        .stroke(ringColor, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: fraction)
+                }
+                Text(verbatim: quota.map { lang.percent($0.remainingPercent) } ?? "–")
+                    .font(.system(size: 13, weight: .semibold)).monospacedDigit()
+                    .foregroundStyle(quota == nil ? Color.secondary : .primary)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+            }
+            .frame(width: 58, height: 58)
+
+            VStack(spacing: 1) {
+                Text(verbatim: label)
+                    .font(.caption.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+                if let reset = quota?.resets {
+                    Text(lang.timestamp(reset))
+                        .font(.system(size: 10)).foregroundStyle(.secondary)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                } else {
+                    Text(" ")
+                        .font(.system(size: 10)).hidden()
+                }
+            }
+        }
+        .frame(minWidth: 74)
+        .help(tooltip)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(quota?.remainingLabel(in: lang, at: now, cached: cached) ?? lang.text("Unavailable"))
+    }
+}
+
+// MARK: - 7-Day Visual Bar Chart
+
+private struct SevenDayBarChart: View {
     let activity: TokenActivity
     let tint: Color
 
@@ -373,15 +489,16 @@ private struct SevenDaySparkbar: View {
         let days = Array(activity.dates.filter { $0 <= activity.today }.suffix(7))
         let values = days.map { activity.tokens[$0, default: 0] }
         let peak = max(1, values.max() ?? 1)
-        HStack(alignment: .bottom, spacing: 2.5) {
-            ForEach(Array(values.enumerated()), id: \.offset) { _, count in
-                let ratio = count == 0 ? 0.14 : max(0.24, CGFloat(count) / CGFloat(peak))
-                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                    .fill(count == 0 ? Color.primary.opacity(0.11) : tint.opacity(0.85))
-                    .frame(width: 4, height: max(3, 15 * ratio))
+        HStack(alignment: .bottom, spacing: 4) {
+            ForEach(Array(values.enumerated()), id: \.offset) { index, count in
+                let ratio = count == 0 ? 0.12 : max(0.22, CGFloat(count) / CGFloat(peak))
+                let isToday = index == values.count - 1
+                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                    .fill(count == 0 ? Color.primary.opacity(0.08) : tint.opacity(isToday ? 1.0 : 0.62))
+                    .frame(width: 8, height: max(4, 30 * ratio))
             }
         }
-        .frame(height: 15, alignment: .bottom)
+        .frame(height: 30, alignment: .bottom)
         .accessibilityHidden(true)
     }
 }
