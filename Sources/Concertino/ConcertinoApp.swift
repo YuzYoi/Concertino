@@ -114,6 +114,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let host = NSHostingController(rootView: LibraryView(windowControlsCenterY: controlsCenterY, vps: vps)
                 .modifier(AppEnvironment(store: store)))
             host.sizingOptions = []
+            host.safeAreaRegions = []
             window.contentViewController = host
             window.contentMinSize = DesignTokens.minimumWindowSize
             if !window.setFrameUsingName("ConcertinoMainWindow") {

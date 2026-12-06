@@ -77,7 +77,7 @@ struct NetworkVPSView: View {
     @ViewState private var failedRemoval: VPSEndpoint?
 
     private var columns: [GridItem] {
-        availableWidth >= 960 && store.servers.count > 1
+        availableWidth >= 860 && store.servers.count > 1
             ? [GridItem(.flexible(), spacing: 14, alignment: .top), GridItem(.flexible(), spacing: 14, alignment: .top)]
             : [GridItem(.flexible(), alignment: .top)]
     }

@@ -53,7 +53,7 @@ struct ProfileView: View {
                                     projectsCard(projects)
                                 }
                             }
-                            .frame(width: min(max(340, availableWidth * 0.44), 450), alignment: .top)
+                            .frame(width: min(max(340, availableWidth * 0.43), 560), alignment: .top)
                             VStack(spacing: 14) {
                                 activityCard(now: now)
                                 if !recent.isEmpty {

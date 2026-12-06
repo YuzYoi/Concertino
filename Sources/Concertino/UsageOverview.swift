@@ -192,7 +192,7 @@ struct UsageOverview: View {
                             .font(.caption2).lineLimit(1)
                         }
                     }
-                    .frame(width: 122, alignment: .leading)
+                    .frame(width: min(max(122, availableWidth * 0.13), 160), alignment: .leading)
                 }
             }
             .frame(maxHeight: .infinity, alignment: .top)

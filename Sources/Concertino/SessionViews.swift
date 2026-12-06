@@ -40,7 +40,6 @@ struct SessionRow: View {
 }
 
 struct SessionListView: View {
-    private let trailingInset: CGFloat = 34
     @Environment(\.appLanguage) private var lang
     let project: Project?
     var availableWidth: CGFloat = 0
@@ -48,6 +47,7 @@ struct SessionListView: View {
     @FocusState private var searchFocused: Bool
     private var route: Route { project.map { .project($0.path) } ?? .chats }
     private var isSplit: Bool { availableWidth >= DesignTokens.splitDetailBreakpoint }
+    private var listWidth: CGFloat { min(340, max(DesignTokens.masterListWidth, availableWidth * 0.27)) }
     private var agents: [Agent] { Agent.allCases.filter { project?.agents.contains($0) ?? true } }
     private var search: Binding<String> {
         Binding(get: { store.sessionSearches[route] ?? "" }, set: { store.sessionSearches[route] = $0 })
@@ -173,7 +173,7 @@ struct SessionListView: View {
                 }
             }
             .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 8)
-            .frame(width: DesignTokens.masterListWidth)
+            .frame(width: listWidth)
             Rectangle().fill(Surface.rule).frame(width: 1)
             Group {
                 if let selected {
@@ -213,7 +213,6 @@ struct SessionListView: View {
                                    symbol: "magnifyingglass", prompt: "Search this list", text: search, focused: $searchFocused)
                 filterMenu
             }
-            .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2 - trailingInset)
             Divider()
             if rows.isEmpty {
                 ContentUnavailableView(lang.text("No matching sessions"), systemImage: "bubble.left.and.bubble.right")
@@ -233,7 +232,7 @@ struct SessionListView: View {
                 }
             }
         }.frame(maxWidth: .infinity)
-            .padding(.leading, DetailLayout.pageInset).padding(.trailing, trailingInset)
+            .padding(.horizontal, DetailLayout.pageInset)
             .padding(.top, DetailLayout.pageTopInset).padding(.bottom, 18)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
@@ -280,29 +279,35 @@ struct SessionDetail: View {
 
     var body: some View {
         DetailScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 7) {
-                    AgentIcon(agent: session.agent, size: 23)
+                    AgentIcon(agent: session.agent, size: 20)
                     Text(session.clientName)
                     if session.isChild { Text("· " + lang.text("Subagent")) }
                     if session.archived { Text("· " + lang.text("Archived")) }
                     Spacer()
                     Text(lang.timestamp(session.updated))
                 }.font(.callout).foregroundStyle(.secondary)
-                Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title).font(.system(size: 24, weight: .semibold)).textSelection(.enabled)
-                if !session.roots.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(session.roots, id: \.self) { path in
-                            if store.library.projects.contains(where: { $0.path == path && $0.agents.contains(session.agent) }) {
-                                Button { store.select(.project(path)) } label: { Label(displayPath(path), systemImage: "folder") }
-                                    .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
-                            } else { Text(displayPath(path)).font(.caption).foregroundStyle(.secondary) }
+                Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title)
+                    .font(.system(size: 22, weight: .semibold)).textSelection(.enabled)
+                HStack(alignment: .center, spacing: 10) {
+                    if !session.roots.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ForEach(session.roots, id: \.self) { path in
+                                if store.library.projects.contains(where: { $0.path == path && $0.agents.contains(session.agent) }) {
+                                    Button { store.select(.project(path)) } label: { Label(displayPath(path), systemImage: "folder") }
+                                        .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                } else {
+                                    Text(displayPath(path)).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                }
+                            }
                         }
                     }
+                    Spacer(minLength: 8)
+                    Button { store.copy(session.link.absoluteString, feedback: "Session link copied") } label: {
+                        Label(lang.text("Copy session link"), systemImage: "link")
+                    }.controlSize(.small)
                 }
-                Button { store.copy(session.link.absoluteString, feedback: "Session link copied") } label: {
-                    Label(lang.text("Copy session link"), systemImage: "link")
-                }.controlSize(.small)
                 let linked = store.linked(to: session)
                 if session.canLink || !linked.isEmpty {
                     let hasCandidates = !store.library.linkCandidates(for: session.id).isEmpty
@@ -353,21 +358,26 @@ struct SessionDetail: View {
                     if !showingAll && messages.count > 20 {
                         Button(lang.text("Show %@ earlier messages", lang.number(messages.count - 20))) { showingAll = true }.controlSize(.small)
                     }
-                    LazyVStack(alignment: .leading, spacing: 16) {
+                    LazyVStack(alignment: .leading, spacing: 14) {
                         ForEach(showingAll ? messages[...] : messages.suffix(20)) { message in
                             VStack(alignment: .leading, spacing: 5) {
                                 if !message.isUser {
                                     Text(session.agent.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                                 }
-                                Text(verbatim: message.text).textSelection(.enabled).lineSpacing(2)
-                            }.padding(.horizontal, message.isUser ? 14 : 0).padding(.vertical, message.isUser ? 10 : 3)
-                                .background(message.isUser ? Surface.selection : .clear, in: RoundedRectangle(cornerRadius: 15))
-                                .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
+                                Text(verbatim: message.text).textSelection(.enabled).lineSpacing(2.5)
+                            }
+                            .padding(.horizontal, message.isUser ? 14 : 0)
+                            .padding(.vertical, message.isUser ? 10 : 3)
+                            .background(message.isUser ? Surface.selection : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .frame(maxWidth: message.isUser ? 680 : .infinity, alignment: message.isUser ? .trailing : .leading)
+                            .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
                         }
                     }
                 } else { ProgressView().controlSize(.small) }
-            }.frame(maxWidth: 720, alignment: .leading).padding(.horizontal, 24).padding(.vertical, 18)
-                .frame(maxWidth: .infinity)
+            }
+            .frame(maxWidth: 960, alignment: .leading)
+            .padding(.horizontal, DetailLayout.pageInset).padding(.vertical, 18)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .sheet(isPresented: $choosing) { PairPicker(session: session) }
         // Navigation gives each session its own view. A completed scan also reloads

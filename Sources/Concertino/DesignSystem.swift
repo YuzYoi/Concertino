@@ -12,7 +12,7 @@ enum DesignTokens {
     static let twoColumnBreakpoint: CGFloat = 720
     static let profileTwoColumnBreakpoint: CGFloat = 780
     static let networkTwoColumnBreakpoint: CGFloat = 820
-    static let contentMaxWidth: CGFloat = 1040
+    static let contentMaxWidth: CGFloat = 1440
 
     static let cardRadius: CGFloat = 14
     static let cardPadding: CGFloat = 15

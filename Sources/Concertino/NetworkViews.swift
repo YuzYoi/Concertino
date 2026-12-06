@@ -19,7 +19,6 @@ struct NetworkHeading<Title: View, Actions: View>: View {
             title()
             Spacer(minLength: 6)
             HStack(spacing: 8) { actions() }
-                .padding(.trailing, pageTitle ? -DetailLayout.networkControlSize / 2 : 0)
         }.frame(height: pageTitle ? 34 : DetailLayout.networkControlSize)
     }
 }
@@ -40,8 +39,8 @@ struct NetworkPage<Actions: View, Content: View>: View {
                 content()
             }
             .frame(maxWidth: DesignTokens.contentMaxWidth, alignment: .leading)
-            .padding(.leading, DetailLayout.pageInset).padding(.trailing, DetailLayout.trailingControlCenter)
-            .padding(.top, DetailLayout.pageTopInset).padding(.bottom, 32)
+            .padding(.horizontal, DetailLayout.pageInset)
+            .padding(.top, DetailLayout.pageTopInset).padding(.bottom, 28)
             .frame(maxWidth: .infinity)
         }
     }
@@ -375,7 +374,7 @@ struct NetworkIPView: View {
                     SectionCard {
                         responseTimesCard(twoColumns: false, showBars: true)
                     }
-                    .frame(width: min(max(340, availableWidth * 0.44), 440), alignment: .top)
+                    .frame(width: min(max(340, availableWidth * 0.44), 560), alignment: .top)
                 }
             } else {
                 SectionCard {

@@ -2,10 +2,10 @@ import SwiftUI
 import ConcertinoCore
 
 enum DetailLayout {
-    static let pageInset: CGFloat = 28
-    static let pageTopInset: CGFloat = 16
+    static let pageInset: CGFloat = 24
+    static let pageTopInset: CGFloat = 18
     // The refresh control and the network actions share a trailing centerline.
-    static let trailingControlCenter: CGFloat = 30
+    static let trailingControlCenter: CGFloat = 28
     static let networkControlSize: CGFloat = 28
 }
 
@@ -651,6 +651,8 @@ struct LibraryView: View {
                 }
             }
             .frame(width: activeRailWidth, alignment: .leading)
+            .frame(maxHeight: .infinity, alignment: .topLeading)
+            .background(store.isFullScreen ? Surface.rail : Color.clear)
             .clipped()
             Rectangle().fill(Surface.rule).frame(width: 1)
             VStack(spacing: 0) {
