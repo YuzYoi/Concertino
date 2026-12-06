@@ -66,13 +66,13 @@ public enum SessionLinks {
     @discardableResult
     public static func reconcile(sessions: [Session], in defaults: UserDefaults,
                                  directory: URL? = nil) -> Set<SessionPair> {
-        let archivedIDs = Set(sessions.lazy.filter(\.archived).map(\.id))
+        let ineligibleIDs = Set(sessions.lazy.filter { !$0.canLink }.map(\.id))
         var changed = false
         let remaining: Set<SessionPair> = (try? withLock(at: directory ?? supportDirectory) {
             let stored = pairs(in: defaults)
-            let active = archivedIDs.isEmpty
+            let active = ineligibleIDs.isEmpty
                 ? stored
-                : stored.filter { !archivedIDs.contains($0.first) && !archivedIDs.contains($0.second) }
+                : stored.filter { !ineligibleIDs.contains($0.first) && !ineligibleIDs.contains($0.second) }
             if active != stored {
                 save(active, in: defaults)
                 changed = true

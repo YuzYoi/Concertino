@@ -135,7 +135,7 @@ enum CodexSource {
                     archived: r.number(6) != 0,
                     isChild: r.string(8) == "subagent" || r.string(7).contains("\"subagent\""),
                     isSideChat: isSideChat, projectID: nil, sourceFile: file, isProjectless: cwd == nil,
-                    isHeadlessExec: r.string(7) == "exec")
+                    isHeadlessExec: r.string(7) == "exec", isCodexCLI: r.string(7) == "cli")
             }
             if let found { return found }
         }
@@ -244,7 +244,7 @@ enum CodexSource {
                         roots: roots, created: date(r.number(3)), updated: date(r.number(4)), archived: r.number(6) != 0,
                         isChild: r.string(8) == "subagent" || r.string(7).contains("\"subagent\""),
                         isSideChat: isSideChat, projectID: nil, sourceFile: file, isProjectless: isProjectless,
-                        isHeadlessExec: r.string(7) == "exec"))
+                        isHeadlessExec: r.string(7) == "exec", isCodexCLI: r.string(7) == "cli"))
                 }
                 index.available = true
             } catch {
@@ -289,7 +289,8 @@ enum CodexSource {
                         archived: dir == "archived_sessions",
                         isChild: meta["thread_source"] as? String == "subagent" || meta["source"] is [String: Any],
                         isSideChat: meta["attached_thread"] as? Bool == true, projectID: nil, sourceFile: file,
-                        isProjectless: isProjectless, isHeadlessExec: meta["source"] as? String == "exec"))
+                        isProjectless: isProjectless, isHeadlessExec: meta["source"] as? String == "exec",
+                        isCodexCLI: meta["source"] as? String == "cli"))
                 } catch { continue }
             }
         }

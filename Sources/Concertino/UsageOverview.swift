@@ -19,7 +19,7 @@ struct UsageOverview: View {
     private var resolvedPairs: [(id: String, left: Session, right: Session, updated: Date, project: String?)] {
         let byID = Dictionary(uniqueKeysWithValues: store.library.sessions.map { ($0.id, $0) })
         return store.pairs.compactMap { pair in
-            guard let a = byID[pair.first], let b = byID[pair.second], !a.archived, !b.archived else { return nil }
+            guard let a = byID[pair.first], let b = byID[pair.second], a.canLink, b.canLink else { return nil }
             let ordered = a.agent == .codex ? (a, b) : (b, a)
             let commonRoot = Set(a.roots).intersection(b.roots).first ?? a.roots.first ?? b.roots.first
             let project = commonRoot.map { URL(fileURLWithPath: $0).lastPathComponent }
@@ -228,6 +228,17 @@ struct UsageOverview: View {
                                     Spacer(minLength: 4)
                                     Text(lang.timestamp(pair.updated))
                                         .font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
+                                    Button { store.setLinked(false, between: pair.left, and: pair.right) } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 9, weight: .semibold))
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 18, height: 18)
+                                            .background(Surface.paper.opacity(0.75), in: Circle())
+                                            .contentShape(Circle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(lang.text("Unlink session"))
+                                    .accessibilityLabel(lang.text("Unlink session"))
                                 }
                                 HStack(spacing: 5) {
                                     pairChip(pair.left)
@@ -239,6 +250,9 @@ struct UsageOverview: View {
                             }
                             .padding(9)
                             .background(Surface.selection.opacity(0.45), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .contextMenu {
+                                Button(lang.text("Unlink session")) { store.setLinked(false, between: pair.left, and: pair.right) }
+                            }
                         }
                     }
                 }

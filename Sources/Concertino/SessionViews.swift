@@ -306,7 +306,7 @@ struct SessionDetail: View {
                                 Label(lang.text("Linked sessions"), systemImage: "link").font(.headline)
                                 Spacer()
                                 if hasCandidates {
-                                    Button(lang.text("Link a session…")) { choosing = true }.controlSize(.small)
+                                    Button(lang.text("Link")) { choosing = true }.controlSize(.small)
                                 }
                             }
                             if linked.isEmpty {
@@ -316,10 +316,23 @@ struct SessionDetail: View {
                             } else {
                                 ForEach(Array(linked.enumerated()), id: \.element.id) { index, other in
                                     if index > 0 { Divider().opacity(0.45) }
-                                    Button { store.show(other) } label: { SessionRow(session: other) }.buttonStyle(.plain)
-                                        .contextMenu {
-                                            Button(lang.text("Unlink session")) { store.setLinked(false, between: session, and: other) }
+                                    HStack(spacing: 8) {
+                                        Button { store.show(other) } label: { SessionRow(session: other) }.buttonStyle(.plain)
+                                        Button { store.setLinked(false, between: session, and: other) } label: {
+                                            Image(systemName: "xmark")
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .foregroundStyle(.secondary)
+                                                .frame(width: 22, height: 22)
+                                                .background(Surface.selection.opacity(0.65), in: Circle())
+                                                .contentShape(Circle())
                                         }
+                                        .buttonStyle(.plain)
+                                        .help(lang.text("Unlink session"))
+                                        .accessibilityLabel(lang.text("Unlink session"))
+                                    }
+                                    .contextMenu {
+                                        Button(lang.text("Unlink session")) { store.setLinked(false, between: session, and: other) }
+                                    }
                                 }
                             }
                         }

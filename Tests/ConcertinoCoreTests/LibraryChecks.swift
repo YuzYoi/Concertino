@@ -1010,8 +1010,8 @@ private enum LibraryChecks {
                   "project defaults show native Desktop conversations, even untitled or mirrored into a newer CLI index")
         let cliSessions = projectSessions.filter(SessionFilter(includesAntigravityCLI: true).matches).filter(\.isAntigravityCLI)
         try check(cliSessions.count == 2 && Set(cliSessions.map(\.uuid)) == [mirroredCLI, cliOnlyID] &&
-                  cliSessions.allSatisfy { $0.canLink && $0.clientName == "Antigravity CLI" },
-                  "explicit CLI filter restores each CLI session once and keeps it linkable")
+                  cliSessions.allSatisfy { !$0.canLink && $0.clientName == "Antigravity CLI" },
+                  "explicit CLI filter restores each CLI session once and keeps CLI sessions out of link candidates")
         guard let cliSession = mixed.searchSessions(mirroredCLI).first else { throw CheckFailed("CLI session in global search") }
         let cliPage = try SessionLinkReader.read(cliSession.link.absoluteString, home: home)
         try check(cliPage.messages.map(\.text) == ["prompt text", "reply"],
