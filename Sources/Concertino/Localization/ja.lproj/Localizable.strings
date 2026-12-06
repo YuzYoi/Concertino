@@ -300,3 +300,5 @@
 "Linked" = "連携済み";
 "Median %@ ms · %@/%@ fast" = "中央値 %@ ms · %@/%@ 高速";
 "Link" = "リンク";
+"Show %@ more" = "さらに %@ 件を表示";
+"Show less" = "折りたたむ";

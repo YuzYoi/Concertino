@@ -411,9 +411,9 @@ struct LibraryView: View {
             HStack(spacing: 4) {
                 SidebarScore()
                 Text("Concertino").font(.system(size: 16, weight: .semibold))
-            }.padding(.horizontal, 17).padding(.top, 51).padding(.bottom, 16)
+            }.padding(.horizontal, 17).padding(.top, 51).padding(.bottom, 12)
             LibrarySearchField(label: "Search all projects and chats", text: $searching, focused: $searchFocus)
-                .padding(.horizontal, 11)
+                .padding(.horizontal, 11).padding(.bottom, 10)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 3) {
                     if searching.isEmpty {
@@ -431,7 +431,7 @@ struct LibraryView: View {
                                 }
                             }
                         }
-                        .padding(.top, 10)
+                        .padding(.top, 2)
                         section("Usage")
                         ForEach(Agent.allCases, id: \.self) { agent in
                             RailButton(icon: AgentIcon.image(for: agent), selected: store.route == .profile(agent) && store.trail.isEmpty,
@@ -592,7 +592,7 @@ struct LibraryView: View {
 
     private func section(_ title: String) -> some View {
         Text(lang.text(title)).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-            .padding(.horizontal, 10).padding(.top, 21).padding(.bottom, 5)
+            .padding(.horizontal, 10).padding(.top, 16).padding(.bottom, 4)
     }
     private var crumb: String {
         if !store.trail.isEmpty { return "Sessions" }
@@ -622,14 +622,24 @@ struct LibraryView: View {
             .clipped()
             Rectangle().fill(Surface.rule).frame(width: 1)
             VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    if !store.trail.isEmpty {
+                HStack(spacing: 8) {
+                    if store.canGoBack {
                         HeaderIconButton(action: store.back) {
                             Image(systemName: "chevron.backward")
                         }
                         .keyboardShortcut("[", modifiers: .command)
-                        .help(lang.text("Back")).accessibilityLabel(lang.text("Back"))
+                        .help(lang.text("Back") + " ⌘[").accessibilityLabel(lang.text("Back"))
                         .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .leading)))
+                    }
+                    if store.routeHistory.last == .overview && store.route != .overview {
+                        Button(action: store.back) {
+                            Text(lang.text("Overview"))
+                                .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        Image(systemName: "chevron.forward")
+                            .font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
                     }
                     Text(lang.text(crumb)).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                         .contentTransition(.opacity)
@@ -643,7 +653,7 @@ struct LibraryView: View {
                         .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
                     }
                 }
-                .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: store.trail.isEmpty)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: store.canGoBack)
                 .padding(.leading, leadingHeaderInset)
                 .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2)
                 .frame(height: 2 * windowControlsCenterY)

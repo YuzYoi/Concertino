@@ -300,3 +300,5 @@
 "Linked" = "Linked";
 "Median %@ ms · %@/%@ fast" = "Median %@ ms · %@/%@ fast";
 "Link" = "Link";
+"Show %@ more" = "Show %@ more";
+"Show less" = "Show less";

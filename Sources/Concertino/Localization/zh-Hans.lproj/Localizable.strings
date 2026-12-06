@@ -300,3 +300,5 @@
 "Linked" = "已关联";
 "Median %@ ms · %@/%@ fast" = "中位 %@ ms · %@/%@ 较快";
 "Link" = "关联";
+"Show %@ more" = "展开其余 %@ 条";
+"Show less" = "收起";

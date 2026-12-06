@@ -47,6 +47,9 @@ final class AppStore: ObservableObject {
     @Published var sessionSearches: [Route: String] = [:]
     @Published var selectedSessions: [Route: String] = [:]
     @Published private(set) var trail: [String] = []
+    @Published private(set) var routeHistory: [Route] = []
+    private var returnToRouteAfterTrail = false
+    var canGoBack: Bool { !trail.isEmpty || !routeHistory.isEmpty }
     @Published private(set) var agentLoops: [AgentLoopRecord] = []
     var hasActiveAgentLoop: Bool { agentLoops.contains(where: \.phase.isActive) }
     private var openedFromProfile = false
@@ -269,8 +272,15 @@ final class AppStore: ObservableObject {
             refreshingGeminiQuota = false
         }
     }
-    func select(_ new: Route?) {
+    func select(_ new: Route?, recordHistory: Bool = false) {
         pendingID = nil
+        if recordHistory, let current = route, current != new {
+            if routeHistory.last != current { routeHistory.append(current) }
+            if routeHistory.count > 12 { routeHistory.removeFirst() }
+        } else {
+            routeHistory.removeAll()
+        }
+        returnToRouteAfterTrail = false
         route = new
         trail.removeAll()
     }
@@ -341,9 +351,19 @@ final class AppStore: ObservableObject {
     }
     func back() {
         pendingID = nil
-        guard !trail.isEmpty else { return }
-        trail.removeLast()
-        followOpenSession()
+        if !trail.isEmpty {
+            trail.removeLast()
+            if trail.isEmpty, returnToRouteAfterTrail, let previous = routeHistory.popLast() {
+                returnToRouteAfterTrail = false
+                route = previous
+            } else {
+                followOpenSession()
+            }
+            return
+        }
+        if let previous = routeHistory.popLast() {
+            route = previous
+        }
     }
     private func followOpenSession() {
         guard !openedFromProfile, let id = trail.last, let session = library.sessions.first(where: { $0.id == id }) else { return }
@@ -373,7 +393,9 @@ final class AppStore: ObservableObject {
             alert = Self.missingSession
             return
         }
-        select(location(of: session))
+        let fromOverview = route == .overview && trail.isEmpty
+        select(location(of: session), recordHistory: fromOverview)
+        returnToRouteAfterTrail = fromOverview
         show(session)
     }
     func copy(_ text: String, feedback: String) {

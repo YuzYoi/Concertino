@@ -300,3 +300,5 @@
 "Linked" = "已連結";
 "Median %@ ms · %@/%@ fast" = "中位 %@ ms · %@/%@ 較快";
 "Link" = "連結";
+"Show %@ more" = "展開其餘 %@ 筆";
+"Show less" = "收合";

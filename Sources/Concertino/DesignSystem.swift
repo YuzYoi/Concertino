@@ -13,15 +13,28 @@ enum DesignTokens {
     static let networkTwoColumnBreakpoint: CGFloat = 820
     static let contentMaxWidth: CGFloat = 1040
 
-    static let cardRadius: CGFloat = 11
-    static let cardPadding: CGFloat = 14
+    static let cardRadius: CGFloat = 14
+    static let cardPadding: CGFloat = 15
     static let controlRadius: CGFloat = 8
 }
 
 extension Surface {
-    static let canvas = Color(nsColor: .windowBackgroundColor)
-    static let card = Color(nsColor: .controlBackgroundColor)
+    static let canvas = Color(nsColor: NSColor(name: nil) {
+        $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.075, green: 0.078, blue: 0.090, alpha: 1)
+            : NSColor(srgbRed: 0.953, green: 0.958, blue: 0.968, alpha: 1)
+    })
+    static let card = Color(nsColor: NSColor(name: nil) {
+        $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.125, green: 0.130, blue: 0.148, alpha: 1)
+            : NSColor.white
+    })
     static let cardBorder = Color.primary.opacity(0.08)
+    static let innerTile = Color(nsColor: NSColor(name: nil) {
+        $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(white: 1.0, alpha: 0.055)
+            : NSColor(srgbRed: 0.958, green: 0.963, blue: 0.974, alpha: 1)
+    })
 }
 
 /// Unified floating glass surface used for L3 floating controls (search bar, toast,
@@ -80,26 +93,78 @@ struct GlassControlGroup<Content: View>: View {
     }
 }
 
-/// Unified L2 content card for dashboard summaries, usage blocks, network diagnostics, and live loops.
+/// Elevated Bento card with deliberate canvas contrast, soft inner specular rim,
+/// and optional subtle semantic ambient wash inspired by Apple Keynote feature tiles.
 struct SectionCard<Content: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     var padding: CGFloat = DesignTokens.cardPadding
+    var accentTint: Color? = nil
     @ViewBuilder let content: () -> Content
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: DesignTokens.cardRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             content()
         }
         .padding(padding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: DesignTokens.cardRadius, style: .continuous)
-                .fill(colorScheme == .dark ? Color.white.opacity(0.045) : Surface.paper)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: DesignTokens.cardRadius, style: .continuous)
-                .strokeBorder(colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.07), lineWidth: 1)
+        .background {
+            ZStack {
+                shape.fill(Surface.card)
+                if let accentTint {
+                    shape.fill(
+                        LinearGradient(
+                            colors: [
+                                accentTint.opacity(colorScheme == .dark ? 0.13 : 0.075),
+                                accentTint.opacity(colorScheme == .dark ? 0.03 : 0.015),
+                                .clear
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                }
+            }
         }
-        .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.03), radius: 3, y: 1)
+        .overlay {
+            shape.strokeBorder(
+                LinearGradient(
+                    colors: colorScheme == .dark
+                        ? [Color.white.opacity(0.13), Color.white.opacity(0.05)]
+                        : [Color.black.opacity(0.055), Color.black.opacity(0.08)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: 0.8
+            )
+        }
+        .shadow(
+            color: colorScheme == .dark ? .black.opacity(0.22) : .black.opacity(0.045),
+            radius: colorScheme == .dark ? 6 : 8,
+            y: colorScheme == .dark ? 2 : 3
+        )
+        .shadow(
+            color: colorScheme == .dark ? .clear : .black.opacity(0.03),
+            radius: 1.5,
+            y: 0.75
+        )
+    }
+}
+
+/// Soft-tinted rounded-square icon pill for Bento tile headers.
+struct BentoIconBadge<Icon: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let tint: Color
+    var size: CGFloat = 26
+    @ViewBuilder let icon: () -> Icon
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: size * 0.29, style: .continuous)
+        icon()
+            .frame(width: size, height: size)
+            .background(tint.opacity(colorScheme == .dark ? 0.20 : 0.12), in: shape)
+            .overlay {
+                shape.strokeBorder(tint.opacity(colorScheme == .dark ? 0.28 : 0.18), lineWidth: 0.6)
+            }
     }
 }
