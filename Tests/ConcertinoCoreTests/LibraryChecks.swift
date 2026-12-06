@@ -1816,23 +1816,40 @@ private enum LibraryChecks {
         guard fd >= 0, flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw CheckFailed("acquire mock worker lock") }
         defer { flock(fd, LOCK_UN); close(fd) }
 
-        // Completed Codex -> Antigravity turn
+        // Completed Codex -> Antigravity turn (ticket.json already cleaned up; projectPath lives in receipt.json)
         let doneJob = support.appendingPathComponent("AgentTurns/Requests/\(owner)/\(doneReq)", isDirectory: true)
         try fm.createDirectory(at: doneJob, withIntermediateDirectories: true)
         try Data("desktop".utf8).write(to: doneJob.appendingPathComponent("surface"))
-        try Data(#"{"uri":"concertino://session/antigravity/\#(thread)","observedModel":"gemini-4-neon-high"}"#.utf8)
+        try Data(#"{"uri":"concertino://session/antigravity/\#(thread)","observedModel":"gemini-4-neon-high","projectPath":"/tmp/ag-project"}"#.utf8)
             .write(to: doneJob.appendingPathComponent("receipt.json"))
 
+        // Backdate the running turn and flood >24 newer completed jobs to ensure active turns are never truncated.
+        let olderDate = Date().addingTimeInterval(-3600)
+        for name in ["ticket.json", "progress.json", "worker.lock"] {
+            try fm.setAttributes([.modificationDate: olderDate], ofItemAtPath: activeJob.appendingPathComponent(name).path)
+        }
+        try fm.setAttributes([.modificationDate: olderDate], ofItemAtPath: activeJob.path)
+        for _ in 0..<26 {
+            let filler = support.appendingPathComponent("AgentTurns/Requests/\(owner)/\(UUID().uuidString.lowercased())", isDirectory: true)
+            try fm.createDirectory(at: filler, withIntermediateDirectories: true)
+            try Data(#"{"uri":"concertino://session/antigravity/\#(thread)","projectPath":"/tmp/filler"}"#.utf8)
+                .write(to: filler.appendingPathComponent("receipt.json"))
+        }
+
         let snapshot = AgentTurnMonitor.snapshot(supportDirectory: support)
-        try check(snapshot.count == 2 &&
+        try check(snapshot.count == 8 &&
                   snapshot[0].phase == .running &&
+                  snapshot[0].requestID == activeReq &&
                   snapshot[0].direction == .antigravityToCodex &&
                   snapshot[0].targetURI == "concertino://session/codex/" + thread &&
-                  snapshot[0].promptPreview == "Refactor sidebar into an icon rail" &&
-                  snapshot[1].phase == .completed &&
-                  snapshot[1].direction == .codexToAntigravity &&
-                  snapshot[1].model == "gemini-4-neon-high",
-                  "AgentTurnMonitor should surface active turns before completed turns with accurate metadata")
+                  snapshot[0].promptPreview == "Refactor sidebar into an icon rail",
+                  "AgentTurnMonitor should keep long-running active turns ahead of >24 newer completed turns")
+        let doneSnapshot = AgentTurnMonitor.snapshot(supportDirectory: support, limit: 40).first { $0.requestID == doneReq }
+        try check(doneSnapshot?.phase == .completed &&
+                  doneSnapshot?.direction == .codexToAntigravity &&
+                  doneSnapshot?.model == "gemini-4-neon-high" &&
+                  doneSnapshot?.projectPath == "/tmp/ag-project",
+                  "AgentTurnMonitor should recover Antigravity projectPath from receipt.json after ticket cleanup")
     }
 }
 

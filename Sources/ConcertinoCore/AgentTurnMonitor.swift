@@ -63,6 +63,9 @@ public enum AgentTurnMonitor {
     private struct AntigravityReceiptView: Decodable {
         let uri: String?
         let observedModel: String?
+        let projectPath: String?
+        let callerURI: String?
+        let surface: String?
     }
 
     private struct AntigravityOutcomeView: Decodable {
@@ -74,7 +77,9 @@ public enum AgentTurnMonitor {
         let fm = FileManager.default
         let cutoff = now.addingTimeInterval(-24 * 3600)
 
-        var candidates: [(direction: AgentLoopRecord.Direction, owner: String, request: String, job: URL, modified: Date)] = []
+        typealias Candidate = (direction: AgentLoopRecord.Direction, owner: String, request: String, job: URL, modified: Date, running: Bool)
+        var activeCandidates: [Candidate] = []
+        var historyCandidates: [Candidate] = []
         let roots: [(AgentLoopRecord.Direction, URL)] = [
             (.antigravityToCodex, base.appendingPathComponent("CodexTurns/Requests", isDirectory: true)),
             (.codexToAntigravity, base.appendingPathComponent("AgentTurns/Requests", isDirectory: true))
@@ -91,27 +96,44 @@ public enum AgentTurnMonitor {
                     let values = try? job.resourceValues(forKeys: [.contentModificationDateKey, .isDirectoryKey])
                     guard values?.isDirectory == true else { continue }
                     let modified = latestModificationDate(in: job) ?? values?.contentModificationDate ?? .distantPast
-                    if modified >= cutoff || AgentTurnWorker.isRunning(in: job) {
-                        candidates.append((direction, owner.lowercased(), request.lowercased(), job, modified))
+                    let running = AgentTurnWorker.isRunning(in: job)
+                    let syncing = !running && fm.fileExists(atPath: job.appendingPathComponent("syncing").path)
+                    if running || syncing {
+                        activeCandidates.append((direction, owner.lowercased(), request.lowercased(), job, modified, running))
+                    } else if modified >= cutoff {
+                        historyCandidates.append((direction, owner.lowercased(), request.lowercased(), job, modified, false))
                     }
                 }
             }
         }
 
-        candidates.sort { $0.modified > $1.modified }
-        var records: [AgentLoopRecord] = []
-        for item in candidates.prefix(max(limit * 3, 24)) {
+        activeCandidates.sort { $0.modified > $1.modified }
+        historyCandidates.sort { $0.modified > $1.modified }
+        var activeRecords: [AgentLoopRecord] = []
+        var historyRecords: [AgentLoopRecord] = []
+        // Always retain every active turn before capping historical records.
+        for item in activeCandidates {
             if let record = readRecord(direction: item.direction, owner: item.owner, request: item.request,
-                                       job: item.job, updatedAt: item.modified) {
-                records.append(record)
+                                       job: item.job, updatedAt: item.modified, running: item.running) {
+                if record.phase.isActive { activeRecords.append(record) }
+                else if item.modified >= cutoff { historyRecords.append(record) }
             }
         }
-        records.sort { lhs, rhs in
-            if lhs.phase.isActive != rhs.phase.isActive { return lhs.phase.isActive }
+        for item in historyCandidates.prefix(max(limit * 3, 24)) {
+            if let record = readRecord(direction: item.direction, owner: item.owner, request: item.request,
+                                       job: item.job, updatedAt: item.modified, running: item.running) {
+                if record.phase.isActive { activeRecords.append(record) }
+                else { historyRecords.append(record) }
+            }
+        }
+        let sortOrder: (AgentLoopRecord, AgentLoopRecord) -> Bool = { lhs, rhs in
             if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
             return lhs.id < rhs.id
         }
-        return Array(records.prefix(limit))
+        activeRecords.sort(by: sortOrder)
+        historyRecords.sort(by: sortOrder)
+        let remainingSlots = max(0, limit - activeRecords.count)
+        return activeRecords + Array(historyRecords.prefix(remainingSlots))
     }
 
     private static func latestModificationDate(in job: URL) -> Date? {
@@ -146,10 +168,9 @@ public enum AgentTurnMonitor {
     }
 
     private static func readRecord(direction: AgentLoopRecord.Direction, owner: String, request: String,
-                                   job: URL, updatedAt: Date) -> AgentLoopRecord? {
+                                   job: URL, updatedAt: Date, running: Bool) -> AgentLoopRecord? {
         let fm = FileManager.default
         let decoder = JSONDecoder()
-        let running = AgentTurnWorker.isRunning(in: job)
         let startedAt = earliestDate(in: job, fallback: updatedAt)
         let callerURI = "concertino://session/\(direction.sourceAgent.rawValue)/\(owner)"
         let id = "\(direction.rawValue)/\(owner)/\(request)"
@@ -213,10 +234,10 @@ public enum AgentTurnMonitor {
             let model = receipt?.observedModel ?? unconfirmed?.observedModel ?? [ticket?.selection?.model, ticket?.selection?.effort].compactMap { $0 }.joined(separator: " · ").nilIfEmpty
             return AgentLoopRecord(
                 id: id, requestID: request, direction: direction, phase: phase,
-                surface: surface,
-                callerURI: callerURI,
+                surface: receipt?.surface ?? unconfirmed?.surface ?? surface,
+                callerURI: receipt?.callerURI ?? unconfirmed?.callerURI ?? callerURI,
                 targetURI: targetURI,
-                projectPath: ticket?.root,
+                projectPath: receipt?.projectPath ?? unconfirmed?.projectPath ?? ticket?.root,
                 promptPreview: summarizePrompt(ticket?.prompt),
                 model: model,
                 error: phase == .failed ? failureText?.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
