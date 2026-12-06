@@ -170,6 +170,8 @@ private struct VPSPanel: View {
                             applicationRates: visible && !testing ? liveApps : nil,
                             showsApplicationOutlets: { if case .ssh = diagramPlan { return false }; return true }(),
                             lastReadings: run?.routes ?? [], testing: testing, loss: loss, flow: visible && testing ? store.flow : nil)
+                .frame(maxWidth: 680)
+                .frame(maxWidth: .infinity, alignment: .center)
             HStack {
                 Text(lang.text("Ping loss")).foregroundStyle(.secondary)
                 Text(verbatim: loss.map(lang.percent) ?? "–").monospacedDigit()
