@@ -42,7 +42,7 @@ final class AppStore: ObservableObject {
     private(set) var projectsByAgent: [Agent: [Project]] = [:]
     private(set) var recentSessionsByAgent: [Agent: [Session]] = [:]
     private(set) var duplicateProjectNames: Set<String> = []
-    @Published var route: Route? = .profile(.codex)
+    @Published var route: Route? = .overview
     @Published var sessionFilters: [Route: SessionFilter] = [:]
     @Published var sessionSearches: [Route: String] = [:]
     @Published var selectedSessions: [Route: String] = [:]

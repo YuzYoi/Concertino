@@ -417,14 +417,6 @@ struct LibraryView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 3) {
                     if searching.isEmpty {
-                        section("Network")
-                        ForEach(NetworkDestination.allCases, id: \.self) { destination in
-                            RailButton(icon: Image(systemName: destination.symbol), selected: store.route == destination.route,
-                                       action: { store.select(destination.route) }) {
-                                Text(verbatim: destination.rawValue)
-                            }
-                        }
-                        section("Usage")
                         RailButton(icon: Image(systemName: UsageOverview.symbol), connected: store.hasActiveAgentLoop,
                                    selected: store.route == .overview, action: { store.select(.overview) }) {
                             HStack(spacing: 6) {
@@ -439,6 +431,8 @@ struct LibraryView: View {
                                 }
                             }
                         }
+                        .padding(.top, 10)
+                        section("Usage")
                         ForEach(Agent.allCases, id: \.self) { agent in
                             RailButton(icon: AgentIcon.image(for: agent), selected: store.route == .profile(agent) && store.trail.isEmpty,
                                        action: { store.select(.profile(agent)) }) {
@@ -464,6 +458,15 @@ struct LibraryView: View {
                         RailButton(icon: Image(systemName: "bubble.left.and.bubble.right"), selected: store.route == .chats,
                                    action: { store.select(.chats) }) {
                             Text(lang.text("Chats"))
+                        }
+                    }
+                    if searching.isEmpty {
+                        section("Network")
+                        ForEach(NetworkDestination.allCases, id: \.self) { destination in
+                            RailButton(icon: Image(systemName: destination.symbol), selected: store.route == destination.route,
+                                       action: { store.select(destination.route) }) {
+                                Text(verbatim: destination.rawValue)
+                            }
                         }
                     }
                     if !matchingSessions.isEmpty {
@@ -593,7 +596,13 @@ struct LibraryView: View {
     }
     private var crumb: String {
         if !store.trail.isEmpty { return "Sessions" }
-        switch store.route { case .project: return "Projects"; case .chats: return "Sessions"; case .ip, .vps: return "Network"; default: return "Usage" }
+        switch store.route {
+        case .overview: return "Overview"
+        case .project: return "Projects"
+        case .chats: return "Sessions"
+        case .ip, .vps: return "Network"
+        default: return "Usage"
+        }
     }
     private func columns(windowWidth: CGFloat) -> some View {
         let activeRailWidth = sidebar ? railWidth : compactRailWidth
