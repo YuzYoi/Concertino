@@ -813,6 +813,9 @@ struct LibraryView: View {
                            timingCurve: .bezier(startControlPoint: .init(x: 0.22, y: 1),
                                                 endControlPoint: .init(x: 0.36, y: 1)))
         }
+        .onChange(of: width >= DesignTokens.splitDetailBreakpoint) { _, isSplit in
+            store.syncSplitSelection(isSplit: isSplit)
+        }
         .onChange(of: page) { old, new in
             let depthChange = new.depth - old.depth
             if depthChange != 0 {

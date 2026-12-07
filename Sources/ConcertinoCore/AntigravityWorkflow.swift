@@ -691,7 +691,7 @@ public enum AntigravityWorkflow {
     private static func indexed(_ uuid: String, root: String) throws -> Session {
         for attempt in 0..<10 {
             let index = AntigravitySource.index(at: agyRoot, conversation: UUID(uuidString: uuid))
-            if let session = index.sessions.first(where: { $0.uuid == uuid }), session.canLink, session.roots.contains(root),
+            if let session = index.sessions.first(where: { $0.uuid == uuid }), session.allowsStoredLink, session.roots.contains(root),
                let pid = session.projectID, AntigravitySource.projectPaths(at: agyRoot)[pid]?.contains(root) == true {
                 return session
             }

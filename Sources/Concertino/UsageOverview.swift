@@ -8,7 +8,6 @@ struct UsageOverview: View {
     var availableWidth: CGFloat = 0
     var ipMeasurements: IPMeasurements?
     @ObservedObject var vps: VPSStore
-    @ViewState private var checkingIP = false
     @ViewState private var pairsExpanded = false
 
     private var twoColumns: Bool { availableWidth >= DesignTokens.twoColumnBreakpoint }
@@ -54,12 +53,6 @@ struct UsageOverview: View {
         }
         .task(id: store.library.refreshed) {
             for agent in Agent.allCases { store.loadActivity(for: agent) }
-        }
-        .task(id: store.libraryVisible) {
-            guard store.libraryVisible, let ipMeasurements, ipMeasurements.updated == nil, !checkingIP else { return }
-            checkingIP = true
-            await ipMeasurements.measure(language: lang)
-            checkingIP = false
         }
     }
 
@@ -302,6 +295,7 @@ struct UsageOverview: View {
     // MARK: - Network KPI Tiles (IPv4 + VPS)
 
     private var networkMetricPair: some View {
+        let checkingIP = ipMeasurements?.checking == true
         let currentIP = ipMeasurements?.addresses?.first
         let quality = currentIP.flatMap { ipMeasurements?.quality[$0.ip] }
         let location = currentIP?.location(in: lang, quality: quality)?.name

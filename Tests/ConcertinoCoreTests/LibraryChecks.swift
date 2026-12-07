@@ -1273,11 +1273,18 @@ private enum LibraryChecks {
         let agyText = (agyFirst["injectSteps"] as? [[String: [String: String]]])?.first?["systemMessage"]?["systemMessage"]
         try check(agyText?.contains("caller_context ") == true && agyText?.contains("no linked sessions") == false,
                   "an unlinked Antigravity conversation receives caller_context without a spurious unlink notice")
+        let cliUUID = UUID().uuidString.lowercased()
+        let cliSession = Session(agent: .antigravity, uuid: cliUUID, title: "CLI follow-up",
+                                 roots: ["/tmp/demo"], created: Date(), updated: Date(),
+                                 archived: false, isChild: false, isSideChat: false,
+                                 projectID: "proj", sourceFile: directory, antigravityOrigin: .cli)
+        let cliPair = SessionPair("codex/" + UUID().uuidString.lowercased(), cliSession.id)
         let keptPair = SessionPair("codex/" + UUID().uuidString.lowercased(), "antigravity/" + UUID().uuidString.lowercased())
-        SessionLinks.save([pair, keptPair], in: defaults)
-        let reconciled = SessionLinks.reconcile(sessions: library.sessions, in: defaults, directory: directory)
-        try check(reconciled == [keptPair] && SessionLinks.pairs(in: defaults) == [keptPair],
-                  "reconciling links automatically unlinks archived sessions while preserving unrelated pairs")
+        SessionLinks.save([pair, cliPair, keptPair], in: defaults)
+        let reconciled = SessionLinks.reconcile(sessions: library.sessions + [cliSession], in: defaults, directory: directory)
+        try check(!cliSession.canLink && cliSession.allowsStoredLink &&
+                  reconciled == [cliPair, keptPair] && SessionLinks.pairs(in: defaults) == [cliPair, keptPair],
+                  "reconciling links unlinks archived sessions while preserving active Antigravity CLI handoff links")
         let spacedUsage = AntigravityCLI.readings(from: "Gemini Models\tFive Hour Limit Remaining\t75 %\t2026-12-06T08:50:49Z\n", observed: Date())
         try check(spacedUsage?.first?.usedPercent == 25, "Antigravity CLI percentage parser trims spaces before percent")
     }
@@ -1836,6 +1843,12 @@ private enum LibraryChecks {
                 .write(to: filler.appendingPathComponent("receipt.json"))
         }
 
+        // Stopped job with leftover progress/desktop-id and no worker.lock or syncing marker must not appear active.
+        let stoppedReq = UUID().uuidString.lowercased()
+        let stoppedJob = support.appendingPathComponent("CodexTurns/Requests/\(owner)/\(stoppedReq)", isDirectory: true)
+        try fm.createDirectory(at: stoppedJob, withIntermediateDirectories: true)
+        try Data(#"{"thread":"\#(thread)"}"#.utf8).write(to: stoppedJob.appendingPathComponent("progress.json"))
+
         let snapshot = AgentTurnMonitor.snapshot(supportDirectory: support)
         try check(snapshot.count == 8 &&
                   snapshot[0].phase == .running &&
@@ -1844,12 +1857,15 @@ private enum LibraryChecks {
                   snapshot[0].targetURI == "concertino://session/codex/" + thread &&
                   snapshot[0].promptPreview == "Refactor sidebar into an icon rail",
                   "AgentTurnMonitor should keep long-running active turns ahead of >24 newer completed turns")
-        let doneSnapshot = AgentTurnMonitor.snapshot(supportDirectory: support, limit: 40).first { $0.requestID == doneReq }
+        let allSnapshot = AgentTurnMonitor.snapshot(supportDirectory: support, limit: 40)
+        let doneSnapshot = allSnapshot.first { $0.requestID == doneReq }
+        let stoppedSnapshot = allSnapshot.first { $0.requestID == stoppedReq }
         try check(doneSnapshot?.phase == .completed &&
                   doneSnapshot?.direction == .codexToAntigravity &&
                   doneSnapshot?.model == "gemini-4-neon-high" &&
-                  doneSnapshot?.projectPath == "/tmp/ag-project",
-                  "AgentTurnMonitor should recover Antigravity projectPath from receipt.json after ticket cleanup")
+                  doneSnapshot?.projectPath == "/tmp/ag-project" &&
+                  stoppedSnapshot?.phase == .failed && stoppedSnapshot?.phase.isActive == false,
+                  "AgentTurnMonitor recovers receipt projectPath and classifies stopped leftover jobs as failed, not syncing")
     }
 }
 

@@ -173,7 +173,8 @@ final class AppStore: ObservableObject {
         var linkedMap: [String: [Session]] = [:]
         var resolved: [ResolvedSessionPair] = []
         for pair in pairs {
-            guard let a = sessionsByID[pair.first], let b = sessionsByID[pair.second], a.canLink, b.canLink else { continue }
+            guard let a = sessionsByID[pair.first], let b = sessionsByID[pair.second],
+                  a.allowsStoredLink, b.allowsStoredLink else { continue }
             linkedMap[a.id, default: []].append(b)
             linkedMap[b.id, default: []].append(a)
             let ordered = a.agent == .codex ? (a, b) : (b, a)
@@ -419,9 +420,14 @@ final class AppStore: ObservableObject {
         pendingID = nil
         if !trail.isEmpty {
             trail.removeLast()
-            if trail.isEmpty, returnToRouteAfterTrail, let previous = routeHistory.popLast() {
-                returnToRouteAfterTrail = false
-                route = previous
+            if trail.isEmpty {
+                if returnToRouteAfterTrail, let previous = routeHistory.popLast() {
+                    returnToRouteAfterTrail = false
+                    route = previous
+                } else {
+                    if let route { selectedSessions[route] = nil }
+                    followOpenSession()
+                }
             } else {
                 followOpenSession()
             }
@@ -429,6 +435,45 @@ final class AppStore: ObservableObject {
         }
         if let previous = routeHistory.popLast() {
             route = previous
+        }
+    }
+
+    func visibleSessions(for route: Route) -> [Session] {
+        let project: Project?
+        switch route {
+        case .project(let path):
+            guard let found = projectsByPath[path] else { return [] }
+            project = found
+        case .chats:
+            project = nil
+        default:
+            return []
+        }
+        var criteria = sessionFilters[route] ?? SessionFilter()
+        let agents = Agent.allCases.filter { project?.agents.contains($0) ?? true }
+        if let agent = criteria.agent, !agents.contains(agent) { criteria.agent = nil }
+        let query = sessionSearches[route] ?? ""
+        return (project?.sessions ?? library.sessions).filter { s in
+            (project != nil || s.isProjectless) && criteria.matches(s)
+                && (query.isEmpty || s.title.localizedCaseInsensitiveContains(query) || s.uuid.localizedCaseInsensitiveContains(query))
+        }
+    }
+
+    func syncSplitSelection(isSplit: Bool) {
+        guard ready, let route else { return }
+        switch route {
+        case .project, .chats: break
+        default: return
+        }
+        if isSplit {
+            if trail.count == 1, let id = trail.first, !openedFromProfile, !returnToRouteAfterTrail,
+               visibleSessions(for: route).contains(where: { $0.id == id }) {
+                selectedSessions[route] = id
+                trail.removeAll()
+            }
+        } else if trail.isEmpty, let id = selectedSessions[route],
+                  let session = visibleSessions(for: route).first(where: { $0.id == id }) {
+            show(session)
         }
     }
     private func followOpenSession() {
@@ -491,7 +536,7 @@ final class AppStore: ObservableObject {
         }
     }
     func linked(to session: Session) -> [Session] {
-        guard session.canLink else { return [] }
+        guard session.allowsStoredLink else { return [] }
         return linkedSessionsByID[session.id] ?? []
     }
     func readings(for agent: Agent, at date: Date, in snapshot: Library? = nil) -> [Quota] {

@@ -128,8 +128,8 @@ struct IPAddressBlock: View {
     let servers: [VPSEndpoint]
     let observations: [IPObservation]?
     let quality: [String: IPQuality]
+    @Binding var selectedIP: String?
     var equalColumns = false
-    @ViewState private var selectedIP: String?
     @ViewState private var showingEvidence = false
     @ScaledMetric(relativeTo: .callout) private var locationWidth: CGFloat = 94
     @ScaledMetric(relativeTo: .callout) private var asnWidth: CGFloat = 78
@@ -238,6 +238,7 @@ struct IPAddressBlock: View {
     private let intelligence = IPQualityService()
     private(set) var quality: [String: IPQuality] = [:]
     private(set) var updated: Date?
+    private(set) var checking = false
     private var lastMeasuredLanguage: AppLanguage?
     private var addressGeneration = 0
 
@@ -266,7 +267,11 @@ struct IPAddressBlock: View {
     }
 
     func measure(using session: URLSession = NetworkDiagnostics.session(), language: AppLanguage = .english) async {
-        defer { session.invalidateAndCancel() }
+        defer {
+            session.invalidateAndCancel()
+            checking = false
+        }
+        checking = true
         var hadSuccess = false
         await withTaskGroup(of: Reading.self) { group in
             group.addTask { .address(await IPObservation.read(using: session, language: language)) }
@@ -336,7 +341,7 @@ struct NetworkIPView: View {
     let visible: Bool
     var servers: [VPSEndpoint] = []
     var availableWidth: CGFloat = 0
-    @ViewState private var checking = false
+    @ViewState private var selectedIP: String?
     @ViewState private var lastRevision = 0
 
     private var wideLayout: Bool { availableWidth >= DesignTokens.networkTwoColumnBreakpoint }
@@ -352,11 +357,12 @@ struct NetworkIPView: View {
     }
 
     var body: some View {
-        let primaryIP = measurements.addresses?.first
-        let primaryQuality = primaryIP.flatMap { measurements.quality[$0.ip] }
-        let primaryServer = primaryIP.flatMap { IPQualityService.savedVPS(ip: $0.ip, servers: servers) }
+        let entries = measurements.addresses ?? []
+        let selectedEntry = entries.first { $0.ip == selectedIP } ?? entries.first
+        let selectedQuality = selectedEntry.flatMap { measurements.quality[$0.ip] }
+        let selectedServer = selectedEntry.flatMap { IPQualityService.savedVPS(ip: $0.ip, servers: servers) }
         NetworkPage(destination: .ip) {
-            if checking {
+            if measurements.checking {
                 ProgressView().controlSize(.small).fixedSize()
                     .accessibilityLabel(lang.text("Checking network"))
             }
@@ -365,13 +371,14 @@ struct NetworkIPView: View {
                 HStack(alignment: .top, spacing: 14) {
                     VStack(spacing: 14) {
                         SectionCard {
-                            IPAddressBlock(servers: servers, observations: measurements.addresses, quality: measurements.quality, equalColumns: true)
+                            IPAddressBlock(servers: servers, observations: measurements.addresses, quality: measurements.quality,
+                                           selectedIP: $selectedIP, equalColumns: true)
                         }
-                        if let primaryIP, let primaryQuality {
+                        if let selectedEntry, let selectedQuality {
                             SectionCard {
-                                IPEvidenceView(ip: primaryIP.ip, quality: primaryQuality, server: primaryServer, inline: true)
+                                IPEvidenceView(ip: selectedEntry.ip, quality: selectedQuality, server: selectedServer, inline: true)
                             }
-                        } else if primaryIP != nil {
+                        } else if selectedEntry != nil {
                             SectionCard {
                                 HStack(spacing: 8) {
                                     ProgressView().controlSize(.mini)
@@ -389,7 +396,8 @@ struct NetworkIPView: View {
                 }
             } else {
                 SectionCard {
-                    IPAddressBlock(servers: servers, observations: measurements.addresses, quality: measurements.quality, equalColumns: equalColumns)
+                    IPAddressBlock(servers: servers, observations: measurements.addresses, quality: measurements.quality,
+                                   selectedIP: $selectedIP, equalColumns: equalColumns)
                 }
                 SectionCard {
                     responseTimesCard(twoColumns: equalColumns, showBars: !equalColumns)
@@ -400,16 +408,14 @@ struct NetworkIPView: View {
                 .accessibilityHidden(measurements.updated == nil)
         }
         .task(id: visible ? revision : -1) {
-            guard visible else { checking = false; return }
+            guard visible else { return }
             let forced = revision != lastRevision
             lastRevision = revision
             var initial = true
             while !Task.isCancelled {
                 if !initial || forced || !measurements.isFresh(within: 60) {
-                    checking = true
                     await measurements.measure(language: lang)
                     guard !Task.isCancelled else { return }
-                    checking = false
                 } else if measurements.needsPlaceLocalization(for: lang) {
                     await measurements.localizePlaces(for: lang)
                     guard !Task.isCancelled else { return }
@@ -418,8 +424,8 @@ struct NetworkIPView: View {
                 do { try await Task.sleep(for: .seconds(300)) } catch { return }
             }
         }
-        .task(id: visible && !checking ? lang : nil) {
-            guard visible, !checking, measurements.needsPlaceLocalization(for: lang) else { return }
+        .task(id: visible && !measurements.checking ? lang : nil) {
+            guard visible, !measurements.checking, measurements.needsPlaceLocalization(for: lang) else { return }
             await measurements.localizePlaces(for: lang)
         }
     }

@@ -196,8 +196,7 @@ public enum AgentTurnMonitor {
             if let receipt, receipt.status == "completed" { phase = .completed }
             else if running { phase = .running }
             else if fm.fileExists(atPath: syncingURL.path) { phase = .syncing }
-            else if failureText != nil { phase = .failed }
-            else if ticket != nil || progress != nil { phase = .syncing }
+            else if failureText != nil || progress != nil || ticket != nil { phase = .failed }
             else { return nil }
 
             let targetID = progress?.thread ?? ticket?.target
@@ -229,8 +228,7 @@ public enum AgentTurnMonitor {
             else if unconfirmed != nil { phase = .deliveryUnconfirmed }
             else if running { phase = .running }
             else if fm.fileExists(atPath: syncingURL.path) { phase = .syncing }
-            else if failureText != nil { phase = .failed }
-            else if ticket != nil || desktopID != nil { phase = .syncing }
+            else if failureText != nil || desktopID != nil || outcome != nil || ticket != nil { phase = .failed }
             else { return nil }
 
             let targetID = desktopID ?? outcome?.uuid ?? ticket?.target

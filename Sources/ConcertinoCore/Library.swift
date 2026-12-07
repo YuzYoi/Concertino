@@ -29,6 +29,9 @@ public struct Session: Identifiable, Hashable, Sendable {
     public var id: String { "\(agent.rawValue)/\(uuid)" }
     public var link: URL { URL(string: "concertino://session/\(id)")! }
     public var canLink: Bool { !roots.isEmpty && !isCodexCLI && SessionFilter().matches(self) }
+    /// Stored handoff links may reference active Antigravity CLI sessions even though
+    /// CLI transcripts stay excluded from manual link-picker candidates (`canLink`).
+    public var allowsStoredLink: Bool { !roots.isEmpty && !isCodexCLI && SessionFilter(includesAntigravityCLI: true).matches(self) }
 
     public var originalLink: URL? {
         if agent == .codex { return URL(string: "codex://threads/\(uuid)") }

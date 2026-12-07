@@ -60,12 +60,7 @@ struct SessionListView: View {
         }, set: { store.sessionFilters[route] = $0 })
     }
     private var visible: [Session] {
-        let criteria = filter.wrappedValue
-        let query = search.wrappedValue
-        return (project?.sessions ?? store.library.sessions).filter { s in
-            (project != nil || s.isProjectless) && criteria.matches(s)
-                && (query.isEmpty || s.title.localizedCaseInsensitiveContains(query) || s.uuid.localizedCaseInsensitiveContains(query))
-        }
+        store.visibleSessions(for: route)
     }
     private func choice<Value: Equatable>(_ title: String, _ value: Value, in selection: Binding<Value>) -> some View {
         Toggle(title, isOn: Binding(get: { selection.wrappedValue == value },
@@ -207,7 +202,10 @@ struct SessionListView: View {
                 DetailScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(rows) { session in
-                            Button { store.show(session) } label: { SessionRow(session: session) }
+                            Button {
+                                store.selectedSessions[route] = session.id
+                                store.show(session)
+                            } label: { SessionRow(session: session) }
                                 .buttonStyle(.plain)
                                 .contextMenu {
                                     Button(lang.text("Copy session link")) { store.copy(session.link.absoluteString, feedback: "Session link copied") }
