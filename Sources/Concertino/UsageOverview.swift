@@ -64,7 +64,7 @@ struct UsageOverview: View {
     }
 
     private var headerBar: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .center, spacing: 10) {
             DetailPageTitle(title: lang.text("Overview"), symbol: Self.symbol)
             Spacer(minLength: 8)
             if store.ready && availableWidth >= 520 {
@@ -84,6 +84,7 @@ struct UsageOverview: View {
                 }
             }
         }
+        .frame(height: 34)
     }
 
     // MARK: - Row 1: Hero Agent Bento Cards

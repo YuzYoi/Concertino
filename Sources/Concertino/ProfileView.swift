@@ -100,7 +100,7 @@ struct ProfileView: View {
     }
 
     private func headerBar(profile: Profile, projectCount: Int, tint: Color) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .center, spacing: 10) {
             DetailPageTitle(title: agent.name, agent: agent)
             Spacer(minLength: 8)
             if availableWidth >= 520 {
@@ -110,6 +110,7 @@ struct ProfileView: View {
                 )
             }
         }
+        .frame(height: 34)
     }
 
     // MARK: - Row 1: Today/7d Hero + Usage Windows with Burn Pace
@@ -249,30 +250,38 @@ struct ProfileView: View {
                 } else if top.isEmpty {
                     emptyHint("No usage in the last 7 days")
                 } else {
+                    let weekTotal = max(1, profile.projectTokens.values.reduce(0, +))
                     VStack(spacing: 6) {
                         ForEach(top, id: \.summary.id) { item in
                             let projectLabel = item.session.roots.first.map { URL(fileURLWithPath: $0).lastPathComponent }
                             let ratio = CGFloat(item.summary.tokens) / CGFloat(peak)
+                            let share = Double(item.summary.tokens) / Double(weekTotal) * 100
                             Button { store.show(item.session, fromProfile: true) } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack(spacing: 8) {
-                                        Text(item.session.title == "Untitled session" ? lang.text("Untitled session") : item.session.title)
-                                            .font(.callout.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
-                                        Spacer(minLength: 6)
-                                        Text(verbatim: compactNumber(item.summary.tokens))
-                                            .font(.callout.weight(.semibold)).foregroundStyle(.primary).monospacedDigit()
-                                    }
-                                    HStack(spacing: 6) {
-                                        if let projectLabel {
-                                            Text(verbatim: projectLabel).lineLimit(1)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(alignment: .center, spacing: 10) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(item.session.title == "Untitled session" ? lang.text("Untitled session") : item.session.title)
+                                                .font(.callout.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+                                            HStack(spacing: 5) {
+                                                if let projectLabel {
+                                                    Text(verbatim: projectLabel).lineLimit(1)
+                                                    Text(verbatim: "·")
+                                                }
+                                                Text(lang.text("%@ turns", lang.number(item.summary.turns))).monospacedDigit()
+                                            }
+                                            .font(.caption2).foregroundStyle(.secondary)
                                         }
-                                        Text(verbatim: "·")
-                                        Text(lang.text("%@ turns", lang.number(item.summary.turns))).monospacedDigit()
+                                        Spacer(minLength: 8)
+                                        VStack(alignment: .trailing, spacing: 2) {
+                                            Text(verbatim: compactNumber(item.summary.tokens))
+                                                .font(.callout.weight(.semibold)).foregroundStyle(.primary).monospacedDigit()
+                                            Text(verbatim: lang.percent(share))
+                                                .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
+                                        }
                                     }
-                                    .font(.caption2).foregroundStyle(.secondary)
                                     proportionBar(ratio: ratio, tint: tint)
                                 }
-                                .padding(.horizontal, 10).padding(.vertical, 6.5)
+                                .padding(.horizontal, 10).padding(.vertical, 7.5)
                                 .background(Surface.innerTile, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                                 .contentShape(Rectangle())
                             }
@@ -316,23 +325,26 @@ struct ProfileView: View {
                                 if path.isEmpty { store.select(.chats, recordHistory: true) }
                                 else if project != nil { store.select(.project(path), recordHistory: true) }
                             } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack(spacing: 6) {
-                                        if connected {
-                                            Circle().fill(AppPalette.emerald).frame(width: 6, height: 6)
+                                HStack(alignment: .center, spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        HStack(spacing: 6) {
+                                            if connected {
+                                                Circle().fill(AppPalette.emerald).frame(width: 6, height: 6)
+                                            }
+                                            Text(verbatim: name)
+                                                .font(.callout.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
                                         }
-                                        Text(verbatim: name)
-                                            .font(.callout.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
-                                        Spacer(minLength: 6)
+                                        proportionBar(ratio: CGFloat(share), tint: AppPalette.emerald)
+                                    }
+                                    VStack(alignment: .trailing, spacing: 2) {
                                         Text(verbatim: compactNumber(tokens))
-                                            .font(.caption.weight(.semibold)).foregroundStyle(.primary).monospacedDigit()
+                                            .font(.callout.weight(.semibold)).foregroundStyle(.primary).monospacedDigit()
                                         Text(verbatim: lang.percent(share * 100))
                                             .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
-                                            .frame(width: 34, alignment: .trailing)
                                     }
-                                    proportionBar(ratio: CGFloat(share), tint: AppPalette.emerald)
+                                    .fixedSize()
                                 }
-                                .padding(.horizontal, 10).padding(.vertical, 7)
+                                .padding(.horizontal, 10).padding(.vertical, 7.5)
                                 .background(Surface.innerTile, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                                 .contentShape(Rectangle())
                             }
