@@ -69,6 +69,12 @@ public actor LocalIndex {
             profile.issues = index.issues
             var combined = Metering()
             var missingRecent = 0
+            var sessionSummaries: [SessionUsageSummary] = []
+            var projectTokens: [String: Int] = [:]
+            var breakdown = TokenBreakdown()
+            var modelTokens: [String: Int] = [:]
+            var hourlyTokens = Array(repeating: 0, count: 24)
+            let calendar = Calendar.current
             for var session in index.sessions {
                 let file = session.meteringFile
                 guard let stamp = UsageFileStamp(file) else {
@@ -101,9 +107,27 @@ public actor LocalIndex {
                         }
                         session.created = entry.created
                         if recent, let meter = entry.meter {
+                            var sessionTotal = 0, sessionTurns = 0
                             for event in meter.events where event.date > since && event.date <= now {
                                 if let key = event.requestID, !seen.insert(key).inserted { continue }
                                 combined.events.append(event)
+                                sessionTotal += event.tokens
+                                sessionTurns += 1
+                                let hour = calendar.component(.hour, from: event.date)
+                                if hourlyTokens.indices.contains(hour) { hourlyTokens[hour] += event.tokens }
+                                if let i = event.inputTokens, let c = event.cachedTokens, let o = event.outputTokens {
+                                    breakdown.input += i
+                                    breakdown.cached += c
+                                    breakdown.output += o
+                                }
+                                if let model = event.model, !model.isEmpty {
+                                    modelTokens[model, default: 0] += event.tokens
+                                }
+                            }
+                            if sessionTotal > 0 {
+                                sessionSummaries.append(SessionUsageSummary(sessionID: session.id, tokens: sessionTotal, turns: sessionTurns))
+                                let bucket = session.isProjectless ? "" : (session.roots.first ?? "")
+                                projectTokens[bucket, default: 0] += sessionTotal
                             }
                             if let observed = meter.latestQuotaReport, observed <= now, session.updated >= since || observed >= since {
                                 combined.recordQuotas(meter.quotas.values.filter { $0.observed == observed }, observed: observed)
@@ -127,6 +151,11 @@ public actor LocalIndex {
             if agent == .codex { profile.quotaReportDate = combined.latestQuotaReport }
             profile.unattributed = combined.unattributed
             profile.sessions = index.sessions.filter { !$0.isChild }.count
+            profile.topSessions = Array(sessionSummaries.sorted { $0.tokens > $1.tokens }.prefix(5))
+            profile.projectTokens = projectTokens
+            profile.breakdown = breakdown
+            profile.modelTokens = modelTokens
+            profile.hourlyTokens = hourlyTokens
             library.profiles[agent] = profile
         }
         cache = cache.filter { retained.contains($0.key) }

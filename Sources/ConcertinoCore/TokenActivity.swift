@@ -105,8 +105,8 @@ struct ActivityFileCache: Sendable {
     func read(_ session: Session, stamp: UsageFileStamp) throws -> Metering {
         let file = directory?.appendingPathComponent("\(session.agent.rawValue)-\(session.uuid).plist")
         let source = session.meteringFile
-        // Previous Codex caches could omit usage events whose type followed a long payload.
-        let codexMeteringVersion: Int? = session.agent == .codex ? 1 : nil
+        // Version 2 stores input/cached/output breakdown and model name per event.
+        let codexMeteringVersion: Int? = 2
         if let file, let data = try? Data(contentsOf: file),
            let record = try? PropertyListDecoder().decode(Record.self, from: data),
            record.stamp == stamp, record.source == source, record.created == session.created,

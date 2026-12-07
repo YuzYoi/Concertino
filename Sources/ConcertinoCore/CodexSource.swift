@@ -324,15 +324,25 @@ enum CodexSource {
 
     static func usage(in session: Session) throws -> Metering {
         let clock = TimestampReader()
-        var meter = Metering(), previous: Int?
+        let turnContextMarker = Data("\"turn_context\"".utf8)
+        var meter = Metering(), previous: Int?, currentModel: String?
         try readLines(session.sourceFile) { line in
+            if line.range(of: turnContextMarker) != nil,
+               let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+               obj["type"] as? String == "turn_context",
+               let model = (obj["payload"] as? [String: Any])?["model"] as? String, !model.isEmpty {
+                currentModel = model
+                return true
+            }
             // The payload can precede either type field and be longer than any fixed prefix.
             guard line.range(of: usageMarker) != nil, line.range(of: eventMarker) != nil,
                   let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any], obj["type"] as? String == "event_msg",
                   let payload = obj["payload"] as? [String: Any], payload["type"] as? String == "token_count" else { return true }
             let info = payload["info"] as? [String: Any]
-            let total = (info?["total_token_usage"] as? [String: Any])?["total_tokens"] as? Int
-            let last = (info?["last_token_usage"] as? [String: Any])?["total_tokens"] as? Int
+            let totalUsage = info?["total_token_usage"] as? [String: Any]
+            let lastUsage = info?["last_token_usage"] as? [String: Any]
+            let total = totalUsage?["total_tokens"] as? Int
+            let last = lastUsage?["total_tokens"] as? Int
             var delta = last ?? total ?? 0
             if let total, let previous, total >= previous { delta = total - previous }
             if let total { previous = total }
@@ -344,7 +354,21 @@ enum CodexSource {
             guard at >= (session.created ?? .distantPast) else { return true }
             if delta > 0 {
                 let key = "\(stamp)/\(total ?? -1)/\(delta)"
-                meter.events.append(UsageEvent(date: at, tokens: delta, requestID: key))
+                var newInput: Int?, cached: Int?, output: Int?
+                if let lastUsage, last == delta {
+                    let rawIn = lastUsage["input_tokens"] as? Int ?? 0
+                    let cachedIn = min(rawIn, lastUsage["cached_input_tokens"] as? Int ?? 0)
+                    let out = lastUsage["output_tokens"] as? Int ?? 0
+                    if rawIn + out > 0 {
+                        newInput = max(0, rawIn - cachedIn)
+                        cached = max(0, cachedIn)
+                        output = max(0, out)
+                    }
+                }
+                meter.events.append(UsageEvent(
+                    date: at, tokens: delta, requestID: key,
+                    inputTokens: newInput, cachedTokens: cached, outputTokens: output, model: currentModel
+                ))
             }
             if let limits = payload["rate_limits"] as? [String: Any],
                (limits["limit_id"] as? String ?? "codex") == "codex" {

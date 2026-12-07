@@ -86,6 +86,39 @@ public struct UsageEvent: Codable, Hashable, Sendable {
     public let date: Date
     public let tokens: Int
     let requestID: String?
+    public let inputTokens: Int?
+    public let cachedTokens: Int?
+    public let outputTokens: Int?
+    public let model: String?
+
+    init(date: Date, tokens: Int, requestID: String?,
+         inputTokens: Int? = nil, cachedTokens: Int? = nil, outputTokens: Int? = nil, model: String? = nil) {
+        self.date = date
+        self.tokens = tokens
+        self.requestID = requestID
+        self.inputTokens = inputTokens
+        self.cachedTokens = cachedTokens
+        self.outputTokens = outputTokens
+        self.model = model
+    }
+}
+
+public struct SessionUsageSummary: Identifiable, Hashable, Sendable {
+    public let sessionID: String
+    public let tokens: Int
+    public let turns: Int
+    public var id: String { sessionID }
+}
+
+public struct TokenBreakdown: Hashable, Sendable {
+    public var input = 0
+    public var cached = 0
+    public var output = 0
+    public var total: Int { input + cached + output }
+    public var cacheHitRate: Double? {
+        let prompt = input + cached
+        return prompt > 0 ? Double(cached) / Double(prompt) : nil
+    }
 }
 
 public struct Quota: Codable, Hashable, Sendable {
@@ -132,6 +165,11 @@ public struct Profile: Sendable {
     public var issues: [String] = []
     public var available = false
     public var unattributed = 0
+    public var topSessions: [SessionUsageSummary] = []
+    public var projectTokens: [String: Int] = [:]
+    public var breakdown = TokenBreakdown()
+    public var modelTokens: [String: Int] = [:]
+    public var hourlyTokens: [Int] = Array(repeating: 0, count: 24)
     var usageIndexIncomplete = false
     private var incompleteUsage: [ClosedRange<Date>] = []
 

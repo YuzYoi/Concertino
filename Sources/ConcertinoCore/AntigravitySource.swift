@@ -299,8 +299,12 @@ enum AntigravitySource {
         try db.rows("SELECT metadata FROM steps WHERE metadata IS NOT NULL ORDER BY idx") { row in
             let meta = WireMessage(row.bytes(0))
             guard let usage = meta.message(9) else { return }
-            let pieces = [2, 3, 4, 5].compactMap(usage.integer)
-            guard pieces.allSatisfy({ $0 <= Int(Int32.max) }) else { return }
+            let rawInput = usage.integer(2) ?? 0
+            let output = usage.integer(3) ?? 0
+            let cacheWrite = usage.integer(4) ?? 0
+            let cacheRead = usage.integer(5) ?? 0
+            let pieces = [rawInput, output, cacheWrite, cacheRead]
+            guard pieces.allSatisfy({ $0 >= 0 && $0 <= Int(Int32.max) }) else { return }
             let tokens = pieces.reduce(0, +)
             guard tokens > 0 else { return }
             guard let date = meta.message(8)?.timestamp ?? meta.message(7)?.timestamp ?? meta.message(1)?.timestamp else {
@@ -308,7 +312,10 @@ enum AntigravitySource {
                 return
             }
             let key = [11, 12, 7].compactMap(usage.text).first { !$0.isEmpty }
-            meter.events.append(UsageEvent(date: date, tokens: tokens, requestID: key))
+            meter.events.append(UsageEvent(
+                date: date, tokens: tokens, requestID: key,
+                inputTokens: rawInput + cacheWrite, cachedTokens: cacheRead, outputTokens: output
+            ))
         }
         return meter
     }
