@@ -154,13 +154,15 @@ enum DesktopAgentTurn {
                 try JSONEncoder().encode(turn).write(to: file("request"), options: .atomic)
             }
         }
-        let deadline = ProcessInfo.processInfo.systemUptime + 60
+        let waitStart = ProcessInfo.processInfo.systemUptime
+        let deadline = waitStart + 60
         while !exists("result") {
             try checkWorker(project: turn.project, needsModelSelection: turn.model != nil)
-            guard ProcessInfo.processInfo.systemUptime < deadline else {
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now < deadline else {
                 throw SourceError.unavailable("The project sidecar has not confirmed this turn. Retry the same request_id to check delivery.")
             }
-            Thread.sleep(forTimeInterval: 0.5)
+            Thread.sleep(forTimeInterval: now - waitStart < 2.0 ? 0.04 : 0.15)
         }
         let result = try JSONDecoder().decode(Result.self, from: Data(contentsOf: file("result")))
         let output = try? JSONDecoder().decode(Envelope.self, from: Data(contentsOf: file("output")))

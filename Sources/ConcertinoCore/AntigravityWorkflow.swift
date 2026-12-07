@@ -52,7 +52,10 @@ public enum AntigravityWorkflow {
 
     private static func codexSession(_ uuid: String) throws -> Session {
         let home = ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) } ?? fm.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
-        guard let session = CodexSource.index(at: home).sessions.first(where: { $0.uuid == uuid }), session.canLink else {
+        let direct = CodexSource.session(uuid: uuid, at: home)
+        let session = (direct?.canLink == true ? direct : nil)
+            ?? CodexSource.index(at: home).sessions.first(where: { $0.uuid == uuid })
+        guard let session, session.canLink else {
             throw SourceError.unavailable("The calling Codex chat must be an active main conversation in a local project.")
         }
         return session
@@ -158,7 +161,7 @@ public enum AntigravityWorkflow {
                 onProgress(min(waitSeconds, Int((now - started).rounded())), waitSeconds)
                 nextProgress = now + 3
             }
-            Thread.sleep(forTimeInterval: 0.1)
+            Thread.sleep(forTimeInterval: now - started < 2.0 ? 0.03 : 0.1)
         } while true
         if let priorUnconfirmed { return unconfirmedStatus(priorUnconfirmed) }
         let outcome = job.appendingPathComponent("outcome.json")

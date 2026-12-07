@@ -319,3 +319,11 @@
 "Peak %@" = "峰值 %@";
 "%@ turns" = "%@ 輪";
 "No usage in the last 7 days" = "最近 7 天暫無用量記錄";
+"Switch handoff direction" = "切換交接方向";
+"Hand off this task to %@ in project %@ via Concertino." = "請透過 Concertino 將目前任務交接給 %@（專案：%@）繼續處理。";
+"Handoff prompt copied" = "交接指令已複製";
+"Copy prompt" = "複製交接指令";
+"Copy a ready-to-paste handoff prompt" = "複製可直接貼上給 Agent 的交接指令";
+"Connect a project to enable handoffs" = "連接專案以啟用跨 Agent 交接";
+"Completed · %@s" = "已完成 · %@秒";
+"Open in %@" = "在 %@ 中打開";

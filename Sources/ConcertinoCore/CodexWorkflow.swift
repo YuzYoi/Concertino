@@ -109,7 +109,7 @@ public enum CodexWorkflow {
                 onProgress(min(waitSeconds, Int((now - started).rounded())), waitSeconds)
                 nextProgress = now + 3
             }
-            Thread.sleep(forTimeInterval: 0.1)
+            Thread.sleep(forTimeInterval: now - started < 2.0 ? 0.03 : 0.1)
         } while true
         let progress = try load(job)
         return AgentTurnStatus(surface: "desktop", status: fm.fileExists(atPath: job.appendingPathComponent("syncing").path) ? "syncing" : "running",
@@ -165,7 +165,7 @@ public enum CodexWorkflow {
                         break
                     }
                     if ProcessInfo.processInfo.systemUptime >= syncDeadline { break }
-                    Thread.sleep(forTimeInterval: 0.1)
+                    Thread.sleep(forTimeInterval: 0.04)
                 }
                 guard let ready else {
                     try Data().write(to: job.appendingPathComponent("syncing"), options: .atomic)

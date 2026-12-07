@@ -319,3 +319,11 @@
 "Peak %@" = "Peak %@";
 "%@ turns" = "%@ turns";
 "No usage in the last 7 days" = "No usage in the last 7 days";
+"Switch handoff direction" = "Switch handoff direction";
+"Hand off this task to %@ in project %@ via Concertino." = "Hand off this task to %@ in project %@ via Concertino.";
+"Handoff prompt copied" = "Handoff prompt copied";
+"Copy prompt" = "Copy prompt";
+"Copy a ready-to-paste handoff prompt" = "Copy a ready-to-paste handoff prompt";
+"Connect a project to enable handoffs" = "Connect a project to enable handoffs";
+"Completed · %@s" = "Completed · %@s";
+"Open in %@" = "Open in %@";

@@ -77,7 +77,7 @@ public enum AgentTurnMonitor {
         let fm = FileManager.default
         let cutoff = now.addingTimeInterval(-24 * 3600)
 
-        typealias Candidate = (direction: AgentLoopRecord.Direction, owner: String, request: String, job: URL, modified: Date, running: Bool)
+        typealias Candidate = (direction: AgentLoopRecord.Direction, owner: String, request: String, job: URL, started: Date, modified: Date, running: Bool)
         var activeCandidates: [Candidate] = []
         var historyCandidates: [Candidate] = []
         let roots: [(AgentLoopRecord.Direction, URL)] = [
@@ -95,13 +95,14 @@ public enum AgentTurnMonitor {
                     guard UUID(uuidString: request) != nil else { continue }
                     let values = try? job.resourceValues(forKeys: [.contentModificationDateKey, .isDirectoryKey])
                     guard values?.isDirectory == true else { continue }
-                    let modified = latestModificationDate(in: job) ?? values?.contentModificationDate ?? .distantPast
+                    let fallback = values?.contentModificationDate ?? .distantPast
+                    let range = dateRange(in: job, fallback: fallback)
                     let running = AgentTurnWorker.isRunning(in: job)
                     let syncing = !running && fm.fileExists(atPath: job.appendingPathComponent("syncing").path)
                     if running || syncing {
-                        activeCandidates.append((direction, owner.lowercased(), request.lowercased(), job, modified, running))
-                    } else if modified >= cutoff {
-                        historyCandidates.append((direction, owner.lowercased(), request.lowercased(), job, modified, false))
+                        activeCandidates.append((direction, owner.lowercased(), request.lowercased(), job, range.earliest, range.latest, running))
+                    } else if range.latest >= cutoff {
+                        historyCandidates.append((direction, owner.lowercased(), request.lowercased(), job, range.earliest, range.latest, false))
                     }
                 }
             }
@@ -114,14 +115,14 @@ public enum AgentTurnMonitor {
         // Always retain every active turn before capping historical records.
         for item in activeCandidates {
             if let record = readRecord(direction: item.direction, owner: item.owner, request: item.request,
-                                       job: item.job, updatedAt: item.modified, running: item.running) {
+                                       job: item.job, startedAt: item.started, updatedAt: item.modified, running: item.running) {
                 if record.phase.isActive { activeRecords.append(record) }
                 else if item.modified >= cutoff { historyRecords.append(record) }
             }
         }
         for item in historyCandidates.prefix(max(limit * 3, 24)) {
             if let record = readRecord(direction: item.direction, owner: item.owner, request: item.request,
-                                       job: item.job, updatedAt: item.modified, running: item.running) {
+                                       job: item.job, startedAt: item.started, updatedAt: item.modified, running: item.running) {
                 if record.phase.isActive { activeRecords.append(record) }
                 else { historyRecords.append(record) }
             }
@@ -136,24 +137,28 @@ public enum AgentTurnMonitor {
         return activeRecords + Array(historyRecords.prefix(remainingSlots))
     }
 
-    private static func latestModificationDate(in job: URL) -> Date? {
+    private static func dateRange(in job: URL, fallback: Date) -> (earliest: Date, latest: Date) {
         let fm = FileManager.default
-        guard let files = try? fm.contentsOfDirectory(at: job, includingPropertiesForKeys: [.contentModificationDateKey], options: .skipsHiddenFiles) else {
-            return nil
+        guard let files = try? fm.contentsOfDirectory(
+            at: job,
+            includingPropertiesForKeys: [.creationDateKey, .contentModificationDateKey],
+            options: .skipsHiddenFiles
+        ) else {
+            return (fallback, fallback)
         }
-        return files.compactMap { (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate }.max()
-    }
-
-    private static func earliestDate(in job: URL, fallback: Date) -> Date {
-        let fm = FileManager.default
-        guard let files = try? fm.contentsOfDirectory(at: job, includingPropertiesForKeys: [.creationDateKey, .contentModificationDateKey], options: .skipsHiddenFiles) else {
-            return fallback
+        var earliest: Date?
+        var latest: Date?
+        for url in files {
+            guard let vals = try? url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey]) else { continue }
+            if let m = vals.contentModificationDate {
+                latest = latest.map { max($0, m) } ?? m
+            }
+            if let c = vals.creationDate ?? vals.contentModificationDate {
+                earliest = earliest.map { min($0, c) } ?? c
+            }
         }
-        let dates = files.compactMap { url -> Date? in
-            let vals = try? url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
-            return vals?.creationDate ?? vals?.contentModificationDate
-        }
-        return dates.min() ?? fallback
+        let resolvedLatest = latest ?? fallback
+        return (earliest ?? resolvedLatest, resolvedLatest)
     }
 
     private static func summarizePrompt(_ raw: String?) -> String? {
@@ -168,10 +173,9 @@ public enum AgentTurnMonitor {
     }
 
     private static func readRecord(direction: AgentLoopRecord.Direction, owner: String, request: String,
-                                   job: URL, updatedAt: Date, running: Bool) -> AgentLoopRecord? {
+                                   job: URL, startedAt: Date, updatedAt: Date, running: Bool) -> AgentLoopRecord? {
         let fm = FileManager.default
         let decoder = JSONDecoder()
-        let startedAt = earliestDate(in: job, fallback: updatedAt)
         let callerURI = "concertino://session/\(direction.sourceAgent.rawValue)/\(owner)"
         let id = "\(direction.rawValue)/\(owner)/\(request)"
 

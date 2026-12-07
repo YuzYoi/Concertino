@@ -144,7 +144,7 @@ def install(project, folder_path=None, restore=False):
         if registration.get("sidecar", {}).get("sidecarId") == name and worker_ready(queue, project, revision):
             print("Enabled", name)
             return
-        time.sleep(0.5)
+        time.sleep(0.15)
     print("Configuration saved. Waiting for Antigravity Desktop.")
     raise SystemExit(2)
 
@@ -171,7 +171,7 @@ def configure_project(config, name, project):
                 entry.update(enabled=True, projectId=project)
                 if path.exists() and path.read_bytes() != original:
                     if attempt < 3:
-                        time.sleep(0.15)
+                        time.sleep(0.05)
                         continue
                     raise RuntimeError("Antigravity settings changed; retry installation.")
                 save(path, settings)
@@ -347,7 +347,7 @@ def serve(project, acknowledgement_timeout=30):
                     else:
                         result = {"error": str(exc)}
                 finish_claim(claimed, result)
-            time.sleep(1)
+            time.sleep(0.08)
 
 
 if __name__ == "__main__":

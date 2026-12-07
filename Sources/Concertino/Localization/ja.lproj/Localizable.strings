@@ -319,3 +319,11 @@
 "Peak %@" = "ピーク %@";
 "%@ turns" = "%@ ターン";
 "No usage in the last 7 days" = "過去7日間の利用記録はありません";
+"Switch handoff direction" = "引き継ぎ方向を切り替え";
+"Hand off this task to %@ in project %@ via Concertino." = "Concertino経由でプロジェクト%2$@のこのタスクを%1$@に引き継いでください。";
+"Handoff prompt copied" = "引き継ぎプロンプトをコピーしました";
+"Copy prompt" = "指示をコピー";
+"Copy a ready-to-paste handoff prompt" = "そのまま貼り付けられる引き継ぎ指示をコピー";
+"Connect a project to enable handoffs" = "プロジェクトを接続して引き継ぎを有効化";
+"Completed · %@s" = "完了 · %@秒";
+"Open in %@" = "%@ で開く";

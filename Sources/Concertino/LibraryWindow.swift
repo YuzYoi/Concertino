@@ -751,7 +751,7 @@ struct LibraryView: View {
             guard store.libraryVisible else { return }
             while !Task.isCancelled {
                 await store.refreshAgentLoops()
-                let delay: Duration = store.hasActiveAgentLoop ? .seconds(2) : .seconds(6)
+                let delay: Duration = store.hasActiveAgentLoop ? .seconds(1) : .seconds(3)
                 do { try await Task.sleep(for: delay) } catch { return }
             }
         }
