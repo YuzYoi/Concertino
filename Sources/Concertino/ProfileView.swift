@@ -284,12 +284,12 @@ struct ProfileView: View {
         let total = max(1, entries.reduce(0) { $0 + $1.value })
         let shown = Array(entries.prefix(5))
 
-        return SectionCard(accentTint: AppPalette.sky) {
+        return SectionCard(accentTint: AppPalette.emerald) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    BentoIconBadge(tint: AppPalette.sky) {
+                    BentoIconBadge(tint: AppPalette.emerald) {
                         Image(systemName: "folder.fill")
-                            .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(AppPalette.sky)
+                            .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(AppPalette.emerald)
                     }
                     Text(lang.text("Usage by project")).font(.headline).lineLimit(1)
                     Spacer()
@@ -323,7 +323,7 @@ struct ProfileView: View {
                                             .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
                                             .frame(width: 34, alignment: .trailing)
                                     }
-                                    proportionBar(ratio: CGFloat(share), tint: AppPalette.sky)
+                                    proportionBar(ratio: CGFloat(share), tint: AppPalette.emerald)
                                 }
                                 .padding(.horizontal, 10).padding(.vertical, 8)
                                 .background(Surface.innerTile, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
