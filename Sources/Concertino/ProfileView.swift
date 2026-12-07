@@ -4,12 +4,14 @@ import ConcertinoCore
 struct ProfileView: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     let agent: Agent
     var availableWidth: CGFloat = 0
     @EnvironmentObject private var store: AppStore
     @ViewState private var showRecentSessions = false
     @ViewState private var hoveredHour: Int?
     @ViewState private var selectedHour: Int?
+    @Namespace private var sessionsModeNS
 
     private var twoColumns: Bool { availableWidth >= DesignTokens.profileTwoColumnBreakpoint }
 
@@ -464,7 +466,12 @@ struct ProfileView: View {
                                     .foregroundStyle(.secondary)
                             }
                         }
-                        .font(.caption).monospacedDigit().lineLimit(1)
+                        .font(.caption2).monospacedDigit().lineLimit(1)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background {
+                            GlassSurface(shape: Capsule(), tint: tint.opacity(0.08))
+                                .allowsHitTesting(false)
+                        }
                     } else if let peakHour {
                         Text(lang.text("Peak %@", String(format: "%02d:00", peakHour)))
                             .font(.caption).foregroundStyle(.secondary).monospacedDigit()
@@ -563,8 +570,18 @@ struct ProfileView: View {
             Text(verbatim: title)
                 .font(.caption2.weight(selected ? .semibold : .regular))
                 .foregroundStyle(selected ? .primary : .secondary)
-                .padding(.horizontal, 8).padding(.vertical, 3)
-                .background(selected ? Surface.card : .clear, in: Capsule())
+                .padding(.horizontal, 9).padding(.vertical, 3.5)
+                .background {
+                    if selected {
+                        GlassSurface(
+                            shape: Capsule(),
+                            tint: Color.white.opacity(colorScheme == .dark ? 0.12 : 0.55)
+                        )
+                        .matchedGeometryEffect(id: "sessionsModeThumb", in: sessionsModeNS)
+                        .allowsHitTesting(false)
+                    }
+                }
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }

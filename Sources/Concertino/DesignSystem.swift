@@ -90,6 +90,7 @@ struct GlassSurface<S: InsettableShape>: View {
     let shape: S
     var tint: Color = .clear
     var shadowRadius: CGFloat = 0
+    var interactive = false
 
     var body: some View {
         Group {
@@ -99,7 +100,7 @@ struct GlassSurface<S: InsettableShape>: View {
             } else {
                 #if compiler(>=6.2)
                 if #available(macOS 26, *) {
-                    shape.fill(tint).glassEffect(.regular, in: shape)
+                    shape.fill(tint).glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
                 } else { fallback }
                 #else
                 fallback
@@ -236,7 +237,7 @@ struct BentoIconBadge<Icon: View>: View {
     }
 }
 
-/// Shared compact status pill used in Overview and Usage page headers.
+/// Shared compact Liquid Glass status pill used in Overview and Usage headers.
 struct SummaryPill: View {
     let text: String
     var dot: Color? = nil
@@ -250,15 +251,17 @@ struct SummaryPill: View {
             } else if let symbol {
                 Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(tint)
             }
-            Text(verbatim: text).font(.caption.weight(.medium)).foregroundStyle(.primary.opacity(0.78)).lineLimit(1)
+            Text(verbatim: text).font(.caption.weight(.medium)).foregroundStyle(.primary.opacity(0.84)).lineLimit(1)
         }
-        .padding(.horizontal, 10).padding(.vertical, 4)
-        .background(Surface.card, in: Capsule())
-        .overlay { Capsule().strokeBorder(tint.opacity(0.22), lineWidth: 0.75) }
+        .padding(.horizontal, 10).padding(.vertical, 4.5)
+        .background {
+            GlassSurface(shape: Capsule(), tint: tint.opacity(0.07))
+                .allowsHitTesting(false)
+        }
     }
 }
 
-/// Shared show-more / show-less capsule toggle for Bento lists.
+/// Shared interactive Liquid Glass show-more / show-less capsule toggle for Bento lists.
 struct ExpandPillButton: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -276,8 +279,12 @@ struct ExpandPillButton: View {
                     .font(.system(size: 9, weight: .semibold))
             }
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 9).padding(.vertical, 4)
-            .background(Surface.innerTile, in: Capsule())
+            .padding(.horizontal, 10).padding(.vertical, 4.5)
+            .background {
+                GlassSurface(shape: Capsule(), interactive: true)
+                    .allowsHitTesting(false)
+            }
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -437,14 +444,21 @@ struct SevenDayBarChart: View {
                         let day = days[idx]
                         let count = values[idx]
                         let share = Double(count) / Double(total) * 100
-                        Text(day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().locale(lang.locale)))
-                            .foregroundStyle(.secondary)
-                        Text(verbatim: "·").foregroundStyle(.tertiary)
-                        Text(verbatim: count.formatted(.number.notation(.compactName).locale(lang.locale)))
-                            .fontWeight(.semibold).foregroundStyle(.primary).monospacedDigit()
-                        if count > 0 {
-                            Text(verbatim: "(\(lang.percent(share)))")
-                                .foregroundStyle(.secondary).monospacedDigit()
+                        HStack(spacing: 5) {
+                            Text(day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().locale(lang.locale)))
+                                .foregroundStyle(.secondary)
+                            Text(verbatim: "·").foregroundStyle(.tertiary)
+                            Text(verbatim: count.formatted(.number.notation(.compactName).locale(lang.locale)))
+                                .fontWeight(.semibold).foregroundStyle(.primary).monospacedDigit()
+                            if count > 0 {
+                                Text(verbatim: "(\(lang.percent(share)))")
+                                    .foregroundStyle(.secondary).monospacedDigit()
+                            }
+                        }
+                        .padding(.horizontal, 8).padding(.vertical, 2.5)
+                        .background {
+                            GlassSurface(shape: Capsule(), tint: tint.opacity(0.08))
+                                .allowsHitTesting(false)
                         }
                     } else {
                         Text(lang.text("Last 7 Days")).foregroundStyle(.tertiary)
@@ -452,7 +466,7 @@ struct SevenDayBarChart: View {
                     Spacer(minLength: 0)
                 }
                 .font(.caption2)
-                .frame(height: 14)
+                .frame(height: 20)
                 .animation(reduceMotion ? nil : AppMotion.hover, value: activeIndex)
             }
 

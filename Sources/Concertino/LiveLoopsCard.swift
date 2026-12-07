@@ -222,9 +222,11 @@ private struct HandoffRow: View {
                         .font(.system(size: 8, weight: .semibold)).foregroundStyle(.tertiary)
                 }
             }
-            .padding(.horizontal, 7).padding(.vertical, 3)
-            .background(Surface.card, in: Capsule())
-            .overlay { Capsule().strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.6) }
+            .padding(.horizontal, 8).padding(.vertical, 3.5)
+            .background {
+                GlassSurface(shape: Capsule(), interactive: true)
+                    .allowsHitTesting(false)
+            }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
