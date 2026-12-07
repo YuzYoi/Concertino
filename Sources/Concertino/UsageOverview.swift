@@ -263,15 +263,13 @@ struct UsageOverview: View {
             return (lhs.sessions.first?.updated ?? .distantPast) > (rhs.sessions.first?.updated ?? .distantPast)
         }
         let shown = Array(sortedProjects.prefix(4))
-        let connectedCount = store.connectedProjectCount
-
-        return SectionCard(accentTint: connectedCount > 0 ? AppPalette.emerald : nil) {
+        return SectionCard(accentTint: AppPalette.sky) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    BentoIconBadge(tint: connectedCount > 0 ? AppPalette.emerald : .secondary) {
+                    BentoIconBadge(tint: AppPalette.sky) {
                         Image(systemName: "folder.fill")
                             .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(connectedCount > 0 ? AppPalette.emerald : Color.secondary)
+                            .foregroundStyle(AppPalette.sky)
                     }
                     Text(lang.text("Projects")).font(.headline).lineLimit(1)
                     Spacer()

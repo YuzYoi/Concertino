@@ -144,12 +144,13 @@ enum AppPalette {
         })
     }
 
-    static let emerald = dynamic(light: (34, 152, 104), dark: (72, 206, 148))
-    static let cobalt  = dynamic(light: (58, 110, 212), dark: (110, 160, 250))
-    static let iris    = dynamic(light: (92, 96, 198),  dark: (144, 148, 244))
-    static let ocean   = dynamic(light: (44, 138, 156), dark: (92, 194, 212))
-    static let amber   = dynamic(light: (198, 122, 26), dark: (240, 170, 76))
-    static let coral   = dynamic(light: (202, 68, 76),  dark: (240, 112, 118))
+    static let emerald = dynamic(light: (46, 184, 134), dark: (78, 214, 162))
+    static let sky     = dynamic(light: (74, 150, 240), dark: (106, 176, 255))
+    static let cobalt  = dynamic(light: (62, 118, 224), dark: (114, 164, 252))
+    static let iris    = dynamic(light: (98, 102, 206), dark: (146, 150, 246))
+    static let ocean   = dynamic(light: (48, 152, 172), dark: (94, 198, 216))
+    static let amber   = dynamic(light: (212, 132, 34), dark: (242, 174, 82))
+    static let coral   = dynamic(light: (210, 74, 82),  dark: (242, 116, 122))
 }
 
 /// Elevated Bento card with deliberate canvas contrast, single-pass ambient shadow,
@@ -385,19 +386,21 @@ struct QuotaRingTile: View {
             }
             .frame(width: diameter, height: diameter)
 
-            VStack(spacing: 1) {
-                Text(verbatim: label)
-                    .font(.caption2.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-                if let reset = quota?.resets {
-                    Text(lang.timestamp(reset))
-                        .font(.system(size: 9.5)).foregroundStyle(.secondary)
-                        .lineLimit(1).allowsTightening(true).minimumScaleFactor(0.75)
-                } else {
-                    Text(" ").font(.system(size: 9.5)).hidden()
+            if !label.isEmpty {
+                VStack(spacing: 1) {
+                    Text(verbatim: label)
+                        .font(.caption2.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                    if let reset = quota?.resets {
+                        Text(lang.timestamp(reset))
+                            .font(.system(size: 9.5)).foregroundStyle(.secondary)
+                            .lineLimit(1).allowsTightening(true).minimumScaleFactor(0.75)
+                    } else {
+                        Text(" ").font(.system(size: 9.5)).hidden()
+                    }
                 }
             }
         }
-        .frame(minWidth: diameter + 16, maxWidth: .infinity)
+        .frame(minWidth: label.isEmpty ? diameter : diameter + 16, maxWidth: label.isEmpty ? nil : .infinity)
         .help(tooltip)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)

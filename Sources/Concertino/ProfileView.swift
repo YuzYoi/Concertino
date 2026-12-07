@@ -125,49 +125,81 @@ struct ProfileView: View {
         let windows = agent.usageWindowMinutes(for: quotas)
         let cached = agent == .antigravity ? !store.geminiReportIsLive : store.codexQuotaRefreshFailed
         let refreshing = (agent == .antigravity && store.refreshingGeminiQuota) || (agent == .codex && store.refreshingCodexQuota)
+        let latest = quotas.max(by: { $0.observed < $1.observed })
 
         return SectionCard(accentTint: tint) {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 8) {
                     BentoIconBadge(tint: tint) {
                         Image(systemName: "gauge.with.dots.needle.67percent")
-                            .font(.system(size: 12, weight: .semibold)).foregroundStyle(tint)
+                            .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(tint)
                     }
                     Text(lang.text("Usage windows")).font(.headline).lineLimit(1)
                     if refreshing { ProgressView().controlSize(.mini) }
-                    Spacer(minLength: 0)
+                    Spacer(minLength: 6)
+                    if windows.count > 1, let latest {
+                        Text(verbatim: latest.observationLabel(in: lang))
+                            .font(.caption2).foregroundStyle(.tertiary)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
                 }
 
-                HStack(spacing: 16) {
-                    ForEach(windows, id: \.self) { minutes in
-                        let quota = quotas.first(where: { $0.minutes == minutes })
+                if windows.count == 1, let minutes = windows.first {
+                    let quota = quotas.first(where: { $0.minutes == minutes })
+                    let expired = quota?.hasEnded(at: now) ?? false
+                    let windowLabel = quota.flatMap { $0.displayGroup.isEmpty ? nil : "\($0.displayGroup) · \(lang.quotaWindow(minutes))" }
+                        ?? lang.quotaWindow(minutes)
+                    HStack(alignment: .center, spacing: 18) {
                         QuotaRingTile(
-                            label: quota.flatMap { $0.displayGroup.isEmpty ? nil : "\($0.displayGroup) · \(lang.quotaWindow(minutes))" }
-                                ?? lang.quotaWindow(minutes),
+                            label: "",
                             quota: quota,
                             tint: tint,
                             now: now,
                             cached: cached,
-                            diameter: 56,
-                            lineWidth: 6.5
+                            diameter: 68,
+                            lineWidth: 7
                         )
-                    }
-                }
-                .frame(maxWidth: .infinity)
+                        .fixedSize()
 
-                if let latest = quotas.max(by: { $0.observed < $1.observed }) {
-                    Spacer(minLength: 0)
-                    Divider().opacity(0.45)
-                    HStack(spacing: 8) {
-                        Text(verbatim: latest.observationLabel(in: lang))
-                            .lineLimit(1).truncationMode(.middle)
-                        Spacer(minLength: 6)
-                        Text(verbatim: latest.remainingLabel(in: lang, at: now, cached: cached))
-                            .fontWeight(.medium).foregroundStyle(.primary.opacity(0.78))
-                            .monospacedDigit().lineLimit(1)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(verbatim: windowLabel)
+                                .font(.callout.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                            Text(verbatim: quota?.remainingLabel(in: lang, at: now, cached: cached) ?? lang.text("Unavailable"))
+                                .font(.subheadline.weight(.medium)).foregroundStyle(tint)
+                                .monospacedDigit().lineLimit(1)
+                            if let reset = quota?.resets {
+                                Text(lang.text(expired ? "Window ended %@" : "Resets %@", lang.timestamp(reset)))
+                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            if let quota {
+                                Text(verbatim: quota.observationLabel(in: lang))
+                                    .font(.caption2).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
+                            }
+                        }
+                        Spacer(minLength: 0)
                     }
-                    .font(.caption).foregroundStyle(.secondary)
+                    .padding(.vertical, 4)
+                } else {
+                    HStack(spacing: 16) {
+                        ForEach(windows, id: \.self) { minutes in
+                            let quota = quotas.first(where: { $0.minutes == minutes })
+                            QuotaRingTile(
+                                label: quota.flatMap { $0.displayGroup.isEmpty ? nil : "\($0.displayGroup) · \(lang.quotaWindow(minutes))" }
+                                    ?? lang.quotaWindow(minutes),
+                                quota: quota,
+                                tint: tint,
+                                now: now,
+                                cached: cached,
+                                diameter: 58,
+                                lineWidth: 6.5
+                            )
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 2)
                 }
+
+                Spacer(minLength: 0)
             }
             .frame(maxHeight: .infinity, alignment: .top)
         }
@@ -182,15 +214,14 @@ struct ProfileView: View {
             return (lhs.sessions.first?.updated ?? .distantPast) > (rhs.sessions.first?.updated ?? .distantPast)
         }
         let shown = Array(sorted.prefix(6))
-        let hasConnected = sorted.contains { store.projectLinks[$0.path] == .connected }
 
-        return SectionCard(accentTint: hasConnected ? AppPalette.emerald : nil) {
+        return SectionCard(accentTint: AppPalette.sky) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    BentoIconBadge(tint: hasConnected ? AppPalette.emerald : .secondary) {
+                    BentoIconBadge(tint: AppPalette.sky) {
                         Image(systemName: "folder.fill")
                             .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(hasConnected ? AppPalette.emerald : Color.secondary)
+                            .foregroundStyle(AppPalette.sky)
                     }
                     Text(lang.text("Projects")).font(.headline).lineLimit(1)
                     Spacer()
