@@ -239,19 +239,29 @@ struct IPAddressBlock: View {
     private(set) var quality: [String: IPQuality] = [:]
     private(set) var updated: Date?
     private var lastMeasuredLanguage: AppLanguage?
+    private var addressGeneration = 0
 
     func localizePlaces(for language: AppLanguage, using session: URLSession = NetworkDiagnostics.session()) async {
         defer { session.invalidateAndCancel() }
-        guard var current = addresses, !current.isEmpty else { return }
-        for index in current.indices {
-            if let place = current[index].place, place.language == language, place.city?.isEmpty == false { continue }
-            if let localized = await IPPlace.read(ip: current[index].ip, language: language, using: session) {
-                guard !Task.isCancelled else { return }
-                current[index].place = localized
+        let generation = addressGeneration
+        guard let snapshot = addresses, !snapshot.isEmpty else { return }
+        var localizedByIP: [String: IPPlace] = [:]
+        for entry in snapshot {
+            if let place = entry.place, place.language == language, place.city?.isEmpty == false { continue }
+            if let localized = await IPPlace.read(ip: entry.ip, language: language, using: session) {
+                guard !Task.isCancelled, generation == addressGeneration else { return }
+                localizedByIP[entry.ip] = localized
             }
         }
-        guard !Task.isCancelled else { return }
-        addresses = current
+        guard !Task.isCancelled, generation == addressGeneration, var current = addresses else { return }
+        var changed = false
+        for index in current.indices {
+            if let localized = localizedByIP[current[index].ip] {
+                current[index].place = localized
+                changed = true
+            }
+        }
+        if changed { addresses = current }
         lastMeasuredLanguage = language
     }
 
@@ -277,6 +287,7 @@ struct IPAddressBlock: View {
                 switch result {
                 case let .address(observations):
                     if !observations.isEmpty || addresses == nil {
+                        addressGeneration &+= 1
                         addresses = observations
                         if !observations.isEmpty { hadSuccess = true }
                     }
@@ -407,8 +418,8 @@ struct NetworkIPView: View {
                 do { try await Task.sleep(for: .seconds(300)) } catch { return }
             }
         }
-        .task(id: visible ? lang : nil) {
-            guard visible, measurements.needsPlaceLocalization(for: lang) else { return }
+        .task(id: visible && !checking ? lang : nil) {
+            guard visible, !checking, measurements.needsPlaceLocalization(for: lang) else { return }
             await measurements.localizePlaces(for: lang)
         }
     }

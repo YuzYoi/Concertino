@@ -174,7 +174,36 @@ private struct ActivityCalendar: View {
         .overlay {
             ActivityHoverOverlay(activity: activity, layout: layout, dayLabel: dayLabel, usageLabel: usageLabel)
         }
-        .accessibilityElement(children: .ignore)
+        .accessibilityRepresentation {
+            accessibilityGrid
+        }
+    }
+
+    private var accessibilityGrid: some View {
+        let columnGap = max(0, layout.columnPitch - ActivityGridLayout.side)
+        return HStack(alignment: .top, spacing: columnGap) {
+            ForEach(0..<layout.weeks, id: \.self) { week in
+                VStack(alignment: .leading, spacing: ActivityGridLayout.gap) {
+                    ForEach(0..<7, id: \.self) { weekday in
+                        let index = week * 7 + weekday
+                        let day = activity.dates[index]
+                        if day <= activity.today {
+                            Color.clear
+                                .frame(width: ActivityGridLayout.side, height: ActivityGridLayout.side)
+                                .accessibilityElement()
+                                .accessibilityLabel(dayLabel(day))
+                                .accessibilityValue(usageLabel(day))
+                        } else {
+                            Color.clear
+                                .frame(width: ActivityGridLayout.side, height: ActivityGridLayout.side)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(width: layout.gridWidth, height: layout.gridHeight, alignment: .topLeading)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(lang.text("Daily token usage"))
         .accessibilityValue(summary)
     }
