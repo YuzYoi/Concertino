@@ -8,6 +8,8 @@ struct ProfileView: View {
     var availableWidth: CGFloat = 0
     @EnvironmentObject private var store: AppStore
     @ViewState private var showRecentSessions = false
+    @ViewState private var hoveredHour: Int?
+    @ViewState private var selectedHour: Int?
 
     private var twoColumns: Bool { availableWidth >= DesignTokens.profileTwoColumnBreakpoint }
 
@@ -41,17 +43,25 @@ struct ProfileView: View {
                         TokenActivityGrid(activity: store.activity[agent] ?? TokenActivity(asOf: now), tint: tint)
                     }
 
-                    // Row 3: Top Sessions (7d) + Usage by Project (7d)
-                    bentoRow {
-                        sessionsUsageCard(profile: profile, recent: recent, tint: tint)
-                    } right: {
-                        projectUsageCard(profile: profile, projects: projects, tint: tint)
-                    }
+                    // Row 3 & 4: Two independent vertical Bento columns (zero stretched empty voids)
+                    if twoColumns {
+                        HStack(alignment: .top, spacing: 14) {
+                            VStack(spacing: 14) {
+                                sessionsUsageCard(profile: profile, recent: recent, tint: tint)
+                                tokenBreakdownCard(profile: profile, tint: tint)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .top)
 
-                    // Row 4: Token Mix & Models (7d) + 24-Hour Rhythm (7d)
-                    bentoRow {
+                            VStack(spacing: 14) {
+                                projectUsageCard(profile: profile, projects: projects, tint: tint)
+                                hourlyRhythmCard(profile: profile, tint: tint)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .top)
+                        }
+                    } else {
+                        sessionsUsageCard(profile: profile, recent: recent, tint: tint)
+                        projectUsageCard(profile: profile, projects: projects, tint: tint)
                         tokenBreakdownCard(profile: profile, tint: tint)
-                    } right: {
                         hourlyRhythmCard(profile: profile, tint: tint)
                     }
 
@@ -121,7 +131,7 @@ struct ProfileView: View {
                 if let activity {
                     SevenDayBarChart(
                         activity: activity, tint: tint, barWidth: nil,
-                        maxHeight: 46, spacing: 8, showDayLabels: true
+                        maxHeight: 44, spacing: 8, showDayLabels: true, interactive: true
                     )
                 }
             }
@@ -239,12 +249,12 @@ struct ProfileView: View {
                 } else if top.isEmpty {
                     emptyHint("No usage in the last 7 days")
                 } else {
-                    VStack(spacing: 8) {
+                    VStack(spacing: 6) {
                         ForEach(top, id: \.summary.id) { item in
                             let projectLabel = item.session.roots.first.map { URL(fileURLWithPath: $0).lastPathComponent }
                             let ratio = CGFloat(item.summary.tokens) / CGFloat(peak)
                             Button { store.show(item.session, fromProfile: true) } label: {
-                                VStack(alignment: .leading, spacing: 5) {
+                                VStack(alignment: .leading, spacing: 4) {
                                     HStack(spacing: 8) {
                                         Text(item.session.title == "Untitled session" ? lang.text("Untitled session") : item.session.title)
                                             .font(.callout.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
@@ -262,7 +272,7 @@ struct ProfileView: View {
                                     .font(.caption2).foregroundStyle(.secondary)
                                     proportionBar(ratio: ratio, tint: tint)
                                 }
-                                .padding(.horizontal, 10).padding(.vertical, 8)
+                                .padding(.horizontal, 10).padding(.vertical, 6.5)
                                 .background(Surface.innerTile, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                                 .contentShape(Rectangle())
                             }
@@ -270,11 +280,8 @@ struct ProfileView: View {
                         }
                     }
                 }
-                Spacer(minLength: 0)
             }
-            .frame(maxHeight: .infinity, alignment: .top)
         }
-        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     private func projectUsageCard(profile: Profile, projects: [Project], tint: Color) -> some View {
@@ -299,7 +306,7 @@ struct ProfileView: View {
                 if shown.isEmpty {
                     emptyHint("No usage in the last 7 days")
                 } else {
-                    VStack(spacing: 8) {
+                    VStack(spacing: 6) {
                         ForEach(shown, id: \.key) { path, tokens in
                             let share = Double(tokens) / Double(total)
                             let project = path.isEmpty ? nil : store.projectsByPath[path]
@@ -309,7 +316,7 @@ struct ProfileView: View {
                                 if path.isEmpty { store.select(.chats, recordHistory: true) }
                                 else if project != nil { store.select(.project(path), recordHistory: true) }
                             } label: {
-                                VStack(alignment: .leading, spacing: 5) {
+                                VStack(alignment: .leading, spacing: 4) {
                                     HStack(spacing: 6) {
                                         if connected {
                                             Circle().fill(AppPalette.emerald).frame(width: 6, height: 6)
@@ -325,7 +332,7 @@ struct ProfileView: View {
                                     }
                                     proportionBar(ratio: CGFloat(share), tint: AppPalette.emerald)
                                 }
-                                .padding(.horizontal, 10).padding(.vertical, 8)
+                                .padding(.horizontal, 10).padding(.vertical, 7)
                                 .background(Surface.innerTile, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                                 .contentShape(Rectangle())
                             }
@@ -335,11 +342,8 @@ struct ProfileView: View {
                         }
                     }
                 }
-                Spacer(minLength: 0)
             }
-            .frame(maxHeight: .infinity, alignment: .top)
         }
-        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     // MARK: - Row 4: Token Breakdown & Models + 24-Hour Activity Rhythm
@@ -415,20 +419,19 @@ struct ProfileView: View {
                         }
                     }
                 }
-                Spacer(minLength: 0)
             }
-            .frame(maxHeight: .infinity, alignment: .top)
         }
-        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     private func hourlyRhythmCard(profile: Profile, tint: Color) -> some View {
         let hours = profile.hourlyTokens.count == 24 ? profile.hourlyTokens : Array(repeating: 0, count: 24)
+        let total = max(1, hours.reduce(0, +))
         let peakVal = hours.max() ?? 0
         let peakHour = peakVal > 0 ? hours.firstIndex(of: peakVal) : nil
+        let activeHour = hoveredHour ?? selectedHour
 
         return SectionCard {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     BentoIconBadge(tint: AppPalette.ocean) {
                         Image(systemName: "clock.badge.checkmark")
@@ -436,7 +439,21 @@ struct ProfileView: View {
                     }
                     Text(lang.text("Hourly rhythm")).font(.headline).lineLimit(1)
                     Spacer(minLength: 6)
-                    if let peakHour {
+                    if let hour = activeHour, hours.indices.contains(hour) {
+                        let count = hours[hour]
+                        let share = Double(count) / Double(total) * 100
+                        HStack(spacing: 4) {
+                            Text(verbatim: String(format: "%02d:00–%02d:59", hour, hour))
+                                .foregroundStyle(.secondary)
+                            Text(verbatim: compactNumber(count))
+                                .fontWeight(.semibold).foregroundStyle(.primary)
+                            if count > 0 {
+                                Text(verbatim: "(\(lang.percent(share)))")
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .font(.caption).monospacedDigit().lineLimit(1)
+                    } else if let peakHour {
                         Text(lang.text("Peak %@", String(format: "%02d:00", peakHour)))
                             .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     }
@@ -445,24 +462,42 @@ struct ProfileView: View {
                 if peakVal == 0 {
                     emptyHint("No usage in the last 7 days")
                 } else {
-                    Spacer(minLength: 0)
                     HStack(alignment: .bottom, spacing: 3) {
                         ForEach(0..<24, id: \.self) { hour in
                             let count = hours[hour]
                             let ratio = count == 0 ? 0.08 : max(0.16, CGFloat(count) / CGFloat(peakVal))
                             let isPeak = hour == peakHour
-                            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                                .fill(
-                                    count == 0
-                                        ? Color.primary.opacity(0.07)
-                                        : (isPeak ? tint : tint.opacity(0.45 + 0.4 * Double(ratio)))
-                                )
-                                .frame(maxWidth: .infinity)
-                                .frame(height: max(4, 72 * ratio))
-                                .help(String(format: "%02d:00 – %02d:59 · %@", hour, hour, compactNumber(count)))
+                            let isActive = activeHour == hour
+                            let dimmed = activeHour != nil && !isActive
+
+                            VStack {
+                                Spacer(minLength: 0)
+                                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                                    .fill(
+                                        count == 0
+                                            ? Color.primary.opacity(isActive ? 0.16 : 0.07)
+                                            : (isActive
+                                                ? tint
+                                                : (dimmed
+                                                    ? tint.opacity(0.22)
+                                                    : (isPeak ? tint : tint.opacity(0.45 + 0.4 * Double(ratio)))))
+                                    )
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: max(4, 72 * ratio))
+                            }
+                            .frame(maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                            .onHover { hovering in
+                                if hovering { hoveredHour = hour }
+                                else if hoveredHour == hour { hoveredHour = nil }
+                            }
+                            .onTapGesture {
+                                selectedHour = (selectedHour == hour) ? nil : hour
+                            }
                         }
                     }
-                    .frame(height: 74, alignment: .bottom)
+                    .frame(height: 76, alignment: .bottom)
+                    .animation(reduceMotion ? nil : AppMotion.hover, value: activeHour)
 
                     HStack {
                         ForEach(["00", "06", "12", "18", "23"], id: \.self) { mark in
@@ -471,11 +506,8 @@ struct ProfileView: View {
                         }
                     }
                 }
-                Spacer(minLength: 0)
             }
-            .frame(maxHeight: .infinity, alignment: .top)
         }
-        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     // MARK: - Helpers

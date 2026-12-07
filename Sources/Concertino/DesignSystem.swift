@@ -408,48 +408,101 @@ struct QuotaRingTile: View {
     }
 }
 
-/// Shared 7-Day Visual Bar Chart used in Overview and Usage pages.
+/// Shared 7-Day Visual Bar Chart used in Overview (compact) and Usage pages (interactive).
 struct SevenDayBarChart: View {
     @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let activity: TokenActivity
     let tint: Color
     var barWidth: CGFloat? = 11
     var maxHeight: CGFloat = 30
     var spacing: CGFloat = 5
     var showDayLabels = false
+    var interactive = false
+
+    @ViewState private var hoveredIndex: Int?
+    @ViewState private var selectedIndex: Int?
 
     var body: some View {
         let days = Array(activity.dates.filter { $0 <= activity.today }.suffix(7))
         let values = days.map { activity.tokens[$0, default: 0] }
+        let total = max(1, values.reduce(0, +))
         let peak = max(1, values.max() ?? 1)
-        HStack(alignment: .bottom, spacing: spacing) {
-            ForEach(Array(zip(days, values).enumerated()), id: \.offset) { index, item in
-                let (day, count) = item
-                let ratio = count == 0 ? 0.14 : max(0.20, CGFloat(count) / CGFloat(peak))
-                let isToday = index == values.count - 1
-                VStack(spacing: 4) {
-                    RoundedRectangle(cornerRadius: barWidth.map { min(4, $0 * 0.28) } ?? 4, style: .continuous)
-                        .fill(
-                            count == 0
-                                ? LinearGradient(colors: [Color.primary.opacity(0.07), Color.primary.opacity(0.07)], startPoint: .top, endPoint: .bottom)
-                                : LinearGradient(
-                                    colors: [tint.opacity(isToday ? 0.92 : 0.66), tint.opacity(isToday ? 0.62 : 0.36)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                        )
-                        .frame(width: barWidth, height: max(4, maxHeight * ratio))
-                        .frame(maxWidth: barWidth == nil ? .infinity : nil)
-                    if showDayLabels {
-                        Text(day.formatted(.dateTime.weekday(.narrow).locale(lang.locale)))
-                            .font(.system(size: 9.5, weight: isToday ? .semibold : .regular))
-                            .foregroundStyle(isToday ? .primary : .tertiary)
-                            .lineLimit(1)
+        let activeIndex = hoveredIndex ?? selectedIndex
+
+        VStack(alignment: .leading, spacing: interactive ? 6 : 0) {
+            if interactive {
+                HStack(spacing: 6) {
+                    if let idx = activeIndex, days.indices.contains(idx) {
+                        let day = days[idx]
+                        let count = values[idx]
+                        let share = Double(count) / Double(total) * 100
+                        Text(day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().locale(lang.locale)))
+                            .foregroundStyle(.secondary)
+                        Text(verbatim: "·").foregroundStyle(.tertiary)
+                        Text(verbatim: count.formatted(.number.notation(.compactName).locale(lang.locale)))
+                            .fontWeight(.semibold).foregroundStyle(.primary).monospacedDigit()
+                        if count > 0 {
+                            Text(verbatim: "(\(lang.percent(share)))")
+                                .foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    } else {
+                        Text(lang.text("Last 7 Days")).foregroundStyle(.tertiary)
                     }
+                    Spacer(minLength: 0)
+                }
+                .font(.caption2)
+                .frame(height: 14)
+                .animation(reduceMotion ? nil : AppMotion.hover, value: activeIndex)
+            }
+
+            HStack(alignment: .bottom, spacing: spacing) {
+                ForEach(Array(zip(days, values).enumerated()), id: \.offset) { index, item in
+                    dayBar(index: index, day: item.0, count: item.1, peak: peak,
+                           isToday: index == values.count - 1, activeIndex: activeIndex)
                 }
             }
+            .frame(height: showDayLabels ? maxHeight + 16 : maxHeight, alignment: .bottom)
+            .animation(reduceMotion ? nil : AppMotion.hover, value: activeIndex)
         }
-        .frame(height: showDayLabels ? maxHeight + 16 : maxHeight, alignment: .bottom)
-        .accessibilityHidden(true)
+        .accessibilityHidden(!interactive)
+    }
+
+    private func dayBar(index: Int, day: Date, count: Int, peak: Int, isToday: Bool, activeIndex: Int?) -> some View {
+        let ratio = count == 0 ? 0.14 : max(0.20, CGFloat(count) / CGFloat(peak))
+        let isActive = activeIndex == index
+        let dimmed = activeIndex != nil && !isActive
+        let radius = barWidth.map { min(4, $0 * 0.28) } ?? 4
+        let topColor: Color = count == 0
+            ? Color.primary.opacity(isActive ? 0.16 : 0.07)
+            : tint.opacity(isActive ? 1.0 : (dimmed ? 0.30 : (isToday ? 0.92 : 0.66)))
+        let bottomColor: Color = count == 0
+            ? Color.primary.opacity(isActive ? 0.12 : 0.07)
+            : tint.opacity(isActive ? 0.72 : (dimmed ? 0.18 : (isToday ? 0.62 : 0.36)))
+        let labelColor: Color = isActive ? tint : (isToday ? .primary : .secondary.opacity(0.65))
+
+        return VStack(spacing: 4) {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(LinearGradient(colors: [topColor, bottomColor], startPoint: .top, endPoint: .bottom))
+                .frame(width: barWidth, height: max(4, maxHeight * ratio))
+                .frame(maxWidth: barWidth == nil ? .infinity : nil)
+            if showDayLabels {
+                Text(day.formatted(.dateTime.weekday(.narrow).locale(lang.locale)))
+                    .font(.system(size: 9.5, weight: (isActive || isToday) ? .semibold : .regular))
+                    .foregroundStyle(labelColor)
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .bottom)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            guard interactive else { return }
+            if hovering { hoveredIndex = index }
+            else if hoveredIndex == index { hoveredIndex = nil }
+        }
+        .onTapGesture {
+            guard interactive else { return }
+            selectedIndex = (selectedIndex == index) ? nil : index
+        }
     }
 }
