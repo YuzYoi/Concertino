@@ -47,14 +47,21 @@ public actor LocalIndex {
         activityFiles = ActivityFileCache(directory: activityCacheDirectory)
     }
 
-    public func scan(now: Date = Date()) -> Library {
+    public func scan(now: Date = Date()) async -> Library {
         let since = now.addingTimeInterval(-7 * 86400)
         let historyStart = now.addingTimeInterval(-183 * 86400)
         let cacheRetention = now.addingTimeInterval(-TimeInterval(TokenActivity.historyWeeks) * 7 * 86400)
+        let codexDir = codex, antigravityDir = antigravity, quotaFile = quotaHistory
+        async let codexScan = Task.detached(priority: .utility) { CodexSource.index(at: codexDir) }.value
+        async let antigravityScan = Task.detached(priority: .utility) { AntigravitySource.index(at: antigravityDir) }.value
+        async let antigravityQuotas = Task.detached(priority: .utility) { QuotaHistory.read(quotaFile, through: now) }.value
+        let indexes: [Agent: SourceIndex] = [.codex: await codexScan, .antigravity: await antigravityScan]
+        let loadedAGQuotas = await antigravityQuotas
+
         var library = Library(refreshed: now), registered: [String: Set<Agent>] = [:]
         var retained: Set<URL> = []
         for agent in Agent.allCases {
-            let index = agent == .codex ? CodexSource.index(at: codex) : AntigravitySource.index(at: antigravity)
+            guard let index = indexes[agent] else { continue }
             for path in index.registered { registered[path, default: []].insert(agent) }
             var profile = Profile(), seen: Set<String> = []
             profile.available = index.available
@@ -116,7 +123,7 @@ public actor LocalIndex {
             if missingRecent > 0 { profile.issues.append("Missing local usage files for \(missingRecent) recent sessions.") }
             profile.issues = Array(Set(profile.issues)).sorted()
             profile.events = combined.events.sorted { $0.date < $1.date }
-            profile.quotas = agent == .codex ? Array(combined.quotas.values) : QuotaHistory.read(quotaHistory, through: now)
+            profile.quotas = agent == .codex ? Array(combined.quotas.values) : loadedAGQuotas
             if agent == .codex { profile.quotaReportDate = combined.latestQuotaReport }
             profile.unattributed = combined.unattributed
             profile.sessions = index.sessions.filter { !$0.isChild }.count
@@ -138,12 +145,13 @@ public actor LocalIndex {
             result.markIncomplete(from: nil, through: result.today)
         }
         var seen: Set<String> = []
-        var lastReport = Date()
+        var lastReport = ContinuousClock.now
         for (i, session) in sessions.enumerated() {
             if Task.isCancelled { return result }
             let file = session.meteringFile
             let stamp = UsageFileStamp(file)
             let lastEvidence = min(library.refreshed, max(session.updated, stamp?.lastWrite ?? .distantPast))
+            var hitDisk = false
             do {
                 guard let stamp else { throw CocoaError(.fileNoSuchFile) }
                 let meter: Metering
@@ -151,6 +159,7 @@ public actor LocalIndex {
                 if let previous, previous.matches(stamp, for: session), let readings = previous.meter {
                     meter = readings
                 } else {
+                    hitDisk = true
                     let files = activityFiles
                     meter = try await Task.detached(priority: .utility) { try files.read(session, stamp: stamp) }.value
                     if UsageFileStamp(file) == stamp, cache[file]?.stamp == previous?.stamp, cache[file]?.created == previous?.created {
@@ -163,10 +172,10 @@ public actor LocalIndex {
             } catch {
                 result.markIncomplete(from: session.created ?? session.updated, through: lastEvidence)
             }
-            if i + 1 < sessions.count, Date().timeIntervalSince(lastReport) >= 0.4 {
+            if hitDisk, i + 1 < sessions.count, lastReport.duration(to: .now) >= .milliseconds(400) {
                 result.remaining(through: sessions[i + 1].updated)
                 await progress(result)
-                lastReport = Date()
+                lastReport = .now
             }
         }
         result.remaining(through: nil)

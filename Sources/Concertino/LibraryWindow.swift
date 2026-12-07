@@ -216,8 +216,8 @@ private struct RailIconButton: View {
             .background {
                 RoundedRectangle(cornerRadius: DesignTokens.controlRadius, style: .continuous)
                     .fill(selected ? Surface.selection : hovered ? Color.primary.opacity(0.05) : .clear)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: selected)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+                    .animation(reduceMotion ? nil : AppMotion.hover, value: selected)
+                    .animation(reduceMotion ? nil : AppMotion.hover, value: hovered)
             }
             .contentShape(Rectangle())
         }
@@ -305,8 +305,8 @@ private struct RailButton<Content: View>: View {
             .background {
                 RoundedRectangle(cornerRadius: 8)
                     .fill(selected ? Surface.selection : hovered ? Color.primary.opacity(0.04) : .clear)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: selected)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+                    .animation(reduceMotion ? nil : AppMotion.hover, value: selected)
+                    .animation(reduceMotion ? nil : AppMotion.hover, value: hovered)
             }
             .contentShape(Rectangle())
         }.buttonStyle(.plain).onHover { hovered = $0 }
@@ -363,7 +363,7 @@ struct LibraryView: View {
             searchFocus = false
             showProjectsPopover = false
         }
-        withAnimation(reduceMotion ? nil : .smooth(duration: 0.24)) {
+        withAnimation(reduceMotion ? nil : AppMotion.sidebar) {
             sidebar = visible
         }
     }
@@ -669,52 +669,60 @@ struct LibraryView: View {
                 .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
             }
         }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: store.canGoBack)
+        .animation(reduceMotion ? nil : AppMotion.interactive, value: store.canGoBack)
         .padding(.leading, leadingInset)
         .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2)
         .frame(height: store.isFullScreen ? headerHeight : 2 * windowControlsCenterY)
         .frame(height: headerHeight, alignment: .top)
     }
 
-    @ViewBuilder
     private func columns(windowWidth: CGFloat) -> some View {
-        if sidebar {
-            let detailWidth = max(0, windowWidth - railWidth - 1)
-            HStack(spacing: 0) {
-                rail
-                    .frame(width: railWidth, alignment: .leading)
-                    .frame(maxHeight: .infinity, alignment: .topLeading)
-                    .background(store.isFullScreen ? Surface.rail : Color.clear)
-                    .clipped()
-                Rectangle().fill(Surface.rule).frame(width: 1)
-                VStack(spacing: 0) {
-                    topHeaderBar(leadingInset: 20)
-                    Divider().opacity(0.45)
-                    detailPane(width: detailWidth)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipped()
+        let activeRailWidth = sidebar ? railWidth : compactRailWidth
+        let detailWidth = max(0, windowWidth - activeRailWidth - 1)
+        let headerLeading: CGFloat = sidebar
+            ? 20
+            : max(16, collapsedToggleLeading + toggleWidth + 12 - (compactRailWidth + 1))
+
+        return HStack(spacing: 0) {
+            ZStack(alignment: .topLeading) {
+                if sidebar {
+                    rail
+                        .frame(width: railWidth, alignment: .leading)
+                        .frame(maxHeight: .infinity, alignment: .topLeading)
+                        .background(store.isFullScreen ? Surface.rail : Color.clear)
+                        .transition(reduceMotion ? .identity : .opacity)
+                } else {
+                    VStack(spacing: 0) {
+                        Color.clear.frame(height: headerHeight)
+                        Divider().opacity(0.45)
+                        compactRail
+                            .frame(maxHeight: .infinity, alignment: .top)
+                            .background(Color.primary.opacity(0.015))
+                    }
+                    .frame(width: compactRailWidth)
+                    .background(Surface.canvas)
+                    .transition(reduceMotion ? .identity : .opacity)
                 }
-                .frame(width: detailWidth)
-                .background(Surface.canvas)
-                .clipped()
             }
-        } else {
-            let detailWidth = max(0, windowWidth - compactRailWidth - 1)
+            .frame(width: activeRailWidth)
+            .clipped()
+
+            Rectangle()
+                .fill(Surface.rule.opacity(sidebar ? 1 : 0.65))
+                .frame(width: 1)
+                .padding(.top, sidebar ? 0 : headerHeight)
+                .background(sidebar ? Color.clear : Surface.canvas)
+
             VStack(spacing: 0) {
-                topHeaderBar(leadingInset: collapsedToggleLeading + toggleWidth + 12)
+                topHeaderBar(leadingInset: headerLeading)
                 Divider().opacity(0.45)
-                HStack(spacing: 0) {
-                    compactRail
-                        .frame(maxHeight: .infinity, alignment: .top)
-                        .background(Color.primary.opacity(0.015))
-                    Rectangle().fill(Surface.rule.opacity(0.65)).frame(width: 1)
-                    detailPane(width: detailWidth)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipped()
-                }
+                detailPane(width: detailWidth)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(width: detailWidth)
             .background(Surface.canvas)
+            .clipped()
         }
     }
 
@@ -736,7 +744,7 @@ struct LibraryView: View {
             while !Task.isCancelled {
                 await store.refreshDesktopConnections(recheckHooks: first)
                 first = false
-                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
             }
         }
         .task(id: store.libraryVisible) {
@@ -780,7 +788,7 @@ struct LibraryView: View {
                         .transition(reduceMotion ? .identity : .move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.85), value: store.toast)
+            .animation(reduceMotion ? nil : AppMotion.toast, value: store.toast)
         }
     }
 
@@ -808,9 +816,9 @@ struct LibraryView: View {
         .onChange(of: page) { old, new in
             let depthChange = new.depth - old.depth
             if depthChange != 0 {
-                arrival = Arrival(page: new, offsetX: CGFloat(depthChange.signum()) * 14, fadeDepth: 0.14, duration: 0.22)
+                arrival = Arrival(page: new, offsetX: CGFloat(depthChange.signum()) * 12, fadeDepth: 0.12, duration: 0.20)
             } else {
-                arrival = Arrival(page: new, offsetX: 0, fadeDepth: 0.08, duration: 0.13)
+                arrival = Arrival(page: new, offsetX: 0, fadeDepth: 0.07, duration: 0.12)
             }
         }
     }
@@ -821,7 +829,7 @@ struct LibraryView: View {
         } else {
             switch layer {
             case .session(let id, _):
-                if let session = store.library.sessions.first(where: { $0.id == id }) {
+                if let session = store.sessionsByID[id] {
                     SessionDetail(session: session)
                 } else { rootPage(store.route, width: width) }
             case .root(let route): rootPage(route, width: width)
@@ -838,7 +846,7 @@ struct LibraryView: View {
         case .profile(let agent): ProfileView(agent: agent, availableWidth: width)
         case .chats: SessionListView(project: nil, availableWidth: width)
         case .project(let path):
-            if let project = store.library.projects.first(where: { $0.path == path }) {
+            if let project = store.projectsByPath[path] {
                 SessionListView(project: project, availableWidth: width)
             } else {
                 ContentUnavailableView(lang.text("Select an agent or project"), systemImage: "sidebar.left")

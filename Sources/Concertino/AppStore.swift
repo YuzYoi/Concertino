@@ -39,9 +39,22 @@ final class AppStore: ObservableObject {
     @Published var library = Library() {
         didSet { rebuildLibraryCaches() }
     }
+    struct ResolvedSessionPair: Identifiable {
+        let id: String
+        let left: Session
+        let right: Session
+        let updated: Date
+        let project: String?
+    }
+    private(set) var sessionsByID: [String: Session] = [:]
+    private(set) var projectsByPath: [String: Project] = [:]
     private(set) var projectsByAgent: [Agent: [Project]] = [:]
     private(set) var recentSessionsByAgent: [Agent: [Session]] = [:]
     private(set) var duplicateProjectNames: Set<String> = []
+    private(set) var activeProjectSessionCounts: [String: Int] = [:]
+    private(set) var activeAgentProjectSessionCounts: [String: [Agent: Int]] = [:]
+    private(set) var linkedSessionsByID: [String: [Session]] = [:]
+    private(set) var resolvedPairs: [ResolvedSessionPair] = []
     @Published var route: Route? = .overview
     @Published var sessionFilters: [Route: SessionFilter] = [:]
     @Published var sessionSearches: [Route: String] = [:]
@@ -125,6 +138,8 @@ final class AppStore: ObservableObject {
     }
 
     private func rebuildLibraryCaches() {
+        sessionsByID = Dictionary(library.sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        projectsByPath = Dictionary(library.projects.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         var byAgent: [Agent: [Project]] = [:]
         var recent: [Agent: [Session]] = [:]
         for agent in Agent.allCases {
@@ -133,9 +148,58 @@ final class AppStore: ObservableObject {
         }
         projectsByAgent = byAgent
         recentSessionsByAgent = recent
+        let activeFilter = SessionFilter()
         var counts: [String: Int] = [:]
-        for project in library.projects { counts[project.name, default: 0] += 1 }
+        var activeAll: [String: Int] = [:]
+        var activePerAgent: [String: [Agent: Int]] = [:]
+        for project in library.projects {
+            counts[project.name, default: 0] += 1
+            var total = 0
+            var perAgent: [Agent: Int] = [:]
+            for session in project.sessions where activeFilter.matches(session) {
+                total += 1
+                perAgent[session.agent, default: 0] += 1
+            }
+            activeAll[project.path] = total
+            activePerAgent[project.path] = perAgent
+        }
         duplicateProjectNames = Set(counts.compactMap { $0.value > 1 ? $0.key : nil })
+        activeProjectSessionCounts = activeAll
+        activeAgentProjectSessionCounts = activePerAgent
+        rebuildPairCaches()
+    }
+
+    private func rebuildPairCaches() {
+        var linkedMap: [String: [Session]] = [:]
+        var resolved: [ResolvedSessionPair] = []
+        for pair in pairs {
+            guard let a = sessionsByID[pair.first], let b = sessionsByID[pair.second], a.canLink, b.canLink else { continue }
+            linkedMap[a.id, default: []].append(b)
+            linkedMap[b.id, default: []].append(a)
+            let ordered = a.agent == .codex ? (a, b) : (b, a)
+            let commonRoot = Set(a.roots).intersection(b.roots).first ?? a.roots.first ?? b.roots.first
+            let project = commonRoot.map { URL(fileURLWithPath: $0).lastPathComponent }
+            resolved.append(ResolvedSessionPair(
+                id: pair.first + "|" + pair.second,
+                left: ordered.0, right: ordered.1,
+                updated: max(a.updated, b.updated),
+                project: project
+            ))
+        }
+        for key in linkedMap.keys {
+            linkedMap[key]?.sort { $0.updated > $1.updated }
+        }
+        linkedSessionsByID = linkedMap
+        resolvedPairs = resolved.sorted { $0.updated > $1.updated }
+    }
+
+    func activeSessionCount(in project: Project, agent: Agent? = nil) -> Int {
+        if let agent { return activeAgentProjectSessionCounts[project.path]?[agent] ?? 0 }
+        return activeProjectSessionCounts[project.path] ?? 0
+    }
+
+    var connectedProjectCount: Int {
+        projectLinks.values.filter { $0 == .connected }.count
     }
 
     private func readSessionLinks() {
@@ -146,9 +210,9 @@ final class AppStore: ObservableObject {
         guard current != pairs else { return }
         let added = current.subtracting(pairs)
         pairs = current
+        rebuildPairCaches()
         guard ready || loading, !added.isEmpty else { return }
-        let known = Set(library.sessions.map(\.id))
-        if added.contains(where: { !known.contains($0.first) || !known.contains($0.second) }) {
+        if added.contains(where: { sessionsByID[$0.first] == nil || sessionsByID[$0.second] == nil }) {
             if loading { linkRefreshPending = true } else { reloadLibrary() }
         }
     }
@@ -368,7 +432,7 @@ final class AppStore: ObservableObject {
         }
     }
     private func followOpenSession() {
-        guard !openedFromProfile, let id = trail.last, let session = library.sessions.first(where: { $0.id == id }) else { return }
+        guard !openedFromProfile, let id = trail.last, let session = sessionsByID[id] else { return }
         let owner = location(of: session)
         if route != owner { route = owner }
     }
@@ -384,14 +448,14 @@ final class AppStore: ObservableObject {
             alert = nil
         }
         guard let id = Session.id(from: link) else { alert = Self.invalidLink; return }
-        if ready && library.sessions.contains(where: { $0.id == id }) { openInLibrary(id) }
+        if ready && sessionsByID[id] != nil { openInLibrary(id) }
         else {
             pendingID = id
             if loading { linkRefreshPending = true } else { reloadLibrary() }
         }
     }
     func openInLibrary(_ id: String) {
-        guard let session = library.sessions.first(where: { $0.id == id }) else {
+        guard let session = sessionsByID[id] else {
             alert = Self.missingSession
             return
         }
@@ -428,8 +492,7 @@ final class AppStore: ObservableObject {
     }
     func linked(to session: Session) -> [Session] {
         guard session.canLink else { return [] }
-        let ids = Set(pairs.compactMap { $0.partner(of: session.id) })
-        return library.sessions.filter { ids.contains($0.id) && $0.canLink }
+        return linkedSessionsByID[session.id] ?? []
     }
     func readings(for agent: Agent, at date: Date, in snapshot: Library? = nil) -> [Quota] {
         var latest: [String: Quota] = [:]

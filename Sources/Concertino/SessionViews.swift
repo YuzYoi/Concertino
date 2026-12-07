@@ -111,43 +111,56 @@ struct SessionListView: View {
         }
     }
 
+    private func listHeader(compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: compact ? 10 : 14) {
+            VStack(alignment: .leading, spacing: compact ? 4 : 6) {
+                if compact {
+                    HStack(spacing: 8) {
+                        OpticalIcon(
+                            source: .symbol(project == nil ? "bubble.left.and.bubble.right" : "folder"),
+                            symbolSize: 15.5, agentSize: 16, weight: .medium, boxSize: 20
+                        ).foregroundStyle(.secondary)
+                        Text(verbatim: project?.name ?? lang.text("Chats"))
+                            .font(.system(size: 18, weight: .semibold)).lineLimit(1)
+                    }
+                } else {
+                    DetailPageTitle(
+                        title: project?.name ?? lang.text("Chats"),
+                        symbol: project == nil ? "bubble.left.and.bubble.right" : "folder"
+                    ).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if let project, !project.path.isEmpty {
+                    Text(displayPath(project.path))
+                        .font(compact ? .caption : .callout).foregroundStyle(.secondary)
+                        .lineLimit(compact ? 1 : 2).truncationMode(.middle)
+                        .help(displayPath(project.path))
+                } else if project == nil {
+                    Text(lang.text("Conversations outside projects"))
+                        .font(compact ? .caption : .callout).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            if let project, !project.path.isEmpty {
+                DesktopConnectionRow(path: project.path, agents: agents)
+            } else {
+                SessionAgentBadges(agents: agents)
+            }
+            HStack(spacing: 8) {
+                LibrarySearchField(
+                    label: project == nil ? "Search Chats by title or ID" : "Search this project by session title or ID",
+                    symbol: "magnifyingglass", prompt: "Search this list", text: search, focused: $searchFocused
+                )
+                filterMenu
+            }
+            Divider()
+        }
+    }
+
     private func splitBody(rows: [Session]) -> some View {
         let activeID = store.selectedSessions[route]
         let selected = rows.first(where: { $0.id == activeID }) ?? rows.first
         return HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        OpticalIcon(
-                            source: .symbol(project == nil ? "bubble.left.and.bubble.right" : "folder"),
-                            symbolSize: 15.5,
-                            agentSize: 16,
-                            weight: .medium,
-                            boxSize: 20
-                        )
-                        .foregroundStyle(.secondary)
-                        Text(verbatim: project?.name ?? lang.text("Chats"))
-                            .font(.system(size: 18, weight: .semibold)).lineLimit(1)
-                    }
-                    if let project, !project.path.isEmpty {
-                        Text(displayPath(project.path)).font(.caption).foregroundStyle(.secondary)
-                            .lineLimit(1).truncationMode(.middle).help(displayPath(project.path))
-                    } else if project == nil {
-                        Text(lang.text("Conversations outside projects")).font(.caption).foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                if let project, !project.path.isEmpty {
-                    DesktopConnectionRow(path: project.path, agents: agents)
-                } else {
-                    SessionAgentBadges(agents: agents)
-                }
-                HStack(spacing: 8) {
-                    LibrarySearchField(label: project == nil ? "Search Chats by title or ID" : "Search this project by session title or ID",
-                                       symbol: "magnifyingglass", prompt: "Search this list", text: search, focused: $searchFocused)
-                    filterMenu
-                }
-                Divider()
+                listHeader(compact: true)
                 if rows.isEmpty {
                     ContentUnavailableView(lang.text("No matching sessions"), systemImage: "bubble.left.and.bubble.right")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -156,9 +169,7 @@ struct SessionListView: View {
                         LazyVStack(alignment: .leading, spacing: 3) {
                             ForEach(rows) { session in
                                 let isSelected = selected?.id == session.id
-                                Button {
-                                    store.selectedSessions[route] = session.id
-                                } label: {
+                                Button { store.selectedSessions[route] = session.id } label: {
                                     SessionRow(session: session, compact: true, selected: isSelected)
                                 }
                                 .buttonStyle(.plain)
@@ -167,8 +178,7 @@ struct SessionListView: View {
                                     Button(lang.text("Copy session link")) { store.copy(session.link.absoluteString, feedback: "Session link copied") }
                                 }
                             }
-                        }
-                        .padding(.bottom, 12)
+                        }.padding(.bottom, 12)
                     }
                 }
             }
@@ -177,8 +187,7 @@ struct SessionListView: View {
             Rectangle().fill(Surface.rule).frame(width: 1)
             Group {
                 if let selected {
-                    SessionDetail(session: selected)
-                        .id(selected.id)
+                    SessionDetail(session: selected).id(selected.id)
                 } else {
                     ContentUnavailableView(lang.text("No matching sessions"), systemImage: "bubble.left.and.bubble.right")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -190,30 +199,7 @@ struct SessionListView: View {
 
     private func singleColumnBody(rows: [Session]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 6) {
-                DetailPageTitle(
-                    title: project?.name ?? lang.text("Chats"),
-                    symbol: project == nil ? "bubble.left.and.bubble.right" : "folder"
-                )
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if let project, !project.path.isEmpty {
-                    Text(displayPath(project.path)).font(.callout).foregroundStyle(.secondary)
-                        .lineLimit(2).textSelection(.enabled)
-                } else if project == nil {
-                    Text(lang.text("Conversations outside projects")).font(.callout).foregroundStyle(.secondary)
-                }
-            }
-            if let project, !project.path.isEmpty {
-                DesktopConnectionRow(path: project.path, agents: agents)
-            } else {
-                SessionAgentBadges(agents: agents)
-            }
-            HStack(spacing: 8) {
-                LibrarySearchField(label: project == nil ? "Search Chats by title or ID" : "Search this project by session title or ID",
-                                   symbol: "magnifyingglass", prompt: "Search this list", text: search, focused: $searchFocused)
-                filterMenu
-            }
-            Divider()
+            listHeader(compact: false)
             if rows.isEmpty {
                 ContentUnavailableView(lang.text("No matching sessions"), systemImage: "bubble.left.and.bubble.right")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -231,10 +217,11 @@ struct SessionListView: View {
                     }
                 }
             }
-        }.frame(maxWidth: .infinity)
-            .padding(.horizontal, DetailLayout.pageInset)
-            .padding(.top, DetailLayout.pageTopInset).padding(.bottom, 18)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, DetailLayout.pageInset)
+        .padding(.top, DetailLayout.pageTopInset).padding(.bottom, 18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
 
@@ -294,7 +281,7 @@ struct SessionDetail: View {
                     if !session.roots.isEmpty {
                         VStack(alignment: .leading, spacing: 3) {
                             ForEach(session.roots, id: \.self) { path in
-                                if store.library.projects.contains(where: { $0.path == path && $0.agents.contains(session.agent) }) {
+                                if let proj = store.projectsByPath[path], proj.agents.contains(session.agent) {
                                     Button { store.select(.project(path)) } label: { Label(displayPath(path), systemImage: "folder") }
                                         .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                                 } else {

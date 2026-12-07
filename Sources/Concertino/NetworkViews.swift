@@ -358,7 +358,7 @@ struct NetworkIPView: View {
                         }
                         if let primaryIP, let primaryQuality {
                             SectionCard {
-                                IPEvidenceInlineSection(ip: primaryIP.ip, quality: primaryQuality, server: primaryServer)
+                                IPEvidenceView(ip: primaryIP.ip, quality: primaryQuality, server: primaryServer, inline: true)
                             }
                         } else if primaryIP != nil {
                             SectionCard {
@@ -445,81 +445,5 @@ struct NetworkIPView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-private struct IPEvidenceInlineSection: View {
-    @Environment(\.appLanguage) private var lang
-    let ip: String
-    let quality: IPQuality
-    let server: VPSEndpoint?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Text(lang.text("IP evidence")).font(.headline)
-                Spacer()
-                if let server {
-                    Text(lang.text("Matches saved VPS: %@", server.name))
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
-            VStack(alignment: .leading, spacing: 5) {
-                Text(lang.text("Native IP")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                kvRow("RIR allocation", registry(quality.allocated, range: quality.allocationPrefix))
-                kvRow("RDAP registration", registry(quality.registered, range: quality.registeredRange))
-                kvRow("IPinfo", quality.anycast ? "Anycast" : region(quality.ipinfoCountry))
-                kvRow("MaxMind", region(quality.maxmindCountry))
-            }
-            Divider().opacity(0.45)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(lang.text("Routing")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                kvRow("BGP · RIPE RIS", quality.route.map { $0.prefix + " · " + $0.origins.map { "AS\($0)" }.joined(separator: ", ") })
-                kvRow("RPKI", authorization)
-            }
-            Divider().opacity(0.45)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(lang.text("Risk")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                kvRow("IPsum", quality.risk.listings.map { lang.text("List hits: %@", String($0)) })
-                kvRow("Spamhaus DROP", quality.risk.dropped.map { lang.text($0 ? "Listed" : "Not listed") })
-                kvRow("SANS ISC (30 days)", quality.risk.recentISCReport.map { lang.text($0 ? "Recent reports" : "No recent reports") }
-                    .map { [$0, quality.risk.lastReported].compactMap { $0 }.joined(separator: " · ") })
-            }
-        }
-        .font(.callout)
-        .textSelection(.enabled)
-    }
-
-    private var authorization: String? {
-        guard let route = quality.route else { return nil }
-        return route.origins.map { asn in
-            let status: String
-            switch route.authorizations[asn] {
-            case .valid: status = lang.text("Origin authorized")
-            case .invalidASN: status = lang.text("Origin ASN unauthorized")
-            case .invalidLength: status = lang.text("Prefix exceeds authorized length")
-            case .noRecord: status = lang.text("No covering authorization")
-            case nil: status = "–"
-            }
-            return route.origins.count == 1 ? status : "AS\(asn) · " + status
-        }.joined(separator: ", ")
-    }
-
-    private func region(_ code: String?) -> String? {
-        code.flatMap { lang.locale.localizedString(forRegionCode: $0) ?? $0 }
-    }
-
-    private func registry(_ code: String?, range: String?) -> String? {
-        let parts = [region(code), range].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
-    private func kvRow(_ label: String, _ value: String?) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(lang.text(label)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            Spacer(minLength: 8)
-            Text(verbatim: value ?? "–").font(.caption).foregroundStyle(.primary)
-                .lineLimit(1).truncationMode(.middle)
-        }
     }
 }

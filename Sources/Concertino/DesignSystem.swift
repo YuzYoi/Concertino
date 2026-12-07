@@ -9,10 +9,11 @@ enum DesignTokens {
     static let railCompactWidth: CGFloat = 54
     static let masterListWidth: CGFloat = 290
     static let splitDetailBreakpoint: CGFloat = 680
-    static let twoColumnBreakpoint: CGFloat = 720
-    static let profileTwoColumnBreakpoint: CGFloat = 780
-    static let networkTwoColumnBreakpoint: CGFloat = 820
-    static let contentMaxWidth: CGFloat = 1440
+    static let twoColumnBreakpoint: CGFloat = 700
+    static let profileTwoColumnBreakpoint: CGFloat = 720
+    static let networkTwoColumnBreakpoint: CGFloat = 800
+    static let contentMaxWidth: CGFloat = 1120
+    static let profileMaxWidth: CGFloat = 1020
 
     static let cardRadius: CGFloat = 14
     static let cardPadding: CGFloat = 15
@@ -24,6 +25,15 @@ enum DesignTokens {
     static let pageTitleSymbolSize: CGFloat = 20
     static let pageTitleAgentSize: CGFloat = 22
     static let chevronSize: CGFloat = 10
+}
+
+/// Unified physical spring motion curves for silky 120fps ProMotion transitions.
+enum AppMotion {
+    static let sidebar = Animation.spring(response: 0.28, dampingFraction: 0.88)
+    static let interactive = Animation.spring(response: 0.22, dampingFraction: 0.84)
+    static let gauge = Animation.spring(response: 0.42, dampingFraction: 0.86)
+    static let hover = Animation.easeOut(duration: 0.12)
+    static let toast = Animation.spring(response: 0.28, dampingFraction: 0.84)
 }
 
 /// Renders either an SF Symbol at native optical stroke weight (never stretched via .resizable())
@@ -44,8 +54,7 @@ struct OpticalIcon: View {
         Group {
             switch source {
             case .symbol(let name):
-                Image(systemName: name)
-                    .font(.system(size: symbolSize, weight: weight))
+                Image(systemName: name).font(.system(size: symbolSize, weight: weight))
             case .agent(let agent):
                 AgentIcon(agent: agent, size: agentSize)
             }
@@ -90,11 +99,8 @@ struct GlassSurface<S: InsettableShape>: View {
             } else {
                 #if compiler(>=6.2)
                 if #available(macOS 26, *) {
-                    shape.fill(tint)
-                        .glassEffect(.regular, in: shape)
-                } else {
-                    fallback
-                }
+                    shape.fill(tint).glassEffect(.regular, in: shape)
+                } else { fallback }
                 #else
                 fallback
                 #endif
@@ -118,9 +124,7 @@ struct GlassControlGroup<Content: View>: View {
     var body: some View {
         #if compiler(>=6.2)
         if #available(macOS 26, *) {
-            GlassEffectContainer(spacing: spacing) {
-                HStack(spacing: spacing, content: content)
-            }
+            GlassEffectContainer(spacing: spacing) { HStack(spacing: spacing, content: content) }
         } else {
             HStack(spacing: spacing, content: content)
         }
@@ -130,8 +134,8 @@ struct GlassControlGroup<Content: View>: View {
     }
 }
 
-/// Elevated Bento card with deliberate canvas contrast, soft inner specular rim,
-/// and optional subtle semantic ambient wash inspired by Apple Keynote feature tiles.
+/// Elevated Bento card with deliberate canvas contrast, single-pass ambient shadow,
+/// and optional semantic ambient wash inspired by Apple Keynote feature tiles.
 struct SectionCard<Content: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     var padding: CGFloat = DesignTokens.cardPadding
@@ -139,52 +143,46 @@ struct SectionCard<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
+        let dark = colorScheme == .dark
         let shape = RoundedRectangle(cornerRadius: DesignTokens.cardRadius, style: .continuous)
-        VStack(alignment: .leading, spacing: 0) {
-            content()
-        }
-        .padding(padding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            ZStack {
-                shape.fill(Surface.card)
-                if let accentTint {
-                    shape.fill(
-                        LinearGradient(
-                            colors: [
-                                accentTint.opacity(colorScheme == .dark ? 0.13 : 0.075),
-                                accentTint.opacity(colorScheme == .dark ? 0.03 : 0.015),
-                                .clear
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
+        VStack(alignment: .leading, spacing: 0) { content() }
+            .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                ZStack {
+                    shape.fill(Surface.card)
+                    if let accentTint {
+                        shape.fill(
+                            LinearGradient(
+                                colors: [
+                                    accentTint.opacity(dark ? 0.13 : 0.07),
+                                    accentTint.opacity(dark ? 0.025 : 0.012),
+                                    .clear
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
                         )
-                    )
+                    }
                 }
             }
-        }
-        .overlay {
-            shape.strokeBorder(
-                LinearGradient(
-                    colors: colorScheme == .dark
-                        ? [Color.white.opacity(0.13), Color.white.opacity(0.05)]
-                        : [Color.black.opacity(0.055), Color.black.opacity(0.08)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ),
-                lineWidth: 0.8
+            .overlay {
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: dark
+                            ? [Color.white.opacity(0.12), Color.white.opacity(0.05)]
+                            : [Color.black.opacity(0.055), Color.black.opacity(0.085)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.8
+                )
+            }
+            .shadow(
+                color: dark ? .black.opacity(0.22) : .black.opacity(0.05),
+                radius: dark ? 6 : 7,
+                y: 2.5
             )
-        }
-        .shadow(
-            color: colorScheme == .dark ? .black.opacity(0.22) : .black.opacity(0.045),
-            radius: colorScheme == .dark ? 6 : 8,
-            y: colorScheme == .dark ? 2 : 3
-        )
-        .shadow(
-            color: colorScheme == .dark ? .clear : .black.opacity(0.03),
-            radius: 1.5,
-            y: 0.75
-        )
     }
 }
 
@@ -196,12 +194,215 @@ struct BentoIconBadge<Icon: View>: View {
     @ViewBuilder let icon: () -> Icon
 
     var body: some View {
+        let dark = colorScheme == .dark
         let shape = RoundedRectangle(cornerRadius: size * 0.29, style: .continuous)
         icon()
             .frame(width: size, height: size)
-            .background(tint.opacity(colorScheme == .dark ? 0.20 : 0.12), in: shape)
-            .overlay {
-                shape.strokeBorder(tint.opacity(colorScheme == .dark ? 0.28 : 0.18), lineWidth: 0.6)
+            .background(tint.opacity(dark ? 0.20 : 0.12), in: shape)
+            .overlay { shape.strokeBorder(tint.opacity(dark ? 0.28 : 0.18), lineWidth: 0.6) }
+    }
+}
+
+/// Shared compact status pill used in Overview and Usage page headers.
+struct SummaryPill: View {
+    let text: String
+    var dot: Color? = nil
+    var symbol: String? = nil
+    var tint: Color = .secondary
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if let dot {
+                Circle().fill(dot).frame(width: 6, height: 6)
+            } else if let symbol {
+                Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(tint)
             }
+            Text(verbatim: text).font(.caption.weight(.medium)).foregroundStyle(.primary.opacity(0.78)).lineLimit(1)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 4)
+        .background(Surface.card, in: Capsule())
+        .overlay { Capsule().strokeBorder(tint.opacity(0.22), lineWidth: 0.75) }
+    }
+}
+
+/// Shared show-more / show-less capsule toggle for Bento lists.
+struct ExpandPillButton: View {
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Binding var expanded: Bool
+    let hiddenCount: Int
+
+    var body: some View {
+        Button {
+            withAnimation(reduceMotion ? nil : AppMotion.interactive) { expanded.toggle() }
+        } label: {
+            HStack(spacing: 4) {
+                Text(expanded ? lang.text("Show less") : lang.text("Show %@ more", lang.number(hiddenCount)))
+                    .font(.caption.weight(.medium))
+                Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 9).padding(.vertical, 4)
+            .background(Surface.innerTile, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Shared project Bento tile used in both Overview and Usage pages.
+struct ProjectBentoTile: View {
+    @Environment(\.appLanguage) private var lang
+    let project: Project
+    let connected: Bool
+    let activeCount: Int
+    var showAgents = true
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(connected ? Color.green : Color.secondary.opacity(0.32))
+                        .frame(width: 7, height: 7)
+                    Spacer(minLength: 4)
+                    if showAgents {
+                        HStack(spacing: 4) {
+                            ForEach(Agent.allCases.filter { project.agents.contains($0) }, id: \.self) { agent in
+                                AgentIcon(agent: agent, size: 12)
+                            }
+                        }
+                    } else {
+                        Image(systemName: "chevron.forward")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: project.name)
+                        .font(.callout.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                    Text(lang.text("%@ active", lang.number(activeCount)))
+                        .font(.caption2).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                }
+            }
+            .padding(11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(connected ? Color.green.opacity(0.08) : Surface.innerTile)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(connected ? Color.green.opacity(0.26) : Color.primary.opacity(0.05), lineWidth: 0.85)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(displayPath(project.path))
+    }
+}
+
+/// Shared Circular Quota Ring Gauge used across Overview and Usage pages.
+struct QuotaRingTile: View {
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let label: String
+    let quota: Quota?
+    let tint: Color
+    let now: Date
+    let cached: Bool
+    var diameter: CGFloat = 52
+    var lineWidth: CGFloat = 6
+
+    var body: some View {
+        let expired = quota?.hasEnded(at: now) ?? false
+        let fraction = quota.map { max(0, min(1, $0.remainingPercent / 100.0)) } ?? 0
+        let ringColor: Color = (quota == nil || expired || cached) ? .secondary : tint
+        let tooltip: String = {
+            guard let quota else { return lang.text("Unavailable") }
+            var parts = [quota.remainingLabel(in: lang, at: now, cached: cached), quota.observationLabel(in: lang)]
+            if let reset = quota.resets {
+                parts.append(lang.text(expired ? "Window ended %@" : "Resets %@", lang.timestamp(reset)))
+            }
+            return parts.joined(separator: "\n")
+        }()
+
+        VStack(spacing: 6) {
+            ZStack {
+                Circle().stroke(Color.primary.opacity(0.08), lineWidth: lineWidth)
+                if quota != nil {
+                    Circle()
+                        .trim(from: 0, to: fraction)
+                        .stroke(
+                            AngularGradient(
+                                colors: [ringColor.opacity(0.75), ringColor],
+                                center: .center,
+                                startAngle: .degrees(0),
+                                endAngle: .degrees(360 * max(0.05, fraction))
+                            ),
+                            style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(-90))
+                        .animation(reduceMotion ? nil : AppMotion.gauge, value: fraction)
+                }
+                Text(verbatim: quota.map { lang.percent($0.remainingPercent) } ?? "–")
+                    .font(.system(size: diameter * 0.25, weight: .semibold, design: .rounded)).monospacedDigit()
+                    .foregroundStyle(quota == nil ? Color.secondary : .primary)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+            }
+            .frame(width: diameter, height: diameter)
+
+            VStack(spacing: 1) {
+                Text(verbatim: label)
+                    .font(.caption2.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                if let reset = quota?.resets {
+                    Text(lang.timestamp(reset))
+                        .font(.system(size: 9.5)).foregroundStyle(.secondary)
+                        .lineLimit(1).allowsTightening(true).minimumScaleFactor(0.75)
+                } else {
+                    Text(" ").font(.system(size: 9.5)).hidden()
+                }
+            }
+        }
+        .frame(minWidth: diameter + 16, maxWidth: .infinity)
+        .help(tooltip)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(quota?.remainingLabel(in: lang, at: now, cached: cached) ?? lang.text("Unavailable"))
+    }
+}
+
+/// Shared 7-Day Visual Bar Chart used in Overview and Usage pages.
+struct SevenDayBarChart: View {
+    let activity: TokenActivity
+    let tint: Color
+    var barWidth: CGFloat = 11
+    var maxHeight: CGFloat = 30
+    var spacing: CGFloat = 5
+
+    var body: some View {
+        let days = Array(activity.dates.filter { $0 <= activity.today }.suffix(7))
+        let values = days.map { activity.tokens[$0, default: 0] }
+        let peak = max(1, values.max() ?? 1)
+        HStack(alignment: .bottom, spacing: spacing) {
+            ForEach(Array(values.enumerated()), id: \.offset) { index, count in
+                let ratio = count == 0 ? 0.14 : max(0.22, CGFloat(count) / CGFloat(peak))
+                let isToday = index == values.count - 1
+                RoundedRectangle(cornerRadius: min(4, barWidth * 0.28), style: .continuous)
+                    .fill(
+                        count == 0
+                            ? LinearGradient(colors: [Color.primary.opacity(0.08), Color.primary.opacity(0.08)], startPoint: .top, endPoint: .bottom)
+                            : LinearGradient(
+                                colors: [tint.opacity(isToday ? 1.0 : 0.72), tint.opacity(isToday ? 0.72 : 0.42)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                    )
+                    .frame(width: barWidth, height: max(4, maxHeight * ratio))
+            }
+        }
+        .frame(height: maxHeight, alignment: .bottom)
+        .accessibilityHidden(true)
     }
 }

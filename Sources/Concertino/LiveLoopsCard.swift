@@ -15,7 +15,7 @@ struct LiveLoopsCard: View {
     }
 
     private var handoffs: [ResolvedHandoff] {
-        let byID = Dictionary(uniqueKeysWithValues: store.library.sessions.map { ($0.id, $0) })
+        let byID = store.sessionsByID
         return store.agentLoops.compactMap { record in
             let caller = URL(string: record.callerURI).flatMap(Session.id(from:)).flatMap { byID[$0] }
             let target = record.targetURI.flatMap(URL.init(string:)).flatMap(Session.id(from:)).flatMap { byID[$0] }
@@ -74,26 +74,11 @@ struct LiveLoopsCard: View {
                 }
 
                 if hiddenCount > 0 || (expanded && items.count > 2) {
-                    Button {
-                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
-                            expanded.toggle()
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(expanded ? lang.text("Show less") : lang.text("Show %@ more", lang.number(hiddenCount)))
-                                .font(.caption.weight(.medium))
-                            Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                                .font(.system(size: 9, weight: .semibold))
-                        }
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 9).padding(.vertical, 4)
-                        .background(Surface.innerTile, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
+                    ExpandPillButton(expanded: $expanded, hiddenCount: hiddenCount)
                 }
             }
         }
-        .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: items.map(\.id))
+        .animation(reduceMotion ? nil : AppMotion.interactive, value: items.map(\.id))
     }
 
     private func rows(_ items: [ResolvedHandoff], at now: Date) -> some View {
