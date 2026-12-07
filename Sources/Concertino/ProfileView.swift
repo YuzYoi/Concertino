@@ -468,10 +468,7 @@ struct ProfileView: View {
                         }
                         .font(.caption2).monospacedDigit().lineLimit(1)
                         .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background {
-                            GlassSurface(shape: Capsule(), tint: tint.opacity(0.08))
-                                .allowsHitTesting(false)
-                        }
+                        .glassSurface(Capsule(), tint: tint.opacity(0.12))
                     } else if let peakHour {
                         Text(lang.text("Peak %@", String(format: "%02d:00", peakHour)))
                             .font(.caption).foregroundStyle(.secondary).monospacedDigit()

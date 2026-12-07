@@ -223,10 +223,7 @@ private struct HandoffRow: View {
                 }
             }
             .padding(.horizontal, 8).padding(.vertical, 3.5)
-            .background {
-                GlassSurface(shape: Capsule(), interactive: true)
-                    .allowsHitTesting(false)
-            }
+            .glassSurface(Capsule(), interactive: true)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
