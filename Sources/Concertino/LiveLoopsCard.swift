@@ -37,24 +37,25 @@ struct LiveLoopsCard: View {
             return active + recent
         }()
         let hiddenCount = max(0, items.count - visible.count)
-        return SectionCard(accentTint: activeCount > 0 ? .green : .indigo) {
+        let badgeTint = activeCount > 0 ? AppPalette.emerald : AppPalette.iris
+        return SectionCard(accentTint: badgeTint) {
             VStack(alignment: .leading, spacing: items.isEmpty ? 10 : 12) {
                 HStack(spacing: 8) {
-                    BentoIconBadge(tint: activeCount > 0 ? .green : .indigo) {
+                    BentoIconBadge(tint: badgeTint) {
                         Image(systemName: "arrow.trianglehead.2.clockwise.rotate.90")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(activeCount > 0 ? Color.green : Color.indigo)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(badgeTint)
                     }
                     Text(lang.text("Handoffs")).font(.headline).lineLimit(1)
                     if activeCount > 0 {
                         HStack(spacing: 5) {
-                            PulsingDot(color: .green)
+                            PulsingDot(color: AppPalette.emerald)
                             Text(lang.text("%@ active", lang.number(activeCount)))
                                 .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.green)
+                                .foregroundStyle(AppPalette.emerald)
                         }
                         .padding(.horizontal, 7).padding(.vertical, 2)
-                        .background(Color.green.opacity(0.14), in: Capsule())
+                        .background(AppPalette.emerald.opacity(0.12), in: Capsule())
                     }
                     Spacer(minLength: 6)
                     Text(lang.text(items.isEmpty ? "Idle" : "Last 24 hours"))
@@ -100,11 +101,11 @@ private struct HandoffRow: View {
 
     private var statusColor: Color {
         switch record.phase {
-        case .running: .green
-        case .syncing: .orange
+        case .running: AppPalette.emerald
+        case .syncing: AppPalette.amber
         case .completed: .secondary
-        case .failed: .red
-        case .deliveryUnconfirmed: .orange
+        case .failed: AppPalette.coral
+        case .deliveryUnconfirmed: AppPalette.amber
         }
     }
 
@@ -146,7 +147,7 @@ private struct HandoffRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 if record.phase == .running {
-                    PulsingDot(color: .green)
+                    PulsingDot(color: AppPalette.emerald)
                 } else {
                     Circle().fill(statusColor.opacity(0.85)).frame(width: 6, height: 6)
                 }
@@ -201,11 +202,11 @@ private struct HandoffRow: View {
         .padding(10)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(record.phase.isActive ? Color.green.opacity(0.06) : Surface.innerTile)
+                .fill(record.phase.isActive ? AppPalette.emerald.opacity(0.055) : Surface.innerTile)
         )
         .overlay {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(record.phase.isActive ? Color.green.opacity(0.22) : Color.primary.opacity(0.04), lineWidth: 0.75)
+                .strokeBorder(record.phase.isActive ? AppPalette.emerald.opacity(0.20) : Color.primary.opacity(0.04), lineWidth: 0.75)
         }
     }
 

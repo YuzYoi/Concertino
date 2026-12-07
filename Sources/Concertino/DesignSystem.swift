@@ -134,6 +134,24 @@ struct GlassControlGroup<Content: View>: View {
     }
 }
 
+/// Curated mineral & editorial palette — restrained, high-taste adaptive hues
+/// that feel calm and architectural in both Light and Dark appearances.
+enum AppPalette {
+    private static func dynamic(light: (CGFloat, CGFloat, CGFloat), dark: (CGFloat, CGFloat, CGFloat)) -> Color {
+        Color(nsColor: NSColor(name: nil) {
+            let c = $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: c.0 / 255, green: c.1 / 255, blue: c.2 / 255, alpha: 1)
+        })
+    }
+
+    static let emerald = dynamic(light: (34, 152, 104), dark: (72, 206, 148))
+    static let cobalt  = dynamic(light: (58, 110, 212), dark: (110, 160, 250))
+    static let iris    = dynamic(light: (92, 96, 198),  dark: (144, 148, 244))
+    static let ocean   = dynamic(light: (44, 138, 156), dark: (92, 194, 212))
+    static let amber   = dynamic(light: (198, 122, 26), dark: (240, 170, 76))
+    static let coral   = dynamic(light: (202, 68, 76),  dark: (240, 112, 118))
+}
+
 /// Elevated Bento card with deliberate canvas contrast, single-pass ambient shadow,
 /// and optional semantic ambient wash inspired by Apple Keynote feature tiles.
 struct SectionCard<Content: View>: View {
@@ -155,8 +173,8 @@ struct SectionCard<Content: View>: View {
                         shape.fill(
                             LinearGradient(
                                 colors: [
-                                    accentTint.opacity(dark ? 0.13 : 0.07),
-                                    accentTint.opacity(dark ? 0.025 : 0.012),
+                                    accentTint.opacity(dark ? 0.095 : 0.048),
+                                    accentTint.opacity(dark ? 0.02 : 0.01),
                                     .clear
                                 ],
                                 startPoint: .topLeading,
@@ -170,36 +188,50 @@ struct SectionCard<Content: View>: View {
                 shape.strokeBorder(
                     LinearGradient(
                         colors: dark
-                            ? [Color.white.opacity(0.12), Color.white.opacity(0.05)]
-                            : [Color.black.opacity(0.055), Color.black.opacity(0.085)],
+                            ? [Color.white.opacity(0.11), Color.white.opacity(0.045)]
+                            : [Color.black.opacity(0.05), Color.black.opacity(0.08)],
                         startPoint: .top,
                         endPoint: .bottom
                     ),
-                    lineWidth: 0.8
+                    lineWidth: 0.75
                 )
             }
             .shadow(
-                color: dark ? .black.opacity(0.22) : .black.opacity(0.05),
+                color: dark ? .black.opacity(0.22) : .black.opacity(0.045),
                 radius: dark ? 6 : 7,
                 y: 2.5
             )
     }
 }
 
-/// Soft-tinted rounded-square icon pill for Bento tile headers.
+/// Borderless, softly diffused ambient icon glow that melts seamlessly into the card surface.
 struct BentoIconBadge<Icon: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     let tint: Color
-    var size: CGFloat = 26
+    var size: CGFloat = 24
     @ViewBuilder let icon: () -> Icon
 
     var body: some View {
         let dark = colorScheme == .dark
-        let shape = RoundedRectangle(cornerRadius: size * 0.29, style: .continuous)
-        icon()
-            .frame(width: size, height: size)
-            .background(tint.opacity(dark ? 0.20 : 0.12), in: shape)
-            .overlay { shape.strokeBorder(tint.opacity(dark ? 0.28 : 0.18), lineWidth: 0.6) }
+        ZStack {
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            tint.opacity(dark ? 0.34 : 0.22),
+                            tint.opacity(dark ? 0.12 : 0.065),
+                            .clear
+                        ],
+                        center: .center,
+                        startRadius: 0,
+                        endRadius: size * 0.72
+                    )
+                )
+                .frame(width: size * 1.4, height: size * 1.4)
+                .blur(radius: 3.5)
+            icon()
+        }
+        .frame(width: size, height: size)
     }
 }
 
@@ -264,7 +296,7 @@ struct ProjectBentoTile: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 5) {
                     Circle()
-                        .fill(connected ? Color.green : Color.secondary.opacity(0.32))
+                        .fill(connected ? AppPalette.emerald : Color.secondary.opacity(0.32))
                         .frame(width: 7, height: 7)
                     Spacer(minLength: 4)
                     if showAgents {
@@ -290,11 +322,11 @@ struct ProjectBentoTile: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(connected ? Color.green.opacity(0.08) : Surface.innerTile)
+                    .fill(connected ? AppPalette.emerald.opacity(0.06) : Surface.innerTile)
             )
             .overlay {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(connected ? Color.green.opacity(0.26) : Color.primary.opacity(0.05), lineWidth: 0.85)
+                    .strokeBorder(connected ? AppPalette.emerald.opacity(0.20) : Color.primary.opacity(0.05), lineWidth: 0.75)
             }
             .contentShape(Rectangle())
         }
@@ -375,34 +407,46 @@ struct QuotaRingTile: View {
 
 /// Shared 7-Day Visual Bar Chart used in Overview and Usage pages.
 struct SevenDayBarChart: View {
+    @Environment(\.appLanguage) private var lang
     let activity: TokenActivity
     let tint: Color
-    var barWidth: CGFloat = 11
+    var barWidth: CGFloat? = 11
     var maxHeight: CGFloat = 30
     var spacing: CGFloat = 5
+    var showDayLabels = false
 
     var body: some View {
         let days = Array(activity.dates.filter { $0 <= activity.today }.suffix(7))
         let values = days.map { activity.tokens[$0, default: 0] }
         let peak = max(1, values.max() ?? 1)
         HStack(alignment: .bottom, spacing: spacing) {
-            ForEach(Array(values.enumerated()), id: \.offset) { index, count in
-                let ratio = count == 0 ? 0.14 : max(0.22, CGFloat(count) / CGFloat(peak))
+            ForEach(Array(zip(days, values).enumerated()), id: \.offset) { index, item in
+                let (day, count) = item
+                let ratio = count == 0 ? 0.14 : max(0.20, CGFloat(count) / CGFloat(peak))
                 let isToday = index == values.count - 1
-                RoundedRectangle(cornerRadius: min(4, barWidth * 0.28), style: .continuous)
-                    .fill(
-                        count == 0
-                            ? LinearGradient(colors: [Color.primary.opacity(0.08), Color.primary.opacity(0.08)], startPoint: .top, endPoint: .bottom)
-                            : LinearGradient(
-                                colors: [tint.opacity(isToday ? 1.0 : 0.72), tint.opacity(isToday ? 0.72 : 0.42)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                    )
-                    .frame(width: barWidth, height: max(4, maxHeight * ratio))
+                VStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: barWidth.map { min(4, $0 * 0.28) } ?? 4, style: .continuous)
+                        .fill(
+                            count == 0
+                                ? LinearGradient(colors: [Color.primary.opacity(0.07), Color.primary.opacity(0.07)], startPoint: .top, endPoint: .bottom)
+                                : LinearGradient(
+                                    colors: [tint.opacity(isToday ? 0.92 : 0.66), tint.opacity(isToday ? 0.62 : 0.36)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                        )
+                        .frame(width: barWidth, height: max(4, maxHeight * ratio))
+                        .frame(maxWidth: barWidth == nil ? .infinity : nil)
+                    if showDayLabels {
+                        Text(day.formatted(.dateTime.weekday(.narrow).locale(lang.locale)))
+                            .font(.system(size: 9.5, weight: isToday ? .semibold : .regular))
+                            .foregroundStyle(isToday ? .primary : .tertiary)
+                            .lineLimit(1)
+                    }
+                }
             }
         }
-        .frame(height: maxHeight, alignment: .bottom)
+        .frame(height: showDayLabels ? maxHeight + 16 : maxHeight, alignment: .bottom)
         .accessibilityHidden(true)
     }
 }

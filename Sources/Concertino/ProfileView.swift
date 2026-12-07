@@ -91,48 +91,27 @@ struct ProfileView: View {
 
     private func tokenMetricsCard(_ profile: Profile, now: Date, tint: Color) -> some View {
         let activity = store.activity[agent]
-        let last7Days = activity.map { act in act.dates.filter { $0 <= act.today }.suffix(7) } ?? []
-        let activeDays7 = activity.map { act in last7Days.filter { act.tokens[$0, default: 0] > 0 }.count }
-        let peakEntry = activity?.tokens.max(by: { $0.value < $1.value })
 
         return SectionCard(accentTint: tint) {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 8) {
-                    BentoIconBadge(tint: tint) {
-                        Image(systemName: "chart.bar.fill")
-                            .font(.system(size: 12, weight: .semibold)).foregroundStyle(tint)
-                    }
-                    Text(lang.text("Token activity")).font(.headline).lineLimit(1)
-                    Spacer(minLength: 6)
-                    if let activity {
-                        SevenDayBarChart(activity: activity, tint: tint, barWidth: 10, maxHeight: 24, spacing: 4)
-                    }
-                }
-
-                HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 18) {
                     metric(profile, label: "Today", since: Calendar.current.startOfDay(for: now),
                            through: now, includingStart: true)
-                    Rectangle().fill(Surface.rule).frame(width: 1, height: 38)
+                    Rectangle().fill(Surface.rule).frame(width: 1, height: 42)
                     metric(profile, label: "Last 7 Days", since: now.addingTimeInterval(-7 * 86_400), through: now)
                 }
 
-                Spacer(minLength: 0)
+                Spacer(minLength: 4)
 
-                if let activeDays7, let peakEntry, peakEntry.value > 0 {
-                    Divider().opacity(0.45)
-                    HStack(spacing: 12) {
-                        HStack(spacing: 4) {
-                            Text(lang.text("Active days (7d)")).lineLimit(1)
-                            Text(verbatim: "\(activeDays7)/7").fontWeight(.semibold).foregroundStyle(.primary).monospacedDigit()
-                        }
-                        Spacer(minLength: 6)
-                        HStack(spacing: 4) {
-                            Text(lang.text("Peak day")).lineLimit(1)
-                            Text(verbatim: peakEntry.value.formatted(.number.notation(.compactName).locale(lang.locale)))
-                                .fontWeight(.semibold).foregroundStyle(.primary).monospacedDigit()
-                        }
-                    }
-                    .font(.caption).foregroundStyle(.secondary)
+                if let activity {
+                    SevenDayBarChart(
+                        activity: activity,
+                        tint: tint,
+                        barWidth: nil,
+                        maxHeight: 46,
+                        spacing: 8,
+                        showDayLabels: true
+                    )
                 }
             }
             .frame(maxHeight: .infinity, alignment: .top)
@@ -205,13 +184,13 @@ struct ProfileView: View {
         let shown = Array(sorted.prefix(6))
         let hasConnected = sorted.contains { store.projectLinks[$0.path] == .connected }
 
-        return SectionCard(accentTint: hasConnected ? .green : nil) {
+        return SectionCard(accentTint: hasConnected ? AppPalette.emerald : nil) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    BentoIconBadge(tint: hasConnected ? .green : .secondary) {
+                    BentoIconBadge(tint: hasConnected ? AppPalette.emerald : .secondary) {
                         Image(systemName: "folder.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(hasConnected ? Color.green : Color.secondary)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(hasConnected ? AppPalette.emerald : Color.secondary)
                     }
                     Text(lang.text("Projects")).font(.headline).lineLimit(1)
                     Spacer()
@@ -267,7 +246,7 @@ struct ProfileView: View {
                                             }
                                             if hasLink {
                                                 Label(lang.text("Linked"), systemImage: "link")
-                                                    .font(.caption2.weight(.medium)).foregroundStyle(.blue)
+                                                    .font(.caption2.weight(.medium)).foregroundStyle(AppPalette.cobalt)
                                             }
                                         }
                                     }

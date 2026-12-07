@@ -72,13 +72,13 @@ struct UsageOverview: View {
                     if store.connectedProjectCount > 0 {
                         SummaryPill(
                             text: lang.text("%@ connected", lang.number(store.connectedProjectCount)),
-                            dot: .green, tint: .green
+                            dot: AppPalette.emerald, tint: AppPalette.emerald
                         )
                     }
                     if !store.resolvedPairs.isEmpty {
                         SummaryPill(
                             text: lang.text("%@ linked pairs", lang.number(store.resolvedPairs.count)),
-                            symbol: "link", tint: .blue
+                            symbol: "link", tint: AppPalette.cobalt
                         )
                     }
                 }
@@ -168,11 +168,11 @@ struct UsageOverview: View {
         let pairs = pairsExpanded ? allPairs : Array(allPairs.prefix(2))
         let hiddenCount = max(0, allPairs.count - pairs.count)
 
-        return SectionCard(accentTint: .blue) {
+        return SectionCard(accentTint: AppPalette.cobalt) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    BentoIconBadge(tint: .blue) {
-                        Image(systemName: "link").font(.system(size: 12, weight: .semibold)).foregroundStyle(.blue)
+                    BentoIconBadge(tint: AppPalette.cobalt) {
+                        Image(systemName: "link").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(AppPalette.cobalt)
                     }
                     Text(lang.text("Linked sessions")).font(.headline).lineLimit(1)
                     Spacer()
@@ -265,13 +265,13 @@ struct UsageOverview: View {
         let shown = Array(sortedProjects.prefix(4))
         let connectedCount = store.connectedProjectCount
 
-        return SectionCard(accentTint: connectedCount > 0 ? .green : nil) {
+        return SectionCard(accentTint: connectedCount > 0 ? AppPalette.emerald : nil) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    BentoIconBadge(tint: connectedCount > 0 ? .green : .secondary) {
+                    BentoIconBadge(tint: connectedCount > 0 ? AppPalette.emerald : .secondary) {
                         Image(systemName: "folder.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(connectedCount > 0 ? Color.green : Color.secondary)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(connectedCount > 0 ? AppPalette.emerald : Color.secondary)
                     }
                     Text(lang.text("Projects")).font(.headline).lineLimit(1)
                     Spacer()
@@ -308,7 +308,7 @@ struct UsageOverview: View {
         let location = currentIP?.location(in: lang, quality: quality)?.name
         let latencies = (ipMeasurements?.sites.values.compactMap { $0.reading?.successfulMilliseconds } ?? []).sorted()
         let medianMS = latencies.isEmpty ? nil : latencies[latencies.count / 2]
-        let ipTint: Color = medianMS.map { $0 < 300 ? .green : ($0 < 1000 ? .orange : .red) } ?? .blue
+        let ipTint: Color = medianMS.map { $0 < 300 ? AppPalette.emerald : ($0 < 1000 ? AppPalette.amber : AppPalette.coral) } ?? AppPalette.cobalt
         let latestVPS = vps.servers.first
         let vpsRTT = latestVPS.flatMap { vps.samples[$0.id] }.flatMap { VPSSample.median($0.tcpMilliseconds) }
 
@@ -321,7 +321,7 @@ struct UsageOverview: View {
                 subtitle: [location, quality?.networkType?.rawValue].compactMap { $0 }.joined(separator: " · ").nilIfEmpty ?? currentIP?.ip ?? "—"
             )
             networkKPITile(
-                route: .vps, title: "VPS", symbol: "server.rack", tint: .teal, busy: false,
+                route: .vps, title: "VPS", symbol: "server.rack", tint: AppPalette.ocean, busy: false,
                 value: vpsRTT.map { String(Int($0.rounded())) }, unit: vpsRTT != nil ? "ms" : nil,
                 fallback: latestVPS?.name ?? lang.text("No VPS configured"),
                 monospacedFallback: false,
