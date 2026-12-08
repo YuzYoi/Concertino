@@ -61,7 +61,7 @@ struct UsageOverview: View {
             DetailPageTitle(title: lang.text("Overview"), symbol: Self.symbol)
             Spacer(minLength: 8)
             if store.ready && availableWidth >= 520 {
-                GlassControlGroup(spacing: 8) {
+                HStack(spacing: 8) {
                     if store.connectedProjectCount > 0 {
                         SummaryPill(
                             text: lang.text("%@ connected", lang.number(store.connectedProjectCount)),

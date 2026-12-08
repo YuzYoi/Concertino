@@ -117,57 +117,6 @@ struct GlassSurface<S: InsettableShape>: View {
     }
 }
 
-extension View {
-    /// Applies Liquid Glass directly to the view itself so macOS 26 renders foreground text
-    /// cleanly inside the glass lens (never occluded by a background glass layer).
-    @ViewBuilder
-    func glassSurface<S: InsettableShape>(
-        _ shape: S,
-        tint: Color = .clear,
-        shadowRadius: CGFloat = 0,
-        interactive: Bool = false
-    ) -> some View {
-        self.modifier(GlassSurfaceModifier(shape: shape, tint: tint, shadowRadius: shadowRadius, interactive: interactive))
-    }
-}
-
-private struct GlassSurfaceModifier<S: InsettableShape>: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    let shape: S
-    let tint: Color
-    let shadowRadius: CGFloat
-    let interactive: Bool
-
-    func body(content: Content) -> some View {
-        Group {
-            if reduceTransparency {
-                content
-                    .background(Surface.card, in: shape)
-                    .overlay { shape.strokeBorder(Surface.cardBorder, lineWidth: 1) }
-            } else {
-                #if compiler(>=6.2)
-                if #available(macOS 26, *) {
-                    let base = tint == .clear ? Glass.regular : Glass.regular.tint(tint)
-                    content.glassEffect(interactive ? base.interactive() : base, in: shape)
-                } else {
-                    fallback(content)
-                }
-                #else
-                fallback(content)
-                #endif
-            }
-        }
-        .shadow(color: shadowRadius > 0 ? .black.opacity(0.14) : .clear, radius: shadowRadius, y: shadowRadius > 0 ? 2 : 0)
-    }
-
-    private func fallback(_ content: Content) -> some View {
-        content
-            .background(.regularMaterial, in: shape)
-            .background(tint, in: shape)
-            .overlay { shape.strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.75) }
-    }
-}
-
 /// Groups adjacent L3 glass controls so macOS 26 Liquid Glass merges them seamlessly.
 struct GlassControlGroup<Content: View>: View {
     var spacing: CGFloat = 8
@@ -304,28 +253,31 @@ struct CardIcon: View {
     }
 }
 
-/// Shared compact Liquid Glass status pill used in Overview and Usage headers.
+/// Shared compact flat status pill used in Overview, Usage, and card headers.
 struct SummaryPill: View {
+    @Environment(\.colorScheme) private var colorScheme
     let text: String
     var dot: Color? = nil
     var symbol: String? = nil
     var tint: Color = .secondary
 
     var body: some View {
+        let dark = colorScheme == .dark
         HStack(spacing: 5) {
             if let dot {
                 Circle().fill(dot).frame(width: 6, height: 6)
             } else if let symbol {
                 Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(tint)
             }
-            Text(verbatim: text).font(.caption.weight(.medium)).foregroundStyle(.primary.opacity(0.84)).lineLimit(1)
+            Text(verbatim: text).font(.caption.weight(.medium)).foregroundStyle(.primary.opacity(0.82)).lineLimit(1)
         }
-        .padding(.horizontal, 10).padding(.vertical, 4.5)
-        .glassSurface(Capsule(), tint: tint.opacity(0.12))
+        .padding(.horizontal, 9).padding(.vertical, 4)
+        .background(tint.opacity(dark ? 0.14 : 0.08), in: Capsule())
+        .overlay { Capsule().strokeBorder(tint.opacity(dark ? 0.22 : 0.14), lineWidth: 0.5) }
     }
 }
 
-/// Shared interactive Liquid Glass show-more / show-less capsule toggle for Bento lists.
+/// Shared clean show-more / show-less capsule toggle for Bento lists.
 struct ExpandPillButton: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -343,8 +295,9 @@ struct ExpandPillButton: View {
                     .font(.system(size: 9, weight: .semibold))
             }
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 10).padding(.vertical, 4.5)
-            .glassSurface(Capsule(), interactive: true)
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .background(Surface.innerTile, in: Capsule())
+            .overlay { Capsule().strokeBorder(Surface.rule, lineWidth: 0.5) }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -519,7 +472,8 @@ struct SevenDayBarChart: View {
                             }
                         }
                         .padding(.horizontal, 8).padding(.vertical, 2.5)
-                        .glassSurface(Capsule(), tint: tint.opacity(0.12))
+                        .background(Surface.innerTile, in: Capsule())
+                        .overlay { Capsule().strokeBorder(Surface.rule, lineWidth: 0.5) }
                     } else {
                         Text(lang.text("Last 7 Days")).foregroundStyle(.tertiary)
                     }

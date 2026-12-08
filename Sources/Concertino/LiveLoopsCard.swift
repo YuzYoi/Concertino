@@ -106,8 +106,9 @@ struct LiveLoopsCard: View {
                             .font(.system(size: 8.5, weight: .bold)).foregroundStyle(.tertiary)
                         AgentIcon(agent: quickDirection.targetAgent, size: 12)
                     }
-                    .padding(.horizontal, 9).padding(.vertical, 5)
-                    .glassSurface(Capsule(), interactive: true)
+                    .padding(.horizontal, 9).padding(.vertical, 4.5)
+                    .background(Surface.innerTile, in: Capsule())
+                    .overlay { Capsule().strokeBorder(Surface.rule, lineWidth: 0.5) }
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -129,8 +130,9 @@ struct LiveLoopsCard: View {
                             Text(verbatim: project.name).font(.caption2.weight(.medium)).lineLimit(1)
                             Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(.tertiary)
                         }
-                        .padding(.horizontal, 9).padding(.vertical, 5)
-                        .glassSurface(Capsule(), interactive: true)
+                        .padding(.horizontal, 9).padding(.vertical, 4.5)
+                        .background(Surface.innerTile, in: Capsule())
+                        .overlay { Capsule().strokeBorder(Surface.rule, lineWidth: 0.5) }
                     }
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
                 } else {
@@ -153,8 +155,9 @@ struct LiveLoopsCard: View {
                         Text(lang.text("Copy prompt")).font(.caption2.weight(.medium)).lineLimit(1)
                     }
                     .foregroundStyle(.primary.opacity(0.86))
-                    .padding(.horizontal, 9).padding(.vertical, 5)
-                    .glassSurface(Capsule(), tint: AppPalette.iris.opacity(0.10), interactive: true)
+                    .padding(.horizontal, 9).padding(.vertical, 4.5)
+                    .background(AppPalette.iris.opacity(0.10), in: Capsule())
+                    .overlay { Capsule().strokeBorder(AppPalette.iris.opacity(0.20), lineWidth: 0.5) }
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -171,8 +174,9 @@ struct LiveLoopsCard: View {
                         Text(lang.text("Connect a project to enable handoffs"))
                             .font(.caption2.weight(.medium)).foregroundStyle(.primary.opacity(0.84)).lineLimit(1)
                     }
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .glassSurface(Capsule(), tint: AppPalette.emerald.opacity(0.10), interactive: true)
+                    .padding(.horizontal, 10).padding(.vertical, 4.5)
+                    .background(AppPalette.emerald.opacity(0.10), in: Capsule())
+                    .overlay { Capsule().strokeBorder(AppPalette.emerald.opacity(0.20), lineWidth: 0.5) }
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -302,7 +306,8 @@ private struct HandoffRow: View {
                         Image(systemName: "arrow.up.forward.app")
                             .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
                             .frame(width: 22, height: 22)
-                            .glassSurface(Circle(), interactive: true)
+                            .background(Surface.card, in: Circle())
+                            .overlay { Circle().strokeBorder(Surface.rule, lineWidth: 0.5) }
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
@@ -344,7 +349,8 @@ private struct HandoffRow: View {
                 }
             }
             .padding(.horizontal, 8).padding(.vertical, 3.5)
-            .glassSurface(Capsule(), interactive: true)
+            .background(Surface.card, in: Capsule())
+            .overlay { Capsule().strokeBorder(Surface.rule, lineWidth: 0.5) }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
