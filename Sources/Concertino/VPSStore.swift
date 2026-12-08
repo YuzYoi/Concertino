@@ -93,9 +93,6 @@ import ConcertinoCore
             if case .proxy(let routes) = cachedRoutes(for: server, revision: revision) {
                 for route in routes { vpsRouteNames.insert(route.name) }
             }
-            for route in importedRoutes(server, supplementing: nil) {
-                vpsRouteNames.insert(route.name)
-            }
         }
         return applications.compactMap { name, appMap -> ActiveVPNNode? in
             guard !vpsRouteNames.contains(name), !appMap.isEmpty else { return nil }
