@@ -210,10 +210,6 @@ struct UsageOverview: View {
                             }
                             .padding(9)
                             .background(Surface.innerTile, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(Color.primary.opacity(0.045), lineWidth: 0.7)
-                            }
                             .contextMenu {
                                 Button(lang.text("Unlink session")) { store.setLinked(false, between: pair.left, and: pair.right) }
                             }
@@ -237,10 +233,6 @@ struct UsageOverview: View {
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 7).padding(.vertical, 5)
             .background(Surface.card, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.6)
-            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

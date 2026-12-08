@@ -48,7 +48,7 @@ enum Surface {
     static let paper = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.13, alpha: 1) : .white })
     static let rail = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.095, alpha: 1) : NSColor(white: 0.972, alpha: 1) })
     static let selection = Color.primary.opacity(0.072)
-    static let rule = Color.primary.opacity(0.09)
+    static let rule = Color.primary.opacity(0.06)
 }
 
 struct HeaderIconButton<Label: View>: View {
@@ -325,13 +325,6 @@ struct LibraryView: View {
         }
     }
 
-    private struct Arrival: Equatable {
-        let page: Page
-        let offsetX: CGFloat
-        let fadeDepth: Double
-        let duration: TimeInterval
-    }
-
     @Environment(\.appLanguage) private var lang
     let windowControlsCenterY: CGFloat
     @EnvironmentObject private var store: AppStore
@@ -345,7 +338,6 @@ struct LibraryView: View {
     @ViewState private var ipRevision = 0
     @ViewState private var ipMeasurements = IPMeasurements()
     @ObservedObject var vps: VPSStore
-    @ViewState private var arrival: Arrival?
     @FocusState private var searchFocus: Bool
     private let railWidth = DesignTokens.railExpandedWidth
     private let compactRailWidth = DesignTokens.railCompactWidth
@@ -548,7 +540,7 @@ struct LibraryView: View {
                             store.select(.profile(agent))
                         }
                     }
-                    Divider().frame(width: 20).opacity(0.6).padding(.vertical, 4)
+                    Hairline().frame(width: 20).padding(.vertical, 4)
                     RailIconButton(icon: .symbol("folder"),
                                    label: lang.text("Projects"),
                                    selected: projectSelected && !connectedProjects.contains(where: { store.route == .project($0.path) })) {
@@ -567,7 +559,7 @@ struct LibraryView: View {
                                    selected: store.route == .chats && store.trail.isEmpty) {
                         store.select(.chats)
                     }
-                    Divider().frame(width: 20).opacity(0.6).padding(.vertical, 4)
+                    Hairline().frame(width: 20).padding(.vertical, 4)
                     ForEach(NetworkDestination.allCases, id: \.self) { destination in
                         RailIconButton(icon: .symbol(destination.symbol),
                                        label: destination.rawValue,
@@ -678,10 +670,10 @@ struct LibraryView: View {
 
     private func columns(windowWidth: CGFloat) -> some View {
         let activeRailWidth = sidebar ? railWidth : compactRailWidth
-        let detailWidth = max(0, windowWidth - activeRailWidth - 1)
+        let detailWidth = max(0, windowWidth - activeRailWidth - 0.5)
         let headerLeading: CGFloat = sidebar
             ? 20
-            : max(16, collapsedToggleLeading + toggleWidth + 12 - (compactRailWidth + 1))
+            : max(16, collapsedToggleLeading + toggleWidth + 12 - (compactRailWidth + 0.5))
 
         return HStack(spacing: 0) {
             ZStack(alignment: .topLeading) {
@@ -694,7 +686,7 @@ struct LibraryView: View {
                 } else {
                     VStack(spacing: 0) {
                         Color.clear.frame(height: headerHeight)
-                        Divider().opacity(0.45)
+                        Hairline()
                         compactRail
                             .frame(maxHeight: .infinity, alignment: .top)
                             .background(Color.primary.opacity(0.015))
@@ -707,15 +699,13 @@ struct LibraryView: View {
             .frame(width: activeRailWidth)
             .clipped()
 
-            Rectangle()
-                .fill(Surface.rule.opacity(sidebar ? 1 : 0.65))
-                .frame(width: 1)
+            Hairline(axis: .vertical, opacity: sidebar ? 1 : 0.75)
                 .padding(.top, sidebar ? 0 : headerHeight)
                 .background(sidebar ? Color.clear : Surface.canvas)
 
             VStack(spacing: 0) {
                 topHeaderBar(leadingInset: headerLeading)
-                Divider().opacity(0.45)
+                Hairline()
                 detailPane(width: detailWidth)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
@@ -793,36 +783,15 @@ struct LibraryView: View {
     }
 
     private func detailPane(width: CGFloat) -> some View {
-        let activeArrival = arrival?.page == page ? arrival : nil
-        let offsetX = reduceMotion ? 0 : (activeArrival?.offsetX ?? 0)
-        let fadeDepth = reduceMotion ? 0 : (activeArrival?.fadeDepth ?? 0)
-        let duration = activeArrival?.duration ?? 0.13
-        return ZStack {
+        ZStack {
             detail(for: page, width: width)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .id(page)
-                .transition(.identity)
+                .transition(reduceMotion ? .identity : .opacity)
         }
-        .keyframeAnimator(initialValue: 0.0, trigger: arrival) { content, amount in
-            content
-                .offset(x: offsetX * amount)
-                .opacity(1 - fadeDepth * amount)
-        } keyframes: { _ in
-            MoveKeyframe(1.0)
-            LinearKeyframe(0.0, duration: duration,
-                           timingCurve: .bezier(startControlPoint: .init(x: 0.22, y: 1),
-                                                endControlPoint: .init(x: 0.36, y: 1)))
-        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: page)
         .onChange(of: width >= DesignTokens.splitDetailBreakpoint) { _, isSplit in
             store.syncSplitSelection(isSplit: isSplit)
-        }
-        .onChange(of: page) { old, new in
-            let depthChange = new.depth - old.depth
-            if depthChange != 0 {
-                arrival = Arrival(page: new, offsetX: CGFloat(depthChange.signum()) * 12, fadeDepth: 0.12, duration: 0.20)
-            } else {
-                arrival = Arrival(page: new, offsetX: 0, fadeDepth: 0.07, duration: 0.12)
-            }
         }
     }
 

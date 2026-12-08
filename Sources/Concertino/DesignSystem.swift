@@ -205,6 +205,22 @@ enum AppPalette {
     static let coral   = dynamic(light: (210, 74, 82),  dark: (242, 116, 122))
 }
 
+/// Crisp 0.5pt hairline separator that keeps chrome and cards whisper-clean.
+struct Hairline: View {
+    enum Axis { case horizontal, vertical }
+    var axis: Axis = .horizontal
+    var opacity: Double = 1.0
+
+    var body: some View {
+        Rectangle()
+            .fill(Surface.rule.opacity(opacity))
+            .frame(
+                width: axis == .vertical ? 0.5 : nil,
+                height: axis == .horizontal ? 0.5 : nil
+            )
+    }
+}
+
 /// Elevated Bento card with deliberate canvas contrast, single-pass ambient shadow,
 /// and optional semantic ambient wash inspired by Apple Keynote feature tiles.
 struct SectionCard<Content: View>: View {
@@ -226,8 +242,8 @@ struct SectionCard<Content: View>: View {
                         shape.fill(
                             LinearGradient(
                                 colors: [
-                                    accentTint.opacity(dark ? 0.095 : 0.048),
-                                    accentTint.opacity(dark ? 0.02 : 0.01),
+                                    accentTint.opacity(dark ? 0.08 : 0.038),
+                                    accentTint.opacity(dark ? 0.015 : 0.006),
                                     .clear
                                 ],
                                 startPoint: .topLeading,
@@ -239,52 +255,27 @@ struct SectionCard<Content: View>: View {
             }
             .overlay {
                 shape.strokeBorder(
-                    LinearGradient(
-                        colors: dark
-                            ? [Color.white.opacity(0.11), Color.white.opacity(0.045)]
-                            : [Color.black.opacity(0.05), Color.black.opacity(0.08)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 0.75
+                    dark ? Color.white.opacity(0.085) : Color.black.opacity(0.048),
+                    lineWidth: 0.5
                 )
             }
             .shadow(
-                color: dark ? .black.opacity(0.22) : .black.opacity(0.045),
-                radius: dark ? 6 : 7,
-                y: 2.5
+                color: dark ? .black.opacity(0.20) : .black.opacity(0.036),
+                radius: 6,
+                y: 2
             )
     }
 }
 
-/// Borderless, softly diffused ambient icon glow that melts seamlessly into the card surface.
+/// Crisp, un-smudged optical icon frame for Bento tile headers.
 struct BentoIconBadge<Icon: View>: View {
-    @Environment(\.colorScheme) private var colorScheme
     let tint: Color
-    var size: CGFloat = 24
+    var size: CGFloat = 22
     @ViewBuilder let icon: () -> Icon
 
     var body: some View {
-        let dark = colorScheme == .dark
-        ZStack {
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [
-                            tint.opacity(dark ? 0.34 : 0.22),
-                            tint.opacity(dark ? 0.12 : 0.065),
-                            .clear
-                        ],
-                        center: .center,
-                        startRadius: 0,
-                        endRadius: size * 0.72
-                    )
-                )
-                .frame(width: size * 1.4, height: size * 1.4)
-                .blur(radius: 3.5)
-            icon()
-        }
-        .frame(width: size, height: size)
+        icon()
+            .frame(width: size, height: size)
     }
 }
 
@@ -378,8 +369,10 @@ struct ProjectBentoTile: View {
                     .fill(connected ? AppPalette.emerald.opacity(0.06) : Surface.innerTile)
             )
             .overlay {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(connected ? AppPalette.emerald.opacity(0.20) : Color.primary.opacity(0.05), lineWidth: 0.75)
+                if connected {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(AppPalette.emerald.opacity(0.18), lineWidth: 0.5)
+                }
             }
             .contentShape(Rectangle())
         }

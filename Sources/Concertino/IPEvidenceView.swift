@@ -55,12 +55,12 @@ struct IPEvidenceView: View {
                     Text(lang.text(quality.originExplanation)).foregroundStyle(.secondary)
                 }
             }
-            if inline { Divider().opacity(0.45) }
+            if inline { Hairline() }
             section("Routing") {
                 row("BGP · RIPE RIS", quality.route.map { $0.prefix + " · " + $0.origins.map { "AS\($0)" }.joined(separator: ", ") })
                 row("RPKI", authorization)
             }
-            if inline { Divider().opacity(0.45) }
+            if inline { Hairline() }
             section("Risk") {
                 row("IPsum", quality.risk.listings.map { lang.text("List hits: %@", String($0)) }, date: inline ? nil : quality.risk.ipsumPublished)
                 row("Spamhaus DROP", quality.risk.dropped.map { lang.text($0 ? "Listed" : "Not listed") }, date: inline ? nil : quality.risk.dropPublished)

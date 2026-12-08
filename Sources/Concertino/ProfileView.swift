@@ -42,7 +42,14 @@ struct ProfileView: View {
 
                     // Row 2: 52-Week Activity Heatmap
                     SectionCard {
-                        TokenActivityGrid(activity: store.activity[agent] ?? TokenActivity(asOf: now), tint: tint)
+                        let initialGridWidth = availableWidth > 0
+                            ? max(200, min(availableWidth, DesignTokens.profileMaxWidth) - DetailLayout.pageInset * 2 - DesignTokens.cardPadding * 2)
+                            : nil
+                        TokenActivityGrid(
+                            activity: store.activity[agent] ?? TokenActivity(asOf: now),
+                            tint: tint,
+                            initialWidth: initialGridWidth
+                        )
                     }
 
                     // Row 3 & 4: Two independent vertical Bento columns (zero stretched empty voids)
@@ -125,7 +132,7 @@ struct ProfileView: View {
                 HStack(spacing: 18) {
                     metric(profile, label: "Today", since: Calendar.current.startOfDay(for: now),
                            through: now, includingStart: true)
-                    Rectangle().fill(Surface.rule).frame(width: 1, height: 42)
+                    Hairline(axis: .vertical).frame(height: 42)
                     metric(profile, label: "Last 7 Days", since: now.addingTimeInterval(-7 * 86_400), through: now)
                 }
 
@@ -197,7 +204,7 @@ struct ProfileView: View {
                 Spacer(minLength: 0)
 
                 if let latest = quotas.max(by: { $0.observed < $1.observed }) {
-                    Divider().opacity(0.45)
+                    Hairline()
                     HStack(spacing: 8) {
                         Text(verbatim: latest.observationLabel(in: lang))
                             .lineLimit(1).truncationMode(.middle)
@@ -415,7 +422,7 @@ struct ProfileView: View {
                 }
 
                 if !models.isEmpty {
-                    Divider().opacity(0.45)
+                    Hairline()
                     VStack(alignment: .leading, spacing: 6) {
                         Text(lang.text("Models")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                         ForEach(Array(models.prefix(4)), id: \.key) { model, tokens in

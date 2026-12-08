@@ -320,8 +320,10 @@ private struct HandoffRow: View {
                 .fill(record.phase.isActive ? AppPalette.emerald.opacity(0.055) : Surface.innerTile)
         )
         .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(record.phase.isActive ? AppPalette.emerald.opacity(0.20) : Color.primary.opacity(0.04), lineWidth: 0.75)
+            if record.phase.isActive {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(AppPalette.emerald.opacity(0.18), lineWidth: 0.5)
+            }
         }
         .contextMenu {
             if let uri = record.targetURI ?? Optional(record.callerURI) {

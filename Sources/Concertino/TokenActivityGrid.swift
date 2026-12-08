@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import ConcertinoCore
 
@@ -5,9 +6,16 @@ struct TokenActivityGrid: View {
     @Environment(\.self) private var environment
     let activity: TokenActivity
     let tint: Color
-    @ViewState private var width: CGFloat = 26 * ActivityGridLayout.pitch + ActivityGridLayout.labelWidth
-
+    @ViewState private var width: CGFloat
     @ViewState private var page = 0
+    @ViewState private var voiceOverEnabled = NSWorkspace.shared.isVoiceOverEnabled
+
+    init(activity: TokenActivity, tint: Color, initialWidth: CGFloat? = nil) {
+        self.activity = activity
+        self.tint = tint
+        let fallback = 26 * ActivityGridLayout.pitch + ActivityGridLayout.labelWidth
+        _width = ViewState(initialValue: initialWidth.map { max(ActivityGridLayout.side + ActivityGridLayout.labelWidth, $0) } ?? fallback)
+    }
 
     var body: some View {
         let layout = ActivityGridLayout(width: width)
@@ -18,9 +26,15 @@ struct TokenActivityGrid: View {
         let offset = min(currentPage * layout.weeks, maxOffset)
         let calendar = activity.recentWeeks(layout.weeks, endingWeeksAgo: offset)
         ActivityCalendar(activity: calendar, tint: tint, environment: environment, layout: layout,
-                         page: currentPage, lastPage: lastPage, navigate: { page = $0 })
+                         page: currentPage, lastPage: lastPage, voiceOverEnabled: voiceOverEnabled,
+                         navigate: { page = $0 })
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { newWidth in
+                if abs(newWidth - width) > 0.5 { width = newWidth }
+            }
+            .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)) { _ in
+                voiceOverEnabled = NSWorkspace.shared.isVoiceOverEnabled
+            }
     }
 }
 
@@ -49,15 +63,17 @@ private struct ActivityCalendar: View {
     let layout: ActivityGridLayout
     let page: Int
     let lastPage: Int
+    let voiceOverEnabled: Bool
     let navigate: (Int) -> Void
     private let borderStrength: Double
     private let thresholds: [Int]
 
     init(activity: TokenActivity, tint: Color, environment: EnvironmentValues, layout: ActivityGridLayout,
-         page: Int, lastPage: Int, navigate: @escaping (Int) -> Void) {
+         page: Int, lastPage: Int, voiceOverEnabled: Bool, navigate: @escaping (Int) -> Void) {
         self.activity = activity
         self.page = page
         self.lastPage = lastPage
+        self.voiceOverEnabled = voiceOverEnabled
         self.navigate = navigate
         let rgb = tint.resolve(in: environment)
         let luminance = 0.2126 * rgb.linearRed + 0.7152 * rgb.linearGreen + 0.0722 * rgb.linearBlue
@@ -175,7 +191,15 @@ private struct ActivityCalendar: View {
             ActivityHoverOverlay(activity: activity, layout: layout, dayLabel: dayLabel, usageLabel: usageLabel)
         }
         .accessibilityRepresentation {
-            accessibilityGrid
+            if voiceOverEnabled {
+                accessibilityGrid
+            } else {
+                Color.clear
+                    .frame(width: layout.gridWidth, height: layout.gridHeight)
+                    .accessibilityElement()
+                    .accessibilityLabel(lang.text("Daily token usage"))
+                    .accessibilityValue(summary)
+            }
         }
     }
 

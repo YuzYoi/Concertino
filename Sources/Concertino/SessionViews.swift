@@ -146,7 +146,7 @@ struct SessionListView: View {
                 )
                 filterMenu
             }
-            Divider()
+            Hairline()
         }
     }
 
@@ -179,7 +179,7 @@ struct SessionListView: View {
             }
             .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 8)
             .frame(width: listWidth)
-            Rectangle().fill(Surface.rule).frame(width: 1)
+            Hairline(axis: .vertical)
             Group {
                 if let selected {
                     SessionDetail(session: selected).id(selected.id)
@@ -210,7 +210,7 @@ struct SessionListView: View {
                                 .contextMenu {
                                     Button(lang.text("Copy session link")) { store.copy(session.link.absoluteString, feedback: "Session link copied") }
                                 }
-                            Divider()
+                            Hairline()
                         }
                     }
                 }
@@ -311,7 +311,7 @@ struct SessionDetail: View {
                                     .font(.caption).foregroundStyle(.secondary)
                             } else {
                                 ForEach(Array(linked.enumerated()), id: \.element.id) { index, other in
-                                    if index > 0 { Divider().opacity(0.45) }
+                                    if index > 0 { Hairline() }
                                     HStack(spacing: 8) {
                                         Button { store.show(other) } label: { SessionRow(session: other) }.buttonStyle(.plain)
                                         Button { store.setLinked(false, between: session, and: other) } label: {
@@ -334,7 +334,7 @@ struct SessionDetail: View {
                         }
                     }
                 }
-                Divider()
+                Hairline()
                 Text(lang.text("Conversation")).font(.headline)
                 if let readError {
                     Label(lang.diagnostic(readError), systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
