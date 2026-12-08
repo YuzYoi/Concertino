@@ -96,8 +96,8 @@ struct UsageOverview: View {
         return SectionCard(accentTint: tint) {
             VStack(alignment: .leading, spacing: 14) {
                 Button { store.select(.profile(agent), recordHistory: true) } label: {
-                    HStack(spacing: 9) {
-                        BentoIconBadge(tint: tint, size: 28) { AgentIcon(agent: agent, size: 16) }
+                    HStack(spacing: 8) {
+                        AgentIcon(agent: agent, size: 16).frame(width: 18, height: 18)
                         Text(verbatim: agent.name).font(.headline).lineLimit(1)
                         if (agent == .antigravity && store.refreshingGeminiQuota) || (agent == .codex && store.refreshingCodexQuota) {
                             ProgressView().controlSize(.mini)
@@ -165,9 +165,7 @@ struct UsageOverview: View {
         return SectionCard(accentTint: AppPalette.cobalt) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    BentoIconBadge(tint: AppPalette.cobalt) {
-                        Image(systemName: "link").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(AppPalette.cobalt)
-                    }
+                    CardSymbol(name: "link", color: AppPalette.cobalt)
                     Text(lang.text("Linked sessions")).font(.headline).lineLimit(1)
                     Spacer()
                     if !allPairs.isEmpty {
@@ -252,11 +250,7 @@ struct UsageOverview: View {
         return SectionCard(accentTint: AppPalette.emerald) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    BentoIconBadge(tint: AppPalette.emerald) {
-                        Image(systemName: "folder.fill")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(AppPalette.emerald)
-                    }
+                    CardSymbol(name: "folder", color: AppPalette.emerald)
                     Text(lang.text("Projects")).font(.headline).lineLimit(1)
                     Spacer()
                     Text(lang.number(store.library.projects.count))
@@ -322,29 +316,30 @@ struct UsageOverview: View {
     ) -> some View {
         Button { store.select(route, recordHistory: true) } label: {
             SectionCard(padding: 13, accentTint: tint) {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 7) {
-                        BentoIconBadge(tint: tint, size: 24) {
-                            Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(tint)
-                        }
+                        CardSymbol(name: symbol, color: tint)
                         Text(verbatim: title).font(.callout.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
                         Spacer(minLength: 4)
                         if busy { ProgressView().controlSize(.mini) }
                         else { Image(systemName: "chevron.forward").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary) }
                     }
-                    if let value {
-                        HStack(alignment: .firstTextBaseline, spacing: 3) {
-                            Text(verbatim: value)
-                                .font(.system(size: 24, weight: .semibold, design: .rounded)).monospacedDigit()
-                                .foregroundStyle(route == .ip ? tint : .primary)
-                            if let unit { Text(verbatim: unit).font(.caption2).foregroundStyle(.secondary) }
+                    Group {
+                        if let value {
+                            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                                Text(verbatim: value)
+                                    .font(.system(size: 24, weight: .semibold, design: .rounded)).monospacedDigit()
+                                    .foregroundStyle(route == .ip ? tint : .primary)
+                                if let unit { Text(verbatim: unit).font(.caption2).foregroundStyle(.secondary) }
+                            }
+                        } else {
+                            Text(verbatim: fallback)
+                                .font(monospacedFallback ? .system(.callout, design: .monospaced).weight(.semibold) : .callout.weight(.semibold))
+                                .foregroundStyle(monospacedFallback ? .primary : .secondary)
+                                .lineLimit(1).truncationMode(.middle)
                         }
-                    } else {
-                        Text(verbatim: fallback)
-                            .font(monospacedFallback ? .system(.callout, design: .monospaced).weight(.semibold) : .callout.weight(.medium))
-                            .foregroundStyle(monospacedFallback ? .primary : .secondary)
-                            .lineLimit(1).truncationMode(.middle)
                     }
+                    .frame(height: 30, alignment: .leading)
                     Text(verbatim: subtitle)
                         .font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }

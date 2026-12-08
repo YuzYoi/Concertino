@@ -267,15 +267,30 @@ struct SectionCard<Content: View>: View {
     }
 }
 
-/// Crisp, un-smudged optical icon frame for Bento tile headers.
+/// Crisp, unified optical icon frame for all Bento card headers (one consistent outline family).
 struct BentoIconBadge<Icon: View>: View {
     let tint: Color
-    var size: CGFloat = 22
+    var size: CGFloat = 18
     @ViewBuilder let icon: () -> Icon
 
     var body: some View {
         icon()
             .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Standardized card header SF Symbol (14pt medium outline) so every card icon matches in weight and scale.
+struct CardSymbol: View {
+    let name: String
+    let color: Color
+
+    var body: some View {
+        Image(systemName: name)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(color)
+            .frame(width: 18, height: 18)
+            .accessibilityHidden(true)
     }
 }
 

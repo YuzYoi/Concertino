@@ -174,10 +174,7 @@ struct ProfileView: View {
         return SectionCard(accentTint: tint) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    BentoIconBadge(tint: tint) {
-                        Image(systemName: "gauge.with.dots.needle.67percent")
-                            .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(tint)
-                    }
+                    CardSymbol(name: "gauge.medium", color: tint)
                     Text(lang.text("Usage windows")).font(.headline).lineLimit(1)
                     if refreshing { ProgressView().controlSize(.mini) }
                     Spacer(minLength: 6)
@@ -233,10 +230,7 @@ struct ProfileView: View {
         return SectionCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    BentoIconBadge(tint: tint) {
-                        Image(systemName: showRecentSessions ? "clock.fill" : "flame.fill")
-                            .font(.system(size: 12, weight: .semibold)).foregroundStyle(tint)
-                    }
+                    CardSymbol(name: showRecentSessions ? "clock" : "flame", color: tint)
                     Text(lang.text(showRecentSessions ? "Recent sessions" : "Top sessions"))
                         .font(.headline).lineLimit(1)
                     Spacer(minLength: 6)
@@ -312,10 +306,7 @@ struct ProfileView: View {
         return SectionCard(accentTint: AppPalette.emerald) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    BentoIconBadge(tint: AppPalette.emerald) {
-                        Image(systemName: "folder.fill")
-                            .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(AppPalette.emerald)
-                    }
+                    CardSymbol(name: "folder", color: AppPalette.emerald)
                     Text(lang.text("Usage by project")).font(.headline).lineLimit(1)
                     Spacer()
                     Text(lang.text("Last 7 Days")).font(.caption2).foregroundStyle(.tertiary)
@@ -377,10 +368,7 @@ struct ProfileView: View {
         return SectionCard {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    BentoIconBadge(tint: AppPalette.iris) {
-                        Image(systemName: "chart.pie.fill")
-                            .font(.system(size: 12, weight: .semibold)).foregroundStyle(AppPalette.iris)
-                    }
+                    CardSymbol(name: "chart.pie", color: AppPalette.iris)
                     Text(lang.text("Token breakdown")).font(.headline).lineLimit(1)
                     Spacer(minLength: 6)
                     if let hitRate = breakdown.cacheHitRate {
@@ -454,10 +442,7 @@ struct ProfileView: View {
         return SectionCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    BentoIconBadge(tint: AppPalette.ocean) {
-                        Image(systemName: "clock.badge.checkmark")
-                            .font(.system(size: 12, weight: .semibold)).foregroundStyle(AppPalette.ocean)
-                    }
+                    CardSymbol(name: "chart.bar", color: AppPalette.ocean)
                     Text(lang.text("Hourly rhythm")).font(.headline).lineLimit(1)
                     Spacer(minLength: 6)
                     if let hour = activeHour, hours.indices.contains(hour) {

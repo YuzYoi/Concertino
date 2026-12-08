@@ -327,3 +327,4 @@
 "Connect a project to enable handoffs" = "連接專案以啟用跨 Agent 交接";
 "Completed · %@s" = "已完成 · %@秒";
 "Open in %@" = "在 %@ 中打開";
+"Clash / VPN" = "Clash / VPN 節點";

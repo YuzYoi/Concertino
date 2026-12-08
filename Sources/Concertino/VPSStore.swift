@@ -78,11 +78,47 @@ import ConcertinoCore
         restartMonitor()
     }
 
+    struct ActiveVPNNode: Identifiable {
+        let name: String
+        let apps: [VPSApplicationRate]
+        var download: Double { apps.reduce(0) { $0 + $1.rate.download } }
+        var upload: Double { apps.reduce(0) { $0 + $1.rate.upload } }
+        var id: String { name }
+    }
+
+    func activeVPNNodes(in applications: [String: [String: VPSByteRate]]?, revision: VPSRouteProfileRevision?) -> [ActiveVPNNode] {
+        guard let applications, !applications.isEmpty else { return [] }
+        var vpsRouteNames: Set<String> = []
+        for server in servers {
+            if case .proxy(let routes) = cachedRoutes(for: server, revision: revision) {
+                for route in routes { vpsRouteNames.insert(route.name) }
+            }
+            for route in importedRoutes(server, supplementing: nil) {
+                vpsRouteNames.insert(route.name)
+            }
+        }
+        return applications.compactMap { name, appMap -> ActiveVPNNode? in
+            guard !vpsRouteNames.contains(name), !appMap.isEmpty else { return nil }
+            let apps = appMap.map { VPSApplicationRate(bundlePath: $0.key, rate: $0.value) }
+                .sorted { lhs, rhs in
+                    let l = lhs.rate.download + lhs.rate.upload
+                    let r = rhs.rate.download + rhs.rate.upload
+                    return l == r ? lhs.bundlePath < rhs.bundlePath : l > r
+                }
+            return ActiveVPNNode(name: name, apps: apps)
+        }
+        .sorted { lhs, rhs in
+            let l = lhs.download + lhs.upload
+            let r = rhs.download + rhs.upload
+            return l == r ? lhs.name < rhs.name : l > r
+        }
+    }
+
     private func restartMonitor() {
         monitor?.cancel()
         if traffic.applications != nil { traffic.applications = nil }
         if !traffic.connections.isEmpty { traffic.connections = [:] }
-        guard pageVisible, testing == nil, !servers.isEmpty else { monitor = nil; return }
+        guard pageVisible, testing == nil else { monitor = nil; return }
         monitor = Task { await sampleTraffic(servers) }
     }
 
@@ -119,7 +155,7 @@ import ConcertinoCore
                 previousApps = nil
                 missedAppPolls = 0
             }
-            let snapshot = await VPSDiagnostics.connections(to: peers)
+            let snapshot: VPSSocketSnapshot? = peers.isEmpty ? nil : await VPSDiagnostics.connections(to: peers)
             guard !Task.isCancelled else { return }
             let apps = await VPSDiagnostics.applicationConnections(sockets: snapshot)
             guard !Task.isCancelled else { return }

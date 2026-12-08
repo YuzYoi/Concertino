@@ -56,11 +56,7 @@ struct LiveLoopsCard: View {
         return SectionCard(accentTint: badgeTint) {
             VStack(alignment: .leading, spacing: 11) {
                 HStack(spacing: 8) {
-                    BentoIconBadge(tint: badgeTint) {
-                        Image(systemName: "arrow.trianglehead.2.clockwise.rotate.90")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(badgeTint)
-                    }
+                    CardSymbol(name: "arrow.triangle.2.circlepath", color: badgeTint)
                     Text(lang.text("Handoffs")).font(.headline).lineLimit(1)
                     if activeCount > 0 {
                         SummaryPill(
