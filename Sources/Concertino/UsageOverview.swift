@@ -165,7 +165,7 @@ struct UsageOverview: View {
         return SectionCard(accentTint: AppPalette.cobalt) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    CardSymbol(name: "link", color: AppPalette.cobalt)
+                    CardIcon(kind: .links, color: AppPalette.cobalt)
                     Text(lang.text("Linked sessions")).font(.headline).lineLimit(1)
                     Spacer()
                     if !allPairs.isEmpty {
@@ -250,7 +250,7 @@ struct UsageOverview: View {
         return SectionCard(accentTint: AppPalette.emerald) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    CardSymbol(name: "folder", color: AppPalette.emerald)
+                    CardIcon(kind: .projects, color: AppPalette.emerald)
                     Text(lang.text("Projects")).font(.headline).lineLimit(1)
                     Spacer()
                     Text(lang.number(store.library.projects.count))
@@ -293,14 +293,14 @@ struct UsageOverview: View {
 
         return HStack(spacing: 12) {
             networkKPITile(
-                route: .ip, title: "IPv4", symbol: "globe", tint: ipTint, busy: checkingIP,
+                route: .ip, title: "IPv4", icon: .ip, tint: ipTint, busy: checkingIP,
                 value: medianMS.map(String.init), unit: medianMS != nil ? "ms" : nil,
                 fallback: currentIP?.ip ?? lang.text(checkingIP ? "Checking network" : "Open IP to check"),
                 monospacedFallback: currentIP != nil,
                 subtitle: [location, quality?.networkType?.rawValue].compactMap { $0 }.joined(separator: " · ").nilIfEmpty ?? currentIP?.ip ?? "—"
             )
             networkKPITile(
-                route: .vps, title: "VPS", symbol: "server.rack", tint: AppPalette.ocean, busy: false,
+                route: .vps, title: "VPS", icon: .vps, tint: AppPalette.ocean, busy: false,
                 value: vpsRTT.map { String(Int($0.rounded())) }, unit: vpsRTT != nil ? "ms" : nil,
                 fallback: latestVPS?.name ?? lang.text("No VPS configured"),
                 monospacedFallback: false,
@@ -311,14 +311,14 @@ struct UsageOverview: View {
     }
 
     private func networkKPITile(
-        route: Route, title: String, symbol: String, tint: Color, busy: Bool,
+        route: Route, title: String, icon: CardIcon.Kind, tint: Color, busy: Bool,
         value: String?, unit: String?, fallback: String, monospacedFallback: Bool, subtitle: String
     ) -> some View {
         Button { store.select(route, recordHistory: true) } label: {
             SectionCard(padding: 13, accentTint: tint) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 7) {
-                        CardSymbol(name: symbol, color: tint)
+                        CardIcon(kind: icon, color: tint)
                         Text(verbatim: title).font(.callout.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
                         Spacer(minLength: 4)
                         if busy { ProgressView().controlSize(.mini) }

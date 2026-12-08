@@ -267,7 +267,7 @@ private struct ActiveVPNCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                CardSymbol(name: "network", color: AppPalette.ocean)
+                CardIcon(kind: .vpn, color: AppPalette.ocean)
                 Text(lang.text("Clash / VPN")).font(.headline).lineLimit(1)
                 SummaryPill(
                     text: lang.text("%@ active", lang.number(nodes.count)),

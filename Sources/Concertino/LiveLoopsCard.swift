@@ -56,7 +56,7 @@ struct LiveLoopsCard: View {
         return SectionCard(accentTint: badgeTint) {
             VStack(alignment: .leading, spacing: 11) {
                 HStack(spacing: 8) {
-                    CardSymbol(name: "arrow.triangle.2.circlepath", color: badgeTint)
+                    CardIcon(kind: .handoffs, color: badgeTint)
                     Text(lang.text("Handoffs")).font(.headline).lineLimit(1)
                     if activeCount > 0 {
                         SummaryPill(

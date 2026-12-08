@@ -174,7 +174,7 @@ struct ProfileView: View {
         return SectionCard(accentTint: tint) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    CardSymbol(name: "gauge.medium", color: tint)
+                    CardIcon(kind: .windows, color: tint)
                     Text(lang.text("Usage windows")).font(.headline).lineLimit(1)
                     if refreshing { ProgressView().controlSize(.mini) }
                     Spacer(minLength: 6)
@@ -230,7 +230,7 @@ struct ProfileView: View {
         return SectionCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    CardSymbol(name: showRecentSessions ? "clock" : "flame", color: tint)
+                    CardIcon(kind: showRecentSessions ? .recent : .topSessions, color: tint)
                     Text(lang.text(showRecentSessions ? "Recent sessions" : "Top sessions"))
                         .font(.headline).lineLimit(1)
                     Spacer(minLength: 6)
@@ -306,7 +306,7 @@ struct ProfileView: View {
         return SectionCard(accentTint: AppPalette.emerald) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    CardSymbol(name: "folder", color: AppPalette.emerald)
+                    CardIcon(kind: .projects, color: AppPalette.emerald)
                     Text(lang.text("Usage by project")).font(.headline).lineLimit(1)
                     Spacer()
                     Text(lang.text("Last 7 Days")).font(.caption2).foregroundStyle(.tertiary)
@@ -368,7 +368,7 @@ struct ProfileView: View {
         return SectionCard {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    CardSymbol(name: "chart.pie", color: AppPalette.iris)
+                    CardIcon(kind: .breakdown, color: AppPalette.iris)
                     Text(lang.text("Token breakdown")).font(.headline).lineLimit(1)
                     Spacer(minLength: 6)
                     if let hitRate = breakdown.cacheHitRate {
@@ -442,7 +442,7 @@ struct ProfileView: View {
         return SectionCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    CardSymbol(name: "chart.bar", color: AppPalette.ocean)
+                    CardIcon(kind: .rhythm, color: AppPalette.ocean)
                     Text(lang.text("Hourly rhythm")).font(.headline).lineLimit(1)
                     Spacer(minLength: 6)
                     if let hour = activeHour, hours.indices.contains(hour) {
