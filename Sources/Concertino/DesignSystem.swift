@@ -267,122 +267,40 @@ struct SectionCard<Content: View>: View {
     }
 }
 
-/// Unified, minimalist geometric icon family drawn on a single 16×16 grid with identical
-/// 1.45pt round-cap / round-join stroke weight and 2–3-stroke simplicity across every card.
+/// Optically hinted SF Symbols card header icon using uniform 13.5pt medium weight
+/// and hierarchical rendering so every card header shares crisp native macOS refinement.
 struct CardIcon: View {
     enum Kind {
         case projects, links, handoffs, ip, vps, vpn
         case windows, topSessions, recent, breakdown, rhythm
+
+        var symbolName: String {
+            switch self {
+            case .projects: "folder"
+            case .links: "link"
+            case .handoffs: "arrow.left.arrow.right"
+            case .ip: "globe"
+            case .vps: "server.rack"
+            case .vpn: "network"
+            case .windows: "gauge.with.needle"
+            case .topSessions: "flame"
+            case .recent: "clock"
+            case .breakdown: "chart.pie"
+            case .rhythm: "waveform"
+            }
+        }
     }
 
     let kind: Kind
     let color: Color
 
     var body: some View {
-        Canvas { ctx, size in
-            let s = min(size.width, size.height) / 16.0
-            var path = Path()
-            switch kind {
-            case .projects:
-                // Clean minimalist folder
-                path.move(to: CGPoint(x: 2.0 * s, y: 4.5 * s))
-                path.addLine(to: CGPoint(x: 6.2 * s, y: 4.5 * s))
-                path.addLine(to: CGPoint(x: 7.7 * s, y: 6.2 * s))
-                path.addLine(to: CGPoint(x: 13.4 * s, y: 6.2 * s))
-                path.addQuadCurve(to: CGPoint(x: 14.4 * s, y: 7.2 * s), control: CGPoint(x: 14.4 * s, y: 6.2 * s))
-                path.addLine(to: CGPoint(x: 14.4 * s, y: 12.2 * s))
-                path.addQuadCurve(to: CGPoint(x: 13.0 * s, y: 13.5 * s), control: CGPoint(x: 14.4 * s, y: 13.5 * s))
-                path.addLine(to: CGPoint(x: 3.0 * s, y: 13.5 * s))
-                path.addQuadCurve(to: CGPoint(x: 1.6 * s, y: 12.2 * s), control: CGPoint(x: 1.6 * s, y: 13.5 * s))
-                path.addLine(to: CGPoint(x: 1.6 * s, y: 5.8 * s))
-                path.addQuadCurve(to: CGPoint(x: 2.0 * s, y: 4.5 * s), control: CGPoint(x: 1.6 * s, y: 4.5 * s))
-
-            case .links:
-                // Two interlocking minimalist capsules
-                path.addRoundedRect(in: CGRect(x: 1.6 * s, y: 5.8 * s, width: 7.4 * s, height: 4.4 * s), cornerSize: CGSize(width: 2.2 * s, height: 2.2 * s))
-                path.addRoundedRect(in: CGRect(x: 7.0 * s, y: 5.8 * s, width: 7.4 * s, height: 4.4 * s), cornerSize: CGSize(width: 2.2 * s, height: 2.2 * s))
-
-            case .handoffs:
-                // Two balanced opposing swap arrows
-                path.move(to: CGPoint(x: 2.4 * s, y: 6.0 * s))
-                path.addLine(to: CGPoint(x: 13.6 * s, y: 6.0 * s))
-                path.move(to: CGPoint(x: 10.8 * s, y: 3.4 * s))
-                path.addLine(to: CGPoint(x: 13.6 * s, y: 6.0 * s))
-                path.addLine(to: CGPoint(x: 10.8 * s, y: 8.6 * s))
-
-                path.move(to: CGPoint(x: 13.6 * s, y: 10.6 * s))
-                path.addLine(to: CGPoint(x: 2.4 * s, y: 10.6 * s))
-                path.move(to: CGPoint(x: 5.2 * s, y: 8.0 * s))
-                path.addLine(to: CGPoint(x: 2.4 * s, y: 10.6 * s))
-                path.addLine(to: CGPoint(x: 5.2 * s, y: 13.2 * s))
-
-            case .ip:
-                // Minimalist 3-stroke globe (circle + equator + meridian)
-                path.addEllipse(in: CGRect(x: 2.0 * s, y: 2.0 * s, width: 12.0 * s, height: 12.0 * s))
-                path.addEllipse(in: CGRect(x: 5.3 * s, y: 2.0 * s, width: 5.4 * s, height: 12.0 * s))
-                path.move(to: CGPoint(x: 2.2 * s, y: 8.0 * s))
-                path.addLine(to: CGPoint(x: 13.8 * s, y: 8.0 * s))
-
-            case .vps:
-                // Minimalist 2-tier rounded server stack
-                path.addRoundedRect(in: CGRect(x: 2.0 * s, y: 2.8 * s, width: 12.0 * s, height: 4.2 * s), cornerSize: CGSize(width: 1.6 * s, height: 1.6 * s))
-                path.addRoundedRect(in: CGRect(x: 2.0 * s, y: 9.0 * s, width: 12.0 * s, height: 4.2 * s), cornerSize: CGSize(width: 1.6 * s, height: 1.6 * s))
-
-            case .vpn:
-                // Minimalist shield outline
-                path.move(to: CGPoint(x: 8.0 * s, y: 2.0 * s))
-                path.addLine(to: CGPoint(x: 13.4 * s, y: 4.2 * s))
-                path.addLine(to: CGPoint(x: 13.4 * s, y: 8.2 * s))
-                path.addQuadCurve(to: CGPoint(x: 8.0 * s, y: 14.0 * s), control: CGPoint(x: 13.4 * s, y: 11.8 * s))
-                path.addQuadCurve(to: CGPoint(x: 2.6 * s, y: 8.2 * s), control: CGPoint(x: 2.6 * s, y: 11.8 * s))
-                path.addLine(to: CGPoint(x: 2.6 * s, y: 4.2 * s))
-                path.closeSubpath()
-
-            case .windows:
-                // Minimalist open dial arc + clean needle
-                path.addArc(center: CGPoint(x: 8.0 * s, y: 9.0 * s), radius: 5.8 * s,
-                            startAngle: .degrees(145), endAngle: .degrees(35), clockwise: false)
-                path.move(to: CGPoint(x: 8.0 * s, y: 9.0 * s))
-                path.addLine(to: CGPoint(x: 11.2 * s, y: 5.8 * s))
-
-            case .topSessions:
-                // Minimalist 3-bar ascending ranking
-                path.move(to: CGPoint(x: 3.2 * s, y: 13.2 * s))
-                path.addLine(to: CGPoint(x: 3.2 * s, y: 8.4 * s))
-                path.move(to: CGPoint(x: 8.0 * s, y: 13.2 * s))
-                path.addLine(to: CGPoint(x: 8.0 * s, y: 3.0 * s))
-                path.move(to: CGPoint(x: 12.8 * s, y: 13.2 * s))
-                path.addLine(to: CGPoint(x: 12.8 * s, y: 6.2 * s))
-
-            case .recent:
-                // Minimalist clock (circle + L hand)
-                path.addEllipse(in: CGRect(x: 2.0 * s, y: 2.0 * s, width: 12.0 * s, height: 12.0 * s))
-                path.move(to: CGPoint(x: 8.0 * s, y: 4.8 * s))
-                path.addLine(to: CGPoint(x: 8.0 * s, y: 8.2 * s))
-                path.addLine(to: CGPoint(x: 10.6 * s, y: 9.8 * s))
-
-            case .breakdown:
-                // Minimalist donut / pie slice
-                path.addEllipse(in: CGRect(x: 2.0 * s, y: 2.0 * s, width: 12.0 * s, height: 12.0 * s))
-                path.move(to: CGPoint(x: 8.0 * s, y: 2.2 * s))
-                path.addLine(to: CGPoint(x: 8.0 * s, y: 8.0 * s))
-                path.addLine(to: CGPoint(x: 13.8 * s, y: 8.0 * s))
-
-            case .rhythm:
-                // Minimalist pulse / activity wave
-                path.move(to: CGPoint(x: 1.8 * s, y: 8.6 * s))
-                path.addLine(to: CGPoint(x: 4.6 * s, y: 8.6 * s))
-                path.addLine(to: CGPoint(x: 6.6 * s, y: 3.6 * s))
-                path.addLine(to: CGPoint(x: 9.6 * s, y: 12.4 * s))
-                path.addLine(to: CGPoint(x: 11.4 * s, y: 8.6 * s))
-                path.addLine(to: CGPoint(x: 14.2 * s, y: 8.6 * s))
-            }
-            ctx.stroke(path, with: .color(color),
-                       style: StrokeStyle(lineWidth: 1.45, lineCap: .round, lineJoin: .round))
-        }
-        .frame(width: 16, height: 16)
-        .frame(width: 18, height: 18)
-        .accessibilityHidden(true)
+        Image(systemName: kind.symbolName)
+            .symbolRenderingMode(.hierarchical)
+            .font(.system(size: 13.5, weight: .medium))
+            .foregroundStyle(color)
+            .frame(width: 18, height: 18)
+            .accessibilityHidden(true)
     }
 }
 
