@@ -274,3 +274,26 @@ public struct SessionPair: Codable, Hashable, Sendable {
         return id == second ? first : nil
     }
 }
+
+/// A saved link remains manageable while either client's local index is unavailable.
+public struct IndexedSessionPair: Identifiable, Sendable {
+    public let id: SessionPair
+    public let codexID, antigravityID: String
+    public let codex, antigravity: Session?
+    public var updated: Date? { [codex?.updated, antigravity?.updated].compactMap { $0 }.max() }
+    public var project: String? {
+        let a = codex?.roots ?? [], b = antigravity?.roots ?? []
+        return (a.first(where: b.contains) ?? a.first ?? b.first).map { URL(fileURLWithPath: $0).lastPathComponent }
+    }
+
+    public init?(_ pair: SessionPair, sessionsByID: [String: Session]) {
+        let codexFirst = pair.first.hasPrefix("codex/")
+        codexID = codexFirst ? pair.first : pair.second
+        antigravityID = codexFirst ? pair.second : pair.first
+        guard codexID.hasPrefix("codex/"), antigravityID.hasPrefix("antigravity/") else { return nil }
+        id = pair
+        codex = sessionsByID[codexID]
+        antigravity = sessionsByID[antigravityID]
+        guard codex?.allowsStoredLink != false, antigravity?.allowsStoredLink != false else { return nil }
+    }
+}

@@ -1,0 +1,65 @@
+import Foundation
+import os
+#if !CONCERTINO_PORTABLE_TEST
+@testable import Concertino
+#endif
+
+enum IPMeasurementChecks {
+    @MainActor static func exitFreshness() async throws {
+        let measurements = IPMeasurements()
+        func refresh(_ fixture: URLProtocol.Type) async {
+            let config = URLSessionConfiguration.ephemeral
+            config.protocolClasses = [fixture]
+            await measurements.measure(using: URLSession(configuration: config))
+        }
+        await refresh(FirstExit.self)
+        guard let originalDate = measurements.addressVerifiedAt else { throw AppCheckFailure("Missing verified exit date") }
+        try expect(measurements.addresses?.first?.ip == "203.0.113.7", "Unexpected first exit")
+        UnavailableExit.unexpectedHosts.withLock { $0.removeAll() }
+        await refresh(UnavailableExit.self)
+        try expect(measurements.addresses?.first?.ip == "203.0.113.7", "Failed exit query discarded the previous IP")
+        try expect(measurements.addressVerifiedAt == originalDate, "Website results advanced the exit verification timestamp")
+        try expect(measurements.addressCheckFailed && !measurements.isFresh(within: 60), "Failed exit check was marked fresh")
+        try expect(!measurements.sites.isEmpty && measurements.sites.values.allSatisfy { $0.reading != nil },
+                   "Website fixture checks should succeed independently")
+        try expect(measurements.addressStatus(in: .english)?.contains("Last verified") == true, "Missing stale-exit status")
+        let unexpected = UnavailableExit.unexpectedHosts.withLock { $0.sorted() }
+        try expect(unexpected.isEmpty, "Failed exit verification triggered unexpected requests: \(unexpected)")
+        await refresh(SecondExit.self)
+        try expect(measurements.addresses?.first?.ip == "203.0.113.8", "Newly verified exit not published")
+        try expect(!measurements.addressCheckFailed && measurements.isFresh(within: 60), "New verified exit remains stale")
+    }
+}
+
+private class ExitFixture: URLProtocol, @unchecked Sendable {
+    class var address: String? { nil }
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let url = request.url!
+        var code = 503, body = Data()
+        if request.httpMethod == "HEAD" {
+            code = 200
+        } else if url.host == "api-ipv4.ip.sb", let address = Self.address {
+            code = 200
+            body = Data(#"{"ip":"\#(address)","city":"Tokyo","country_code":"JP"}"#.utf8)
+        }
+        let response = HTTPURLResponse(url: url, statusCode: code, httpVersion: "HTTP/1.1", headerFields: [:])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if !body.isEmpty { client?.urlProtocol(self, didLoad: body) }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+private final class FirstExit: ExitFixture, @unchecked Sendable { override class var address: String? { "203.0.113.7" } }
+private final class UnavailableExit: ExitFixture, @unchecked Sendable {
+    static let unexpectedHosts = OSAllocatedUnfairLock(initialState: Set<String>())
+    override func startLoading() {
+        let host = request.url?.host ?? ""
+        if request.httpMethod != "HEAD" && !["ipv4.ping0.cc", "api-ipv4.ip.sb", "api.ipify.org"].contains(host) {
+            _ = Self.unexpectedHosts.withLock { $0.insert(host) }
+        }
+        super.startLoading()
+    }
+}
+private final class SecondExit: ExitFixture, @unchecked Sendable { override class var address: String? { "203.0.113.8" } }

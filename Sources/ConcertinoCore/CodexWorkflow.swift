@@ -172,7 +172,8 @@ public enum CodexWorkflow {
                     return
                 }
                 if ticket.target == nil {
-                    try SessionLinks.set(true, pair: SessionPair(chat.id, ready.native.id), sessions: [chat, ready.native], in: SessionLinks.preferences)
+                    // The user may have unlinked the new chat while Codex was answering.
+                    SessionLinks.updateTitles(sessions: [chat, ready.native], in: SessionLinks.preferences)
                 }
                 let result = AgentTurnStatus(surface: "desktop", status: "completed", requestID: request, callerURI: chat.link.absoluteString,
                     projectPath: ticket.root, uri: ready.native.link.absoluteString, projectID: progress.project, observedModel: progress.model,
@@ -358,10 +359,8 @@ public enum CodexWorkflow {
             }
             // Pair both chats as soon as the new Codex thread is confirmed so Concertino and
             // Codex session hooks immediately see the link while the first turn is still running.
-            if ticket.target == nil {
-                _ = try? SessionLinks.set(true, pair: SessionPair(chat.id, "codex/" + id.uuidString.lowercased()),
-                                          sessions: [chat], in: SessionLinks.preferences)
-            }
+            try SessionLinks.set(true, pair: SessionPair(chat.id, "codex/" + id.uuidString.lowercased()),
+                                 sessions: [chat], in: SessionLinks.preferences)
         }
         guard let target = progress.thread else { throw SourceError.unavailable("Missing Codex thread ID.") }
         if let selectedModel, selectedModel != progress.model { throw SourceError.unavailable("Codex did not select the requested model.") }
@@ -372,6 +371,9 @@ public enum CodexWorkflow {
         var turnParams: Object = ["threadId": target, "input": [["type": "text", "text": ticket.prompt]], "clientUserMessageId": request]
         turnParams["model"] = ticket.model
         turnParams["effort"] = ticket.effort
+        guard linked(target, source: chat) else {
+            throw SourceError.unavailable("Pair this Codex chat with the calling Antigravity chat before retrying this request.")
+        }
         let result = try start("turn/start", turnParams, marking: \.submitting)
         guard let turn = (result["turn"] as? Object)?["id"] as? String else { throw SourceError.unavailable("Codex did not acknowledge the turn.") }
         progress.turn = turn

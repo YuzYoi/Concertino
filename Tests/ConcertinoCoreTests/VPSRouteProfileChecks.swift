@@ -11,9 +11,11 @@ enum VPSRouteProfileChecks {
         let scratch = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: scratch) }
+        try damagedHistory(in: scratch)
         let profile = scratch.appendingPathComponent("clash.yaml")
         let provider = scratch.appendingPathComponent("provider.yaml")
         try """
+        external-controller-unix: /tmp/fixture-custom.sock
         proxy-providers:
           local:
             type: file
@@ -24,7 +26,15 @@ enum VPSRouteProfileChecks {
                                   engine: scratch.appendingPathComponent("unused"), profile: profile)
         let missing = await VPSDiagnostics.routeProfileRevision(probe, after: nil)
         let unchanged = await VPSDiagnostics.routeProfileRevision(probe, after: missing)
-        guard unchanged == missing else { throw Failure("An unchanged profile should keep its revision") }
+        guard unchanged == missing, unchanged.controllerSocket == "/tmp/fixture-custom.sock" else {
+            throw Failure("An unchanged profile should retain its controller socket and revision")
+        }
+        let controllers = VPSDiagnostics.controllerPaths(configured: unchanged.controllerSocket)
+        guard controllers.count == 3, controllers[1] == unchanged.controllerSocket,
+              VPSDiagnostics.controllerPaths(configured: controllers[0]).count == 2,
+              VPSDiagnostics.controllerPaths(configured: "relative.sock").count == 2 else {
+            throw Failure("Live traffic should try the service override, configured socket and temp fallback in that order")
+        }
 
         try "proxies: [{name: First, server: 192.0.2.10, port: 9443, type: anytls}]"
             .write(to: provider, atomically: true, encoding: .utf8)
@@ -57,13 +67,20 @@ enum VPSRouteProfileChecks {
         let wrapper = scratch.appendingPathComponent("probe.rb")
         try """
         require \(String(reflecting: probe.script.path))
-        abort 'Expected one effective endpoint' unless ARGV.length == 6
+        abort 'Expected a discovery request with one effective endpoint' unless ARGV.length == 3 && ARGV.first == 'discover'
         answers = {'gateway.example' => ['203.0.113.99'], 'effective.example' => ['198.51.100.22']}
-        puts JSON.generate(VPSRoutes.routes(ARGV.fetch(1), ARGV.fetch(5), resolver: -> (host) { answers.fetch(host) }))
+        answers['effective.example'] = [] unless File.exist?(File.join(File.dirname(__FILE__), 'dns-ready'))
+        puts JSON.generate(VPSRoutes.route_discovery(ARGV.fetch(1), ARGV.fetch(2), resolver: -> (host) { answers.fetch(host) }))
         """.write(to: wrapper, atomically: true, encoding: .utf8)
         let isolated = VPSRouteProbe(script: wrapper, engine: probe.engine, profile: profile)
         let target = try VPSEndpoint(host: "gateway.example")
-        guard case .proxy(let routes) = await VPSDiagnostics.routes(target, probe: isolated, sshConfiguration: config),
+        let partial = await VPSDiagnostics.routes(target, probe: isolated, sshConfiguration: config)
+        guard case .proxy(let known, true) = partial, known.map(\.name) == ["Effective host"], partial.needsRetry else {
+            throw Failure("A DNS failure must keep working routes visible and mark the result for retry")
+        }
+        try Data().write(to: scratch.appendingPathComponent("dns-ready"))
+        let recovered = await VPSDiagnostics.routes(target, probe: isolated, sshConfiguration: config)
+        guard case .proxy(let routes, false) = recovered, !recovered.needsRetry,
               Set(routes.map(\.name)) == ["Effective host", "Effective hostname"] else {
             throw Failure("Only proxies for the effective SSH HostName should match")
         }
@@ -94,6 +111,33 @@ enum VPSRouteProfileChecks {
         let stopped = await child.value
         guard ran, stopped == nil, cancelledAt.duration(to: .now) < .seconds(3) else {
             throw Failure("Cancelling a running probe should clean up promptly even if it ignores SIGTERM")
+        }
+    }
+
+    private static func damagedHistory(in scratch: URL) throws {
+        let fm = FileManager.default
+        let file = scratch.appendingPathComponent("VPS-tests.json")
+        let sample = ["id": 1, "tcpMilliseconds": []] as [String: Any]
+        let damaged = try JSONSerialization.data(withJSONObject: ["server-A": [sample, ["id": "bad"]], "server-B": [sample]])
+        try damaged.write(to: file)
+        let saved = try VPSHistoryFile.read(at: file)
+        guard saved["server-A"]?.count == 1, saved["server-B"]?.count == 1, try Data(contentsOf: file) == damaged else {
+            throw Failure("Reading a damaged sample should salvage both servers without modifying the source")
+        }
+        try VPSHistoryFile.update(at: file) { log in log["server-C"] = saved["server-B"]; return true }
+        let recovered = try VPSHistoryFile.read(at: file)
+        let backups = try fm.contentsOfDirectory(at: scratch, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("VPS-tests.damaged-") }
+        guard recovered.count == 3, backups.count == 1, try Data(contentsOf: backups[0]) == damaged else {
+            throw Failure("Updating a damaged history must keep healthy samples and an exact copy of the original")
+        }
+        let truncated = Data("{".utf8)
+        try truncated.write(to: file)
+        try VPSHistoryFile.update(at: file) { $0 = saved; return true }
+        let originals = try fm.contentsOfDirectory(at: scratch, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("VPS-tests.damaged-") }.map { try Data(contentsOf: $0) }
+        guard originals.contains(truncated), originals.contains(damaged), try VPSHistoryFile.read(at: file).count == 2 else {
+            throw Failure("A truncated log must be preserved even when none of its entries can be recovered")
         }
     }
 

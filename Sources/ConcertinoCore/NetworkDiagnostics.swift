@@ -236,8 +236,9 @@ public struct VPSSample: Identifiable, Codable, Sendable {
     public var uploadTimeouts: Int?
     public var routes: [VPSRouteReading]?
     public var routeLookupFailed: Bool?
+    public var routeLookupIncomplete: Bool?
     public var routePlan: VPSRoutePlan {
-        routeLookupFailed == true ? .unavailable : VPSRoutePlan(routes: routes ?? [])
+        routeLookupFailed == true ? .unavailable : VPSRoutePlan(routes: routes ?? [], incomplete: routeLookupIncomplete == true)
     }
     public static let attempts = 4
 
@@ -297,15 +298,24 @@ public struct VPSRouteProfileRevision: Equatable, Sendable {
     fileprivate let profile: URL
     fileprivate let stamp: FileStamp?
     fileprivate let providers: [URL: FileStamp?]?
+    public let controllerSocket: String?
 }
 
 public enum VPSRoutePlan: Sendable {
     case ssh
-    case proxy([VPSRouteReading])
+    case proxy([VPSRouteReading], incomplete: Bool = false)
     case unavailable
 
-    init(routes: [VPSRouteReading]) {
-        self = routes.isEmpty ? .ssh : .proxy(routes)
+    init(routes: [VPSRouteReading], incomplete: Bool = false) {
+        self = routes.isEmpty ? (incomplete ? .unavailable : .ssh) : .proxy(routes, incomplete: incomplete)
+    }
+
+    public var needsRetry: Bool {
+        switch self {
+        case .unavailable: true
+        case .proxy(_, let incomplete): incomplete
+        case .ssh: false
+        }
     }
 }
 
@@ -540,25 +550,30 @@ public enum VPSDiagnostics {
         return result
     }
 
-    private static func probeRoutes(_ mode: String, host: String, probe: VPSRouteProbe, timeout: TimeInterval,
-                                    onFlow: (@Sendable (VPSTransferFlow?) -> Void)? = nil) async -> [VPSRouteReading]? {
-        let args = [probe.script.path, mode, probe.profile.path, probe.engine.path, VPSTestTarget.downloadURL, VPSTestTarget.uploadURL, host]
+    private static func measureRoutes(host: String, probe: VPSRouteProbe, timeout: TimeInterval,
+                                      onFlow: @escaping @Sendable (VPSTransferFlow?) -> Void) async -> [VPSRouteReading]? {
+        let args = [probe.script.path, "measure", probe.profile.path, probe.engine.path, VPSTestTarget.downloadURL, VPSTestTarget.uploadURL, host]
         let result = await run("/usr/bin/ruby", args, timeout: timeout, onLine: { line in
             guard let flow = try? JSONDecoder().decode(VPSTransferFlow.self, from: line) else { return false }
-            onFlow?(flow)
+            onFlow(flow)
             return true
         })
-        onFlow?(nil)
+        onFlow(nil)
         guard let (code, output) = result, code == 0,
               let rows = try? JSONDecoder().decode([VPSRouteReading].self, from: Data(output.utf8)) else { return nil }
         return rows.sorted { ($0.kind, $0.name) < ($1.kind, $1.name) }
     }
 
     private static func routePlan(host: String, probe: VPSRouteProbe) async -> VPSRoutePlan {
-        guard let routes = await probeRoutes("list", host: host, probe: probe, timeout: 5) else {
-            return .unavailable
+        struct Discovery: Decodable {
+            let routes: [VPSRouteReading]
+            let incomplete: Bool
         }
-        return VPSRoutePlan(routes: routes)
+        let args = [probe.script.path, "discover", probe.profile.path, host]
+        guard let (code, output) = await run("/usr/bin/ruby", args, timeout: 5), code == 0,
+              let report = try? JSONDecoder().decode(Discovery.self, from: Data(output.utf8)) else { return .unavailable }
+        let rows = report.routes.sorted { ($0.kind, $0.name) < ($1.kind, $1.name) }
+        return VPSRoutePlan(routes: rows, incomplete: report.incomplete)
     }
 
     public static func routes(_ target: VPSEndpoint, probe: VPSRouteProbe) async -> VPSRoutePlan {
@@ -578,20 +593,27 @@ public enum VPSDiagnostics {
     }
 
     public static func routeProfileRevision(_ probe: VPSRouteProbe, after previous: VPSRouteProfileRevision?) async -> VPSRouteProfileRevision {
+        struct ProfileInfo: Decodable {
+            let providers: [String]
+            let controller: String?
+        }
         let stamp = FileStamp(probe.profile)
         let files: [URL]?
-        if let previous, previous.profile == probe.profile, previous.stamp == stamp {
-            files = previous.providers.map { Array($0.keys) }
+        var controller: String?
+        if let previous, previous.profile == probe.profile, previous.stamp == stamp, let providers = previous.providers {
+            files = Array(providers.keys)
+            controller = previous.controllerSocket
         } else if stamp == nil {
             files = []
-        } else if let (code, output) = await run("/usr/bin/ruby", [probe.script.path, "dependencies", probe.profile.path], timeout: 5),
-                  code == 0, let paths = try? JSONDecoder().decode([String].self, from: Data(output.utf8)) {
-            files = paths.map { URL(fileURLWithPath: $0) }
+        } else if let (code, output) = await run("/usr/bin/ruby", [probe.script.path, "profile-info", probe.profile.path], timeout: 5),
+                  code == 0, let info = try? JSONDecoder().decode(ProfileInfo.self, from: Data(output.utf8)) {
+            files = info.providers.map { URL(fileURLWithPath: $0) }
+            controller = info.controller
         } else {
             files = nil
         }
         let providers = files.map { Dictionary(uniqueKeysWithValues: Set($0).map { ($0, FileStamp($0)) }) }
-        return VPSRouteProfileRevision(profile: probe.profile, stamp: stamp, providers: providers)
+        return VPSRouteProfileRevision(profile: probe.profile, stamp: stamp, providers: providers, controllerSocket: controller)
     }
 
     public static func test(_ target: VPSEndpoint, probe: VPSRouteProbe? = nil,
@@ -618,12 +640,13 @@ public enum VPSDiagnostics {
             case .unavailable:
                 return VPSSample(id: date, pingLoss: packets?.loss, tcpMilliseconds: [], downloadMbps: nil, uploadMbps: nil,
                                  transferIssue: nil, testTarget: VPSTestTarget.host, ping: packets, routeLookupFailed: true)
-            case .proxy(let paths):
-                let readings = await probeRoutes("measure", host: host, probe: probe, timeout: Double(paths.count * VPSSample.attempts * 32 + 20), onFlow: onFlow)
+            case .proxy(let paths, let incomplete):
+                let readings = await measureRoutes(host: host, probe: probe, timeout: Double(paths.count * VPSSample.attempts * 32 + 20), onFlow: onFlow)
                 let hasMeasurements = readings?.contains { !($0.downloads ?? []).isEmpty || !($0.uploads ?? []).isEmpty } == true
                 return VPSSample(id: date, pingLoss: packets?.loss, tcpMilliseconds: [], downloadMbps: nil, uploadMbps: nil,
                                  transferIssue: hasMeasurements ? nil : "The configured proxy routes could not be tested.",
-                                 testTarget: VPSTestTarget.host, ping: packets, routes: readings?.isEmpty == false ? readings : paths)
+                                 testTarget: VPSTestTarget.host, ping: packets, routes: readings?.isEmpty == false ? readings : paths,
+                                 routeLookupIncomplete: incomplete ? true : nil)
             case .ssh:
                 break
             }

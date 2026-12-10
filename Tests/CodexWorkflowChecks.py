@@ -1,6 +1,7 @@
 """Exercise the Antigravity-to-Codex MCP path inside WorkflowChecks' private fixture."""
 import json
 import os
+import plistlib
 import subprocess
 import sys
 import time
@@ -177,6 +178,15 @@ def fake_app_server():
                     (home / "lose-ack").unlink()
                     return
                 if len(state["turns"]) == 1:
+                    hold = home / "hold-first-reply"
+                    if hold.exists():
+                        (home / "first-turn-sent").touch()
+                        for _ in range(200):
+                            if not hold.exists():
+                                break
+                            time.sleep(.05)
+                        else:
+                            raise AssertionError("Timed out waiting for unlink during the first turn")
                     time.sleep(0.35)
                     send(event)
                     event = None
@@ -205,7 +215,9 @@ def check_reverse(exe, env, home, project, source_uri):
         return json.loads(p.stdout)
 
     def call(tool, args, expected_error=False):
-        reply = request("tools/call", {"name": tool, "arguments": args})["result"]
+        frame = request("tools/call", {"name": tool, "arguments": args})
+        assert "result" in frame, (tool, frame.get("error"))
+        reply = frame["result"]
         diag = home / "fake-codex-error"
         assert bool(reply.get("isError")) == expected_error, (reply, diag.read_text() if diag.exists() else "")
         payload = reply["content"][0]["text"]
@@ -377,6 +389,43 @@ def check_reverse(exe, env, home, project, source_uri):
     denied = call(resume, dict(follow, request_id=str(uuid.uuid4()), prompt="Request test approval"), expected_error=True)
     assert "user interaction" in denied and uri in denied, denied
     assert len(json.loads(state_file.read_text())["turns"]) == len(state["turns"])
+
+    # Hold the first turn of a second new conversation after the early link is visible.
+    state_file.unlink()
+    hold = home / "hold-first-reply"
+    hold.touch()
+    new_request = dict(implicit, request_id=str(uuid.uuid4()))
+    try:
+        assert call(create, dict(new_request, wait_seconds=0))["status"] == "running"
+        for _ in range(120):
+            if (home / "first-turn-sent").exists():
+                break
+            time.sleep(.05)
+        else:
+            raise AssertionError("First Codex turn was never dispatched")
+        new_thread = json.loads(state_file.read_text())["id"]
+        new_uri = "concertino://session/codex/" + new_thread
+        assert new_uri in [p["uri"] for p in call("linked_sessions", {"uri": source_uri})]
+        # Write only the pair key of WorkflowChecks' unique fixture defaults domain.
+        bundle_info = plistlib.loads((exe.parents[1] / "Info.plist").read_bytes())
+        domain = bundle_info["CFBundleIdentifier"]
+        assert domain.startswith("io.github.idealstarry.concertino.check.")
+        stored = plistlib.loads(subprocess.check_output(["/usr/bin/defaults", "export", domain, "-"], env=env))
+        pairs = json.loads(stored["sessionPairs"])
+        remaining = [pair for pair in pairs if {pair["first"], pair["second"]} !=
+                     {"antigravity/" + source_id, "codex/" + new_thread}]
+        assert len(remaining) == len(pairs) - 1
+        subprocess.run(["/usr/bin/defaults", "write", domain, "sessionPairs", "-data",
+                        json.dumps(remaining).encode().hex()], env=env, check=True)
+    finally:
+        hold.unlink(missing_ok=True)
+    finished = call(create, new_request)
+    assert finished["status"] == "completed" and finished["uri"] == new_uri
+    assert call(create, new_request) == finished
+    assert new_uri not in [p["uri"] for p in call("linked_sessions", {"uri": source_uri})]
+    call(resume, dict(follow, uri=new_uri, request_id=str(uuid.uuid4())), expected_error=True)
+    assert len(json.loads(state_file.read_text())["turns"]) == 1
+    print("User unlink during the first Codex turn persisted through completion and same-ID retry.")
     print("Recovered completed turns on a stalled open connection and reused its observer. A healthy slow turn stayed on its original server.")
     print("Reverse project chat, caller binding, model/effort, lost acknowledgement, exact reply offsets and pairing passed.")
 

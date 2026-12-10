@@ -12,6 +12,7 @@ private struct AntigravityTurn: Codable {
     var replyOffset: Int? = nil
     var replyLength: Int? = nil
     var replyRef: String? = nil
+    var status: String? = nil
 }
 
 public typealias AntigravityTurnStatus = AgentTurnStatus
@@ -92,7 +93,8 @@ public enum AntigravityWorkflow {
             let legacy = fm.fileExists(atPath: key.path)
             let existing = stored ?? (legacy ? "cli" : nil)
             let mode: String
-            if let existing, fm.fileExists(atPath: receipt.path) {
+            let acknowledgedDesktop = existing == "desktop" && fm.fileExists(atPath: job.appendingPathComponent("desktop-id").path)
+            if let existing, fm.fileExists(atPath: receipt.path) || acknowledgedDesktop {
                 mode = existing
             } else if let target {
                 mode = try DesktopAgentTurn.surface(of: target)
@@ -139,7 +141,7 @@ public enum AntigravityWorkflow {
         repeat {
             if fm.fileExists(atPath: receipt.path) {
                 let turn = try JSONDecoder().decode(AntigravityTurn.self, from: Data(contentsOf: receipt))
-                let result = AntigravityTurnStatus(surface: selected, status: "completed", requestID: request, callerURI: source.link.absoluteString,
+                let result = AntigravityTurnStatus(surface: selected, status: turn.status ?? "completed", requestID: request, callerURI: source.link.absoluteString,
                                                    projectPath: root, uri: turn.uri, projectID: turn.projectID, observedModel: turn.observedModel,
                                                    replyOffset: turn.replyOffset, replyLength: turn.replyLength, replyRef: turn.replyRef)
                 return result.refreshedReply { id, messages in
@@ -219,9 +221,12 @@ public enum AntigravityWorkflow {
             let source = try codexSession(owner)
             guard source.roots.contains(ticket.root) else { throw SourceError.unavailable("The caller's project has changed.") }
             if ticket.surface == "desktop" {
-                try finishDesktop(source: source, request: request, job: job, ticket: ticket)
+                if try !finishDesktop(source: source, request: request, job: job, ticket: ticket) {
+                    try observeDesktop(source: source, request: request, job: job, ticket: ticket)
+                }
             } else { try finish(source: source, request: request, job: job, ticket: ticket) }
         } catch {
+            try? fm.removeItem(at: job.appendingPathComponent("syncing"))
             try? Data(error.localizedDescription.utf8).write(to: job.appendingPathComponent("error"), options: .atomic)
         }
     }
@@ -268,7 +273,15 @@ public enum AntigravityWorkflow {
         let request: String
 
         var recorded: Bool {
-            DesktopAgentTurn.dispatchRecorded(project: project, owner: owner, request: request)
+            let job = storage.appendingPathComponent("Requests/\(owner)/\(request)")
+            // A terminal receipt commits completion even if its worker exited
+            // before deleting the per-chat guard.
+            let receipt = job.appendingPathComponent("receipt.json")
+            if let bytes = try? Data(contentsOf: receipt),
+               let turn = try? JSONDecoder().decode(AntigravityTurn.self, from: bytes),
+               turn.requestID == request && turn.projectID == project { return false }
+            return fm.fileExists(atPath: job.appendingPathComponent("desktop-id").path)
+                || DesktopAgentTurn.dispatchRecorded(project: project, owner: owner, request: request)
         }
     }
 
@@ -297,14 +310,52 @@ public enum AntigravityWorkflow {
         return ReplyReference(sessionID: sessionID, message: reply)
     }
 
-    private static func finishDesktop(source: Session, request: String, job: URL, ticket: Ticket) throws {
+    private static func observeDesktop(source: Session, request: String, job: URL, ticket: Ticket) throws {
+        let uuid = try String(contentsOf: job.appendingPathComponent("desktop-id"), encoding: .utf8)
+        let project = try String(contentsOf: job.appendingPathComponent("desktop-project"), encoding: .utf8)
+        try AgentTurnWorker.observing(in: job) {
+            // Keep following long turns while their native history advances. After an
+            // hour without progress, the next same-ID call can resume observation.
+            let body = DesktopAgentTurn.desktopBody(uuid)
+            let files = [body, URL(fileURLWithPath: body.path + "-wal")]
+            var stamps = files.map(FileStamp.init)
+            let inactivityLimit: TimeInterval = 60 * 60
+            var deadline = ProcessInfo.processInfo.systemUptime + inactivityLimit
+            var interval: TimeInterval = 2
+            while ProcessInfo.processInfo.systemUptime < deadline {
+                Thread.sleep(forTimeInterval: interval)
+                try DesktopAgentTurn.checkWorker(project: project)
+                let current = files.map(FileStamp.init)
+                if current != stamps {
+                    stamps = current
+                    deadline = ProcessInfo.processInfo.systemUptime + inactivityLimit
+                }
+                if current[0] != nil,
+                   try DesktopAgentTurn.idle(uuid, project: project) == true,
+                   try finishDesktop(source: source, request: request, job: job, ticket: ticket, observationSeconds: 0) {
+                    try? fm.removeItem(at: job.appendingPathComponent("syncing"))
+                    return
+                }
+                interval = min(interval * 2, 10)
+            }
+        }
+    }
+
+    private static func finishDesktop(source: Session, request: String, job: URL, ticket: Ticket,
+                                      observationSeconds: TimeInterval = 12) throws -> Bool {
         let project = try desktopProject(for: ticket, job: job, owner: source.uuid, request: request)
         let variant = ticket.selection?.desktopVariant
         let lock = ticket.target.map { "chat-" + $0 } ?? "desktop-create-" + source.uuid + "-" + request
         let lockDirectory = storage.appendingPathComponent("Locks/" + lock)
         let pending = DesktopPending(project: project, owner: source.uuid, request: request)
-        try SessionLinks.withLock(at: lockDirectory) {
+        return try SessionLinks.withLock(at: lockDirectory) {
             let inFlight = lockDirectory.appendingPathComponent("desktop-pending.json")
+            let idFile = job.appendingPathComponent("desktop-id")
+            let acknowledged = fm.fileExists(atPath: idFile.path) ? try String(contentsOf: idFile, encoding: .utf8) : nil
+            if let acknowledged, UUID(uuidString: acknowledged)?.uuidString.lowercased() != acknowledged
+                || (ticket.target != nil && acknowledged != ticket.target) {
+                throw SourceError.unavailable("The saved desktop acknowledgement does not match this request.")
+            }
             let replyFile = job.appendingPathComponent("desktop-reply.json")
             let confirmed = fm.fileExists(atPath: replyFile.path)
                 ? try JSONDecoder().decode(DesktopReply.self, from: Data(contentsOf: replyFile)) : nil
@@ -313,19 +364,27 @@ public enum AntigravityWorkflow {
             var afterStep: Int?
             var legacyCount = 0
             if let target = ticket.target {
-                guard SessionLinks.pairs(in: SessionLinks.preferences).contains(SessionPair(source.id, "antigravity/" + target)),
-                      try DesktopAgentTurn.surface(of: target) == "desktop" else {
+                guard SessionLinks.pairs(in: SessionLinks.preferences).contains(SessionPair(source.id, "antigravity/" + target)) else {
                     throw SourceError.unavailable("A linked desktop conversation is required to continue this turn.")
                 }
-                var session = try indexed(target, root: ticket.root)
-                session.sourceFile = DesktopAgentTurn.desktopBody(target)
-                guard session.projectID == project else { throw SourceError.unavailable("Wrong desktop project.") }
+                // After acknowledgement, the original ID and project are pinned. Its index
+                // may be temporarily missing. Check the native project again when reading the reply.
+                var session: Session?
+                if acknowledged == nil {
+                    guard try DesktopAgentTurn.surface(of: target) == "desktop" else {
+                        throw SourceError.unavailable("A linked desktop conversation is required to continue this turn.")
+                    }
+                    var native = try indexed(target, root: ticket.root)
+                    guard native.projectID == project else { throw SourceError.unavailable("Wrong desktop project.") }
+                    native.sourceFile = DesktopAgentTurn.desktopBody(target)
+                    session = native
+                }
                 if confirmed == nil {
                     if fm.fileExists(atPath: inFlight.path) {
                         let prior = try JSONDecoder().decode(DesktopPending.self, from: Data(contentsOf: inFlight))
                         if prior != pending && prior.recorded {
                             try DesktopAgentTurn.checkWorker(project: project)
-                            throw SourceError.unavailable("An earlier desktop turn is still awaiting confirmation. Retry its request_id to recover it before sending another turn.")
+                            throw SourceError.unavailable("An earlier desktop turn is still awaiting confirmation. Retry its request_id (\(prior.request)) to recover it, or continue in the original desktop chat: concertino://session/antigravity/" + target)
                         }
                     }
                     let cursor = job.appendingPathComponent("desktop-cursor")
@@ -340,6 +399,7 @@ public enum AntigravityWorkflow {
                             legacyCount = try JSONDecoder().decode(Int.self, from: Data(contentsOf: baseline))
                         }
                     } else {
+                        guard let session else { throw SourceError.unavailable("Missing desktop transcript before dispatch.") }
                         let cliPending = lockDirectory.appendingPathComponent("cli-sync.json")
                         if fm.fileExists(atPath: cliPending.path) { try clearConfirmedCLIPending(cliPending, in: CLITranscripts(session)) }
                         try waitForDesktopIdle(target, project: project)
@@ -365,13 +425,18 @@ public enum AntigravityWorkflow {
                 }
                 uuid = confirmed.conversation
                 prompt = ticket.prompt
+            } else if let acknowledged {
+                // The sidecar queue can be cleaned or restored independently from this journal.
+                // A saved acknowledgement must never go back through send().
+                uuid = acknowledged
+                prompt = ticket.prompt
             } else {
                 do {
                     try Data("desktop".utf8).write(to: job.appendingPathComponent("dispatch-surface"), options: .atomic)
                     let acknowledgement = try DesktopAgentTurn.send(.init(project: project, target: ticket.target, prompt: ticket.prompt,
                                                                           model: ticket.target == nil ? variant : nil),
                                                                     owner: source.uuid, request: request)
-                    try Data(acknowledgement.uuid.utf8).write(to: job.appendingPathComponent("desktop-id"), options: .atomic)
+                    try Data(acknowledgement.uuid.utf8).write(to: idFile, options: .atomic)
                     uuid = acknowledgement.uuid
                     prompt = acknowledgement.prompt
                 } catch let error as DesktopAgentTurn.UncertainDelivery {
@@ -384,18 +449,23 @@ public enum AntigravityWorkflow {
             }
             // The official send call can return before the model responds. Polling this
             // request reuses its dispatch receipt, including after an MCP disconnect.
-            var idleChecks = 0
+            let observationDeadline = ProcessInfo.processInfo.systemUptime + observationSeconds
             while true {
                 if fm.fileExists(atPath: DesktopAgentTurn.desktopBody(uuid).path), try DesktopAgentTurn.idle(uuid, project: project) == true {
                     let agent = try indexed(uuid, root: ticket.root)
                     guard agent.projectID == project else { throw SourceError.unavailable("Unexpected desktop project.") }
                     var native = agent
                     native.sourceFile = DesktopAgentTurn.desktopBody(uuid)
-                    let (messages, sidecarInputs) = try AntigravitySource.transcript(in: native)
+                    let transcript = try AntigravitySource.transcript(in: native, checkTermination: confirmed == nil)
+                    let messages = transcript.messages
                     let delta = afterStep.map { step in messages.drop(while: { $0.id <= step }) } ?? messages.dropFirst(legacyCount)
+                    let input = desktopInput(in: delta, prompt: prompt,
+                                             sidecarInputs: ticket.target == nil ? nil : transcript.sidecarInputs,
+                                             allowLegacyPrefix: acknowledged != nil && ticket.target != nil)
                     let reply: Message?
                     if let confirmed { reply = messages.first(where: confirmed.matches) }
-                    else { reply = desktopReply(after: delta, prompt: prompt, sidecarInputs: ticket.target == nil ? nil : sidecarInputs) }
+                    else if let input { reply = delta.suffix(from: delta.index(after: input)).prefix(while: { !$0.isUser }).last }
+                    else { reply = nil }
                     if let reply {
                         if confirmed == nil {
                             let anchor = DesktopReply(conversation: uuid, step: reply.id, textHash: digest(reply.text))
@@ -422,37 +492,46 @@ public enum AntigravityWorkflow {
                                                      requestID: request, observedModel: observed, replyOffset: offset,
                                                      replyLength: reference.length, replyRef: reference.token)
                         try JSONEncoder().encode(result).write(to: job.appendingPathComponent("receipt.json"), options: .atomic)
-                        return
+                        return true
                     }
-                    idleChecks += 1
-                    if idleChecks >= 20 {
-                        throw SourceError.unavailable("Desktop is idle without a completed reply. Retry this same request to check again: " + agent.link.absoluteString)
+                    if confirmed == nil, let input, transcript.endedInputs.contains(delta[input].id) {
+                        let result = AntigravityTurn(uri: agent.link.absoluteString, callerURI: source.link.absoluteString,
+                                                     projectPath: ticket.root, projectID: project, requestID: request,
+                                                     status: "ended_without_reply")
+                        try JSONEncoder().encode(result).write(to: job.appendingPathComponent("receipt.json"), options: .atomic)
+                        // The defer clears our pending file after committing the receipt.
+                        return true
                     }
-                } else {
-                    idleChecks = 0
                 }
                 if let uncertain {
                     throw SourceError.unavailable(uncertain.localizedDescription + " Retry this same request_id to check the original conversation.")
                 }
                 try DesktopAgentTurn.checkWorker(project: project)
+                if ProcessInfo.processInfo.systemUptime >= observationDeadline {
+                    // Leave the pending owner and cursor intact. The native turn can keep
+                    // running while an explicit same-ID poll resumes this observation.
+                    let marker = job.appendingPathComponent("syncing")
+                    if !fm.fileExists(atPath: marker.path) { try Data().write(to: marker, options: .atomic) }
+                    return false
+                }
                 Thread.sleep(forTimeInterval: 1)
             }
         }
     }
 
-    private static func desktopReply(after messages: ArraySlice<Message>, prompt: String, sidecarInputs: Set<Int>?) -> Message? {
+    private static func desktopInput(in messages: ArraySlice<Message>, prompt: String, sidecarInputs: Set<Int>?,
+                                     allowLegacyPrefix: Bool) -> Int? {
         let expected = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        func matches(_ message: Message) -> Bool { message.text.trimmingCharacters(in: .whitespacesAndNewlines) == expected }
-        let input: Int
+        func matches(_ message: Message) -> Bool {
+            let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text == expected || (allowLegacyPrefix && text == ("-- " + prompt).trimmingCharacters(in: .whitespacesAndNewlines))
+        }
         if let sidecarInputs {
             let matching = messages.indices.filter { sidecarInputs.contains(messages[$0].id) && matches(messages[$0]) }
-            guard matching.count == 1, let unique = matching.first else { return nil }
-            input = unique
-        } else {
-            guard let first = messages.firstIndex(where: \.isUser), matches(messages[first]) else { return nil }
-            input = first
+            return matching.count == 1 ? matching.first : nil
         }
-        return messages.suffix(from: messages.index(after: input)).prefix(while: { !$0.isUser }).last
+        guard let first = messages.firstIndex(where: \.isUser), matches(messages[first]) else { return nil }
+        return first
     }
 
     private static func waitForDesktopIdle(_ target: String, project: String) throws {

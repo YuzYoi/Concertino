@@ -130,6 +130,7 @@ struct IPAddressBlock: View {
     let quality: [String: IPQuality]
     @Binding var selectedIP: String?
     var equalColumns = false
+    var lastAddressCheck: String?
     @ViewState private var showingEvidence = false
     @ScaledMetric(relativeTo: .callout) private var locationWidth: CGFloat = 94
     @ScaledMetric(relativeTo: .callout) private var asnWidth: CGFloat = 78
@@ -195,6 +196,10 @@ struct IPAddressBlock: View {
                         .frame(width: equalColumns ? nil : asnWidth)
                 }
             }.padding(.top, 8)
+            if let lastAddressCheck {
+                Text(lastAddressCheck).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }.font(.caption).foregroundStyle(.secondary)
         .onChange(of: assessment == nil) { _, missing in if missing { showingEvidence = false } }
     }
@@ -237,7 +242,10 @@ struct IPAddressBlock: View {
     private(set) var sites: [String: SiteCheck] = [:]
     private let intelligence = IPQualityService()
     private(set) var quality: [String: IPQuality] = [:]
-    private(set) var updated: Date?
+    private(set) var addressVerifiedAt: Date?
+    private(set) var addressCheckFailed = false
+    private(set) var sitesCheckedAt: Date?
+    private var measurementGeneration = 0
     private(set) var checking = false
     private var lastMeasuredLanguage: AppLanguage?
     private var addressGeneration = 0
@@ -267,12 +275,14 @@ struct IPAddressBlock: View {
     }
 
     func measure(using session: URLSession = NetworkDiagnostics.session(), language: AppLanguage = .english) async {
+        measurementGeneration &+= 1
+        let generation = measurementGeneration
         defer {
             session.invalidateAndCancel()
-            checking = false
+            if generation == measurementGeneration { checking = false }
         }
         checking = true
-        var hadSuccess = false
+        var verifiedExits: [IPObservation] = []
         await withTaskGroup(of: Reading.self) { group in
             group.addTask { .address(await IPObservation.read(using: session, language: language)) }
             var remaining = NetworkDiagnostics.sites.makeIterator()
@@ -288,49 +298,56 @@ struct IPAddressBlock: View {
             // Keep the Mac's own request queue out of the timing as much as possible.
             for _ in 0..<4 { scheduleNextSite() }
             for await result in group {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, measurementGeneration == generation else { return }
                 switch result {
                 case let .address(observations):
-                    if !observations.isEmpty || addresses == nil {
-                        addressGeneration &+= 1
+                    addressGeneration &+= 1
+                    addressCheckFailed = observations.isEmpty
+                    verifiedExits = observations
+                    if !observations.isEmpty {
                         addresses = observations
-                        if !observations.isEmpty { hadSuccess = true }
+                        addressVerifiedAt = Date()
+                        lastMeasuredLanguage = language
+                    } else if addresses == nil {
+                        addresses = []
                     }
                 case let .response(id, reading):
-                    if reading != nil { hadSuccess = true }
                     sites[id] = SiteCheck(reading: reading)
                     scheduleNextSite()
                 }
             }
         }
         // Finish the latency samples before fetching threat feeds on the same connection.
-        guard !Task.isCancelled else { return }
-        let exits = addresses ?? []
-        let activeIPs = Set(exits.map(\.ip))
+        guard !Task.isCancelled, measurementGeneration == generation else { return }
+        sitesCheckedAt = Date()
+        guard !verifiedExits.isEmpty else { return }
+        let activeIPs = Set(verifiedExits.map(\.ip))
         quality = quality.filter { activeIPs.contains($0.key) }
         let configuration = session.configuration
         configuration.timeoutIntervalForRequest = 14
         configuration.timeoutIntervalForResource = 24
         let evidenceSession = URLSession(configuration: configuration)
         defer { evidenceSession.invalidateAndCancel() }
-        for entry in exits {
+        for entry in verifiedExits {
             let result = await intelligence.lookup(ip: entry.ip, using: evidenceSession)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, measurementGeneration == generation else { return }
             quality[entry.ip] = result
         }
-        if !Task.isCancelled, hadSuccess {
-            updated = Date()
-            lastMeasuredLanguage = language
-        }
+    }
+
+    func addressStatus(in language: AppLanguage) -> String? {
+        guard let addressVerifiedAt else { return nil }
+        return language.text(addressCheckFailed ? "Could not verify the exit IP. Last verified %@." : "Last checked %@",
+                             language.timestamp(addressVerifiedAt))
     }
 
     func isFresh(within age: TimeInterval) -> Bool {
-        guard let updated else { return false }
-        return Date().timeIntervalSince(updated) < age
+        guard !addressCheckFailed, let addressVerifiedAt, let sitesCheckedAt else { return false }
+        return Date().timeIntervalSince(min(addressVerifiedAt, sitesCheckedAt)) < age
     }
 
     func needsPlaceLocalization(for language: AppLanguage) -> Bool {
-        lastMeasuredLanguage != language && addresses?.isEmpty == false
+        !addressCheckFailed && lastMeasuredLanguage != language && addresses?.isEmpty == false
     }
 }
 
@@ -372,13 +389,13 @@ struct NetworkIPView: View {
                     VStack(spacing: 14) {
                         SectionCard {
                             IPAddressBlock(servers: servers, observations: measurements.addresses, quality: measurements.quality,
-                                           selectedIP: $selectedIP, equalColumns: true)
+                                           selectedIP: $selectedIP, equalColumns: true, lastAddressCheck: measurements.addressStatus(in: lang))
                         }
                         if let selectedEntry, let selectedQuality {
                             SectionCard {
                                 IPEvidenceView(ip: selectedEntry.ip, quality: selectedQuality, server: selectedServer, inline: true)
                             }
-                        } else if selectedEntry != nil {
+                        } else if selectedEntry != nil, !measurements.addressCheckFailed {
                             SectionCard {
                                 HStack(spacing: 8) {
                                     ProgressView().controlSize(.mini)
@@ -397,15 +414,12 @@ struct NetworkIPView: View {
             } else {
                 SectionCard {
                     IPAddressBlock(servers: servers, observations: measurements.addresses, quality: measurements.quality,
-                                   selectedIP: $selectedIP, equalColumns: equalColumns)
+                                   selectedIP: $selectedIP, equalColumns: equalColumns, lastAddressCheck: measurements.addressStatus(in: lang))
                 }
                 SectionCard {
                     responseTimesCard(twoColumns: equalColumns, showBars: !equalColumns)
                 }
             }
-            Text(measurements.updated.map { lang.text("Last checked %@", lang.timestamp($0)) } ?? " ")
-                .font(.caption).lineLimit(1, reservesSpace: true).foregroundStyle(.secondary)
-                .accessibilityHidden(measurements.updated == nil)
         }
         .task(id: visible ? revision : -1) {
             guard visible else { return }
@@ -450,6 +464,9 @@ struct NetworkIPView: View {
                 }
             } else {
                 siteGrid(NetworkDiagnostics.sites, showBars: showBars)
+            }
+            if let checked = measurements.sitesCheckedAt {
+                Text(lang.text("Last checked %@", lang.timestamp(checked))).font(.caption).foregroundStyle(.secondary)
             }
         }
     }

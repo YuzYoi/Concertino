@@ -43,7 +43,7 @@ enum SessionMCP {
         var properties: Object = [
             "prompt": ["type": "string", "description": "The user-authorized message to send to Antigravity."],
             "request_id": ["type": "string", "format": "uuid", "description": "Generate one UUID per turn. On retry, reuse the same UUID and arguments."],
-            "wait_seconds": ["type": "integer", "minimum": 0, "maximum": 60, "description": "How long this call waits (default 20 seconds, up to 60). For running, syncing or delivery_unconfirmed, reuse the same request_id and arguments to keep polling until completed."] as Object,
+            "wait_seconds": ["type": "integer", "minimum": 0, "maximum": 60, "description": "How long this call waits (default 20 seconds, up to 60). For running, syncing or delivery_unconfirmed, poll with the same request_id and arguments. Stop on completed or ended_without_reply."] as Object,
             "caller_context": ["type": "string", "description": "Use the current Codex prompt hook's caller_context when available."],
             "surface": ["type": "string", "enum": ["desktop", "cli"], "description": "New chats default to the Antigravity Desktop project sidebar. Leave unset when continuing to reuse the original surface."] as Object,
             "model": ["type": "string", "description": "AGY model ID. For a desktop chat pass a model family with effort (e.g. gemini-4-neon + high) or a full variant ID from agy models. Desktop follow-ups send using the current desktop selection and verify the resulting reply afterward. Select the desired variant in Desktop first when changing it."],
@@ -55,7 +55,8 @@ enum SessionMCP {
             "name": resume ? "continue_antigravity_session" : "create_antigravity_session",
             "description": (resume ? "Send a new turn to this linked Antigravity conversation in its original project."
                 : "Create a real Antigravity conversation in the calling Codex chat's project, send the first prompt and link both chats.")
-                + " To read a reply, call read_session with uri and reply_ref when supplied. Start at offset 0 and page with next_offset using the same reply_ref. A CLI status of delivery_unconfirmed identifies a turn without a terminal result. Its reply_ref, if present, points to the text observed in native history.",
+                + " To read a reply, call read_session with uri and reply_ref when supplied. Start at offset 0 and page with next_offset using the same reply_ref. A CLI status of delivery_unconfirmed identifies a turn without a terminal result. Its reply_ref, if present, points to the text observed in native history."
+                + " For a desktop status of ended_without_reply, the turn has ended and there is no reply to read. Stop polling. The same request_id preserves that outcome.",
             "inputSchema": ["type": "object", "required": resume ? ["uri", "prompt", "request_id"] : ["prompt", "request_id"],
                             "additionalProperties": false, "properties": properties] as Object,
             "annotations": ["readOnlyHint": false, "openWorldHint": true, "idempotentHint": true]

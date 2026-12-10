@@ -91,6 +91,10 @@ struct LiveLoopsCard: View {
         .animation(reduceMotion ? nil : AppMotion.interactive, value: items.map(\.id))
     }
 
+    private func projectLabel(_ project: Project) -> String {
+        store.duplicateProjectNames.contains(project.name) ? displayPath(project.path) : project.name
+    }
+
     @ViewBuilder
     private var quickHandoffBar: some View {
         if let project = activeProject {
@@ -120,14 +124,14 @@ struct LiveLoopsCard: View {
                             Button {
                                 selectedProjectPath = item.path
                             } label: {
-                                if item.path == project.path { Label(item.name, systemImage: "checkmark") }
-                                else { Text(verbatim: item.name) }
+                                if item.path == project.path { Label(projectLabel(item), systemImage: "checkmark") }
+                                else { Text(verbatim: projectLabel(item)) }
                             }
                         }
                     } label: {
                         HStack(spacing: 4) {
                             Circle().fill(AppPalette.emerald).frame(width: 5.5, height: 5.5)
-                            Text(verbatim: project.name).font(.caption2.weight(.medium)).lineLimit(1)
+                            Text(verbatim: projectLabel(project)).font(.caption2.weight(.medium)).lineLimit(1)
                             Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(.tertiary)
                         }
                         .padding(.horizontal, 9).padding(.vertical, 4.5)
@@ -138,7 +142,7 @@ struct LiveLoopsCard: View {
                 } else {
                     HStack(spacing: 4) {
                         Circle().fill(AppPalette.emerald).frame(width: 5.5, height: 5.5)
-                        Text(verbatim: project.name).font(.caption2.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
+                        Text(verbatim: projectLabel(project)).font(.caption2.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
                     }
                     .padding(.horizontal, 4)
                 }
@@ -147,7 +151,7 @@ struct LiveLoopsCard: View {
 
                 Button {
                     let target = quickDirection.targetAgent.name
-                    let prompt = lang.text("Hand off this task to %@ in project %@ via Concertino.", target, project.name)
+                    let prompt = lang.text("Hand off this task to %@ in project %@ via Concertino.", target, projectLabel(project))
                     store.copy(prompt, feedback: "Handoff prompt copied")
                 } label: {
                     HStack(spacing: 4) {
@@ -205,7 +209,8 @@ private struct HandoffRow: View {
     private var statusColor: Color {
         switch record.phase {
         case .running: AppPalette.emerald
-        case .syncing: AppPalette.amber
+        case .syncing, .awaitingRetry: AppPalette.amber
+        case .endedWithoutReply: .secondary
         case .completed: .secondary
         case .failed: AppPalette.coral
         case .deliveryUnconfirmed: AppPalette.amber
@@ -219,6 +224,10 @@ private struct HandoffRow: View {
             return lang.text("Running · %@s", lang.number(elapsed))
         case .syncing:
             return lang.text("Syncing")
+        case .awaitingRetry:
+            return lang.text("Awaiting retry")
+        case .endedWithoutReply:
+            return lang.text("Ended without reply")
         case .completed:
             let secs = Int(record.updatedAt.timeIntervalSince(record.startedAt))
             return secs >= 2 ? lang.text("Completed · %@s", lang.number(secs)) : lang.text("Completed")

@@ -72,6 +72,7 @@ struct DesktopConnectionRow: View {
         if state?.isConnected == true {
             switch store.projectLinks[path] {
             case .hookIssue(let hook): return lang.text(hook.issue?.detail ?? "Checking MCP configuration")
+            case .otherBuild(let agent): return lang.text("%@ is connected to a different build of Concertino MCP.", agent.name)
             case .waitingForClients: return lang.text("This project is enabled. Check the connection for each client in Settings → Concertino MCP.")
             case .connected: return lang.text("Concertino tools are allowed in this project. Click to disconnect.")
             case nil: return lang.text("Checking MCP configuration")
@@ -122,6 +123,7 @@ private extension ProjectLinkStatus {
         switch self {
         case .connected: "Connected"
         case .waitingForClients: "Enabled"
+        case .otherBuild: "Other build"
         case .hookIssue(let hook): hook.issue?.title ?? "Unverified"
         }
     }
@@ -130,7 +132,7 @@ private extension ProjectLinkStatus {
         switch self {
         case .connected: .green
         case .waitingForClients, .hookIssue(.unavailable): .gray
-        case .hookIssue: .orange
+        case .hookIssue, .otherBuild: .orange
         }
     }
 }

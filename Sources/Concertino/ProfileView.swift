@@ -11,6 +11,7 @@ struct ProfileView: View {
     @ViewState private var showRecentSessions = false
     @ViewState private var hoveredHour: Int?
     @ViewState private var selectedHour: Int?
+    @FocusState private var focusedHour: Int?
     @Namespace private var sessionsModeNS
 
     private var twoColumns: Bool { availableWidth >= DesignTokens.profileTwoColumnBreakpoint }
@@ -251,7 +252,7 @@ struct ProfileView: View {
                         }
                     }
                 } else if top.isEmpty {
-                    emptyHint("No usage in the last 7 days")
+                    emptyWeeklyUsage(profile)
                 } else {
                     let weekTotal = max(1, profile.projectTokens.values.reduce(0, +))
                     VStack(spacing: 6) {
@@ -313,7 +314,7 @@ struct ProfileView: View {
                 }
 
                 if shown.isEmpty {
-                    emptyHint("No usage in the last 7 days")
+                    emptyWeeklyUsage(profile)
                 } else {
                     VStack(spacing: 6) {
                         ForEach(shown, id: \.key) { path, tokens in
@@ -406,7 +407,7 @@ struct ProfileView: View {
                         breakdownLegend("Output", count: breakdown.output, color: AppPalette.iris)
                     }
                 } else {
-                    emptyHint("No usage in the last 7 days")
+                    emptyWeeklyUsage(profile, breakdown: true)
                 }
 
                 if !models.isEmpty {
@@ -437,7 +438,7 @@ struct ProfileView: View {
         let total = max(1, hours.reduce(0, +))
         let peakVal = hours.max() ?? 0
         let peakHour = peakVal > 0 ? hours.firstIndex(of: peakVal) : nil
-        let activeHour = hoveredHour ?? selectedHour
+        let activeHour = hoveredHour ?? focusedHour ?? selectedHour
 
         return SectionCard {
             VStack(alignment: .leading, spacing: 10) {
@@ -449,7 +450,7 @@ struct ProfileView: View {
                         let count = hours[hour]
                         let share = Double(count) / Double(total) * 100
                         HStack(spacing: 4) {
-                            Text(verbatim: String(format: "%02d:00–%02d:59", hour, hour))
+                            Text(verbatim: hourRange(hour))
                                 .foregroundStyle(.secondary)
                             Text(verbatim: compactNumber(count))
                                 .fontWeight(.semibold).foregroundStyle(.primary)
@@ -469,7 +470,7 @@ struct ProfileView: View {
                 }
 
                 if peakVal == 0 {
-                    emptyHint("No usage in the last 7 days")
+                    emptyWeeklyUsage(profile)
                 } else {
                     HStack(alignment: .bottom, spacing: 3) {
                         ForEach(0..<24, id: \.self) { hour in
@@ -479,33 +480,49 @@ struct ProfileView: View {
                             let isActive = activeHour == hour
                             let dimmed = activeHour != nil && !isActive
 
-                            VStack {
-                                Spacer(minLength: 0)
-                                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                                    .fill(
-                                        count == 0
-                                            ? Color.primary.opacity(isActive ? 0.16 : 0.07)
-                                            : (isActive
-                                                ? tint
-                                                : (dimmed
-                                                    ? tint.opacity(0.22)
-                                                    : (isPeak ? tint : tint.opacity(0.45 + 0.4 * Double(ratio)))))
-                                    )
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: max(4, 72 * ratio))
+                            Button {
+                                selectedHour = (selectedHour == hour) ? nil : hour
+                            } label: {
+                                VStack {
+                                    Spacer(minLength: 0)
+                                    RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                                        .fill(
+                                            count == 0
+                                                ? Color.primary.opacity(isActive ? 0.16 : 0.07)
+                                                : (isActive
+                                                    ? tint
+                                                    : (dimmed
+                                                        ? tint.opacity(0.22)
+                                                        : (isPeak ? tint : tint.opacity(0.45 + 0.4 * Double(ratio)))))
+                                        )
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: max(4, 72 * ratio))
+                                }
+                                .frame(maxHeight: .infinity)
+                                .contentShape(Rectangle())
                             }
-                            .frame(maxHeight: .infinity)
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            .focused($focusedHour, equals: hour)
+                            .accessibilityLabel(hourRange(hour))
+                            .accessibilityValue(lang.tokens(count))
+                            .accessibilityAddTraits(selectedHour == hour ? .isSelected : [])
                             .onHover { hovering in
                                 if hovering { hoveredHour = hour }
                                 else if hoveredHour == hour { hoveredHour = nil }
                             }
-                            .onTapGesture {
-                                selectedHour = (selectedHour == hour) ? nil : hour
-                            }
                         }
                     }
                     .frame(height: 76, alignment: .bottom)
+                    .onKeyPress(.leftArrow) {
+                        guard let hour = focusedHour, hour > 0 else { return .ignored }
+                        focusedHour = hour - 1
+                        return .handled
+                    }
+                    .onKeyPress(.rightArrow) {
+                        guard let hour = focusedHour, hour < hours.count - 1 else { return .ignored }
+                        focusedHour = hour + 1
+                        return .handled
+                    }
                     .animation(reduceMotion ? nil : AppMotion.hover, value: activeHour)
 
                     HStack {
@@ -603,6 +620,25 @@ struct ProfileView: View {
         Text(lang.text(key)).font(.caption).foregroundStyle(.secondary).padding(.vertical, 8)
     }
 
+    private func emptyWeeklyUsage(_ profile: Profile, breakdown: Bool = false) -> some View {
+        emptyHint(Self.emptyWeeklyUsageKey(profile, through: store.library.refreshed, breakdown: breakdown))
+    }
+
+    static func emptyWeeklyUsageKey(_ profile: Profile, through now: Date, breakdown: Bool) -> String {
+        let since = now.addingTimeInterval(-7 * 86_400)
+        if breakdown && profile.tokens(since: since, through: now) > 0 {
+            return "Token breakdown unavailable"
+        }
+        if profile.hasIncompleteUsage(since: since, through: now) {
+            return "Usage unavailable"
+        }
+        return "No usage in the last 7 days"
+    }
+
+    private func hourRange(_ hour: Int) -> String {
+        String(format: "%02d:00–%02d:59", hour, hour)
+    }
+
     private func compactNumber(_ value: Int) -> String {
         value.formatted(.number.notation(.compactName).locale(lang.locale))
     }
@@ -624,34 +660,28 @@ struct ProfileView: View {
 
     private func metric(_ profile: Profile, label: String, since start: Date, through now: Date,
                         includingStart: Bool = false) -> some View {
-        let tokens = profile.tokens(since: start, through: now, includingStart: includingStart)
-        let incomplete = profile.hasIncompleteUsage(since: start, through: now, includingStart: includingStart)
-        let unknown = incomplete && tokens == 0
-        let isLowerBound = incomplete && tokens > 0
-        let amount = compactNumber(tokens)
-        let tokenLabel = lang.tokens(tokens)
-        let usage = unknown ? lang.text("Unavailable") : (isLowerBound ? lang.text("At least %@", tokenLabel) : tokenLabel)
+        let reading = WindowUsage(profile, since: start, through: now, includingStart: includingStart)
+        let usage = reading.description(in: lang)
 
         return VStack(alignment: .leading, spacing: 5) {
             Text(lang.text(label)).font(.caption).foregroundStyle(.secondary)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                if isLowerBound {
-                    let compactLabel = lang.text(tokens == 1 ? "%@ token" : "%@ tokens", amount)
-                    Text(verbatim: lang.text("At least %@", compactLabel))
+                if reading.lowerBound {
+                    Text(verbatim: reading.compact(in: lang, includeUnit: true))
                         .font(.system(size: 24, weight: .semibold, design: .rounded)).monospacedDigit()
                         .lineLimit(1).allowsTightening(true).minimumScaleFactor(0.65)
                 } else {
-                    Text(verbatim: unknown ? "—" : amount)
+                    Text(verbatim: reading.compact(in: lang))
                         .font(.system(size: 26, weight: .semibold, design: .rounded)).monospacedDigit()
                         .lineLimit(1).allowsTightening(true).minimumScaleFactor(0.65)
                     Text(lang.text("tokens")).font(.caption).foregroundStyle(.secondary)
                         .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 }
             }
-            if unknown { Text(lang.text("Unavailable")).font(.caption2).foregroundStyle(.secondary) }
+            if reading.unavailable { Text(lang.text("Unavailable")).font(.caption2).foregroundStyle(.secondary) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .help(unknown ? lang.text("No local records for this window") : "\(usage) · \(lang.timestamp(start)) – \(lang.timestamp(now))")
+        .help(reading.unavailable ? lang.text("No local records for this window") : "\(usage) · \(lang.timestamp(start)) – \(lang.timestamp(now))")
         .accessibilityElement(children: .ignore).accessibilityLabel(lang.text("%@ usage", lang.text(label)))
         .accessibilityValue(usage)
     }

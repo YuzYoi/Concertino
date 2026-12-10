@@ -192,7 +192,7 @@ private struct VPSPanel: View {
                     Text(lang.text("Download")).lineLimit(1).foregroundStyle(TransferColor(direction: .download)).gridColumnAlignment(.trailing)
                     Text(lang.text("Upload")).lineLimit(1).foregroundStyle(TransferColor(direction: .upload)).gridColumnAlignment(.trailing)
                 }.font(.caption).foregroundStyle(.secondary)
-                if case .proxy(let paths) = plan {
+                if case .proxy(let paths, _) = plan {
                     ForEach(paths) { route in
                         GridRow {
                             Text(verbatim: "\(route.kind) :\(route.port)").lineLimit(1).help(route.name)
@@ -222,13 +222,19 @@ private struct VPSPanel: View {
                 Text(lang.text("Last checked %@", lang.timestamp(run.id))).font(.caption).foregroundStyle(.secondary)
             }
         }
-        .task(id: RouteConfiguration(server: server, revision: profileRevision)) {
+        .task(id: RouteConfiguration(server: server, revision: profileRevision, visible: visible)) {
+            guard visible else { return }
             if let cached = store.cachedRoutes(for: server, revision: profileRevision) {
                 configured = cached
-                if profileRevision != nil { return }
+                if profileRevision != nil && !cached.needsRetry { return }
             }
-            let routes = await store.configuredRoutes(server, revision: profileRevision)
-            if !Task.isCancelled { configured = routes }
+            while !Task.isCancelled {
+                let routes = await store.configuredRoutes(server, revision: profileRevision)
+                guard !Task.isCancelled else { return }
+                configured = routes
+                guard routes.needsRetry else { return }
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+            }
         }
 
     }
@@ -236,11 +242,12 @@ private struct VPSPanel: View {
     private struct RouteConfiguration: Equatable {
         let server: VPSEndpoint
         let revision: VPSRouteProfileRevision?
+        let visible: Bool
     }
 
     private var liveApps: [VPSApplicationRate]? {
         let activeConfigured = configured ?? store.cachedRoutes(for: server, revision: profileRevision)
-        guard let applications, case .proxy(let routes) = activeConfigured else { return nil }
+        guard let applications, case .proxy(let routes, _) = activeConfigured else { return nil }
         return VPSApplicationRate.matching(Set(routes.map(\.name)), in: applications)
     }
 

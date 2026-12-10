@@ -29,7 +29,7 @@ struct VPSRouteDiagram: View {
 
     private var inlets: [Inlet] {
         var branches: [Inlet] = []
-        if case .proxy(let routes) = plan {
+        if case .proxy(let routes, _) = plan {
             branches = routes.map { route in
                 let reading = lastReadings.first { $0.name == route.name && $0.port == route.port && $0.kind == route.kind }
                 let detail = [

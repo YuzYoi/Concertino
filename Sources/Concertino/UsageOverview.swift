@@ -90,8 +90,8 @@ struct UsageOverview: View {
         let windows = agent.usageWindowMinutes(for: quotas)
         let cached = agent == .antigravity ? !store.geminiReportIsLive : store.codexQuotaRefreshFailed
         let tint = store.profileColor(for: agent)
-        let todayTokens = profile?.tokens(since: Calendar.current.startOfDay(for: ref), through: ref, includingStart: true)
-        let weekTokens = profile?.tokens(since: ref.addingTimeInterval(-7 * 86_400), through: ref)
+        let today = WindowUsage(profile, since: Calendar.current.startOfDay(for: ref), through: ref, includingStart: true)
+        let week = WindowUsage(profile, since: ref.addingTimeInterval(-7 * 86_400), through: ref)
 
         return SectionCard(accentTint: tint) {
             VStack(alignment: .leading, spacing: 14) {
@@ -127,22 +127,24 @@ struct UsageOverview: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(alignment: .firstTextBaseline, spacing: 5) {
-                            Text(verbatim: todayTokens.map { $0.formatted(.number.notation(.compactName).locale(lang.locale)) } ?? "—")
+                            Text(verbatim: today.compact(in: lang))
                                 .font(.system(size: 24, weight: .semibold, design: .rounded)).monospacedDigit()
                                 .lineLimit(1).minimumScaleFactor(0.75)
                             Text(lang.text("Today")).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         }
+                        .accessibilityElement(children: .ignore).accessibilityLabel(lang.text("Today"))
+                        .accessibilityValue(today.description(in: lang)).help(today.description(in: lang))
                         if let activity = store.activity[agent] {
                             SevenDayBarChart(activity: activity, tint: tint)
                         }
-                        if let weekTokens {
-                            HStack(spacing: 4) {
-                                Text(lang.text("Last 7 Days")).foregroundStyle(.tertiary)
-                                Text(verbatim: weekTokens.formatted(.number.notation(.compactName).locale(lang.locale)))
-                                    .fontWeight(.medium).foregroundStyle(.secondary).monospacedDigit()
-                            }
-                            .font(.caption2).lineLimit(1)
+                        HStack(spacing: 4) {
+                            Text(lang.text("Last 7 Days")).foregroundStyle(.tertiary)
+                            Text(verbatim: week.compact(in: lang))
+                                .fontWeight(.medium).foregroundStyle(.secondary).monospacedDigit()
                         }
+                        .font(.caption2).lineLimit(1).minimumScaleFactor(0.75)
+                        .accessibilityElement(children: .ignore).accessibilityLabel(lang.text("Last 7 Days"))
+                        .accessibilityValue(week.description(in: lang)).help(week.description(in: lang))
                     }
                     .frame(width: min(max(122, availableWidth * 0.13), 156), alignment: .leading)
                 }
@@ -186,8 +188,10 @@ struct UsageOverview: View {
                                         Text(verbatim: project).font(.caption2.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
                                     }
                                     Spacer(minLength: 4)
-                                    Text(lang.timestamp(pair.updated)).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
-                                    Button { store.setLinked(false, between: pair.left, and: pair.right) } label: {
+                                    if let updated = pair.updated {
+                                        Text(lang.timestamp(updated)).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
+                                    }
+                                    Button { store.unlink(pair.id) } label: {
                                         Image(systemName: "xmark")
                                             .font(.system(size: 8.5, weight: .bold)).foregroundStyle(.secondary)
                                             .frame(width: 18, height: 18)
@@ -199,17 +203,17 @@ struct UsageOverview: View {
                                     .help(lang.text("Unlink session")).accessibilityLabel(lang.text("Unlink session"))
                                 }
                                 HStack(spacing: 5) {
-                                    pairChip(pair.left)
+                                    pairChip(pair.codex, id: pair.codexID, agent: .codex)
                                     Image(systemName: "arrow.left.arrow.right")
                                         .font(.system(size: 8, weight: .semibold)).foregroundStyle(.tertiary)
                                         .accessibilityHidden(true)
-                                    pairChip(pair.right)
+                                    pairChip(pair.antigravity, id: pair.antigravityID, agent: .antigravity)
                                 }
                             }
                             .padding(9)
                             .background(Surface.innerTile, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             .contextMenu {
-                                Button(lang.text("Unlink session")) { store.setLinked(false, between: pair.left, and: pair.right) }
+                                Button(lang.text("Unlink session")) { store.unlink(pair.id) }
                             }
                         }
                     }
@@ -221,20 +225,24 @@ struct UsageOverview: View {
         }
     }
 
-    private func pairChip(_ session: Session) -> some View {
-        Button { store.openInLibrary(session.id) } label: {
-            HStack(spacing: 5) {
-                AgentIcon(agent: session.agent, size: 12)
-                Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title)
-                    .font(.caption2.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+    @ViewBuilder private func pairChip(_ member: Session?, id: String, agent: Agent) -> some View {
+        if let session = member {
+            Button { store.openInLibrary(session.id) } label: {
+                HStack(spacing: 5) {
+                    AgentIcon(agent: session.agent, size: 12)
+                    Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title)
+                        .font(.caption2.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+                }
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 7).padding(.vertical, 5)
+                .background(Surface.card, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .contentShape(Rectangle())
             }
-            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 7).padding(.vertical, 5)
-            .background(Surface.card, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .help(session.title)
+        } else {
+            UnavailableLinkedSession(id: id, agent: agent)
         }
-        .buttonStyle(.plain)
-        .help(session.title)
     }
 
     // MARK: - Projects Tile Grid
@@ -288,6 +296,7 @@ struct UsageOverview: View {
         let latencies = (ipMeasurements?.sites.values.compactMap { $0.reading?.successfulMilliseconds } ?? []).sorted()
         let medianMS = latencies.isEmpty ? nil : latencies[latencies.count / 2]
         let ipTint: Color = medianMS.map { $0 < 300 ? AppPalette.emerald : ($0 < 1000 ? AppPalette.amber : AppPalette.coral) } ?? AppPalette.cobalt
+        let ipSubtitle = ipMeasurements?.addressCheckFailed == true ? ipMeasurements?.addressStatus(in: lang) : nil
         let latestVPS = vps.servers.first
         let vpsRTT = latestVPS.flatMap { vps.samples[$0.id] }.flatMap { VPSSample.median($0.tcpMilliseconds) }
 
@@ -297,7 +306,7 @@ struct UsageOverview: View {
                 value: medianMS.map(String.init), unit: medianMS != nil ? "ms" : nil,
                 fallback: currentIP?.ip ?? lang.text(checkingIP ? "Checking network" : "Open IP to check"),
                 monospacedFallback: currentIP != nil,
-                subtitle: [location, quality?.networkType?.rawValue].compactMap { $0 }.joined(separator: " · ").nilIfEmpty ?? currentIP?.ip ?? "—"
+                subtitle: ipSubtitle ?? [location, quality?.networkType?.rawValue].compactMap { $0 }.joined(separator: " · ").nilIfEmpty ?? currentIP?.ip ?? "—"
             )
             networkKPITile(
                 route: .vps, title: "VPS", icon: .vps, tint: AppPalette.ocean, busy: false,

@@ -30,13 +30,13 @@ public enum SessionLinks {
             .appendingPathComponent(Bundle.main.bundleIdentifier ?? "io.github.idealstarry.concertino", isDirectory: true)
     }
 
-    static func withLock<T>(at directory: URL, _ body: () throws -> T) throws -> T {
+    static func withLock<T>(at directory: URL, wait: Bool = true, _ body: () throws -> T) throws -> T {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                               attributes: [.posixPermissions: 0o700])
         let fd = open(directory.path, O_RDONLY | O_CLOEXEC)
         guard fd >= 0 else { throw SourceError.unavailable("Could not open the Concertino store.") }
         defer { close(fd) }
-        while flock(fd, LOCK_EX) != 0 {
+        while flock(fd, wait ? LOCK_EX : LOCK_EX | LOCK_NB) != 0 {
             guard errno == EINTR else { throw SourceError.unavailable("Could not lock the Concertino store.") }
         }
         defer { flock(fd, LOCK_UN) }

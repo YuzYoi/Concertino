@@ -286,6 +286,8 @@
 "No recent Codex and Antigravity handoffs. Ask either agent in a connected project to start or continue a chat in the other." = "最近の Codex と Antigravity の連携履歴はありません。接続済みのプロジェクトで、一方のエージェントから他方のチャットを開始・継続できます。";
 "Running · %@s" = "実行中 · %@秒";
 "Syncing" = "同期中";
+"Awaiting retry" = "再試行待ち";
+"Ended without reply" = "応答なしで終了";
 "Completed" = "完了";
 "Unconfirmed" = "未確認";
 "Idle" = "待機中";
@@ -328,3 +330,17 @@
 "Completed · %@s" = "完了 · %@秒";
 "Open in %@" = "%@ で開く";
 "Clash / VPN" = "Clash / VPN";
+"Session unavailable · %@" = "会話を利用できません · %@";
+"Could not verify the exit IP. Last verified %@." = "現在の出口 IP を確認できません。前回の確認は %@ です。";
+"Hide Concertino" = "Concertino を隠す";
+"Undo" = "取り消す";
+"Redo" = "やり直す";
+"Minimize" = "しまう";
+"Invalid project ID." = "プロジェクト ID が無効です。";
+"The Antigravity project permissions could not be read." = "Antigravity のプロジェクト権限を読み取れませんでした。";
+"Could not open the project connection settings." = "プロジェクトの連携設定を開けませんでした。";
+"Could not lock the project connection settings." = "プロジェクトの連携設定をロックできませんでした。もう一度お試しください。";
+"The Antigravity settings have changed." = "Antigravity の設定が変更されました。";
+"Retry" = "再試行";
+"Showing messages last read %@." = "%@ に最後に読み込んだメッセージを表示しています。";
+"Token breakdown unavailable" = "トークンの内訳を取得できません";

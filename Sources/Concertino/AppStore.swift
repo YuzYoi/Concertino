@@ -39,13 +39,6 @@ final class AppStore: ObservableObject {
     @Published var library = Library() {
         didSet { rebuildLibraryCaches() }
     }
-    struct ResolvedSessionPair: Identifiable {
-        let id: String
-        let left: Session
-        let right: Session
-        let updated: Date
-        let project: String?
-    }
     private(set) var sessionsByID: [String: Session] = [:]
     private(set) var projectsByPath: [String: Project] = [:]
     private(set) var projectsByAgent: [Agent: [Project]] = [:]
@@ -53,8 +46,8 @@ final class AppStore: ObservableObject {
     private(set) var duplicateProjectNames: Set<String> = []
     private(set) var activeProjectSessionCounts: [String: Int] = [:]
     private(set) var activeAgentProjectSessionCounts: [String: [Agent: Int]] = [:]
-    private(set) var linkedSessionsByID: [String: [Session]] = [:]
-    private(set) var resolvedPairs: [ResolvedSessionPair] = []
+    private(set) var linkedSessionsByID: [String: [IndexedSessionPair]] = [:]
+    private(set) var resolvedPairs: [IndexedSessionPair] = []
     @Published var route: Route? = .overview
     @Published var sessionFilters: [Route: SessionFilter] = [:]
     @Published var sessionSearches: [Route: String] = [:]
@@ -170,28 +163,18 @@ final class AppStore: ObservableObject {
     }
 
     private func rebuildPairCaches() {
-        var linkedMap: [String: [Session]] = [:]
-        var resolved: [ResolvedSessionPair] = []
-        for pair in pairs {
-            guard let a = sessionsByID[pair.first], let b = sessionsByID[pair.second],
-                  a.allowsStoredLink, b.allowsStoredLink else { continue }
-            linkedMap[a.id, default: []].append(b)
-            linkedMap[b.id, default: []].append(a)
-            let ordered = a.agent == .codex ? (a, b) : (b, a)
-            let commonRoot = Set(a.roots).intersection(b.roots).first ?? a.roots.first ?? b.roots.first
-            let project = commonRoot.map { URL(fileURLWithPath: $0).lastPathComponent }
-            resolved.append(ResolvedSessionPair(
-                id: pair.first + "|" + pair.second,
-                left: ordered.0, right: ordered.1,
-                updated: max(a.updated, b.updated),
-                project: project
-            ))
+        let indexed = pairs.compactMap { IndexedSessionPair($0, sessionsByID: sessionsByID) }
+        resolvedPairs = indexed.sorted {
+            let a = $0.updated ?? .distantPast, b = $1.updated ?? .distantPast
+            if a != b { return a > b }
+            return ($0.codexID, $0.antigravityID) < ($1.codexID, $1.antigravityID)
         }
-        for key in linkedMap.keys {
-            linkedMap[key]?.sort { $0.updated > $1.updated }
+        var linkedMap: [String: [IndexedSessionPair]] = [:]
+        for pair in resolvedPairs {
+            linkedMap[pair.codexID, default: []].append(pair)
+            linkedMap[pair.antigravityID, default: []].append(pair)
         }
         linkedSessionsByID = linkedMap
-        resolvedPairs = resolved.sorted { $0.updated > $1.updated }
     }
 
     func activeSessionCount(in project: Project, agent: Agent? = nil) -> Int {
@@ -364,22 +347,17 @@ final class AppStore: ObservableObject {
             DesktopProjectConnection.statuses(paths: paths, revision: revision)
         }.value
         guard !Task.isCancelled, generation == connectionRead else { return }
-        var clientsConnected = false
+        var registeredClients: [Agent: MCPConnection.Activity] = [:]
         if snapshot.values.contains(where: { $0.isConnected }) {
-            clientsConnected = true
             for agent in Agent.allCases {
                 let status = await MCPSettingsReader.shared.snapshot(for: agent, recheck: recheckHooks)
-                let transportReady = agent == .codex || status.activity != .inactive
-                guard transportReady, case .success(.ready) = status.registration else {
-                    clientsConnected = false
-                    break
-                }
+                if case .success(.ready) = status.registration { registeredClients[agent] = status.activity }
             }
         }
         guard !Task.isCancelled, generation == connectionRead else { return }
         let enabled = snapshot.compactMap { $0.value.isConnected ? $0.key : nil }
         let hooks = await CodexHookReader.shared.statuses(for: enabled, recheck: recheckHooks)
-        let links = hooks.mapValues { ProjectLinkStatus(hook: $0, clientsConnected: clientsConnected) }
+        let links = hooks.mapValues { ProjectLinkStatus(hook: $0, registeredClients: registeredClients) }
         guard !Task.isCancelled, generation == connectionRead else { return }
         let errors = connectionErrors.filter { path, _ in snapshot[path] != nil && snapshot[path] == desktopConnections[path] }
         if projectLinks != links { projectLinks = links }
@@ -527,6 +505,14 @@ final class AppStore: ObservableObject {
     func setLinked(_ linked: Bool, between a: Session, and b: Session) {
         let pair = SessionPair(a.id, b.id)
         if linked && !library.linkCandidates(for: a.id).contains(where: { $0.id == b.id }) { return }
+        persistLink(linked, pair: pair)
+    }
+
+    func unlink(_ pair: SessionPair) {
+        persistLink(false, pair: pair)
+    }
+
+    private func persistLink(_ linked: Bool, pair: SessionPair) {
         let sessions = library.sessions
         linkPreferences.perform({ defaults in Result { try SessionLinks.set(linked, pair: pair, sessions: sessions, in: defaults) } }) { [weak self] result in
             switch result {
@@ -535,7 +521,7 @@ final class AppStore: ObservableObject {
             }
         }
     }
-    func linked(to session: Session) -> [Session] {
+    func linked(to session: Session) -> [IndexedSessionPair] {
         guard session.allowsStoredLink else { return [] }
         return linkedSessionsByID[session.id] ?? []
     }

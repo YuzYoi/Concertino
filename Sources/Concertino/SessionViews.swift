@@ -224,27 +224,37 @@ struct SessionListView: View {
 }
 
 @MainActor
-private enum SessionTranscriptCache {
-    private struct Entry {
-        let updated: Date
+struct SessionTranscriptState {
+    struct Entry {
+        let readAt: Date
         let messages: [Message]
     }
     private static var order: [String] = []
     private static var entries: [String: Entry] = [:]
     private static let capacity = 12
+    private let sessionID: String
+    private(set) var entry: Entry?
+    private(set) var readError: String?
 
-    static func messages(for session: Session) -> [Message]? {
-        entries[session.id]?.messages
+    init(sessionID: String) {
+        self.sessionID = sessionID
+        entry = Self.entries[sessionID]
     }
 
-    static func store(_ messages: [Message], for session: Session) {
-        entries[session.id] = Entry(updated: session.updated, messages: messages)
-        order.removeAll { $0 == session.id }
-        order.append(session.id)
-        while order.count > capacity {
-            let evicted = order.removeFirst()
-            entries.removeValue(forKey: evicted)
+    mutating func didRead(_ messages: [Message]) {
+        entry = Entry(readAt: Date(), messages: messages)
+        readError = nil
+        Self.entries[sessionID] = entry
+        Self.order.removeAll { $0 == sessionID }
+        Self.order.append(sessionID)
+        while Self.order.count > Self.capacity {
+            let evicted = Self.order.removeFirst()
+            Self.entries.removeValue(forKey: evicted)
         }
+    }
+
+    mutating func didFail(_ error: Error) {
+        readError = error.localizedDescription
     }
 }
 
@@ -252,14 +262,18 @@ struct SessionDetail: View {
     @Environment(\.appLanguage) private var lang
     let session: Session
     @EnvironmentObject private var store: AppStore
-    @ViewState private var messages: [Message]?
-    @ViewState private var readError: String?
+    @ViewState private var transcript: SessionTranscriptState
+    @ViewState private var retryCount = 0
+    private struct ReadRequest: Equatable {
+        let refreshed: Date
+        let retryCount: Int
+    }
     @ViewState private var choosing = false
     @ViewState private var showingAll = false
 
     init(session: Session) {
         self.session = session
-        _messages = ViewState(initialValue: SessionTranscriptCache.messages(for: session))
+        _transcript = ViewState(initialValue: SessionTranscriptState(sessionID: session.id))
     }
 
     var body: some View {
@@ -310,11 +324,17 @@ struct SessionDetail: View {
                                                "No active main sessions from the other agent in this project."))
                                     .font(.caption).foregroundStyle(.secondary)
                             } else {
-                                ForEach(Array(linked.enumerated()), id: \.element.id) { index, other in
+                                ForEach(Array(linked.enumerated()), id: \.element.id) { index, pair in
                                     if index > 0 { Hairline() }
                                     HStack(spacing: 8) {
-                                        Button { store.show(other) } label: { SessionRow(session: other) }.buttonStyle(.plain)
-                                        Button { store.setLinked(false, between: session, and: other) } label: {
+                                        if let other = session.agent == .codex ? pair.antigravity : pair.codex {
+                                            Button { store.show(other) } label: { SessionRow(session: other) }.buttonStyle(.plain)
+                                        } else {
+                                            let codex = session.agent == .antigravity
+                                            UnavailableLinkedSession(id: codex ? pair.codexID : pair.antigravityID,
+                                                                     agent: codex ? .codex : .antigravity)
+                                        }
+                                        Button { store.unlink(pair.id) } label: {
                                             Image(systemName: "xmark")
                                                 .font(.system(size: 10, weight: .semibold))
                                                 .foregroundStyle(.secondary)
@@ -327,7 +347,7 @@ struct SessionDetail: View {
                                         .accessibilityLabel(lang.text("Unlink session"))
                                     }
                                     .contextMenu {
-                                        Button(lang.text("Unlink session")) { store.setLinked(false, between: session, and: other) }
+                                        Button(lang.text("Unlink session")) { store.unlink(pair.id) }
                                     }
                                 }
                             }
@@ -336,9 +356,15 @@ struct SessionDetail: View {
                 }
                 Hairline()
                 Text(lang.text("Conversation")).font(.headline)
-                if let readError {
+                if let readError = transcript.readError {
                     Label(lang.diagnostic(readError), systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
-                } else if let messages {
+                    if let cached = transcript.entry {
+                        Text(lang.text("Showing messages last read %@.", lang.timestamp(cached.readAt)))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Button(lang.text("Retry")) { retryCount += 1 }.controlSize(.small)
+                }
+                if let messages = transcript.entry?.messages {
                     if messages.isEmpty { Text(lang.text("No local messages to display.")).foregroundStyle(.secondary) }
                     if !showingAll && messages.count > 20 {
                         Button(lang.text("Show %@ earlier messages", lang.number(messages.count - 20))) { showingAll = true }.controlSize(.small)
@@ -358,7 +384,7 @@ struct SessionDetail: View {
                             .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
                         }
                     }
-                } else { ProgressView().controlSize(.small) }
+                } else if transcript.readError == nil { ProgressView().controlSize(.small) }
             }
             .frame(maxWidth: 960, alignment: .leading)
             .padding(.horizontal, DetailLayout.pageInset).padding(.vertical, 18)
@@ -367,18 +393,14 @@ struct SessionDetail: View {
         .sheet(isPresented: $choosing) { PairPicker(session: session) }
         // Navigation gives each session its own view. A completed scan also reloads
         // the visible transcript, including edits that keep the index timestamp.
-        .task(id: store.library.refreshed) {
+        .task(id: ReadRequest(refreshed: store.library.refreshed, retryCount: retryCount)) {
             do {
                 let result = try await Task.detached(priority: .userInitiated) { try LocalIndex.messages(for: session) }.value
                 guard !Task.isCancelled else { return }
-                SessionTranscriptCache.store(result, for: session)
-                messages = result
-                readError = nil
+                transcript.didRead(result)
             } catch {
                 guard !Task.isCancelled else { return }
-                if messages == nil {
-                    readError = error.localizedDescription
-                }
+                transcript.didFail(error)
             }
         }
     }
@@ -423,5 +445,22 @@ private struct PairPicker: View {
             }
             HStack { Spacer(); Button(lang.text("Done")) { dismiss() }.keyboardShortcut(.defaultAction) }
         }.padding(20).frame(width: 460, height: 356)
+    }
+}
+
+
+struct UnavailableLinkedSession: View {
+    @Environment(\.appLanguage) private var lang
+    let id: String
+    let agent: Agent
+
+    var body: some View {
+        let shortID = id.split(separator: "/").last.map { String($0.prefix(8)) } ?? id
+        return Label {
+            Text(lang.text("Session unavailable · %@", shortID))
+        } icon: { AgentIcon(agent: agent, size: 12) }
+        .font(.caption).foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading).help(id)
+        .accessibilityLabel(agent.name + " · " + lang.text("Session unavailable · %@", shortID))
     }
 }

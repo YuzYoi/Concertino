@@ -63,7 +63,8 @@ enum AgentTurnWorker {
         }
         // The previous worker may have published its result just before releasing the lock.
         let fm = FileManager.default
-        guard !["receipt.json", "failed", "error"].contains(where: { fm.fileExists(atPath: job.appendingPathComponent($0).path) }) else { return }
+        guard !isObserving(in: job),
+              !["receipt.json", "failed", "error"].contains(where: { fm.fileExists(atPath: job.appendingPathComponent($0).path) }) else { return }
         try preflight()
         try JSONEncoder().encode(ticket).write(to: job.appendingPathComponent("ticket.json"), options: .atomic)
         let syncing = job.appendingPathComponent("syncing")
@@ -78,7 +79,30 @@ enum AgentTurnWorker {
     }
 
     static func isRunning(in job: URL) -> Bool {
-        let fd = open(job.appendingPathComponent("worker.lock").path, O_RDONLY | O_CLOEXEC)
+        isLocked(job.appendingPathComponent("worker.lock"))
+    }
+
+    static func isObserving(in job: URL) -> Bool {
+        isLocked(job.appendingPathComponent("observer.lock"))
+    }
+
+    // A signed-for native turn can outlive the polling client. Keep a single observer
+    // between checks without holding either its submission lock or its conversation lock.
+    static func observing(in job: URL, _ body: () throws -> Void) throws {
+        let fd = open(job.appendingPathComponent("observer.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw SourceError.unavailable("Could not open the observation lock.") }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0, flock(STDIN_FILENO, LOCK_UN) == 0 else {
+            throw SourceError.unavailable("Could not observe the acknowledged turn.")
+        }
+        // start() checks observer.lock nonblockingly under worker.lock. Retake the
+        // submission lock before releasing the observer so ticket cleanup cannot race a retry.
+        defer { while flock(STDIN_FILENO, LOCK_EX) != 0 && errno == EINTR {} }
+        try body()
+    }
+
+    private static func isLocked(_ file: URL) -> Bool {
+        let fd = open(file.path, O_RDONLY | O_CLOEXEC)
         guard fd >= 0 else { return false }
         defer { close(fd) }
         if flock(fd, LOCK_SH | LOCK_NB) == 0 {

@@ -139,11 +139,26 @@ def fake_agentapi():
         answer = "🎵" * 16500 if prompt == "Long reply" else "answer"
         if prompt == "Exit before acknowledgement":
             answer = "Native reply from the sender that exited early"
-        if prompt not in {"Stall before acknowledgement", "Origin changes before acknowledgement"}:
+        if prompt == "Cancel before first token":
+            # Native steps persist the Cortex step type and status apart from their payload.
+            columns = {row[1] for row in db.execute("PRAGMA table_info(steps)")}
+            for column in ("step_type", "status"):
+                if column not in columns:
+                    db.execute(f"ALTER TABLE steps ADD COLUMN {column} INTEGER DEFAULT 0")
+            db.execute("INSERT INTO steps(step_type, status, step_payload) VALUES (15, 6, NULL)")
+        elif prompt == "Wait for native termination evidence":
+            # An unrelated canceled tool and another user's canceled turn do not end this delivery.
+            db.execute("INSERT INTO steps(step_type, status) VALUES (21, 6)")
+            db.execute("INSERT INTO steps(step_payload) VALUES (?)", (bytes(field(19, field(1, "Unrelated native turn"))),))
+            db.execute("INSERT INTO steps(step_type, status) VALUES (15, 6)")
+        elif prompt not in {"Stall before acknowledgement", "Origin changes before acknowledgement"}:
             db.execute("INSERT INTO steps(step_payload, metadata) VALUES (?,?)", (bytes(field(20, field(1, answer))), bytes(field(9, field(11, req)))))
     if prompt in {"disconnect test", "Wait to rebind"}:
         with sqlite3.connect(root / "conversation_summaries.db") as db:
             db.execute("UPDATE conversation_summaries SET status='CASCADE_RUN_STATUS_RUNNING' WHERE conversation_id=?", (target,))
+    if prompt == "Wait for a slow desktop reply":
+        with sqlite3.connect(root / "conversation_summaries.db") as db:
+            db.execute("UPDATE conversation_summaries SET not_fully_idle=1 WHERE conversation_id=?", (target,))
     if prompt == "Stall before acknowledgement":
         hold_sender(home)
     if prompt in {"Exit before acknowledgement", "Origin changes before acknowledgement"}:
@@ -156,7 +171,11 @@ def fake_agentapi():
 def check_mcp_connections(exe, env, directory):
     processes = []
     images = subprocess.check_output(["dwarfdump", "--uuid", exe], text=True).splitlines()
-    build_id = next(line.split()[1] for line in images if "(" + os.uname().machine + ")" in line)
+    image_id = next(line.split()[1] for line in images if "(" + os.uname().machine + ")" in line)
+    # This is the public Concertino compatibility identifier, independent of a
+    # particular Mach-O. Update the contract assertion for a breaking MCP change.
+    protocol_version = b"concertino-mcp-protocol-2026-12-10-v2"
+    protocol_id = str(uuid.UUID(bytes=hashlib.sha256(protocol_version).digest()[:16], version=5)).upper()
 
     def canonical_path(binary):
         path = str(binary.resolve())
@@ -193,7 +212,7 @@ def check_mcp_connections(exe, env, directory):
         installation = hashlib.sha256(canonical_path(binary).encode()).hexdigest()
         host_directory = directory / "v2" / installation / host
         leases = set()
-        for marker in host_directory.glob(build_id + ".*"):
+        for marker in host_directory.glob(protocol_id + ".*"):
             with marker.open("rb") as file:
                 try:
                     fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
@@ -204,7 +223,7 @@ def check_mcp_connections(exe, env, directory):
     # Keep a legacy shared-lock transport alive throughout the test. Its
     # opaque path-and-build key cannot identify this installation's version.
     path = canonical_path(exe)
-    legacy_key = hashlib.sha256((path + "\n" + build_id).encode()).hexdigest()
+    legacy_key = hashlib.sha256((path + "\n" + image_id).encode()).hexdigest()
     legacy = directory / legacy_key / "codex"
     legacy.parent.mkdir(parents=True)
     old_transport = legacy.open("wb")
@@ -214,7 +233,7 @@ def check_mcp_connections(exe, env, directory):
         initialized(first, "codex-mcp-client")
         assert not live("codex"), "initialize alone must not be green"
         # Complete the handshake after the file on disk has been replaced.
-        # The running transport must identify the Mach-O image it actually loaded.
+        # The live transport still advertises its loaded protocol version.
         original = exe.with_suffix(".original")
         replacement = exe.with_suffix(".replacement")
         shutil.copy2(exe, original)
@@ -335,8 +354,8 @@ def check(bundle, home):
     assert rpc(create, dict(args, caller_context=context), dict(env, CODEX_THREAD_ID=str(uuid.uuid4())))["isError"]
     (home / "finish").touch()
 
-    def status(name, arguments, expected):
-        reply = rpc(name, dict(arguments, wait_seconds=5))
+    def status(name, arguments, expected, wait_seconds=5):
+        reply = rpc(name, dict(arguments, wait_seconds=wait_seconds))
         assert not reply.get("isError"), reply
         actual = json.loads(reply["content"][0]["text"])
         assert actual["status"] == expected, actual
@@ -577,8 +596,8 @@ def check(bundle, home):
         assert (home / "desktop-launches").read_text() == before + "send-message\n" * 4
         assert (home / "launches").read_text().splitlines() == ["one turn"] * 3
 
-        def wait_for(condition, description):
-            end = time.monotonic() + 8
+        def wait_for(condition, description, timeout=8):
+            end = time.monotonic() + timeout
             while time.monotonic() < end:
                 if condition():
                     return
@@ -614,6 +633,68 @@ def check(bundle, home):
         page = read_page(turn["reply_offset"], 500)
         assert page["messages"][0]["text"] == "answer", page
         assert (home / "desktop-launches").read_text() == launches + "send-message\n"
+
+        # Acknowledgement transfers ownership to the native chat. Free the observation lock
+        # after a bounded wait while keeping a different request from dispatching on this chat.
+        slow = dict(second, request_id=str(uuid.uuid4()), prompt="Wait for a slow desktop reply")
+        slow_job = support / slow["request_id"]
+        status(follow, slow, "syncing", wait_seconds=17)
+        def worker_released():
+            with (slow_job / "worker.lock").open("rb") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    return True
+                except BlockingIOError:
+                    return False
+        wait_for(worker_released, "the observer kept the dispatch lock")
+        assert (slow_job / "desktop-id").read_text() == native_id
+        launches = (home / "desktop-launches").read_text()
+        dispatch = queue / (owner + "_" + slow["request_id"])
+        dispatch.with_suffix(".result").unlink()
+        dispatch.with_suffix(".output").unlink()
+        blocked = rpc(follow, dict(second, request_id=str(uuid.uuid4()), prompt="Wait for the original turn", wait_seconds=5))
+        assert blocked.get("isError") and "awaiting confirmation" in blocked["content"][0]["text"], blocked
+        with sqlite3.connect(desktop_index) as db:
+            saved_summary = db.execute("SELECT * FROM conversation_summaries WHERE conversation_id=?", (native_id,)).fetchone()
+            db.execute("DELETE FROM conversation_summaries WHERE conversation_id=?", (native_id,))
+        status(follow, slow, "syncing", wait_seconds=2)
+        with sqlite3.connect(desktop_index) as db:
+            db.execute("INSERT INTO conversation_summaries VALUES (" + ",".join("?" for _ in saved_summary) + ")", saved_summary)
+            db.execute("UPDATE conversation_summaries SET not_fully_idle=0 WHERE conversation_id=?", (native_id,))
+        # No caller polls after the reply becomes available.
+        wait_for(lambda: (slow_job / "receipt.json").exists(), "the long desktop turn never published its receipt", timeout=18)
+        reply = status(follow, slow, "completed")
+        assert read_page(reply["reply_offset"], 500)["messages"][0]["text"] == "answer"
+        wait_for(lambda: not (slow_job / "ticket.json").exists(), "the finished observer did not exit")
+        # Reopen the same journal as a fresh worker with only the original ID and
+        # cursor, as after a crash before the final reply was recorded.
+        (slow_job / "receipt.json").unlink()
+        (slow_job / "desktop-reply.json").unlink()
+        assert status(follow, slow, "completed") == reply
+        assert (home / "desktop-launches").read_text() == launches
+
+        interrupted = dict(second, request_id=str(uuid.uuid4()), prompt="Cancel before first token")
+        end = status(follow, interrupted, "ended_without_reply")
+        assert end["uri"] == native_uri and "reply_ref" not in end
+        assert status(follow, interrupted, "ended_without_reply") == end
+        assert (home / "desktop-launches").read_text() == launches + "send-message\n"
+        # Simulate a crash after the terminal receipt commit and before ownership cleanup.
+        guard_file = support.parents[1] / "Locks" / ("chat-" + native_id) / "desktop-pending.json"
+        guard_file.write_text(json.dumps(dict(project=project_id, owner=owner, request=interrupted["request_id"])))
+        unproven = dict(second, request_id=str(uuid.uuid4()), prompt="Wait for native termination evidence")
+        status(follow, unproven, "running", wait_seconds=1)
+        unproven_job = support / unproven["request_id"]
+        wait_for(lambda: (unproven_job / "desktop-id").exists(), "new turn remained blocked after confirmed cancellation")
+        starts = (home / "desktop-launches").read_text()
+        assert starts == launches + "send-message\n" * 2
+        status(follow, unproven, "running", wait_seconds=1)
+        assert not (unproven_job / "receipt.json").exists()
+        # Data synced later inserts the ending immediately after our sidecar input.
+        with sqlite3.connect(native_body) as db:
+            idx = db.execute("SELECT MAX(idx) FROM steps").fetchone()[0]
+            db.execute("UPDATE steps SET step_type=15, status=12 WHERE idx=?", (idx - 2,))
+        assert status(follow, unproven, "ended_without_reply")["uri"] == native_uri
+        assert (home / "desktop-launches").read_text() == starts
 
         replacement = str(uuid.uuid4())
         restart_sidecar(project_id, {"FIXTURE_NEW_DESKTOP_ID": replacement})

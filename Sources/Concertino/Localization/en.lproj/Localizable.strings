@@ -286,6 +286,8 @@
 "No recent Codex and Antigravity handoffs. Ask either agent in a connected project to start or continue a chat in the other." = "No recent Codex and Antigravity handoffs. Ask either agent in a connected project to start or continue a chat in the other.";
 "Running · %@s" = "Running · %@s";
 "Syncing" = "Syncing";
+"Awaiting retry" = "Awaiting retry";
+"Ended without reply" = "Ended without reply";
 "Completed" = "Completed";
 "Unconfirmed" = "Unconfirmed";
 "Idle" = "Idle";
@@ -328,3 +330,17 @@
 "Completed · %@s" = "Completed · %@s";
 "Open in %@" = "Open in %@";
 "Clash / VPN" = "Clash / VPN";
+"Session unavailable · %@" = "Session unavailable · %@";
+"Could not verify the exit IP. Last verified %@." = "Could not verify the exit IP. Last verified %@.";
+"Hide Concertino" = "Hide Concertino";
+"Undo" = "Undo";
+"Redo" = "Redo";
+"Minimize" = "Minimize";
+"Invalid project ID." = "Invalid project ID.";
+"The Antigravity project permissions could not be read." = "The Antigravity project permissions could not be read.";
+"Could not open the project connection settings." = "Could not open the project connection settings.";
+"Could not lock the project connection settings." = "Could not lock the project connection settings.";
+"The Antigravity settings have changed." = "The Antigravity settings have changed.";
+"Retry" = "Retry";
+"Showing messages last read %@." = "Showing messages last read %@.";
+"Token breakdown unavailable" = "Token breakdown unavailable";

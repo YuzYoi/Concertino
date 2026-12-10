@@ -6,6 +6,50 @@ import ConcertinoCore
     @Published fileprivate(set) var applications: [String: [String: VPSByteRate]]?
     @Published fileprivate(set) var profileRevision: VPSRouteProfileRevision?
     @Published fileprivate(set) var connections: [String: [UInt16: VPSActivity]] = [:]
+    private var lastApps: VPSApplicationSnapshot?
+    private var lastSockets: VPSSocketSnapshot?
+
+    func resetApplications() {
+        lastApps = nil
+        if applications != nil { applications = nil }
+    }
+
+    func resetConnections() {
+        lastSockets = nil
+        if !connections.isEmpty { connections = [:] }
+    }
+
+    func observeApplications(_ snapshot: VPSApplicationSnapshot?) {
+        let rates: [String: [String: VPSByteRate]]?
+        if let snapshot {
+            rates = snapshot.rates(since: lastApps)
+        } else if lastApps != nil {
+            // Keep the branch names for one missed poll. Movement requires fresh evidence.
+            rates = applications?.mapValues { $0.mapValues { _ in VPSByteRate() } }
+        } else {
+            rates = nil
+        }
+        lastApps = snapshot
+        if applications != rates { applications = rates }
+    }
+
+    func observeSockets(_ snapshot: VPSSocketSnapshot?, addresses: [String: Set<String>]) {
+        var next: [String: [UInt16: VPSActivity]] = [:]
+        if let snapshot {
+            let activity = snapshot.activity(since: lastSockets)
+            for (id, hosts) in addresses where !hosts.isEmpty {
+                var ports: [UInt16: VPSActivity] = [:]
+                for (peer, direction) in activity where hosts.contains(peer.address) {
+                    ports[peer.port, default: .connected].formUnion(direction)
+                }
+                next[id] = ports
+            }
+        } else if lastSockets != nil {
+            next = connections.mapValues { $0.mapValues { _ in .connected } }
+        }
+        lastSockets = snapshot
+        if connections != next { connections = next }
+    }
 }
 
 @MainActor final class VPSStore: ObservableObject {
@@ -17,6 +61,25 @@ import ConcertinoCore
         // Kept until existing diagnostic records have been migrated successfully.
         var history: [String: [VPSSample]] = [:]
         var serverRoutes: [String: [VPSServerRoute]]?
+
+        static func recover(_ original: Any) -> Self {
+            let object: Any?
+            if let bytes = original as? Data { object = try? JSONSerialization.jsonObject(with: bytes) }
+            else { object = original }
+            guard let fields = object as? [String: Any] else { return Self() }
+            let decoder = JSONDecoder()
+            func entries<T: Decodable>(_ field: Any?, as type: T.Type) -> [T] {
+                guard let items = field as? [Any] else { return [] }
+                return items.compactMap { item in
+                    guard let record = item as? [String: Any],
+                          let data = try? JSONSerialization.data(withJSONObject: record) else { return nil }
+                    return try? decoder.decode(type, from: data)
+                }
+            }
+            return Self(servers: entries(fields["servers"], as: VPSEndpoint.self),
+                        history: (fields["history"] as? [String: Any])?.mapValues { entries($0, as: VPSSample.self) } ?? [:],
+                        serverRoutes: (fields["serverRoutes"] as? [String: Any])?.mapValues { entries($0, as: VPSServerRoute.self) })
+        }
     }
 
     @Published private var saved: Saved
@@ -30,13 +93,21 @@ import ConcertinoCore
     private let defaults: UserDefaults
     private let logURL: URL
     private let key = "network.vps.v1"
+    private var damagedPreferences: Any?
     var servers: [VPSEndpoint] { saved.servers }
 
     init(defaults: UserDefaults = .standard, logURL: URL? = nil) {
         self.defaults = defaults
         self.logURL = logURL ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/Concertino/VPS-tests.json")
-        saved = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) } ?? Saved()
+        if let original = defaults.object(forKey: key) {
+            if let data = original as? Data, let decoded = try? JSONDecoder().decode(Saved.self, from: data) {
+                saved = decoded
+            } else {
+                saved = Saved.recover(original)
+                damagedPreferences = original
+            }
+        } else { saved = Saved() }
         if !saved.history.isEmpty {
             let legacy = saved.history
             if updateLog({ log in
@@ -55,13 +126,7 @@ import ConcertinoCore
     }
 
     private func readLog() throws -> [String: [VPSSample]] {
-        do {
-            return try JSONDecoder().decode([String: [VPSSample]].self, from: Data(contentsOf: logURL))
-        } catch CocoaError.fileReadNoSuchFile {
-            return [:]
-        } catch is DecodingError {
-            return [:]
-        }
+        try VPSHistoryFile.read(at: logURL)
     }
 
     private func latest(for server: VPSEndpoint, in log: [String: [VPSSample]]) -> VPSSample? {
@@ -70,7 +135,15 @@ import ConcertinoCore
             .max { $0.id < $1.id }
     }
 
-    private func persist() { defaults.set(try? JSONEncoder().encode(saved), forKey: key) }
+    private func persist() {
+        guard let data = try? JSONEncoder().encode(saved) else { return }
+        if let damagedPreferences {
+            // Preserve the original in the same preferences domain, including when the log directory is offline.
+            defaults.set(damagedPreferences, forKey: key + ".damaged-" + UUID().uuidString)
+            self.damagedPreferences = nil
+        }
+        defaults.set(data, forKey: key)
+    }
 
     func setPageVisible(_ visible: Bool) {
         guard pageVisible != visible else { return }
@@ -90,7 +163,7 @@ import ConcertinoCore
         guard let applications, !applications.isEmpty else { return [] }
         var vpsRouteNames: Set<String> = []
         for server in servers {
-            if case .proxy(let routes) = cachedRoutes(for: server, revision: revision) {
+            if case .proxy(let routes, _) = cachedRoutes(for: server, revision: revision) {
                 for route in routes { vpsRouteNames.insert(route.name) }
             }
         }
@@ -113,18 +186,14 @@ import ConcertinoCore
 
     private func restartMonitor() {
         monitor?.cancel()
-        if traffic.applications != nil { traffic.applications = nil }
-        if !traffic.connections.isEmpty { traffic.connections = [:] }
+        traffic.resetApplications()
+        traffic.resetConnections()
         guard pageVisible, testing == nil else { monitor = nil; return }
         monitor = Task { await sampleTraffic(servers) }
     }
 
     private func sampleTraffic(_ servers: [VPSEndpoint]) async {
-        var previousApps: VPSApplicationSnapshot?
-        var missedAppPolls = 0
         let probe = probe
-        var previous: VPSSocketSnapshot?
-        var missedSocketPolls = 0
         var addresses: [String: Set<String>] = [:]
         var resolveAfter = Date.distantPast
         while !Task.isCancelled {
@@ -140,70 +209,29 @@ import ConcertinoCore
                 }
                 guard !Task.isCancelled else { return }
                 addresses = resolved
-                if addresses != lastAddresses { previous = nil }
+                if addresses != lastAddresses { traffic.resetConnections() }
                 resolveAfter = Date().addingTimeInterval(60)
             }
             let peers = Set(addresses.values.joined())
             let revision = await VPSDiagnostics.routeProfileRevision(probe, after: traffic.profileRevision)
             guard !Task.isCancelled else { return }
             if traffic.profileRevision != revision {
-                traffic.applications = nil
+                traffic.resetApplications()
                 traffic.profileRevision = revision
-                previousApps = nil
-                missedAppPolls = 0
             }
             let snapshot: VPSSocketSnapshot? = peers.isEmpty ? nil : await VPSDiagnostics.connections(to: peers)
             guard !Task.isCancelled else { return }
-            let apps = await VPSDiagnostics.applicationConnections(sockets: snapshot)
+            traffic.observeSockets(snapshot, addresses: addresses)
+            let apps = await VPSDiagnostics.applicationConnections(sockets: snapshot, controller: revision.controllerSocket)
             guard !Task.isCancelled else { return }
-            if let apps {
-                missedAppPolls = 0
-                let rates = apps.rates(since: previousApps)
-                if traffic.applications != rates { traffic.applications = rates }
-                previousApps = apps
-            } else {
-                missedAppPolls += 1
-                if missedAppPolls >= 2 {
-                    if traffic.applications != nil { traffic.applications = nil }
-                    previousApps = nil
-                }
-            }
-            guard !Task.isCancelled else { return }
-            if let snapshot {
-                missedSocketPolls = 0
-                var connections: [String: [UInt16: VPSActivity]] = [:]
-                let activity = snapshot.activity(since: previous)
-                for (id, hosts) in addresses where !hosts.isEmpty {
-                    var ports: [UInt16: VPSActivity] = [:]
-                    for (peer, direction) in activity where hosts.contains(peer.address) {
-                        ports[peer.port, default: .connected].formUnion(direction)
-                    }
-                    connections[id] = ports
-                }
-                if traffic.connections != connections { traffic.connections = connections }
-                previous = snapshot
-            } else {
-                missedSocketPolls += 1
-                if missedSocketPolls >= 2 {
-                    if !traffic.connections.isEmpty { traffic.connections = [:] }
-                    previous = nil
-                }
-            }
+            traffic.observeApplications(apps)
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
         }
     }
 
-    private func writeLog(_ log: [String: [VPSSample]]) throws {
-        try FileManager.default.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true,
-                                               attributes: [.posixPermissions: 0o700])
-        try JSONEncoder().encode(log).write(to: logURL, options: .atomic)
-    }
-
     @discardableResult private func updateLog(_ edit: (inout [String: [VPSSample]]) -> Void) -> Bool {
         do {
-            var log = try readLog()
-            edit(&log)
-            try writeLog(log)
+            try VPSHistoryFile.update(at: logURL) { log in edit(&log); return true }
             return true
         } catch { return false }
     }
@@ -231,8 +259,7 @@ import ConcertinoCore
         guard testing != server.id else { return false }
         if includingHistory {
             do {
-                var log = try readLog()
-                if log.removeValue(forKey: server.id) != nil { try writeLog(log) }
+                try VPSHistoryFile.update(at: logURL) { $0.removeValue(forKey: server.id) != nil }
             } catch { return false }
             saved.history[server.id] = nil
         }
@@ -248,7 +275,7 @@ import ConcertinoCore
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: "io.github.clash-verge-rev.clash-verge-rev")
             ?? URL(fileURLWithPath: "/Applications/Clash Verge.app")
     }()
-    private var routePlanCache: [String: (revision: VPSRouteProfileRevision?, plan: VPSRoutePlan)] = [:]
+    @Published private var routePlanCache: [String: (revision: VPSRouteProfileRevision?, plan: VPSRoutePlan)] = [:]
 
     private var probe: VPSRouteProbe {
         let resources = AppResources.bundle
@@ -265,11 +292,14 @@ import ConcertinoCore
     }
 
     func configuredRoutes(_ server: VPSEndpoint, revision: VPSRouteProfileRevision? = nil) async -> VPSRoutePlan {
-        if let cached = routePlanCache[server.id], cached.revision == revision, revision != nil {
+        if let cached = routePlanCache[server.id], cached.revision == revision, revision != nil, !cached.plan.needsRetry {
             return cached.plan
         }
         let plan = await VPSDiagnostics.routes(server, probe: probe)
-        if !Task.isCancelled {
+        guard !Task.isCancelled else { return plan }
+        if case .unavailable = plan {
+            routePlanCache.removeValue(forKey: server.id)
+        } else {
             routePlanCache[server.id] = (revision, plan)
         }
         return plan
@@ -277,7 +307,7 @@ import ConcertinoCore
 
     func importedRoutes(_ server: VPSEndpoint, supplementing plan: VPSRoutePlan?) -> [VPSServerRoute] {
         let imported = saved.serverRoutes?[server.id] ?? []
-        guard case .proxy(let routes) = plan else { return imported }
+        guard case .proxy(let routes, _) = plan else { return imported }
         let configuredPorts = Set(routes.map(\.port))
         return imported.filter { !configuredPorts.contains($0.port) }
     }

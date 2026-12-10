@@ -1,7 +1,37 @@
+import ConcertinoCore
 import SwiftUI
 
+struct WindowUsage {
+    let count: Int
+    private let incomplete: Bool
+    var unavailable: Bool { incomplete && count == 0 }
+    var lowerBound: Bool { incomplete && count > 0 }
+
+    init(_ profile: Profile?, since start: Date, through end: Date, includingStart: Bool = false) {
+        count = profile?.tokens(since: start, through: end, includingStart: includingStart) ?? 0
+        incomplete = profile?.hasIncompleteUsage(since: start, through: end, includingStart: includingStart) ?? true
+    }
+
+    func compact(in language: AppLanguage, includeUnit: Bool = false) -> String {
+        guard !unavailable else { return "—" }
+        let number = count.formatted(.number.notation(.compactName).locale(language.locale))
+        let amount = includeUnit ? language.text(count == 1 ? "%@ token" : "%@ tokens", number) : number
+        return lowerBound ? language.text("At least %@", amount) : amount
+    }
+
+    func description(in language: AppLanguage) -> String {
+        if unavailable { return language.text("Unavailable") }
+        return lowerBound ? language.text("At least %@", language.tokens(count)) : language.tokens(count)
+    }
+}
+
 enum AppResources {
-    static var bundle: Bundle { Bundle.main.bundleURL.pathExtension == "app" ? .main : .module }
+    static var bundle: Bundle {
+        #if SWIFT_PACKAGE
+        if Bundle.main.bundleURL.pathExtension != "app" { return .module }
+        #endif
+        return .main
+    }
 }
 
 enum AppLanguage: String, CaseIterable {

@@ -12,7 +12,9 @@ public struct AgentLoopRecord: Identifiable, Equatable, Sendable {
     public enum Phase: String, Sendable {
         case running
         case syncing
+        case awaitingRetry
         case completed
+        case endedWithoutReply
         case failed
         case deliveryUnconfirmed
 
@@ -61,6 +63,7 @@ public enum AgentTurnMonitor {
     }
 
     private struct AntigravityReceiptView: Decodable {
+        let status: String?
         let uri: String?
         let observedModel: String?
         let projectPath: String?
@@ -98,8 +101,7 @@ public enum AgentTurnMonitor {
                     let fallback = values?.contentModificationDate ?? .distantPast
                     let range = dateRange(in: job, fallback: fallback)
                     let running = AgentTurnWorker.isRunning(in: job)
-                    let syncing = !running && fm.fileExists(atPath: job.appendingPathComponent("syncing").path)
-                    if running || syncing {
+                    if running || AgentTurnWorker.isObserving(in: job) {
                         activeCandidates.append((direction, owner.lowercased(), request.lowercased(), job, range.earliest, range.latest, running))
                     } else if range.latest >= cutoff {
                         historyCandidates.append((direction, owner.lowercased(), request.lowercased(), job, range.earliest, range.latest, false))
@@ -195,7 +197,7 @@ public enum AgentTurnMonitor {
             let phase: AgentLoopRecord.Phase
             if let receipt, receipt.status == "completed" { phase = .completed }
             else if running { phase = .running }
-            else if fm.fileExists(atPath: syncingURL.path) { phase = .syncing }
+            else if fm.fileExists(atPath: syncingURL.path) { phase = .awaitingRetry }
             else if failureText != nil || progress != nil || ticket != nil { phase = .failed }
             else { return nil }
 
@@ -224,10 +226,11 @@ public enum AgentTurnMonitor {
             let failureText = (try? String(contentsOf: failedURL, encoding: .utf8)) ?? (try? String(contentsOf: errorURL, encoding: .utf8))
 
             let phase: AgentLoopRecord.Phase
-            if receipt != nil { phase = .completed }
+            if let receipt { phase = receipt.status == "ended_without_reply" ? .endedWithoutReply : .completed }
             else if unconfirmed != nil { phase = .deliveryUnconfirmed }
             else if running { phase = .running }
-            else if fm.fileExists(atPath: syncingURL.path) { phase = .syncing }
+            else if AgentTurnWorker.isObserving(in: job) { phase = .syncing }
+            else if fm.fileExists(atPath: syncingURL.path) { phase = .awaitingRetry }
             else if failureText != nil || desktopID != nil || outcome != nil || ticket != nil { phase = .failed }
             else { return nil }
 

@@ -132,6 +132,14 @@ proxies:
         self.profile.write_text("proxy-providers: {file: {type: file, path: missing.yaml}}")
         self.assertNotEqual(self.routes("192.0.2.10").returncode, 0)
 
+    def test_dns_failure_does_not_claim_ssh_and_recovers_without_a_profile_edit(self):
+        self.profile.write_text("proxies: [{name: Named, type: vless, server: fixture.invalid, port: 443}]")
+        self.assertNotEqual(self.routes("192.0.2.10", {"fixture.invalid": []}).returncode, 0)
+        recovered = self.routes("192.0.2.10", {"fixture.invalid": ["192.0.2.10"]})
+        self.assertEqual(json.loads(recovered.stdout)[0]["name"], "Named")
+        unrelated = self.routes("192.0.2.10", {"fixture.invalid": ["192.0.2.11"]})
+        self.assertEqual(json.loads(unrelated.stdout), [])
+
     def test_empty_and_null_optional_sections(self):
         for profile in ["", "# no routes\n", "proxies:\nproxy-providers: NULL\n", "proxies: ~\nproxy-providers: !!null null\n"]:
             with self.subTest(profile=profile):
@@ -176,6 +184,135 @@ proxies:
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), r"^VPS HK \(A\) \x602\x60$")
 
+    def test_probe_uses_the_active_tun_egress_without_overriding_other_routes(self):
+        (self.root / "provider.yaml").write_text("""
+proxies:
+  - {name: Provider, type: anytls, server: 192.0.2.10, port: 9443}
+""")
+        self.profile.write_text("""
+interface-name: en5
+external-controller-unix: /fixture/controller
+proxies:
+  - {name: Auto, type: vless, server: 192.0.2.10, port: 443}
+  - {name: Pinned, type: vless, server: 192.0.2.10, port: 443, interface-name: en2}
+proxy-providers:
+  local: {type: file, path: provider.yaml, override: {interface-name: en3}}
+""")
+        code = """
+            require ARGV.shift
+            nodes = VPSRoutes.matched_nodes(ARGV.shift, '192.0.2.10')
+            module VPSRoutes
+              def self.live_routing(controller)
+                raise 'Wrong controller' unless controller == '/fixture/controller'
+                $live
+              end
+              def self.route_interface(address, ipv6)
+                raise 'Unexpected address family' if ipv6
+                $routes.fetch(address)
+              end
+              def self.measure_batch(nodes, _core, _download, _upload, interface)
+                nodes.map { |node| node[:metadata].merge('interface' => interface) }
+              end
+            end
+            def run(nodes, live, routes)
+              $live, $routes = live, routes
+              VPSRoutes.measure(nodes, '', '', '').to_h { |r| [r['name'], r['unavailable'] || r['interface']] }
+            end
+            tun = {'enable' => true, 'auto-detect-interface' => true, 'device' => 'utun6'}
+            auto = {'interface-name' => '', 'tun' => tun}
+            captured = {'192.0.2.10' => 'utun6', 'default' => 'en7'}
+            puts JSON.generate([
+              run(nodes, auto, captured),
+              run(nodes, auto, {'192.0.2.10' => 'utun3'}),
+              run(nodes, auto, captured.merge('default' => 'utun6')),
+              run(nodes, auto.merge('interface-name' => 'en8'), {}),
+              run(nodes, auto.merge('tun' => tun.merge('enable' => false)), {}),
+              run(nodes, auto.merge('tun' => tun.merge('auto-detect-interface' => false)), {}),
+              run(nodes, {}, {})
+            ])
+        """
+        result = subprocess.run(["/usr/bin/ruby", "-e", code, str(SCRIPT), str(self.profile)],
+                                capture_output=True, text=True, timeout=8)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        auto, separate_vpn, no_exit, manual, off, no_detection, offline = json.loads(result.stdout)
+        self.assertEqual(auto, {"Auto": "en7", "Pinned": None, "Provider": None})
+        self.assertEqual(no_exit, dict(auto, Auto=True))
+        self.assertEqual(separate_vpn, dict.fromkeys(auto))
+        self.assertEqual(off, separate_vpn)
+        self.assertEqual(no_detection, separate_vpn)
+        self.assertEqual(manual, dict.fromkeys(auto, "en8"))
+        self.assertEqual(offline, dict.fromkeys(auto, "en5"))
+
+    def test_running_clash_service_can_override_a_stale_profile_socket(self):
+        code = """
+            require ARGV.shift
+            service = "/var/run/clash-verge-service/users/#{Process.uid}/verge-mihomo.sock"
+            File.define_singleton_method(:socket?) { |path| path == service }
+            Open3.define_singleton_method(:capture2) do |*args, **_options|
+              raise 'Expected a read of the live service' unless args.last == 'http://localhost/configs' &&
+                args.each_cons(2).include?(['--unix-socket', service])
+              [JSON.generate('tun' => {'enable' => true, 'device' => 'utun6'}), Struct.new(:success?).new(true)]
+            end
+            puts JSON.generate(VPSRoutes.live_routing('/no-longer-active/verge-mihomo.sock'))
+        """
+        result = subprocess.run(["/usr/bin/ruby", "-e", code, str(SCRIPT)], capture_output=True, text=True, timeout=8)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["tun"]["device"], "utun6")
+
+    def test_dual_stack_egress_respects_both_routes_to_a_named_server(self):
+        code = """
+            require ARGV.shift
+            module VPSRoutes
+              def self.resolve(_server); ['192.0.2.1', '2001:db8::1']; end
+              def self.route_interface(ip, ipv6)
+                raise 'Wrong address family' unless ip.include?(':') == ipv6
+                ipv6 ? 'utun6' : 'en1'
+              end
+            end
+            puts JSON.generate(['en1', 'en2', nil].map do |v6|
+              VPSRoutes.tun_egress('fixture.invalid', 'utun6', {true => v6})
+            end)
+        """
+        result = subprocess.run(["/usr/bin/ruby", "-e", code, str(SCRIPT)], capture_output=True, text=True, timeout=8)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), ["en1", "unavailable", "unavailable"])
+
+    def test_address_family_constraints_apply_per_node_and_provider(self):
+        (self.root / "provider.yaml").write_text("""
+proxies:
+  - {name: Override, type: anytls, server: dual.invalid, port: 9443, ip-version: ipv4}
+""")
+        self.profile.write_text("""
+proxies:
+  - {name: IPv4, type: vless, server: dual.invalid, port: 443, ip-version: ipv4}
+  - {name: Prefer, type: vless, server: dual.invalid, port: 443, ip-version: ipv4-prefer}
+proxy-providers:
+  local: {type: file, path: provider.yaml, override: {ip-version: ipv6}}
+""")
+        code = """
+            require ARGV.shift
+            module VPSRoutes
+              def self.live_routing(_controller)
+                {'tun' => {'enable' => true, 'auto-detect-interface' => true, 'device' => 'utun6'}}
+              end
+              def self.resolve(_host); ['192.0.2.1', '2001:db8::1']; end
+              def self.route_interface(ip, ipv6)
+                return ipv6 ? 'en2' : 'en1' if ip == 'default'
+                'utun6'
+              end
+              def self.measure_batch(nodes, _core, _download, _upload, interface)
+                nodes.map { |node| node[:metadata].merge('interface' => interface) }
+              end
+            end
+            nodes = VPSRoutes.matched_nodes(ARGV.shift, 'dual.invalid')
+            readings = VPSRoutes.measure(nodes, '', '', '')
+            puts JSON.generate(readings.to_h { |r| [r['name'], r['unavailable'] || r['interface']] })
+        """
+        result = subprocess.run(["/usr/bin/ruby", "-e", code, str(SCRIPT), str(self.profile)],
+                                capture_output=True, text=True, timeout=8)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {"IPv4": "en1", "Override": "en2", "Prefer": True})
+
     def test_unavailable_route_does_not_discard_a_working_sibling(self):
         load = r"""
             require ARGV.fetch(0)
@@ -192,9 +329,16 @@ proxies:
               end
             end
             module Process
-              def self.spawn(*); 54321; end
+              def self.spawn(*args, **options)
+                config = JSON.parse(File.read(args.last))
+                raise 'Missing outbound interface' unless config['interface-name'] == 'en7'
+                54321
+              end
               def self.kill(*); end
               def self.wait(*); end
+            end
+            module VPSRoutes
+              def self.live_routing(_controller); {}; end
             end
             module Open3
               def self.capture2(*args, err: nil, stdin_data: nil)
@@ -216,7 +360,7 @@ proxies:
             end
             source = {data: "proxies: []\n", settings: {}}
             nodes = ['Unavailable', 'Working'].map do |name|
-              {metadata: {'name' => name, 'port' => 443, 'kind' => 'VLESS'}, source: source}
+              {metadata: {'name' => name, 'port' => 443, 'kind' => 'VLESS'}, source: source, routing: {interface: 'en7'}}
             end
             flows = []
             result = VPSRoutes.measure(nodes, '/usr/bin/true', 'https://test.invalid/down', 'https://test.invalid/up') { |flow| flows << flow }

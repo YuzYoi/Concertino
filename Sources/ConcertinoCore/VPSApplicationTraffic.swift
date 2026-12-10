@@ -156,11 +156,16 @@ public struct VPSApplicationSnapshot: Sendable {
 }
 
 extension VPSDiagnostics {
-    public static func applicationConnections(sockets: VPSSocketSnapshot?) async -> VPSApplicationSnapshot? {
+    static func controllerPaths(configured: String?) -> [String] {
         let name = "verge-mihomo.sock"
-        let paths = ["/var/run/clash-verge-service/users/\(getuid())/" + name,
-                     FileManager.default.temporaryDirectory.appendingPathComponent(name).path]
-        for path in paths {
+        let service = "/var/run/clash-verge-service/users/\(getuid())/" + name
+        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(name).path
+        var seen = Set<String>()
+        return [service, configured, temporary].compactMap { $0 }.filter { $0.hasPrefix("/") && seen.insert($0).inserted }
+    }
+
+    public static func applicationConnections(sockets: VPSSocketSnapshot?, controller: String? = nil) async -> VPSApplicationSnapshot? {
+        for path in controllerPaths(configured: controller) {
             guard (try? FileManager.default.attributesOfItem(atPath: path)[.type] as? FileAttributeType) == .typeSocket else { continue }
             let args = ["--disable", "--silent", "--fail", "--noproxy", "*", "--max-time", "2", "--max-filesize", "16777216",
                         "--unix-socket", path, "http://localhost/connections"]

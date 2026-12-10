@@ -324,23 +324,47 @@ enum AntigravitySource {
         try transcript(in: session).messages
     }
 
-    static func transcript(in session: Session) throws -> (messages: [Message], sidecarInputs: Set<Int>) {
-        let db = try ReadDatabase(session.sourceFile)
+    struct Transcript {
         var messages: [Message] = []
         var sidecarInputs: Set<Int> = []
-        try db.rows("SELECT idx, step_payload FROM steps WHERE step_payload IS NOT NULL ORDER BY idx") { r in
+        var endedInputs: Set<Int> = []
+    }
+
+    static func transcript(in session: Session, checkTermination: Bool = false) throws -> Transcript {
+        let db = try ReadDatabase(session.sourceFile)
+        var transcript = Transcript()
+        var currentInput: Int?
+        let columns = checkTermination ? try db.columns("steps") : []
+        let statusColumns = columns.isSuperset(of: ["step_type", "status"]) ? "step_type, status" : "0, 0"
+        try db.rows("SELECT idx, step_payload, \(statusColumns) FROM steps ORDER BY idx") { r in
             let id = Int(r.number(0))
             let step = WireMessage(r.bytes(1))
+            let input = step.message(19), response = step.message(20), systemMessage = step.message(114)
+            if checkTermination {
+                let kind = r.number(2)
+                let inputStep = kind == 14 || kind == 101 || input != nil || systemMessage != nil
+                if inputStep { currentInput = id }
+                // Native Cortex steps store CANCELED (6), ERROR (7) or INTERRUPTED (12).
+                // Only the input itself or its planner generation can end this turn.
+                let status = r.number(3)
+                if let currentInput {
+                    if (inputStep || kind == 15) && (status == 6 || status == 7 || status == 12) {
+                        transcript.endedInputs.insert(currentInput)
+                    } else if kind != 17 && step.message(24) == nil {
+                        transcript.endedInputs.remove(currentInput)
+                    }
+                }
+            }
             let text: String?
             let isUser: Bool
-            if let input = step.message(19) {
+            if let input {
                 let parts = input.messages(3).compactMap { $0.text(1) }.joined(separator: "\n")
                 text = parts.isEmpty ? input.text(1) ?? input.text(2) : parts
                 isUser = true
-            } else if let response = step.message(20) {
+            } else if let response {
                 text = [response.text(8), response.text(1)].compactMap { $0 }.first { !$0.isEmpty }
                 isUser = false
-            } else if let envelope = step.message(114)?.message(4),
+            } else if let envelope = systemMessage?.message(4),
                       let project = session.projectID,
                       envelope.text(2)?.lowercased() == session.uuid,
                       envelope.text(3) == "system",
@@ -349,10 +373,10 @@ enum AntigravitySource {
                 // system events. Only the addressed Concertino message is a chat turn.
                 text = envelope.text(4)
                 isUser = true
-                sidecarInputs.insert(id)
+                transcript.sidecarInputs.insert(id)
             } else { return }
-            if let text, !text.isEmpty { messages.append(Message(id: id, isUser: isUser, text: text)) }
+            if let text, !text.isEmpty { transcript.messages.append(Message(id: id, isUser: isUser, text: text)) }
         }
-        return (messages, sidecarInputs)
+        return transcript
     }
 }

@@ -11,11 +11,19 @@ public enum CodexHookStatus: Equatable, Sendable {
 }
 
 public enum ProjectLinkStatus: Equatable, Sendable {
-    case connected, waitingForClients, hookIssue(CodexHookStatus)
+    case connected, waitingForClients, otherBuild(Agent), hookIssue(CodexHookStatus)
 
-    public init(hook: CodexHookStatus, clientsConnected: Bool) {
-        if hook != .trusted { self = .hookIssue(hook) }
-        else { self = clientsConnected ? .connected : .waitingForClients }
+    public init(hook: CodexHookStatus, registeredClients: [Agent: MCPConnection.Activity]) {
+        guard hook == .trusted else { self = .hookIssue(hook); return }
+        for agent in Agent.allCases {
+            if let status = registeredClients[agent], status == .otherBuild || status == .mixed {
+                self = .otherBuild(agent)
+                return
+            }
+        }
+        // A registered Codex transport starts on demand. Antigravity must be online.
+        self = registeredClients[.codex] != nil && registeredClients[.antigravity] == .current
+            ? .connected : .waitingForClients
     }
 }
 

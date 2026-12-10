@@ -71,13 +71,14 @@ module VPSRoutes
     File.expand_path(path, directory) unless path.to_s.empty?
   end
 
-  def dependencies(profile)
+  def profile_info(profile)
     config, = read_profile(profile)
-    provider_definitions(config).map do |definition|
+    providers = provider_definitions(config).map do |definition|
       next unless definition.is_a?(Psych::Nodes::Mapping)
       provider = fields(definition)
       local_provider_path(provider, File.dirname(profile)) if scalar(provider['type']) == 'file'
     end.compact.uniq.sort
+    {providers: providers, controller: scalar(config['external-controller-unix'])}
   end
 
   def local_provider(provider, directory)
@@ -143,11 +144,11 @@ module VPSRoutes
     []
   end
 
-  def matched_nodes(profile, host, resolver: method(:resolve))
+  def discover_nodes(profile, host, resolver: method(:resolve))
     begin
       config, data = read_profile(profile)
     rescue Errno::ENOENT
-      return []
+      return [[], false]
     end
     proxies = proxy_list(config, {data: data, settings: {}})
     incomplete = false
@@ -191,7 +192,9 @@ module VPSRoutes
           # A literal pins the address family even if the hostname also has
           # records for the other family. Multiple answers in its own family
           # still cannot identify one VPS.
-          answers = addresses[name].select { |address| address.include?(':') == literal.include?(':') }
+          resolved = addresses[name]
+          incomplete = true if resolved.empty?
+          answers = resolved.select { |address| address.include?(':') == literal.include?(':') }
           same_address = answers == [literal]
           incomplete = true if !same_address && answers.include?(literal)
           same_address
@@ -207,6 +210,7 @@ module VPSRoutes
       aliases = []
     end
 
+    routing = {interface: scalar(config['interface-name']), controller: scalar(config['external-controller-unix'])}
     routes = (exact + aliases).map do |node|
       proxy = node[:parts]
       name = proxy['name']
@@ -216,14 +220,26 @@ module VPSRoutes
         incomplete = true
         next
       end
-      {metadata: {'name' => name, 'kind' => node[:kind], 'port' => port}, source: node[:source]}
+      pinned = !proxy['interface-name'].to_s.empty? || !node[:source][:settings].dig('override', 'interface-name').to_s.empty?
+      version = node[:source][:settings].dig('override', 'ip-version') || proxy['ip-version']
+      {metadata: {'name' => name, 'kind' => node[:kind], 'port' => port}, source: node[:source],
+       server: node[:server], ip_version: version, pinned: pinned, routing: routing}
     end.compact.uniq { |route| route[:metadata]['name'] }
     raise 'Proxy routes could not be identified' if routes.empty? && incomplete
-    routes
+    [routes, incomplete]
+  end
+
+  def route_discovery(profile, host, resolver: method(:resolve))
+    nodes, incomplete = discover_nodes(profile, host, resolver: resolver)
+    {routes: nodes.map { |node| node[:metadata] }, incomplete: incomplete}
+  end
+
+  def matched_nodes(profile, host)
+    discover_nodes(profile, host).first
   end
 
   def routes(profile, host, resolver: method(:resolve))
-    matched_nodes(profile, host, resolver: resolver).map { |node| node[:metadata] }
+    route_discovery(profile, host, resolver: resolver)[:routes]
   end
 
   def exact_name_filter(name)
@@ -246,7 +262,74 @@ module VPSRoutes
     BYTES * 8 / elapsed.to_f / 1_000_000
   end
 
-  def measure(selected, core, download_url, upload_url)
+  def live_routing(controller)
+    # Clash Verge's service can override the socket in its generated profile.
+    name = 'verge-mihomo.sock'
+    sockets = ["/var/run/clash-verge-service/users/#{Process.uid}/#{name}", controller, File.join(Dir.tmpdir, name)]
+    sockets.compact.uniq.each do |path|
+      next unless path.start_with?('/') && File.socket?(path)
+      body, status = Open3.capture2('/usr/bin/curl', '--disable', '--silent', '--fail', '--noproxy', '*',
+                                    '--max-time', '2', '--max-filesize', '1048576', '--unix-socket', path,
+                                    'http://localhost/configs', err: File::NULL)
+      next unless status.success?
+      settings = JSON.parse(body)
+      return settings if settings.is_a?(Hash) && (settings['tun'].is_a?(Hash) || settings['interface-name'].is_a?(String))
+    rescue SystemCallError, JSON::ParserError, ArgumentError
+      next
+    end
+    {}
+  end
+
+  def route_interface(destination, ipv6)
+    output, status = Open3.capture2('/sbin/route', '-n', 'get', ipv6 ? '-inet6' : '-inet', destination, err: File::NULL)
+    output[/^\s*interface:\s*(\S+)/, 1] if status.success?
+  end
+
+  def tun_egress(server, device, defaults, ip_version = nil)
+    literal = numeric_address(server)
+    addresses = literal ? [literal] : Timeout.timeout(3) { resolve(server) }.map { |ip| numeric_address(ip) }.compact.uniq
+    unless literal
+      addresses.select! { |ip| ip.include?(':') == (ip_version == 'ipv6') } if %w[ipv4 ipv6].include?(ip_version)
+      return :unavailable if addresses.empty?
+    end
+    hops = addresses.map { |ip| [ip.include?(':'), route_interface(ip, ip.include?(':'))] }
+    # Only correct routes intercepted by this Clash instance. Keep split VPN and LAN routes.
+    return unless hops.any? { |_, interface| interface == device }
+    interfaces = hops.reject { |_, interface| interface.nil? }.map do |ipv6, interface|
+      interface == device ? defaults[ipv6] : interface
+    end.uniq
+    return interfaces.first if interfaces.size == 1 && interfaces.first && interfaces.first != device
+    :unavailable
+  rescue Timeout::Error, SystemCallError
+    :unavailable
+  end
+
+  def measure(selected, core, download_url, upload_url, &progress)
+    return [] if selected.empty?
+    profile = selected.first.fetch(:routing, {})
+    live = live_routing(profile[:controller])
+    fixed = live.fetch('interface-name', profile[:interface])
+    tun = live['tun']
+    device = tun['device'] if tun.is_a?(Hash) && tun['enable'] == true && tun['auto-detect-interface'] == true
+    defaults = Hash.new { |cache, ipv6| cache[ipv6] = route_interface('default', ipv6) }
+    egress = Hash.new { |cache, key| cache[key] = tun_egress(key.first, device, defaults, key.last) }
+    batches = selected.group_by do |node|
+      if fixed.is_a?(String) && !fixed.empty?
+        fixed
+      elsif !device.to_s.empty? && !node[:pinned]
+        egress[[node[:server], node[:ip_version]]]
+      end
+    end
+    batches.flat_map do |interface, nodes|
+      if interface == :unavailable
+        nodes.map { |node| node[:metadata].merge('unavailable' => true) }
+      else
+        measure_batch(nodes, core, download_url, upload_url, interface, &progress)
+      end
+    end
+  end
+
+  def measure_batch(selected, core, download_url, upload_url, interface)
     nodes = selected.map { |node| node[:metadata] }
     raise 'Core unavailable' unless File.executable?(core)
     Dir.mktmpdir('concertino-vps-', '/private/tmp') do |dir|
@@ -281,6 +364,7 @@ module VPSRoutes
         cfg = {'mode'=>'rule','log-level'=>'silent','allow-lan'=>false,'external-controller-unix'=>controller,
                'listeners'=>listeners,'proxy-groups'=>groups,'rules'=>['MATCH,REJECT'],
                'proxy-providers'=>providers}
+        cfg['interface-name'] = interface if interface
         config = File.join(dir, 'config.json')
         File.write(config, JSON.generate(cfg), perm: 0600)
         payload = File.join(dir, 'payload')
@@ -343,7 +427,11 @@ if __FILE__ == $PROGRAM_NAME
     mode, profile, core, download_url, upload_url, host = ARGV
     STDOUT.sync = true
     if mode == 'dependencies'
-      nodes = VPSRoutes.dependencies(profile)
+      nodes = VPSRoutes.profile_info(profile)[:providers]
+    elsif mode == 'profile-info'
+      nodes = VPSRoutes.profile_info(profile)
+    elsif mode == 'discover'
+      nodes = VPSRoutes.route_discovery(profile, ARGV.fetch(2))
     elsif mode == 'measure'
       selected = VPSRoutes.matched_nodes(profile, host)
       nodes = selected.empty? ? [] : VPSRoutes.measure(selected, core, download_url, upload_url) { |flow| puts JSON.generate(flow) }

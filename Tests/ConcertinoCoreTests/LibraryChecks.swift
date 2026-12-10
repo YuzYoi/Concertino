@@ -349,7 +349,7 @@ private enum LibraryChecks {
         try "proxies: []".write(to: profile, atomically: true, encoding: .utf8)
         guard case .ssh = await VPSDiagnostics.routes(target, probe: probe) else { throw CheckFailed("empty profile permits SSH") }
         try "proxies: [{name: Test, server: 127.0.0.1, port: 9443, type: anytls}]".write(to: profile, atomically: true, encoding: .utf8)
-        guard case .proxy(let nodes) = await VPSDiagnostics.routes(target, probe: probe), nodes.first?.port == 9443 else {
+        guard case .proxy(let nodes, false) = await VPSDiagnostics.routes(target, probe: probe), nodes.first?.port == 9443 else {
             throw CheckFailed("matching profile selects the proxy")
         }
         for invalid in ["proxies: [", "proxies: broken"] {
@@ -1285,6 +1285,12 @@ private enum LibraryChecks {
         try check(!cliSession.canLink && cliSession.allowsStoredLink &&
                   reconciled == [cliPair, keptPair] && SessionLinks.pairs(in: defaults) == [cliPair, keptPair],
                   "reconciling links unlinks archived sessions while preserving active Antigravity CLI handoff links")
+        let offline = IndexedSessionPair(cliPair, sessionsByID: [cliSession.id: cliSession])
+        try check(offline?.codex == nil && offline?.antigravity?.id == cliSession.id && offline?.id == cliPair &&
+                  IndexedSessionPair(keptPair, sessionsByID: [:])?.id == keptPair, "missing endpoints remain manageable by pair ID")
+        _ = try SessionLinks.set(false, pair: cliPair, sessions: [cliSession], in: defaults, directory: directory)
+        let references = try SessionLinks.references(for: cliSession.link.absoluteString, in: defaults)
+        try check(references.isEmpty && SessionLinks.pairs(in: defaults) == [keptPair], "unlinking an offline partner clears its reference only")
         let spacedUsage = AntigravityCLI.readings(from: "Gemini Models\tFive Hour Limit Remaining\t75 %\t2026-12-06T08:50:49Z\n", observed: Date())
         try check(spacedUsage?.first?.usedPercent == 25, "Antigravity CLI percentage parser trims spaces before percent")
     }
@@ -1618,10 +1624,24 @@ private enum LibraryChecks {
             let result = registration.codexHookStatus(input)
             try check(result == expected, "Codex hook verdict: expected " + String(describing: expected))
             for active in [true, false] {
-                let link = ProjectLinkStatus(hook: result, clientsConnected: active)
+                let clients: [Agent: MCPConnection.Activity] = [.codex: .current, .antigravity: active ? .current : .inactive]
+                let link = ProjectLinkStatus(hook: result, registeredClients: clients)
                 try check((link == .connected) == (expected == .trusted && active),
                           "project green requires an enabled trusted hook and both current client connections")
             }
+        }
+        func projectLink(_ clients: [Agent: MCPConnection.Activity]) -> ProjectLinkStatus {
+            ProjectLinkStatus(hook: .trusted, registeredClients: clients)
+        }
+        try check(projectLink([.codex: .inactive, .antigravity: .current]) == .connected,
+                  "registered Codex can start on demand")
+        try check(projectLink([.antigravity: .current]) == .waitingForClients
+                  && projectLink([.codex: .current]) == .waitingForClients,
+                  "both clients require a ready registration")
+        for stale in [MCPConnection.Activity.otherBuild, .mixed] {
+            try check(projectLink([.codex: .inactive, .antigravity: stale]) == .otherBuild(.antigravity)
+                      && projectLink([.codex: stale, .antigravity: .current]) == .otherBuild(.codex),
+                      "an incompatible transport identifies its client even when a compatible one also exists")
         }
         let quoted = MCPRegistration(executable: URL(fileURLWithPath: "/space and 'quote/Concertino"))
         let installed = #"'/space and '"'"'quote/Concertino' --session-hook codex"#
@@ -1848,6 +1868,25 @@ private enum LibraryChecks {
         let stoppedJob = support.appendingPathComponent("CodexTurns/Requests/\(owner)/\(stoppedReq)", isDirectory: true)
         try fm.createDirectory(at: stoppedJob, withIntermediateDirectories: true)
         try Data(#"{"thread":"\#(thread)"}"#.utf8).write(to: stoppedJob.appendingPathComponent("progress.json"))
+
+        let pausedReq = UUID().uuidString.lowercased()
+        let pausedJob = support.appendingPathComponent("AgentTurns/Requests/\(owner)/\(pausedReq)", isDirectory: true)
+        try fm.createDirectory(at: pausedJob, withIntermediateDirectories: true)
+        try Data(thread.utf8).write(to: pausedJob.appendingPathComponent("desktop-id"))
+        try Data().write(to: pausedJob.appendingPathComponent("syncing"))
+        let observerFD = open(pausedJob.appendingPathComponent("observer.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard observerFD >= 0 else { throw CheckFailed("open mock observer lock") }
+        defer { close(observerFD) }
+        guard flock(observerFD, LOCK_EX | LOCK_NB) == 0 else { throw CheckFailed("acquire mock observer lock") }
+        try check(AgentTurnMonitor.snapshot(supportDirectory: support).first { $0.requestID == pausedReq }?.phase == .syncing,
+                  "an observer still following Desktop should be active")
+        flock(observerFD, LOCK_UN)
+        let paused = AgentTurnMonitor.snapshot(supportDirectory: support, limit: 64).first { $0.requestID == pausedReq }
+        try check(paused?.phase == .awaitingRetry && paused?.phase.isActive == false,
+                  "an unfinished turn with no observer should wait for a retry")
+        let tomorrow = Date().addingTimeInterval(25 * 3600)
+        try check(!AgentTurnMonitor.snapshot(supportDirectory: support, now: tomorrow).contains { $0.requestID == pausedReq },
+                  "an orphaned syncing marker must expire from history")
 
         let snapshot = AgentTurnMonitor.snapshot(supportDirectory: support)
         try check(snapshot.count == 8 &&

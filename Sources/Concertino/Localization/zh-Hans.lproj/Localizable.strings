@@ -286,6 +286,8 @@
 "No recent Codex and Antigravity handoffs. Ask either agent in a connected project to start or continue a chat in the other." = "最近暂无 Codex 与 Antigravity 协作记录。在已连接项目中，可直接让任一 Agent 在另一端发起或继续对话。";
 "Running · %@s" = "运行中 · %@ 秒";
 "Syncing" = "同步中";
+"Awaiting retry" = "等待重试";
+"Ended without reply" = "已结束，无回复";
 "Completed" = "已完成";
 "Unconfirmed" = "待确认";
 "Idle" = "空闲";
@@ -328,3 +330,17 @@
 "Completed · %@s" = "已完成 · %@秒";
 "Open in %@" = "在 %@ 中打开";
 "Clash / VPN" = "Clash / VPN 节点";
+"Session unavailable · %@" = "会话暂不可用 · %@";
+"Could not verify the exit IP. Last verified %@." = "未能确认当前出口 IP。上次确认于 %@。";
+"Hide Concertino" = "隐藏 Concertino";
+"Undo" = "撤销";
+"Redo" = "重做";
+"Minimize" = "最小化";
+"Invalid project ID." = "项目 ID 无效。";
+"The Antigravity project permissions could not be read." = "无法读取 Antigravity 项目权限。";
+"Could not open the project connection settings." = "无法打开项目联动设置。";
+"Could not lock the project connection settings." = "无法锁定项目联动设置，请重试。";
+"The Antigravity settings have changed." = "Antigravity 设置已更改。";
+"Retry" = "重试";
+"Showing messages last read %@." = "当前显示上次于 %@ 读取的消息。";
+"Token breakdown unavailable" = "无可用的 Token 分类明细";
