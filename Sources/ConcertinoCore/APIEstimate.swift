@@ -1,0 +1,98 @@
+import Foundation
+
+/// A comparison against public text API rates. Built from the same deduplicated,
+/// local calendar days as the profile totals, with no network/account lookup.
+public struct APIEstimate: Sendable, Codable {
+    public struct Line: Sendable, Identifiable, Codable {
+        public let id: String
+        public fileprivate(set) var tokens = 0
+        public fileprivate(set) var dollars = 0.0
+    }
+
+    public private(set) var pricedRequests = 0
+    public private(set) var unpricedRequests = 0
+    public private(set) var unpricedTokens = 0
+    private var byModel: [String: Line] = [:]
+    public var lines: [Line] {
+        byModel.values.sorted { $0.dollars == $1.dollars ? $0.id < $1.id : $0.dollars > $1.dollars }
+    }
+    public var dollars: Double? {
+        guard pricedRequests > 0 else { return nil }
+        return byModel.values.reduce(0) { $0 + $1.dollars }
+    }
+
+    mutating func add(_ event: UsageEvent) {
+        guard event.tokens > 0 else { return }
+        let write = event.cacheWriteTokens ?? 0
+        guard let model = event.model, let rate = Rate.lookup(model),
+              let input = event.inputTokens, (0...event.tokens).contains(input),
+              let read = event.cachedTokens, (0...(event.tokens - input)).contains(read),
+              let output = event.outputTokens, output == event.tokens - input - read,
+              (0...input).contains(write) else {
+            unpricedRequests += 1
+            unpricedTokens += event.tokens
+            return
+        }
+
+        // The long-context threshold is per prompt, including cache hits. It is
+        // not applied to a total across multiple calls, or to generated tokens.
+        let long = rate.longContext && input + read > 272_000
+        let prompt = Double(input - write) * rate.input + Double(read) * rate.read + Double(write) * rate.write
+        let cost = (prompt * (long ? 2 : 1) + Double(output) * rate.output * (long ? 1.5 : 1)) / 1_000_000
+        var line = byModel[rate.name] ?? Line(id: rate.name)
+        line.tokens += event.tokens
+        line.dollars += cost
+        byModel[rate.name] = line
+        pricedRequests += 1
+    }
+
+    // Standard USD per million tokens, checked 2026-12-12.
+    // https://developers.openai.com/api/docs/models/
+    // https://ai.google.dev/gemini-api/docs/pricing
+    // https://platform.claude.com/docs/en/about-claude/pricing
+    private struct Rate {
+        let name: String
+        let input, read, write, output: Double
+        let longContext: Bool
+
+        init(_ name: String, _ input: Double, _ read: Double, _ output: Double,
+             write: Double? = nil, longContext: Bool = false) {
+            self.name = name
+            self.input = input
+            self.read = read
+            self.output = output
+            self.write = write ?? input
+            self.longContext = longContext
+        }
+
+        static func lookup(_ model: String) -> Self? {
+            var key = model.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            // Antigravity may append the selected effort to a model display name.
+            if let effort = key.lastIndex(of: "("), effort > key.startIndex,
+               key[key.index(before: effort)] == " ",
+               ["(low)", "(medium)", "(high)", "(xhigh)", "(max)", "(minimal)"].contains(key[effort...]) {
+                key = String(key[..<key.index(before: effort)])
+            }
+            switch key {
+            case "gpt-6.1-terra", "gpt-6.1 terra":
+                return Self("GPT-6.1 Terra", 1, 0.05, 5, write: 1.25, longContext: true)
+            case "gpt-6.2-sol", "gpt-6.2 sol":
+                return Self("GPT-6.2 Sol", 2, 0.10, 10, write: 2.50, longContext: true)
+            case "gpt-6.2-astra", "gpt-6.2 astra":
+                return Self("GPT-6.2 Astra", 8, 0.40, 40, write: 10, longContext: true)
+            case "gpt-6.3-astra", "gpt-6.3 astra":
+                return Self("GPT-6.3 Astra", 8, 0.40, 40, write: 10, longContext: true)
+            case "gemini 4 neon", "gemini-4-neon":
+                return Self("Gemini 4 Neon", 3, 0.15, 15)
+            case "gemini 4 hydrogen", "gemini-4-hydrogen":
+                return Self("Gemini 4 Hydrogen", 1.50, 0.075, 7.50)
+            case "gemini 4 carbon", "gemini-4-carbon":
+                return Self("Gemini 4 Carbon", 4, 0.20, 20)
+            case "claude sonnet 5.5", "claude-sonnet-5-5":
+                return Self("Claude Sonnet 5.5", 2, 0.10, 10, write: 2.50)
+            default:
+                return nil
+            }
+        }
+    }
+}

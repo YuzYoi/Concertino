@@ -1,0 +1,339 @@
+import Foundation
+
+public enum Agent: String, CaseIterable, Codable, Sendable {
+    case codex, antigravity
+
+    public var name: String { self == .codex ? "Codex" : "Antigravity" }
+}
+
+public struct Session: Identifiable, Hashable, Sendable {
+    public let agent: Agent
+    public let uuid: String
+    public let title: String
+    public let roots: [String]
+    public internal(set) var created: Date?
+    public let updated: Date
+    public internal(set) var archived: Bool
+    public let isChild: Bool
+    public let isSideChat: Bool
+    public let projectID: String?
+    public internal(set) var sourceFile: URL
+    public internal(set) var isProjectless = false
+    public var isHeadlessExec = false
+    public var isCodexCLI = false
+    var antigravityOrigin: AntigravitySource.Origin? = nil
+    var antigravityMeteringFile: URL? = nil
+    var meteringFile: URL { antigravityMeteringFile ?? sourceFile }
+    public var isAntigravityCLI: Bool { antigravityOrigin == .cli }
+    public var isAntigravityDesktop: Bool { antigravityOrigin == .desktop }
+    public var clientName: String {
+        if isHeadlessExec { return "Codex exec" }
+        if isCodexCLI || isAntigravityCLI { return agent.name + " CLI" }
+        if isAntigravityDesktop { return "Antigravity Desktop" }
+        return agent.name
+    }
+    public var id: String { "\(agent.rawValue)/\(uuid)" }
+    public var link: URL { URL(string: "concertino://session/\(id)")! }
+    public var canLink: Bool { !roots.isEmpty && !isCodexCLI && SessionFilter().matches(self) }
+    /// Stored handoff links may reference active Antigravity CLI sessions even though
+    /// CLI transcripts stay excluded from manual link-picker candidates (`canLink`).
+    public var allowsStoredLink: Bool { !roots.isEmpty && !invalidatesStoredLink }
+    // A missing project index can leave an active chat without roots for one scan.
+    // Only definitive changes to its kind or status should erase the user's pairing.
+    var invalidatesStoredLink: Bool {
+        isProjectless || isCodexCLI || !SessionFilter(includesAntigravityCLI: true).matches(self)
+    }
+
+    public var originalLink: URL? {
+        if agent == .codex { return URL(string: "codex://threads/\(uuid)") }
+        guard !isAntigravityCLI, let projectID, !projectID.isEmpty else { return nil }
+        var link = URLComponents()
+        link.scheme = "antigravity"
+        link.host = "open"
+        link.queryItems = [URLQueryItem(name: "project", value: projectID)]
+        return link.url
+    }
+
+    public static func id(from link: URL) -> String? {
+        let parts = link.pathComponents.filter { $0 != "/" }
+        guard link.scheme?.lowercased() == "concertino", link.host?.lowercased() == "session",
+              link.user == nil, link.password == nil, link.port == nil,
+              link.query == nil, link.fragment == nil, parts.count == 2,
+              let agent = Agent(rawValue: parts[0]), let uuid = UUID(uuidString: parts[1])
+        else { return nil }
+        return "\(agent.rawValue)/\(uuid.uuidString.lowercased())"
+    }
+}
+
+public struct SessionFilter: Equatable, Sendable {
+    public enum Status: String, CaseIterable, Sendable {
+        case active = "Active"
+        case archived = "Archived"
+        case all = "All sessions"
+    }
+    public var agent: Agent?
+    public var status: Status = .active
+    public var includesSubagents = false
+    public var includesAntigravityCLI: Bool
+    public init(includesAntigravityCLI: Bool = false) { self.includesAntigravityCLI = includesAntigravityCLI }
+
+    public func matches(_ session: Session) -> Bool {
+        guard (agent == nil || agent == session.agent), (includesSubagents || !session.isChild),
+              (includesAntigravityCLI || !session.isAntigravityCLI) else { return false }
+        switch status {
+        case .active: return !session.archived && !session.isSideChat && !session.isHeadlessExec
+        case .archived: return session.archived
+        case .all: return true
+        }
+    }
+}
+
+public struct Project: Identifiable, Hashable, Sendable {
+    public let path: String
+    public let agents: Set<Agent>
+    public let sessions: [Session]
+    public var id: String { path }
+    public var name: String { path.isEmpty ? "No project" : URL(fileURLWithPath: path).lastPathComponent }
+}
+
+public struct UsageEvent: Codable, Hashable, Sendable {
+    public let date: Date
+    public let tokens: Int
+    let requestID: String?
+    public let inputTokens: Int?
+    public let cachedTokens: Int?
+    public let outputTokens: Int?
+    // Included in inputTokens. Some sources separately identify cache creation.
+    let cacheWriteTokens: Int?
+    public let model: String?
+
+    init(date: Date, tokens: Int, requestID: String?,
+         inputTokens: Int? = nil, cachedTokens: Int? = nil, outputTokens: Int? = nil,
+         cacheWriteTokens: Int? = nil, model: String? = nil) {
+        self.date = date
+        self.tokens = tokens
+        self.requestID = requestID
+        self.inputTokens = inputTokens
+        self.cachedTokens = cachedTokens
+        self.outputTokens = outputTokens
+        self.cacheWriteTokens = cacheWriteTokens
+        self.model = model
+    }
+}
+
+public struct SessionUsageSummary: Identifiable, Hashable, Sendable {
+    public let sessionID: String
+    public let tokens: Int
+    public let turns: Int
+    public var id: String { sessionID }
+}
+
+public struct TokenBreakdown: Hashable, Sendable {
+    public var input = 0
+    public var cached = 0
+    public var output = 0
+    public var total: Int { input + cached + output }
+    public var cacheHitRate: Double? {
+        let prompt = input + cached
+        return prompt > 0 ? Double(cached) / Double(prompt) : nil
+    }
+}
+
+public struct Quota: Codable, Hashable, Sendable {
+    public let minutes: Int
+    public let usedPercent: Double
+    public var remainingPercent: Double { 100 - usedPercent }
+    public let resets: Date?
+    public let observed: Date
+    public let group: String
+    public let source: String
+
+    public init(minutes: Int, usedPercent: Double, resets: Date?, observed: Date, group: String = "", source: String = "Codex") {
+        self.minutes = minutes
+        self.usedPercent = usedPercent
+        self.resets = resets
+        self.observed = observed
+        self.group = group
+        self.source = source
+    }
+}
+
+struct Metering: Codable, Sendable {
+    var cursor: CodexSource.Cursor?
+    var events: [UsageEvent] = []
+    var quotas: [Int: Quota] = [:]
+    private var quotaReportDate: Date?
+    var unattributed = 0
+
+    // Older activity caches stored individual windows without a report timestamp.
+    var latestQuotaReport: Date? { quotaReportDate ?? quotas.values.map(\.observed).max() }
+
+    mutating func recordQuotas(_ windows: [Quota], observed: Date) {
+        if let previous = latestQuotaReport, previous > observed { return }
+        quotaReportDate = observed
+        quotas.removeAll(keepingCapacity: true)
+        for window in windows { quotas[window.minutes] = window }
+    }
+}
+
+public enum UsageProject: Hashable, Sendable {
+    case project(String), chats, unidentified
+
+    init(_ session: Session) {
+        if session.isProjectless { self = .chats }
+        else if let path = session.roots.first { self = .project(path) }
+        else { self = .unidentified }
+    }
+
+    public var path: String? {
+        guard case .project(let path) = self else { return nil }
+        return path
+    }
+}
+
+public struct Profile: Sendable {
+    public var events: [UsageEvent] = []
+    public var quotas: [Quota] = []
+    var quotaReportDate: Date?
+    public var sessions = 0
+    public var issues: [String] = []
+    public var available = false
+    public var unattributed = 0
+    public var topSessions: [SessionUsageSummary] = []
+    public var projectTokens: [UsageProject: Int] = [:]
+    // Each metered session contributes to one bucket even if its model is unknown.
+    public var recordedWeekTokens: Int { projectTokens.values.reduce(0, +) }
+    public var breakdown = TokenBreakdown()
+    public internal(set) var apiEstimate = APIEstimate()
+    public var modelTokens: [String: Int] = [:]
+    public var hourlyTokens: [Int] = Array(repeating: 0, count: 24)
+    var usageIndexIncomplete = false
+    var missingTranscriptDates: [Date] = []
+    private var incompleteUsage: [ClosedRange<Date>] = []
+
+    mutating func markIncompleteUsage(from start: Date?, through end: Date) {
+        incompleteUsage.append(min(start ?? .distantPast, end)...end)
+    }
+
+    public func hasIncompleteUsage(since start: Date, through end: Date, includingStart: Bool = false) -> Bool {
+        if !available || usageIndexIncomplete { return true }
+        return incompleteUsage.contains {
+            $0.lowerBound <= end && (includingStart ? $0.upperBound >= start : $0.upperBound > start)
+        }
+    }
+
+    public func tokens(since start: Date, through end: Date, includingStart: Bool = false) -> Int {
+        events.lazy.filter { event in
+            event.date <= end && (includingStart ? event.date >= start : event.date > start)
+        }.reduce(0) { $0 + $1.tokens }
+    }
+
+}
+
+public struct Library: Sendable {
+    public var profiles: [Agent: Profile] = [:]
+    public var sessions: [Session] = []
+    public var projects: [Project] = []
+    public var refreshed: Date
+    public init(refreshed: Date = Date()) { self.refreshed = refreshed }
+
+    public func searchSessions(_ query: String) -> [Session] {
+        guard !query.isEmpty else { return [] }
+        let projectIDs = Set(projects.flatMap { $0.sessions.map(\.id) })
+        return sessions.filter {
+            ($0.isProjectless || projectIDs.contains($0.id))
+                && ($0.title.localizedCaseInsensitiveContains(query) || $0.uuid.localizedCaseInsensitiveContains(query))
+        }
+    }
+
+    public func recentSessions(for agent: Agent) -> [Session] {
+        let projectIDs = Set(projects.lazy.filter { $0.agents.contains(agent) }.flatMap { $0.sessions.map(\.id) })
+        let active = SessionFilter()
+        return Array(sessions.lazy.filter {
+            $0.agent == agent && active.matches($0) && ($0.isProjectless || projectIDs.contains($0.id))
+        }.prefix(4))
+    }
+
+    public func linkCandidates(for sessionID: String) -> [Session] {
+        guard let source = sessions.first(where: { $0.id == sessionID }), source.canLink else { return [] }
+        let roots = Set(source.roots)
+        return sessions.filter { $0.agent != source.agent && $0.canLink && !roots.isDisjoint(with: $0.roots) }
+    }
+}
+
+public struct Message: Identifiable, Sendable {
+    public let id: Int
+    public let isUser: Bool
+    public let text: String
+}
+
+func canonicalRoot(_ value: String) -> String? {
+    let path: String
+    if value.hasPrefix("file:") {
+        guard let url = URL(string: value), url.isFileURL,
+              url.host == nil || url.host == "" || url.host == "localhost" else { return nil }
+        path = url.path
+    } else { path = (value as NSString).expandingTildeInPath }
+    guard path.hasPrefix("/") else { return nil }
+    return URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+}
+
+func groupProjects(_ sessions: [Session], registered: [String: Set<Agent>]) -> [Project] {
+    let agents = registered.filter { path, _ in
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+    var byPath: [String: [Session]] = [:]
+    for session in sessions {
+        for path in Set(session.roots) where agents[path]?.contains(session.agent) == true {
+            byPath[path, default: []].append(session)
+        }
+    }
+    // A folder registration can outlive its chats. Keep both registered agents for
+    // handoffs, but only list folders with a matching session before UI filtering.
+    return agents.compactMap { path, registeredAgents -> Project? in
+        guard let assigned = byPath[path] else { return nil }
+        return Project(path: path, agents: registeredAgents, sessions: assigned)
+    }.sorted { lhs, rhs in
+        if lhs.agents.count != rhs.agents.count { return lhs.agents.count > rhs.agents.count }
+        let a = lhs.sessions.first?.updated ?? .distantPast, b = rhs.sessions.first?.updated ?? .distantPast
+        return a == b ? lhs.path < rhs.path : a > b
+    }
+}
+
+public struct SessionPair: Codable, Hashable, Sendable {
+    public let first: String
+    public let second: String
+    public init(_ a: String, _ b: String) {
+        first = min(a, b)
+        second = max(a, b)
+    }
+    public func partner(of id: String) -> String? {
+        if id == first { return second }
+        return id == second ? first : nil
+    }
+}
+
+/// A saved link remains manageable while either client's local index is unavailable.
+public struct IndexedSessionPair: Identifiable, Sendable {
+    public let id: SessionPair
+    public let codexID, antigravityID: String
+    public let codex, antigravity: Session?
+    public var updated: Date? { [codex?.updated, antigravity?.updated].compactMap { $0 }.max() }
+    public var project: String? {
+        let a = codex?.roots ?? [], b = antigravity?.roots ?? []
+        return (a.first(where: b.contains) ?? a.first ?? b.first).map { URL(fileURLWithPath: $0).lastPathComponent }
+    }
+
+    public init?(_ pair: SessionPair, sessionsByID: [String: Session]) {
+        let codexFirst = pair.first.hasPrefix("codex/")
+        codexID = codexFirst ? pair.first : pair.second
+        antigravityID = codexFirst ? pair.second : pair.first
+        guard codexID.hasPrefix("codex/"), antigravityID.hasPrefix("antigravity/") else { return nil }
+        id = pair
+        let a = sessionsByID[codexID], b = sessionsByID[antigravityID]
+        guard a?.invalidatesStoredLink != true, b?.invalidatesStoredLink != true else { return nil }
+        codex = a?.allowsStoredLink == true ? a : nil
+        antigravity = b?.allowsStoredLink == true ? b : nil
+    }
+}

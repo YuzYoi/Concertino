@@ -1,0 +1,218 @@
+import Darwin
+import Foundation
+
+final class CodexAppServer {
+    typealias Object = [String: Any]
+    /// The app server rejected the request at admission, before dispatch.
+    struct Overloaded: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+    struct RequestError: LocalizedError {
+        let code: Int?
+        let message: String
+        var errorDescription: String? { message }
+    }
+    struct RequestTimeout: LocalizedError {
+        let method: String
+        var unsent = false
+        var errorDescription: String? { "Codex did not answer " + method + " in time. Retry the same request." }
+    }
+    struct WriteFailure: LocalizedError {
+        let unsent: Bool
+        var errorDescription: String? { "Lost contact with the Codex app server while sending. Retry the same request." }
+    }
+    struct ConnectionLost: LocalizedError {
+        var errorDescription: String? { "Lost contact with the Codex app server. Retry the same request." }
+    }
+
+    static func transportFailed(_ error: any Error) -> Bool {
+        error is RequestTimeout || error is WriteFailure || error is ConnectionLost
+    }
+    private let process = Process()
+    private let input = Pipe()
+    private let output = Pipe()
+    private var buffered = Data()
+    private var id = 0
+    private var canWrite = true
+
+    static func executable(home: URL) -> URL? {
+        var paths: [String] = []
+        for base in [home.appendingPathComponent("Applications").path, "/Applications"] {
+            paths.append(base + "/Codex.app/Contents/Resources/codex")
+            paths.append(base + "/ChatGPT.app/Contents/Resources/codex-cli/bin/codex")
+        }
+        paths += ["/opt/homebrew/bin/codex", "/usr/local/bin/codex"]
+        for directory in (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":") where directory.hasPrefix("/") {
+            paths.append(String(directory) + "/codex")
+        }
+        let installed = paths.first { FileManager.default.isExecutableFile(atPath: $0) }
+        return installed.map { URL(fileURLWithPath: $0) }
+    }
+
+    init(command: URL, home: URL, codexHome: URL) throws {
+        process.executableURL = command
+        process.arguments = ["app-server"]
+        process.currentDirectoryURL = home
+        var env = ProcessInfo.processInfo.environment
+        env.removeValue(forKey: "CODEX_THREAD_ID")
+        env["CODEX_HOME"] = codexHome.path
+        process.environment = env
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        let fd = input.fileHandleForWriting.fileDescriptor
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0,
+              fcntl(fd, F_SETNOSIGPIPE, 1) == 0 else {
+            throw SourceError.unavailable("Could not configure the Codex app server input.")
+        }
+        try process.run()
+    }
+
+    func close() {
+        closeInput()
+        try? output.fileHandleForReading.close()
+        guard process.isRunning else { return }
+        process.terminate()
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.25
+        while process.isRunning && ProcessInfo.processInfo.systemUptime < deadline {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        if process.isRunning { _ = Darwin.kill(process.processIdentifier, SIGKILL) }
+    }
+
+    func send(_ object: [String: Any]) throws {
+        try send(object, method: object["method"] as? String ?? "notification", until: ProcessInfo.processInfo.systemUptime + 10)
+    }
+
+    private func send(_ object: Object, method: String, until deadline: TimeInterval) throws {
+        guard canWrite else { throw WriteFailure(unsent: true) }
+        let frame = try JSONSerialization.data(withJSONObject: object) + Data([10])
+        let fd = input.fileHandleForWriting.fileDescriptor
+        var sent = 0
+        try frame.withUnsafeBytes { bytes in
+            guard let start = bytes.baseAddress else { return }
+            while sent < bytes.count {
+                guard let wait = Self.pollWait(until: deadline) else {
+                    if sent > 0 { closeInput() }
+                    throw RequestTimeout(method: method, unsent: sent == 0)
+                }
+                let count = Darwin.write(fd, start.advanced(by: sent), bytes.count - sent)
+                if count > 0 { sent += count; continue }
+                if count < 0 {
+                    if errno == EINTR { continue }
+                    if errno == EAGAIN || errno == EWOULDBLOCK {
+                        var event = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                        let ready = poll(&event, 1, wait)
+                        if ready >= 0 || errno == EINTR { continue }
+                    }
+                }
+                closeInput()
+                throw WriteFailure(unsent: sent == 0)
+            }
+        }
+    }
+
+    private func closeInput() {
+        canWrite = false
+        try? input.fileHandleForWriting.close()
+    }
+
+    private static func pollWait(until deadline: TimeInterval) -> Int32? {
+        let remaining = deadline - ProcessInfo.processInfo.systemUptime
+        guard remaining > 0 else { return nil }
+        return Int32(min(250, (remaining * 1_000).rounded(.up)))
+    }
+
+    func initialize(experimental: Bool = false) throws {
+        _ = try request("initialize", ["clientInfo": ["name": "concertino", "version": "1"],
+                                       "capabilities": ["experimentalApi": experimental]])
+        try send(["method": "initialized"])
+    }
+
+    private var completed: [String: Object] = [:]
+
+    func request(_ method: String, _ params: Object, timeout: TimeInterval = 10) throws -> Object {
+        id += 1
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        try send(["id": id, "method": method, "params": params], method: method, until: deadline)
+        while true {
+            guard let message = try receive(until: deadline) else {
+                throw RequestTimeout(method: method)
+            }
+            if try handleEvent(message, until: deadline) { continue }
+            guard message["id"] as? Int == id else { continue }
+            guard let result = message["result"] as? Object else {
+                let error = message["error"] as? Object
+                let details = error?["message"] as? String ?? "Request failed."
+                let reason = "Codex " + method + ": " + String(details.prefix(320))
+                if error?["code"] as? Int == -32001 { throw Overloaded(message: reason) }
+                throw RequestError(code: error?["code"] as? Int, message: reason)
+            }
+            return result
+        }
+    }
+
+    func waitForTurn(thread: String, turn: String, readTurn: () throws -> Object?) throws -> Object {
+        let key = thread + "/" + turn
+        var interval: TimeInterval = 3
+        var deadline = ProcessInfo.processInfo.systemUptime + interval
+        while true {
+            if let result = completed.removeValue(forKey: key) { return result }
+            if let message = try receive(until: deadline) {
+                _ = try handleEvent(message, until: deadline)
+                continue
+            }
+            // The turn may already be durable even if its completion event never arrived.
+            let record: Object?
+            do { record = try readTurn() }
+            catch where error is Overloaded || error is RequestError {
+                // A history query can be refused or delayed while the live turn is still running.
+                record = nil
+            }
+            if let result = completed.removeValue(forKey: key) { return result }
+            if let record, let status = record["status"] as? String, status != "inProgress" { return record }
+            interval = min(interval * 2, 30)
+            deadline = ProcessInfo.processInfo.systemUptime + interval
+        }
+    }
+
+    private func handleEvent(_ message: Object, until deadline: TimeInterval) throws -> Bool {
+        guard let method = message["method"] as? String else { return false }
+        if let requestID = message["id"], !(requestID is NSNull) {
+            // The desktop host owns approvals. A headless caller cannot answer for the user.
+            try? send(["id": requestID, "error": ["code": -32601, "message": "User interaction required in Codex."] as Object],
+                      method: method, until: deadline)
+            throw SourceError.unavailable("Codex requested user interaction (" + method + "). Open the linked Codex chat to continue.")
+        }
+        if method == "turn/completed", let params = message["params"] as? Object,
+           let thread = params["threadId"] as? String, let turn = params["turn"] as? Object, let id = turn["id"] as? String {
+            completed[thread + "/" + id] = turn
+        }
+        return true
+    }
+
+    private func receive(until deadline: TimeInterval) throws -> Object? {
+        let fd = output.fileHandleForReading.fileDescriptor
+        var bytes = [UInt8](repeating: 0, count: 16_384)
+        while true {
+            if let end = buffered.firstIndex(of: 10) {
+                let line = buffered.prefix(upTo: end)
+                buffered.removeSubrange(...end)
+                guard let message = try JSONSerialization.jsonObject(with: line) as? Object else { throw SourceError.unavailable("Codex returned an unreadable app-server message.") }
+                return message
+            }
+            guard let wait = Self.pollWait(until: deadline) else { return nil }
+            var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&event, 1, wait)
+            if ready == 0 || (ready < 0 && errno == EINTR) { continue }
+            guard ready > 0 else { throw ConnectionLost() }
+            let count = Darwin.read(fd, &bytes, bytes.count)
+            if count < 0 && errno == EINTR { continue }
+            guard count > 0, buffered.count + count <= 32 * 1024 * 1024 else { throw ConnectionLost() }
+            buffered.append(contentsOf: bytes.prefix(count))
+        }
+    }
+
+}

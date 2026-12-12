@@ -1,0 +1,430 @@
+import Foundation
+
+// A bounds-checked reader for the few scalar fields used in Antigravity's local
+// protobuf metadata. Length-delimited fields stay as slices of the original blob.
+struct WireMessage {
+    let data: Data
+    init(_ data: Data) { self.data = data }
+
+    private func varint(_ cursor: inout Int) -> UInt64? {
+        var value: UInt64 = 0
+        for shift in stride(from: 0, through: 63, by: 7) {
+            guard cursor < data.endIndex else { return nil }
+            let byte = data[cursor]
+            cursor += 1
+            if shift == 63 && byte > 1 { return nil }
+            value |= UInt64(byte & 0x7f) << shift
+            if byte < 128 { return value }
+        }
+        return nil
+    }
+
+    private func fields(_ visit: (Int, UInt64?, Data?) -> Bool) {
+        var cursor = data.startIndex
+        while cursor < data.endIndex {
+            guard let tag = varint(&cursor), tag > 0, tag >> 3 <= UInt64(Int32.max) else { return }
+            let number = Int(tag >> 3)
+            switch tag & 7 {
+            case 0:
+                guard let n = varint(&cursor) else { return }
+                if !visit(number, n, nil) { return }
+            case 2:
+                guard let length = varint(&cursor), length <= UInt64(data.endIndex - cursor) else { return }
+                let end = cursor + Int(length)
+                if !visit(number, nil, data[cursor..<end]) { return }
+                cursor = end
+            case 1, 5:
+                let length = tag & 7 == 1 ? 8 : 4
+                guard length <= data.endIndex - cursor else { return }
+                cursor += length
+            default: return
+            }
+        }
+    }
+    func integer(_ field: Int) -> Int? {
+        var result: Int?
+        fields { n, value, _ in
+            if n == field, let value { result = Int(exactly: value); return false }
+            return true
+        }
+        return result
+    }
+    func message(_ field: Int) -> WireMessage? {
+        var result: WireMessage?
+        fields { n, _, bytes in
+            if n == field, let bytes { result = WireMessage(bytes); return false }
+            return true
+        }
+        return result
+    }
+    func messages(_ field: Int) -> [WireMessage] {
+        var result: [WireMessage] = []
+        fields { n, _, bytes in
+            if n == field, let bytes { result.append(WireMessage(bytes)) }
+            return true
+        }
+        return result
+    }
+    func text(_ field: Int) -> String? {
+        guard let bytes = message(field)?.data else { return nil }
+        return String(data: bytes, encoding: .utf8)
+    }
+    var timestamp: Date? {
+        guard let seconds = integer(1), seconds > 0 else { return nil }
+        return Date(timeIntervalSince1970: Double(seconds) + Double(integer(2) ?? 0) / 1e9)
+    }
+}
+
+enum AntigravitySource {
+    enum Origin: String {
+        case desktop, cli
+
+        init?(source: String, dataDirectory: String) {
+            switch source {
+            case "CORTEX_TRAJECTORY_SOURCE_CLI", "cli": self = .cli
+            case "desktop": self = .desktop
+            default:
+                switch dataDirectory {
+                case "antigravity": self = .desktop
+                case "antigravity-cli": self = .cli
+                default: return nil
+                }
+            }
+        }
+    }
+
+    struct FolderConfig: Decodable {
+        struct Resources: Decodable {
+            struct Resource: Decodable {
+                struct GitFolder: Decodable { let folderUri: String? }
+                let folderUri: String?
+                let gitFolder: GitFolder?
+            }
+            let resources: [Resource]?
+        }
+        let id: String
+        struct Sidecar: Decodable { let sidecarId: String? }
+        let sidecar: Sidecar?
+        struct Grants: Decodable {
+            struct Rules: Decodable { let allow: [String]? }
+            let permissionGrants: Rules?
+        }
+        let permissionGrants: Grants?
+        let projectResources: Resources?
+        // Desktop can create a second project when it discovers a sidecar. The
+        // original may carry the same sidecar ID, but its own ID matches the suffix.
+        var automationCopyOwner: String? {
+            let prefix = "concertino-"
+            guard let name = sidecar?.sidecarId, name.hasPrefix(prefix),
+                  let owner = UUID(uuidString: String(name.dropFirst(prefix.count))),
+                  owner != UUID(uuidString: id) else { return nil }
+            return owner.uuidString.lowercased()
+        }
+
+        var folders: [String] {
+            (projectResources?.resources ?? []).compactMap { canonicalRoot($0.folderUri ?? $0.gitFolder?.folderUri ?? "") }
+        }
+    }
+
+    static func folderProjects(at root: URL) -> [FolderConfig] {
+        let config = root.deletingLastPathComponent().appendingPathComponent("config/projects")
+        let files = (try? FileManager.default.contentsOfDirectory(at: config, includingPropertiesForKeys: nil)) ?? []
+        return files.compactMap { file in
+            guard file.pathExtension == "json", let data = try? Data(contentsOf: file) else { return nil }
+            return try? JSONDecoder().decode(FolderConfig.self, from: data)
+        }
+    }
+
+    static func projectPaths(at root: URL, includeSidecars: Bool = true) -> [String: [String]] {
+        folderProjects(at: root).reduce(into: [:]) { paths, project in
+            guard project.automationCopyOwner == nil, includeSidecars || project.sidecar == nil else { return }
+            paths[project.id] = project.folders
+        }
+    }
+
+    static func index(at root: URL, conversation: UUID? = nil) -> SourceIndex {
+        let projectPaths = projectPaths(at: root)
+        let cli = root.deletingLastPathComponent().appendingPathComponent("antigravity-cli")
+        var index = SourceIndex()
+        index.registered = Set(projectPaths.values.joined())
+        var sessions: [String: Session] = [:]
+        for directory in [root, cli] {
+            let source = summaries(at: directory, conversation: conversation, projectPaths: projectPaths)
+            index.available = index.available || source.available
+            index.issues.append(contentsOf: source.issues)
+            index.usageIndexIncomplete = index.usageIndexIncomplete || source.usageIndexIncomplete
+            for var session in source.sessions {
+                if let previous = sessions[session.uuid] {
+                    let desktop = previous.antigravityOrigin
+                    let mirror = session.antigravityOrigin
+                    let archived = previous.archived || session.archived
+                    if previous.updated >= session.updated { session = previous }
+                    // Dates choose fresh metadata. Conflicting origin evidence must never dispatch a turn.
+                    session.antigravityOrigin = desktop != nil && mirror != nil && desktop != mirror ? nil : desktop ?? mirror
+                    // Never resurrect an archived conversation when a desktop/CLI mirror updates later.
+                    session.archived = archived
+                }
+                sessions[session.uuid] = session
+            }
+        }
+        index.sessions = sessions.values.map { selectBody(for: $0, at: root, readsUsage: conversation == nil) }
+        return index
+    }
+
+    static func nativeBody(for origin: Origin, conversation: String, at root: URL) -> URL {
+        let directory = origin == .desktop ? root : root.deletingLastPathComponent().appendingPathComponent("antigravity-cli")
+        return directory.appendingPathComponent("conversations/\(conversation).db")
+    }
+
+    static func alternateBody(for session: Session, at root: URL) -> URL? {
+        let desktop = nativeBody(for: .desktop, conversation: session.uuid, at: root)
+        let cli = nativeBody(for: .cli, conversation: session.uuid, at: root)
+        let candidate = session.sourceFile.path == desktop.path ? cli : desktop
+        return FileManager.default.fileExists(atPath: candidate.path) ? candidate : nil
+    }
+
+    private static func selectBody(for item: Session, at root: URL, readsUsage: Bool) -> Session {
+        var preferred = item
+        if let origin = item.antigravityOrigin {
+            preferred.sourceFile = nativeBody(for: origin, conversation: item.uuid, at: root)
+        }
+        guard let alternate = alternateBody(for: preferred, at: root) else { return preferred }
+        var mirror = preferred
+        mirror.sourceFile = alternate
+        if !FileManager.default.fileExists(atPath: preferred.sourceFile.path) { return mirror }
+        let newer = bodyRank(alternate) > bodyRank(preferred.sourceFile)
+        if !newer && item.antigravityOrigin != nil { return preferred }
+        guard let mirrorMessages = try? messages(in: mirror) else { return preferred }
+        guard let preferredMessages = try? messages(in: preferred) else { return mirror }
+
+        // A higher step number can belong to a partial mirror. Require the
+        // original dialogue in order, allowing inserted messages and renumbering.
+        let preservesDialogue = preserves(preferredMessages, in: mirrorMessages)
+        if preservesDialogue && (newer || mirrorMessages.count > preferredMessages.count) {
+            // Transcript sync and usage sync can finish independently. Read one
+            // metering stream to avoid adding replicated events without request IDs.
+            if readsUsage && !preservesUsage(from: preferred.sourceFile, in: alternate) {
+                mirror.antigravityMeteringFile = preferred.sourceFile
+            }
+            return mirror
+        }
+        return preferred
+    }
+
+    private static func preserves(_ original: [Message], in candidate: [Message]) -> Bool {
+        var next = 0
+        for message in candidate where next < original.count {
+            if message.isUser == original[next].isUser, message.text == original[next].text { next += 1 }
+        }
+        return next == original.count
+    }
+
+    private static func preservesUsage(from original: URL, in candidate: URL) -> Bool {
+        guard let known = try? usage(in: ReadDatabase(original)), !known.events.isEmpty || known.unattributed > 0 else { return true }
+        guard let mirrored = try? usage(in: ReadDatabase(candidate)), mirrored.unattributed >= known.unattributed else { return false }
+        var counts: [UsageEvent: Int] = [:]
+        for event in mirrored.events { counts[event, default: 0] += 1 }
+        for event in known.events {
+            guard let count = counts[event], count > 0 else { return false }
+            counts[event] = count - 1
+        }
+        return true
+    }
+
+    private static func bodyRank(_ url: URL) -> (Int64, Date) {
+        do {
+            let db = try ReadDatabase(url)
+            var last: Int64 = -1
+            try db.rows("SELECT idx FROM steps WHERE step_payload IS NOT NULL ORDER BY idx DESC LIMIT 1") { last = $0.number(0) }
+            let stamp = UsageFileStamp(url)
+            return (last, max(stamp?.file ?? .distantPast, stamp?.wal ?? .distantPast))
+        } catch { return (-2, .distantPast) }
+    }
+
+    private static func summaries(at root: URL, conversation: UUID?, projectPaths: [String: [String]]) -> SourceIndex {
+        var index = SourceIndex()
+        let fm = FileManager.default
+        let database = root.appendingPathComponent("conversation_summaries.db")
+        guard fm.fileExists(atPath: database.path) else {
+            if fm.fileExists(atPath: root.appendingPathComponent("conversations").path) {
+                index.issues.append("This version does not contain a conversation_summaries.db index.")
+                index.usageIndexIncomplete = true
+            }
+            return index
+        }
+        do {
+            let db = try ReadDatabase(database)
+            let columns = try db.columns("conversation_summaries")
+            let parent = columns.contains("parent_conversation_id") ? "parent_conversation_id" : "''"
+            let project = columns.contains("project_id") ? "project_id" : "''"
+            let archiveFlag = columns.contains("archived") ? "archived" : "0"
+            let source = columns.contains("source") ? "source" : "''"
+            let directory = columns.contains("app_data_dir") ? "app_data_dir" : "''"
+            let filter = conversation.map { " WHERE conversation_id = '\($0.uuidString.lowercased())' COLLATE NOCASE" } ?? ""
+            var archivedIDs: Set<String> = []
+            // Antigravity 2.x stores the archive flag on the conversation's search chunks.
+            // Older local indexes can lack the search table entirely.
+            if !columns.contains("archived"), (try? db.columns("conversations_fts"))?.contains("archived") == true {
+                do {
+                    try db.rows("SELECT DISTINCT conversation_id FROM conversations_fts WHERE archived = 1") {
+                        archivedIDs.insert($0.string(0).lowercased())
+                    }
+                } catch { index.issues.append("The Antigravity archive index could not be read.") }
+            }
+            try db.rows("SELECT conversation_id, title, workspace_uris, strftime('%s', last_modified_time), \(project), \(parent), \(archiveFlag), \(source), \(directory) FROM conversation_summaries" + filter) { row in
+                guard let uuid = UUID(uuidString: row.string(0))?.uuidString.lowercased() else { return }
+                let raw = row.string(2)
+                let uris = (try? JSONDecoder().decode([String].self, from: Data(raw.utf8))) ?? [raw]
+                let direct = uris.compactMap(canonicalRoot)
+                let pid = row.string(4)
+                let isProjectless = pid == "outside-of-project"
+                let roots = isProjectless ? [] : (direct.isEmpty ? projectPaths[pid] ?? [] : direct)
+                let file = root.appendingPathComponent("conversations/\(uuid).db")
+                let updated = Date(timeIntervalSince1970: Double(row.number(3)))
+                index.sessions.append(Session(agent: .antigravity, uuid: uuid,
+                    title: row.string(1).isEmpty ? "Untitled session" : row.string(1), roots: roots,
+                    created: nil, updated: updated, archived: row.number(6) != 0 || archivedIDs.contains(uuid),
+                    isChild: !row.string(5).isEmpty, isSideChat: false, projectID: pid, sourceFile: file,
+                    isProjectless: isProjectless, antigravityOrigin: Origin(source: row.string(7), dataDirectory: row.string(8))))
+            }
+            index.available = true
+        } catch {
+            index.issues.append(error.localizedDescription)
+            index.usageIndexIncomplete = true
+        }
+        return index
+    }
+
+    static func created(in db: ReadDatabase) throws -> Date? {
+        var date: Date?
+        try db.rows("SELECT metadata FROM steps WHERE metadata IS NOT NULL ORDER BY idx LIMIT 1") {
+            date = WireMessage($0.bytes(0)).message(1)?.timestamp
+        }
+        return date
+    }
+
+    struct GenerationModel {
+        let requestID: Data
+        let id: String
+        let label: String
+
+        init?(_ data: Data) {
+            guard let generation = WireMessage(data).message(1),
+                  let request = generation.message(4)?.message(11)?.data, !request.isEmpty, request.count <= 512,
+                  let model = generation.text(19), !model.isEmpty else { return nil }
+            let name = generation.text(21)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            requestID = request
+            id = model
+            label = name.isEmpty ? model : name
+        }
+
+        func matches(_ variant: String) -> Bool {
+            func normalized(_ value: String) -> String {
+                value.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: "-")
+            }
+            return id == variant || normalized(label) == normalized(variant)
+        }
+    }
+
+    private static func modelLabels(in db: ReadDatabase) -> [String: String] {
+        var labels: [String: String] = [:]
+        // Some older stores have no generation table. Read each bounded record
+        // once, and retain only a label keyed by the exact native request ID.
+        try? db.rows("SELECT data FROM gen_metadata WHERE length(data) BETWEEN 1 AND 33554432 ORDER BY idx DESC") { row in
+            guard let model = GenerationModel(row.bytes(0)),
+                  let key = String(data: model.requestID, encoding: .utf8), labels[key] == nil else { return }
+            labels[key] = model.label
+        }
+        return labels
+    }
+
+    static func usage(in db: ReadDatabase, includingModels: Bool = false) throws -> Metering {
+        var meter = Metering()
+        let models = includingModels ? modelLabels(in: db) : [:]
+        // CortexStepMetadata.model_usage is the same request also stored in gen_metadata.
+        // Read once. Output already includes the thinking and response subtotals.
+        try db.rows("SELECT metadata FROM steps WHERE metadata IS NOT NULL ORDER BY idx") { row in
+            let meta = WireMessage(row.bytes(0))
+            guard let usage = meta.message(9) else { return }
+            let rawInput = usage.integer(2) ?? 0
+            let output = usage.integer(3) ?? 0
+            let cacheWrite = usage.integer(4) ?? 0
+            let cacheRead = usage.integer(5) ?? 0
+            let pieces = [rawInput, output, cacheWrite, cacheRead]
+            guard pieces.allSatisfy({ $0 >= 0 && $0 <= Int(Int32.max) }) else { return }
+            let tokens = pieces.reduce(0, +)
+            guard tokens > 0 else { return }
+            guard let date = meta.message(8)?.timestamp ?? meta.message(7)?.timestamp ?? meta.message(1)?.timestamp else {
+                meter.unattributed += tokens
+                return
+            }
+            let key = [11, 12, 7].compactMap(usage.text).first { !$0.isEmpty }
+            meter.events.append(UsageEvent(
+                date: date, tokens: tokens, requestID: key,
+                inputTokens: rawInput + cacheWrite, cachedTokens: cacheRead, outputTokens: output,
+                cacheWriteTokens: cacheWrite, model: usage.text(11).flatMap { models[$0] }
+            ))
+        }
+        return meter
+    }
+
+    static func messages(in session: Session) throws -> [Message] {
+        try transcript(in: session).messages
+    }
+
+    struct Transcript {
+        var messages: [Message] = []
+        var sidecarInputs: Set<Int> = []
+        var endedInputs: Set<Int> = []
+    }
+
+    static func transcript(in session: Session, checkTermination: Bool = false) throws -> Transcript {
+        let db = try ReadDatabase(session.sourceFile)
+        var transcript = Transcript()
+        var currentInput: Int?
+        let columns = checkTermination ? try db.columns("steps") : []
+        let statusColumns = columns.isSuperset(of: ["step_type", "status"]) ? "step_type, status" : "0, 0"
+        try db.rows("SELECT idx, step_payload, \(statusColumns) FROM steps ORDER BY idx") { r in
+            let id = Int(r.number(0))
+            let step = WireMessage(r.bytes(1))
+            let input = step.message(19), response = step.message(20), systemMessage = step.message(114)
+            if checkTermination {
+                let kind = r.number(2)
+                let inputStep = kind == 14 || kind == 101 || input != nil || systemMessage != nil
+                if inputStep { currentInput = id }
+                // Native Cortex steps store CANCELED (6), ERROR (7) or INTERRUPTED (12).
+                // Only the input itself or its planner generation can end this turn.
+                let status = r.number(3)
+                if let currentInput {
+                    if (inputStep || kind == 15) && (status == 6 || status == 7 || status == 12) {
+                        transcript.endedInputs.insert(currentInput)
+                    } else if kind != 17 && step.message(24) == nil {
+                        transcript.endedInputs.remove(currentInput)
+                    }
+                }
+            }
+            let text: String?
+            let isUser: Bool
+            if let input {
+                let parts = input.messages(3).compactMap { $0.text(1) }.joined(separator: "\n")
+                text = parts.isEmpty ? input.text(1) ?? input.text(2) : parts
+                isUser = true
+            } else if let response {
+                text = [response.text(8), response.text(1)].compactMap { $0 }.first { !$0.isEmpty }
+                isUser = false
+            } else if let envelope = systemMessage?.message(4),
+                      let project = session.projectID,
+                      envelope.text(2)?.lowercased() == session.uuid,
+                      envelope.text(3) == "system",
+                      envelope.message(12)?.message(2)?.text(1) == "concertino-" + project {
+                // Desktop represents messages delivered by our project sidecar as
+                // system events. Only the addressed Concertino message is a chat turn.
+                text = envelope.text(4)
+                isUser = true
+                transcript.sidecarInputs.insert(id)
+            } else { return }
+            if let text, !text.isEmpty { transcript.messages.append(Message(id: id, isUser: isUser, text: text)) }
+        }
+        return transcript
+    }
+}
