@@ -114,13 +114,15 @@ struct ActivityFileCache: Sendable {
 
         func canReuse(version: Int, activityOnly: Bool) -> Bool {
             if codexMeteringVersion == version { return true }
-            // v2 lacks reliable pricing details. Both v2 and v3 counted some
-            // last-only deltas twice. Their event keys preserve the missing
-            // cumulative counter as -1, so unaffected archives need no rescan.
+            // In v2 and v3, a fork's inherited increments could affect the
+            // baseline without leaving an event in the cache. Only trust the
+            // old keys when no events could have been filtered out. v2 also
+            // lacks reliable pricing details.
             guard version == 4, codexMeteringVersion == 3 || (activityOnly && codexMeteringVersion == 2) else {
                 return false
             }
-            return !metering.events.contains { $0.requestID?.contains("/-") == true }
+            guard created == nil, metering.unattributed == 0 else { return false }
+            return metering.events.allSatisfy { $0.requestID?.contains("/-") == false }
         }
     }
 

@@ -660,6 +660,30 @@ private enum LibraryChecks {
         let incremental = try CodexSource.usage(in: session)
         try check(incremental.events.map(\.tokens) == [100, 10], "subtract initial increments from the first cumulative-only event")
 
+        // The parent contributed 100 + 10. Neither event appears in the
+        // fork's cached events, but the old parser used 100 as its baseline.
+        var fork = session
+        fork.created = now.addingTimeInterval(10)
+        let forkTime = ISO8601DateFormatter().string(from: fork.created!)
+        let afterFork = #"{"type":"event_msg","timestamp":"\#(forkTime)","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":120}}}}"#
+        try [counters[0], counters[1], afterFork].joined(separator: "\n").write(to: source, atomically: true, encoding: .utf8)
+        guard let forkStamp = UsageFileStamp(source) else { throw CheckFailed("missing fork rollout") }
+        let fresh = try cache.read(fork, stamp: forkStamp)
+        try check(fresh.events.map(\.tokens) == [10], "exclude inherited incremental usage")
+        var priorFork = try PropertyListSerialization.propertyList(from: Data(contentsOf: file), format: nil) as! [String: Any]
+        var forkMeter = priorFork["metering"] as! [String: Any]
+        var forkEvents = forkMeter["events"] as! [[String: Any]]
+        forkEvents[0]["tokens"] = 20
+        forkEvents[0]["requestID"] = "\(forkTime)/120/20"
+        forkMeter["events"] = forkEvents
+        priorFork["metering"] = forkMeter
+        for version in [2, 3] {
+            priorFork["codexMeteringVersion"] = version
+            try PropertyListSerialization.data(fromPropertyList: priorFork, format: .binary, options: 0).write(to: file)
+            let restored = try cache.read(fork, stamp: forkStamp, activityOnly: version == 2)
+            try check(restored.events == fresh.events, "legacy forks can hide inherited deltas without a missing-total key")
+        }
+
         let older = now.addingTimeInterval(-390 * 86_400)
         var a = TokenActivity(asOf: now), b = TokenActivity(asOf: now, earliestRecord: older)
         var seenA = Set<String>(), seenB = Set<String>()
