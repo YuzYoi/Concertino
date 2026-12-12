@@ -2276,6 +2276,16 @@ private enum LibraryChecks {
             let runner = URL(fileURLWithPath: CommandLine.arguments[0])
             let quotas = AntigravityCLI.fetch(using: runner)
             try check(quotas?.map(\.remainingPercent) == [61], "read quota while blocking the browser launcher")
+            do {
+                let fm = FileManager.default
+                let directory = URL(fileURLWithPath: "/tmp").appendingPathComponent(UUID().uuidString)
+                try fm.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+                defer { try? fm.removeItem(at: directory) }
+                let cli = directory.appendingPathComponent("agy")
+                try fm.copyItem(at: runner, to: cli)
+                let report = AntigravityCLI.fetch(using: cli)
+                try check(report?.map(\.remainingPercent) == [61], "read quota through the /tmp alias without allowing URL launches")
+            }
             try await LibraryChecks.network()
             try await LibraryChecks.networkRecovery()
             try await IPReputationChecks.recovery()

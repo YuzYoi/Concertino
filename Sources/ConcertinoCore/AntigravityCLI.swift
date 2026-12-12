@@ -42,7 +42,10 @@ public enum AntigravityCLI {
     ]
 
     static func fetch(using executable: URL, timeout: TimeInterval = 20) -> [Quota]? {
-        let cli = executable.resolvingSymlinksInPath().standardizedFileURL.path
+        // The sandbox matches the physical path. Foundation can shorten /private/tmp to /tmp.
+        guard let resolved = realpath(executable.path, nil) else { return nil }
+        defer { free(resolved) }
+        let cli = String(cString: resolved)
         var base = ProcessInfo.processInfo.environment.filter { key, _ in
             !key.hasPrefix("ANTIGRAVITY_") && !key.hasPrefix("JETSKI_") && !key.hasPrefix("AGY_")
         }
