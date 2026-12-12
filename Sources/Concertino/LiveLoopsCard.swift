@@ -184,46 +184,14 @@ struct LiveLoopsCard: View {
         let pending = store.pendingConnections[path]
         let ready = row.status == .ready && pending == nil
         let status = pending.map { lang.text($0.rawValue) } ?? row.status.description(in: lang)
-        return HStack(spacing: 10) {
-            Button { store.select(.project(path), recordHistory: true) } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "folder").foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 5) {
-                            Text(verbatim: label).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
-                            Image(systemName: "chevron.forward").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
-                        }
-                        HStack(spacing: 5) {
-                            Circle().fill(ready ? AppPalette.emerald : Color.secondary).frame(width: 6, height: 6)
-                            Text(verbatim: status).font(.subheadline).foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.vertical, 2)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(DetailRowStyle())
-            .help(displayPath(path))
-            .accessibilityLabel(lang.text("Open project %@", label))
-            .accessibilityValue(status)
-
-            if let id = row.target {
-                let enabled = store.autoHandoffs.isEnabled(path: path, project: id)
-                Toggle(isOn: Binding(
-                    get: { enabled },
-                    set: { store.setAutoHandoffs($0, path: path, project: id) }
-                )) {
-                    Text(lang.text("Auto")).font(.callout).foregroundStyle(.secondary)
-                }
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .fixedSize()
-                .disabled(!ready && !enabled)
-                .accessibilityLabel(lang.text("Suggest reviews for %@", label))
-                .help(lang.text("Ask before sending a review to the other agent."))
-            }
+        let automatic = row.target.map { id in
+            Binding(
+                get: { store.autoHandoffs.isEnabled(path: path, project: id) },
+                set: { store.setAutoHandoffs($0, path: path, project: id) }
+            )
+        }
+        return HandoffProjectRow(label: label, path: path, status: status, ready: ready, automatic: automatic) {
+            store.select(.project(path), recordHistory: true)
         }
     }
 
@@ -233,6 +201,81 @@ struct LiveLoopsCard: View {
                 HandoffRow(record: item.record, caller: item.caller, target: item.target, now: now)
             }
         }
+    }
+}
+
+struct HandoffProjectRow: View {
+    @Environment(\.appLanguage) private var lang
+    let label: String
+    let path: String
+    let status: String
+    let ready: Bool
+    let automatic: Binding<Bool>?
+    let open: () -> Void
+
+    private let entryInset: CGFloat = 6
+    private let iconWidth: CGFloat = 18
+    private let iconSpacing: CGFloat = 8
+    private let controlHeight: CGFloat = 28
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 18) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 0) {
+                    projectButton.fixedSize()
+                    Spacer(minLength: 10)
+                    connection.fixedSize()
+                }
+
+                VStack(alignment: .leading, spacing: 1) {
+                    projectButton.help(displayPath(path))
+                    connection.padding(.leading, iconWidth + iconSpacing)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if let automatic {
+                Toggle(isOn: automatic) {
+                    Text(lang.text("Auto")).font(.callout).foregroundStyle(.secondary)
+                }
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .fixedSize()
+                .frame(minHeight: controlHeight)
+                .disabled(!ready && !automatic.wrappedValue)
+                .accessibilityLabel(lang.text("Suggest reviews for %@", label))
+                .help(lang.text("Ask before sending a review to the other agent."))
+            }
+        }
+    }
+
+    private var projectButton: some View {
+        Button(action: open) {
+            HStack(spacing: iconSpacing) {
+                Image(systemName: "folder").foregroundStyle(.secondary)
+                    .frame(width: iconWidth)
+                HStack(spacing: 5) {
+                    Text(verbatim: label).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                    Image(systemName: "chevron.forward")
+                        .font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, entryInset)
+            .frame(minHeight: controlHeight)
+        }
+        .buttonStyle(DetailRowStyle())
+        .accessibilityLabel(lang.text("Open project %@", label))
+        .accessibilityValue(status)
+        .padding(.leading, -entryInset)
+    }
+
+    private var connection: some View {
+        HStack(spacing: 5) {
+            Circle().fill(ready ? AppPalette.emerald : Color.secondary).frame(width: 6, height: 6)
+            Text(verbatim: status).font(.subheadline).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityHidden(true)
     }
 }
 

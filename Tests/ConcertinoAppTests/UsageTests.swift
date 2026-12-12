@@ -192,6 +192,24 @@ enum UsageChecks {
                    "Missing data moved the seven-day chart footer")
     }
 
+    @MainActor static func handoffLayout() throws {
+        @MainActor func height(_ width: CGFloat, name: String = "Concertino", status: String = "Connected",
+                               auto: Bool? = false) -> CGFloat {
+            let row = HandoffProjectRow(label: name, path: "/Projects/Concertino", status: status,
+                                        ready: status == "Connected", automatic: auto.map { .constant($0) }, open: {})
+                .environment(\.appLanguage, .english)
+                .frame(width: width)
+            return NSHostingView(rootView: row).fittingSize.height
+        }
+        let single = height(480, name: "JP", auto: nil)
+        try expect(single > 0 && single <= 32 && height(310) == single && height(310, auto: true) == single,
+                   "A regular project, status and Auto switch should fit in one row")
+        try expect(height(210) > single && height(310, name: "/Projects/Research and Planning/Concertino") > single,
+                   "Narrow cards and duplicate project paths need room for a separate status line")
+        try expect(height(210, status: "Codex · Hook trust verification required") > height(210),
+                   "Long status messages should wrap without clipping")
+    }
+
     static func dashboardStates() throws {
         let first = Project(path: "/first", agents: [.codex], sessions: [])
         let shared = Project(path: "/shared", agents: [.codex, .antigravity], sessions: [])
