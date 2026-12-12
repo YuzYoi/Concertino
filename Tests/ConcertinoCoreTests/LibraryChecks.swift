@@ -787,15 +787,21 @@ private enum LibraryChecks {
         let earlierCreation = iso.string(from: day.addingTimeInterval(-2 * 86400))
         let earlierEvent = iso.string(from: now.addingTimeInterval(-86400))
         let laterEvent = iso.string(from: now.addingTimeInterval(-60))
+        // Span multiple 64 KiB reads, with the last record ending at EOF.
+        // The model must survive the lifetime of the buffer that supplied it.
+        let padding = String(repeating: "x", count: 2 * 65536 + 17)
         let records = [
             #"{"type":"session_meta","payload":{"id":"\#(uuid)","timestamp":"\#(earlierCreation)"}}"#,
+            #"{"type":"turn_context","payload":{"model":"fixture-model","extra":"\#(padding)"}}"#,
             #"{"type":"event_msg","timestamp":"\#(earlierEvent)","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":200}}}}"#,
-            #"{"type":"event_msg","timestamp":"\#(laterEvent)","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":330}}}}"#
+            #"{"type":"event_msg","timestamp":"\#(laterEvent)","payload":{"extra":"\#(padding)","type":"token_count","info":{"total_token_usage":{"total_tokens":330}}}}"#
         ]
         try records.joined(separator: "\n").write(to: rollout, atomically: true, encoding: .utf8)
         let index = LocalIndex(home: home)
         let before = await index.scan(now: now)
         try check(before.profiles[.codex]?.events.map(\.tokens) == [200, 130], "count both available Codex events before SQLite metadata arrives")
+        try check(before.profiles[.codex]?.events.compactMap(\.model) == ["fixture-model", "fixture-model"],
+                  "carry context across large records and a final line without a newline")
         if var source = before.sessions.first {
             for suffix in ["jsonl", "jsonl.zst"] {
                 let special = home.appendingPathComponent("special." + suffix)
@@ -818,7 +824,8 @@ private enum LibraryChecks {
                 try check(compressor.terminationStatus == 0, "write compressed rollout fixture")
                 source.sourceFile = compressed
                 let decoded = try CodexSource.usage(in: source)
-                try check(decoded.events.map(\.tokens) == [200, 130], "read compressed rollover through a validated source descriptor")
+                try check(decoded.events == before.profiles[.codex]?.events,
+                          "compressed and plain multi-buffer records must retain identical usage")
             }
         } else { throw CheckFailed("missing source for file-reader regression") }
 

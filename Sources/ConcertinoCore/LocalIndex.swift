@@ -102,13 +102,18 @@ public actor LocalIndex {
                         if let old = cache[file], old.matches(stamp, for: session),
                            !recent || (old.meter != nil && !old.activityOnly) { entry = old }
                         else {
-                            switch agent {
-                            case .codex:
-                                entry = Entry(stamp: stamp, meter: try activityFiles.read(session, stamp: stamp), created: session.created)
-                            case .antigravity:
-                                let db = try ReadDatabase(file)
-                                entry = Entry(stamp: stamp, meter: recent ? try AntigravitySource.usage(in: db, includingModels: true) : nil,
-                                              created: try AntigravitySource.created(in: db))
+                            // A cold scan may decode many large logs before this
+                            // task yields. Release Foundation temporaries per file.
+                            entry = try autoreleasepool {
+                                switch agent {
+                                case .codex:
+                                    let meter = try activityFiles.read(session, stamp: stamp)
+                                    return Entry(stamp: stamp, meter: meter, created: session.created)
+                                case .antigravity:
+                                    let db = try ReadDatabase(file)
+                                    let meter = recent ? try AntigravitySource.usage(in: db, includingModels: true) : nil
+                                    return Entry(stamp: stamp, meter: meter, created: try AntigravitySource.created(in: db))
+                                }
                             }
                             if UsageFileStamp(file) == stamp { cache[file] = entry }
                         }
