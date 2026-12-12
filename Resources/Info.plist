@@ -8,6 +8,7 @@
     <key>CFBundleIdentifier</key><string>io.github.idealstarry.concertino</string>
     <key>CFBundleName</key><string>Concertino</string>
     <key>CFBundleDisplayName</key><string>Concertino</string>
+    <key>NSHumanReadableCopyright</key><string>Copyright © 2026 idealstarry. All rights reserved.</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>

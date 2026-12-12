@@ -32,6 +32,8 @@ import Darwin
         let resources = bundle.appendingPathComponent("Contents/Resources")
         try fm.createDirectory(at: resources, withIntermediateDirectories: true)
         try fm.copyItem(at: URL(fileURLWithPath: "Sources/Concertino/Marks"), to: resources.appendingPathComponent("Marks"))
+        try fm.copyItem(at: URL(fileURLWithPath: "LICENSE"), to: resources.appendingPathComponent("LICENSE.txt"))
+        try fm.copyItem(at: URL(fileURLWithPath: "Scripts/ConfigureSessionHooks.py"), to: resources.appendingPathComponent("ConfigureSessionHooks.py"))
         try fm.copyItem(at: URL(fileURLWithPath: "Sources/CTOML/LICENSE"), to: resources.appendingPathComponent("tomlc17-LICENSE.txt"))
         let probe = URL(fileURLWithPath: "Sources/Concertino/Probe")
         let packagedProbe = resources.appendingPathComponent("Probe")

@@ -1,0 +1,48 @@
+Concertino Personal Noncommercial License 1.0
+
+Copyright (c) 2026 idealstarry
+All rights reserved except as expressly granted below.
+
+Scope
+
+This license covers the original Concertino software, including ConcertinoCore,
+the macOS app, source code, scripts, documentation, and visual assets. It
+applies to copies in source and binary form.
+
+Personal use
+
+If you lawfully obtain a copy, you may install and run Concertino on devices
+you control, study the source code, and make private copies, modifications,
+and builds solely for your own personal, noncommercial use. Keep the copyright
+and license notices in your copies. This permission is nonexclusive,
+nontransferable, and may not be sublicensed.
+
+Restrictions
+
+Without prior written permission from the relevant rights holders, you may not:
+
+1. Use Concertino or any part of it for commercial purposes, including use in
+   a business, paid client work, a commercial product, or a hosted service.
+2. Publish, distribute, sell, rent, share, or otherwise provide any part of
+   Concertino to others, even for free. This includes source code, installers,
+   binaries, forks, and modified versions.
+3. Reuse the original interface code, visual design, artwork, app icon, logo,
+   or other brand assets outside your permitted private copy of Concertino.
+
+No trademark rights are granted. You may not imply that a modified version
+is official or endorsed by the project.
+
+Other rights
+
+This license does not limit rights that cannot be waived under applicable
+law or rights separately granted under applicable hosting platform terms.
+Third-party materials remain subject to their own terms. In particular,
+tomlc17 is covered by the MIT License and Bravura by the SIL Open Font
+License 1.1. Their notices accompany the source and the app. Third-party
+names, logos, and site icons belong to their respective owners.
+
+Warranty and liability
+
+To the extent permitted by law, Concertino is provided "as is", without
+warranty of any kind, express or implied. The authors and rights holders
+are not liable for any claims or damages arising from its use.

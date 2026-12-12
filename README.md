@@ -1,39 +1,19 @@
 # Concertino
 
-Concertino is a menu bar app for macOS 14 and later. Track Codex and Google Antigravity usage, browse project chats and ask either agent to review the other’s work.
+Concertino brings Codex and Google Antigravity together in the macOS menu bar. Check your remaining quota, find a project chat, or ask one agent to review the other’s work.
 
-## Quick start
+**[Download Concertino 0.1.0 (.dmg)](https://github.com/idealstarry/Concertino/releases/download/0.1.0/Concertino-0.1.0-arm64.dmg)** · Apple silicon · macOS 14 or later
 
-With the Xcode Command Line Tools installed, run the following from the repository root.
-
-```sh
-make app
-open build/Concertino.app
-```
+Open the disk image, drag Concertino to **Applications**, then launch it. Click the menu bar icon and choose **Open Concertino**. This release is not notarized by Apple, so [macOS may block the first launch](https://support.apple.com/en-us/102445).
 
 ## Features
 
-- **Overview** combines both agents’ token usage. **Last 7 Days** covers today and the previous six local calendar days. Click the dollar amount for an [API cost estimate](Sources/ConcertinoCore/APIEstimate.swift) by agent and model. Unpriced records still count toward token totals.
-- **Usage** shows five-hour and weekly quotas, reset times and forecasts. Concertino reads Codex limits from local logs and Gemini limits from `agy -p /usage`.
-- In **Projects**, pair Codex and Antigravity chats in the same folder. Press **⌘F** to search all chats or **⌘L** to open a session link.
-- **Network** shows your public IP, website response times and which apps use your VPS through Clash Verge. Compare the last five server tests in **History**.
-- In **Settings**, choose a theme, chart colors and language (English, Simplified Chinese, Traditional Chinese or Japanese).
+- **Overview** combines token usage across both agents. Select the seven-day API cost estimate to see the breakdown by agent and model.
+- **Usage** shows five-hour and weekly limits, reset times, and when you might run out at your current pace.
+- **Projects** groups conversations by folder. Search across chats with **⌘F** and link related conversations.
+- **Handoffs** lets either agent start or continue a chat in the other app. Turn on **Auto** per project to get review suggestions. You approve each suggestion in the original chat. [Set up handoffs](https://github.com/idealstarry/Concertino/releases/tag/0.1.0).
+- **Network** shows your public IP, checks website response times, and tracks which apps use your VPS through Clash Verge.
 
-## Connect Codex and Antigravity
+Available in English, Simplified Chinese, Traditional Chinese, and Japanese.
 
-1. In **Settings → Concertino MCP**, choose **Set up** for both clients.
-2. Enable hooks in Codex. If Concertino’s hook is missing, run `python3 Scripts/ConfigureSessionHooks.py build/Concertino.app` from the repository root. Adjust the path if you moved the app.
-3. In **Codex Settings → Hooks → UserPromptSubmit**, trust **Check Concertino session links**.
-4. Open the same folder in Codex and Antigravity Desktop. Click **Connect** in Concertino’s project view, then send a new prompt in either app.
-
-Either agent can start or continue a chat in the other app. For an independent review, ask in your project chat. **Handoffs** shows progress and links to both conversations.
-
-**Auto** is off by default. Enable it per project to let either agent suggest a review. Each suggestion needs your approval in the original chat before it uses the other agent’s quota. Client permissions still apply.
-
-<details>
-<summary>Developer notes</summary>
-
-- Run `make test` for local checks, `make test-workflow` for both handoff directions and `make dmg` to build a disk image.
-- For `running`, `syncing` or a dropped connection, retry the [same MCP tool](Sources/Concertino/SessionMCP.swift) with the original `request_id` and arguments. Pass the returned `uri` and `reply_ref` to `read_session` to read that reply.
-
-</details>
+[Personal, noncommercial use only. No redistribution.](LICENSE)
