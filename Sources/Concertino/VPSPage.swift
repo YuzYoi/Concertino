@@ -35,8 +35,12 @@ private struct VPSEditor: View {
             if let error { Text(lang.text(error)).foregroundStyle(.red).font(.caption) }
             HStack {
                 Spacer()
-                Button(lang.text("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(lang.text(existing == nil ? "Add VPS" : "Save")) { save() }.keyboardShortcut(.defaultAction)
+                Button(lang.text("Cancel")) { dismiss() }
+                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 14))
+                    .keyboardShortcut(.cancelAction)
+                Button(lang.text(existing == nil ? "Add VPS" : "Save")) { save() }
+                    .buttonStyle(InlineActionStyle(appearance: .primary, inset: 16))
+                    .keyboardShortcut(.defaultAction)
             }
         }.padding(22).frame(width: 400)
     }
@@ -84,9 +88,9 @@ struct NetworkVPSView: View {
 
     var body: some View {
         NetworkPage(destination: .vps) {
-            GlassControlGroup {
+            HStack(spacing: 8) {
                 if !store.servers.isEmpty {
-                    VPSAction(title: lang.text("Test all"), symbol: "speedometer", appearance: .toolbar) { store.refresh(.all) }
+                    VPSAction(title: lang.text("Test all"), symbol: "speedometer") { store.refresh(.all) }
                         .keyboardShortcut("r")
                         .disabled(store.testing != nil)
                         .help(lang.text("Test all") + " ⌘R")
@@ -157,7 +161,7 @@ private struct VPSAction: View {
                 Text(verbatim: title)
             }
             .font(.callout.weight(.medium)).fixedSize()
-        }.buttonStyle(InlineActionStyle(appearance: appearance, inset: appearance == .plain ? 5 : 10))
+        }.buttonStyle(InlineActionStyle(appearance: appearance, inset: appearance == .plain ? 7 : 12))
     }
 }
 

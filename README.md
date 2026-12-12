@@ -65,7 +65,7 @@ Choose **Test this server** for one VPS or **Test all** (⌘R) to test saved ser
 
 ## Settings
 
-Choose light, dark or system appearance and a still or animated menu bar icon. Under **Colors**, choose separate colors for the combined activity grid, Codex and Antigravity. The interface supports English, Simplified Chinese, Traditional Chinese and Japanese. The language and color menus use Liquid Glass on supported macOS builds.
+Choose light, dark or system appearance. The menu bar and sidebar icons stay still. Under **Colors**, choose separate colors for the combined activity grid, Codex and Antigravity. The interface supports English, Simplified Chinese, Traditional Chinese and Japanese.
 
 ## Build and checks
 

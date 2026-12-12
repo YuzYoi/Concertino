@@ -150,7 +150,9 @@ struct SessionContinuationLabel: View {
                 Button(lang.text("Refresh")) {
                     diagnosing = false
                     store.refreshLocalRecords()
-                }.disabled(store.loading)
+                }
+                .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
+                .disabled(store.loading)
             }
             if let path = status.path {
                 Text(displayPath(path)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
@@ -161,6 +163,7 @@ struct SessionContinuationLabel: View {
                         diagnosing = false
                         store.settingsPresented = true
                     }
+                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
                 }
             }
         }

@@ -19,6 +19,7 @@ enum DesignTokens {
     static let cardPadding: CGFloat = 15
     static let controlRadius: CGFloat = 8
 
+    static let iconButtonSize: CGFloat = 30
     static let headerIconSize: CGFloat = 13.5
     static let railSymbolSize: CGFloat = 14.5
     static let railAgentSize: CGFloat = 15.5
@@ -84,7 +85,7 @@ extension Surface {
     })
 }
 
-/// Keep text fields distinct from floating controls without a second layer of glass.
+/// Give search and editable color fields the same quiet background.
 struct FieldSurface: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -110,57 +111,6 @@ struct SelectionThumb: View {
                 Capsule().strokeBorder(contrast == .increased ? Color.secondary : Surface.cardBorder, lineWidth: 0.75)
             }
             .allowsHitTesting(false)
-    }
-}
-
-/// Reserve glass for the toolbar, transient feedback and settings menus.
-struct GlassSurface<S: InsettableShape>: View {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    let shape: S
-    var tint: Color = .clear
-    var shadowRadius: CGFloat = 0
-    var interactive = false
-
-    var body: some View {
-        Group {
-            if reduceTransparency {
-                shape.fill(Surface.card)
-                    .overlay { shape.strokeBorder(Surface.cardBorder, lineWidth: 1) }
-            } else {
-                #if compiler(>=6.2)
-                if #available(macOS 26, *) {
-                    shape.fill(tint).glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
-                } else { fallback }
-                #else
-                fallback
-                #endif
-            }
-        }
-        .shadow(color: shadowRadius > 0 ? .black.opacity(0.14) : .clear, radius: shadowRadius, y: shadowRadius > 0 ? 2 : 0)
-    }
-
-    private var fallback: some View {
-        shape.fill(.regularMaterial)
-            .overlay { shape.fill(tint) }
-            .overlay { shape.strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.75) }
-    }
-}
-
-/// Group adjacent toolbar controls so the system composites the glass once.
-struct GlassControlGroup<Content: View>: View {
-    var spacing: CGFloat = 8
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            GlassEffectContainer(spacing: spacing) { HStack(spacing: spacing, content: content) }
-        } else {
-            HStack(spacing: spacing, content: content)
-        }
-        #else
-        HStack(spacing: spacing, content: content)
-        #endif
     }
 }
 
@@ -298,7 +248,7 @@ struct SummaryLabel: View {
     }
 }
 
-/// Keep list rows visually separate from persistent selection and glass controls.
+/// Keep row hover distinct from persistent selection.
 struct DetailRowStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -317,32 +267,31 @@ struct DetailRowStyle: ButtonStyle {
     }
 }
 
-/// A toolbar may float above content. Actions within a card use a quiet
-/// persistent tint or just a hover highlight.
+/// Text actions share the same resting, hover and pressed treatment throughout the app.
 struct InlineActionStyle: ButtonStyle {
-    enum Appearance { case plain, tinted, toolbar }
+    enum Appearance { case plain, tinted, primary }
 
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @ViewState private var hovered = false
     var appearance: Appearance = .plain
-    var inset: CGFloat = 5
+    var inset: CGFloat = 6
 
     func makeBody(configuration: Configuration) -> some View {
         let active = enabled && (hovered || configuration.isPressed)
-        let resting = appearance == .tinted ? (contrast == .increased ? 0.1 : 0.055) : 0
+        let prominent = appearance == .primary
+        let resting = appearance == .tinted ? (contrast == .increased ? 0.12 : 0.055) : 0
+        let feedback = active ? (configuration.isPressed ? 0.16 : 0.095) : resting
         return configuration.label
+            .foregroundStyle(prominent ? Color.white : Color.primary)
             .padding(.horizontal, inset)
-            .frame(minWidth: 24, minHeight: appearance == .plain ? 24 : 28)
+            .frame(minWidth: 28, minHeight: appearance == .plain ? 26 : 30)
             .contentShape(Capsule())
             .background {
-                if appearance == .toolbar {
-                    GlassSurface(shape: Capsule(), tint: .primary.opacity(0.045), interactive: true)
-                        .allowsHitTesting(false)
-                }
                 Capsule()
-                    .fill(Color.primary.opacity(active ? (configuration.isPressed ? 0.16 : 0.095) : resting))
+                    .fill(prominent ? Color.accentColor : .clear)
+                    .overlay { Capsule().fill((prominent ? Color.black : Color.primary).opacity(feedback)) }
                     .animation(reduceMotion ? nil : AppMotion.hover, value: active)
                     .allowsHitTesting(false)
             }
@@ -368,7 +317,7 @@ struct InfoButton<Details: View>: View {
                 }
                 Image(systemName: "info.circle")
                     .font(.system(size: 14, weight: .regular))
-                    .frame(width: 28, height: 28)
+                    .frame(width: DesignTokens.iconButtonSize, height: DesignTokens.iconButtonSize)
             }
             .contentShape(Rectangle())
         }
@@ -389,11 +338,14 @@ struct DetailIconStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         let active = enabled && (hovered || presented || configuration.isPressed)
         return configuration.label
+            .frame(minWidth: DesignTokens.iconButtonSize, minHeight: DesignTokens.iconButtonSize)
+            .contentShape(Rectangle())
             .foregroundStyle(active ? Color.primary : Color.secondary)
             .background(alignment: .trailing) {
                 Circle()
                     .fill(Color.primary.opacity(active ? (configuration.isPressed ? 0.16 : 0.075) : 0))
-                    .frame(width: 24, height: 24).padding(.trailing, 2)
+                    .padding(1)
+                    .frame(width: DesignTokens.iconButtonSize, height: DesignTokens.iconButtonSize)
                     .allowsHitTesting(false)
             }
             .opacity(enabled ? 1 : 0.45)

@@ -132,14 +132,15 @@ private struct MCPClientRow: View {
                 Button(lang.text("Unavailable")) {
                     alert = ConfigurationError(id: error, retryWrite: false)
                 }
+                .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
                 .help(lang.text(error))
             } else if let configurationAction {
                 Button(lang.text(configurationAction), action: configure)
+                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
             }
         }
         .font(.body)
-        .frame(minHeight: 28)
-        .controlSize(.regular).buttonBorderShape(.capsule)
+        .frame(minHeight: DesignTokens.iconButtonSize)
         .task(id: "\(revision)|\(agent == .codex ? hookFolder : "")") {
             var recheck = true
             while !Task.isCancelled {

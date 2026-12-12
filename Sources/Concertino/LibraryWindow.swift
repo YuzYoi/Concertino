@@ -6,7 +6,7 @@ enum DetailLayout {
     static let pageTopInset: CGFloat = 18
     // The refresh control and the network actions share a trailing centerline.
     static let trailingControlCenter: CGFloat = 28
-    static let networkControlSize: CGFloat = 28
+    static let networkControlSize = DesignTokens.iconButtonSize
 }
 
 struct DetailPageTitle: View {
@@ -52,27 +52,18 @@ enum Surface {
 }
 
 struct HeaderIconButton<Label: View>: View {
-    var inToolbar = true
     let action: () -> Void
     @ViewBuilder let label: () -> Label
 
     var body: some View {
         Button(action: action) {
-            // The native toolbar bezel supplies its own padding.
-            let icon = label().font(.system(size: DesignTokens.headerIconSize, weight: .medium))
-            if inToolbar {
-                icon.frame(width: 18, height: 18).foregroundStyle(Color(nsColor: .labelColor))
-            } else {
-                icon.frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
-                    .contentShape(Circle())
-            }
+            label().font(.system(size: DesignTokens.headerIconSize, weight: .medium))
         }
-        .headerIconStyle(inToolbar: inToolbar)
+        .buttonStyle(DetailIconStyle())
     }
 }
 
 struct HeaderIconMenu<Content: View, Label: View>: View {
-    let inToolbar: Bool
     @ViewBuilder let content: () -> Content
     @ViewBuilder let label: () -> Label
     #if compiler(>=6.2)
@@ -82,8 +73,7 @@ struct HeaderIconMenu<Content: View, Label: View>: View {
     @ViewState private var anchor = NSView()
     #endif
 
-    init(inToolbar: Bool = false, @ViewBuilder content: @escaping () -> Content, @ViewBuilder label: @escaping () -> Label) {
-        self.inToolbar = inToolbar
+    init(@ViewBuilder content: @escaping () -> Content, @ViewBuilder label: @escaping () -> Label) {
         self.content = content
         self.label = label
     }
@@ -91,7 +81,7 @@ struct HeaderIconMenu<Content: View, Label: View>: View {
     var body: some View {
         #if compiler(>=6.2)
         if #available(macOS 26, *) {
-            HeaderIconButton(inToolbar: inToolbar, action: openMenu, label: label)
+            HeaderIconButton(action: openMenu, label: label)
                 .background { MenuAnchor(view: anchor).allowsHitTesting(false).accessibilityHidden(true) }
                 .accessibilityAction(.showMenu, openMenu)
         } else {
@@ -104,7 +94,7 @@ struct HeaderIconMenu<Content: View, Label: View>: View {
 
     private var legacyMenu: some View {
         Menu(content: content, label: label)
-            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(LegacyHeaderIconStyle())
+            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(DetailIconStyle())
     }
 
     #if compiler(>=6.2)
@@ -123,45 +113,6 @@ struct HeaderIconMenu<Content: View, Label: View>: View {
         func updateNSView(_ view: NSView, context: Context) {}
     }
     #endif
-}
-
-private extension View {
-    @ViewBuilder func headerIconStyle(inToolbar: Bool) -> some View {
-        if !inToolbar {
-            self.buttonStyle(DetailIconStyle())
-        } else {
-            #if compiler(>=6.2)
-            if #available(macOS 26, *) {
-                self.buttonStyle(.glass).buttonBorderShape(.circle)
-                    .controlSize(.regular)
-                    .frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
-            } else {
-                self.buttonStyle(LegacyHeaderIconStyle())
-            }
-            #else
-            self.buttonStyle(LegacyHeaderIconStyle())
-            #endif
-        }
-    }
-}
-
-private struct LegacyHeaderIconStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var enabled
-    @ViewState private var hovered = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        let active = enabled && (hovered || configuration.isPressed)
-        return configuration.label
-            .frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
-            .contentShape(Circle())
-            .foregroundStyle(active ? Color.primary : Color.secondary)
-            .background {
-                if active {
-                    Circle().fill(Color.primary.opacity(configuration.isPressed ? 0.11 : 0.06))
-                        .shadow(color: .black.opacity(0.06), radius: 0.8, y: 0.4)
-                }
-            }.onHover { hovered = $0 }
-    }
 }
 
 struct LibrarySearchField: View {
@@ -346,7 +297,7 @@ struct LibraryView: View {
     @FocusState private var searchFocus: Bool
     private let railWidth = DesignTokens.railExpandedWidth
     private let compactRailWidth = DesignTokens.railCompactWidth
-    private let toggleWidth: CGFloat = 28
+    private let toggleWidth = DesignTokens.iconButtonSize
     private var collapsedToggleLeading: CGFloat { store.isFullScreen ? 14 : 84 }
     private let headerHeight: CGFloat = 46
     private static let refreshSpinDuration: TimeInterval = 0.56
@@ -407,7 +358,7 @@ struct LibraryView: View {
     }
 
     private var sidebarToggle: some View {
-        HeaderIconButton(inToolbar: false) { setSidebar(!sidebar) } label: {
+        HeaderIconButton { setSidebar(!sidebar) } label: {
             ZStack {
                 RoundedRectangle(cornerRadius: 2.2).strokeBorder(lineWidth: 1.1)
                 Path { path in
@@ -436,7 +387,10 @@ struct LibraryView: View {
 
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
-                SidebarScore()
+                Image(nsImage: ScoreMark.sidebarImage)
+                    .renderingMode(.template)
+                    .foregroundStyle(.primary)
+                    .accessibilityHidden(true)
                 Text("Concertino").font(.system(size: 16, weight: .semibold))
             }
             .padding(.horizontal, 17)
@@ -651,7 +605,7 @@ struct LibraryView: View {
                     .help(title + " · " + peer.title)
                     .accessibilityLabel(title).accessibilityHint(peer.title)
             } else {
-                HeaderIconMenu(inToolbar: true) {
+                HeaderIconMenu {
                     ForEach(peers) { peer in
                         Button { store.showLinked(peer, from: source) } label: {
                             Text(verbatim: peer.clientName + " · " + (peer.title == "Untitled session" ? lang.text(peer.title) : peer.title))
@@ -689,7 +643,7 @@ struct LibraryView: View {
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: crumb)
             Spacer()
             if page != .root(.vps) {
-                GlassControlGroup(spacing: 6) {
+                HStack(spacing: 6) {
                     if !store.resolvedPairs.isEmpty, let session = currentSession(split: split) {
                         linkedNavigation(from: session)
                     }
@@ -804,7 +758,11 @@ struct LibraryView: View {
                     Label(lang.text(toast), systemImage: "checkmark")
                         .font(.callout.weight(.medium))
                         .padding(.horizontal, 15).padding(.vertical, 9)
-                        .background { GlassSurface(shape: Capsule(), shadowRadius: 8) }
+                        .background {
+                            Capsule().fill(Surface.paper)
+                                .overlay { Capsule().strokeBorder(Surface.cardBorder, lineWidth: 1) }
+                                .shadow(color: .black.opacity(0.10), radius: 7, y: 2)
+                        }
                         .padding(.bottom, 16)
                         .transition(reduceMotion ? .identity : .move(edge: .bottom).combined(with: .opacity))
                 }

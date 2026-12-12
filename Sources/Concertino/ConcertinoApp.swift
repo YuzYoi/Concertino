@@ -7,13 +7,11 @@ import ConcertinoCore
 final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let store = AppStore()
     private lazy var vps = VPSStore()
-    private let statusMotion = ScoreMotion()
     private var status: NSStatusItem?
     private var usageMenu: UsageMenu?
     private var libraryWindow: NSWindow?
     private var aboutWindow: NSWindow?
     private var languageObserver: AnyCancellable?
-    private var logoMotionObserver: AnyCancellable?
     private var appearanceObserver: AnyCancellable?
     private var mouseMonitor: Any?
     private var refreshTimer: Timer?
@@ -61,8 +59,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         appearanceObserver = store.$appearance.removeDuplicates().sink { NSApp.appearance = $0.native }
         let item = NSStatusBar.system.statusItem(withLength: 20)
         status = item
-        if let button = item.button { statusMotion.attach(to: button) }
-        logoMotionObserver = store.$menuBarLogoFlows.removeDuplicates().sink { [weak self] in self?.statusMotion.setContinuous($0) }
+        item.button?.image = ScoreMark.menuBarImage
         item.button?.imagePosition = .imageOnly
         item.button?.toolTip = "Concertino"
         item.button?.setAccessibilityLabel("Concertino")

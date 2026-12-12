@@ -153,7 +153,7 @@ struct LiveLoopsCard: View {
                     }
                     .fontWeight(.medium).foregroundStyle(Color.primary)
                 }
-                .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10))
+                .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
                 .help(displayPath(path))
                 .accessibilityLabel(lang.text("Open project %@", label))
                 ViewThatFits(in: .horizontal) {
@@ -312,7 +312,7 @@ private struct HandoffRow: View {
                             .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
                             .frame(width: 14)
                     }
-                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 7))
+                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 9))
                     .accessibilityLabel(openLabel)
                     .help(openLabel)
                 }
@@ -345,7 +345,7 @@ private struct HandoffRow: View {
             Text(verbatim: agent.name).font(.caption.weight(.medium))
                 .foregroundStyle(Color.accentColor).fixedSize()
         }
-        .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 9))
+        .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 11))
         .accessibilityLabel(label)
         .help(title.map { label + "\n" + $0 } ?? label)
     }

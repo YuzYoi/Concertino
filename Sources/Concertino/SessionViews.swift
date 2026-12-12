@@ -301,7 +301,7 @@ struct UnlinkSessionButton: View {
         Button(action: action) {
             Image(systemName: "xmark")
                 .font(.system(size: 10, weight: .semibold))
-                .frame(width: 28, height: 28)
+                .frame(width: DesignTokens.iconButtonSize, height: DesignTokens.iconButtonSize)
                 .contentShape(Rectangle())
         }
         .buttonStyle(DetailIconStyle())
@@ -368,13 +368,13 @@ struct SessionDetail: View {
                         let title = session.agent == .codex
                             ? lang.text("Open in %@", session.agent.name)
                             : lang.text("Open project in Antigravity")
-                        HeaderIconButton(inToolbar: false) { NSWorkspace.shared.open(url) } label: {
+                        HeaderIconButton { NSWorkspace.shared.open(url) } label: {
                             Image(systemName: "arrow.up.forward.app")
                         }.help(title).accessibilityLabel(title)
                     }
                     Button { store.copy(session.link.absoluteString, feedback: "Session link copied") } label: {
                         Label(lang.text("Copy session link"), systemImage: "link").font(.callout)
-                    }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10))
+                    }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
                 }.fixedSize()
             }
             let linked = store.linked(to: session)
@@ -387,7 +387,7 @@ struct SessionDetail: View {
                             Spacer()
                             if hasCandidates {
                                 Button(lang.text("Link")) { choosing = true }
-                                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10)).font(.callout)
+                                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).font(.callout)
                             }
                         }
                         if linked.isEmpty {
@@ -429,7 +429,7 @@ struct SessionDetail: View {
                     Text(lang.text("Showing messages last read %@.", lang.timestamp(cached.readAt)))
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Button(lang.text("Retry")) { retryCount += 1 }.controlSize(.small)
+                Button(lang.text("Retry")) { retryCount += 1 }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
             }
         }
     }
@@ -511,7 +511,7 @@ struct SessionDetail: View {
                         Button(lang.text("Show %@ earlier messages", lang.number(messages.count - count))) {
                             transcript.reading.expanded = true
                             showingAll = true
-                        }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10)).font(.callout)
+                        }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).font(.callout)
                     }
                     rows(showingAll ? messages[...] : messages.suffix(count))
                 } else if transcript.readError == nil { ProgressView().controlSize(.small) }
@@ -631,7 +631,12 @@ private struct PairPicker: View {
                         .accessibilityAddTraits(linked ? .isSelected : [])
                 }.listStyle(.inset)
             }
-            HStack { Spacer(); Button(lang.text("Done")) { dismiss() }.keyboardShortcut(.defaultAction) }
+            HStack {
+                Spacer()
+                Button(lang.text("Done")) { dismiss() }
+                    .buttonStyle(InlineActionStyle(appearance: .primary, inset: 16))
+                    .keyboardShortcut(.defaultAction)
+            }
         }.padding(20).frame(width: 460, height: 356)
     }
 }

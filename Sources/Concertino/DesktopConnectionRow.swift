@@ -111,11 +111,12 @@ struct DesktopConnectionRow: View {
                     showStatus = false
                     Task { await store.setDesktopConnection(false, path: path, id: id) }
                 }
+                .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
             }.frame(width: 250, alignment: .leading).padding(12)
         }
         .help(progress == nil ? hint : title).accessibilityLabel(title).accessibilityHint(progress == nil ? hint : "")
         .font(.callout)
-        .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10))
+        .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
         .onChange(of: connected) { _, isConnected in if isConnected { showStatus = false } }
     }
 }

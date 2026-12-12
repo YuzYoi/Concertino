@@ -63,15 +63,6 @@ struct SettingsView: View {
                     )
                 }
                 HStack {
-                    Text(lang.text("Menu bar animation"))
-                    Spacer()
-                    SettingsModePicker(
-                        selection: $store.menuBarLogoFlows, modes: [false, true],
-                        label: lang.text("Menu bar animation"), symbol: { $0 ? "play" : "pause" },
-                        title: { lang.text($0 ? "Continuous motion" : "Still") }
-                    )
-                }
-                HStack {
                     Text(lang.text("Language"))
                     Spacer()
                     Menu {
@@ -83,7 +74,7 @@ struct SettingsView: View {
                     } label: {
                         SettingsMenuLabel(title: store.language.name, width: 106, height: 30, centersTitle: true)
                     }
-                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                    .menuStyle(.button).buttonStyle(InlineActionStyle(appearance: .tinted, inset: 0)).menuIndicator(.hidden)
                     .accessibilityLabel(lang.text("Language"))
                     .accessibilityValue(store.language.name)
                 }
@@ -103,7 +94,8 @@ struct SettingsView: View {
             HStack {
                 Spacer()
                 Button(lang.text("Done")) { dismiss() }
-                    .buttonBorderShape(.capsule).keyboardShortcut(.defaultAction)
+                    .buttonStyle(InlineActionStyle(appearance: .primary, inset: 16))
+                    .keyboardShortcut(.defaultAction)
             }
         }.padding(24).frame(width: 436)
             .background { SettingsInitialFocus().allowsHitTesting(false).accessibilityHidden(true) }
@@ -130,7 +122,6 @@ struct SettingsMenuLabel: View {
             }
             .padding(.horizontal, 9)
             .frame(width: width, height: height)
-            .background { GlassSurface(shape: Capsule()).allowsHitTesting(false) }
             .contentShape(Capsule())
     }
 }

@@ -69,9 +69,6 @@ final class AppStore: ObservableObject {
     @Published var appearance: AppAppearance {
         didSet { defaults.set(appearance.rawValue, forKey: "interfaceAppearance") }
     }
-    @Published var menuBarLogoFlows: Bool {
-        didSet { defaults.set(menuBarLogoFlows, forKey: "menuBarLogoFlows") }
-    }
     @Published var libraryVisible = false
     @Published var isFullScreen = false
     @Published private(set) var desktopConnections: [String: DesktopProjectConnection] = [:]
@@ -114,7 +111,6 @@ final class AppStore: ObservableObject {
     init(defaults: UserDefaults = SessionLinks.preferences) {
         self.defaults = defaults
         linkPreferences = SessionLinkPreferences(defaults: defaults)
-        menuBarLogoFlows = defaults.bool(forKey: "menuBarLogoFlows")
         appearance = defaults.string(forKey: "interfaceAppearance").flatMap(AppAppearance.init(rawValue:)) ?? .system
         language = defaults.string(forKey: "interfaceLanguage").flatMap(AppLanguage.init(rawValue:)) ?? .english
         let home = ProcessInfo.processInfo.environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }

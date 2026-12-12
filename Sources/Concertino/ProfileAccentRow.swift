@@ -81,18 +81,15 @@ struct ProfileAccentRow: View {
                 }
             )) {
                 ForEach(ProfileAccent.Preset.allCases, id: \.self) { preset in
-                    if let value = preset.rgb {
-                        Label { Text(lang.text(preset.rawValue)) } icon: { Self.menuDot(value) }.tag(preset)
-                    } else {
-                        Text(lang.text(preset.rawValue)).tag(preset)
-                    }
+                    Label { Text(lang.text(preset.rawValue)) } icon: { Self.menuDot(preset) }
+                        .tag(preset)
                 }
             }.pickerStyle(.inline).labelsHidden()
         } label: {
             SettingsMenuLabel(title: lang.text(accent.preset.rawValue), width: 110, height: 30)
                 .font(.callout)
         }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        .menuStyle(.button).buttonStyle(InlineActionStyle(appearance: .tinted, inset: 0)).menuIndicator(.hidden)
         .frame(width: 110, height: 30)
         .accessibilityLabel(lang.text("%@ color", title))
         .accessibilityValue(lang.text(accent.preset.rawValue))
@@ -138,18 +135,24 @@ struct ProfileAccentRow: View {
         }
     }
 
-    @MainActor private static var dotCache: [Int: Image] = [:]
+    @MainActor private static var dotCache: [ProfileAccent.Preset: Image] = [:]
 
-    @MainActor private static func menuDot(_ rgb: Int) -> Image {
-        if let cached = dotCache[rgb] { return cached }
+    @MainActor private static func menuDot(_ preset: ProfileAccent.Preset) -> Image {
+        if let cached = dotCache[preset] { return cached }
         let dot = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
             let circle = NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
-            NSColor(profileRGB: rgb).setFill()
-            circle.fill()
+            if let rgb = preset.rgb {
+                NSColor(profileRGB: rgb).setFill()
+                circle.fill()
+            } else {
+                // Custom opens the spectrum. Give it the same icon column as the fixed colors.
+                NSGradient(colors: [.systemPink, .systemOrange, .systemYellow, .systemTeal, .systemIndigo])?
+                    .draw(in: circle, angle: 45)
+            }
             return true
         }
         let image = Image(nsImage: dot).renderingMode(.original)
-        dotCache[rgb] = image
+        dotCache[preset] = image
         return image
     }
 }
