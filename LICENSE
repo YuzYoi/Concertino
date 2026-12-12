@@ -5,9 +5,16 @@ All rights reserved except as expressly granted below.
 
 Scope
 
-This license covers the original Concertino software, including ConcertinoCore,
-the macOS app, source code, scripts, documentation, and visual assets. It
-applies to copies in source and binary form.
+This license covers the Concertino macOS app, its interface and application
+code, scripts, documentation, and original visual assets. It applies to
+copies in source and binary form.
+
+ConcertinoCore is separately available under the GNU General Public License
+version 3 only (GPL-3.0-only). See LICENSE and NOTICE in Sources/ConcertinoCore
+or ConcertinoCore-LICENSE.txt and ConcertinoCore-NOTICE.txt in the app.
+The copyright holder separately authorizes the inclusion of the core in the
+official Concertino app under the Starry License. None of the restrictions
+below limit your GPL rights in ConcertinoCore itself.
 
 Personal use
 
