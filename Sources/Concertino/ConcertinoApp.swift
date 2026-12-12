@@ -86,6 +86,12 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    private func scheduleMenu() {
+        // Return from the Apple event before entering AppKit's synchronous menu loop.
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(togglePanel), object: nil)
+        perform(#selector(togglePanel), with: nil, afterDelay: 0)
+    }
+
     @objc private func togglePanel() {
         status?.button?.performClick(nil)
     }
@@ -164,12 +170,15 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func handleOpenURL(_ url: URL) {
         let scheme = url.scheme?.lowercased()
         let host = url.host?.lowercased()
-        if scheme == "concertino" && host == "menu" { togglePanel(); return }
+        if scheme == "concertino" && host == "menu" { scheduleMenu(); return }
         if scheme != "concertino" || host != "library" { store.receive(url) }
         openLibrary()
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if !hasVisibleWindows { togglePanel() }
+        if UsageMenu.shouldOpenOnReopen(hasVisibleWindows: hasVisibleWindows, active: sender.isActive,
+                                        event: NSAppleEventManager.shared().currentAppleEvent) {
+            scheduleMenu()
+        }
         return true
     }
     func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {

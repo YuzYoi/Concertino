@@ -117,6 +117,8 @@ struct LiveLoopsCard: View {
                 }
                 .buttonStyle(.plain)
                 .help(lang.text("Switch handoff direction"))
+                .accessibilityLabel(lang.text("Switch handoff direction"))
+                .accessibilityValue(lang.text("From %@ to %@", quickDirection.sourceAgent.name, quickDirection.targetAgent.name))
 
                 if connectedProjects.count > 1 {
                     Menu {
@@ -272,6 +274,8 @@ private struct HandoffRow: View {
                         .accessibilityHidden(true)
                     AgentIcon(agent: record.direction.targetAgent, size: 13)
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(lang.text("From %@ to %@", record.direction.sourceAgent.name, record.direction.targetAgent.name))
                 if let projectLabel {
                     Text(verbatim: projectLabel)
                         .font(.caption.weight(.semibold)).foregroundStyle(.primary)

@@ -322,6 +322,7 @@
 "%@ turns" = "%@ turns";
 "No usage in the last 7 days" = "No usage in the last 7 days";
 "Switch handoff direction" = "Switch handoff direction";
+"From %@ to %@" = "From %@ to %@";
 "Hand off this task to %@ in project %@ via Concertino." = "Hand off this task to %@ in project %@ via Concertino.";
 "Handoff prompt copied" = "Handoff prompt copied";
 "Copy prompt" = "Copy prompt";

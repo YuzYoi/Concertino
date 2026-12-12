@@ -151,11 +151,13 @@ struct ProfileView: View {
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
-    private func burnPace(for quotas: [Quota], at now: Date) -> (label: String, color: Color)? {
-        guard let quota = quotas.first(where: { !$0.hasEnded(at: now) && $0.resets != nil && $0.minutes > 0 }),
+    static func burnPace(for quotas: [Quota], at now: Date, cached: Bool) -> (label: String, color: Color)? {
+        guard !cached, let quota = quotas.first(where: {
+            $0.observed <= now && !$0.hasEnded(at: now) && $0.resets != nil && [300, 10080].contains($0.minutes)
+        }),
               let resets = quota.resets else { return nil }
         let total = Double(quota.minutes) * 60
-        let remaining = max(0, resets.timeIntervalSince(now))
+        let remaining = max(0, resets.timeIntervalSince(quota.observed))
         let elapsedFraction = max(0, min(1, 1 - remaining / total))
         guard elapsedFraction >= 0.05 else { return nil }
         let ratio = (quota.usedPercent / 100) / elapsedFraction
@@ -170,7 +172,7 @@ struct ProfileView: View {
         let windows = agent.usageWindowMinutes(for: quotas)
         let cached = agent == .antigravity ? !store.geminiReportIsLive : store.codexQuotaRefreshFailed
         let refreshing = (agent == .antigravity && store.refreshingGeminiQuota) || (agent == .codex && store.refreshingCodexQuota)
-        let pace = burnPace(for: quotas, at: now)
+        let pace = Self.burnPace(for: quotas, at: now, cached: cached)
 
         return SectionCard(accentTint: tint) {
             VStack(alignment: .leading, spacing: 12) {
@@ -254,7 +256,7 @@ struct ProfileView: View {
                 } else if top.isEmpty {
                     emptyWeeklyUsage(profile)
                 } else {
-                    let weekTotal = max(1, profile.projectTokens.values.reduce(0, +))
+                    let weekTotal = max(1, profile.recordedWeekTokens)
                     VStack(spacing: 6) {
                         ForEach(top, id: \.summary.id) { item in
                             let projectLabel = item.session.roots.first.map { URL(fileURLWithPath: $0).lastPathComponent }
@@ -301,7 +303,7 @@ struct ProfileView: View {
         let entries = profile.projectTokens
             .filter { $0.value > 0 }
             .sorted { $0.value > $1.value }
-        let total = max(1, entries.reduce(0) { $0 + $1.value })
+        let total = max(1, profile.recordedWeekTokens)
         let shown = Array(entries.prefix(5))
 
         return SectionCard(accentTint: AppPalette.emerald) {
@@ -317,14 +319,15 @@ struct ProfileView: View {
                     emptyWeeklyUsage(profile)
                 } else {
                     VStack(spacing: 6) {
-                        ForEach(shown, id: \.key) { path, tokens in
+                        ForEach(shown, id: \.key) { bucket, tokens in
                             let share = Double(tokens) / Double(total)
-                            let project = path.isEmpty ? nil : store.projectsByPath[path]
-                            let name = path.isEmpty ? lang.text("Chats") : (project?.name ?? URL(fileURLWithPath: path).lastPathComponent)
-                            let connected = !path.isEmpty && store.projectLinks[path] == .connected
+                            let project = bucket.path.flatMap { store.projectsByPath[$0] }
+                            let name = bucket.path.map { project?.name ?? URL(fileURLWithPath: $0).lastPathComponent }
+                                ?? lang.text(bucket == .chats ? "Chats" : "Unidentified")
+                            let connected = bucket.path.flatMap { store.projectLinks[$0] } == .connected
                             Button {
-                                if path.isEmpty { store.select(.chats, recordHistory: true) }
-                                else if project != nil { store.select(.project(path), recordHistory: true) }
+                                if bucket == .chats { store.select(.chats, recordHistory: true) }
+                                else if let project { store.select(.project(project.path), recordHistory: true) }
                             } label: {
                                 HStack(alignment: .center, spacing: 12) {
                                     VStack(alignment: .leading, spacing: 6) {
@@ -350,8 +353,8 @@ struct ProfileView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .disabled(!path.isEmpty && project == nil)
-                            .help(path.isEmpty ? lang.text("Chats") : displayPath(path))
+                            .disabled(bucket != .chats && project == nil)
+                            .help(bucket.path.map(displayPath) ?? name)
                         }
                     }
                 }
@@ -364,7 +367,7 @@ struct ProfileView: View {
     private func tokenBreakdownCard(profile: Profile, tint: Color) -> some View {
         let breakdown = profile.breakdown
         let models = profile.modelTokens.filter { $0.value > 0 }.sorted { $0.value > $1.value }
-        let modelTotal = max(1, models.reduce(0) { $0 + $1.value })
+        let modelTotal = max(1, profile.recordedWeekTokens)
 
         return SectionCard {
             VStack(alignment: .leading, spacing: 12) {

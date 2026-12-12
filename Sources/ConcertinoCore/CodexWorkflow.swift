@@ -99,7 +99,7 @@ public enum CodexWorkflow {
             }
             try AgentTurnWorker.checkFailure(in: job)
             let now = ProcessInfo.processInfo.systemUptime
-            if fm.fileExists(atPath: job.appendingPathComponent("syncing").path) || now >= deadline { break }
+            if now >= deadline || AgentTurnWorker.readyToPoll(in: job) { break }
             if now - started >= 0.5, !AgentTurnWorker.isRunning(in: job) {
                 if fm.fileExists(atPath: receipt.path) { continue }
                 try AgentTurnWorker.checkFailure(in: job)
@@ -317,7 +317,7 @@ public enum CodexWorkflow {
                 progress.turn = id
                 try save(progress)
                 if try existing["status"] as? String == "inProgress" || unconfirmedInterruption(existing, thread: target, turn: id) {
-                    try Data().write(to: job.appendingPathComponent("syncing"), options: .atomic)
+                    // work() publishes syncing after this server has finished closing.
                     return
                 }
                 progress.answer = try finalAnswer(in: existing) {

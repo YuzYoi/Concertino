@@ -13,14 +13,18 @@ func expect(_ condition: Bool, _ message: String) throws {
 @main enum AppStateChecks {
     @MainActor static func main() async {
         do {
+            try UsageChecks.menuReopen()
+            print("Passed: background and foreground menu reopen events")
             try UsageChecks.transcriptRefresh()
             print("Passed: transcript refresh failure and recovery")
             try UsageChecks.sevenDayUsage()
             print("Passed: seven-day usage coverage and missing breakdown")
             try VPSPreferencesChecks.recoverDamagedRecords()
             print("Passed: damaged VPS preferences, legacy history and lossless backup")
-            try VPSTrafficChecks.missedSamples()
-            print("Passed: missing VPS samples stop motion and recovery resets both baselines")
+            try await VPSTrafficChecks.missedSamples()
+            print("Passed: missing or stalled VPS samples stop motion and reset both baselines")
+            try await VPSTrafficChecks.changedAlias()
+            print("Passed: SSH alias changes invalidate previously matched VPS application routes")
             try await IPMeasurementChecks.exitFreshness()
             print("Passed: exit verification, website probes and recovery")
         } catch {
@@ -33,10 +37,12 @@ func expect(_ condition: Bool, _ message: String) throws {
 import XCTest
 
 final class AppStateTests: XCTestCase {
+    @MainActor func testMenuReopen() throws { try UsageChecks.menuReopen() }
     @MainActor func testTranscriptRefresh() throws { try UsageChecks.transcriptRefresh() }
     @MainActor func testSevenDayUsage() throws { try UsageChecks.sevenDayUsage() }
     @MainActor func testVPSPreferencesRecovery() throws { try VPSPreferencesChecks.recoverDamagedRecords() }
-    @MainActor func testMissingTrafficSamples() throws { try VPSTrafficChecks.missedSamples() }
+    @MainActor func testMissingTrafficSamples() async throws { try await VPSTrafficChecks.missedSamples() }
+    @MainActor func testChangedAlias() async throws { try await VPSTrafficChecks.changedAlias() }
     @MainActor func testIPExitFreshness() async throws { try await IPMeasurementChecks.exitFreshness() }
 }
 #endif

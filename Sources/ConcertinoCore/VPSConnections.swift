@@ -125,9 +125,9 @@ extension VPSDiagnostics {
         return nil
     }
 
-    public static func peerAddresses(for target: VPSEndpoint) async -> Set<String> {
-        let settings = await run("/usr/bin/ssh", ["-G"] + target.sshDestination, timeout: 4)
-        return await resolvedAddresses(destination(settings?.1 ?? "", for: target).host)
+    public static func livePeer(for target: VPSEndpoint) async -> (host: String, addresses: Set<String>) {
+        let host = await resolvedHost(target, config: [])
+        return (host, await resolvedAddresses(host))
     }
 
     static func resolvedAddresses(_ host: String) async -> Set<String> {

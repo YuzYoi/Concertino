@@ -293,12 +293,12 @@ struct UsageOverview: View {
         let currentIP = ipMeasurements?.addresses?.first
         let quality = currentIP.flatMap { ipMeasurements?.quality[$0.ip] }
         let location = currentIP?.location(in: lang, quality: quality)?.name
-        let latencies = (ipMeasurements?.sites.values.compactMap { $0.reading?.successfulMilliseconds } ?? []).sorted()
-        let medianMS = latencies.isEmpty ? nil : latencies[latencies.count / 2]
+        let medianMS = ipMeasurements?.latencySummary?.median
         let ipTint: Color = medianMS.map { $0 < 300 ? AppPalette.emerald : ($0 < 1000 ? AppPalette.amber : AppPalette.coral) } ?? AppPalette.cobalt
         let ipSubtitle = ipMeasurements?.addressCheckFailed == true ? ipMeasurements?.addressStatus(in: lang) : nil
-        let latestVPS = vps.servers.first
-        let vpsRTT = latestVPS.flatMap { vps.samples[$0.id] }.flatMap { VPSSample.median($0.tcpMilliseconds) }
+        let latestVPS = vps.overviewServer
+        let sample = latestVPS.flatMap { vps.samples[$0.id] }
+        let vpsLoss = vps.testing == nil ? (sample?.ping?.loss ?? sample?.pingLoss) : vps.currentPing?.loss
 
         return HStack(spacing: 12) {
             networkKPITile(
@@ -309,11 +309,11 @@ struct UsageOverview: View {
                 subtitle: ipSubtitle ?? [location, quality?.networkType?.rawValue].compactMap { $0 }.joined(separator: " · ").nilIfEmpty ?? currentIP?.ip ?? "—"
             )
             networkKPITile(
-                route: .vps, title: "VPS", icon: .vps, tint: AppPalette.ocean, busy: false,
-                value: vpsRTT.map { String(Int($0.rounded())) }, unit: vpsRTT != nil ? "ms" : nil,
+                route: .vps, title: "VPS", icon: .vps, tint: AppPalette.ocean, busy: vps.testing != nil,
+                value: vpsLoss.map(lang.percent), unit: vpsLoss != nil ? lang.text("Ping loss") : nil,
                 fallback: latestVPS?.name ?? lang.text("No VPS configured"),
                 monospacedFallback: false,
-                subtitle: vpsRTT != nil ? (latestVPS?.name ?? "—") : (latestVPS?.host ?? "—")
+                subtitle: vpsLoss != nil ? (latestVPS?.name ?? "—") : (latestVPS?.host ?? "—")
             )
         }
         .fixedSize(horizontal: false, vertical: true)

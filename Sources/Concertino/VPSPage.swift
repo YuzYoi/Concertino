@@ -90,7 +90,7 @@ struct NetworkVPSView: View {
             }
             .help(lang.text("Add VPS")).accessibilityLabel(lang.text("Add VPS"))
         } content: {
-            let vpnNodes = store.activeVPNNodes(in: traffic.applications, revision: traffic.profileRevision)
+            let vpnNodes = store.activeVPNNodes(in: traffic.applications)
             if !vpnNodes.isEmpty {
                 SectionCard(accentTint: AppPalette.ocean) {
                     ActiveVPNCard(nodes: vpnNodes)
@@ -105,7 +105,7 @@ struct NetworkVPSView: View {
                     ForEach(store.servers) { server in
                         SectionCard {
                             VPSPanel(server: server, store: store, visible: visible, connections: traffic.connections[server.id],
-                                     applications: traffic.applications, profileRevision: traffic.profileRevision,
+                                     applications: traffic.applications, source: traffic.source(for: server),
                                      edit: { editor = .edit(server) }, remove: { removing = server })
                         }
                     }
@@ -144,17 +144,16 @@ private struct VPSPanel: View {
     let visible: Bool
     let connections: [UInt16: VPSActivity]?
     let applications: [String: [String: VPSByteRate]]?
-    let profileRevision: VPSRouteProfileRevision?
+    let source: VPSRouteSource?
     let edit: () -> Void
     let remove: () -> Void
-    @ViewState private var configured: VPSRoutePlan?
+    private var configured: VPSRoutePlan? { store.cachedRoutes(for: server, source: source) }
 
     var body: some View {
         let testing = store.testing == server.id
         let run = testing ? nil : store.samples[server.id]
-        let activeConfigured = configured ?? store.cachedRoutes(for: server, revision: profileRevision)
-        let plan = testing ? store.currentRoutes : (run?.routePlan ?? activeConfigured)
-        let diagramPlan = testing ? store.currentRoutes : (activeConfigured ?? plan)
+        let plan = testing ? store.currentRoutes : (run?.routePlan ?? configured)
+        let diagramPlan = testing ? store.currentRoutes : configured
         let ping = testing ? store.currentPing : run?.ping
         let loss = ping?.loss ?? run?.pingLoss
         VStack(alignment: .leading, spacing: 12) {
@@ -222,32 +221,19 @@ private struct VPSPanel: View {
                 Text(lang.text("Last checked %@", lang.timestamp(run.id))).font(.caption).foregroundStyle(.secondary)
             }
         }
-        .task(id: RouteConfiguration(server: server, revision: profileRevision, visible: visible)) {
-            guard visible else { return }
-            if let cached = store.cachedRoutes(for: server, revision: profileRevision) {
-                configured = cached
-                if profileRevision != nil && !cached.needsRetry { return }
-            }
+        .task(id: visible ? source : nil) {
+            guard visible, let source else { return }
             while !Task.isCancelled {
-                let routes = await store.configuredRoutes(server, revision: profileRevision)
-                guard !Task.isCancelled else { return }
-                configured = routes
-                guard routes.needsRetry else { return }
+                let routes = await store.configuredRoutes(server, source: source)
+                guard !Task.isCancelled, routes.needsRetry else { return }
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
             }
         }
 
     }
 
-    private struct RouteConfiguration: Equatable {
-        let server: VPSEndpoint
-        let revision: VPSRouteProfileRevision?
-        let visible: Bool
-    }
-
     private var liveApps: [VPSApplicationRate]? {
-        let activeConfigured = configured ?? store.cachedRoutes(for: server, revision: profileRevision)
-        guard let applications, case .proxy(let routes, _) = activeConfigured else { return nil }
+        guard let applications, case .proxy(let routes, _) = configured else { return nil }
         return VPSApplicationRate.matching(Set(routes.map(\.name)), in: applications)
     }
 

@@ -829,9 +829,26 @@ private enum LibraryChecks {
         let delegated = try SessionLinkReader.read(linkedURI, home: home)
         try check(delegated.messages.map(\.text) == ["prompt text", "reply", "follow up", "reply"],
                   "only follow-ups from this project's Concertino sidecar appear in the transcript")
-        try database(agFile, "DELETE FROM steps WHERE idx >= 2")
+        let generation = field(1, field(4, string(11, "synthetic-response")) + string(19, "variant-id") + string(21, "Fixture (High)"))
+        let unrelated = field(1, field(4, string(11, "other")) + string(19, "other-model") + string(21, "synthetic-response"))
+        try database(agFile, """
+            DELETE FROM steps WHERE idx >= 2;
+            CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
+            INSERT INTO gen_metadata VALUES (1,\(blob(generation))), (2,\(blob(unrelated))), (3,X'ff');
+            """)
         let scanner = LocalIndex(home: home)
         let library = await scanner.scan(now: now)
+        try check(library.profiles[.antigravity]?.modelTokens == ["Fixture (High)": 155],
+                  "use the exact generation request ID and count the same model's duplicated usage only once")
+        let activityFirst = LocalIndex(home: home)
+        _ = await activityFirst.tokenActivity(for: .antigravity, in: library)
+        let rescanned = await activityFirst.scan(now: now)
+        try check(rescanned.profiles[.antigravity]?.modelTokens == ["Fixture (High)": 155],
+                  "an activity-only cache entry must not prevent reading the model on a later scan")
+        for profile in library.profiles.values {
+            try check(profile.recordedWeekTokens == profile.events.reduce(0) { $0 + $1.tokens },
+                      "project, model, and session shares use all metered events as the denominator")
+        }
         try checkSessionHooks(library, home: home, codex: one, antigravity: two)
         try check(library.projects.count == 1 && library.projects[0].agents.count == 2, "path, escaped URI and symlink must join")
         try check(library.projects[0].sessions.count == 2, "both agents' sessions should be visible")
@@ -1314,6 +1331,23 @@ private enum LibraryChecks {
         let offline = IndexedSessionPair(cliPair, sessionsByID: [cliSession.id: cliSession])
         try check(offline?.codex == nil && offline?.antigravity?.id == cliSession.id && offline?.id == cliPair &&
                   IndexedSessionPair(keptPair, sessionsByID: [:])?.id == keptPair, "missing endpoints remain manageable by pair ID")
+        var unresolved = Session(agent: .antigravity, uuid: cliUUID, title: cliSession.title, roots: [],
+                                 updated: Date(), archived: false, isChild: false, isSideChat: false,
+                                 projectID: cliSession.projectID, sourceFile: directory, antigravityOrigin: .cli)
+        let suspended = SessionLinks.reconcile(sessions: [unresolved], in: defaults, directory: directory)
+        try check(UsageProject(unresolved) == .unidentified && UsageProject(cliSession) == .project("/tmp/demo"),
+                  "missing project information is not a projectless chat")
+        let dormant = IndexedSessionPair(cliPair, sessionsByID: [unresolved.id: unresolved])
+        try check(suspended.contains(cliPair) && !unresolved.allowsStoredLink && dormant != nil && dormant?.antigravity == nil,
+                  "a temporarily unavailable project suspends its link without erasing the pair")
+        let recovered = SessionLinks.reconcile(sessions: [cliSession], in: defaults, directory: directory)
+        try check(recovered.contains(cliPair) && IndexedSessionPair(cliPair, sessionsByID: [cliSession.id: cliSession])?.antigravity != nil,
+                  "a restored project reactivates its existing pair")
+        unresolved.isProjectless = true
+        try check(UsageProject(unresolved) == .chats, "explicitly detached chats remain in the Chats bucket")
+        let detached = SessionLinks.reconcile(sessions: [unresolved], in: defaults, directory: directory)
+        try check(detached == [keptPair], "an explicitly projectless endpoint invalidates the pair")
+        try SessionLinks.set(true, pair: cliPair, sessions: [cliSession], in: defaults, directory: directory)
         _ = try SessionLinks.set(false, pair: cliPair, sessions: [cliSession], in: defaults, directory: directory)
         let references = try SessionLinks.references(for: cliSession.link.absoluteString, in: defaults)
         try check(references.isEmpty && SessionLinks.pairs(in: defaults) == [keptPair], "unlinking an offline partner clears its reference only")

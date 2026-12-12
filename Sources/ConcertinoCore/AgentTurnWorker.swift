@@ -82,6 +82,12 @@ enum AgentTurnWorker {
         isLocked(job.appendingPathComponent("worker.lock"))
     }
 
+    // A same-ID retry needs to take worker.lock. Do not invite it while the
+    // previous worker is still winding down and owns the old ticket.
+    static func readyToPoll(in job: URL) -> Bool {
+        FileManager.default.fileExists(atPath: job.appendingPathComponent("syncing").path) && !isRunning(in: job)
+    }
+
     static func isObserving(in job: URL) -> Bool {
         isLocked(job.appendingPathComponent("observer.lock"))
     }

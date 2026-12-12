@@ -23,7 +23,7 @@ enum VPSPreferencesChecks {
             "servers": [["name": first.name, "host": first.host], ["host": "bad port", "port": -1],
                         ["name": second.name, "host": second.host]],
             "history": [first.id: [["id": 1, "tcpMilliseconds": []], ["id": "bad"]],
-                        second.id: [["id": 2, "tcpMilliseconds": []]]],
+                        second.id: [["id": 2, "tcpMilliseconds": [], "pingLoss": 12]]],
             "serverRoutes": [first.id: [["kind": "vless", "port": 443], ["kind": "unknown", "port": 99]]]
         ]
         let original = try JSONSerialization.data(withJSONObject: fields)
@@ -31,6 +31,8 @@ enum VPSPreferencesChecks {
         let store = VPSStore(defaults: defaults, logURL: log)
         try expect(store.servers == [first, second], "An invalid entry hid valid servers")
         try expect(store.samples[first.id] != nil && store.samples[second.id] != nil, "Valid legacy history did not migrate")
+        try expect(store.overviewServer == second && store.samples[second.id]?.pingLoss == 12,
+                   "Overview should use the latest measured server regardless of list order")
         try expect(store.importedRoutes(first, supplementing: nil).map(\.port) == [443], "Valid imported route was lost")
         try expect(store.save(third), "Could not add a server after recovery")
         let reopened = VPSStore(defaults: defaults, logURL: log)

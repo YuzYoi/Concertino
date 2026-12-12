@@ -5,7 +5,7 @@ import Foundation
 #endif
 
 enum VPSTrafficChecks {
-    @MainActor static func missedSamples() throws {
+    @MainActor static func missedSamples() async throws {
         let live = VPSLiveTraffic()
         let host = "192.0.2.12", app = "/Applications/ChatGPT.app"
         let addresses = ["fixture": Set([host])]
@@ -42,5 +42,55 @@ enum VPSTrafficChecks {
         miss()
         miss()
         try expect(live.applications == nil && live.connections.isEmpty, "Repeated misses should clear unavailable branches")
+        try observe(20, 510)
+        try observe(22, 540)
+        try check(.sending)
+        live.expireAfterMissedPolls(after: .milliseconds(10))
+        for _ in 0..<100 {
+            if live.connections["fixture"]?[9443] == .connected { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try check(.connected)
+        try observe(42, 950)
+        try check(.connected)
+        try observe(44, 955)
+        try check(.sending)
+    }
+
+    @MainActor static func changedAlias() async throws {
+        let suite = "io.github.idealstarry.concertino.check." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw AppCheckFailure("Missing fixture suite") }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let profile = dir.appendingPathComponent("profile.yaml")
+        try """
+            proxies:
+              - {name: A, type: anytls, server: 192.0.2.11, port: 9443}
+              - {name: B, type: vless, server: 192.0.2.12, port: 443}
+            """.write(to: profile, atomically: true, encoding: .utf8)
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let probe = VPSRouteProbe(script: root.appendingPathComponent("Sources/Concertino/Probe/vps_routes.rb"),
+                                  engine: dir.appendingPathComponent("no-engine"), profile: profile)
+        let revision = await VPSDiagnostics.routeProfileRevision(probe, after: nil)
+        let store = VPSStore(defaults: defaults, logURL: dir.appendingPathComponent("log.json"))
+        let server = try VPSEndpoint(host: "MyBox")
+        try expect(store.save(server), "Failed to save test server")
+        store.traffic.updateProfile(revision)
+        for (host, name) in [("192.0.2.11", "A"), ("192.0.2.12", "B")] {
+            store.traffic.updateHosts([server.id: host])
+            guard let source = store.traffic.source(for: server) else { throw AppCheckFailure("Missing route context") }
+            try expect(store.cachedRoutes(for: server, source: source) == nil, "A prior alias target supplied stale routes")
+            guard case .proxy(let routes, false) = await store.configuredRoutes(server, source: source, using: probe) else {
+                throw AppCheckFailure("Expected one proxy route for this target")
+            }
+            try expect(routes.map(\.name) == [name], "Alias change reused the wrong profile entry")
+            let apps = ["/Applications/ChatGPT.app": VPSByteRate()]
+            let other = store.activeVPNNodes(in: ["A": apps, "B": apps])
+            try expect(other.map(\.name) == [name == "A" ? "B" : "A"], "VPS panel and active VPN list disagree")
+        }
     }
 }

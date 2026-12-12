@@ -322,6 +322,7 @@
 "%@ turns" = "%@ ターン";
 "No usage in the last 7 days" = "過去7日間の利用記録はありません";
 "Switch handoff direction" = "引き継ぎ方向を切り替え";
+"From %@ to %@" = "%@ から %@ へ";
 "Hand off this task to %@ in project %@ via Concertino." = "Concertino経由でプロジェクト%2$@のこのタスクを%1$@に引き継いでください。";
 "Handoff prompt copied" = "引き継ぎプロンプトをコピーしました";
 "Copy prompt" = "指示をコピー";

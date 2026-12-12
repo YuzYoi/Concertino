@@ -1,10 +1,24 @@
-import Foundation
+import AppKit
 #if !CONCERTINO_PORTABLE_TEST
 @testable import Concertino
 #endif
 @testable import ConcertinoCore
 
 enum UsageChecks {
+    @MainActor static func menuReopen() throws {
+        let event = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEReopenApplication),
+                                           targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID),
+                                           transactionID: AETransactionID(kAnyTransactionID))
+        func presents(active: Bool = false, visible: Bool = false) -> Bool {
+            UsageMenu.shouldOpenOnReopen(hasVisibleWindows: visible, active: active, event: event)
+        }
+        try expect(!presents() && presents(active: true), "An inactive background reopen must not start menu tracking")
+        event.setParam(NSAppleEventDescriptor(boolean: true), forKeyword: AEKeyword(kAEApplicationActivationExpected))
+        try expect(presents() && !presents(visible: true), "An intentional reopen should present the menu only without a window")
+        event.setParam(NSAppleEventDescriptor(boolean: false), forKeyword: AEKeyword(kAEApplicationActivationExpected))
+        try expect(!presents(active: true), "An explicitly nonactivating reopen popped the menu")
+    }
+
     @MainActor
     static func transcriptRefresh() throws {
         let id = UUID().uuidString
@@ -59,5 +73,17 @@ enum UsageChecks {
         try expect(reading().compact(in: .english) == "At least 100"
                    && reading().description(in: .english) == "At least 100 tokens",
                    "Partial usage including the first event at midnight must show a lower bound")
+
+        let quota = Quota(minutes: 300, usedPercent: 30, resets: now.addingTimeInterval(4 * 3600), observed: now)
+        let later = now.addingTimeInterval(2 * 3600)
+        try expect(ProfileView.burnPace(for: [quota], at: now, cached: false)?.label == "Fast pace" &&
+                   ProfileView.burnPace(for: [quota], at: later, cached: false)?.label == "Fast pace",
+                   "Time alone changed the pace of an unchanged quota observation")
+        try expect(ProfileView.burnPace(for: [quota], at: later, cached: true) == nil &&
+                   ProfileView.burnPace(for: [quota], at: now.addingTimeInterval(5 * 3600), cached: false) == nil,
+                   "A cached or expired quota must not imply a live pace")
+        profile.projectTokens = [.chats: 150, .unidentified: 100, .project("/fixture"): 750]
+        profile.modelTokens = ["known": 100]
+        try expect(profile.recordedWeekTokens == 1000, "Model shares must include tokens without a model or project")
     }
 }

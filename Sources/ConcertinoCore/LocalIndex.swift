@@ -28,6 +28,7 @@ public actor LocalIndex {
         let stamp: UsageFileStamp
         let meter: Metering?
         let created: Date?
+        var activityOnly = false
 
         func matches(_ stamp: UsageFileStamp, for session: Session) -> Bool {
             self.stamp == stamp && (session.agent != .codex || created == session.created)
@@ -70,7 +71,6 @@ public actor LocalIndex {
             var combined = Metering()
             var missingRecent = 0
             var sessionSummaries: [SessionUsageSummary] = []
-            var projectTokens: [String: Int] = [:]
             var breakdown = TokenBreakdown()
             var modelTokens: [String: Int] = [:]
             var hourlyTokens = Array(repeating: 0, count: 24)
@@ -99,14 +99,15 @@ public actor LocalIndex {
                     retained.insert(file)
                     do {
                         let entry: Entry
-                        if let old = cache[file], old.matches(stamp, for: session), !recent || old.meter != nil { entry = old }
+                        if let old = cache[file], old.matches(stamp, for: session),
+                           !recent || (old.meter != nil && !old.activityOnly) { entry = old }
                         else {
                             switch agent {
                             case .codex:
                                 entry = Entry(stamp: stamp, meter: try activityFiles.read(session, stamp: stamp), created: session.created)
                             case .antigravity:
                                 let db = try ReadDatabase(file)
-                                entry = Entry(stamp: stamp, meter: recent ? try AntigravitySource.usage(in: db) : nil,
+                                entry = Entry(stamp: stamp, meter: recent ? try AntigravitySource.usage(in: db, includingModels: true) : nil,
                                               created: try AntigravitySource.created(in: db))
                             }
                             if UsageFileStamp(file) == stamp { cache[file] = entry }
@@ -132,8 +133,7 @@ public actor LocalIndex {
                             }
                             if sessionTotal > 0 {
                                 sessionSummaries.append(SessionUsageSummary(sessionID: session.id, tokens: sessionTotal, turns: sessionTurns))
-                                let bucket = session.isProjectless ? "" : (session.roots.first ?? "")
-                                projectTokens[bucket, default: 0] += sessionTotal
+                                profile.projectTokens[UsageProject(session), default: 0] += sessionTotal
                             }
                             if let observed = meter.latestQuotaReport, observed <= now, session.updated >= since || observed >= since {
                                 combined.recordQuotas(meter.quotas.values.filter { $0.observed == observed }, observed: observed)
@@ -158,7 +158,6 @@ public actor LocalIndex {
             profile.unattributed = combined.unattributed
             profile.sessions = library.sessions.lazy.filter { $0.agent == agent && !$0.isChild }.count
             profile.topSessions = Array(sessionSummaries.sorted { $0.tokens > $1.tokens }.prefix(5))
-            profile.projectTokens = projectTokens
             profile.breakdown = breakdown
             profile.modelTokens = modelTokens
             profile.hourlyTokens = hourlyTokens
@@ -201,7 +200,8 @@ public actor LocalIndex {
                     meter = try await Task.detached(priority: .utility) { try files.read(session, stamp: stamp) }.value
                     if UsageFileStamp(file) == stamp, cache[file]?.stamp == previous?.stamp, cache[file]?.created == previous?.created {
                         let created = session.agent == .antigravity ? (previous?.created ?? session.created) : session.created
-                        cache[file] = Entry(stamp: stamp, meter: meter, created: created)
+                        // The activity cache intentionally skips Antigravity's optional model metadata.
+                        cache[file] = Entry(stamp: stamp, meter: meter, created: created, activityOnly: session.agent == .antigravity)
                     }
                 }
                 result.add(meter.events, seen: &seen)

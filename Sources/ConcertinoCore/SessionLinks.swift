@@ -43,6 +43,18 @@ public enum SessionLinks {
         return try body()
     }
 
+    // Recheck under the same lock as unlink, immediately before handing off a new
+    // prompt. Never hold this lock while waiting for a response or an idle chat.
+    static func dispatch<T>(from owner: String, to target: String?, _ submit: () throws -> T) throws -> T {
+        guard let target else { return try submit() }
+        return try withLock(at: supportDirectory) {
+            guard pairs(in: preferences).contains(SessionPair("codex/" + owner, "antigravity/" + target)) else {
+                throw SourceError.unavailable("The conversation is no longer linked to this caller.")
+            }
+            return try submit()
+        }
+    }
+
     @discardableResult
     public static func set(_ linked: Bool, pair: SessionPair, sessions: [Session], in defaults: UserDefaults,
                            directory: URL? = nil) throws -> Set<SessionPair> {
@@ -66,7 +78,7 @@ public enum SessionLinks {
     @discardableResult
     public static func reconcile(sessions: [Session], in defaults: UserDefaults,
                                  directory: URL? = nil) -> Set<SessionPair> {
-        let ineligibleIDs = Set(sessions.lazy.filter { !$0.allowsStoredLink }.map(\.id))
+        let ineligibleIDs = Set(sessions.lazy.filter(\.invalidatesStoredLink).map(\.id))
         var changed = false
         let remaining: Set<SessionPair> = (try? withLock(at: directory ?? supportDirectory) {
             let stored = pairs(in: defaults)

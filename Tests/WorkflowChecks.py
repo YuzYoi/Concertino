@@ -372,8 +372,28 @@ def check(bundle, home):
     body = root / "conversations" / (target + ".db")
     assert status(create, args, "syncing")["uri"] == uri
     owner_uri = "concertino://session/codex/" + owner
-    partners = rpc("linked_sessions", {"uri": owner_uri})
-    assert json.loads(partners["content"][0]["text"])[0]["uri"] == uri
+
+    def linked_to_caller(uri):
+        partners = rpc("linked_sessions", {"uri": owner_uri})
+        return uri in [p["uri"] for p in json.loads(partners["content"][0]["text"])]
+
+    def set_fixture_link(uri, linked):
+        # The fixture's private defaults domain is distinct from the installed application's.
+        assert domain.startswith("io.github.idealstarry.concertino.check.")
+        stored = plistlib.loads(subprocess.check_output(["/usr/bin/defaults", "export", domain, "-"], env=env))
+        pairs = json.loads(stored["sessionPairs"])
+        endpoints = sorted(["codex/" + owner, "antigravity/" + uri.rsplit("/", 1)[-1]])
+        pair = dict(first=endpoints[0], second=endpoints[1])
+        if linked:
+            pairs.append(pair)
+        else:
+            pairs.remove(pair)
+        subprocess.run(["/usr/bin/defaults", "write", domain, "sessionPairs", "-data",
+                        json.dumps(pairs).encode().hex()], env=env, check=True)
+        assert linked_to_caller(uri) == linked
+
+    assert linked_to_caller(uri)
+    set_fixture_link(uri, False)
     append_cli_message(body, args["prompt"], user=True)
     append_cli_message(body, "intermediate output", user=False)
     status(create, args, "syncing")
@@ -387,6 +407,8 @@ def check(bundle, home):
     assert json.loads(null_optionals["content"][0]["text"]) == first_cli_turn
     direct_reply(first_cli_turn, 2, "first answer")
     assert (home / "launches").read_text().splitlines() == ["one turn"]
+    assert not linked_to_caller(uri), "CLI transcript recovery undid a manual unlink"
+    set_fixture_link(uri, True)
     # Repeat the same prompt: an old answer must never complete the new turn.
     follow = "continue_antigravity_session"
     cli_next = dict(args, uri=uri, request_id=str(uuid.uuid4()))
@@ -616,6 +638,42 @@ def check(bundle, home):
             wait_for(lambda: lock.exists() and lock.read_text() == str(process.pid)
                      and ready.exists() and json.loads(ready.read_text())["pid"] == process.pid,
                      "sidecar did not restart")
+
+        with sqlite3.connect(desktop_index) as db:
+            db.execute("UPDATE conversation_summaries SET status='CASCADE_RUN_STATUS_RUNNING' WHERE conversation_id=?", (native_id,))
+        revoked = dict(second, request_id=str(uuid.uuid4()), prompt="Unlink while waiting")
+        launches = (home / "desktop-launches").read_text()
+        status(follow, revoked, "running", wait_seconds=1)
+        set_fixture_link(native_uri, False)
+        with sqlite3.connect(desktop_index) as db:
+            db.execute("UPDATE conversation_summaries SET status='CASCADE_RUN_STATUS_IDLE' WHERE conversation_id=?", (native_id,))
+        revoked_job = support / revoked["request_id"]
+        wait_for(lambda: not (revoked_job / "ticket.json").exists(), "revoked worker did not exit")
+        assert "no longer linked" in (revoked_job / "error").read_text()
+        assert not any(queue.glob(owner + "_" + revoked["request_id"] + ".*"))
+        assert (home / "desktop-launches").read_text() == launches
+        assert rpc(follow, revoked).get("isError")
+        set_fixture_link(native_uri, True)
+
+        canceled_id = str(uuid.uuid4())
+        restart_sidecar(project_id, {"FIXTURE_NEW_DESKTOP_ID": canceled_id})
+        canceled = dict(first, request_id=str(uuid.uuid4()), prompt="Cancel before first token")
+        end = status(create, canceled, "ended_without_reply")
+        assert end["uri"] == "concertino://session/antigravity/" + canceled_id and linked_to_caller(end["uri"])
+        assert status(create, canceled, "ended_without_reply") == end
+
+        mismatch_id = str(uuid.uuid4())
+        restart_sidecar(project_id, {"FIXTURE_NEW_DESKTOP_ID": mismatch_id})
+        mismatch = dict(first, request_id=str(uuid.uuid4()), prompt="desktop fallback")
+        mismatch_uri = "concertino://session/antigravity/" + mismatch_id
+        assert rpc(create, mismatch).get("isError")
+        assert linked_to_caller(mismatch_uri)
+        set_fixture_link(mismatch_uri, False)
+        assert rpc(create, mismatch).get("isError")
+        assert not linked_to_caller(mismatch_uri), "retry after a model mismatch restored a revoked link"
+        assert (home / "desktop-launches").read_text() == launches + "new-conversation\n" * 2
+        restart_sidecar(project_id)
+        print("Unlink during idle wait, CLI sync and model mismatch, and first-turn cancellation passed.")
 
         with sqlite3.connect(desktop_index) as db:
             db.execute("UPDATE conversation_summaries SET status='CASCADE_RUN_STATUS_RUNNING' WHERE conversation_id=?", (native_id,))

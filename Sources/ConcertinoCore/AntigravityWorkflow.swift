@@ -126,6 +126,10 @@ public enum AntigravityWorkflow {
             let prior = try? JSONDecoder().decode(AntigravityTurn.self, from: Data(contentsOf: unconfirmed))
             try AgentTurnWorker.start(ticket: ticket, job: job, owner: source.uuid, request: request, command: "--antigravity-turn-worker") {
                 if mode == "desktop" { _ = try desktopProject(for: ticket, job: job, owner: source.uuid, request: request) }
+                // Earlier CLI workers linked the chat before publishing either of these states.
+                if mode == "cli", target == nil, prior != nil || fm.fileExists(atPath: job.appendingPathComponent("syncing").path) {
+                    try recordInitialLink(in: job)
+                }
                 if fm.fileExists(atPath: unconfirmed.path) { try fm.removeItem(at: unconfirmed) }
             }
             return (mode, prior)
@@ -153,7 +157,7 @@ public enum AntigravityWorkflow {
                 return try unconfirmedStatus(JSONDecoder().decode(AntigravityTurn.self, from: data))
             }
             let now = ProcessInfo.processInfo.systemUptime
-            if fm.fileExists(atPath: job.appendingPathComponent("syncing").path) || now >= deadline { break }
+            if now >= deadline || AgentTurnWorker.readyToPoll(in: job) { break }
             if now - started >= 0.5, !AgentTurnWorker.isRunning(in: job) {
                 if fm.fileExists(atPath: receipt.path) || fm.fileExists(atPath: unconfirmed.path) { continue }
                 try AgentTurnWorker.checkFailure(in: job)
@@ -295,6 +299,25 @@ public enum AntigravityWorkflow {
         }
     }
 
+    private static func recordInitialLink(in job: URL) throws {
+        let marker = job.appendingPathComponent("initial-link")
+        if !fm.fileExists(atPath: marker.path) { try Data().write(to: marker, options: .atomic) }
+    }
+
+    // Only the initial worker for a newly created conversation can publish its
+    // pair. A later poll can finish the receipt, but must respect a manual unlink.
+    private static func linkCreatedChat(_ agent: Session, to source: Session, job: URL) throws {
+        let marker = job.appendingPathComponent("initial-link")
+        guard !fm.fileExists(atPath: marker.path) else { return }
+        try recordInitialLink(in: job)
+        do {
+            try SessionLinks.set(true, pair: SessionPair(source.id, agent.id), sessions: [source, agent], in: SessionLinks.preferences)
+        } catch {
+            try? fm.removeItem(at: marker)
+            throw error
+        }
+    }
+
     private static func legacyReplyReference(job: URL, sessionID: String, length: Int?, messages: [Message]) -> ReplyReference? {
         guard let length, length > 0, let uuid = sessionID.split(separator: "/").last else { return nil }
         if let data = try? Data(contentsOf: job.appendingPathComponent("desktop-reply.json")),
@@ -402,7 +425,7 @@ public enum AntigravityWorkflow {
                         guard let session else { throw SourceError.unavailable("Missing desktop transcript before dispatch.") }
                         let cliPending = lockDirectory.appendingPathComponent("cli-sync.json")
                         if fm.fileExists(atPath: cliPending.path) { try clearConfirmedCLIPending(cliPending, in: CLITranscripts(session)) }
-                        try waitForDesktopIdle(target, project: project)
+                        try waitForDesktopIdle(target, project: project, caller: source.id)
                         guard let prior = try? LocalIndex.messages(for: session) else {
                             throw SourceError.unavailable("The desktop transcript is not readable yet. Retry this same request after it syncs.")
                         }
@@ -466,6 +489,10 @@ public enum AntigravityWorkflow {
                     if let confirmed { reply = messages.first(where: confirmed.matches) }
                     else if let input { reply = delta.suffix(from: delta.index(after: input)).prefix(while: { !$0.isUser }).last }
                     else { reply = nil }
+                    let ended = input.map { transcript.endedInputs.contains(delta[$0].id) } == true
+                    if ticket.target == nil, confirmed == nil, reply != nil || ended {
+                        try linkCreatedChat(agent, to: source, job: job)
+                    }
                     if let reply {
                         if confirmed == nil {
                             let anchor = DesktopReply(conversation: uuid, step: reply.id, textHash: digest(reply.text))
@@ -479,7 +506,6 @@ public enum AntigravityWorkflow {
                         let readable = agent.sourceFile == native.sourceFile ? messages : (try? LocalIndex.messages(for: agent)) ?? []
                         let reference = ReplyReference(sessionID: agent.id, message: reply)
                         let offset = reference.index(in: readable).flatMap { SessionLinkReader.offset(of: readable[$0], in: readable) }
-                        if ticket.target == nil { try SessionLinks.set(true, pair: SessionPair(source.id, agent.id), sessions: [source, agent], in: SessionLinks.preferences) }
                         var observed: String?
                         if let variant {
                             let evidence = try? DesktopAgentTurn.model(in: native.sourceFile, reply: reply.id)
@@ -494,7 +520,7 @@ public enum AntigravityWorkflow {
                         try JSONEncoder().encode(result).write(to: job.appendingPathComponent("receipt.json"), options: .atomic)
                         return true
                     }
-                    if confirmed == nil, let input, transcript.endedInputs.contains(delta[input].id) {
+                    if confirmed == nil, ended {
                         let result = AntigravityTurn(uri: agent.link.absoluteString, callerURI: source.link.absoluteString,
                                                      projectPath: ticket.root, projectID: project, requestID: request,
                                                      status: "ended_without_reply")
@@ -534,9 +560,12 @@ public enum AntigravityWorkflow {
         return first
     }
 
-    private static func waitForDesktopIdle(_ target: String, project: String) throws {
+    private static func waitForDesktopIdle(_ target: String, project: String, caller: String) throws {
         let deadline = ProcessInfo.processInfo.systemUptime + 25
         while true {
+            guard SessionLinks.pairs(in: SessionLinks.preferences).contains(SessionPair(caller, "antigravity/" + target)) else {
+                throw SourceError.unavailable("The conversation is no longer linked to this caller.")
+            }
             guard let idle = try DesktopAgentTurn.idle(target, project: project) else {
                 throw SourceError.unavailable("The desktop project index has not synced this conversation. Retry this same request after it appears.")
             }
@@ -678,8 +707,10 @@ public enum AntigravityWorkflow {
                     } else {
                         args = try matchingProject(root).map { ["--project", $0] } ?? ["--new-project"]
                     }
-                    try Data("cli".utf8).write(to: job.appendingPathComponent("dispatch-surface"), options: .atomic)
-                    sender = try launch(prompt, args: args + (ticket.selection?.cliFlags ?? []), root: root, log: log)
+                    sender = try SessionLinks.dispatch(from: source.uuid, to: target) {
+                        try Data("cli".utf8).write(to: job.appendingPathComponent("dispatch-surface"), options: .atomic)
+                        return try launch(prompt, args: args + (ticket.selection?.cliFlags ?? []), root: root, log: log)
+                    }
                 }
                 // The CLI writes the ID here itself, even if the MCP client disconnects.
                 // Replaying this request recovers that ID and never launches a second turn.
@@ -723,7 +754,7 @@ public enum AntigravityWorkflow {
                     if reference == nil, previous == nil || previous?.requestID == request {
                         try JSONEncoder().encode(expected).write(to: syncFile, options: .atomic)
                     }
-                    if target == nil { try SessionLinks.set(true, pair: SessionPair(source.id, agent.id), sessions: [source, agent], in: SessionLinks.preferences) }
+                    if target == nil { try linkCreatedChat(agent, to: source, job: job) }
                     if !outcome.complete {
                         if reference != nil, previous?.requestID == request { try fm.removeItem(at: syncFile) }
                         let result = AntigravityTurn(uri: link, callerURI: source.link.absoluteString, projectPath: root,

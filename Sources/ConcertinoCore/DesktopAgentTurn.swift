@@ -151,7 +151,9 @@ enum DesktopAgentTurn {
                 guard !exists("output") else {
                     throw SourceError.unavailable("The earlier desktop delivery is uncertain. Inspect the original conversation before sending again.")
                 }
-                try JSONEncoder().encode(turn).write(to: file("request"), options: .atomic)
+                try SessionLinks.dispatch(from: owner, to: turn.target) {
+                    try JSONEncoder().encode(turn).write(to: file("request"), options: .atomic)
+                }
             }
         }
         let waitStart = ProcessInfo.processInfo.systemUptime
@@ -189,19 +191,7 @@ enum DesktopAgentTurn {
         throw SourceError.unavailable(reason)
     }
 
-    struct ObservedModel {
-        let id: String
-        let label: String
-
-        func matches(_ variant: String) -> Bool {
-            func normalized(_ value: String) -> String {
-                value.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: "-")
-            }
-            return id == variant || normalized(label) == normalized(variant)
-        }
-    }
-
-    static func model(in file: URL, reply: Int) throws -> ObservedModel? {
+    static func model(in file: URL, reply: Int) throws -> AntigravitySource.GenerationModel? {
         let db = try ReadDatabase(file)
         var requestID: Data?
         try db.rows("SELECT metadata FROM steps WHERE idx=\(reply)") {
@@ -209,14 +199,13 @@ enum DesktopAgentTurn {
         }
         guard let requestID, !requestID.isEmpty, requestID.count <= 512 else { return nil }
         let hex = requestID.map { String(format: "%02x", $0) }.joined()
-        var observed: ObservedModel?
+        var observed: AntigravitySource.GenerationModel?
         // Match the generation of this reply, excluding prior replies, internal
         // calls and model names quoted in the prompt.
         try db.rows("SELECT data FROM gen_metadata WHERE instr(data, X'\(hex)') > 0 ORDER BY idx DESC") { row in
-            guard observed == nil, let generation = WireMessage(row.bytes(0)).message(1),
-                  generation.message(4)?.message(11)?.data == requestID,
-                  let id = generation.text(19), !id.isEmpty else { return }
-            observed = ObservedModel(id: id, label: generation.text(21) ?? id)
+            guard observed == nil, let model = AntigravitySource.GenerationModel(row.bytes(0)),
+                  model.requestID == requestID else { return }
+            observed = model
         }
         return observed
     }

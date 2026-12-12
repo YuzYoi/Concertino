@@ -1,11 +1,17 @@
 import Foundation
 import os
+@testable import ConcertinoCore
 #if !CONCERTINO_PORTABLE_TEST
 @testable import Concertino
 #endif
 
 enum IPMeasurementChecks {
     @MainActor static func exitFreshness() async throws {
+        let times = [90, 10, 40, 20].map { HTTPReading(milliseconds: $0, status: 200) }
+        let failed = HTTPReading(milliseconds: 900, status: 503)
+        try expect(IPMeasurements.medianLatency(times + [failed]) == 30, "Even-count latency needs both middle samples")
+        try expect(IPMeasurements.medianLatency(Array(times.prefix(3))) == 40, "Odd-count latency median changed")
+        try expect(IPMeasurements.medianLatency([failed]) == nil, "HTTP errors must not contribute to the median")
         let measurements = IPMeasurements()
         func refresh(_ fixture: URLProtocol.Type) async {
             let config = URLSessionConfiguration.ephemeral
@@ -28,6 +34,21 @@ enum IPMeasurementChecks {
         await refresh(SecondExit.self)
         try expect(measurements.addresses?.first?.ip == "203.0.113.8", "Newly verified exit not published")
         try expect(!measurements.addressCheckFailed && measurements.isFresh(within: 60), "New verified exit remains stale")
+
+        InterruptedExit.started.withLock { $0 = false }
+        let interrupted = Task { await refresh(InterruptedExit.self) }
+        for _ in 0..<200 {
+            if InterruptedExit.started.withLock({ $0 }) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        interrupted.cancel()
+        await interrupted.value
+        try expect(InterruptedExit.started.withLock { $0 }, "The probe never reached the evidence lookup")
+        try expect(!measurements.checking && !measurements.isFresh(within: 60),
+                   "Returning to the IP page must resume a canceled exit lookup")
+        await refresh(FirstExit.self)
+        try expect(measurements.quality["203.0.113.7"] != nil && measurements.isFresh(within: 60),
+                   "Exit evidence did not recover after returning to the page")
     }
 }
 
@@ -52,6 +73,17 @@ private class ExitFixture: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 private final class FirstExit: ExitFixture, @unchecked Sendable { override class var address: String? { "203.0.113.7" } }
+private final class InterruptedExit: ExitFixture, @unchecked Sendable {
+    static let started = OSAllocatedUnfairLock(initialState: false)
+    override class var address: String? { "203.0.113.7" }
+    override func startLoading() {
+        if request.url?.host == "ipinfo.io" {
+            Self.started.withLock { $0 = true }
+            return // Leave this lookup pending until the view task is canceled.
+        }
+        super.startLoading()
+    }
+}
 private final class UnavailableExit: ExitFixture, @unchecked Sendable {
     static let unexpectedHosts = OSAllocatedUnfairLock(initialState: Set<String>())
     override func startLoading() {

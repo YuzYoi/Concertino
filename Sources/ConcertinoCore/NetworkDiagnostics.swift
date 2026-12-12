@@ -564,7 +564,7 @@ public enum VPSDiagnostics {
         return rows.sorted { ($0.kind, $0.name) < ($1.kind, $1.name) }
     }
 
-    private static func routePlan(host: String, probe: VPSRouteProbe) async -> VPSRoutePlan {
+    public static func routePlan(host: String, probe: VPSRouteProbe) async -> VPSRoutePlan {
         struct Discovery: Decodable {
             let routes: [VPSRouteReading]
             let incomplete: Bool
@@ -586,7 +586,7 @@ public enum VPSDiagnostics {
         return await routePlan(host: host, probe: probe)
     }
 
-    private static func resolvedHost(_ target: VPSEndpoint, config: [String]) async -> String {
+    static func resolvedHost(_ target: VPSEndpoint, config: [String]) async -> String {
         let settings = await run("/usr/bin/ssh", config + ["-G"] + target.sshDestination, timeout: 4)
         // An SSH alias may have unrelated DNS. Match proxies against the effective destination.
         return destination(settings?.1 ?? "", for: target).host

@@ -292,8 +292,44 @@ enum AntigravitySource {
         return date
     }
 
-    static func usage(in db: ReadDatabase) throws -> Metering {
+    struct GenerationModel {
+        let requestID: Data
+        let id: String
+        let label: String
+
+        init?(_ data: Data) {
+            guard let generation = WireMessage(data).message(1),
+                  let request = generation.message(4)?.message(11)?.data, !request.isEmpty, request.count <= 512,
+                  let model = generation.text(19), !model.isEmpty else { return nil }
+            let name = generation.text(21)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            requestID = request
+            id = model
+            label = name.isEmpty ? model : name
+        }
+
+        func matches(_ variant: String) -> Bool {
+            func normalized(_ value: String) -> String {
+                value.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: "-")
+            }
+            return id == variant || normalized(label) == normalized(variant)
+        }
+    }
+
+    private static func modelLabels(in db: ReadDatabase) -> [String: String] {
+        var labels: [String: String] = [:]
+        // Some older stores have no generation table. Read each bounded record
+        // once, and retain only a label keyed by the exact native request ID.
+        try? db.rows("SELECT data FROM gen_metadata WHERE length(data) BETWEEN 1 AND 33554432 ORDER BY idx DESC") { row in
+            guard let model = GenerationModel(row.bytes(0)),
+                  let key = String(data: model.requestID, encoding: .utf8), labels[key] == nil else { return }
+            labels[key] = model.label
+        }
+        return labels
+    }
+
+    static func usage(in db: ReadDatabase, includingModels: Bool = false) throws -> Metering {
         var meter = Metering()
+        let models = includingModels ? modelLabels(in: db) : [:]
         // CortexStepMetadata.model_usage is the same request also stored in gen_metadata.
         // Read once. Output already includes the thinking and response subtotals.
         try db.rows("SELECT metadata FROM steps WHERE metadata IS NOT NULL ORDER BY idx") { row in
@@ -314,7 +350,8 @@ enum AntigravitySource {
             let key = [11, 12, 7].compactMap(usage.text).first { !$0.isEmpty }
             meter.events.append(UsageEvent(
                 date: date, tokens: tokens, requestID: key,
-                inputTokens: rawInput + cacheWrite, cachedTokens: cacheRead, outputTokens: output
+                inputTokens: rawInput + cacheWrite, cachedTokens: cacheRead, outputTokens: output,
+                model: usage.text(11).flatMap { models[$0] }
             ))
         }
         return meter

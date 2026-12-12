@@ -246,6 +246,7 @@ struct IPAddressBlock: View {
     private(set) var addressCheckFailed = false
     private(set) var sitesCheckedAt: Date?
     private var measurementGeneration = 0
+    private var completedGeneration: Int?
     private(set) var checking = false
     private var lastMeasuredLanguage: AppLanguage?
     private var addressGeneration = 0
@@ -333,6 +334,9 @@ struct IPAddressBlock: View {
             guard !Task.isCancelled, measurementGeneration == generation else { return }
             quality[entry.ip] = result
         }
+        // The user can leave between the latency samples and the last exit lookup.
+        // Even an older quality record for the same IP cannot complete this refresh.
+        completedGeneration = generation
     }
 
     func addressStatus(in language: AppLanguage) -> String? {
@@ -342,8 +346,22 @@ struct IPAddressBlock: View {
     }
 
     func isFresh(within age: TimeInterval) -> Bool {
-        guard !addressCheckFailed, let addressVerifiedAt, let sitesCheckedAt else { return false }
+        guard completedGeneration == measurementGeneration, !addressCheckFailed,
+              let addressVerifiedAt, let sitesCheckedAt else { return false }
         return Date().timeIntervalSince(min(addressVerifiedAt, sitesCheckedAt)) < age
+    }
+
+    var latencySummary: (median: Int, fast: Int, total: Int)? {
+        let readings = NetworkDiagnostics.sites.compactMap { sites[$0.id]?.reading }
+        guard let median = Self.medianLatency(readings) else { return nil }
+        return (median, readings.filter { $0.signal == .fast }.count, NetworkDiagnostics.sites.count)
+    }
+
+    static func medianLatency(_ readings: [HTTPReading]) -> Int? {
+        let times = readings.compactMap(\.successfulMilliseconds).sorted()
+        guard !times.isEmpty else { return nil }
+        let lower = Double(times[(times.count - 1) / 2]), upper = Double(times[times.count / 2])
+        return Int(((lower + upper) / 2).rounded())
     }
 
     func needsPlaceLocalization(for language: AppLanguage) -> Bool {
@@ -363,15 +381,6 @@ struct NetworkIPView: View {
 
     private var wideLayout: Bool { availableWidth >= DesignTokens.networkTwoColumnBreakpoint }
     private var equalColumns: Bool { availableWidth >= DesignTokens.twoColumnBreakpoint }
-
-    private var latencySummary: (median: Int, fast: Int, total: Int)? {
-        let all = NetworkDiagnostics.sites
-        let readings = all.compactMap { measurements.sites[$0.id]?.reading }
-        let times = readings.compactMap(\.successfulMilliseconds).sorted()
-        guard !times.isEmpty else { return nil }
-        let fast = readings.filter { $0.signal == .fast }.count
-        return (times[times.count / 2], fast, all.count)
-    }
 
     var body: some View {
         let entries = measurements.addresses ?? []
@@ -430,9 +439,6 @@ struct NetworkIPView: View {
                 if !initial || forced || !measurements.isFresh(within: 60) {
                     await measurements.measure(language: lang)
                     guard !Task.isCancelled else { return }
-                } else if measurements.needsPlaceLocalization(for: lang) {
-                    await measurements.localizePlaces(for: lang)
-                    guard !Task.isCancelled else { return }
                 }
                 initial = false
                 do { try await Task.sleep(for: .seconds(300)) } catch { return }
@@ -450,7 +456,7 @@ struct NetworkIPView: View {
                 Text(lang.text("HTTPS response time")).font(.headline)
                     .help(lang.text("Warms up once, then shows the median of three HTTPS HEAD response times."))
                 Spacer(minLength: 6)
-                if let summary = latencySummary {
+                if let summary = measurements.latencySummary {
                     Text(lang.text("Median %@ ms · %@/%@ fast", String(summary.median), String(summary.fast), String(summary.total)))
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                 }

@@ -2,6 +2,7 @@
 import json
 import os
 import plistlib
+import signal
 import subprocess
 import sys
 import time
@@ -22,6 +23,7 @@ def fake_app_server():
     observer = stalled.exists()
     fault = home / "stall-after-send"
     slow_history_reads = 0
+    slow_exit = False
 
     def persist():
         state_file.write_text(json.dumps(state))
@@ -91,6 +93,9 @@ def fake_app_server():
                 if params.get("itemsView") != "full":
                     turns = [dict(turn, items=[]) for turn in turns]
                 if (home / "unconfirmed-interruption").exists():
+                    # Keep the observer alive past the first poll, like a slow native shutdown.
+                    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                    slow_exit = True
                     turns[0] = dict(turns[0], status="interrupted")
                 if observer and (home / "pending-interruption").exists():
                     # A separate native server labels an unfinished persisted turn "interrupted".
@@ -195,6 +200,8 @@ def fake_app_server():
         send({"id": frame["id"], "result": result})
         if event:
             send(event)
+    if slow_exit:
+        time.sleep(0.45)
 
 
 def check_reverse(exe, env, home, project, source_uri):
@@ -296,7 +303,7 @@ def check_reverse(exe, env, home, project, source_uri):
     finally:
         interruption.unlink()
     second = call(resume, follow)
-    assert second["uri"] == uri and second["status"] == "completed" and second["reply_offset"] > first["reply_offset"]
+    assert second["uri"] == uri and second["status"] == "completed" and second["reply_offset"] > first["reply_offset"], second
     for turn, idx in [(first, 1), (second, 3)]:
         page = call("read_session", {"uri": uri, "offset": turn["reply_offset"], "limit": turn["reply_length"]})
         assert [(m["message_index"], m["role"], m["text"]) for m in page["messages"]] == [(idx, "assistant", marker)]

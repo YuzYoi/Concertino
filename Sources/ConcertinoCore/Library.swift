@@ -31,7 +31,12 @@ public struct Session: Identifiable, Hashable, Sendable {
     public var canLink: Bool { !roots.isEmpty && !isCodexCLI && SessionFilter().matches(self) }
     /// Stored handoff links may reference active Antigravity CLI sessions even though
     /// CLI transcripts stay excluded from manual link-picker candidates (`canLink`).
-    public var allowsStoredLink: Bool { !roots.isEmpty && !isCodexCLI && SessionFilter(includesAntigravityCLI: true).matches(self) }
+    public var allowsStoredLink: Bool { !roots.isEmpty && !invalidatesStoredLink }
+    // A missing project index can leave an active chat without roots for one scan.
+    // Only definitive changes to its kind or status should erase the user's pairing.
+    var invalidatesStoredLink: Bool {
+        isProjectless || isCodexCLI || !SessionFilter(includesAntigravityCLI: true).matches(self)
+    }
 
     public var originalLink: URL? {
         if agent == .codex { return URL(string: "codex://threads/\(uuid)") }
@@ -160,6 +165,21 @@ struct Metering: Codable, Sendable {
     }
 }
 
+public enum UsageProject: Hashable, Sendable {
+    case project(String), chats, unidentified
+
+    init(_ session: Session) {
+        if session.isProjectless { self = .chats }
+        else if let path = session.roots.first { self = .project(path) }
+        else { self = .unidentified }
+    }
+
+    public var path: String? {
+        guard case .project(let path) = self else { return nil }
+        return path
+    }
+}
+
 public struct Profile: Sendable {
     public var events: [UsageEvent] = []
     public var quotas: [Quota] = []
@@ -169,7 +189,9 @@ public struct Profile: Sendable {
     public var available = false
     public var unattributed = 0
     public var topSessions: [SessionUsageSummary] = []
-    public var projectTokens: [String: Int] = [:]
+    public var projectTokens: [UsageProject: Int] = [:]
+    // Each metered session contributes to one bucket even if its model is unknown.
+    public var recordedWeekTokens: Int { projectTokens.values.reduce(0, +) }
     public var breakdown = TokenBreakdown()
     public var modelTokens: [String: Int] = [:]
     public var hourlyTokens: [Int] = Array(repeating: 0, count: 24)
@@ -293,8 +315,9 @@ public struct IndexedSessionPair: Identifiable, Sendable {
         antigravityID = codexFirst ? pair.second : pair.first
         guard codexID.hasPrefix("codex/"), antigravityID.hasPrefix("antigravity/") else { return nil }
         id = pair
-        codex = sessionsByID[codexID]
-        antigravity = sessionsByID[antigravityID]
-        guard codex?.allowsStoredLink != false, antigravity?.allowsStoredLink != false else { return nil }
+        let a = sessionsByID[codexID], b = sessionsByID[antigravityID]
+        guard a?.invalidatesStoredLink != true, b?.invalidatesStoredLink != true else { return nil }
+        codex = a?.allowsStoredLink == true ? a : nil
+        antigravity = b?.allowsStoredLink == true ? b : nil
     }
 }

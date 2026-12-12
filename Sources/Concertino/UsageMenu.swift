@@ -18,6 +18,13 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         menu.autoenablesItems = false
     }
 
+    static func shouldOpenOnReopen(hasVisibleWindows: Bool, active: Bool, event: NSAppleEventDescriptor?) -> Bool {
+        guard !hasVisibleWindows else { return false }
+        // Background reopens (e.g. open -g) omit the activation request. Starting
+        // a tracking loop here can leave an unattended menu blocking later events.
+        return event?.paramDescriptor(forKeyword: AEKeyword(kAEApplicationActivationExpected))?.booleanValue ?? active
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         let lang = store.language
         let now = Date()
