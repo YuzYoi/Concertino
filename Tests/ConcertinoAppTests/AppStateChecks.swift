@@ -34,6 +34,8 @@ func expect(_ condition: Bool, _ message: String) throws {
             print("Passed: independent profile and combined activity colors across reopen")
             try UsageChecks.dashboardStates()
             print("Passed: actionable project setup and independent VPS transfer evidence")
+            try UsageChecks.handoffLayout()
+            print("Passed: compact handoff rows and narrow project/status fallback")
             try VPSPreferencesChecks.recoverDamagedRecords()
             print("Passed: damaged VPS preferences, legacy history and lossless backup")
             try await VPSPreferencesChecks.scopedHistory()
@@ -62,6 +64,7 @@ final class AppStateTests: XCTestCase {
     func testReviewElicitation() throws { try ReviewElicitationChecks.run() }
     @MainActor func testSevenDayUsage() throws { try UsageChecks.sevenDayUsage() }
     @MainActor func testProfileLayout() throws { try UsageChecks.profileLayout() }
+    @MainActor func testHandoffLayout() throws { try UsageChecks.handoffLayout() }
     func testForecasts() throws { try UsageChecks.forecasts() }
     func testCombinedUsage() throws { try UsageChecks.combinedUsage() }
     func testActivitySeries() throws { try ActivitySeriesChecks.run() }
