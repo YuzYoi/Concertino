@@ -2,6 +2,55 @@ import AppKit
 import SwiftUI
 import ConcertinoCore
 
+/// The next useful step must belong to a project the user can actually open.
+enum HandoffSetup: Equatable {
+    case ready, checking, needsSharedFolder
+    case project(path: String, reason: String, agent: Agent? = nil)
+
+    init(projects: [Project], connections: [String: DesktopProjectConnection], links: [String: ProjectLinkStatus]) {
+        let paths = projects.map(\.path)
+        if paths.contains(where: { links[$0] == .connected && connections[$0]?.isConnected == true }) {
+            self = .ready
+            return
+        }
+        // Fix an existing connection before suggesting a new one. A project
+        // with only a Codex registration can lack any Connect control.
+        if let path = paths.first(where: { connections[$0]?.isConnected == true }) {
+            switch links[path] {
+            case .hookIssue(let hook):
+                self = .project(path: path, reason: hook.issue?.title ?? "Unverified", agent: .codex)
+            case .otherBuild(let agent):
+                self = .project(path: path, reason: "Other build", agent: agent)
+            case .waitingForClients:
+                self = .project(path: path, reason: "Check MCP connections")
+            default: self = .checking
+            }
+            return
+        }
+        for path in paths {
+            switch connections[path] {
+            case .offline: self = .project(path: path, reason: "Offline", agent: .antigravity)
+            case .update: self = .project(path: path, reason: "Update required", agent: .antigravity)
+            default: continue
+            }
+            return
+        }
+        for project in projects where project.agents.contains(.codex) {
+            switch connections[project.path] {
+            case .available, .recoverable:
+                self = .project(path: project.path, reason: "Connect a project")
+                return
+            default: continue
+            }
+        }
+        if let path = paths.first(where: { connections[$0] == .conflict }) {
+            self = .project(path: path, reason: "Check Antigravity project")
+        } else {
+            self = paths.contains(where: { connections[$0] == nil }) ? .checking : .needsSharedFolder
+        }
+    }
+}
+
 struct LiveLoopsCard: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -37,7 +86,8 @@ struct LiveLoopsCard: View {
         let visible = expanded ? items : Array(items.prefix(previewCount))
         let hiddenCount = max(0, items.count - previewCount)
         let tint = activeCount > 0 ? AppPalette.emerald : AppPalette.iris
-        let connected = store.connectedProjectCount > 0
+        let setup = HandoffSetup(projects: store.library.projects, connections: store.desktopConnections,
+                                 links: store.projectLinks)
 
         return SectionCard(accentTint: tint) {
             VStack(alignment: .leading, spacing: 10) {
@@ -60,9 +110,7 @@ struct LiveLoopsCard: View {
                 }
 
                 if items.isEmpty {
-                    Text(lang.text("Ask for an independent review in a connected project chat."))
-                        .font(.callout).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    setupHint(setup)
                 } else if activeCount > 0 {
                     TimelineView(.periodic(from: .now, by: 1)) { clock in
                         rows(visible, at: clock.date)
@@ -75,20 +123,54 @@ struct LiveLoopsCard: View {
                     ExpandListButton(expanded: $expanded, hiddenCount: hiddenCount)
                 }
 
-                if !connected, let firstProject = store.library.projects.first {
-                    connectButton(firstProject)
+                if !items.isEmpty, activeCount == 0, case .project = setup {
+                    setupHint(setup)
                 }
             }
         }
         .animation(reduceMotion ? nil : AppMotion.interactive, value: items.map(\.id))
+        .animation(reduceMotion ? nil : AppMotion.hover, value: setup)
     }
 
-    private func connectButton(_ project: Project) -> some View {
-        Button { store.select(.project(project.path), recordHistory: true) } label: {
-            Label(lang.text("Connect a project"), systemImage: "link.badge.plus")
-                .font(.callout.weight(.medium)).foregroundStyle(Color.accentColor)
+    private func setupHint(_ setup: HandoffSetup) -> some View {
+        Group {
+            switch setup {
+            case .ready:
+                Text(lang.text("Ask for an independent review in a connected project chat."))
+            case .checking:
+                Text(lang.text("Checking MCP configuration"))
+            case .needsSharedFolder:
+                Text(lang.text("Open the same folder in Codex and Antigravity."))
+            case let .project(path, reason, agent):
+                let status = Text(verbatim: [agent?.name, lang.text(reason)].compactMap { $0 }.joined(separator: " · "))
+                let name = URL(fileURLWithPath: path).lastPathComponent
+                let label = store.duplicateProjectNames.contains(name) ? displayPath(path) : name
+                let openProject = Button { store.select(.project(path), recordHistory: true) } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "folder")
+                        Text(verbatim: label).lineLimit(1).truncationMode(.middle)
+                        Image(systemName: "chevron.forward").font(.caption2)
+                    }
+                    .fontWeight(.medium).foregroundStyle(Color.primary)
+                }
+                .buttonStyle(InlineActionStyle(glass: true, inset: 10))
+                .help(displayPath(path))
+                .accessibilityLabel(lang.text("Open project %@", label))
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 0) {
+                        status.fixedSize()
+                        Spacer(minLength: 8)
+                        openProject.fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        status
+                        openProject
+                    }
+                }
+            }
         }
-        .buttonStyle(InlineActionStyle(glass: true, inset: 10))
+        .font(.callout).foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func rows(_ items: [ResolvedHandoff], at now: Date) -> some View {

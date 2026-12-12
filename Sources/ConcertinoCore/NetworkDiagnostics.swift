@@ -237,6 +237,10 @@ public struct VPSSample: Identifiable, Codable, Sendable {
     public var routes: [VPSRouteReading]?
     public var routeLookupFailed: Bool?
     public var routeLookupIncomplete: Bool?
+    public var measuredPingLoss: Double? {
+        if let ping { return ping.loss }
+        return pingLoss.flatMap { (0...100).contains($0) ? $0 : nil }
+    }
     public var routePlan: VPSRoutePlan {
         routeLookupFailed == true ? .unavailable : VPSRoutePlan(routes: routes ?? [], incomplete: routeLookupIncomplete == true)
     }
@@ -266,6 +270,16 @@ public struct VPSPing: Codable, Sendable {
     public let received: Int
     public let sent: Int
     public var loss: Double { 100 * Double(sent - received) / Double(sent) }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        sent = try fields.decode(Int.self, forKey: .sent)
+        received = try fields.decode(Int.self, forKey: .received)
+        guard sent > 0, (0...sent).contains(received) else {
+            throw DecodingError.dataCorruptedError(forKey: .received, in: fields,
+                                                    debugDescription: "Invalid ping packet counts")
+        }
+    }
 
     init?(summary: String) {
         let pattern = #/(\d+) (?:packets? )?transmitted,\s*(\d+) (?:packets? )?received/#

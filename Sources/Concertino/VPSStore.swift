@@ -132,13 +132,15 @@ struct VPSRouteSource: Equatable {
             func entries<T: Decodable>(_ field: Any?, as type: T.Type) -> [T] {
                 guard let items = field as? [Any] else { return [] }
                 return items.compactMap { item in
-                    guard let record = item as? [String: Any],
+                    guard let record = item as? [String: Any], JSONSerialization.isValidJSONObject(record),
                           let data = try? JSONSerialization.data(withJSONObject: record) else { return nil }
                     return try? decoder.decode(type, from: data)
                 }
             }
             return Self(servers: entries(fields["servers"], as: VPSEndpoint.self),
-                        history: (fields["history"] as? [String: Any])?.mapValues { entries($0, as: VPSSample.self) } ?? [:],
+                        history: (fields["history"] as? [String: Any])?.mapValues {
+                            ($0 as? [Any] ?? []).compactMap(VPSHistoryFile.recoverSample)
+                        } ?? [:],
                         serverRoutes: (fields["serverRoutes"] as? [String: Any])?.mapValues { entries($0, as: VPSServerRoute.self) })
         }
     }
@@ -171,6 +173,12 @@ struct VPSRouteSource: Equatable {
                 saved = decoded
             } else {
                 saved = Saved.recover(original)
+                damagedPreferences = original
+            }
+            var seen = Set<String>()
+            let unique = saved.servers.filter { seen.insert($0.id).inserted }
+            if unique.count != saved.servers.count {
+                saved.servers = unique
                 damagedPreferences = original
             }
         } else { saved = Saved() }

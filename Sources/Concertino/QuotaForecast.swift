@@ -1,6 +1,14 @@
 import SwiftUI
 import ConcertinoCore
 
+extension Quota {
+    // Freshness belongs to a single window. The five-hour reading can be
+    // stale while the weekly reading from the same report is still useful.
+    func isLastKnown(at now: Date, cached: Bool) -> Bool {
+        cached || observed > now || now.timeIntervalSince(observed) > (minutes == 10_080 ? 3600 : 900)
+    }
+}
+
 enum QuotaForecast: Equatable {
     case refresh, early, exhausted, unused
     case projection(Projection)
@@ -20,8 +28,8 @@ enum QuotaForecast: Equatable {
 
     init(_ quota: Quota, at now: Date, cached: Bool) {
         let weekly = quota.minutes == 10_080
-        guard !cached, weekly || quota.minutes == 300, (0...100).contains(quota.usedPercent),
-              quota.observed <= now, now.timeIntervalSince(quota.observed) <= (weekly ? 3600 : 900),
+        guard !quota.isLastKnown(at: now, cached: cached),
+              weekly || quota.minutes == 300, (0...100).contains(quota.usedPercent),
               let reset = quota.resets, reset > now else { self = .refresh; return }
         let duration = Double(quota.minutes) * 60
         let remaining = reset.timeIntervalSince(quota.observed)

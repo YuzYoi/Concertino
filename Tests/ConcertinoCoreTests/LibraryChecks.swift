@@ -624,6 +624,42 @@ private enum LibraryChecks {
         let upgraded = try Data(contentsOf: file)
         try check(upgraded != prior, "re-read legacy details before pricing recent records")
 
+        // A run of incremental records between two cumulative reports must
+        // contribute once to both token counts and price estimates.
+        let mixed: [Int?] = [100, nil, 100, 105, nil, 130, 130, 10, nil, 30]
+        let counters = mixed.enumerated().map { i, value in
+            let timestamp = ISO8601DateFormatter().string(from: now.addingTimeInterval(Double(i)))
+            let total = value.map { #"{"total_tokens":\#($0)}"# } ?? "null"
+            let last = i == 0 ? 100 : 10
+            return #"{"type":"event_msg","timestamp":"\#(timestamp)","payload":{"type":"token_count","info":{"total_token_usage":\#(total),"last_token_usage":{"total_tokens":\#(last),"input_tokens":\#(last),"cached_input_tokens":0,"output_tokens":0}}}}"#
+        }
+        try ([lines[0]] + counters).joined(separator: "\n").write(to: source, atomically: true, encoding: .utf8)
+        guard let mixedStamp = UsageFileStamp(source) else { throw CheckFailed("missing incremental rollout") }
+        let counted = try cache.read(session, stamp: mixedStamp)
+        var mixedPrice = APIEstimate()
+        for event in counted.events { mixedPrice.add(event) }
+        try check(counted.events.map(\.tokens) == [100, 10, 10, 10, 10, 10, 10] &&
+                  mixedPrice.pricedRequests == 7 && mixedPrice.lines.first?.tokens == 160,
+                  "carry the last-only baseline through repeats and counter resets")
+        var legacy = try PropertyListSerialization.propertyList(from: Data(contentsOf: file), format: nil) as! [String: Any]
+        var oldMeter = legacy["metering"] as! [String: Any]
+        var oldEvents = oldMeter["events"] as! [[String: Any]]
+        oldEvents[3]["tokens"] = 30
+        oldMeter["events"] = oldEvents
+        legacy["metering"] = oldMeter
+        for version in [2, 3] {
+            legacy["codexMeteringVersion"] = version
+            try PropertyListSerialization.data(fromPropertyList: legacy, format: .binary, options: 0).write(to: file)
+            let refreshed = try cache.read(session, stamp: mixedStamp, activityOnly: version == 2)
+            try check(refreshed.events == counted.events, "repair cached mixed counters without a source edit")
+        }
+
+        let firstDelta = #"{"type":"event_msg","timestamp":"\#(stamp)","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":100}}}}"#
+        let firstTotal = #"{"type":"event_msg","timestamp":"\#(stamp)","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":110}}}}"#
+        try [firstDelta, firstTotal].joined(separator: "\n").write(to: source, atomically: true, encoding: .utf8)
+        let incremental = try CodexSource.usage(in: session)
+        try check(incremental.events.map(\.tokens) == [100, 10], "subtract initial increments from the first cumulative-only event")
+
         let older = now.addingTimeInterval(-390 * 86_400)
         var a = TokenActivity(asOf: now), b = TokenActivity(asOf: now, earliestRecord: older)
         var seenA = Set<String>(), seenB = Set<String>()
@@ -1854,6 +1890,27 @@ private enum LibraryChecks {
         let edited = await reader.statuses(for: [one])
         try check(edited[one] == .disabled && batches.count == 5,
                   "explicit rechecks and configuration edits bypass the interval")
+
+        // Settings can force a new check while the project list is still awaiting
+        // an earlier batched query. Finish the older request last, without sleeps.
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let (release, resume) = AsyncStream<Void>.makeStream()
+        let overlapping = CodexHookReader(config: config, asyncQuery: { folders in
+            if folders.contains(two) {
+                signal.finish()
+                for await _ in release {}
+                return [one: .needsTrust, two: .disabled]
+            }
+            return [one: .trusted]
+        })
+        let pending = Task { await overlapping.statuses(for: [one, two]) }
+        for await _ in started {}
+        let verified = await overlapping.statuses(for: [one], recheck: true)
+        resume.finish()
+        let earlier = await pending.value
+        let after = await overlapping.statuses(for: [one, two])
+        try check(verified[one] == .trusted && earlier == [one: .trusted, two: .disabled] && after == earlier,
+                  "a delayed hook check cannot overwrite a later recheck or lose another folder's result")
     }
 
     static func mcpRegistration() throws {

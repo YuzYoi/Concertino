@@ -85,7 +85,13 @@ struct DesktopConnectionRow: View {
         let enabled = state?.isConnected == true
         let link = store.projectLinks[path]
         let connected = enabled && link == .connected
-        let title = lang.text(progress?.rawValue ?? (enabled ? link?.title ?? "Enabled" : "Connect"))
+        let actionTitle: String = switch state {
+        case .offline: "Reconnect"
+        case .update: "Update"
+        case .connected: link?.title ?? "Enabled"
+        default: "Connect"
+        }
+        let title = lang.text(progress?.rawValue ?? actionTitle)
         let color = enabled && progress == nil ? link?.color ?? .gray : .gray
         let button = Button {
             if enabled && !connected { showStatus = true }

@@ -186,7 +186,7 @@ final class AppStore: ObservableObject {
     }
 
     var connectedProjectCount: Int {
-        projectLinks.values.filter { $0 == .connected }.count
+        library.projects.filter { projectLinks[$0.path] == .connected && desktopConnections[$0.path]?.isConnected == true }.count
     }
 
     private func readSessionLinks() {
@@ -541,6 +541,10 @@ final class AppStore: ObservableObject {
         guard session.allowsStoredLink else { return [] }
         return linkedSessionsByID[session.id] ?? []
     }
+    func usesCachedQuota(for agent: Agent) -> Bool {
+        agent == .antigravity ? !geminiReportIsLive : codexQuotaRefreshFailed
+    }
+
     func readings(for agent: Agent, at date: Date, in snapshot: Library? = nil) -> [Quota] {
         var latest: [String: Quota] = [:]
         var recorded = (snapshot ?? library).profiles[agent]?.quotas ?? []
