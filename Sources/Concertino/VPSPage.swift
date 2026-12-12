@@ -30,7 +30,7 @@ private struct VPSEditor: View {
                 field("SSH user", $login, lang.text("SSH configuration"))
                 field("Port", $port, lang.text("SSH configuration or 22"))
             }
-            Text(lang.text("Refresh checks packet loss and transfers 4 MiB four times in each direction per route."))
+            Text(lang.text("Each test measures ping loss and attempts four 4 MiB uploads and downloads per route."))
                 .font(.caption).foregroundStyle(.secondary)
             if let error { Text(lang.text(error)).foregroundStyle(.red).font(.caption) }
             HStack {
@@ -84,11 +84,19 @@ struct NetworkVPSView: View {
 
     var body: some View {
         NetworkPage(destination: .vps) {
-            HeaderIconButton { editor = .add } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: DesignTokens.headerIconSize, weight: .medium))
+            GlassControlGroup {
+                if !store.servers.isEmpty {
+                    VPSAction(title: lang.text("Test all"), symbol: "speedometer", appearance: .toolbar) { store.refresh(.all) }
+                        .keyboardShortcut("r")
+                        .disabled(store.testing != nil)
+                        .help(lang.text("Test all") + " ⌘R")
+                }
+                HeaderIconButton { editor = .add } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: DesignTokens.headerIconSize, weight: .medium))
+                }
+                .help(lang.text("Add VPS")).accessibilityLabel(lang.text("Add VPS"))
             }
-            .help(lang.text("Add VPS")).accessibilityLabel(lang.text("Add VPS"))
         } content: {
             let vpnNodes = store.activeVPNNodes(in: traffic.applications)
             if !vpnNodes.isEmpty {
@@ -136,7 +144,25 @@ struct NetworkVPSView: View {
 
 }
 
+private struct VPSAction: View {
+    let title: String
+    let symbol: String
+    var appearance: InlineActionStyle.Appearance = .tinted
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol).imageScale(.small).accessibilityHidden(true)
+                Text(verbatim: title)
+            }
+            .font(.callout.weight(.medium)).fixedSize()
+        }.buttonStyle(InlineActionStyle(appearance: appearance, inset: appearance == .plain ? 5 : 10))
+    }
+}
+
 private struct VPSPanel: View {
+    @ViewState private var showingHistory = false
     @Environment(\.appLanguage) private var lang
     let server: VPSEndpoint
     @ObservedObject var store: VPSStore
@@ -149,33 +175,39 @@ private struct VPSPanel: View {
 
     var body: some View {
         let testing = store.testing == server.id
-        let run = testing ? nil : store.samples[server.id]
-        let diagramPlan = testing ? store.currentRoutes : configured
+        let history = store.history[server.id] ?? []
+        let run = testing ? nil : history.first
+        let diagramPlan = testing ? store.currentRoutes ?? configured : configured
         let imported = store.importedRoutes(server, supplementing: diagramPlan)
         let apps = visible && store.testing == nil ? liveApps : nil
         let ping = testing ? store.currentPing : run?.ping
         let loss = testing ? ping?.loss : run?.measuredPingLoss
         VStack(alignment: .leading, spacing: 12) {
-            NetworkHeading {
-                Text(verbatim: server.name).font(.headline).lineLimit(1).help(server.name)
-            } actions: {
-                if testing {
-                    ProgressView().controlSize(.mini).accessibilityHidden(true)
-                    SummaryLabel(text: lang.text("Testing…"))
-                } else if store.testing != nil {
-                    SummaryLabel(text: lang.text("Monitoring paused"))
-                } else if visible {
-                    trafficLabel(imported: imported, apps: apps)
+            HStack(spacing: 9) {
+                let name = Text(verbatim: server.name).font(.headline).lineLimit(1).help(server.name)
+                let status = testStatus(testing: testing, imported: imported, apps: apps).fixedSize()
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { name.fixedSize(); Spacer(minLength: 0); status }
+                    VStack(alignment: .leading, spacing: 3) { name; status }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                HeaderIconMenu {
-                    Button(lang.text("Edit"), action: edit)
-                    Button(lang.text("Remove"), role: .destructive, action: remove)
-                } label: {
-                    Image(systemName: "ellipsis")
-                }
+                HStack(spacing: 8) {
+                    if store.testing == nil {
+                        VPSAction(title: lang.text("Test this server"), symbol: "play.fill") {
+                            store.refresh(.server(server))
+                        }.accessibilityHint(server.name)
+                    }
+                    HeaderIconMenu {
+                        Button(lang.text("Edit"), action: edit)
+                        Button(lang.text("Remove"), role: .destructive, action: remove)
+                    } label: {
+                        Image(systemName: "ellipsis")
+                    }
                     .disabled(testing).help(lang.text("Server options"))
                     .accessibilityLabel(lang.text("Server options"))
+                }.fixedSize()
             }
+            .frame(minHeight: 34)
             VPSRouteDiagram(server: server, plan: diagramPlan,
                             serverRoutes: imported, connections: visible && store.testing == nil ? traffic.connections[server.id] : nil,
                             applicationRates: apps,
@@ -191,14 +223,23 @@ private struct VPSPanel: View {
                 HStack {
                     Text(lang.text("Last test")).font(.callout.weight(.semibold))
                     Spacer()
-                    Text(lang.timestamp(run.id)).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                    Text(lang.timestamp(run.id)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    VPSAction(title: lang.text("History"), symbol: "clock.arrow.circlepath", appearance: .plain) {
+                        showingHistory.toggle()
+                    }
+                    .popover(isPresented: $showingHistory) {
+                        VPSTestHistory(server: server, runs: history)
+                    }
                 }
             } else if !testing {
                 Text(lang.text("No tests yet")).font(.callout).foregroundStyle(.secondary)
             }
             if testing || run != nil {
-                results(plan: testing ? store.currentRoutes : run?.routePlan, run: run, ping: ping, loss: loss)
+                VPSResults(plan: testing ? store.currentRoutes : run?.routePlan, run: run, ping: ping, loss: loss)
             }
+        }
+        .onChange(of: testing) { _, active in
+            if active { showingHistory = false }
         }
         .task(id: visible ? source : nil) {
             guard visible, let source else { return }
@@ -207,6 +248,20 @@ private struct VPSPanel: View {
                 guard !Task.isCancelled, routes.needsRetry else { return }
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func testStatus(testing: Bool, imported: [VPSServerRoute], apps: [VPSApplicationRate]?) -> some View {
+        if testing {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini).accessibilityHidden(true)
+                SummaryLabel(text: lang.text("Testing…"))
+            }
+        } else if store.testing != nil {
+            SummaryLabel(text: lang.text("Monitoring paused"))
+        } else if visible {
+            trafficLabel(imported: imported, apps: apps)
         }
     }
 
@@ -220,18 +275,73 @@ private struct VPSPanel: View {
         }
     }
 
-    private func results(plan: VPSRoutePlan?, run: VPSSample?, ping: VPSPing?, loss: Double?) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
+    private var liveApps: [VPSApplicationRate]? {
+        guard let applications = traffic.applications, case .proxy(let routes, _) = configured else { return nil }
+        return VPSApplicationRate.matching(Set(routes.map(\.name)), in: applications)
+    }
+}
+
+private struct VPSTestHistory: View {
+    @Environment(\.appLanguage) private var lang
+    let server: VPSEndpoint
+    let runs: [VPSSample]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(lang.text("Ping loss")).foregroundStyle(.secondary)
-                Text(verbatim: loss.map(lang.percent) ?? "–").monospacedDigit()
-                if let ping {
-                    Text(lang.text("%@/%@ replies", String(ping.received), String(ping.sent)))
-                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                Text(lang.text("Recent tests")).font(.headline)
+                Spacer()
+                Text(verbatim: server.name).lineLimit(1).foregroundStyle(.secondary)
+            }
+            ViewThatFits(in: .vertical) {
+                readings.fixedSize(horizontal: false, vertical: true)
+                ScrollView { readings }
+            }.frame(maxHeight: 395, alignment: .top)
+        }
+        .padding(16).frame(width: 426).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var readings: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(runs) { run in
+                Hairline()
+                VPSResults(plan: run.routePlan, run: run, ping: run.ping, loss: run.measuredPingLoss, historical: true)
+            }
+        }
+    }
+}
+
+private struct VPSResults: View {
+    @Environment(\.appLanguage) private var lang
+    let plan: VPSRoutePlan?
+    let run: VPSSample?
+    let ping: VPSPing?
+    let loss: Double?
+    var historical = false
+
+    private var summary: String? {
+        guard let result = VPSTestSummary(run) else { return nil }
+        if case .pingLoss = result { return nil }
+        let label = result.display(in: lang)
+        if let value = label.value, let unit = label.unit { return value + " " + unit }
+        return label.fallback
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    readingTitle.fixedSize()
+                    Spacer(minLength: 0)
+                    pingResult.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    readingTitle
+                    pingResult
                 }
             }
             if case .unavailable = plan {
-                if run != nil {
+                if run != nil && historical {
                     Text(lang.text("The route configuration was unavailable during this test."))
                         .font(.callout).foregroundStyle(.secondary)
                 }
@@ -241,10 +351,29 @@ private struct VPSPanel: View {
                     Text(lang.text("Some routes could not be identified.")).font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if let issue = run?.transferIssue {
+            if !historical, let issue = run?.transferIssue {
                 Text(lang.text(issue)).font(.caption).foregroundStyle(.secondary)
             }
         }
+    }
+
+    @ViewBuilder private var readingTitle: some View {
+        if historical, let run {
+            Text(lang.timestamp(run.id)).font(.callout.weight(.semibold)).monospacedDigit()
+        } else if let summary {
+            Text(verbatim: summary).font(.callout.weight(.medium))
+        }
+    }
+
+    private var pingResult: some View {
+        HStack(spacing: 6) {
+            Text(lang.text("Ping loss")).foregroundStyle(.secondary)
+            Text(verbatim: loss.map(lang.percent) ?? "–")
+            if let ping, !historical {
+                Text(lang.text("%@/%@ replies", String(ping.received), String(ping.sent)))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }.font(.callout).monospacedDigit().accessibilityElement(children: .combine)
     }
 
     private func transferTable(plan: VPSRoutePlan?, run: VPSSample?) -> some View {
@@ -275,11 +404,6 @@ private struct VPSPanel: View {
                 }
             }
         }.font(.callout).monospacedDigit()
-    }
-
-    private var liveApps: [VPSApplicationRate]? {
-        guard let applications = traffic.applications, case .proxy(let routes, _) = configured else { return nil }
-        return VPSApplicationRate.matching(Set(routes.map(\.name)), in: applications)
     }
 
     private func rate(_ values: [Double]?, attempts: Int?, timeouts: Int?) -> some View {

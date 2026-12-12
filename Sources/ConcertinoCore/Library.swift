@@ -25,7 +25,13 @@ public struct Session: Identifiable, Hashable, Sendable {
     var antigravityMeteringFile: URL? = nil
     var meteringFile: URL { antigravityMeteringFile ?? sourceFile }
     public var isAntigravityCLI: Bool { antigravityOrigin == .cli }
-    public var clientName: String { isAntigravityCLI ? "Antigravity CLI" : agent.name }
+    public var isAntigravityDesktop: Bool { antigravityOrigin == .desktop }
+    public var clientName: String {
+        if isHeadlessExec { return "Codex exec" }
+        if isCodexCLI || isAntigravityCLI { return agent.name + " CLI" }
+        if isAntigravityDesktop { return "Antigravity Desktop" }
+        return agent.name
+    }
     public var id: String { "\(agent.rawValue)/\(uuid)" }
     public var link: URL { URL(string: "concertino://session/\(id)")! }
     public var canLink: Bool { !roots.isEmpty && !isCodexCLI && SessionFilter().matches(self) }

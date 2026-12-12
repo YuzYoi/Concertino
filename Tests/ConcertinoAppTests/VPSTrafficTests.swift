@@ -5,6 +5,23 @@ import Foundation
 #endif
 
 enum VPSTrafficChecks {
+    static func outletOrder() throws {
+        func app(_ name: String, sending: Bool = false) -> VPSApplicationRate {
+            var rate = VPSByteRate()
+            if sending { rate.upload = 100 }
+            return VPSApplicationRate(bundlePath: name, rate: rate)
+        }
+        let first = [app("B", sending: true), app("D")]
+        let next = VPSOutletOrder.arrange([app("A"), app("B"), app("D", sending: true)], previous: first.map(\.id))
+        try expect(next.map(\.id) == ["B", "D", "A"] && next[0].rate.activity.isEmpty
+                   && next[1].rate.activity.contains(.sending), "Adding a branch moved older apps or preserved stale traffic")
+        let replaced = VPSOutletOrder.arrange([app("C"), app("A"), app("D")], previous: next.map(\.id))
+        try expect(replaced.map(\.id) == ["C", "D", "A"], "A new app must fill the vacated row")
+        let fewer = VPSOutletOrder.arrange([app("D"), app("A")], previous: replaced.map(\.id))
+        try expect(fewer.map(\.id) == ["A", "D"] && VPSOutletOrder.arrange([], previous: fewer.map(\.id)).isEmpty,
+                   "Removed apps must not leave ghost branches")
+    }
+
     @MainActor static func missedSamples() async throws {
         let live = VPSLiveTraffic()
         let host = "192.0.2.12", app = "/Applications/ChatGPT.app"

@@ -14,15 +14,22 @@ struct SessionRow: View {
                 Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title)
                     .font(compact ? .callout.weight(selected ? .medium : .regular) : .body)
                     .lineLimit(1)
-                if showAgent {
-                    Text([session.clientName, session.isChild ? lang.text("Subagent") : nil, session.archived ? lang.text("Archived") : nil]
-                        .compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
+                HStack(spacing: 6) {
+                    if showAgent {
+                        Text([session.clientName, session.isChild ? lang.text("Subagent") : nil, session.archived ? lang.text("Archived") : nil]
+                            .compactMap { $0 }.joined(separator: " · "))
+                    }
+                    if compact {
+                        Spacer(minLength: 0)
+                        Text(lang.compactDateOrTime(session.updated, relativeTo: .now)).fixedSize()
+                            .help(lang.timestamp(session.updated))
+                    }
+                }.font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
-            Spacer(minLength: 6)
-            Text(lang.timestamp(session.updated))
-                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             if !compact {
+                Spacer(minLength: 6)
+                Text(lang.timestamp(session.updated))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Image(systemName: "chevron.forward").font(.caption2).foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
             }
@@ -151,8 +158,7 @@ struct SessionListView: View {
     }
 
     private func splitBody(rows: [Session]) -> some View {
-        let activeID = store.selectedSessions[route]
-        let selected = rows.first(where: { $0.id == activeID }) ?? rows.first
+        let selected = store.splitSelection(for: route, in: rows)
         return HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 listHeader(compact: true)
@@ -182,7 +188,7 @@ struct SessionListView: View {
             Hairline(axis: .vertical)
             Group {
                 if let selected {
-                    SessionDetail(session: selected).id(selected.id)
+                    SessionDetail(session: selected, splitRoute: route).id(selected.id)
                 } else {
                     ContentUnavailableView(lang.text("No matching sessions"), systemImage: "bubble.left.and.bubble.right")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -223,11 +229,37 @@ struct SessionListView: View {
     }
 }
 
+// Owned by the same bounded, in-memory cache as the transcript. Scrolling
+// updates this object without publishing every trackpad event to the library.
+@MainActor
+final class SessionReading {
+    struct Anchor: Equatable {
+        let messageID: Int
+        let fraction: CGFloat
+    }
+
+    var expanded = false
+    var anchor: Anchor?
+
+    func reconcile(_ messages: [Message]) {
+        guard let anchor else { return }
+        guard let index = messages.firstIndex(where: { $0.id == anchor.messageID }) else {
+            self.anchor = nil
+            return
+        }
+        // New replies can push the message we were reading out of the default suffix.
+        if index < messages.count - SessionTranscriptState.previewCount { expanded = true }
+    }
+}
+
 @MainActor
 struct SessionTranscriptState {
+    static let previewCount = 20
+    let reading: SessionReading
     struct Entry {
         let readAt: Date
         let messages: [Message]
+        let reading: SessionReading
     }
     private static var order: [String] = []
     private static var entries: [String: Entry] = [:]
@@ -238,11 +270,14 @@ struct SessionTranscriptState {
 
     init(sessionID: String) {
         self.sessionID = sessionID
-        entry = Self.entries[sessionID]
+        let cached = Self.entries[sessionID]
+        entry = cached
+        reading = cached?.reading ?? SessionReading()
     }
 
     mutating func didRead(_ messages: [Message]) {
-        entry = Entry(readAt: Date(), messages: messages)
+        reading.reconcile(messages)
+        entry = Entry(readAt: Date(), messages: messages, reading: reading)
         readError = nil
         Self.entries[sessionID] = entry
         Self.order.removeAll { $0 == sessionID }
@@ -258,9 +293,27 @@ struct SessionTranscriptState {
     }
 }
 
+struct UnlinkSessionButton: View {
+    @Environment(\.appLanguage) private var lang
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 10, weight: .semibold))
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(DetailIconStyle())
+        .help(lang.text("Unlink session"))
+        .accessibilityLabel(lang.text("Unlink session"))
+    }
+}
+
 struct SessionDetail: View {
     @Environment(\.appLanguage) private var lang
     let session: Session
+    private let splitRoute: Route?
     @EnvironmentObject private var store: AppStore
     @ViewState private var transcript: SessionTranscriptState
     @ViewState private var retryCount = 0
@@ -269,127 +322,211 @@ struct SessionDetail: View {
         let retryCount: Int
     }
     @ViewState private var choosing = false
-    @ViewState private var showingAll = false
+    @ViewState private var showingAll: Bool
+    @ViewState private var restoring: SessionReading.Anchor?
+    @ViewState private var pinnedID: Int?
 
-    init(session: Session) {
+    init(session: Session, splitRoute: Route? = nil) {
         self.session = session
-        _transcript = ViewState(initialValue: SessionTranscriptState(sessionID: session.id))
+        self.splitRoute = splitRoute
+        let state = SessionTranscriptState(sessionID: session.id)
+        _transcript = ViewState(initialValue: state)
+        _showingAll = ViewState(initialValue: state.reading.expanded)
+        _restoring = ViewState(initialValue: state.reading.anchor)
+        _pinnedID = ViewState(initialValue: state.reading.anchor?.messageID)
     }
 
-    var body: some View {
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 7) {
+                AgentIcon(agent: session.agent, size: 20)
+                Text(session.clientName)
+                if session.isChild { Text("· " + lang.text("Subagent")) }
+                if session.archived { Text("· " + lang.text("Archived")) }
+                Spacer()
+                Text(lang.timestamp(session.updated))
+            }.font(.callout).foregroundStyle(.secondary)
+            Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title)
+                .font(.system(size: 22, weight: .semibold)).textSelection(.enabled)
+            HStack(alignment: .center, spacing: 10) {
+                if !session.roots.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(session.roots, id: \.self) { path in
+                            if let proj = store.projectsByPath[path], proj.agents.contains(session.agent) {
+                                Button { store.select(.project(path)) } label: { Label(displayPath(path), systemImage: "folder") }
+                                    .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            } else {
+                                Text(displayPath(path)).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            }
+                        }
+                    }
+                }
+                Spacer(minLength: 8)
+                HStack(spacing: 6) {
+                    if let url = session.originalLink, !session.isCodexCLI, !session.isHeadlessExec,
+                       session.agent == .codex || session.isAntigravityDesktop {
+                        let title = session.agent == .codex
+                            ? lang.text("Open in %@", session.agent.name)
+                            : lang.text("Open project in Antigravity")
+                        HeaderIconButton(inToolbar: false) { NSWorkspace.shared.open(url) } label: {
+                            Image(systemName: "arrow.up.forward.app")
+                        }.help(title).accessibilityLabel(title)
+                    }
+                    Button { store.copy(session.link.absoluteString, feedback: "Session link copied") } label: {
+                        Label(lang.text("Copy session link"), systemImage: "link").font(.callout)
+                    }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10))
+                }.fixedSize()
+            }
+            let linked = store.linked(to: session)
+            if session.canLink || !linked.isEmpty {
+                let hasCandidates = !store.library.linkCandidates(for: session.id).isEmpty
+                SectionCard(padding: 12) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Label(lang.text("Linked sessions"), systemImage: "link").font(.headline)
+                            Spacer()
+                            if hasCandidates {
+                                Button(lang.text("Link")) { choosing = true }
+                                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10)).font(.callout)
+                            }
+                        }
+                        if linked.isEmpty {
+                            Text(lang.text(hasCandidates ? "Link a conversation to share its title and link with the other agent." :
+                                           "No active main sessions from the other agent in this project."))
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            ForEach(Array(linked.enumerated()), id: \.element.id) { index, pair in
+                                if index > 0 { Hairline() }
+                                HStack(spacing: 8) {
+                                    if let other = session.agent == .codex ? pair.antigravity : pair.codex {
+                                        Button { store.showLinked(other, from: session) } label: { SessionRow(session: other) }.buttonStyle(.plain)
+                                    } else {
+                                        let codex = session.agent == .antigravity
+                                        UnavailableLinkedSession(id: codex ? pair.codexID : pair.antigravityID,
+                                                                 agent: codex ? .codex : .antigravity)
+                                    }
+                                    UnlinkSessionButton { store.unlink(pair.id) }
+                                }
+                                .contextMenu {
+                                    Button(lang.text("Unlink session")) { store.unlink(pair.id) }
+                                }
+                                if pair.codex != nil && pair.antigravity != nil {
+                                    SessionContinuationLabel(pair: pair).padding(.leading, 35)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if session.isCodexCLI || session.isAntigravityCLI || session.archived ||
+                        session.isHeadlessExec || session.isChild || session.isSideChat {
+                Text(lang.text("No linked continuation for this session.")).font(.callout).foregroundStyle(.secondary)
+            }
+            Hairline()
+            Text(lang.text("Conversation")).font(.headline)
+            if let readError = transcript.readError {
+                Label(lang.diagnostic(readError), systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
+                if let cached = transcript.entry {
+                    Text(lang.text("Showing messages last read %@.", lang.timestamp(cached.readAt)))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Button(lang.text("Retry")) { retryCount += 1 }.controlSize(.small)
+            }
+        }
+    }
+
+    private func bubble(_ message: Message) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if !message.isUser {
+                Text(session.agent.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            Text(verbatim: message.text).textSelection(.enabled).lineSpacing(2.5)
+        }
+        .padding(.horizontal, message.isUser ? 14 : 0)
+        .padding(.vertical, message.isUser ? 10 : 3)
+        .background(message.isUser ? Surface.selection : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .frame(maxWidth: message.isUser ? 680 : .infinity, alignment: message.isUser ? .trailing : .leading)
+        .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
+    }
+
+    // The outgoing page still receives geometry events as it animates out.
+    // Those coordinates must not replace the user's last reading position.
+    private var tracksReading: Bool {
+        guard restoring == nil else { return false }
+        if let splitRoute { return store.trail.isEmpty && store.route == splitRoute }
+        return store.trail.last == session.id
+    }
+
+    private func trackedBubble(_ message: Message) -> some View {
+        bubble(message)
+            .onGeometryChange(for: CGFloat?.self, of: { proxy in
+                let rect = proxy.frame(in: .scrollView)
+                guard rect.minY <= 14, rect.maxY > 0, rect.height > 0 else { return nil }
+                return max(0, -rect.minY / rect.height)
+            }) { fraction in
+                if let fraction, tracksReading {
+                    transcript.reading.anchor = .init(messageID: message.id, fraction: fraction)
+                }
+            }
+    }
+
+    @ViewBuilder private func lazyRows(_ messages: ArraySlice<Message>) -> some View {
+        if !messages.isEmpty {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                ForEach(messages) { message in trackedBubble(message) }
+            }
+        }
+    }
+
+    // Let only the bookmarked row participate in eager layout. A lazy stack
+    // estimates unmeasured row heights and can otherwise mount the wrong reply.
+    @ViewBuilder private func rows(_ messages: ArraySlice<Message>) -> some View {
+        if let pinnedID, let index = messages.firstIndex(where: { $0.id == pinnedID }) {
+            lazyRows(messages[..<index])
+            trackedBubble(messages[index])
+                .background {
+                    // Keep the marker mounted. Removing it after the scroll
+                    // would invalidate the neighboring stacks' height estimates.
+                    GeometryReader { proxy in
+                        ReadingAlignment(top: proxy.frame(in: .scrollView).minY, pending: $restoring)
+                    }
+                    .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            lazyRows(messages[(index + 1)...])
+        } else {
+            lazyRows(messages)
+        }
+    }
+
+    private var conversation: some View {
         DetailScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 7) {
-                    AgentIcon(agent: session.agent, size: 20)
-                    Text(session.clientName)
-                    if session.isChild { Text("· " + lang.text("Subagent")) }
-                    if session.archived { Text("· " + lang.text("Archived")) }
-                    Spacer()
-                    Text(lang.timestamp(session.updated))
-                }.font(.callout).foregroundStyle(.secondary)
-                Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title)
-                    .font(.system(size: 22, weight: .semibold)).textSelection(.enabled)
-                HStack(alignment: .center, spacing: 10) {
-                    if !session.roots.isEmpty {
-                        VStack(alignment: .leading, spacing: 3) {
-                            ForEach(session.roots, id: \.self) { path in
-                                if let proj = store.projectsByPath[path], proj.agents.contains(session.agent) {
-                                    Button { store.select(.project(path)) } label: { Label(displayPath(path), systemImage: "folder") }
-                                        .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                                } else {
-                                    Text(displayPath(path)).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                                }
-                            }
-                        }
+                heading
+                    .onGeometryChange(for: Bool.self, of: { $0.frame(in: .scrollView).maxY >= 0 }) { visible in
+                        if visible && tracksReading { transcript.reading.anchor = nil }
                     }
-                    Spacer(minLength: 8)
-                    Button { store.copy(session.link.absoluteString, feedback: "Session link copied") } label: {
-                        Label(lang.text("Copy session link"), systemImage: "link")
-                    }.controlSize(.small)
-                }
-                let linked = store.linked(to: session)
-                if session.canLink || !linked.isEmpty {
-                    let hasCandidates = !store.library.linkCandidates(for: session.id).isEmpty
-                    SectionCard(padding: 12) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Label(lang.text("Linked sessions"), systemImage: "link").font(.headline)
-                                Spacer()
-                                if hasCandidates {
-                                    Button(lang.text("Link")) { choosing = true }.controlSize(.small)
-                                }
-                            }
-                            if linked.isEmpty {
-                                Text(lang.text(hasCandidates ? "Link a conversation to share its title and link with the other agent." :
-                                               "No active main sessions from the other agent in this project."))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            } else {
-                                ForEach(Array(linked.enumerated()), id: \.element.id) { index, pair in
-                                    if index > 0 { Hairline() }
-                                    HStack(spacing: 8) {
-                                        if let other = session.agent == .codex ? pair.antigravity : pair.codex {
-                                            Button { store.show(other) } label: { SessionRow(session: other) }.buttonStyle(.plain)
-                                        } else {
-                                            let codex = session.agent == .antigravity
-                                            UnavailableLinkedSession(id: codex ? pair.codexID : pair.antigravityID,
-                                                                     agent: codex ? .codex : .antigravity)
-                                        }
-                                        Button { store.unlink(pair.id) } label: {
-                                            Image(systemName: "xmark")
-                                                .font(.system(size: 10, weight: .semibold))
-                                                .foregroundStyle(.secondary)
-                                                .frame(width: 22, height: 22)
-                                                .background(Surface.selection.opacity(0.65), in: Circle())
-                                                .contentShape(Circle())
-                                        }
-                                        .buttonStyle(.plain)
-                                        .help(lang.text("Unlink session"))
-                                        .accessibilityLabel(lang.text("Unlink session"))
-                                    }
-                                    .contextMenu {
-                                        Button(lang.text("Unlink session")) { store.unlink(pair.id) }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                Hairline()
-                Text(lang.text("Conversation")).font(.headline)
-                if let readError = transcript.readError {
-                    Label(lang.diagnostic(readError), systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
-                    if let cached = transcript.entry {
-                        Text(lang.text("Showing messages last read %@.", lang.timestamp(cached.readAt)))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Button(lang.text("Retry")) { retryCount += 1 }.controlSize(.small)
-                }
                 if let messages = transcript.entry?.messages {
+                    let count = SessionTranscriptState.previewCount
                     if messages.isEmpty { Text(lang.text("No local messages to display.")).foregroundStyle(.secondary) }
-                    if !showingAll && messages.count > 20 {
-                        Button(lang.text("Show %@ earlier messages", lang.number(messages.count - 20))) { showingAll = true }.controlSize(.small)
+                    if !showingAll && messages.count > count {
+                        Button(lang.text("Show %@ earlier messages", lang.number(messages.count - count))) {
+                            transcript.reading.expanded = true
+                            showingAll = true
+                        }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10)).font(.callout)
                     }
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        ForEach(showingAll ? messages[...] : messages.suffix(20)) { message in
-                            VStack(alignment: .leading, spacing: 5) {
-                                if !message.isUser {
-                                    Text(session.agent.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                                }
-                                Text(verbatim: message.text).textSelection(.enabled).lineSpacing(2.5)
-                            }
-                            .padding(.horizontal, message.isUser ? 14 : 0)
-                            .padding(.vertical, message.isUser ? 10 : 3)
-                            .background(message.isUser ? Surface.selection : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .frame(maxWidth: message.isUser ? 680 : .infinity, alignment: message.isUser ? .trailing : .leading)
-                            .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
-                        }
-                    }
+                    rows(showingAll ? messages[...] : messages.suffix(count))
                 } else if transcript.readError == nil { ProgressView().controlSize(.small) }
             }
             .frame(maxWidth: 960, alignment: .leading)
             .padding(.horizontal, DetailLayout.pageInset).padding(.vertical, 18)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    var body: some View {
+        conversation
+        // A newly pinned row changes the two lazy stacks' boundaries. Avoid
+        // reusing the old preview's estimates when more history is revealed.
+        .id(pinnedID)
         .sheet(isPresented: $choosing) { PairPicker(session: session) }
         // Navigation gives each session its own view. A completed scan also reloads
         // the visible transcript, including edits that keep the index timestamp.
@@ -397,7 +534,15 @@ struct SessionDetail: View {
             do {
                 let result = try await Task.detached(priority: .userInitiated) { try LocalIndex.messages(for: session) }.value
                 guard !Task.isCancelled else { return }
+                let changed = transcript.entry?.messages.count != result.count || transcript.readError != nil
                 transcript.didRead(result)
+                showingAll = transcript.reading.expanded
+                if changed, let anchor = transcript.reading.anchor {
+                    pinnedID = anchor.messageID
+                    restoring = anchor
+                } else if transcript.reading.anchor == nil {
+                    restoring = nil
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 transcript.didFail(error)
@@ -405,6 +550,49 @@ struct SessionDetail: View {
         }
     }
 
+}
+
+/// Anchor the selected message until the user moves the viewport. A lazy
+/// stack can refine the heights of earlier messages well after the first layout.
+private struct ReadingAlignment: NSViewRepresentable {
+    final class Marker: NSView {
+        var pin: (anchor: SessionReading.Anchor, y: CGFloat)?
+    }
+
+    // Reading the row position here invalidates the marker on a later reflow.
+    let top: CGFloat
+    @Binding var pending: SessionReading.Anchor?
+
+    func makeNSView(context: Context) -> Marker { Marker() }
+
+    func updateNSView(_ view: Marker, context: Context) {
+        guard top.isFinite, pending != nil || view.pin != nil else { return }
+        DispatchQueue.main.async { [weak view] in
+            guard let view, let scroll = view.enclosingScrollView, let document = scroll.documentView else { return }
+            let clip = scroll.contentView
+            let anchor: SessionReading.Anchor
+            if let pending {
+                anchor = pending
+            } else if let pin = view.pin, clip.bounds.minY == pin.y {
+                anchor = pin.anchor
+            } else {
+                // A new scroll position belongs to the reader.
+                view.pin = nil
+                return
+            }
+            let frame = view.convert(view.bounds, to: document)
+            guard frame.height > 0 else { return }
+            var bounds = clip.bounds
+            bounds.origin.y = frame.minY + frame.height * anchor.fraction
+            let origin = clip.constrainBoundsRect(bounds).origin
+            if abs(origin.y - clip.bounds.minY) > 0.25 {
+                clip.scroll(to: origin)
+                scroll.reflectScrolledClipView(clip)
+            }
+            view.pin = (anchor, clip.bounds.minY)
+            if pending != nil { pending = nil }
+        }
+    }
 }
 
 private struct PairPicker: View {

@@ -34,7 +34,7 @@ struct NetworkPage<Actions: View, Content: View>: View {
                 NetworkHeading(pageTitle: true) {
                     DetailPageTitle(title: destination.rawValue, symbol: destination.symbol)
                 } actions: {
-                    actions().frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
+                    actions()
                 }
                 content()
             }
@@ -131,7 +131,7 @@ struct IPAddressBlock: View {
     @Binding var selectedIP: String?
     var equalColumns = false
     var lastAddressCheck: String?
-    @ViewState private var showingEvidence = false
+    var evidenceIsInline = false
     @ScaledMetric(relativeTo: .callout) private var locationWidth: CGFloat = 94
     @ScaledMetric(relativeTo: .callout) private var asnWidth: CGFloat = 78
 
@@ -163,25 +163,20 @@ struct IPAddressBlock: View {
                     }
                         .accessibilityLabel(lang.text("Switch exit address")).help(lang.text("Switch exit address"))
                 }
-                HeaderIconButton {
-                    showingEvidence.toggle()
-                } label: {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: DesignTokens.headerIconSize, weight: .medium))
-                }
-                .disabled(assessment == nil)
-                .accessibilityLabel(lang.text("IP evidence")).help(lang.text("IP evidence"))
-                .popover(isPresented: $showingEvidence) {
-                    if let current, let assessment {
-                        IPEvidenceView(ip: current.ip, quality: assessment, server: server)
+                if !evidenceIsInline {
+                    InfoButton(label: lang.text("IP evidence")) {
+                        if let current, let assessment {
+                            IPEvidenceView(ip: current.ip, quality: assessment, server: server)
+                        }
                     }
+                    .disabled(assessment == nil)
                 }
             }
             Text(verbatim: address).font(.system(.body, design: current == nil ? .default : .monospaced))
                 .foregroundStyle(current == nil ? Color.secondary : .primary)
                 .lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(address)
                 .frame(height: 18, alignment: .leading)
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top, spacing: 10) {
                     metric("Location", location?.name, location?.detail).frame(width: equalColumns ? nil : locationWidth)
                     metric("Provider", current?.organization)
@@ -195,13 +190,12 @@ struct IPAddressBlock: View {
                     metric("Native IP", assessment?.origin.map { lang.text($0.rawValue) }, assessment.map(originExplanation))
                         .frame(width: equalColumns ? nil : asnWidth)
                 }
-            }.padding(.top, 8)
+            }.padding(.vertical, 9)
             if let lastAddressCheck {
-                Text(lastAddressCheck).font(.caption).foregroundStyle(.secondary)
+                Text(lastAddressCheck).font(.subheadline).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-        }.font(.caption).foregroundStyle(.secondary)
-        .onChange(of: assessment == nil) { _, missing in if missing { showingEvidence = false } }
+        }.font(.subheadline).foregroundStyle(.secondary)
     }
 
     private func originExplanation(_ quality: IPQuality) -> String {
@@ -219,10 +213,10 @@ struct IPAddressBlock: View {
     }
 
     private func metric(_ label: String, _ value: String?, _ detail: String? = nil) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(lang.text(label)).lineLimit(1)
             Text(verbatim: value ?? "–").font(.callout).foregroundStyle(.primary)
-                .lineLimit(2, reservesSpace: true).truncationMode(.tail)
+                .lineLimit(2).truncationMode(.tail)
                 .fixedSize(horizontal: false, vertical: true)
         }.frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
             .help(detail ?? value ?? lang.text("Insufficient data"))
@@ -398,7 +392,8 @@ struct NetworkIPView: View {
                     VStack(spacing: 14) {
                         SectionCard {
                             IPAddressBlock(servers: servers, observations: measurements.addresses, quality: measurements.quality,
-                                           selectedIP: $selectedIP, equalColumns: true, lastAddressCheck: measurements.addressStatus(in: lang))
+                                           selectedIP: $selectedIP, equalColumns: true, lastAddressCheck: measurements.addressStatus(in: lang),
+                                           evidenceIsInline: true)
                         }
                         if let selectedEntry, let selectedQuality {
                             SectionCard {
@@ -458,9 +453,10 @@ struct NetworkIPView: View {
                 Spacer(minLength: 6)
                 if let summary = measurements.latencySummary {
                     Text(lang.text("Median %@ ms · %@/%@ fast", String(summary.median), String(summary.fast), String(summary.total)))
-                        .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                        .font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                 }
             }
+            .frame(minHeight: DetailLayout.networkControlSize)
             if twoColumns {
                 let all = NetworkDiagnostics.sites
                 let split = (all.count + 1) / 2
@@ -472,7 +468,7 @@ struct NetworkIPView: View {
                 siteGrid(NetworkDiagnostics.sites, showBars: showBars)
             }
             if let checked = measurements.sitesCheckedAt {
-                Text(lang.text("Last checked %@", lang.timestamp(checked))).font(.caption).foregroundStyle(.secondary)
+                Text(lang.text("Last checked %@", lang.timestamp(checked))).font(.subheadline).foregroundStyle(.secondary)
             }
         }
     }

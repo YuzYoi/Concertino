@@ -44,7 +44,7 @@ struct ProfileAccentRow: View {
                 }
                 .frame(width: 16, height: 16)
                 .accessibilityHidden(true)
-                Text(verbatim: title).lineLimit(1).minimumScaleFactor(0.93)
+                Text(verbatim: title).font(.body).lineLimit(1).minimumScaleFactor(0.95)
                 Spacer(minLength: 4)
                 presetMenu
                 hexControl
@@ -60,7 +60,7 @@ struct ProfileAccentRow: View {
                     showHexError = false
                     accent.setCustom(value)
                 }))
-                .frame(width: 204)
+                .frame(width: 222)
                 .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             }
         }
@@ -89,11 +89,11 @@ struct ProfileAccentRow: View {
                 }
             }.pickerStyle(.inline).labelsHidden()
         } label: {
-            SettingsMenuLabel(title: lang.text(accent.preset.rawValue), width: 88, height: 27)
-                .font(.system(size: 12))
+            SettingsMenuLabel(title: lang.text(accent.preset.rawValue), width: 110, height: 30)
+                .font(.callout)
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-        .frame(width: 88, height: 27)
+        .frame(width: 110, height: 30)
         .accessibilityLabel(lang.text("%@ color", title))
         .accessibilityValue(lang.text(accent.preset.rawValue))
     }
@@ -107,7 +107,7 @@ struct ProfileAccentRow: View {
                 Circle().fill(Color(profileRGB: rgb))
                     .overlay { Circle().strokeBorder(.primary.opacity(0.14), lineWidth: 0.6) }
                     .frame(width: 14, height: 14)
-                    .frame(width: 19, height: 24).contentShape(Rectangle())
+                    .frame(width: 22, height: 26).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help(lang.text("Choose a color for %@", title))
@@ -117,7 +117,7 @@ struct ProfileAccentRow: View {
                 showHexError = false
                 if let value = ProfileAccent.parseHex(text) { accent.setCustom(value) }
             }))
-            .font(.system(size: 12, design: .monospaced))
+            .font(.system(.callout, design: .monospaced))
             .textFieldStyle(.plain).focused($hexFocused)
             .accessibilityLabel(lang.text("%@ hex color", title))
             .onSubmit {
@@ -128,8 +128,8 @@ struct ProfileAccentRow: View {
                 if !focused { draft = nil; showHexError = false }
             }
         }
-        .padding(.horizontal, 8).frame(width: 106, height: 27)
-        .background { GlassSurface(shape: Capsule()).allowsHitTesting(false) }
+        .padding(.horizontal, 8).frame(width: 106, height: 30)
+        .background { FieldSurface() }
         .overlay {
             if showHexError || hexFocused {
                 Capsule().strokeBorder(showHexError ? Color.red : Color.accentColor, lineWidth: 1.5)

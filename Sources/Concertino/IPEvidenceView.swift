@@ -28,7 +28,7 @@ struct IPEvidenceView: View {
                 Spacer()
                 if inline, let server {
                     Text(lang.text("Matches saved VPS: %@", server.name))
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 } else if !inline {
                     Text(verbatim: ip).monospacedDigit().foregroundStyle(.secondary)
                 }
@@ -77,14 +77,14 @@ struct IPEvidenceView: View {
                 Text(lang.text("Last checked %@", lang.timestamp(quality.checkedAt))).font(.caption).foregroundStyle(.secondary)
             }
         }
-        .font(inline ? .caption : .callout).foregroundStyle(.primary)
+        .font(.callout).foregroundStyle(.primary)
         .textSelection(.enabled)
     }
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: inline ? 5 : 4) {
+        VStack(alignment: .leading, spacing: 6) {
             Text(lang.text(title))
-                .font(inline ? .caption.weight(.semibold) : .callout.weight(.semibold))
+                .font(.callout.weight(.semibold))
                 .foregroundStyle(inline ? .secondary : .primary)
             content()
         }

@@ -149,7 +149,7 @@ struct VPSRouteSource: Equatable {
     @Published private(set) var testing: String? {
         didSet { if (oldValue == nil) != (testing == nil) { restartMonitor() } }
     }
-    @Published private(set) var samples: [String: VPSSample] = [:]
+    @Published private(set) var history: VPSHistoryFile.History = [:]
     @Published private(set) var currentPing: VPSPing?
     @Published private(set) var currentRoutes: VPSRoutePlan?
     @Published private(set) var flow: VPSTransferFlow?
@@ -161,7 +161,7 @@ struct VPSRouteSource: Equatable {
 
     var overviewServer: VPSEndpoint? {
         if let testing { return servers.first { $0.id == testing } }
-        return servers.max { (samples[$0.id]?.id ?? .distantPast) < (samples[$1.id]?.id ?? .distantPast) }
+        return servers.max { (history[$0.id]?.first?.id ?? .distantPast) < (history[$1.id]?.first?.id ?? .distantPast) }
     }
 
     init(defaults: UserDefaults = .standard, logURL: URL? = nil) {
@@ -186,9 +186,7 @@ struct VPSRouteSource: Equatable {
             let legacy = saved.history
             if updateLog({ log in
                 for (id, runs) in legacy {
-                    let current = log[id] ?? []
-                    let ids = Set(current.map(\.id))
-                    log[id] = Array((current + runs.filter { !ids.contains($0.id) }).sorted { $0.id > $1.id }.prefix(5))
+                    log[id] = Self.recent((log[id] ?? []) + runs)
                 }
             }) {
                 saved.history = [:]
@@ -196,17 +194,49 @@ struct VPSRouteSource: Equatable {
             }
         }
         let log = (try? readLog()) ?? [:]
-        for server in saved.servers { samples[server.id] = latest(for: server, in: log) }
+        for server in saved.servers { history[server.id] = recentTests(for: server, in: log) }
     }
 
     private func readLog() throws -> [String: [VPSSample]] {
         try VPSHistoryFile.read(at: logURL)
     }
 
-    private func latest(for server: VPSEndpoint, in log: [String: [VPSSample]]) -> VPSSample? {
+    private static func comparable(_ run: VPSSample) -> Bool {
+        run.testTarget == nil || run.testTarget == VPSTestTarget.host
+    }
+
+    private static func recent(_ runs: [VPSSample]) -> [VPSSample] {
+        var seen = Set<Date>()
+        // Don't let an obsolete target evict a comparable test when merging
+        // the log with preferences. Retain older targets in any spare slots.
+        let ranked = runs.sorted { lhs, rhs in
+            if comparable(lhs) != comparable(rhs) { return comparable(lhs) }
+            return lhs.id > rhs.id
+        }
+        return Array(ranked.filter { seen.insert($0.id).inserted }.prefix(5))
+    }
+
+    private func recentTests(for server: VPSEndpoint, in log: VPSHistoryFile.History) -> [VPSSample] {
         let runs = (log[server.id] ?? []) + (saved.history[server.id] ?? [])
-        return runs.filter { $0.testTarget == nil || $0.testTarget == VPSTestTarget.host }
-            .max { $0.id < $1.id }
+        return Self.recent(runs).filter(Self.comparable)
+    }
+
+    private func record(_ sample: VPSSample, for server: VPSEndpoint) {
+        let id = server.id
+        // A prior run may have fallen back to preferences while the log was locked.
+        let pending = [sample] + (saved.history[id] ?? [])
+        var combined: [VPSSample] = []
+        if updateLog({ log in
+            combined = Self.recent(pending + (log[id] ?? []))
+            log[id] = combined
+        }) {
+            if saved.history.removeValue(forKey: id) != nil { persist() }
+            history[id] = recentTests(for: server, in: [id: combined])
+        } else {
+            saved.history[id] = Self.recent(pending)
+            history[id] = recentTests(for: server, in: history)
+            persist()
+        }
     }
 
     private func persist() {
@@ -324,12 +354,12 @@ struct VPSRouteSource: Equatable {
             if old.id != server.id {
                 routePlanCache[old.id] = nil
                 saved.serverRoutes?[old.id] = nil
-                samples[old.id] = nil
-                samples[server.id] = latest(for: server, in: (try? readLog()) ?? [:])
+                history[old.id] = nil
+                history[server.id] = recentTests(for: server, in: (try? readLog()) ?? [:])
             }
         } else {
             saved.servers.append(server)
-            samples[server.id] = latest(for: server, in: (try? readLog()) ?? [:])
+            history[server.id] = recentTests(for: server, in: (try? readLog()) ?? [:])
         }
         persist()
         restartMonitor()
@@ -346,7 +376,7 @@ struct VPSRouteSource: Equatable {
         }
         saved.servers.removeAll { $0.id == server.id }
         routePlanCache[server.id] = nil
-        samples[server.id] = nil
+        history[server.id] = nil
         saved.serverRoutes?[server.id] = nil
         persist()
         restartMonitor()
@@ -387,37 +417,45 @@ struct VPSRouteSource: Equatable {
         return imported.filter { !configuredPorts.contains($0.port) }
     }
 
-    func refresh() {
-        guard testing == nil, let first = servers.first else { return }
-        let queue = servers.map(\.id)
-        let probe = probe
-        currentPing = nil
+    enum TestScope { case all, server(VPSEndpoint) }
+
+    @discardableResult
+    func refresh(_ scope: TestScope, using measure: (@MainActor (VPSEndpoint) async -> VPSSample)? = nil) -> Task<Void, Never>? {
+        guard testing == nil else { return nil }
+        let queue: [VPSEndpoint]
+        switch scope {
+        case .all: queue = servers
+        case .server(let selected): queue = servers.filter { $0.id == selected.id }
+        }
+        guard let first = queue.first else { return nil }
         testing = first.id
-        Task {
+        return Task {
             defer { flow = nil; currentPing = nil; currentRoutes = nil; testing = nil }
-            for id in queue {
-                guard let server = servers.first(where: { $0.id == id }) else { continue }
+            for target in queue {
+                guard !Task.isCancelled else { break }
+                guard let server = servers.first(where: { $0.id == target.id }) else { continue }
                 currentPing = nil
                 currentRoutes = nil
                 testing = server.id
-                let (events, updates) = AsyncStream<VPSTransferFlow?>.makeStream()
-                let activity = Task {
-                    for await event in events { flow = event }
-                }
-                let sample = await VPSDiagnostics.test(server, probe: probe, onRoutes: { plan in
-                    await MainActor.run { self.currentRoutes = plan }
-                }, onFlow: { updates.yield($0) }) { ping in
-                    await MainActor.run { self.currentPing = ping }
-                }
-                updates.finish()
-                await activity.value
-                flow = nil
-                samples[server.id] = sample
-                if !updateLog({ log in log[server.id] = Array(([sample] + (log[server.id] ?? [])).prefix(5)) }) {
-                    saved.history[server.id] = Array(([sample] + (saved.history[server.id] ?? [])).prefix(5))
-                    persist()
-                }
+                let sample = await (measure ?? runProbe)(server)
+                if !Task.isCancelled { record(sample, for: server) }
             }
         }
+    }
+
+    private func runProbe(_ server: VPSEndpoint) async -> VPSSample {
+        let (events, updates) = AsyncStream<VPSTransferFlow?>.makeStream()
+        let activity = Task {
+            for await event in events { flow = event }
+        }
+        let sample = await VPSDiagnostics.test(server, probe: probe, onRoutes: { plan in
+            await MainActor.run { self.currentRoutes = plan }
+        }, onFlow: { updates.yield($0) }) { ping in
+            await MainActor.run { self.currentPing = ping }
+        }
+        updates.finish()
+        await activity.value
+        flow = nil
+        return sample
     }
 }

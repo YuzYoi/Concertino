@@ -9,14 +9,14 @@ struct TokenActivityGrid: View {
     let title: String
     @ViewState private var width: CGFloat
     @ViewState private var page = 0
+    @ViewState private var mode: ActivityMode = .daily
     @ViewState private var voiceOverEnabled = NSWorkspace.shared.isVoiceOverEnabled
 
     init(activity: TokenActivity, tint: Color, initialWidth: CGFloat? = nil, title: String = "Token activity") {
         self.activity = activity
         self.title = title
         self.tint = tint
-        let fallback = 26 * ActivityGridLayout.pitch + ActivityGridLayout.labelWidth
-        _width = ViewState(initialValue: initialWidth.map { max(ActivityGridLayout.side + ActivityGridLayout.labelWidth, $0) } ?? fallback)
+        _width = ViewState(initialValue: initialWidth ?? 350)
     }
 
     var body: some View {
@@ -27,40 +27,29 @@ struct TokenActivityGrid: View {
         let currentPage = min(page, lastPage)
         let offset = min(currentPage * layout.weeks, maxOffset)
         let calendar = activity.recentWeeks(layout.weeks, endingWeeksAgo: offset)
-        ActivityCalendar(activity: calendar, tint: tint, title: title, environment: environment, layout: layout,
+        ActivityCalendar(activity: calendar, mode: mode, select: { mode = $0 }, tint: tint, title: title,
+                         environment: environment, layout: layout,
                          page: currentPage, lastPage: lastPage, voiceOverEnabled: voiceOverEnabled,
                          navigate: { page = $0 })
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { newWidth in
                 if abs(newWidth - width) > 0.5 { width = newWidth }
             }
+            .onChange(of: lastPage) { _, maximum in page = min(page, maximum) }
             .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)) { _ in
                 voiceOverEnabled = NSWorkspace.shared.isVoiceOverEnabled
             }
     }
 }
 
-private struct ActivityGridLayout {
-    static let side: CGFloat = 10
-    static let gap: CGFloat = 3
-    static let pitch = side + gap
-    static let labelWidth: CGFloat = 15
-    let weeks: Int
-    let gridWidth: CGFloat
-    var columnPitch: CGFloat { weeks > 1 ? (gridWidth - Self.side) / CGFloat(weeks - 1) : Self.pitch }
-    var gridHeight: CGFloat { 7 * Self.pitch - Self.gap }
-
-    init(width: CGFloat) {
-        let available = max(Self.side, width - Self.labelWidth - Self.gap)
-        weeks = min(TokenActivity.historyWeeks, max(1, Int((available + Self.gap) / Self.pitch)))
-        gridWidth = weeks == 1 ? Self.side : available
-    }
-}
-
 private struct ActivityCalendar: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let mode: ActivityMode
+    let select: (ActivityMode) -> Void
     let activity: TokenActivity
+    let series: ActivitySeries
     let tint: Color
     let title: String
     let layout: ActivityGridLayout
@@ -71,8 +60,12 @@ private struct ActivityCalendar: View {
     private let borderStrength: Double
     private let thresholds: [Int]
 
-    init(activity: TokenActivity, tint: Color, title: String, environment: EnvironmentValues, layout: ActivityGridLayout,
+    init(activity: TokenActivity, mode: ActivityMode, select: @escaping (ActivityMode) -> Void,
+         tint: Color, title: String, environment: EnvironmentValues, layout: ActivityGridLayout,
          page: Int, lastPage: Int, voiceOverEnabled: Bool, navigate: @escaping (Int) -> Void) {
+        self.mode = mode
+        self.select = select
+        series = ActivitySeries(activity, mode: mode)
         self.activity = activity
         self.title = title
         self.page = page
@@ -91,224 +84,250 @@ private struct ActivityCalendar: View {
         // A graduated edge keeps very pale accents visible on white without changing their fill.
         borderStrength = environment.colorScheme == .light ? max(0, Double(luminance) - 0.62) : 0
         self.layout = layout
-        let positive = activity.tokens.values.filter { $0 > 0 }.sorted()
+        let positive = mode == .daily ? activity.tokens.values.filter { $0 > 0 }.sorted() : []
         thresholds = positive.isEmpty ? [] : [0.25, 0.50, 0.75].map {
             positive[Int(ceil(Double(positive.count) * $0)) - 1]
         }
     }
 
-    private func opacity(_ day: Date) -> Double {
-        let count = activity.tokens[day, default: 0]
-        guard count > 0 else { return 0 }
-        let level = thresholds.filter { count >= $0 }.count
-        return [0.27, 0.48, 0.72, 1][level]
-    }
-
-    private func dayLabel(_ day: Date) -> String {
-        day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().year().locale(lang.locale))
-    }
-
-    private func usageLabel(_ day: Date) -> String {
-        let count = activity.tokens[day, default: 0]
-        let value = lang.tokens(count, compact: true)
-        switch activity.coverage(on: day) {
-        case .complete: return value
-        case .loading: return count == 0 ? lang.text("Loading usage…") : lang.text("%@ so far", value)
-        case .incomplete: return count == 0 ? lang.text("Usage unavailable") : lang.text("At least %@", value)
-        }
-    }
-
     private var summary: String {
         if activity.isLoading { return lang.text("Reading history…") }
-        let total = activity.tokens.values.reduce(0, +)
-        if activity.isIncomplete && total == 0 { return lang.text("Usage unavailable") }
-        let value = total.formatted(.number.notation(.compactName).locale(lang.locale))
-        return lang.text("%@ tokens in %@ weeks", (activity.isIncomplete ? "≥ " : "") + value, lang.number(layout.weeks))
+        if activity.isIncomplete && series.total == 0 { return lang.text("Usage unavailable") }
+        let value = series.total.formatted(.number.notation(.compactName).precision(.significantDigits(1...3)).locale(lang.locale))
+        let format = activity.isIncomplete ? "%@ tokens recorded in %@ weeks" : "%@ tokens in %@ weeks"
+        return lang.text(format, value, lang.number(layout.weeks))
+    }
+
+    private var period: String {
+        let end = min(activity.today, activity.dates.last!)
+        let dates = (activity.dates[0]..<end).formatted(
+            .interval.year().month(.abbreviated).day().locale(lang.locale)
+        )
+        return activity.isIncomplete ? dates + "\n" + lang.text("Some usage records are incomplete") : dates
+    }
+
+    private var heading: some View {
+        Text(lang.text(title)).font(.headline).fixedSize()
+    }
+
+    private var total: some View {
+        Text(verbatim: summary)
+            .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+            .help(period).accessibilityHint(period)
+    }
+
+    private var controls: some View {
+        HStack(spacing: 1) {
+            ForEach(ActivityMode.allCases, id: \.self) { option in
+                let selected = option == mode
+                Button { select(option) } label: {
+                    Text(lang.text(option.title))
+                        .font(.callout.weight(selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? Color.primary : Color.secondary)
+                }
+                .buttonStyle(InlineActionStyle(inset: 6))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .help(lang.text(option.description))
+            }
+            if lastPage > 0 {
+                Hairline(axis: .vertical).frame(height: 12).padding(.horizontal, 4)
+                pageButton(earlier: true)
+                pageButton(earlier: false)
+            }
+        }.fixedSize()
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(lang.text(title)).font(.headline)
-                Spacer()
-                Text(summary).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    heading
+                    total.fixedSize()
+                    Spacer(minLength: 0)
+                    controls
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack { heading; Spacer(minLength: 0); controls }
+                    total
+                }
+                VStack(alignment: .leading, spacing: 4) { heading; total; controls }
             }
-            HStack(alignment: .top, spacing: ActivityGridLayout.gap) {
-                VStack(spacing: ActivityGridLayout.gap) {
-                    ForEach(0..<7) { i in
-                        Text(i.isMultiple(of: 2) ? activity.dates[i].formatted(.dateTime.weekday(.narrow).locale(lang.locale)) : "").font(.system(size: 8))
-                            .frame(width: ActivityGridLayout.labelWidth, height: ActivityGridLayout.side)
+            VStack(spacing: 8) {
+                plot
+                ZStack(alignment: .leading) {
+                    ForEach(layout.months(in: activity)) { month in
+                        Text(month.id.formatted(.dateTime.month(.abbreviated).locale(lang.locale)))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .fixedSize().offset(x: month.x)
                     }
-                }.foregroundStyle(.tertiary).accessibilityHidden(true)
-                grid
+                }
+                .frame(width: layout.width, alignment: .leading)
+                .accessibilityHidden(true)
             }
-            HStack {
-                if lastPage > 0 {
-                    pageButton(earlier: true)
-                }
-                Text(activity.dates[0].formatted(.dateTime.month().day().locale(lang.locale)))
-                Spacer()
-                Text(min(activity.today, activity.dates.last!).formatted(.dateTime.month().day().locale(lang.locale)))
-                if lastPage > 0 {
-                    pageButton(earlier: false)
-                }
-            }.font(.caption2).foregroundStyle(.secondary)
+            .id(mode)
+            .transition(reduceMotion ? .identity : .opacity)
         }
+        .animation(reduceMotion ? nil : AppMotion.page, value: mode)
     }
 
     private func pageButton(earlier: Bool) -> some View {
-        let title = lang.text(earlier ? "Earlier weeks" : "Later weeks")
+        let label = lang.text(earlier ? "Earlier weeks" : "Later weeks")
         return Button {
             navigate(earlier ? page + 1 : page - 1)
         } label: {
             Image(systemName: earlier ? "chevron.backward" : "chevron.forward")
-                .frame(width: 18, height: 16).contentShape(Rectangle())
+                .font(.system(size: 10, weight: .medium))
+                .frame(width: 24, height: 24).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).disabled(earlier ? page == lastPage : page == 0)
-        .help(title).accessibilityLabel(title)
+        .buttonStyle(DetailIconStyle()).disabled(earlier ? page == lastPage : page == 0)
+        .help(label).accessibilityLabel(label)
     }
 
-    private var grid: some View {
-        let emptyColor = Color(nsColor: .quaternaryLabelColor).opacity(contrast == .increased ? 0.8 : 0.44)
+    private func dateLabel(_ sample: ActivitySeries.Sample) -> String {
+        let style = Date.FormatStyle().month(.abbreviated).day().locale(lang.locale)
+        switch mode {
+        case .daily:
+            return sample.end.formatted(page == 0 ? style : style.year())
+        case .weekly:
+            return lang.text("Week of %@", sample.start.formatted(style.year()))
+        case .cumulative:
+            let completeWeek = Calendar.current.component(.weekday, from: sample.end) == 1
+            return lang.text(completeWeek ? "Through week of %@" : "Through %@", sample.end.formatted(style.year()))
+        }
+    }
+
+    private func usageLabel(_ sample: ActivitySeries.Sample) -> String {
+        let value = lang.tokens(sample.count, compact: true)
+        switch sample.coverage {
+        case .complete: return value
+        case .loading: return sample.count == 0 ? lang.text("Loading usage…") : lang.text("%@ so far", value)
+        case .incomplete: return sample.count == 0 ? lang.text("Usage unavailable") : lang.text("At least %@", value)
+        }
+    }
+
+    private var plot: some View {
+        let empty = Color(nsColor: .quaternaryLabelColor).opacity(contrast == .increased ? 0.8 : 0.44)
         return Canvas { context, _ in
-            let side = ActivityGridLayout.side
-            let corner = CGSize(width: 2.2, height: 2.2)
             for week in 0..<layout.weeks {
-                let x = CGFloat(week) * layout.columnPitch
-                for weekday in 0..<7 {
-                    let index = week * 7 + weekday
-                    let day = activity.dates[index]
-                    guard day <= activity.today else { continue }
-                    let rect = CGRect(x: x, y: CGFloat(weekday) * ActivityGridLayout.pitch, width: side, height: side)
-                    let path = Path(roundedRect: rect, cornerSize: corner)
-                    let alpha = opacity(day)
-                    context.fill(path, with: .color(alpha > 0 ? tint.opacity(alpha) : emptyColor))
+                let levels = mode == .daily ? 0 : series.filledRows(at: week)
+                for row in 0..<7 {
+                    let alpha: Double
+                    if mode == .daily {
+                        let index = week * 7 + row
+                        let count = series.samples.indices.contains(index) ? series.samples[index].count : 0
+                        let level = thresholds.filter { count >= $0 }.count
+                        alpha = count > 0 ? [0.25, 0.47, 0.72, 1][level] : 0
+                    } else {
+                        alpha = row >= 7 - levels ? 1 : 0
+                    }
+                    let rect = layout.cell(column: week, row: row)
+                    let path = Path(roundedRect: rect, cornerRadius: layout.radius)
+                    context.fill(path, with: .color(alpha > 0 ? tint.opacity(alpha) : empty))
                     if alpha > 0 && borderStrength > 0 {
-                        let inset = Path(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerSize: corner)
+                        let inset = Path(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: layout.radius)
                         context.stroke(inset, with: .color(Color.black.opacity(borderStrength * alpha)), lineWidth: 1)
                     }
                 }
             }
         }
-        .frame(width: layout.gridWidth, height: layout.gridHeight)
+        .frame(width: layout.width, height: layout.height)
         .overlay {
-            ActivityHoverOverlay(activity: activity, layout: layout, dayLabel: dayLabel, usageLabel: usageLabel)
+            ActivityHoverOverlay(series: series, mode: mode, layout: layout, tint: tint, empty: empty,
+                                 dateLabel: dateLabel, usageLabel: usageLabel)
         }
         .accessibilityRepresentation {
-            if voiceOverEnabled {
-                accessibilityGrid
-            } else {
-                Color.clear
-                    .frame(width: layout.gridWidth, height: layout.gridHeight)
-                    .accessibilityElement()
-                    .accessibilityLabel(lang.text("Daily token usage"))
-                    .accessibilityValue(summary)
-            }
-        }
-    }
-
-    private var accessibilityGrid: some View {
-        let columnGap = max(0, layout.columnPitch - ActivityGridLayout.side)
-        return HStack(alignment: .top, spacing: columnGap) {
-            ForEach(0..<layout.weeks, id: \.self) { week in
-                VStack(alignment: .leading, spacing: ActivityGridLayout.gap) {
-                    ForEach(0..<7, id: \.self) { weekday in
-                        let index = week * 7 + weekday
-                        let day = activity.dates[index]
-                        if day <= activity.today {
-                            Color.clear
-                                .frame(width: ActivityGridLayout.side, height: ActivityGridLayout.side)
-                                .accessibilityElement()
-                                .accessibilityLabel(dayLabel(day))
-                                .accessibilityValue(usageLabel(day))
-                        } else {
-                            Color.clear
-                                .frame(width: ActivityGridLayout.side, height: ActivityGridLayout.side)
-                                .accessibilityHidden(true)
-                        }
+            ZStack(alignment: .topLeading) {
+                if voiceOverEnabled {
+                    ForEach(series.samples.indices, id: \.self) { i in
+                        let rect = layout.frame(at: i, mode: mode)
+                        let sample = series.samples[i]
+                        Color.clear.frame(width: rect.width, height: rect.height)
+                            .accessibilityElement()
+                            .accessibilityLabel(dateLabel(sample))
+                            .accessibilityValue(usageLabel(sample))
+                            .offset(x: rect.minX, y: rect.minY)
                     }
                 }
             }
+            .frame(width: layout.width, height: layout.height, alignment: .topLeading)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(lang.text(mode.description))
+            .accessibilityValue(summary)
         }
-        .frame(width: layout.gridWidth, height: layout.gridHeight, alignment: .topLeading)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(lang.text("Daily token usage"))
-        .accessibilityValue(summary)
     }
 }
 
 private struct ActivityHoverOverlay: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let activity: TokenActivity
+    let series: ActivitySeries
+    let mode: ActivityMode
     let layout: ActivityGridLayout
-    let dayLabel: (Date) -> String
-    let usageLabel: (Date) -> String
+    let tint: Color
+    let empty: Color
+    let dateLabel: (ActivitySeries.Sample) -> String
+    let usageLabel: (ActivitySeries.Sample) -> String
     @ViewState private var hovered: Int?
+    @ViewState private var spaceAbove = true
+
+    // Repaint only the hovered day or column. Do not rebuild 364 cells on
+    // every mouse movement or change the sample selected under the pointer.
+    private func highlight(_ index: Int) -> some View {
+        let rect = layout.frame(at: index, mode: mode)
+        let levels = series.filledRows(at: index)
+        return Canvas { context, _ in
+            for row in 0..<(mode == .daily ? 1 : 7) {
+                let lit = mode == .daily ? series.samples[index].count > 0 : row >= 7 - levels
+                let path = Path(roundedRect: layout.cell(column: 0, row: row), cornerRadius: layout.radius)
+                context.fill(path, with: .color(lit ? tint : empty))
+                context.fill(path, with: .color(lit ? .black.opacity(0.22) : tint.opacity(0.2)))
+            }
+        }
+        .frame(width: rect.width, height: rect.height)
+        .offset(x: rect.minX, y: rect.minY)
+    }
 
     var body: some View {
         Color.clear
             .contentShape(Rectangle())
-            .frame(width: layout.gridWidth, height: layout.gridHeight)
             .onContinuousHover(coordinateSpace: .local) { phase in
                 switch phase {
                 case .active(let point):
-                    let selected = dayIndex(at: point)
-                    if selected != hovered { hovered = selected }
-                case .ended:
-                    if hovered != nil { hovered = nil }
+                    let next = layout.index(at: point, mode: mode, count: series.samples.count)
+                    if hovered != next { hovered = next }
+                case .ended: hovered = nil
                 }
             }
+            .onGeometryChange(for: Bool.self, of: { $0.frame(in: .scrollView).minY >= 52 }) { spaceAbove = $0 }
             .overlay(alignment: .topLeading) {
-                if let hovered, activity.dates.indices.contains(hovered) {
-                    let col = CGFloat(hovered / 7)
-                    let row = CGFloat(hovered % 7)
+                if let hovered, series.samples.indices.contains(hovered) {
+                    let rect = layout.frame(at: hovered, mode: mode)
+                    let sample = series.samples[hovered]
+                    let canPlaceAbove = spaceAbove
                     ZStack(alignment: .topLeading) {
-                        RoundedRectangle(cornerRadius: 2.2)
-                            .strokeBorder(Color.primary.opacity(0.75), lineWidth: 1.2)
-                            .frame(width: ActivityGridLayout.side, height: ActivityGridLayout.side)
-                            .offset(x: col * layout.columnPitch, y: row * ActivityGridLayout.pitch)
-                        tooltip(at: hovered)
+                        highlight(hovered)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(dateLabel(sample))
+                            Text(usageLabel(sample)).monospacedDigit()
+                        }
+                        .font(.callout).foregroundStyle(.white).fixedSize()
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background {
+                            let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
+                            shape.fill(Color(red: 0.105, green: 0.115, blue: 0.125))
+                                .overlay { shape.strokeBorder(.white.opacity(0.1), lineWidth: 0.75) }
+                                .shadow(color: .black.opacity(0.16), radius: 9, y: 4)
+                        }
+                        .visualEffect { content, geometry in
+                            let x = min(max(0, rect.midX - geometry.size.width / 2), max(0, layout.width - geometry.size.width))
+                            let above = rect.minY - geometry.size.height - 4
+                            return content.offset(x: x, y: canPlaceAbove || above >= 0 ? above : rect.maxY + 4)
+                        }
                     }
                     .allowsHitTesting(false)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: hovered)
                 }
             }
             .accessibilityHidden(true)
+            .onChange(of: series.samples.first?.start) { _, _ in hovered = nil }
+            .onChange(of: layout.width) { _, _ in hovered = nil }
             .onDisappear { hovered = nil }
-            .onChange(of: activity.dates.first) { _, _ in hovered = nil }
-    }
-
-    private func dayIndex(at point: CGPoint) -> Int? {
-        guard point.x >= -2, point.x <= layout.gridWidth + 2,
-              point.y >= -2, point.y <= layout.gridHeight + 2 else { return nil }
-        let rawCol = Int(floor((point.x + (layout.columnPitch - ActivityGridLayout.side) / 2) / layout.columnPitch))
-        let rawRow = Int(floor((point.y + ActivityGridLayout.gap / 2) / ActivityGridLayout.pitch))
-        let column = min(layout.weeks - 1, max(0, rawCol))
-        let row = min(6, max(0, rawRow))
-        let index = column * 7 + row
-        guard activity.dates.indices.contains(index) else { return nil }
-        return activity.dates[index] <= activity.today ? index : nil
-    }
-
-    private func tooltip(at index: Int) -> some View {
-        let day = activity.dates[index], height: CGFloat = 39
-        let x = CGFloat(index / 7) * layout.columnPitch + ActivityGridLayout.side / 2
-        let y = CGFloat(index % 7) * ActivityGridLayout.pitch
-        let availableWidth = layout.gridWidth
-        let gap = ActivityGridLayout.gap
-        let top = y >= height + gap ? y - height - gap : min(layout.gridHeight - height, y + ActivityGridLayout.side + gap)
-        return VStack(alignment: .leading, spacing: 1) {
-            Text(dayLabel(day)).font(.caption).foregroundStyle(.secondary)
-            Text(usageLabel(day)).font(.system(size: 12, weight: .semibold)).monospacedDigit()
-                .lineLimit(1).minimumScaleFactor(0.75)
-        }
-        .padding(.horizontal, 9).frame(height: height)
-        .background {
-            GlassSurface(shape: RoundedRectangle(cornerRadius: 8, style: .continuous), shadowRadius: 5)
-        }
-        .visualEffect { content, geometry in
-            let width = geometry.size.width
-            return content.offset(x: min(max(0, x - width / 2), max(0, availableWidth - width)), y: top)
-        }
     }
 }

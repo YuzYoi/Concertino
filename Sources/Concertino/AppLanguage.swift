@@ -96,7 +96,7 @@ enum AppLanguage: String, CaseIterable {
     }
     func tokens(_ count: Int, compact: Bool = false) -> String {
         let format = IntegerFormatStyle<Int>.number.notation(.compactName)
-            .precision(.significantDigits(1...3)).locale(Locale(identifier: "en_US"))
+            .precision(.significantDigits(1...3)).locale(locale)
         return text(count == 1 ? "%@ token" : "%@ tokens", compact ? count.formatted(format) : number(count))
     }
     func percent(_ value: Double) -> String {

@@ -8,9 +8,11 @@ The menu shows the percentage of quota left. Concertino reads Codex’s weekly a
 
 Gemini quota refreshes at launch, about every five minutes, or on **Refresh**. If a check fails, Concertino keeps the last reading and its timestamp. A clock marks a saved reading after a failed check or when it’s more than 15 minutes old for a five-hour window or one hour old for a weekly window. Expired windows show a dash. If a check needs a login, sign in through Antigravity.
 
-Select an agent to see its token counts and quota forecast. Each forecast uses the average share of the quota consumed since that window began. If the quota may run out before reset, Concertino shows when and suggests an hourly or daily pace. Otherwise it estimates the amount left at reset. Forecasts pause for stale readings and during the first 5% of a window.
+Select an agent to see its token counts and quota forecast. Each forecast uses the average share of the quota consumed since that window began. If the quota may run out before reset, Concertino shows when and suggests an hourly or daily pace. Otherwise it estimates the amount left at reset. During the first 5% of a window (15 minutes or 8 hours 24 minutes), Concertino shows a suggested budget and when forecasting can start. It needs a fresh reading at or after that time. Stale readings show a refresh prompt.
 
-**Overview** combines local Codex and Antigravity activity. Hover over a day for its count. Click the seven-day API equivalent to see estimates in USD by agent and model. The estimate uses the last 168 hours of recorded tokens. Unknown prices and incomplete token details stay in the totals and are marked as unpriced.
+**Overview** combines local Codex and Antigravity activity. On Overview and each agent’s usage page, switch between daily activity, weekly totals and a running total from the first visible day. Weeks start on Monday. In the weekly view, the busiest week fills seven squares. The cumulative view fills them as usage approaches the visible total. Hover for dates and counts. If records are incomplete, the chart shows the recorded amount. Use the arrows to browse earlier weeks.
+
+Click the seven-day API equivalent to see estimates in USD by agent and model. The estimate uses the last 168 hours of recorded tokens. Unknown prices and incomplete token details stay in the totals and are marked as unpriced.
 
 Concertino calculates estimates locally using standard text rates from [OpenAI](https://developers.openai.com/api/docs/pricing/), [Google](https://ai.google.dev/gemini-api/docs/pricing) and [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing), checked on December 12, 2026. It prices input, cache reads and output separately, applies long-context rates per request where applicable and uses short-retention rates for identified cache writes. The estimates exclude tools, storage, service-tier adjustments and taxes. They do not reflect actual charges.
 
@@ -19,6 +21,8 @@ Concertino calculates estimates locally using standard text rates from [OpenAI](
 Open a project for chats in that folder, or **Chats** for conversations outside projects. For Codex chats without a project assignment, Concertino uses the nearest registered parent folder. Lists start with active main chats. Use **Filter** to include archived chats, subagents or Antigravity CLI sessions.
 
 Search a list by title or ID, or press **⌘F** to search the whole library. Open a chat to read its local transcript, copy its link or pair active main chats from both agents in the same project. With hooks configured, either agent can look up its partner and read its transcript on request. Press **⌘L** to open a `concertino://session/…` link.
+
+Use the toolbar arrows to switch between linked chats without scrolling to the top. **Back** returns to the previous chat. Concertino remembers the reading position and expanded history for the last 12 chats in memory. The linked row shows whether two-way handoff is configured, whether only Codex can continue a CLI chat, or what needs checking. Click a warning for details. Opening a link never sends a prompt.
 
 ## Using Codex and Antigravity together
 
@@ -57,7 +61,7 @@ Add a server by hostname, IP address or SSH alias. While the page is open, the d
 
 Click an app for its live rates in B/s or KB/s. Red notes move toward the VPS on upload. Blue notes move toward the app on download. Idle branches stay still. After the initial sample, Concertino can count the first bytes of a connection seen just once if its start time falls within the sampling window. Connections entirely between samples can be missed.
 
-Choose **Refresh** to test saved servers in sequence. Cloudflare appears in the diagram only during the test. Concertino sends 25 pings per server and tests matching AnyTLS and VLESS routes separately, using trusted SSH when no route matches. It attempts four 4 MiB transfers per direction on each route. The page shows the median successful speeds in Mbps and the time of the last test. The local log retains five runs per server. **Overview** counts routes with at least one measured upload or download. A server can block ping and still transfer data.
+Choose **Test this server** for one VPS or **Test all** (⌘R) to test saved servers in sequence. Live monitoring pauses during tests. Cloudflare appears in the diagram only during the test. Concertino sends 25 pings per server and tests matching AnyTLS and VLESS routes separately, using trusted SSH when no route matches. It attempts four 4 MiB transfers per direction on each route. The page shows the median successful speeds in Mbps and the time of the last test. Open **History** to compare the last five tests for that server, including ping loss and per-route download and upload speeds. Both the VPS page and **Overview** count a route if at least one direction was measured. A server can block ping and still transfer data.
 
 ## Settings
 

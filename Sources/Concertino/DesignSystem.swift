@@ -27,11 +27,12 @@ enum DesignTokens {
     static let chevronSize: CGFloat = 10
 }
 
-/// Unified physical spring motion curves for silky 120fps ProMotion transitions.
 enum AppMotion {
+    static let page = Animation.easeOut(duration: 0.17)
+    static let branch = Animation.smooth(duration: 0.22)
     static let sidebar = Animation.spring(response: 0.28, dampingFraction: 0.88)
     static let interactive = Animation.spring(response: 0.22, dampingFraction: 0.84)
-    static let gauge = Animation.spring(response: 0.42, dampingFraction: 0.86)
+    static let gauge = Animation.smooth(duration: 0.36)
     static let hover = Animation.easeOut(duration: 0.12)
     static let toast = Animation.spring(response: 0.28, dampingFraction: 0.84)
 }
@@ -83,8 +84,36 @@ extension Surface {
     })
 }
 
-/// Unified floating glass surface used for L3 floating controls (search bar, toast,
-/// hover tooltips, settings pills, and floating pickers) across the entire app.
+/// Keep text fields distinct from floating controls without a second layer of glass.
+struct FieldSurface: View {
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        Capsule().fill(Color.primary.opacity(0.05))
+            .overlay {
+                if contrast == .increased {
+                    Capsule().strokeBorder(Color.secondary, lineWidth: 1)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+struct SelectionThumb: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        Capsule().fill(scheme == .dark ? Color(white: 0.31) : .white)
+            .overlay {
+                Capsule().strokeBorder(contrast == .increased ? Color.secondary : Surface.cardBorder, lineWidth: 0.75)
+            }
+            .allowsHitTesting(false)
+    }
+}
+
+/// Reserve glass for the toolbar, transient feedback and settings menus.
 struct GlassSurface<S: InsettableShape>: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let shape: S
@@ -117,7 +146,7 @@ struct GlassSurface<S: InsettableShape>: View {
     }
 }
 
-/// Groups adjacent L3 glass controls so macOS 26 Liquid Glass merges them seamlessly.
+/// Group adjacent toolbar controls so the system composites the glass once.
 struct GlassControlGroup<Content: View>: View {
     var spacing: CGFloat = 8
     @ViewBuilder let content: () -> Content
@@ -170,8 +199,7 @@ struct Hairline: View {
     }
 }
 
-/// Elevated Bento card with deliberate canvas contrast, single-pass ambient shadow,
-/// and optional semantic ambient wash inspired by Apple Keynote feature tiles.
+/// Keep content on a quiet, opaque surface. Only controls float above it.
 struct SectionCard<Content: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     var padding: CGFloat = DesignTokens.cardPadding
@@ -187,12 +215,13 @@ struct SectionCard<Content: View>: View {
             .background {
                 ZStack {
                     shape.fill(Surface.card)
+                        .shadow(color: .black.opacity(dark ? 0.08 : 0.024), radius: 4, y: 1)
                     if let accentTint {
                         shape.fill(
                             LinearGradient(
                                 colors: [
-                                    accentTint.opacity(dark ? 0.08 : 0.038),
-                                    accentTint.opacity(dark ? 0.015 : 0.006),
+                                    accentTint.opacity(dark ? 0.048 : 0.023),
+                                    accentTint.opacity(dark ? 0.009 : 0.003),
                                     .clear
                                 ],
                                 startPoint: .topLeading,
@@ -208,11 +237,6 @@ struct SectionCard<Content: View>: View {
                     lineWidth: 0.5
                 )
             }
-            .shadow(
-                color: dark ? .black.opacity(0.20) : .black.opacity(0.036),
-                radius: 6,
-                y: 2
-            )
     }
 }
 
@@ -274,61 +298,119 @@ struct SummaryLabel: View {
     }
 }
 
-/// Primary controls stay visible. Secondary actions only show a fill on hover or press.
-struct InlineActionStyle: ButtonStyle {
+/// Keep list rows visually separate from persistent selection and glass controls.
+struct DetailRowStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let active = enabled && (hovering || configuration.isPressed)
+        configuration.label
+            .contentShape(Rectangle())
+            .background {
+                RoundedRectangle(cornerRadius: DesignTokens.controlRadius, style: .continuous)
+                    .fill(Color.primary.opacity(active ? (configuration.isPressed ? 0.095 : 0.045) : 0))
+                    .animation(reduceMotion ? nil : AppMotion.hover, value: active)
+            }
+            .onHover { hovering = $0 }
+    }
+}
+
+/// A toolbar may float above content. Actions within a card use a quiet
+/// persistent tint or just a hover highlight.
+struct InlineActionStyle: ButtonStyle {
+    enum Appearance { case plain, tinted, toolbar }
+
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
     @ViewState private var hovered = false
-    var glass = false
+    var appearance: Appearance = .plain
     var inset: CGFloat = 5
 
     func makeBody(configuration: Configuration) -> some View {
-        let highlighted = enabled && (hovered || configuration.isPressed)
+        let active = enabled && (hovered || configuration.isPressed)
+        let resting = appearance == .tinted ? (contrast == .increased ? 0.1 : 0.055) : 0
         return configuration.label
             .padding(.horizontal, inset)
-            .frame(minWidth: 24, minHeight: glass ? 28 : 24)
+            .frame(minWidth: 24, minHeight: appearance == .plain ? 24 : 28)
             .contentShape(Capsule())
             .background {
-                if glass {
+                if appearance == .toolbar {
                     GlassSurface(shape: Capsule(), tint: .primary.opacity(0.045), interactive: true)
                         .allowsHitTesting(false)
                 }
                 Capsule()
-                    .fill(Color.primary.opacity(highlighted ? (configuration.isPressed ? 0.11 : 0.06) : 0))
-                    .animation(reduceMotion ? nil : AppMotion.hover, value: highlighted)
+                    .fill(Color.primary.opacity(active ? (configuration.isPressed ? 0.16 : 0.095) : resting))
+                    .animation(reduceMotion ? nil : AppMotion.hover, value: active)
                     .allowsHitTesting(false)
             }
+            .opacity(enabled ? 1 : 0.5)
             .onHover { hovered = $0 }
     }
 }
 
-struct CardHelpButton: View {
-    let symbol: String
-    let label: String
-    let message: String
+/// A status and its info symbol share one keyboard stop and one click target.
+struct InfoButton<Details: View>: View {
+    @Environment(\.isEnabled) private var enabled
     @ViewState private var presented = false
+    let label: String
+    var status: (text: String, dot: Color)? = nil
+    @ViewBuilder let details: () -> Details
 
     var body: some View {
         Button { presented.toggle() } label: {
-            Image(systemName: symbol)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.primary.opacity(0.8))
-                .frame(width: 20, height: 20)
-                .background {
-                    GlassSurface(shape: Circle(), tint: .primary.opacity(0.045), interactive: true)
-                        .allowsHitTesting(false)
+            HStack(spacing: 2) {
+                if let status {
+                    Circle().fill(status.dot).frame(width: 7, height: 7).padding(.trailing, 3)
+                    Text(verbatim: status.text).font(.body)
                 }
-                // Keep the small glass circle easy to click.
-                .frame(width: 28, height: 28)
-                .contentShape(Rectangle())
+                Image(systemName: "info.circle")
+                    .font(.system(size: 14, weight: .regular))
+                    .frame(width: 28, height: 28)
+            }
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DetailIconStyle(presented: presented))
         .accessibilityLabel(label)
         .help(label)
-        .popover(isPresented: $presented) {
+        .popover(isPresented: $presented, content: details)
+        .onChange(of: enabled) { _, value in if !value { presented = false } }
+    }
+}
+
+struct DetailIconStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var hovered = false
+    var presented = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let active = enabled && (hovered || presented || configuration.isPressed)
+        return configuration.label
+            .foregroundStyle(active ? Color.primary : Color.secondary)
+            .background(alignment: .trailing) {
+                Circle()
+                    .fill(Color.primary.opacity(active ? (configuration.isPressed ? 0.16 : 0.075) : 0))
+                    .frame(width: 24, height: 24).padding(.trailing, 2)
+                    .allowsHitTesting(false)
+            }
+            .opacity(enabled ? 1 : 0.45)
+            .onHover { hovered = $0 }
+            .animation(reduceMotion ? nil : AppMotion.hover, value: active)
+    }
+}
+
+struct CardHelpButton: View {
+    let label: String
+    let message: String
+
+    var body: some View {
+        InfoButton(label: label) {
             Text(verbatim: message)
-                .font(.callout)
-                .frame(width: 216, alignment: .leading)
+                .font(.callout).lineSpacing(2)
+                .frame(width: 232, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(12)
         }
@@ -462,6 +544,8 @@ struct QuotaRingTile: View {
                         .animation(reduceMotion ? nil : AppMotion.gauge, value: fraction)
                 }
                 Text(verbatim: current.map { lang.percent($0.remainingPercent) } ?? "–")
+                    .contentTransition(reduceMotion || current == nil ? .identity : .numericText(value: current?.remainingPercent ?? 0))
+                    .animation(reduceMotion ? nil : AppMotion.gauge, value: current?.remainingPercent)
                     .font(.system(size: diameter * 0.25, weight: .semibold, design: .rounded)).monospacedDigit()
                     .foregroundStyle(current == nil || lastKnown ? Color.secondary : .primary)
                     .lineLimit(1).minimumScaleFactor(0.75)
@@ -473,7 +557,7 @@ struct QuotaRingTile: View {
                     if lastKnown { Image(systemName: "clock").foregroundStyle(.secondary) }
                     Text(verbatim: label)
                 }
-                .font(.caption.weight(.medium)).lineLimit(1)
+                .font(.callout.weight(.medium)).lineLimit(1)
                 Group {
                     if expired {
                         Text(lang.text("Window ended"))
@@ -487,7 +571,7 @@ struct QuotaRingTile: View {
                         Text(" ").hidden()
                     }
                 }
-                .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             }
         }
         .frame(minWidth: diameter + 16, maxWidth: .infinity)
@@ -539,11 +623,11 @@ struct SevenDayBarChart: View {
                             }
                         }
                     } else {
-                        Text(lang.text("Last 7 Days")).foregroundStyle(.tertiary)
+                        Text(lang.text("Last 7 Days")).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
                 }
-                .font(.caption2)
+                .font(.subheadline)
                 .frame(height: 20)
                 .animation(reduceMotion ? nil : AppMotion.hover, value: activeIndex)
             }

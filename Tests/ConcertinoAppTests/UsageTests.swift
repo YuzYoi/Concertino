@@ -164,9 +164,26 @@ enum UsageChecks {
                    && forecast(30, remaining: 300, minutes: 120) == .refresh,
                    "Stale, cached, expired, unsupported and past predictions must never imply live usage")
         try expect(forecast(0, remaining: 3600) == .unused && forecast(100, remaining: 3599) == .exhausted
-                   && forecast(2, remaining: 17900) == .early
                    && QuotaForecast(Quota(minutes: 300, usedPercent: 2, resets: nil, observed: now),
                                     at: now, cached: false) == .refresh, "Quota boundaries and missing reset")
+        let weeklyRemaining = 7.0 * 86400 - 4 * 3600
+        guard case let .early(hourBudget, hourGate) = forecast(2, remaining: 17900),
+              case let .early(dayBudget, weekGate) = forecast(24, remaining: weeklyRemaining, minutes: 10080) else {
+            throw AppCheckFailure("A budget should be available before there is a reliable consumption trend")
+        }
+        try expect(hourGate == now.addingTimeInterval(800) && abs(hourBudget - 98 * 3600 / 17900.0) < 0.0001
+                   && weekGate == now.addingTimeInterval(4 * 3600 + 24 * 60)
+                   && abs(dayBudget - 76 * 86400 / weeklyRemaining) < 0.0001, "Budget and 5% threshold must use the same window")
+        for minutes in [300, 10080] {
+            let boundary = Double(minutes) * 60 * 0.95
+            let before = forecast(10, remaining: boundary + 1, minutes: minutes)
+            guard case .early = before, case .projection = forecast(10, remaining: boundary, minutes: minutes) else {
+                throw AppCheckFailure("Forecast must start with a reading at the exact 5% boundary")
+            }
+            try expect(before == forecast(10, remaining: boundary + 1, minutes: minutes, age: 90)
+                       && forecast(10, remaining: boundary + 1, minutes: minutes, cached: true) == .refresh,
+                       "Waiting alone cannot turn an early sample into a trend or revive a stale budget")
+        }
     }
 
     @MainActor static func activityColors() throws {

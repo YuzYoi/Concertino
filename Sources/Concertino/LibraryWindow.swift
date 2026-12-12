@@ -52,19 +52,27 @@ enum Surface {
 }
 
 struct HeaderIconButton<Label: View>: View {
+    var inToolbar = true
     let action: () -> Void
     @ViewBuilder let label: () -> Label
 
     var body: some View {
         Button(action: action) {
-            // The native circular bezel sizes itself from its label. Match Refresh's 18 pt box.
-            label().frame(width: 18, height: 18)
+            // The native toolbar bezel supplies its own padding.
+            let icon = label().font(.system(size: DesignTokens.headerIconSize, weight: .medium))
+            if inToolbar {
+                icon.frame(width: 18, height: 18).foregroundStyle(Color(nsColor: .labelColor))
+            } else {
+                icon.frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
+                    .contentShape(Circle())
+            }
         }
-        .headerIconStyle()
+        .headerIconStyle(inToolbar: inToolbar)
     }
 }
 
 struct HeaderIconMenu<Content: View, Label: View>: View {
+    let inToolbar: Bool
     @ViewBuilder let content: () -> Content
     @ViewBuilder let label: () -> Label
     #if compiler(>=6.2)
@@ -74,7 +82,8 @@ struct HeaderIconMenu<Content: View, Label: View>: View {
     @ViewState private var anchor = NSView()
     #endif
 
-    init(@ViewBuilder content: @escaping () -> Content, @ViewBuilder label: @escaping () -> Label) {
+    init(inToolbar: Bool = false, @ViewBuilder content: @escaping () -> Content, @ViewBuilder label: @escaping () -> Label) {
+        self.inToolbar = inToolbar
         self.content = content
         self.label = label
     }
@@ -82,7 +91,7 @@ struct HeaderIconMenu<Content: View, Label: View>: View {
     var body: some View {
         #if compiler(>=6.2)
         if #available(macOS 26, *) {
-            HeaderIconButton(action: openMenu, label: label)
+            HeaderIconButton(inToolbar: inToolbar, action: openMenu, label: label)
                 .background { MenuAnchor(view: anchor).allowsHitTesting(false).accessibilityHidden(true) }
                 .accessibilityAction(.showMenu, openMenu)
         } else {
@@ -117,18 +126,22 @@ struct HeaderIconMenu<Content: View, Label: View>: View {
 }
 
 private extension View {
-    @ViewBuilder func headerIconStyle() -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            self.buttonStyle(.glass).buttonBorderShape(.circle)
-                .controlSize(.regular)
-                .frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
+    @ViewBuilder func headerIconStyle(inToolbar: Bool) -> some View {
+        if !inToolbar {
+            self.buttonStyle(DetailIconStyle())
         } else {
+            #if compiler(>=6.2)
+            if #available(macOS 26, *) {
+                self.buttonStyle(.glass).buttonBorderShape(.circle)
+                    .controlSize(.regular)
+                    .frame(width: DetailLayout.networkControlSize, height: DetailLayout.networkControlSize)
+            } else {
+                self.buttonStyle(LegacyHeaderIconStyle())
+            }
+            #else
             self.buttonStyle(LegacyHeaderIconStyle())
+            #endif
         }
-        #else
-        self.buttonStyle(LegacyHeaderIconStyle())
-        #endif
     }
 }
 
@@ -175,10 +188,7 @@ struct LibrarySearchField: View {
         }.font(.system(size: 12.5))
             .padding(.horizontal, 10).frame(height: 30).help(lang.text(label))
         field
-            .background {
-                GlassSurface(shape: Capsule())
-                    .allowsHitTesting(false).accessibilityHidden(true)
-            }
+            .background { FieldSurface() }
             .overlay {
                 if focused {
                     Capsule().strokeBorder(Color.accentColor, lineWidth: 1.5).allowsHitTesting(false)
@@ -318,11 +328,6 @@ struct LibraryView: View {
     private enum Page: Hashable {
         case root(Route?)
         case session(String, depth: Int)
-
-        var depth: Int {
-            if case .session(_, let depth) = self { return depth }
-            return 0
-        }
     }
 
     @Environment(\.appLanguage) private var lang
@@ -368,7 +373,7 @@ struct LibraryView: View {
         if !reduceMotion, now - refreshSpinStart >= Self.refreshSpinDuration { refreshSpinStart = now }
         switch page {
         case .root(.ip): ipRevision += 1
-        case .root(.vps): vps.refresh()
+        case .root(.vps): return // The VPS page owns the explicit Test All command.
         case .root(.profile(.codex)), .root(.overview): store.refreshFromUserAction()
         default: store.refreshFromUserAction(includeCodexQuota: false)
         }
@@ -377,7 +382,7 @@ struct LibraryView: View {
     private var refreshDisabled: Bool {
         switch page {
         case .root(.ip): return false
-        case .root(.vps): return vps.servers.isEmpty || vps.testing != nil
+        case .root(.vps): return true
         case .root(.overview): return store.loading || store.refreshingCodexQuota || store.refreshingGeminiQuota
         case .root(.profile(.codex)): return store.loading || store.refreshingCodexQuota
         case .root(.profile(.antigravity)): return store.loading || store.refreshingGeminiQuota
@@ -402,7 +407,7 @@ struct LibraryView: View {
     }
 
     private var sidebarToggle: some View {
-        HeaderIconButton { setSidebar(!sidebar) } label: {
+        HeaderIconButton(inToolbar: false) { setSidebar(!sidebar) } label: {
             ZStack {
                 RoundedRectangle(cornerRadius: 2.2).strokeBorder(lineWidth: 1.1)
                 Path { path in
@@ -626,7 +631,39 @@ struct LibraryView: View {
         default: return "Usage"
         }
     }
-    private func topHeaderBar(leadingInset: CGFloat) -> some View {
+    private func currentSession(split: Bool) -> Session? {
+        if let id = store.trail.last { return store.sessionsByID[id] }
+        guard split, let route = store.route else { return nil }
+        switch route {
+        case .project, .chats:
+            return store.splitSelection(for: route, in: store.visibleSessions(for: route))
+        default: return nil
+        }
+    }
+
+    @ViewBuilder private func linkedNavigation(from source: Session) -> some View {
+        let peers = store.linked(to: source).compactMap { source.agent == .codex ? $0.antigravity : $0.codex }
+        if let peer = peers.first {
+            let icon = Image(systemName: "arrow.left.arrow.right")
+            if peers.count == 1 {
+                let title = lang.text("Switch to %@", peer.clientName)
+                HeaderIconButton { store.showLinked(peer, from: source) } label: { icon }
+                    .help(title + " · " + peer.title)
+                    .accessibilityLabel(title).accessibilityHint(peer.title)
+            } else {
+                HeaderIconMenu(inToolbar: true) {
+                    ForEach(peers) { peer in
+                        Button { store.showLinked(peer, from: source) } label: {
+                            Text(verbatim: peer.clientName + " · " + (peer.title == "Untitled session" ? lang.text(peer.title) : peer.title))
+                        }
+                    }
+                } label: { icon }
+                .help(lang.text("Linked sessions")).accessibilityLabel(lang.text("Linked sessions"))
+            }
+        }
+    }
+
+    private func topHeaderBar(leadingInset: CGFloat, split: Bool) -> some View {
         HStack(spacing: 8) {
             if store.canGoBack {
                 HeaderIconButton(action: store.back) {
@@ -635,7 +672,7 @@ struct LibraryView: View {
                 }
                 .keyboardShortcut("[", modifiers: .command)
                 .help(lang.text("Back") + " ⌘[").accessibilityLabel(lang.text("Back"))
-                .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .leading)))
+                .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(x: -4)))
             }
             if store.routeHistory.last == .overview && store.route != .overview {
                 Button(action: store.back) {
@@ -651,12 +688,15 @@ struct LibraryView: View {
                 .contentTransition(.opacity)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: crumb)
             Spacer()
-            GlassControlGroup(spacing: 6) {
-                HeaderIconButton(action: refresh) {
-                    refreshGlyph
+            if page != .root(.vps) {
+                GlassControlGroup(spacing: 6) {
+                    if !store.resolvedPairs.isEmpty, let session = currentSession(split: split) {
+                        linkedNavigation(from: session)
+                    }
+                    HeaderIconButton(action: refresh) { refreshGlyph }
+                        .keyboardShortcut("r").disabled(refreshDisabled)
+                        .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
                 }
-                .keyboardShortcut("r").disabled(refreshDisabled)
-                .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
             }
         }
         .animation(reduceMotion ? nil : AppMotion.interactive, value: store.canGoBack)
@@ -679,7 +719,6 @@ struct LibraryView: View {
                     rail
                         .frame(width: railWidth, alignment: .leading)
                         .frame(maxHeight: .infinity, alignment: .topLeading)
-                        .background(store.isFullScreen ? Surface.rail : Color.clear)
                         .transition(reduceMotion ? .identity : .opacity)
                 } else {
                     VStack(spacing: 0) {
@@ -702,7 +741,7 @@ struct LibraryView: View {
                 .background(sidebar ? Color.clear : Surface.canvas)
 
             VStack(spacing: 0) {
-                topHeaderBar(leadingInset: headerLeading)
+                topHeaderBar(leadingInset: headerLeading, split: detailWidth >= DesignTokens.splitDetailBreakpoint)
                 Hairline()
                 detailPane(width: detailWidth)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -719,13 +758,7 @@ struct LibraryView: View {
         .overlay(alignment: .topLeading) {
             sidebarToggle.offset(x: sidebar ? railWidth - 12 - toggleWidth : collapsedToggleLeading)
         }
-        .background {
-            if store.isFullScreen {
-                Surface.rail.allowsHitTesting(false).accessibilityHidden(true)
-            } else {
-                NativeGlass().allowsHitTesting(false).accessibilityHidden(true)
-            }
-        }
+        .background(Surface.rail)
         .task(id: store.libraryVisible ? store.library.projects.map(\.path) : []) {
             guard store.libraryVisible, !store.library.projects.isEmpty else { return }
             var first = true
@@ -780,15 +813,26 @@ struct LibraryView: View {
         }
     }
 
+    private var pageTransition: AnyTransition {
+        guard !reduceMotion else { return .identity }
+        let delta: CGFloat
+        switch store.navigationDirection {
+        case .forward: delta = 9
+        case .back: delta = -9
+        case .lateral: return .opacity
+        }
+        return .asymmetric(insertion: .opacity.combined(with: .offset(x: delta)), removal: .opacity)
+    }
+
     private func detailPane(width: CGFloat) -> some View {
         ZStack {
             detail(for: page, width: width)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .id(page)
-                .transition(reduceMotion ? .identity : .opacity)
+                .transition(pageTransition)
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: page)
-        .onChange(of: width >= DesignTokens.splitDetailBreakpoint) { _, isSplit in
+        .animation(reduceMotion ? nil : AppMotion.page, value: page)
+        .onChange(of: width >= DesignTokens.splitDetailBreakpoint, initial: true) { _, isSplit in
             store.syncSplitSelection(isSplit: isSplit)
         }
     }
