@@ -105,8 +105,14 @@ struct LiveLoopsCard: View {
                     }
                     CardHelpButton(
                         label: lang.text("How handoffs work"),
-                        message: lang.text("Your agent asks the other for a review and reports back in the original chat.")
+                        message: lang.text("With Auto off, ask for a review in chat. With Auto on, either agent can suggest one. Approve in the original chat to use the other agent’s quota.")
                     )
+                }
+
+                ForEach(store.library.projects) { project in
+                    if case let .connected(id) = store.desktopConnections[project.path] {
+                        handoffSwitch(for: project, id: id)
+                    }
                 }
 
                 if items.isEmpty {
@@ -132,11 +138,36 @@ struct LiveLoopsCard: View {
         .animation(reduceMotion ? nil : AppMotion.hover, value: setup)
     }
 
+    private func handoffSwitch(for project: Project, id: String) -> some View {
+        let path = project.path
+        let label = store.duplicateProjectNames.contains(project.name) ? displayPath(path) : project.name
+        let enabled = store.autoHandoffs.isEnabled(path: path, project: id)
+        let ready = store.projectLinks[path] == .connected && store.pendingConnections[path] == nil
+        return HStack(spacing: 7) {
+            Image(systemName: "folder").foregroundStyle(.secondary).accessibilityHidden(true)
+            Text(verbatim: label).lineLimit(1).truncationMode(.middle).help(displayPath(path))
+            Spacer(minLength: 6)
+            Toggle(isOn: Binding(
+                get: { enabled },
+                set: { store.setAutoHandoffs($0, path: path, project: id) }
+            )) {
+                Text(lang.text("Auto")).font(.callout).foregroundStyle(.secondary)
+            }
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .fixedSize()
+            .disabled(!ready && !enabled)
+            .accessibilityLabel(lang.text("Suggest reviews for %@", label))
+            .help(lang.text("Ask before sending a review to the other agent."))
+        }
+        .font(.callout)
+        .frame(minHeight: DesignTokens.sessionMetadataHeight)
+    }
+
     private func setupHint(_ setup: HandoffSetup) -> some View {
         Group {
             switch setup {
-            case .ready:
-                Text(lang.text("Ask for an independent review in a connected project chat."))
+            case .ready: EmptyView()
             case .checking:
                 Text(lang.text("Checking MCP configuration"))
             case .needsSharedFolder:

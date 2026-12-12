@@ -288,12 +288,16 @@ func groupProjects(_ sessions: [Session], registered: [String: Set<Agent>]) -> [
             byPath[path, default: []].append(session)
         }
     }
-    return agents.map { Project(path: $0.key, agents: $0.value, sessions: byPath[$0.key] ?? []) }
-        .sorted { lhs, rhs in
-            if lhs.agents.count != rhs.agents.count { return lhs.agents.count > rhs.agents.count }
-            let a = lhs.sessions.first?.updated ?? .distantPast, b = rhs.sessions.first?.updated ?? .distantPast
-            return a == b ? lhs.path < rhs.path : a > b
-        }
+    // A folder registration can outlive its chats. Keep both registered agents for
+    // handoffs, but only list folders with a matching session before UI filtering.
+    return agents.compactMap { path, registeredAgents -> Project? in
+        guard let assigned = byPath[path] else { return nil }
+        return Project(path: path, agents: registeredAgents, sessions: assigned)
+    }.sorted { lhs, rhs in
+        if lhs.agents.count != rhs.agents.count { return lhs.agents.count > rhs.agents.count }
+        let a = lhs.sessions.first?.updated ?? .distantPast, b = rhs.sessions.first?.updated ?? .distantPast
+        return a == b ? lhs.path < rhs.path : a > b
+    }
 }
 
 public struct SessionPair: Codable, Hashable, Sendable {

@@ -125,9 +125,7 @@ struct ProfileView: View {
     // MARK: - Row 1: Today/7d and remaining quota
 
     private func tokenMetricsCard(_ profile: Profile, now: Date, tint: Color) -> some View {
-        let activity = store.activity[agent]
-
-        return SectionCard(accentTint: tint) {
+        SectionCard(accentTint: tint) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 18) {
                     metric(profile, label: "Today", since: Calendar.current.startOfDay(for: now),
@@ -136,13 +134,12 @@ struct ProfileView: View {
                     metric(profile, label: "Last 7 Days", since: now.addingTimeInterval(-7 * 86_400), through: now)
                 }
 
-                if let activity {
-                    Spacer(minLength: 0)
-                    SevenDayBarChart(
-                        activity: activity, tint: tint, barWidth: nil,
-                        maxHeight: twoColumns ? 66 : 48, spacing: 8, showDayLabels: true, interactive: true
-                    )
-                }
+                // Anchor the chart to the totals even when the adjacent forecast wraps.
+                SevenDayBarChart(
+                    activity: store.activity[agent], tint: tint, barWidth: nil,
+                    maxHeight: twoColumns ? 66 : 48, spacing: 8, showDayLabels: true, interactive: true
+                )
+                .padding(.top, 12)
                 Spacer(minLength: 0)
                 if let entry = store.combinedUsage.entries.first(where: { $0.id == agent }) {
                     Hairline()
@@ -170,24 +167,19 @@ struct ProfileView: View {
         let displayed = windows.compactMap { minutes in quotas.first { $0.minutes == minutes } }
 
         return SectionCard(accentTint: tint) {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
                     CardIcon(kind: .windows, color: tint)
                     Text(lang.text("Remaining quota")).font(.headline).lineLimit(1)
                     if refreshing { ProgressView().controlSize(.mini) }
                     Spacer(minLength: 6)
-                    CardHelpButton(
-                        label: lang.text("How the forecast works"),
-                        message: lang.text("The first 5% of the window shows a budget. Forecasts then use your average pace.")
-                    )
                 }
 
-                Spacer(minLength: 0)
-
+                // Keep rings aligned and let longer forecasts use the space above the footer.
                 HStack(alignment: .top, spacing: 10) {
                     ForEach(windows, id: \.self) { minutes in
                         let quota = displayed.first { $0.minutes == minutes }
-                        VStack(spacing: 10) {
+                        VStack(spacing: 8) {
                             QuotaRingTile(
                                 label: lang.quotaWindow(minutes), quota: quota, tint: tint, now: now,
                                 cached: cached, diameter: 60, lineWidth: 6.5
@@ -199,9 +191,9 @@ struct ProfileView: View {
                         .frame(maxWidth: .infinity, alignment: .top)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .center)
-
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(.top, twoColumns ? 12 : 24)
+                .padding(.bottom, twoColumns ? 6 : 24)
 
                 if let latest = displayed.max(by: { $0.observed < $1.observed }) {
                     let recorded = displayed.allSatisfy { $0.hasEnded(at: now) || $0.isLastKnown(at: now, cached: cached) }
@@ -214,6 +206,7 @@ struct ProfileView: View {
                             .monospacedDigit().lineLimit(1).fixedSize(horizontal: true, vertical: false)
                     }
                     .font(.subheadline).foregroundStyle(.secondary)
+                    .padding(.top, 12)
                     .help(latest.observationLabel(in: lang))
                 }
             }
@@ -658,19 +651,17 @@ struct ProfileView: View {
         return VStack(alignment: .leading, spacing: 5) {
             Text(lang.text(label)).font(.subheadline).foregroundStyle(.secondary)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                if reading.lowerBound {
-                    Text(verbatim: reading.compact(in: lang, includeUnit: true))
-                        .font(.system(size: 24, weight: .semibold, design: .rounded)).monospacedDigit()
-                        .lineLimit(1).allowsTightening(true).minimumScaleFactor(0.65)
-                } else {
-                    Text(verbatim: reading.compact(in: lang))
-                        .font(.system(size: 26, weight: .semibold, design: .rounded)).monospacedDigit()
-                        .lineLimit(1).allowsTightening(true).minimumScaleFactor(0.65)
-                    Text(lang.text("tokens")).font(.subheadline).foregroundStyle(.secondary)
+                Text(verbatim: reading.compact(in: lang, includeUnit: reading.lowerBound))
+                    .font(.system(size: reading.lowerBound ? 20 : 26, weight: .semibold, design: .rounded))
+                    .monospacedDigit().lineLimit(1).allowsTightening(true)
+                    .minimumScaleFactor(reading.lowerBound ? 0.55 : 0.65)
+                if !reading.lowerBound {
+                    Text(lang.text(reading.unavailable ? "Unavailable" : "tokens"))
+                        .font(.subheadline).foregroundStyle(.secondary)
                         .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 }
             }
-            if reading.unavailable { Text(lang.text("Unavailable")).font(.subheadline).foregroundStyle(.secondary) }
+            .frame(minHeight: 30, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .help(reading.unavailable ? lang.text("No local records for this window") : "\(usage) · \(lang.timestamp(start)) – \(lang.timestamp(now))")

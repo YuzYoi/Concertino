@@ -47,6 +47,7 @@ enum UsageChecks {
     static func sevenDayUsage() throws {
         let english = AppLanguage.english
         try expect(english.linkedPairCount(1) == "1 linked pair" && english.linkedPairCount(2) == "2 linked pairs"
+                   && english.connectedProjectCount(1) == "1 project connected" && english.connectedProjectCount(2) == "2 projects connected"
                    && english.sessionCount(1) == "1 session" && english.currentProjectCount(1) == "1 current project",
                    "Overview and usage summaries should agree with their counts")
         let now = Date()
@@ -82,6 +83,46 @@ enum UsageChecks {
         profile.projectTokens = [.chats: 150, .unidentified: 100, .project("/fixture"): 750]
         profile.modelTokens = ["known": 100]
         try expect(profile.recordedWeekTokens == 1000, "Model shares must include tokens without a model or project")
+    }
+
+    @MainActor static func profileLayout() throws {
+        let suite = "io.github.idealstarry.concertino.check." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AppStore(defaults: defaults)
+        let now = Date()
+
+        // Measure the real layout without presenting a window or running profile refresh tasks.
+        @MainActor func height(width: CGFloat, used: Double?) -> CGFloat {
+            var profile = Profile()
+            profile.available = true
+            if let used {
+                profile.quotas = [300, 10_080].map { minutes in
+                    Quota(minutes: minutes, usedPercent: used,
+                          resets: now.addingTimeInterval(Double(minutes) * 30), observed: now)
+                }
+            }
+            var library = Library(refreshed: now)
+            library.profiles[.codex] = profile
+            store.library = library
+            let view = ProfileView(agent: .codex, availableWidth: width)
+                .modifier(AppEnvironment(store: store))
+                .frame(width: width)
+            return NSHostingView(rootView: view).fittingSize.height
+        }
+
+        for width in [DesignTokens.profileTwoColumnBreakpoint, DesignTokens.profileMaxWidth] {
+            let heights = [nil, 0, 25, 85, 100].map { height(width: width, used: $0) }
+            try expect(heights[0] > 0 && Set(heights).count == 1,
+                       "Forecast length moved the usage cards at width \(width): \(heights)")
+        }
+        @MainActor func chartHeight(_ activity: TokenActivity?) -> CGFloat {
+            let chart = SevenDayBarChart(activity: activity, tint: .blue, barWidth: nil,
+                                         showDayLabels: true, interactive: true)
+            return NSHostingView(rootView: chart.frame(width: 300)).fittingSize.height
+        }
+        try expect(chartHeight(nil) == chartHeight(TokenActivity(asOf: now)),
+                   "Loading history moved the seven-day chart footer")
     }
 
     static func dashboardStates() throws {

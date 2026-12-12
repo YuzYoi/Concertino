@@ -150,8 +150,10 @@ public enum SessionLinkHook {
             let directory = agent == .codex ? callerDirectory : callerDirectory.appendingPathComponent("antigravity")
             let key = try AntigravityWorkflow.hookContext(uuid: uuid, in: directory)
             let target = agent == .codex ? "Antigravity" : "Codex"
+            let proposal = AutoHandoffs(in: preferences).opportunity(agent: agent, owner: uuid, event: event,
+                                                                     contexts: callerDirectory)
             identity = "Your Concertino session is \(uri). For user-requested \(target) turns, use caller_context \(key)."
-                + "\n" + IndependentReview.guidance(for: agent)
+                + "\n" + IndependentReview.guidance(for: agent, proposal: proposal)
         }
         var snapshot = try encoder.encode(references)
         if agent == .antigravity, let identity { snapshot += Data(identity.utf8) }

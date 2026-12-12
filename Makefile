@@ -38,6 +38,7 @@ test: test-app-state
 	python3 -B -m unittest discover -s Tests/ProbeTests
 
 test-workflow: app
+	python3 -B Tests/AutoHandoffChecks.py "$(APP)"
 	python3 -B Tests/WorkflowChecks.py "$(APP)"
 
 test-app-state: $(APP_CHECK_DIR)/ConcertinoAppChecks

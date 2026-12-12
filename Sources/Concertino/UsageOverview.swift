@@ -102,9 +102,10 @@ struct UsageOverview: View {
             Spacer(minLength: 8)
             if store.ready && availableWidth >= 520 {
                 HStack(spacing: 16) {
-                    if store.connectedProjectCount > 0 {
+                    let connected = store.connectedProjectCount
+                    if connected > 0 {
                         SummaryLabel(
-                            text: lang.text("%@ connected", lang.number(store.connectedProjectCount)),
+                            text: lang.connectedProjectCount(connected),
                             dot: AppPalette.emerald
                         )
                     }

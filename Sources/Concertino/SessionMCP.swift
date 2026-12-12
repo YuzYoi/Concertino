@@ -43,6 +43,20 @@ enum SessionMCP {
         "description": "Only for an explicit user request for independent review or multi-agent testing. Start one read-only review in a fresh desktop chat. Send the task scope, omit secrets and do not delegate an incoming review. Read the resulting reply with read_session and reconcile it with your own tests."
     ]
 
+    private static let proposalTool: Object = [
+        "name": "propose_review",
+        "description": "Only when the current Concertino hook offers Auto. Ask in this chat before sending one read-only review to the other desktop agent. Never delegate an incoming review. Stop after any failure or refusal. Poll running/syncing with this same tool and arguments, then use read_session with uri and reply_ref.",
+        "inputSchema": [
+            "type": "object", "required": ["caller_context", "request_id", "prompt"], "additionalProperties": false,
+            "properties": [
+                "caller_context": ["type": "string", "description": "Current Concertino hook identity."],
+                "request_id": ["type": "string", "format": "uuid", "description": "Use only the proposal request_id from the latest hook."],
+                "prompt": ["type": "string", "maxLength": 1000, "description": "Exact review scope shown for approval. No secrets, credentials or transcript dumps."] as Object
+            ] as Object
+        ] as Object,
+        "annotations": ["readOnlyHint": false, "openWorldHint": true, "idempotentHint": true]
+    ]
+
     private static func turnTool(resume: Bool) -> Object {
         var properties: Object = [
             "prompt": ["type": "string", "description": "The user-authorized message to send to Antigravity."],
@@ -96,9 +110,12 @@ enum SessionMCP {
         var pending: Agent?
         var connection: MCPConnection?
         let writer = LineWriter()
+        let forms = ReviewElicitation()
+        var offersForms = false
         let toolQueue = DispatchQueue(label: "io.github.idealstarry.concertino.mcp.tools", qos: .userInitiated, attributes: .concurrent)
         let inFlight = DispatchGroup()
         defer {
+            forms.close()
             inFlight.wait()
             withExtendedLifetime(connection) {}
         }
@@ -112,24 +129,27 @@ enum SessionMCP {
                     writer.write(rpcError(NSNull(), -32700, "Parse error"))
                     return
                 }
+                if let frame = json as? Object, forms.receive(frame) { return }
                 if let request = json as? Object, request["jsonrpc"] as? String == "2.0",
                    request["method"] as? String == "tools/call",
-                   request["id"] != nil {
+                   let id = request["id"] {
                     if connection == nil, let pending { connection = MCPConnection(pending) }
                     pending = nil
                     let activeHost = host
+                    let tool = (request["params"] as? Object)?["name"] as? String
+                    let question = offersForms && tool == "propose_review" ? forms.register(parent: id) : nil
                     inFlight.enter()
                     toolQueue.async {
-                        defer { inFlight.leave() }
+                        defer { forms.remove(question); inFlight.leave() }
                         autoreleasepool {
-                            if let reply = respond(request, client: activeHost, writer: writer) {
+                            if let reply = respond(request, client: activeHost, writer: writer, question: question) {
                                 writer.write(reply)
                             }
                         }
                     }
                     return
                 }
-                let reply = respond(json, client: host, writer: writer)
+                let reply = respond(json, client: host, writer: writer, offersForms: offersForms)
                 if let request = json as? Object, request["jsonrpc"] as? String == "2.0" {
                     switch request["method"] as? String {
                     case "initialize" where reply?["result"] != nil:
@@ -137,6 +157,7 @@ enum SessionMCP {
                         let info = params?["clientInfo"] as? Object
                         if info?["name"] is String, params?["protocolVersion"] is String {
                             host = host ?? MCPConnection.client(named: info?["name"] as? String)
+                            offersForms = host != nil && ReviewElicitation.supportsForms(params ?? [:])
                             pending = host
                         }
                     case "notifications/initialized" where request["id"] == nil || request["id"] is NSNull,
@@ -155,7 +176,8 @@ enum SessionMCP {
         ["jsonrpc": "2.0", "id": id, "error": ["code": code, "message": message] as Object]
     }
 
-    private static func respond(_ input: Any, client: Agent?, writer: LineWriter) -> Object? {
+    private static func respond(_ input: Any, client: Agent?, writer: LineWriter, offersForms: Bool = false,
+                                question: ReviewElicitation.Question? = nil) -> Object? {
         guard let request = input as? Object, request["jsonrpc"] as? String == "2.0",
               let method = request["method"] as? String else { return rpcError(NSNull(), -32600, "Invalid request") }
         guard let id = request["id"] else { return nil }
@@ -172,7 +194,7 @@ enum SessionMCP {
         case "ping": result = [:]
         case "tools/list":
             let turns = client == .antigravity ? [codexTool(resume: false), codexTool(resume: true)] : [turnTool(resume: false), turnTool(resume: true)]
-            result = ["tools": [readTool, linksTool] + turns]
+            result = ["tools": [readTool, linksTool] + turns + (offersForms ? [proposalTool] : [])]
         case "tools/call":
             guard let name = params["name"] as? String, let arguments = params["arguments"] as? Object else { return rpcError(id, -32602, "Expected tool arguments") }
             do {
@@ -192,19 +214,30 @@ enum SessionMCP {
                 case "linked_sessions":
                     guard let uri = arguments["uri"] as? String, arguments.count == 1 else { return rpcError(id, -32602, "Expected only a session URI") }
                     data = try encoder.encode(SessionLinks.references(for: uri, in: SessionLinks.preferences))
-                case "create_antigravity_session", "continue_antigravity_session", "create_codex_session", "continue_codex_session":
-                    let reverse = name.hasSuffix("_codex_session")
+                case "propose_review", "create_antigravity_session", "continue_antigravity_session", "create_codex_session", "continue_codex_session":
+                    let proposal = name == "propose_review"
+                    let reverse = proposal ? client == .antigravity : name.hasSuffix("_codex_session")
                     guard reverse == (client == .antigravity) else { return rpcError(id, -32602, "Invoke this tool from the other agent in its own project chat.") }
                     let resume = name.hasPrefix("continue_")
                     var inputs = arguments
-                    var review = false
+                    var review = proposal
+                    var approval: AutoHandoffs.Approval?
+                    if proposal {
+                        guard let question, let client else { throw ReviewElicitation.Failure.unavailable }
+                        guard Set(inputs.keys) == ["caller_context", "request_id", "prompt"],
+                              inputs["caller_context"] is String, let scope = inputs["prompt"] as? String,
+                              scope.utf16.count <= 1000 else { return rpcError(id, -32602, "Invalid review proposal.") }
+                        approval = { path in
+                            try question.ask(source: client, path: path, scope: scope, write: writer.write)
+                        }
+                    }
                     if let value = inputs.removeValue(forKey: "independent_review") {
                         guard !resume, let flag = value as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else {
                             return rpcError(id, -32602, "independent_review requires a boolean on a new project chat.")
                         }
                         review = flag.boolValue
                     }
-                    guard let wait = integer(inputs.removeValue(forKey: "wait_seconds"), default: 20), (0...60).contains(wait),
+                    guard let wait = integer(inputs.removeValue(forKey: "wait_seconds"), default: proposal ? 5 : 20), (0...60).contains(wait),
                           Set(inputs.keys).isSubset(of: ["prompt", "request_id", "caller_context", "project_path", "uri", "surface", "model", "effort"]),
                           let fields = inputs.filter({ !($0.value is NSNull) }) as? [String: String],
                           let prompt = fields["prompt"], let key = fields["request_id"],
@@ -224,13 +257,13 @@ enum SessionMCP {
                         guard fields["caller_context"] != nil, fields["surface"] == nil else { return rpcError(id, -32602, "Expected the Antigravity caller_context and a desktop project turn.") }
                         data = try encoder.encode(CodexWorkflow.run(prompt: prompt, requestID: key, callerContext: fields["caller_context"],
                             projectPath: fields["project_path"], uri: fields["uri"], model: fields["model"], effort: fields["effort"],
-                            independentReview: review, waitSeconds: wait, onProgress: progress))
+                            independentReview: review, approval: approval, waitSeconds: wait, onProgress: progress))
                         break
                     }
                     data = try encoder.encode(AntigravityWorkflow.run(prompt: prompt, requestID: key, callerContext: fields["caller_context"],
                                                                       projectPath: fields["project_path"], uri: fields["uri"], surface: fields["surface"],
                                                                       model: fields["model"], effort: fields["effort"], independentReview: review,
-                                                                      waitSeconds: wait, onProgress: progress))
+                                                                      approval: approval, waitSeconds: wait, onProgress: progress))
                 default: return rpcError(id, -32602, "Unknown tool")
                 }
                 result = ["content": [["type": "text", "text": String(decoding: data, as: UTF8.self)]]]

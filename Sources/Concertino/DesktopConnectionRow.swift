@@ -3,7 +3,7 @@ import ConcertinoCore
 
 struct SessionAgentBadges: View {
     let agents: [Agent]
-    @ScaledMetric(relativeTo: .caption) private var rowHeight: CGFloat = 24
+    @ScaledMetric(relativeTo: .caption) private var rowHeight = DesignTokens.sessionMetadataHeight
 
     var body: some View {
         HStack(spacing: 10) {
@@ -31,7 +31,7 @@ struct DesktopConnectionRow: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 9) { SessionAgentBadges(agents: agents); control }
+            HStack(spacing: 8) { SessionAgentBadges(agents: agents); control }
                 .fixedSize(horizontal: true, vertical: false)
             VStack(alignment: .leading, spacing: 5) { SessionAgentBadges(agents: agents); control }
         }
@@ -92,13 +92,15 @@ struct DesktopConnectionRow: View {
         default: "Connect"
         }
         let title = lang.text(progress?.rawValue ?? actionTitle)
-        let color = enabled && progress == nil ? link?.color ?? .gray : .gray
         Button {
             if enabled && !connected { showStatus = true }
             else { Task { await store.setDesktopConnection(!enabled, path: path, id: id) } }
         } label: {
             HStack(spacing: 4) {
-                Circle().fill(color).frame(width: 6, height: 6)
+                if enabled && progress == nil {
+                    Circle().fill(link?.color ?? .gray).frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+                }
                 Text(title).lineLimit(1)
             }
             .fixedSize()
@@ -115,8 +117,8 @@ struct DesktopConnectionRow: View {
             }.frame(width: 250, alignment: .leading).padding(12)
         }
         .help(progress == nil ? hint : title).accessibilityLabel(title).accessibilityHint(progress == nil ? hint : "")
-        .font(.callout)
-        .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
+        .font(.subheadline)
+        .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 9, minimumHeight: DesignTokens.sessionMetadataHeight))
         .onChange(of: connected) { _, isConnected in if isConnected { showStatus = false } }
     }
 }

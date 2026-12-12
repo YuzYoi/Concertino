@@ -18,7 +18,7 @@ Concertino calculates estimates locally using standard text rates from [OpenAI](
 
 ## Projects and chats
 
-Open a project for chats in that folder, or **Chats** for conversations outside projects. For Codex chats without a project assignment, Concertino uses the nearest registered parent folder. Lists start with active main chats. Use **Filter** to include archived chats, subagents or Antigravity CLI sessions.
+Open a project for chats in that folder, or **Chats** for conversations outside projects. Projects appear once a chat belongs to the registered folder, even if the chat is archived. For unassigned Codex chats, Concertino uses the nearest registered parent folder. Lists start with active main chats. Use **Filter** to include archived chats, subagents or Antigravity CLI sessions.
 
 Search a list by title or ID, or press **⌘F** to search the whole library. Open a chat to read its local transcript, copy its link or pair active main chats from both agents in the same project. With hooks configured, either agent can look up its partner and read its transcript on request. Press **⌘L** to open a `concertino://session/…` link.
 
@@ -33,7 +33,9 @@ If the hook is missing, enable hooks in Codex and install Concertino’s session
 
 With Antigravity Desktop running, ask Codex to start or continue an Antigravity chat in the project. From the same project in Antigravity Desktop, ask it to start or continue a Codex chat. [Antigravity project permissions](https://antigravity.google/docs/permissions) · [Desktop sidecars](https://antigravity.google/docs/sidecars/)
 
-For a second opinion, explicitly ask for an independent review or multi-agent testing in the project chat. Concertino's hook tells the first agent to send the relevant scope to a new desktop chat in the other app, read the reply and compare findings. The reviewer is asked to avoid edits and further delegation. The agents follow these instructions under their existing permissions. **Handoffs** shows progress and links to both chats. When setup needs attention, it points to the affected project. Opening it never sends a request.
+For a second opinion, ask for an independent review or multi-agent testing in your project chat. The other agent reviews the work in a separate desktop chat. The first agent reads the reply and compares findings in your original chat. **Handoffs** shows progress and links to both chats.
+
+**Auto** is off by default for each connected project. Turn it on to let either agent suggest a review when a second opinion would help. The agent in your current chat asks first. Choose **Approve once** to send the proposed scope and use the other agent’s quota. If the client cannot show a form, the agent should ask in chat and wait for your reply. Switching Auto on does not start a review or change either app’s permissions.
 
 When Antigravity asks to read a reply, choose **Yes, allow this time** on the tool approval card. If a read is denied and no card appears, you can open the linked chat in its original app.
 
@@ -41,6 +43,7 @@ When Antigravity asks to read a reply, choose **Yes, allow this time** on the to
 <summary>MCP tools, model choice and retries</summary>
 
 - Both creation tools accept `independent_review: true` for a single review in a new desktop chat. A request uses the other agent's quota. This option adds review instructions without changing the client's approval settings.
+- On clients that support MCP forms, `propose_review` uses the request ID from the current project hook. Only an approved proposal starts a review. Poll with the same tool, ID and scope. A declined, cancelled or expired proposal cannot be sent by retrying it. Reviewers are instructed to avoid edits and further delegation.
 - Antigravity uses `create_codex_session` and `continue_codex_session`. Both accept a Codex model and reasoning effort for that turn.
 - Codex uses `create_antigravity_session` and `continue_antigravity_session`. New desktop chats use the desktop default or a variant from `agy models`. Change an existing chat’s model in Antigravity Desktop. A variant supplied on a follow-up checks which model replied. For per-turn overrides, create a CLI chat with `surface` set to `cli`.
 - For `running`, `syncing` or a dropped connection, repeat the call with the same `request_id` and arguments. To read a completed reply, pass its `uri` and `reply_ref` to `read_session`. Start at offset 0 and use `next_offset` with the same reference for subsequent pages. The reference identifies the reply even if earlier messages sync later. Some older receipts only identify the conversation. If Codex needs input, open its linked chat.
@@ -61,7 +64,7 @@ Add a server by hostname, IP address or SSH alias. While the page is open, the d
 
 Click an app for its live rates in B/s or KB/s. Red notes move toward the VPS on upload. Blue notes move toward the app on download. Idle branches stay still. After the initial sample, Concertino can count the first bytes of a connection seen just once if its start time falls within the sampling window. Connections entirely between samples can be missed.
 
-Choose **Test this server** for one VPS or **Test all** (⌘R) to test saved servers in sequence. Live monitoring pauses during tests. Cloudflare appears in the diagram only during the test. Concertino sends 25 pings per server and tests matching AnyTLS and VLESS routes separately, using trusted SSH when no route matches. It attempts four 4 MiB transfers per direction on each route. The page shows the median successful speeds in Mbps and the time of the last test. Open **History** to compare the last five tests for that server, including ping loss and per-route download and upload speeds. Both the VPS page and **Overview** count a route if at least one direction was measured. A server can block ping and still transfer data.
+Choose **Test** on a VPS card to check one server. **Test all** (⌘R) checks saved servers in sequence. Live monitoring pauses during tests. Cloudflare appears in the diagram only during the test. Concertino sends 25 pings per server and tests matching AnyTLS and VLESS routes separately, using trusted SSH when no route matches. It attempts four 4 MiB transfers per direction on each route. The page shows the median successful speeds in Mbps and the time of the last test. Open **History** to compare the last five tests for that server, including ping loss and per-route download and upload speeds. Both the VPS page and **Overview** count a route if at least one direction was measured. A server can block ping and still transfer data.
 
 ## Settings
 

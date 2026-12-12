@@ -5,10 +5,17 @@ import Foundation
 enum IndependentReview {
     static let prefix = "Independent review · "
 
-    static func guidance(for agent: Agent) -> String {
+    static func guidance(for agent: Agent, proposal: String? = nil) -> String {
         let create = agent == .codex ? "create_antigravity_session" : "create_codex_session"
-        return """
-        Only if the current user explicitly requests independent review or multi-agent testing, use \(create) for one desktop review in the shared project. Send only the necessary scope, without secrets. Set independent_review=true if offered. Otherwise ask in the prompt for evidence, no edits and no further delegation. Never delegate a received review. Poll running/syncing with the same request_id and arguments. Read the completed reply with read_session(uri, reply_ref), following next_offset. Respect approvals. Check the findings and report disagreements or blocked reads in the original chat.
+        let manual = """
+        Only if the current user explicitly requests independent review or multi-agent testing, use \(create) for one desktop review in the shared project. Send only the necessary scope, without secrets. Set independent_review=true if offered. Otherwise ask in the prompt for evidence, no edits and no further delegation. Never delegate a received review. Poll running/syncing with the same tool, request_id and arguments. Read the completed reply with read_session(uri, reply_ref), following next_offset. Respect approvals. Check the findings and report disagreements or blocked reads in the original chat.
+        """
+        guard let proposal else { return manual + "\nManual mode. Disregard any earlier automatic review proposals." }
+        let target = agent == .codex ? "Antigravity" : "Codex"
+        let selector = agent == .antigravity ? "ask_question" : "the native question picker"
+        return manual + "\n" + """
+        Auto is on for this project. This replaces previous mode instructions. For risky changes or conflicting tests, you may propose one read-only \(target) review. Skip routine work, opt-outs, incoming reviews and tasks already reviewed. Use propose_review with request_id \(proposal), current caller_context and a brief scope without secrets. It asks here before sending. On decline, cancellation, timeout or error, stop. Never bypass the decision.
+        Only if propose_review is absent, ask here via \(selector) if available, otherwise in chat. Show the scope, destination and quota use. Offer Approve once or Skip. Wait for an explicit user request before using the manual review flow with a fresh ID.
         """
     }
 

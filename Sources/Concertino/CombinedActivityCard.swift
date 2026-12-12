@@ -149,20 +149,15 @@ struct APIEstimateDetails: View {
                         }
                         .font(.subheadline).monospacedDigit()
                     }
-                    if let estimate = entry.estimate, estimate.unpricedTokens > 0 {
+                    if let estimate = entry.estimate, estimate.unpricedRequests > 0 {
                         let coverage = "\(lang.number(estimate.pricedRequests))/\(lang.number(estimate.pricedRequests + estimate.unpricedRequests))"
-                        Text(lang.text("Priced %@ records. %@ excluded due to missing model, price or token details.",
-                                       coverage, lang.tokens(estimate.unpricedTokens)))
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    if entry.week.unavailable || entry.week.lowerBound {
+                        Text(lang.text("%@ records included", coverage))
+                            .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                    } else if entry.week.unavailable || entry.week.lowerBound {
                         Text(lang.text("Local records are incomplete.")).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
             }
-            Hairline()
-            Text(lang.text("Estimated at standard text API rates on Dec 12, 2026. Input, cache reads and output are priced separately. Excludes tools and storage. This is not a charge."))
-                .font(.subheadline).foregroundStyle(.secondary)
         }
         .lineSpacing(2)
         .frame(width: 348, alignment: .leading)

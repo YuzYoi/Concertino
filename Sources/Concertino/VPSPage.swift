@@ -90,7 +90,7 @@ struct NetworkVPSView: View {
         NetworkPage(destination: .vps) {
             HStack(spacing: 8) {
                 if !store.servers.isEmpty {
-                    VPSAction(title: lang.text("Test all"), symbol: "speedometer") { store.refresh(.all) }
+                    VPSAction(title: lang.text("Test all")) { store.refresh(.all) }
                         .keyboardShortcut("r")
                         .disabled(store.testing != nil)
                         .help(lang.text("Test all") + " ⌘R")
@@ -144,24 +144,18 @@ struct NetworkVPSView: View {
             Text(lang.text("You can remove the server from this list and keep its test history."))
         }
     }
-
-
 }
 
 private struct VPSAction: View {
     let title: String
-    let symbol: String
     var appearance: InlineActionStyle.Appearance = .tinted
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: symbol).imageScale(.small).accessibilityHidden(true)
-                Text(verbatim: title)
-            }
-            .font(.callout.weight(.medium)).fixedSize()
-        }.buttonStyle(InlineActionStyle(appearance: appearance, inset: appearance == .plain ? 7 : 12))
+        Button(title, action: action)
+            .font(.callout)
+            .buttonStyle(InlineActionStyle(appearance: appearance, inset: appearance == .plain ? 6 : 12))
+            .fixedSize()
     }
 }
 
@@ -197,9 +191,12 @@ private struct VPSPanel: View {
                 }
                 HStack(spacing: 8) {
                     if store.testing == nil {
-                        VPSAction(title: lang.text("Test this server"), symbol: "play.fill") {
+                        VPSAction(title: lang.text("Test")) {
                             store.refresh(.server(server))
-                        }.accessibilityHint(server.name)
+                        }
+                        .help(lang.text("Test this server"))
+                        .accessibilityLabel(lang.text("Test this server"))
+                        .accessibilityHint(server.name)
                     }
                     HeaderIconMenu {
                         Button(lang.text("Edit"), action: edit)
@@ -228,7 +225,7 @@ private struct VPSPanel: View {
                     Text(lang.text("Last test")).font(.callout.weight(.semibold))
                     Spacer()
                     Text(lang.timestamp(run.id)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                    VPSAction(title: lang.text("History"), symbol: "clock.arrow.circlepath", appearance: .plain) {
+                    VPSAction(title: lang.text("History"), appearance: .plain) {
                         showingHistory.toggle()
                     }
                     .popover(isPresented: $showingHistory) {
@@ -289,6 +286,7 @@ private struct VPSTestHistory: View {
     @Environment(\.appLanguage) private var lang
     let server: VPSEndpoint
     let runs: [VPSSample]
+    private let horizontalInset: CGFloat = 20
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -297,12 +295,13 @@ private struct VPSTestHistory: View {
                 Spacer()
                 Text(verbatim: server.name).lineLimit(1).foregroundStyle(.secondary)
             }
+            .padding(.horizontal, horizontalInset)
             ViewThatFits(in: .vertical) {
                 readings.fixedSize(horizontal: false, vertical: true)
                 ScrollView { readings }
             }.frame(maxHeight: 395, alignment: .top)
         }
-        .padding(16).frame(width: 426).fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, 16).frame(width: 426).fixedSize(horizontal: false, vertical: true)
     }
 
     private var readings: some View {
@@ -312,6 +311,8 @@ private struct VPSTestHistory: View {
                 VPSResults(plan: run.routePlan, run: run, ping: run.ping, loss: run.measuredPingLoss, historical: true)
             }
         }
+        // Keep the trailing inset inside the scroll view, clear of the overlay scroller.
+        .padding(.horizontal, horizontalInset)
     }
 }
 

@@ -33,22 +33,29 @@ public enum CodexWorkflow {
         var model: String?
         var answer: String?
     }
-    private static func source(_ id: UUID) throws -> Session {
-        let root = fm.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/antigravity")
-        guard let chat = AntigravitySource.index(at: root, conversation: id).sessions.first,
+    private static func source(_ id: UUID, projectPath: String?) throws -> (chat: Session, root: String) {
+        let directory = fm.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/antigravity")
+        guard let chat = AntigravitySource.index(at: directory, conversation: id).sessions.first,
               chat.uuid == id.uuidString.lowercased(), chat.canLink, chat.antigravityOrigin == .desktop,
               let project = chat.projectID, DesktopAgentTurn.configured(project: project) else {
             throw SourceError.unavailable("Connect this Antigravity Desktop chat’s project in Concertino first.")
         }
-        return chat
+        guard let root = projectPath.flatMap(canonicalRoot) ?? (projectPath == nil && chat.roots.count == 1 ? chat.roots.first : nil),
+              chat.roots.contains(root) else { throw SourceError.unavailable("Choose a project_path belonging to the calling Antigravity chat.") }
+        // A conversation can retain a workspace URI after its project is removed or moved.
+        // Require the same original project and folder at intake and again in the worker.
+        guard AntigravitySource.projectPaths(at: directory)[project]?.contains(root) == true else {
+            throw SourceError.unavailable("Connect this Antigravity Desktop chat’s project in Concertino first.")
+        }
+        return (chat, root)
     }
 
-    private static func caller(_ context: String?) throws -> Session {
+    private static func callerID(_ context: String?) throws -> UUID {
         let parts = context?.components(separatedBy: ".") ?? []
         guard parts.count == 2, let id = UUID(uuidString: parts[0]), UUID(uuidString: parts[1]) != nil,
               let token = try? String(contentsOf: SessionLinks.supportDirectory.appendingPathComponent("CallerContexts/antigravity/" + id.uuidString.lowercased()), encoding: .utf8),
               token == parts[1] else { throw SourceError.unavailable("Use the caller_context provided to this conversation by the Antigravity hook.") }
-        return try source(id)
+        return id
     }
 
     private static func linked(_ target: String, source: Session) -> Bool {
@@ -56,9 +63,10 @@ public enum CodexWorkflow {
     }
 
     public static func run(prompt: String, requestID: String, callerContext: String?, projectPath: String?,
-                           uri: String?, model: String?, effort: String?, independentReview: Bool = false, waitSeconds: Int,
+                           uri: String?, model: String?, effort: String?, independentReview: Bool = false,
+                           approval: AutoHandoffs.Approval? = nil, waitSeconds: Int,
                            onProgress: ((Int, Int) -> Void)? = nil) throws -> AgentTurnStatus {
-        guard !independentReview || uri == nil else {
+        guard (approval == nil || independentReview), !independentReview || uri == nil else {
             throw SourceError.unavailable("Start an independent review in a new desktop conversation.")
         }
         let prompt = try independentReview ? IndependentReview.prompt(for: prompt) : prompt
@@ -68,9 +76,7 @@ public enum CodexWorkflow {
         for selection in [model, effort].compactMap({ $0 }) {
             guard !selection.isEmpty, selection.utf8.count <= 128 else { throw SourceError.unavailable("Provide a Codex model or reasoning effort from its model list.") }
         }
-        let chat = try caller(callerContext)
-        guard let root = projectPath.flatMap(canonicalRoot) ?? (projectPath == nil && chat.roots.count == 1 ? chat.roots.first : nil),
-              chat.roots.contains(root) else { throw SourceError.unavailable("Choose a project_path belonging to the calling Antigravity chat.") }
+        let (chat, root) = try source(callerID(callerContext), projectPath: projectPath)
         let target: String?
         if let uri {
             guard let url = URL(string: uri), let id = Session.id(from: url), id.hasPrefix("codex/"),
@@ -83,13 +89,16 @@ public enum CodexWorkflow {
         let receipt = job.appendingPathComponent("receipt.json")
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        let hash = Data(SHA256.hash(data: try encoder.encode(ticket)))
+        var fingerprint = try encoder.encode(ticket)
+        if approval != nil { fingerprint.append(Data("\0propose_review".utf8)) }
+        let hash = Data(SHA256.hash(data: fingerprint))
         try SessionLinks.withLock(at: job) {
             let input = job.appendingPathComponent("input")
             if fm.fileExists(atPath: input.path) {
                 guard try Data(contentsOf: input) == hash else { throw SourceError.unavailable("This request_id belongs to a different turn.") }
             } else {
                 try IndependentReview.checkCaller(chat.link.absoluteString)
+                try AutoHandoffs.authorize(approval, caller: chat, path: root, request: key, job: job)
                 try hash.write(to: input, options: .atomic)
             }
             try AgentTurnWorker.start(ticket: ticket, job: job, owner: chat.uuid, request: key, command: "--codex-turn-worker")
@@ -140,8 +149,8 @@ public enum CodexWorkflow {
             let ticket = try JSONDecoder().decode(Ticket.self, from: Data(contentsOf: file))
             let lock = storage.appendingPathComponent("Locks/" + (ticket.target ?? request))
             try SessionLinks.withLock(at: lock) {
-                let chat = try source(id)
-                guard chat.roots.contains(ticket.root), ticket.target.map({ linked($0, source: chat) }) != false else {
+                let (chat, root) = try source(id, projectPath: ticket.root)
+                guard root == ticket.root, ticket.target.map({ linked($0, source: chat) }) != false else {
                     throw SourceError.unavailable("The calling project or session link has changed.")
                 }
                 var progress = try load(job)

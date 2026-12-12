@@ -22,6 +22,15 @@ struct ProfileAccentRow: View {
     @ViewState private var draft: String?
     @ViewState private var showHexError = false
 
+    private static let controlGap: CGFloat = 6
+    private static let hexWidth: CGFloat = 106
+    // Size for every choice in this language so switching colors never moves the menu.
+    private static let presetWidths = Dictionary(uniqueKeysWithValues: AppLanguage.allCases.map { language in
+        let titles = ProfileAccent.Preset.allCases.map { language.text($0.rawValue) }
+        return (language, SettingsMenuLabel.leadingWidth(fitting: titles, font: .preferredFont(forTextStyle: .callout)))
+    })
+    private var presetWidth: CGFloat { Self.presetWidths[lang] ?? 82 }
+
     private var rgb: Int { accent.rgb }
     private var hex: String { ProfileAccent.hex(rgb) }
     private var title: String {
@@ -33,7 +42,7 @@ struct ProfileAccentRow: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 8) {
-            HStack(spacing: 6) {
+            HStack(spacing: Self.controlGap) {
                 Group {
                     switch target {
                     case .agent(let agent):
@@ -60,7 +69,7 @@ struct ProfileAccentRow: View {
                     showHexError = false
                     accent.setCustom(value)
                 }))
-                .frame(width: 222)
+                .frame(width: presetWidth + Self.controlGap + Self.hexWidth)
                 .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             }
         }
@@ -86,11 +95,11 @@ struct ProfileAccentRow: View {
                 }
             }.pickerStyle(.inline).labelsHidden()
         } label: {
-            SettingsMenuLabel(title: lang.text(accent.preset.rawValue), width: 110, height: 30)
+            SettingsMenuLabel(title: lang.text(accent.preset.rawValue), width: presetWidth, height: 30)
                 .font(.callout)
         }
         .menuStyle(.button).buttonStyle(InlineActionStyle(appearance: .tinted, inset: 0)).menuIndicator(.hidden)
-        .frame(width: 110, height: 30)
+        .frame(width: presetWidth, height: 30)
         .accessibilityLabel(lang.text("%@ color", title))
         .accessibilityValue(lang.text(accent.preset.rawValue))
     }
@@ -125,7 +134,7 @@ struct ProfileAccentRow: View {
                 if !focused { draft = nil; showHexError = false }
             }
         }
-        .padding(.horizontal, 8).frame(width: 106, height: 30)
+        .padding(.horizontal, 8).frame(width: Self.hexWidth, height: 30)
         .background { FieldSurface() }
         .overlay {
             if showHexError || hexFocused {

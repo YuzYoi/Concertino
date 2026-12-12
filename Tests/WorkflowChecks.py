@@ -100,7 +100,7 @@ def fake_agentapi():
     action = sys.argv[1]
     if action == "new-conversation":
         target = os.environ.get("FIXTURE_NEW_DESKTOP_ID", target)
-        assert sys.argv[2] == "--model=gemini-4-neon-high"
+        assert sys.argv[2] == ("--" if os.environ.get("FIXTURE_AUTO_REVIEW") else "--model=gemini-4-neon-high")
     else:
         assert len(sys.argv) == 4
     argument, prompt = sys.argv[-2:]
@@ -264,7 +264,10 @@ def check_mcp_connections(exe, env, directory):
         initialized(ag, "stdio")
         finish(ag)
         assert live("antigravity")
-        assert "read_session" in [t["name"] for t in send(ag, "tools/list", 3)["tools"]]
+        tools = {t["name"] for t in send(ag, "tools/list", 3)["tools"]}
+        assert "read_session" in tools and "propose_review" not in tools
+        denied = send(ag, "tools/call", 4, {"name": "propose_review", "arguments": {}})
+        assert denied["isError"] and "Nothing was sent" in denied["content"][0]["text"]
         first.stdin.close()
         first.wait(timeout=5)
         assert len(live("codex")) == 1, "another Codex transport is still active"

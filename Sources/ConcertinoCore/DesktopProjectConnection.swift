@@ -37,29 +37,41 @@ public enum DesktopProjectConnection: Equatable, Sendable {
     public static func statuses(paths: [String], revision: String?) -> [String: Self] {
         guard !paths.isEmpty else { return [:] }
         let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/antigravity")
-        let enabled = DesktopAgentTurn.configuredProjects()
+        return resolve(AntigravitySource.folderProjects(at: root), paths: paths,
+                       enabled: DesktopAgentTurn.configuredProjects(), root: root, revision: revision)
+    }
+
+    static func resolve(_ records: [AntigravitySource.FolderConfig], paths: [String], enabled: Set<String>,
+                        root: URL, revision: String?) -> [String: Self] {
         var projects: [String: [AntigravitySource.FolderConfig]] = [:]
-        for project in AntigravitySource.folderProjects(at: root) where UUID(uuidString: project.id) != nil {
+        var copyCounts: [String: Int] = [:]
+        for project in records {
+            // The installer checks every copy of the owner, including other folders.
+            if let owner = project.automationCopyOwner { copyCounts[owner, default: 0] += 1 }
+            guard UUID(uuidString: project.id) != nil else { continue }
             for folder in Set(project.folders) { projects[folder, default: []].append(project) }
         }
         return paths.reduce(into: [:]) { states, path in
             let matches = canonicalRoot(path).flatMap { projects[$0] } ?? []
-            states[path] = resolve(matches, enabled: enabled, root: root, revision: revision)
+            states[path] = connection(matches, enabled: enabled, copyCounts: copyCounts, root: root, revision: revision)
         }
     }
 
-    static func resolve(_ matches: [AntigravitySource.FolderConfig], enabled: Set<String>, root: URL, revision: String?) -> Self {
-        let configured = matches.filter { enabled.contains($0.id) }
-        let candidates = configured.isEmpty ? matches.filter { $0.sidecar == nil || $0.sidecar?.sidecarId == "concertino-" + $0.id } : configured
-        guard !matches.isEmpty else { return .missing }
-        if candidates.isEmpty, matches.count == 1, let copy = matches.first,
-           let name = copy.sidecar?.sidecarId, name.hasPrefix("concertino-"),
-           let owner = UUID(uuidString: String(name.dropFirst("concertino-".count))) {
-            let id = owner.uuidString.lowercased()
+    private static func connection(_ matches: [AntigravitySource.FolderConfig], enabled: Set<String>,
+                                   copyCounts: [String: Int], root: URL, revision: String?) -> Self {
+        let originals = matches.filter { $0.automationCopyOwner == nil }
+        if originals.isEmpty {
+            // An automation copy can outlive both its project and its connection.
+            // Only an enabled binding to the original authorizes offering recovery.
+            guard let id = matches.compactMap(\.automationCopyOwner).first(where: enabled.contains) else { return .missing }
             let file = root.deletingLastPathComponent().appendingPathComponent("config/projects/\(id).json")
-            if name == "concertino-" + id, owner != UUID(uuidString: copy.id),
-               !FileManager.default.fileExists(atPath: file.path) { return .recoverable(id) }
+            guard !FileManager.default.fileExists(atPath: file.path) else { return .missing }
+            guard matches.count == 1, copyCounts[id] == 1, let copy = matches.first,
+                  copy.sidecar?.sidecarId == "concertino-" + id, Set(copy.folders).count == 1 else { return .conflict }
+            return .recoverable(id)
         }
+        let configured = originals.filter { enabled.contains($0.id) }
+        let candidates = configured.isEmpty ? originals.filter { $0.sidecar == nil || $0.sidecar?.sidecarId == "concertino-" + $0.id } : configured
         guard candidates.count == 1, let project = candidates.first else { return .conflict }
         let id = project.id
         let name = "concertino-" + id

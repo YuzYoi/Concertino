@@ -91,6 +91,9 @@ enum AppLanguage: String, CaseIterable {
     func linkedPairCount(_ count: Int) -> String {
         text(count == 1 ? "%@ linked pair" : "%@ linked pairs", number(count))
     }
+    func connectedProjectCount(_ count: Int) -> String {
+        text(count == 1 ? "%@ project connected" : "%@ projects connected", number(count))
+    }
     func currentProjectCount(_ count: Int) -> String {
         text(count == 1 ? "%@ current project" : "%@ current projects", number(count))
     }

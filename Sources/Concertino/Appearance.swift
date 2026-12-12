@@ -109,18 +109,25 @@ struct SettingsMenuLabel: View {
     let height: CGFloat
     var centersTitle = false
 
+    private static let chevronWidth: CGFloat = 11
+    private static let titleInset = chevronWidth + 6
+    private static let edgeInset: CGFloat = 9
+
+    static func leadingWidth(fitting titles: [String], font: NSFont) -> CGFloat {
+        let widest = titles.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        return ceil(widest) + titleInset + 2 * edgeInset + 3
+    }
+
     var body: some View {
-        let chevronWidth: CGFloat = 11
-        let titleInset = chevronWidth + 6
         Text(verbatim: title).lineLimit(1)
             .frame(maxWidth: .infinity, alignment: centersTitle ? .center : .leading)
-            .padding(.leading, titleInset)
-            .padding(.trailing, centersTitle ? titleInset : 0)
+            .padding(.leading, Self.titleInset)
+            .padding(.trailing, centersTitle ? Self.titleInset : 0)
             .overlay(alignment: .leading) {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)
-                    .frame(width: chevronWidth).accessibilityHidden(true)
+                    .frame(width: Self.chevronWidth).accessibilityHidden(true)
             }
-            .padding(.horizontal, 9)
+            .padding(.horizontal, Self.edgeInset)
             .frame(width: width, height: height)
             .contentShape(Capsule())
     }

@@ -48,6 +48,7 @@ struct SessionRow: View {
 
 struct SessionListView: View {
     @Environment(\.appLanguage) private var lang
+    private static let headerSpacing: CGFloat = 10
     let project: Project?
     var availableWidth: CGFloat = 0
     @EnvironmentObject private var store: AppStore
@@ -96,6 +97,8 @@ struct SessionListView: View {
                 .font(.system(size: DesignTokens.headerIconSize, weight: .medium))
                 .foregroundStyle(filter.wrappedValue == SessionFilter() ? Color.secondary : Color.accentColor)
         }
+        .frame(width: DesignTokens.iconButtonSize, height: DesignTokens.iconButtonSize)
+        .background { FieldSurface() }
         .help(lang.text("Filter"))
         .accessibilityLabel(lang.text("Filter"))
         .accessibilityValue([filter.wrappedValue.agent?.name ?? lang.text("All agents"), lang.text(filter.wrappedValue.status.rawValue),
@@ -114,8 +117,8 @@ struct SessionListView: View {
     }
 
     private func listHeader(compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: compact ? 10 : 14) {
-            VStack(alignment: .leading, spacing: compact ? 4 : 6) {
+        VStack(alignment: .leading, spacing: Self.headerSpacing) {
+            VStack(alignment: .leading, spacing: 4) {
                 if compact {
                     HStack(spacing: 8) {
                         OpticalIcon(
@@ -134,7 +137,7 @@ struct SessionListView: View {
                 if let project, !project.path.isEmpty {
                     Text(displayPath(project.path))
                         .font(compact ? .caption : .callout).foregroundStyle(.secondary)
-                        .lineLimit(compact ? 1 : 2).truncationMode(.middle)
+                        .lineLimit(1).truncationMode(.middle)
                         .help(displayPath(project.path))
                 } else if project == nil {
                     Text(lang.text("Conversations outside projects"))
@@ -157,10 +160,24 @@ struct SessionListView: View {
         }
     }
 
+    @ViewBuilder
+    private func sessionMenu(_ session: Session) -> some View {
+        Button(lang.text("Copy session link")) {
+            store.copy(session.link.absoluteString, feedback: "Session link copied")
+        }
+        if let url = session.originalLink, !session.isCodexCLI, !session.isHeadlessExec,
+           session.agent == .codex || session.isAntigravityDesktop {
+            let title = session.agent == .codex
+                ? lang.text("Open in %@", session.agent.name)
+                : lang.text("Open project in Antigravity")
+            Button(title) { NSWorkspace.shared.open(url) }
+        }
+    }
+
     private func splitBody(rows: [Session]) -> some View {
         let selected = store.splitSelection(for: route, in: rows)
         return HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Self.headerSpacing) {
                 listHeader(compact: true)
                 if rows.isEmpty {
                     ContentUnavailableView(lang.text("No matching sessions"), systemImage: "bubble.left.and.bubble.right")
@@ -175,9 +192,7 @@ struct SessionListView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityAddTraits(isSelected ? .isSelected : [])
-                                .contextMenu {
-                                    Button(lang.text("Copy session link")) { store.copy(session.link.absoluteString, feedback: "Session link copied") }
-                                }
+                                .contextMenu { sessionMenu(session) }
                             }
                         }.padding(.bottom, 12)
                     }
@@ -199,7 +214,7 @@ struct SessionListView: View {
     }
 
     private func singleColumnBody(rows: [Session]) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Self.headerSpacing) {
             listHeader(compact: false)
             if rows.isEmpty {
                 ContentUnavailableView(lang.text("No matching sessions"), systemImage: "bubble.left.and.bubble.right")
@@ -213,9 +228,7 @@ struct SessionListView: View {
                                 store.show(session)
                             } label: { SessionRow(session: session) }
                                 .buttonStyle(.plain)
-                                .contextMenu {
-                                    Button(lang.text("Copy session link")) { store.copy(session.link.absoluteString, feedback: "Session link copied") }
-                                }
+                                .contextMenu { sessionMenu(session) }
                             Hairline()
                         }
                     }
@@ -362,20 +375,11 @@ struct SessionDetail: View {
                     }
                 }
                 Spacer(minLength: 8)
-                HStack(spacing: 6) {
-                    if let url = session.originalLink, !session.isCodexCLI, !session.isHeadlessExec,
-                       session.agent == .codex || session.isAntigravityDesktop {
-                        let title = session.agent == .codex
-                            ? lang.text("Open in %@", session.agent.name)
-                            : lang.text("Open project in Antigravity")
-                        HeaderIconButton { NSWorkspace.shared.open(url) } label: {
-                            Image(systemName: "arrow.up.forward.app")
-                        }.help(title).accessibilityLabel(title)
-                    }
-                    Button { store.copy(session.link.absoluteString, feedback: "Session link copied") } label: {
-                        Label(lang.text("Copy session link"), systemImage: "link").font(.callout)
-                    }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
-                }.fixedSize()
+                Button { store.copy(session.link.absoluteString, feedback: "Session link copied") } label: {
+                    Label(lang.text("Copy session link"), systemImage: "link").font(.callout)
+                }
+                .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
+                .fixedSize()
             }
             let linked = store.linked(to: session)
             if session.canLink || !linked.isEmpty {

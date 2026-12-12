@@ -62,8 +62,8 @@ public enum AntigravityWorkflow {
         return session
     }
 
-    public static func run(prompt: String, requestID: String, callerContext: String?, projectPath: String?, uri: String?, surface: String? = nil, model: String? = nil, effort: String? = nil, independentReview: Bool = false, waitSeconds: Int = 15, onProgress: ((Int, Int) -> Void)? = nil) throws -> AntigravityTurnStatus {
-        guard !independentReview || (uri == nil && (surface ?? "desktop") == "desktop") else {
+    public static func run(prompt: String, requestID: String, callerContext: String?, projectPath: String?, uri: String?, surface: String? = nil, model: String? = nil, effort: String? = nil, independentReview: Bool = false, approval: AutoHandoffs.Approval? = nil, waitSeconds: Int = 15, onProgress: ((Int, Int) -> Void)? = nil) throws -> AntigravityTurnStatus {
+        guard (approval == nil || independentReview), !independentReview || (uri == nil && (surface ?? "desktop") == "desktop") else {
             throw SourceError.unavailable("Start an independent review in a new desktop conversation.")
         }
         let prompt = try independentReview ? IndependentReview.prompt(for: prompt) : prompt
@@ -122,6 +122,7 @@ public enum AntigravityWorkflow {
             let ticket = Ticket(prompt: prompt, root: root, target: target, surface: mode, selection: selection,
                                 independentReview: independentReview ? true : nil)
             let details = (selection?.fingerprint ?? "") + (independentReview ? "\0independent_review" : "")
+                + (approval == nil ? "" : "\0propose_review")
             let fingerprint = digest((target ?? "create") + "\0" + root + "\0" + prompt + details)
             if legacy {
                 guard try String(contentsOf: key, encoding: .utf8) == fingerprint else {
@@ -129,6 +130,7 @@ public enum AntigravityWorkflow {
                 }
             } else {
                 try IndependentReview.checkCaller(source.link.absoluteString)
+                try AutoHandoffs.authorize(approval, caller: source, path: root, request: request, job: job)
                 try Data(fingerprint.utf8).write(to: key, options: .atomic)
             }
             if stored != mode { try Data(mode.utf8).write(to: surfaceFile, options: .atomic) }
@@ -241,7 +243,7 @@ public enum AntigravityWorkflow {
         }
     }
 
-    private static func connectedDesktopProject(for root: String) throws -> String {
+    static func connectedDesktopProject(for root: String) throws -> String {
         let projects = AntigravitySource.projectPaths(at: agyRoot).filter { $0.value.contains(root) }
         let connected = DesktopAgentTurn.configuredProjects().intersection(projects.keys)
         guard connected.count == 1, let project = connected.first else {

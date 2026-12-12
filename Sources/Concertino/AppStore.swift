@@ -73,6 +73,7 @@ final class AppStore: ObservableObject {
     @Published var isFullScreen = false
     @Published private(set) var desktopConnections: [String: DesktopProjectConnection] = [:]
     @Published private(set) var projectLinks: [String: ProjectLinkStatus] = [:]
+    @Published private(set) var autoHandoffs: AutoHandoffs
     @Published private(set) var pendingConnections: [String: ProjectConnectionAction] = [:]
     @Published private(set) var connectionErrors: [String: String] = [:]
     private var connectionRead = 0
@@ -111,6 +112,7 @@ final class AppStore: ObservableObject {
     init(defaults: UserDefaults = SessionLinks.preferences) {
         self.defaults = defaults
         linkPreferences = SessionLinkPreferences(defaults: defaults)
+        autoHandoffs = AutoHandoffs(in: defaults)
         appearance = defaults.string(forKey: "interfaceAppearance").flatMap(AppAppearance.init(rawValue:)) ?? .system
         language = defaults.string(forKey: "interfaceLanguage").flatMap(AppLanguage.init(rawValue:)) ?? .english
         let home = ProcessInfo.processInfo.environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
@@ -382,6 +384,18 @@ final class AppStore: ObservableObject {
         if errors != connectionErrors { connectionErrors = errors }
     }
 
+    func setAutoHandoffs(_ enabled: Bool, path: String, project: String) {
+        if enabled {
+            guard desktopConnections[path] == .connected(project), projectLinks[path] == .connected,
+                  pendingConnections[path] == nil else { return }
+        }
+        do {
+            try autoHandoffs.set(enabled, path: path, project: project, in: defaults)
+        } catch {
+            alert = language.text("Could not save the handoff setting.")
+        }
+    }
+
     func setDesktopConnection(_ enabled: Bool, path: String, id: String?) async {
         guard pendingConnections[path] == nil else { return }
         pendingConnections[path] = enabled ? .connect : .disconnect
@@ -392,6 +406,7 @@ final class AppStore: ObservableObject {
             try await Task.detached(priority: .userInitiated) {
                 try DesktopProjectConnection.setEnabled(enabled, path: path, id: id, helper: helper)
             }.value
+            if !enabled, let id { setAutoHandoffs(false, path: path, project: id) }
         } catch {
             let summary = language.text(enabled ? "Could not connect %@." : "Could not disconnect %@.", displayPath(path))
             connectionErrors[path] = error.localizedDescription

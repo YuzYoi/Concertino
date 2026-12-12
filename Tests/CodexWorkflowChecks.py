@@ -4,6 +4,7 @@ import json
 import os
 import plistlib
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
@@ -75,7 +76,7 @@ def fake_app_server():
                 (home / "drop-create-reply").unlink()
                 return
             assert state is None and Path(params["cwd"]).samefile(project) and params["projectId"] == "codex-project", (state, params, project)
-            assert params.get("model") == "fixture-model"
+            assert params.get("model") == (None if os.environ.get("FIXTURE_AUTO_REVIEW") else "fixture-model")
             state = {"id": str(uuid.uuid4()), "cwd": str(project), "projectId": "codex-project", "turns": []}
             record("session_meta", {"id": state["id"], "cwd": str(project)})
             persist()
@@ -142,7 +143,10 @@ def fake_app_server():
                 for role, body in [("user", prompt), ("assistant", answer)]:
                     record("response_item", {"type": "message", "role": role, "content": [{"type": "text", "text": body}]})
                 state["turns"].append(turn)
-                state.setdefault("efforts", []).append(params["effort"])
+                if os.environ.get("FIXTURE_AUTO_REVIEW"):
+                    assert "effort" not in params
+                else:
+                    state.setdefault("efforts", []).append(params["effort"])
                 persist()
                 result = {"turn": {"id": turn["id"], "status": "inProgress", "items": []}}
                 event = {"method": "turn/completed", "params": {"threadId": state["id"], "turn": dict(turn, items=[])}}
@@ -245,6 +249,25 @@ def check_reverse(exe, env, home, project, source_uri):
     marker = "CX-" + uuid.uuid4().hex[:8]
     args = {"request_id": str(uuid.uuid4()), "caller_context": context, "model": "fixture-model",
             "effort": "low", "prompt": "Remember " + marker, "wait_seconds": 5}
+    # A summary may keep the old workspace URI even after Desktop removes the
+    # original. The enabled preference and a sidecar copy cannot authorize a turn.
+    summaries = home / ".gemini/antigravity/conversation_summaries.db"
+    with sqlite3.connect(summaries) as db:
+        owner, uris = db.execute("SELECT project_id, workspace_uris FROM conversation_summaries WHERE conversation_id=?",
+                                 (source_id,)).fetchone()
+        db.execute("UPDATE conversation_summaries SET workspace_uris=? WHERE conversation_id=?",
+                   (json.dumps([project.as_uri()]), source_id))
+    projects = home / ".gemini/config/projects"
+    original = projects / (owner + ".json")
+    saved = original.read_bytes()
+    copy_id = str(uuid.uuid4())
+    (projects / (copy_id + ".json")).write_text(json.dumps(dict(json.loads(saved), id=copy_id)))
+    original.unlink()
+    assert "Connect this Antigravity" in call(create, args, expected_error=True)
+    assert not (home / "thread-start-attempted").exists()
+    original.write_bytes(saved)
+    with sqlite3.connect(summaries) as db:
+        db.execute("UPDATE conversation_summaries SET workspace_uris=? WHERE conversation_id=?", (uris, source_id))
     for changed in ({"caller_context": source_id + "." + str(uuid.uuid4())}, {"project_path": str(home)},
                     {"model": "absent-model"}, {"effort": "unsupported"}):
         call(create, dict(args, request_id=str(uuid.uuid4()), **changed), expected_error=True)

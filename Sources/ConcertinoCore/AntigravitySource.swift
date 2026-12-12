@@ -111,6 +111,16 @@ enum AntigravitySource {
         }
         let permissionGrants: Grants?
         let projectResources: Resources?
+        // Desktop can create a second project when it discovers a sidecar. The
+        // original may carry the same sidecar ID, but its own ID matches the suffix.
+        var automationCopyOwner: String? {
+            let prefix = "concertino-"
+            guard let name = sidecar?.sidecarId, name.hasPrefix(prefix),
+                  let owner = UUID(uuidString: String(name.dropFirst(prefix.count))),
+                  owner != UUID(uuidString: id) else { return nil }
+            return owner.uuidString.lowercased()
+        }
+
         var folders: [String] {
             (projectResources?.resources ?? []).compactMap { canonicalRoot($0.folderUri ?? $0.gitFolder?.folderUri ?? "") }
         }
@@ -127,7 +137,8 @@ enum AntigravitySource {
 
     static func projectPaths(at root: URL, includeSidecars: Bool = true) -> [String: [String]] {
         folderProjects(at: root).reduce(into: [:]) { paths, project in
-            if includeSidecars || project.sidecar == nil { paths[project.id] = project.folders }
+            guard project.automationCopyOwner == nil, includeSidecars || project.sidecar == nil else { return }
+            paths[project.id] = project.folders
         }
     }
 

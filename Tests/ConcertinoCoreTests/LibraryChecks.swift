@@ -1100,6 +1100,13 @@ private enum LibraryChecks {
                   missing.projects.flatMap(\.sessions).allSatisfy { $0.uuid != two } &&
                   missing.searchSessions(two).isEmpty && missing.profiles[.antigravity]?.sessions == 0,
                   "a remaining summary alone must not keep a deleted conversation in the library")
+        let sharedPath = library.projects[0].path
+        let onlyAntigravity: [String: Set<Agent>] = [sharedPath: [.antigravity]]
+        try check(groupProjects([], registered: onlyAntigravity).isEmpty &&
+                  groupProjects(missing.sessions, registered: onlyAntigravity).isEmpty,
+                  "neither a stale registration nor another agent's unregistered chat should create an empty project")
+        try check(missing.projects.first?.agents == [.codex, .antigravity] && missing.projects.first?.sessions.count == 1,
+                  "a shared project with a chat on just one side must retain both agents for handoffs")
         try check(missing.profiles[.antigravity]?.issues == ["Missing local usage files for 1 recent sessions."],
                   "surface recent usage files that the index still references")
         let incomplete = await scanner.tokenActivity(for: .antigravity, in: missing)
@@ -1109,12 +1116,26 @@ private enum LibraryChecks {
         let synced = await scanner.scan(now: now)
         try check(synced.searchSessions(two).count == 1 && synced.profiles[.antigravity]?.issues.isEmpty == true,
                   "a transcript arriving after the summary restores the chat and its usage on rescan")
+        try check(groupProjects(synced.sessions, registered: onlyAntigravity).first?.sessions.map(\.uuid) == [two],
+                  "a project must reappear when its only chat arrives, even if it is archived")
         try fm.removeItem(at: registration)
+        let owner = UUID().uuidString.lowercased(), copyID = UUID().uuidString.lowercased()
+        let copyFile = projectsDir.appendingPathComponent(copyID + ".json")
+        let copy: [String: Any] = ["id": copyID, "sidecar": ["sidecarId": "concertino-" + owner],
+                                   "projectResources": ["resources": [["gitFolder": ["folderUri": folder.absoluteString]]]]]
+        let copyData = try JSONSerialization.data(withJSONObject: copy)
+        try copyData.write(to: copyFile)
         let oneRegistered = await scanner.scan(now: now)
-        try check(oneRegistered.projects.first?.agents == [.codex] && oneRegistered.projects.first?.sessions.count == 1, "removed Antigravity registration must not be restored by its conversations")
+        try check(oneRegistered.projects.first?.agents == [.codex] && oneRegistered.projects.first?.sessions.count == 1,
+                  "an automation copy cannot turn a Codex folder into a shared project after Antigravity removes it")
+        try check(AntigravitySource.projectPaths(at: ag)[copyID] == nil,
+                  "a leftover automation ID cannot be used for a handoff")
         try database(codex.deletingLastPathComponent().appendingPathComponent("state_5.sqlite"), "DELETE FROM projects;")
         let removed = await scanner.scan(now: now)
         try check(removed.projects.isEmpty && removed.sessions.count == 2 && removed.profiles[.codex]?.events.isEmpty == false, "removed projects stay hidden even while directory, orphan roots and historical sessions remain")
+        let remainingCopy = try Data(contentsOf: copyFile)
+        try check(remainingCopy == copyData, "scanning must leave Antigravity's automation records untouched")
+        try fm.removeItem(at: copyFile)
 
         let otherLog = codex.appendingPathComponent("other.jsonl")
         try database(codex.deletingLastPathComponent().appendingPathComponent("state_5.sqlite"), """
@@ -1575,23 +1596,35 @@ private enum LibraryChecks {
     }
 
     static func projectConnectionTargets() throws {
-        let root = FileManager.default.temporaryDirectory
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = home.appendingPathComponent("antigravity")
+        let projects = home.appendingPathComponent("config/projects")
+        try FileManager.default.createDirectory(at: projects, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
         let nativeID = UUID().uuidString.lowercased()
-        func project(_ id: String, sidecar: String? = nil) throws -> AntigravitySource.FolderConfig {
-            var record: [String: Any] = ["id": id]
+        func project(_ id: String, sidecar: String? = nil, folder: URL? = nil) throws -> AntigravitySource.FolderConfig {
+            var record: [String: Any] = ["id": id, "projectResources": ["resources": [["folderUri": (folder ?? home).absoluteString]]]]
             if let sidecar { record["sidecar"] = ["sidecarId": sidecar] }
             return try JSONDecoder().decode(AntigravitySource.FolderConfig.self, from: JSONSerialization.data(withJSONObject: record))
         }
-        func resolve(_ matches: [AntigravitySource.FolderConfig]) -> DesktopProjectConnection {
-            DesktopProjectConnection.resolve(matches, enabled: [], root: root, revision: nil)
+        func resolve(_ records: [AntigravitySource.FolderConfig], enabled: Set<String> = []) -> DesktopProjectConnection {
+            DesktopProjectConnection.resolve(records, paths: [home.path], enabled: enabled, root: root, revision: nil)[home.path]!
         }
         let leftover = try project(UUID().uuidString.lowercased(), sidecar: "concertino-" + nativeID)
         let native = try project(nativeID)
         let foreign = try project(UUID().uuidString.lowercased(), sidecar: "another-automation")
-        try check(resolve([leftover]) == .recoverable(nativeID), "recover the original desktop project ID from its automation")
-        try check(resolve([leftover, leftover]) == .conflict, "ambiguous copies do not trigger project recovery")
+        try check(resolve([leftover]) == .missing && resolve([leftover, leftover]) == .missing,
+                  "a deleted or disabled connection leaves no project to restore from automation alone")
+        try check(resolve([leftover], enabled: [leftover.id]) == .missing,
+                  "an enabled copy is not a binding to its original project")
+        try check(resolve([leftover], enabled: [nativeID]) == .recoverable(nativeID),
+                  "an explicitly enabled original may still be recovered on Connect")
+        try check(resolve([leftover, leftover], enabled: [nativeID]) == .conflict, "ambiguous copies do not trigger project recovery")
+        let elsewhere = try project(UUID().uuidString.lowercased(), sidecar: "concertino-" + nativeID, folder: root)
+        try check(resolve([leftover, elsewhere], enabled: [nativeID]) == .conflict,
+                  "copies of the same automation in different folders must also block recovery")
         try check(resolve([]) == .missing && resolve([foreign]) == .conflict, "distinguish missing projects from existing automation owners")
-        for state in [resolve([]), resolve([foreign])] {
+        for state in [resolve([]), resolve([leftover]), resolve([foreign])] {
             do {
                 _ = try state.connectionTarget()
                 throw CheckFailed("an unavailable Connect action must explain the issue")
@@ -1602,7 +1635,13 @@ private enum LibraryChecks {
         let target = try resolve([leftover, native]).connectionTarget()
         try check(target == nativeID, "retry after adding the folder connects to its native project")
         let secondNative = try project(UUID().uuidString.lowercased())
+        try check(resolve([leftover, secondNative]) == .available(secondNative.id),
+                  "re-adding this folder under another ID supersedes the old automation copy")
         try check(resolve([native, secondNative]) == .conflict, "never guess between two matching projects")
+        let ownerFile = projects.appendingPathComponent(nativeID + ".json")
+        try Data("{}".utf8).write(to: ownerFile)
+        try check(resolve([leftover], enabled: [nativeID]) == .missing,
+                  "a moved or unreadable original must never be restored at the old folder")
     }
 
     static func projectDisconnect() throws {

@@ -137,7 +137,7 @@ struct LibrarySearchField: View {
                     .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(lang.text("Clear search"))
             }
         }.font(.system(size: 12.5))
-            .padding(.horizontal, 10).frame(height: 30).help(lang.text(label))
+            .padding(.horizontal, 10).frame(height: DesignTokens.iconButtonSize).help(lang.text(label))
         field
             .background { FieldSurface() }
             .overlay {

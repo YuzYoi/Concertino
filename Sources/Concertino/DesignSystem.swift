@@ -20,6 +20,7 @@ enum DesignTokens {
     static let controlRadius: CGFloat = 8
 
     static let iconButtonSize: CGFloat = 30
+    static let sessionMetadataHeight: CGFloat = 24
     static let headerIconSize: CGFloat = 13.5
     static let railSymbolSize: CGFloat = 14.5
     static let railAgentSize: CGFloat = 15.5
@@ -277,6 +278,7 @@ struct InlineActionStyle: ButtonStyle {
     @ViewState private var hovered = false
     var appearance: Appearance = .plain
     var inset: CGFloat = 6
+    var minimumHeight: CGFloat?
 
     func makeBody(configuration: Configuration) -> some View {
         let active = enabled && (hovered || configuration.isPressed)
@@ -286,7 +288,7 @@ struct InlineActionStyle: ButtonStyle {
         return configuration.label
             .foregroundStyle(prominent ? Color.white : Color.primary)
             .padding(.horizontal, inset)
-            .frame(minWidth: 28, minHeight: appearance == .plain ? 26 : 30)
+            .frame(minWidth: 28, minHeight: minimumHeight ?? (appearance == .plain ? 26 : 30))
             .contentShape(Capsule())
             .background {
                 Capsule()
@@ -424,7 +426,7 @@ struct ProjectBentoTile: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: project.name)
                         .font(.callout.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-                    Text(lang.text("%@ active", lang.number(activeCount)))
+                    Text(lang.sessionCount(activeCount))
                         .font(.caption2).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                 }
             }
@@ -538,7 +540,7 @@ struct QuotaRingTile: View {
 struct SevenDayBarChart: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let activity: TokenActivity
+    let activity: TokenActivity?
     let tint: Color
     var barWidth: CGFloat? = 11
     var maxHeight: CGFloat = 30
@@ -550,8 +552,10 @@ struct SevenDayBarChart: View {
     @ViewState private var selectedIndex: Int?
 
     var body: some View {
-        let days = Array(activity.dates.filter { $0 <= activity.today }.suffix(7))
-        let values = days.map { activity.tokens[$0, default: 0] }
+        let days = activity.map { history in
+            Array(history.dates.filter { $0 <= history.today }.suffix(7))
+        } ?? []
+        let values = days.map { activity?.tokens[$0] ?? 0 }
         let total = max(1, values.reduce(0, +))
         let peak = max(1, values.max() ?? 1)
         let activeIndex = hoveredIndex ?? selectedIndex
@@ -575,7 +579,7 @@ struct SevenDayBarChart: View {
                             }
                         }
                     } else {
-                        Text(lang.text("Last 7 Days")).foregroundStyle(.secondary)
+                        Text(lang.text(activity == nil ? "Reading history…" : "Last 7 Days")).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
                 }
