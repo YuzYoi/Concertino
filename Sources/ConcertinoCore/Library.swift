@@ -174,6 +174,7 @@ public struct Profile: Sendable {
     public var modelTokens: [String: Int] = [:]
     public var hourlyTokens: [Int] = Array(repeating: 0, count: 24)
     var usageIndexIncomplete = false
+    var missingTranscriptDates: [Date] = []
     private var incompleteUsage: [ClosedRange<Date>] = []
 
     mutating func markIncompleteUsage(from start: Date?, through end: Date) {

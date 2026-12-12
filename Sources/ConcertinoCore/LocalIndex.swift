@@ -82,6 +82,12 @@ public actor LocalIndex {
                         missingRecent += 1
                         profile.markIncompleteUsage(from: session.created ?? session.updated, through: session.updated)
                     }
+                    // Desktop and CLI summaries can outlive both copies of the transcript.
+                    // Body selection already checked the mirror. Keep only the gap for the calendar.
+                    if agent == .antigravity, !FileManager.default.fileExists(atPath: session.sourceFile.path) {
+                        profile.missingTranscriptDates.append(session.updated)
+                        continue
+                    }
                     library.sessions.append(session)
                     continue
                 }
@@ -150,7 +156,7 @@ public actor LocalIndex {
             profile.quotas = agent == .codex ? Array(combined.quotas.values) : loadedAGQuotas
             if agent == .codex { profile.quotaReportDate = combined.latestQuotaReport }
             profile.unattributed = combined.unattributed
-            profile.sessions = index.sessions.filter { !$0.isChild }.count
+            profile.sessions = library.sessions.lazy.filter { $0.agent == agent && !$0.isChild }.count
             profile.topSessions = Array(sessionSummaries.sorted { $0.tokens > $1.tokens }.prefix(5))
             profile.projectTokens = projectTokens
             profile.breakdown = breakdown
@@ -167,9 +173,11 @@ public actor LocalIndex {
     public func tokenActivity(for agent: Agent, in library: Library, calendar: Calendar = .current,
                               progress: @Sendable (TokenActivity) async -> Void = { _ in }) async -> TokenActivity {
         let sessions = library.sessions.filter { $0.agent == agent }
-        let earliest = sessions.lazy.map { $0.created ?? $0.updated }
+        let missingDates = library.profiles[agent]?.missingTranscriptDates ?? []
+        let earliest = (sessions.map { $0.created ?? $0.updated } + missingDates).lazy
             .filter { $0.timeIntervalSince1970 > 0 }.min()
         var result = TokenActivity(asOf: library.refreshed, calendar: calendar, earliestRecord: earliest)
+        for date in missingDates { result.markIncomplete(from: date, through: date) }
         if library.profiles[agent]?.available != true || library.profiles[agent]?.usageIndexIncomplete == true {
             result.markIncomplete(from: nil, through: result.today)
         }

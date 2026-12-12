@@ -926,13 +926,22 @@ private enum LibraryChecks {
             try check(history.tokens[earlyRequestDay] == 45 && history.tokens.values.reduce(0, +) == 200 &&
                       history.dates.contains(earlyRequestDay), "old Antigravity events extend history on fresh and cached reads")
         }
-        try fm.removeItem(at: agFile)
+        let heldBody = home.appendingPathComponent("held.db")
+        try fm.moveItem(at: agFile, to: heldBody)
         let missing = await scanner.scan(now: now)
+        try check(missing.sessions.allSatisfy { $0.uuid != two } &&
+                  missing.projects.flatMap(\.sessions).allSatisfy { $0.uuid != two } &&
+                  missing.searchSessions(two).isEmpty && missing.profiles[.antigravity]?.sessions == 0,
+                  "a remaining summary alone must not keep a deleted conversation in the library")
         try check(missing.profiles[.antigravity]?.issues == ["Missing local usage files for 1 recent sessions."],
                   "surface recent usage files that the index still references")
         let incomplete = await scanner.tokenActivity(for: .antigravity, in: missing)
         try check(incomplete.coverage(on: incomplete.today) == .incomplete && incomplete.tokens.isEmpty,
                   "show missing records as incomplete without adding estimated usage")
+        try fm.moveItem(at: heldBody, to: agFile)
+        let synced = await scanner.scan(now: now)
+        try check(synced.searchSessions(two).count == 1 && synced.profiles[.antigravity]?.issues.isEmpty == true,
+                  "a transcript arriving after the summary restores the chat and its usage on rescan")
         try fm.removeItem(at: registration)
         let oneRegistered = await scanner.scan(now: now)
         try check(oneRegistered.projects.first?.agents == [.codex] && oneRegistered.projects.first?.sessions.count == 1, "removed Antigravity registration must not be restored by its conversations")
@@ -1003,8 +1012,25 @@ private enum LibraryChecks {
             CREATE TABLE steps (idx INTEGER PRIMARY KEY, metadata BLOB, step_payload BLOB);
             INSERT INTO steps VALUES (0,NULL,\(blob(user))),(1,NULL,\(blob(response)));
             """)
+        let cliOnlyFile = cliFiles.appendingPathComponent(cliOnlyID + ".db")
+        try fm.copyItem(at: cliFiles.appendingPathComponent(mirroredCLI + ".db"), to: cliOnlyFile)
+        let desktopFile = agFiles.appendingPathComponent(desktopUntitled + ".db")
+        try fm.copyItem(at: cliOnlyFile, to: desktopFile)
+        let ghost = UUID().uuidString.lowercased()
+        try database(cliIndex, """
+            INSERT INTO conversation_summaries VALUES ('\(ghost)','Stale mirror',\(sqlString(uri)),'2026-01-02','project A','antigravity');
+            """)
         let mixed = await scanner.scan(now: now)
         let projectSessions = mixed.projects.first { $0.path == canonicalRoot(folder.path) }?.sessions ?? []
+        try check(!projectSessions.contains { $0.uuid == ghost } && mixed.searchSessions("Stale mirror").isEmpty &&
+                  !mixed.recentSessions(for: .antigravity).contains { $0.uuid == ghost },
+                  "a desktop conversation left only in the CLI summary index is not a readable chat")
+        let arrivingMirror = cliFiles.appendingPathComponent(ghost + ".db")
+        try fm.copyItem(at: cliOnlyFile, to: arrivingMirror)
+        let recovered = await scanner.scan(now: now)
+        try check(recovered.searchSessions(ghost).map(\.sourceFile) == [arrivingMirror] &&
+                  recovered.searchSessions(ghost).first?.isAntigravityCLI == false,
+                  "a restored mirror is usable even with no native body or native summary")
         let visible = Set(projectSessions.filter(SessionFilter().matches).map(\.uuid))
         try check(visible.contains(desktopUntitled) && visible.isDisjoint(with: [mirroredCLI, cliOnlyID]),
                   "project defaults show native Desktop conversations, even untitled or mirrored into a newer CLI index")
