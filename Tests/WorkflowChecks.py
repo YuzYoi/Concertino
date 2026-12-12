@@ -318,7 +318,6 @@ def check(bundle, home):
     root.mkdir()
     with sqlite3.connect(root / "conversation_summaries.db") as db:
         db.execute("CREATE TABLE conversation_summaries (conversation_id, title, workspace_uris, last_modified_time, project_id, app_data_dir)")
-        db.execute("INSERT INTO conversation_summaries VALUES (?, 'fixture', '[]', datetime('now'), 'fixture-project', 'antigravity-cli')", (target,))
 
     def rpc(name, arguments, environment=env):
         frame = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
@@ -353,6 +352,12 @@ def check(bundle, home):
     assert rpc(create, args, shared)["isError"]
     assert rpc(create, dict(args, caller_context=context), dict(env, CODEX_THREAD_ID=str(uuid.uuid4())))["isError"]
     (home / "finish").touch()
+    # The CLI can return a new ID before its project index becomes readable.
+    # Retrying that original creation must still establish the first link once.
+    delayed = rpc(create, dict(args, wait_seconds=6))
+    assert delayed.get("isError") and "has not indexed" in delayed["content"][0]["text"], delayed
+    with sqlite3.connect(root / "conversation_summaries.db") as db:
+        db.execute("INSERT INTO conversation_summaries VALUES (?, 'fixture', '[]', datetime('now'), 'fixture-project', 'antigravity-cli')", (target,))
 
     def status(name, arguments, expected, wait_seconds=5):
         reply = rpc(name, dict(arguments, wait_seconds=wait_seconds))
@@ -397,6 +402,15 @@ def check(bundle, home):
     append_cli_message(body, args["prompt"], user=True)
     append_cli_message(body, "intermediate output", user=False)
     status(create, args, "syncing")
+    assert not linked_to_caller(uri), "a polling worker restored a revoked link"
+    # An in-flight CLI conversation from an earlier release has no initial-link
+    # marker. A still-open older MCP transport clears syncing before the worker runs.
+    jobs = home / "Library/Application Support" / domain / "AgentTurns/Requests" / owner
+    original = jobs / args["request_id"]
+    (original / "initial-link").unlink()
+    (original / "syncing").unlink()
+    status(create, args, "syncing")
+    assert not linked_to_caller(uri), "an upgrade restored a revoked link while awaiting CLI history"
     append_cli_message(body, "first answer", user=False)
     completed = rpc(create, dict(args, wait_seconds=10, caller_context=context), shared)
     assert not completed.get("isError"), completed
@@ -408,6 +422,20 @@ def check(bundle, home):
     direct_reply(first_cli_turn, 2, "first answer")
     assert (home / "launches").read_text().splitlines() == ["one turn"]
     assert not linked_to_caller(uri), "CLI transcript recovery undid a manual unlink"
+    # A CLI run with a readable reply but no terminal event has no chat-level
+    # sync file either. Recreate the state left after an older host removed its
+    # cli-unconfirmed status, using the same input in a separate request directory.
+    replay = dict(args, request_id=str(uuid.uuid4()))
+    legacy_job = jobs / replay["request_id"]
+    legacy_job.mkdir()
+    for name in ("input", "surface", "dispatch-surface"):
+        shutil.copy2(original / name, legacy_job / name)
+    (legacy_job / "pending.ndjson").write_text(json.dumps({
+        "event": "init", "conversation_id": target, "init": {"cwd": str(project)}}) + "\n")
+    observed = status(create, replay, "delivery_unconfirmed")
+    assert observed["reply_ref"] == first_cli_turn["reply_ref"]
+    assert not linked_to_caller(uri), "an upgrade restored a revoked link without a terminal event"
+    assert (home / "launches").read_text().splitlines() == ["one turn"]
     set_fixture_link(uri, True)
     # Repeat the same prompt: an old answer must never complete the new turn.
     follow = "continue_antigravity_session"

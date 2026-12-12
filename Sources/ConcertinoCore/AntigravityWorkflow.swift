@@ -126,10 +126,6 @@ public enum AntigravityWorkflow {
             let prior = try? JSONDecoder().decode(AntigravityTurn.self, from: Data(contentsOf: unconfirmed))
             try AgentTurnWorker.start(ticket: ticket, job: job, owner: source.uuid, request: request, command: "--antigravity-turn-worker") {
                 if mode == "desktop" { _ = try desktopProject(for: ticket, job: job, owner: source.uuid, request: request) }
-                // Earlier CLI workers linked the chat before publishing either of these states.
-                if mode == "cli", target == nil, prior != nil || fm.fileExists(atPath: job.appendingPathComponent("syncing").path) {
-                    try recordInitialLink(in: job)
-                }
                 if fm.fileExists(atPath: unconfirmed.path) { try fm.removeItem(at: unconfirmed) }
             }
             return (mode, prior)
@@ -299,21 +295,24 @@ public enum AntigravityWorkflow {
         }
     }
 
-    private static func recordInitialLink(in job: URL) throws {
+    private static let pendingLink = Data("pending".utf8)
+
+    private static func prepareInitialLink(in job: URL) throws {
         let marker = job.appendingPathComponent("initial-link")
-        if !fm.fileExists(atPath: marker.path) { try Data().write(to: marker, options: .atomic) }
+        if !fm.fileExists(atPath: marker.path) { try pendingLink.write(to: marker, options: .atomic) }
     }
 
-    // Only the initial worker for a newly created conversation can publish its
-    // pair. A later poll can finish the receipt, but must respect a manual unlink.
+    // A pre-upgrade MCP host can remove syncing and cli-unconfirmed before starting
+    // this worker. Only a reserved first link may be published. No marker on a
+    // replay, or an empty marker from a completed attempt, preserves any unlink.
     private static func linkCreatedChat(_ agent: Session, to source: Session, job: URL) throws {
         let marker = job.appendingPathComponent("initial-link")
-        guard !fm.fileExists(atPath: marker.path) else { return }
-        try recordInitialLink(in: job)
+        guard fm.fileExists(atPath: marker.path), try Data(contentsOf: marker) == pendingLink else { return }
+        try Data().write(to: marker, options: .atomic)
         do {
             try SessionLinks.set(true, pair: SessionPair(source.id, agent.id), sessions: [source, agent], in: SessionLinks.preferences)
         } catch {
-            try? fm.removeItem(at: marker)
+            try? pendingLink.write(to: marker, options: .atomic)
             throw error
         }
     }
@@ -491,6 +490,7 @@ public enum AntigravityWorkflow {
                     else { reply = nil }
                     let ended = input.map { transcript.endedInputs.contains(delta[$0].id) } == true
                     if ticket.target == nil, confirmed == nil, reply != nil || ended {
+                        try prepareInitialLink(in: job)
                         try linkCreatedChat(agent, to: source, job: job)
                     }
                     if let reply {
@@ -708,6 +708,7 @@ public enum AntigravityWorkflow {
                         args = try matchingProject(root).map { ["--project", $0] } ?? ["--new-project"]
                     }
                     sender = try SessionLinks.dispatch(from: source.uuid, to: target) {
+                        if target == nil { try prepareInitialLink(in: job) }
                         try Data("cli".utf8).write(to: job.appendingPathComponent("dispatch-surface"), options: .atomic)
                         return try launch(prompt, args: args + (ticket.selection?.cliFlags ?? []), root: root, log: log)
                     }
