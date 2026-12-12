@@ -34,7 +34,7 @@ struct ProfileView: View {
                         }
                     }
 
-                    // Row 1: Hero Token Rhythm + Usage Windows (with Burn Pace)
+                    // Row 1: Token rhythm and remaining quota
                     bentoRow {
                         tokenMetricsCard(profile, now: now, tint: tint)
                     } right: {
@@ -114,16 +114,16 @@ struct ProfileView: View {
             DetailPageTitle(title: agent.name, agent: agent)
             Spacer(minLength: 8)
             if availableWidth >= 520 {
-                SummaryPill(
-                    text: lang.text("%@ sessions  ·  %@ current projects", lang.number(profile.sessions), lang.number(projectCount)),
-                    dot: tint, tint: tint
+                SummaryLabel(
+                    text: "\(lang.sessionCount(profile.sessions))  ·  \(lang.currentProjectCount(projectCount))",
+                    dot: tint
                 )
             }
         }
         .frame(height: 34)
     }
 
-    // MARK: - Row 1: Today/7d Hero + Usage Windows with Burn Pace
+    // MARK: - Row 1: Today/7d and remaining quota
 
     private func tokenMetricsCard(_ profile: Profile, now: Date, tint: Color) -> some View {
         let activity = store.activity[agent]
@@ -151,50 +151,30 @@ struct ProfileView: View {
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
-    static func burnPace(for quotas: [Quota], at now: Date, cached: Bool) -> (label: String, color: Color)? {
-        guard !cached, let quota = quotas.first(where: {
-            $0.observed <= now && !$0.hasEnded(at: now) && $0.resets != nil && [300, 10080].contains($0.minutes)
-        }),
-              let resets = quota.resets else { return nil }
-        let total = Double(quota.minutes) * 60
-        let remaining = max(0, resets.timeIntervalSince(quota.observed))
-        let elapsedFraction = max(0, min(1, 1 - remaining / total))
-        guard elapsedFraction >= 0.05 else { return nil }
-        let ratio = (quota.usedPercent / 100) / elapsedFraction
-        if ratio > 1.15 { return ("Fast pace", AppPalette.amber) }
-        if ratio < 0.75 { return ("Plenty left", AppPalette.emerald) }
-        return ("On pace", AppPalette.cobalt)
-    }
-
     private func usageWindowsCard(tint: Color) -> some View {
         let now = Date()
         let quotas = store.readings(for: agent, at: now)
         let windows = agent.usageWindowMinutes(for: quotas)
         let cached = agent == .antigravity ? !store.geminiReportIsLive : store.codexQuotaRefreshFailed
         let refreshing = (agent == .antigravity && store.refreshingGeminiQuota) || (agent == .codex && store.refreshingCodexQuota)
-        let pace = Self.burnPace(for: quotas, at: now, cached: cached)
+        let displayed = windows.compactMap { minutes in quotas.first { $0.minutes == minutes } }
 
         return SectionCard(accentTint: tint) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     CardIcon(kind: .windows, color: tint)
-                    Text(lang.text("Usage windows")).font(.headline).lineLimit(1)
+                    Text(lang.text("Remaining quota")).font(.headline).lineLimit(1)
                     if refreshing { ProgressView().controlSize(.mini) }
                     Spacer(minLength: 6)
-                    if let pace {
-                        SummaryPill(text: lang.text(pace.label), dot: pace.color, tint: pace.color)
-                    }
                 }
 
                 Spacer(minLength: 0)
 
                 HStack(spacing: 20) {
                     ForEach(windows, id: \.self) { minutes in
-                        let quota = quotas.first(where: { $0.minutes == minutes })
                         QuotaRingTile(
-                            label: quota.flatMap { $0.displayGroup.isEmpty ? nil : "\($0.displayGroup) · \(lang.quotaWindow(minutes))" }
-                                ?? lang.quotaWindow(minutes),
-                            quota: quota, tint: tint, now: now, cached: cached,
+                            label: lang.quotaWindow(minutes),
+                            quota: displayed.first { $0.minutes == minutes }, tint: tint, now: now, cached: cached,
                             diameter: 60, lineWidth: 6.5
                         )
                     }
@@ -203,17 +183,18 @@ struct ProfileView: View {
 
                 Spacer(minLength: 0)
 
-                if let latest = quotas.max(by: { $0.observed < $1.observed }) {
+                if let latest = displayed.max(by: { $0.observed < $1.observed }) {
+                    let recorded = cached || displayed.allSatisfy { $0.hasEnded(at: now) }
                     Hairline()
                     HStack(spacing: 8) {
-                        Text(verbatim: latest.observationLabel(in: lang))
+                        Text(verbatim: latest.displayGroup.isEmpty ? agent.name : latest.displayGroup)
                             .lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 6)
-                        Text(verbatim: latest.remainingLabel(in: lang, at: now, cached: cached))
-                            .fontWeight(.medium).foregroundStyle(.primary.opacity(0.78))
-                            .monospacedDigit().lineLimit(1)
+                        Text(lang.text(recorded ? "Last recorded %@" : "Updated %@", lang.timestamp(latest.observed)))
+                            .monospacedDigit().lineLimit(1).fixedSize(horizontal: true, vertical: false)
                     }
                     .font(.caption).foregroundStyle(.secondary)
+                    .help(latest.observationLabel(in: lang))
                 }
             }
             .frame(maxHeight: .infinity, alignment: .top)
@@ -376,9 +357,9 @@ struct ProfileView: View {
                     Text(lang.text("Token breakdown")).font(.headline).lineLimit(1)
                     Spacer(minLength: 6)
                     if let hitRate = breakdown.cacheHitRate {
-                        SummaryPill(
+                        SummaryLabel(
                             text: lang.text("Cache hit %@", lang.percent(hitRate * 100)),
-                            dot: AppPalette.emerald, tint: AppPalette.emerald
+                            dot: AppPalette.emerald
                         )
                     }
                 }
@@ -463,9 +444,6 @@ struct ProfileView: View {
                             }
                         }
                         .font(.caption2).monospacedDigit().lineLimit(1)
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(Surface.innerTile, in: Capsule())
-                        .overlay { Capsule().strokeBorder(Surface.rule, lineWidth: 0.5) }
                     } else if let peakHour {
                         Text(lang.text("Peak %@", String(format: "%02d:00", peakHour)))
                             .font(.caption).foregroundStyle(.secondary).monospacedDigit()

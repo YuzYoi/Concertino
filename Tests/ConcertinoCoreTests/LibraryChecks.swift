@@ -1944,6 +1944,15 @@ private enum LibraryChecks {
         let paused = AgentTurnMonitor.snapshot(supportDirectory: support, limit: 64).first { $0.requestID == pausedReq }
         try check(paused?.phase == .awaitingRetry && paused?.phase.isActive == false,
                   "an unfinished turn with no observer should wait for a retry")
+        for file in [pausedJob, stoppedJob] {
+            for item in try fm.contentsOfDirectory(at: file, includingPropertiesForKeys: nil) {
+                try fm.setAttributes([.modificationDate: olderDate], ofItemAtPath: item.path)
+            }
+        }
+        let preview = AgentTurnMonitor.snapshot(supportDirectory: support, limit: 3)
+        try check(preview.first?.requestID == activeReq &&
+                  Set(preview.filter(\.phase.needsAttention).map(\.requestID)) == [pausedReq, stoppedReq],
+                  "Older failed and retryable handoffs should precede a burst of completed turns")
         let tomorrow = Date().addingTimeInterval(25 * 3600)
         try check(!AgentTurnMonitor.snapshot(supportDirectory: support, now: tomorrow).contains { $0.requestID == pausedReq },
                   "an orphaned syncing marker must expire from history")

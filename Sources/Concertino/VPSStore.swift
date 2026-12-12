@@ -8,6 +8,8 @@ struct VPSRouteSource: Equatable {
 }
 
 @MainActor final class VPSLiveTraffic: ObservableObject {
+    enum Status { case live, idle, unavailable }
+
     @Published fileprivate(set) var applications: [String: [String: VPSByteRate]]?
     @Published private(set) var profileRevision: VPSRouteProfileRevision?
     @Published private(set) var effectiveHosts: [String: String] = [:]
@@ -15,6 +17,22 @@ struct VPSRouteSource: Equatable {
     private var lastApps: VPSApplicationSnapshot?
     private var lastSockets: VPSSocketSnapshot?
     private var expiry: Task<Void, Never>?
+
+    // The diagram keeps branch names for one missed poll. Do not interpret
+    // those placeholders as a fresh reading of zero traffic.
+    @Published private var hasAppSample = false
+    @Published private var hasSocketSample = false
+
+    func status(for serverID: String, ports: [UInt16], apps: [VPSApplicationRate]?) -> Status {
+        let currentApps = hasAppSample ? apps : nil
+        if currentApps?.contains(where: { !$0.rate.activity.isEmpty }) == true { return .live }
+        let sockets = hasSocketSample ? connections[serverID] : nil
+        let unique = Dictionary(grouping: ports, by: { $0 }).filter { $0.value.count == 1 }.keys
+        if let sockets, !unique.isEmpty {
+            return unique.contains { sockets[$0]?.isEmpty == false } ? .live : .idle
+        }
+        return currentApps == nil ? .unavailable : .idle
+    }
 
     func source(for server: VPSEndpoint) -> VPSRouteSource? {
         guard let host = effectiveHosts[server.id], let profileRevision else { return nil }
@@ -50,11 +68,13 @@ struct VPSRouteSource: Equatable {
         expiry?.cancel()
         expiry = nil
         lastApps = nil
+        if hasAppSample { hasAppSample = false }
         if applications != nil { applications = nil }
     }
 
     func resetConnections() {
         lastSockets = nil
+        if hasSocketSample { hasSocketSample = false }
         if !connections.isEmpty { connections = [:] }
     }
 
@@ -69,6 +89,7 @@ struct VPSRouteSource: Equatable {
             rates = nil
         }
         lastApps = snapshot
+        if hasAppSample != (snapshot != nil) { hasAppSample = snapshot != nil }
         if applications != rates { applications = rates }
     }
 
@@ -87,6 +108,7 @@ struct VPSRouteSource: Equatable {
             next = connections.mapValues { $0.mapValues { _ in .connected } }
         }
         lastSockets = snapshot
+        if hasSocketSample != (snapshot != nil) { hasSocketSample = snapshot != nil }
         if connections != next { connections = next }
     }
 }

@@ -54,9 +54,10 @@
 "Select an agent or project" = "選擇一個代理程式或專案";
 "Today" = "今天";
 "Last 7 Days" = "過去 7 天";
-"%@ sessions  ·  %@ current projects" = "%1$@ 個對話 · %2$@ 個目前專案";
+"%@ current project" = "目前專案 %@ 個";
+"%@ current projects" = "目前專案 %@ 個";
 "No local session index is available for this agent." = "找不到這個代理程式的本機對話索引。";
-"Usage windows" = "額度週期";
+"Remaining quota" = "剩餘額度";
 "5-hour" = "5 小時";
 "Weekly" = "每週";
 "%@ minutes" = "%@ 分鐘";
@@ -184,7 +185,7 @@
 "Could not remove the VPS and its test history." = "無法移除這台 VPS 及其測試記錄。";
 "Remove Configuration Only" = "僅移除設定";
 "You can remove the server from this list and keep its test history." = "你可以從列表中移除這台伺服器，並保留其測試記錄。";
-"Ping loss" = "Ping 封包遺失率";
+"Ping loss" = "Ping 遺失率";
 "Download" = "下載";
 "Upload" = "上傳";
 "Host" = "主機";
@@ -283,7 +284,7 @@
 "Handoffs" = "跨 Agent 協作";
 "%@ active" = "%@ 個進行中";
 "Last 24 hours" = "最近 24 小時";
-"No recent Codex and Antigravity handoffs. Ask either agent in a connected project to start or continue a chat in the other." = "最近暫無 Codex 與 Antigravity 協作記錄。在已連線專案中，可直接讓任一 Agent 在另一端發起或繼續對話。";
+"Ask Codex or Antigravity to continue a task in the other app." = "你可以讓 Codex 或 Antigravity 在另一端繼續目前的任務。";
 "Running · %@s" = "執行中 · %@ 秒";
 "Syncing" = "同步中";
 "Awaiting retry" = "等待重試";
@@ -292,8 +293,10 @@
 "Unconfirmed" = "待確認";
 "Idle" = "閒置";
 "%@ connected" = "%@ 個已連線";
+"%@ linked pair" = "%@ 組已連結";
 "%@ linked pairs" = "%@ 組已連結";
-"%@ sessions" = "%@ 個工作階段";
+"%@ session" = "%@ 個對話";
+"%@ sessions" = "%@ 個對話";
 "Open IP to check" = "開啟 IP 頁面檢測";
 "%@ servers · %@" = "%@ 部伺服器 · %@";
 "No VPS configured" = "尚未設定 VPS";
@@ -325,9 +328,9 @@
 "From %@ to %@" = "從 %@ 到 %@";
 "Hand off this task to %@ in project %@ via Concertino." = "請透過 Concertino 將目前任務交接給 %@（專案：%@）繼續處理。";
 "Handoff prompt copied" = "交接指令已複製";
-"Copy prompt" = "複製交接指令";
+"Copy prompt" = "複製指令";
 "Copy a ready-to-paste handoff prompt" = "複製可直接貼上給 Agent 的交接指令";
-"Connect a project to enable handoffs" = "連接專案以啟用跨 Agent 交接";
+"Connect a project" = "連接專案";
 "Completed · %@s" = "已完成 · %@秒";
 "Open in %@" = "在 %@ 中打開";
 "Clash / VPN" = "Clash / VPN 節點";
@@ -345,3 +348,12 @@
 "Retry" = "重試";
 "Showing messages last read %@." = "目前顯示上次於 %@ 讀取的訊息。";
 "Token breakdown unavailable" = "無可用的 Token 分類明細";
+"Window ended" = "週期已結束";
+"Updated %@" = "更新於 %@";
+"Last recorded %@" = "上次記錄於 %@";
+"Live" = "傳輸中";
+"Testing…" = "測速中…";
+"Monitoring paused" = "監測已暫停";
+"No live data" = "暫無即時資料";
+"Last test" = "上次測速";
+"No tests yet" = "尚未測速";

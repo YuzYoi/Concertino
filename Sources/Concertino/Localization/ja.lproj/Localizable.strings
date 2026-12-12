@@ -54,9 +54,10 @@
 "Select an agent or project" = "エージェントまたはプロジェクトを選択";
 "Today" = "今日";
 "Last 7 Days" = "過去7日間";
-"%@ sessions  ·  %@ current projects" = "%1$@ 件のセッション · 現在のプロジェクト %2$@ 件";
+"%@ current project" = "現在のプロジェクト %@ 件";
+"%@ current projects" = "現在のプロジェクト %@ 件";
 "No local session index is available for this agent." = "このエージェントのローカルセッション索引が見つかりません。";
-"Usage windows" = "利用枠";
+"Remaining quota" = "残りの利用枠";
 "5-hour" = "5時間";
 "Weekly" = "週間";
 "%@ minutes" = "%@分";
@@ -283,7 +284,7 @@
 "Handoffs" = "エージェント連携";
 "%@ active" = "%@ 件実行中";
 "Last 24 hours" = "過去24時間";
-"No recent Codex and Antigravity handoffs. Ask either agent in a connected project to start or continue a chat in the other." = "最近の Codex と Antigravity の連携履歴はありません。接続済みのプロジェクトで、一方のエージェントから他方のチャットを開始・継続できます。";
+"Ask Codex or Antigravity to continue a task in the other app." = "Codex または Antigravity に、もう一方のアプリで作業を続けるよう依頼できます。";
 "Running · %@s" = "実行中 · %@秒";
 "Syncing" = "同期中";
 "Awaiting retry" = "再試行待ち";
@@ -292,7 +293,9 @@
 "Unconfirmed" = "未確認";
 "Idle" = "待機中";
 "%@ connected" = "%@ 件接続済み";
+"%@ linked pair" = "%@ 件の連携ペア";
 "%@ linked pairs" = "%@ 件の連携ペア";
+"%@ session" = "%@ セッション";
 "%@ sessions" = "%@ セッション";
 "Open IP to check" = "IP ページで確認";
 "%@ servers · %@" = "%@ 台のサーバー · %@";
@@ -327,7 +330,7 @@
 "Handoff prompt copied" = "引き継ぎプロンプトをコピーしました";
 "Copy prompt" = "指示をコピー";
 "Copy a ready-to-paste handoff prompt" = "そのまま貼り付けられる引き継ぎ指示をコピー";
-"Connect a project to enable handoffs" = "プロジェクトを接続して引き継ぎを有効化";
+"Connect a project" = "プロジェクトを接続";
 "Completed · %@s" = "完了 · %@秒";
 "Open in %@" = "%@ で開く";
 "Clash / VPN" = "Clash / VPN";
@@ -345,3 +348,12 @@
 "Retry" = "再試行";
 "Showing messages last read %@." = "%@ に最後に読み込んだメッセージを表示しています。";
 "Token breakdown unavailable" = "トークンの内訳を取得できません";
+"Window ended" = "期間終了";
+"Updated %@" = "%@ に更新";
+"Last recorded %@" = "前回の記録 %@";
+"Live" = "通信中";
+"Testing…" = "測定中…";
+"Monitoring paused" = "監視を一時停止中";
+"No live data" = "リアルタイム情報なし";
+"Last test" = "前回の測定";
+"No tests yet" = "未測定";

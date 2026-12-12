@@ -104,8 +104,7 @@ struct NetworkVPSView: View {
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
                     ForEach(store.servers) { server in
                         SectionCard {
-                            VPSPanel(server: server, store: store, visible: visible, connections: traffic.connections[server.id],
-                                     applications: traffic.applications, source: traffic.source(for: server),
+                            VPSPanel(server: server, store: store, traffic: traffic, visible: visible,
                                      edit: { editor = .edit(server) }, remove: { removing = server })
                         }
                     }
@@ -141,10 +140,9 @@ private struct VPSPanel: View {
     @Environment(\.appLanguage) private var lang
     let server: VPSEndpoint
     @ObservedObject var store: VPSStore
+    @ObservedObject var traffic: VPSLiveTraffic
     let visible: Bool
-    let connections: [UInt16: VPSActivity]?
-    let applications: [String: [String: VPSByteRate]]?
-    let source: VPSRouteSource?
+    private var source: VPSRouteSource? { traffic.source(for: server) }
     let edit: () -> Void
     let remove: () -> Void
     private var configured: VPSRoutePlan? { store.cachedRoutes(for: server, source: source) }
@@ -152,15 +150,23 @@ private struct VPSPanel: View {
     var body: some View {
         let testing = store.testing == server.id
         let run = testing ? nil : store.samples[server.id]
-        let plan = testing ? store.currentRoutes : (run?.routePlan ?? configured)
         let diagramPlan = testing ? store.currentRoutes : configured
+        let imported = store.importedRoutes(server, supplementing: diagramPlan)
+        let apps = visible && store.testing == nil ? liveApps : nil
         let ping = testing ? store.currentPing : run?.ping
         let loss = ping?.loss ?? run?.pingLoss
         VStack(alignment: .leading, spacing: 12) {
             NetworkHeading {
                 Text(verbatim: server.name).font(.headline).lineLimit(1).help(server.name)
             } actions: {
-                if testing { ProgressView().controlSize(.small).accessibilityLabel(lang.text("Checking network")) }
+                if testing {
+                    ProgressView().controlSize(.mini).accessibilityHidden(true)
+                    SummaryLabel(text: lang.text("Testing…"))
+                } else if store.testing != nil {
+                    SummaryLabel(text: lang.text("Monitoring paused"))
+                } else if visible {
+                    trafficLabel(imported: imported, apps: apps)
+                }
                 HeaderIconMenu {
                     Button(lang.text("Edit"), action: edit)
                     Button(lang.text("Remove"), role: .destructive, action: remove)
@@ -171,12 +177,51 @@ private struct VPSPanel: View {
                     .accessibilityLabel(lang.text("Server options"))
             }
             VPSRouteDiagram(server: server, plan: diagramPlan,
-                            serverRoutes: store.importedRoutes(server, supplementing: diagramPlan), connections: visible && !testing ? connections : nil,
-                            applicationRates: visible && !testing ? liveApps : nil,
+                            serverRoutes: imported, connections: visible && store.testing == nil ? traffic.connections[server.id] : nil,
+                            applicationRates: apps,
                             showsApplicationOutlets: { if case .ssh = diagramPlan { return false }; return true }(),
-                            lastReadings: run?.routes ?? [], testing: testing, loss: loss, flow: visible && testing ? store.flow : nil)
+                            lastTest: run, testing: testing, loss: loss, flow: visible && testing ? store.flow : nil)
                 .frame(maxWidth: 500)
                 .frame(maxWidth: .infinity, alignment: .center)
+            if case .unavailable = diagramPlan {
+                Text(lang.text("Could not read the proxy route configuration.")).font(.caption).foregroundStyle(.secondary)
+            }
+            Hairline()
+            if let run {
+                HStack {
+                    Text(lang.text("Last test")).font(.callout.weight(.semibold))
+                    Spacer()
+                    Text(lang.timestamp(run.id)).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                }
+            } else if !testing {
+                Text(lang.text("No tests yet")).font(.callout).foregroundStyle(.secondary)
+            }
+            if testing || run != nil {
+                results(plan: testing ? store.currentRoutes : run?.routePlan, run: run, ping: ping, loss: loss)
+            }
+        }
+        .task(id: visible ? source : nil) {
+            guard visible, let source else { return }
+            while !Task.isCancelled {
+                let routes = await store.configuredRoutes(server, source: source)
+                guard !Task.isCancelled, routes.needsRetry else { return }
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+            }
+        }
+    }
+
+    private func trafficLabel(imported: [VPSServerRoute], apps: [VPSApplicationRate]?) -> SummaryLabel {
+        var ports = imported.map(\.port)
+        if case .proxy(let routes, _) = configured { ports += routes.map(\.port) }
+        switch traffic.status(for: server.id, ports: ports, apps: apps) {
+        case .live: return SummaryLabel(text: lang.text("Live"), dot: AppPalette.emerald)
+        case .idle: return SummaryLabel(text: lang.text("Idle"))
+        case .unavailable: return SummaryLabel(text: lang.text("No live data"))
+        }
+    }
+
+    private func results(plan: VPSRoutePlan?, run: VPSSample?, ping: VPSPing?, loss: Double?) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
             HStack {
                 Text(lang.text("Ping loss")).foregroundStyle(.secondary)
                 Text(verbatim: loss.map(lang.percent) ?? "–").monospacedDigit()
@@ -212,28 +257,14 @@ private struct VPSPanel: View {
                     }
                 }
             }.font(.callout).monospacedDigit()
-            if case .unavailable = diagramPlan {
-                Text(lang.text("Could not read the proxy route configuration.")).font(.caption).foregroundStyle(.secondary)
-            } else if let issue = run?.transferIssue {
+            if let issue = run?.transferIssue {
                 Text(lang.text(issue)).font(.caption).foregroundStyle(.secondary)
             }
-            if let run {
-                Text(lang.text("Last checked %@", lang.timestamp(run.id))).font(.caption).foregroundStyle(.secondary)
-            }
         }
-        .task(id: visible ? source : nil) {
-            guard visible, let source else { return }
-            while !Task.isCancelled {
-                let routes = await store.configuredRoutes(server, source: source)
-                guard !Task.isCancelled, routes.needsRetry else { return }
-                do { try await Task.sleep(for: .seconds(15)) } catch { return }
-            }
-        }
-
     }
 
     private var liveApps: [VPSApplicationRate]? {
-        guard let applications, case .proxy(let routes, _) = configured else { return nil }
+        guard let applications = traffic.applications, case .proxy(let routes, _) = configured else { return nil }
         return VPSApplicationRate.matching(Set(routes.map(\.name)), in: applications)
     }
 
@@ -262,9 +293,9 @@ private struct ActiveVPNCard: View {
             HStack(spacing: 8) {
                 CardIcon(kind: .vpn, color: AppPalette.ocean)
                 Text(lang.text("Clash / VPN")).font(.headline).lineLimit(1)
-                SummaryPill(
+                SummaryLabel(
                     text: lang.text("%@ active", lang.number(nodes.count)),
-                    dot: AppPalette.emerald, tint: AppPalette.emerald
+                    dot: AppPalette.emerald
                 )
                 Spacer(minLength: 0)
             }
@@ -285,7 +316,7 @@ private struct ActiveVPNCard: View {
                             .font(.caption.monospacedDigit())
                         }
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
+                            HStack(spacing: 14) {
                                 ForEach(node.apps) { app in
                                     let appName = FileManager.default.displayName(atPath: app.bundlePath)
                                         .replacingOccurrences(of: ".app", with: "")
@@ -294,8 +325,7 @@ private struct ActiveVPNCard: View {
                                             .resizable().frame(width: 14, height: 14)
                                         Text(verbatim: appName).font(.caption2.weight(.medium)).lineLimit(1)
                                     }
-                                    .padding(.horizontal, 7).padding(.vertical, 3.5)
-                                    .background(Surface.card, in: Capsule())
+                                    .padding(.vertical, 2)
                                 }
                             }
                         }

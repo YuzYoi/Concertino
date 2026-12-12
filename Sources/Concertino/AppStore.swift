@@ -553,6 +553,18 @@ extension Agent {
 }
 
 extension Quota {
+    // Pace describes just this window at its observation time.
+    func pace(at now: Date, cached: Bool) -> String? {
+        guard !cached, observed <= now, !hasEnded(at: now), let resets,
+              minutes == 300 || minutes == 10080 else { return nil }
+        let elapsed = 1 - resets.timeIntervalSince(observed) / (Double(minutes) * 60)
+        guard elapsed >= 0.05 else { return nil }
+        let ratio = (usedPercent / 100) / elapsed
+        if ratio > 1.15 { return "Fast pace" }
+        if ratio < 0.75 { return "Plenty left" }
+        return "On pace"
+    }
+
     func remainingLabel(in lang: AppLanguage, at date: Date, cached: Bool) -> String {
         let format = hasEnded(at: date) ? "%@ left (previous window)" : (cached ? "%@ left (last recorded)" : "%@ left")
         return lang.text(format, lang.percent(remainingPercent))

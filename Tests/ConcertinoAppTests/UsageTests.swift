@@ -44,6 +44,10 @@ enum UsageChecks {
 
     @MainActor
     static func sevenDayUsage() throws {
+        let english = AppLanguage.english
+        try expect(english.linkedPairCount(1) == "1 linked pair" && english.linkedPairCount(2) == "2 linked pairs"
+                   && english.sessionCount(1) == "1 session" && english.currentProjectCount(1) == "1 current project",
+                   "Overview and usage summaries should agree with their counts")
         let now = Date()
         var profile = Profile()
         let start = Calendar.current.startOfDay(for: now)
@@ -76,12 +80,15 @@ enum UsageChecks {
 
         let quota = Quota(minutes: 300, usedPercent: 30, resets: now.addingTimeInterval(4 * 3600), observed: now)
         let later = now.addingTimeInterval(2 * 3600)
-        try expect(ProfileView.burnPace(for: [quota], at: now, cached: false)?.label == "Fast pace" &&
-                   ProfileView.burnPace(for: [quota], at: later, cached: false)?.label == "Fast pace",
+        try expect(quota.pace(at: now, cached: false) == "Fast pace" &&
+                   quota.pace(at: later, cached: false) == "Fast pace",
                    "Time alone changed the pace of an unchanged quota observation")
-        try expect(ProfileView.burnPace(for: [quota], at: later, cached: true) == nil &&
-                   ProfileView.burnPace(for: [quota], at: now.addingTimeInterval(5 * 3600), cached: false) == nil,
+        try expect(quota.pace(at: later, cached: true) == nil &&
+                   quota.pace(at: now.addingTimeInterval(5 * 3600), cached: false) == nil,
                    "A cached or expired quota must not imply a live pace")
+        let weekly = Quota(minutes: 10080, usedPercent: 20, resets: now.addingTimeInterval(3 * 86400), observed: now)
+        try expect(weekly.pace(at: now, cached: false) == "Plenty left" && quota.pace(at: now, cached: false) == "Fast pace",
+                   "Each ring should describe the pace of its own window")
         profile.projectTokens = [.chats: 150, .unidentified: 100, .project("/fixture"): 750]
         profile.modelTokens = ["known": 100]
         try expect(profile.recordedWeekTokens == 1000, "Model shares must include tokens without a model or project")

@@ -3,7 +3,7 @@ import ConcertinoCore
 
 struct MCPSettingsSection: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             Text(verbatim: "Concertino MCP").font(.headline)
             ForEach(Agent.allCases, id: \.self) { agent in
                 MCPClientRow(agent: agent)
@@ -107,7 +107,7 @@ private struct MCPClientRow: View {
     var body: some View {
         HStack(spacing: 8) {
             AgentIcon(agent: agent, size: 16)
-            Text(verbatim: agent.name)
+            Text(verbatim: agent.name).lineLimit(1)
             Spacer()
             if let status = connectionStatus {
                 let guide = reconnectGuide
@@ -119,18 +119,19 @@ private struct MCPClientRow: View {
                     showDetails.toggle()
                 } label: {
                     HStack(spacing: 5) {
-                        Circle().fill(status.color).frame(width: 6, height: 6)
+                        Circle().fill(status.color).frame(width: 7, height: 7).accessibilityHidden(true)
                         Text(lang.text(status.title))
                         if guide != nil || (agent == .codex && hook?.issue != nil) {
                             Image(systemName: "info.circle").accessibilityHidden(true)
                         }
                     }
                 }
-                .buttonStyle(.plain).font(.callout).foregroundStyle(.secondary)
+                .buttonStyle(InlineActionStyle()).font(.body).foregroundStyle(.secondary)
+                .padding(.trailing, -5)
                 .accessibilityHint(detail)
                 .popover(isPresented: $showDetails) {
                     Text(detail)
-                        .font(.callout)
+                        .font(.body)
                         .lineLimit(nil)
                         .frame(width: 256, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
@@ -148,8 +149,9 @@ private struct MCPClientRow: View {
                 Button(lang.text(configurationAction), action: configure)
             }
         }
-        .frame(minHeight: 24)
-        .controlSize(.small).buttonBorderShape(.capsule)
+        .font(.body)
+        .frame(minHeight: 28)
+        .controlSize(.regular)
         .task(id: "\(revision)|\(agent == .codex ? hookFolder : "")") {
             var recheck = true
             while !Task.isCancelled {

@@ -54,9 +54,10 @@
 "Select an agent or project" = "选择一个智能体或项目";
 "Today" = "今天";
 "Last 7 Days" = "最近 7 天";
-"%@ sessions  ·  %@ current projects" = "%1$@ 个会话 · %2$@ 个当前项目";
+"%@ current project" = "当前项目 %@ 个";
+"%@ current projects" = "当前项目 %@ 个";
 "No local session index is available for this agent." = "未找到这个智能体的本地会话索引。";
-"Usage windows" = "额度周期";
+"Remaining quota" = "剩余额度";
 "5-hour" = "5 小时";
 "Weekly" = "每周";
 "%@ minutes" = "%@ 分钟";
@@ -283,7 +284,7 @@
 "Handoffs" = "跨 Agent 协作";
 "%@ active" = "%@ 个进行中";
 "Last 24 hours" = "最近 24 小时";
-"No recent Codex and Antigravity handoffs. Ask either agent in a connected project to start or continue a chat in the other." = "最近暂无 Codex 与 Antigravity 协作记录。在已连接项目中，可直接让任一 Agent 在另一端发起或继续对话。";
+"Ask Codex or Antigravity to continue a task in the other app." = "你可以让 Codex 或 Antigravity 在另一端继续当前任务。";
 "Running · %@s" = "运行中 · %@ 秒";
 "Syncing" = "同步中";
 "Awaiting retry" = "等待重试";
@@ -292,7 +293,9 @@
 "Unconfirmed" = "待确认";
 "Idle" = "空闲";
 "%@ connected" = "%@ 个已连接";
+"%@ linked pair" = "%@ 组已关联";
 "%@ linked pairs" = "%@ 组已关联";
+"%@ session" = "%@ 个会话";
 "%@ sessions" = "%@ 个会话";
 "Open IP to check" = "打开 IP 页面检测";
 "%@ servers · %@" = "%@ 台服务器 · %@";
@@ -325,9 +328,9 @@
 "From %@ to %@" = "从 %@ 到 %@";
 "Hand off this task to %@ in project %@ via Concertino." = "请通过 Concertino 将当前任务交接给 %@（项目：%@）继续处理。";
 "Handoff prompt copied" = "交接指令已复制";
-"Copy prompt" = "复制交接指令";
+"Copy prompt" = "复制指令";
 "Copy a ready-to-paste handoff prompt" = "复制可直接粘贴给 Agent 的交接指令";
-"Connect a project to enable handoffs" = "连接项目以启用跨 Agent 交接";
+"Connect a project" = "连接项目";
 "Completed · %@s" = "已完成 · %@秒";
 "Open in %@" = "在 %@ 中打开";
 "Clash / VPN" = "Clash / VPN 节点";
@@ -345,3 +348,12 @@
 "Retry" = "重试";
 "Showing messages last read %@." = "当前显示上次于 %@ 读取的消息。";
 "Token breakdown unavailable" = "无可用的 Token 分类明细";
+"Window ended" = "周期已结束";
+"Updated %@" = "更新于 %@";
+"Last recorded %@" = "上次记录于 %@";
+"Live" = "传输中";
+"Testing…" = "测速中…";
+"Monitoring paused" = "监测已暂停";
+"No live data" = "暂无实时数据";
+"Last test" = "上次测速";
+"No tests yet" = "尚未测速";
