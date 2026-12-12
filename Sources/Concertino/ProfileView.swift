@@ -4,7 +4,6 @@ import ConcertinoCore
 struct ProfileView: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
     let agent: Agent
     var availableWidth: CGFloat = 0
     @EnvironmentObject private var store: AppStore
@@ -154,7 +153,7 @@ struct ProfileView: View {
                             Text(lang.text("Partial"))
                         }
                         Text(verbatim: CombinedUsage.approximateUSD(entry.dollars)).monospacedDigit().foregroundStyle(.primary)
-                    }.font(.caption).foregroundStyle(.secondary)
+                    }.font(.subheadline).foregroundStyle(.secondary)
                 }
             }
             .frame(maxHeight: .infinity, alignment: .top)
@@ -178,8 +177,8 @@ struct ProfileView: View {
                     if refreshing { ProgressView().controlSize(.mini) }
                     Spacer(minLength: 6)
                     CardHelpButton(
-                        symbol: "info", label: lang.text("How the forecast works"),
-                        message: lang.text("The forecast assumes you keep using quota at this window’s average pace.")
+                        label: lang.text("How the forecast works"),
+                        message: lang.text("The first 5% of the window shows a budget. Forecasts then use your average pace.")
                     )
                 }
 
@@ -188,7 +187,7 @@ struct ProfileView: View {
                 HStack(alignment: .top, spacing: 10) {
                     ForEach(windows, id: \.self) { minutes in
                         let quota = displayed.first { $0.minutes == minutes }
-                        VStack(spacing: 8) {
+                        VStack(spacing: 10) {
                             QuotaRingTile(
                                 label: lang.quotaWindow(minutes), quota: quota, tint: tint, now: now,
                                 cached: cached, diameter: 60, lineWidth: 6.5
@@ -214,7 +213,7 @@ struct ProfileView: View {
                         Text(lang.text(recorded ? "Last recorded %@" : "Updated %@", lang.timestamp(latest.observed)))
                             .monospacedDigit().lineLimit(1).fixedSize(horizontal: true, vertical: false)
                     }
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(.secondary)
                     .help(latest.observationLabel(in: lang))
                 }
             }
@@ -277,23 +276,21 @@ struct ProfileView: View {
                                                 }
                                                 Text(lang.text("%@ turns", lang.number(item.summary.turns))).monospacedDigit()
                                             }
-                                            .font(.caption2).foregroundStyle(.secondary)
+                                            .font(.subheadline).foregroundStyle(.secondary)
                                         }
                                         Spacer(minLength: 8)
                                         VStack(alignment: .trailing, spacing: 2) {
                                             Text(verbatim: compactNumber(item.summary.tokens))
                                                 .font(.callout.weight(.semibold)).foregroundStyle(.primary).monospacedDigit()
                                             Text(verbatim: lang.percent(share))
-                                                .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
+                                                .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
                                         }
                                     }
                                     proportionBar(ratio: ratio, tint: tint)
                                 }
                                 .padding(.horizontal, 10).padding(.vertical, 7.5)
-                                .background(Surface.innerTile, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(DetailRowStyle())
                         }
                     }
                 }
@@ -314,7 +311,7 @@ struct ProfileView: View {
                     CardIcon(kind: .projects, color: AppPalette.emerald)
                     Text(lang.text("Usage by project")).font(.headline).lineLimit(1)
                     Spacer()
-                    Text(lang.text("Last 7 Days")).font(.caption2).foregroundStyle(.tertiary)
+                    Text(lang.text("Last 7 Days")).font(.subheadline).foregroundStyle(.secondary)
                 }
 
                 if shown.isEmpty {
@@ -346,15 +343,13 @@ struct ProfileView: View {
                                         Text(verbatim: compactNumber(tokens))
                                             .font(.callout.weight(.semibold)).foregroundStyle(.primary).monospacedDigit()
                                         Text(verbatim: lang.percent(share * 100))
-                                            .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
+                                            .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
                                     }
                                     .fixedSize()
                                 }
                                 .padding(.horizontal, 10).padding(.vertical, 7.5)
-                                .background(Surface.innerTile, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(DetailRowStyle())
                             .disabled(bucket != .chats && project == nil)
                             .help(bucket.path.map(displayPath) ?? name)
                         }
@@ -428,7 +423,7 @@ struct ProfileView: View {
                                 Text(verbatim: compactNumber(tokens))
                                     .font(.caption.weight(.medium)).foregroundStyle(.secondary).monospacedDigit()
                                 Text(verbatim: lang.percent(share * 100))
-                                    .font(.caption2).foregroundStyle(.tertiary).monospacedDigit()
+                                    .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
                                     .frame(width: 34, alignment: .trailing)
                             }
                         }
@@ -467,7 +462,7 @@ struct ProfileView: View {
                         .font(.caption2).monospacedDigit().lineLimit(1)
                     } else if let peakHour {
                         Text(lang.text("Peak %@", String(format: "%02d:00", peakHour)))
-                            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                            .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
                     }
                 }
 
@@ -530,7 +525,7 @@ struct ProfileView: View {
                     HStack {
                         ForEach(["00", "06", "12", "18", "23"], id: \.self) { mark in
                             if mark != "00" { Spacer() }
-                            Text(verbatim: mark).font(.system(size: 9.5)).foregroundStyle(.tertiary).monospacedDigit()
+                            Text(verbatim: mark).font(.caption).foregroundStyle(.secondary).monospacedDigit()
                         }
                     }
                 }
@@ -551,7 +546,7 @@ struct ProfileView: View {
                     if projectLabel != nil || hasLink {
                         HStack(spacing: 6) {
                             if let projectLabel {
-                                Text(verbatim: projectLabel).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                Text(verbatim: projectLabel).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                             }
                             if hasLink {
                                 Label(lang.text("Linked"), systemImage: "link")
@@ -561,15 +556,13 @@ struct ProfileView: View {
                     }
                 }
                 Spacer(minLength: 6)
-                Text(lang.timestamp(session.updated)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                Text(lang.timestamp(session.updated)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 Image(systemName: "chevron.forward").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(Surface.innerTile, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DetailRowStyle())
     }
 
     private func modeChip(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -577,29 +570,26 @@ struct ProfileView: View {
             withAnimation(reduceMotion ? nil : AppMotion.interactive) { action() }
         } label: {
             Text(verbatim: title)
-                .font(.caption2.weight(selected ? .semibold : .regular))
+                .font(.subheadline.weight(selected ? .semibold : .regular))
                 .foregroundStyle(selected ? .primary : .secondary)
-                .padding(.horizontal, 9).padding(.vertical, 3.5)
+                .padding(.horizontal, 9).padding(.vertical, 5)
                 .background {
                     if selected {
-                        GlassSurface(
-                            shape: Capsule(),
-                            tint: Color.white.opacity(colorScheme == .dark ? 0.12 : 0.55)
-                        )
-                        .matchedGeometryEffect(id: "sessionsModeThumb", in: sessionsModeNS)
-                        .allowsHitTesting(false)
+                        SelectionThumb()
+                            .matchedGeometryEffect(id: "sessionsModeThumb", in: sessionsModeNS)
                     }
                 }
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func breakdownLegend(_ label: String, count: Int, color: Color) -> some View {
         HStack(spacing: 5) {
             Circle().fill(color).frame(width: 6, height: 6)
             VStack(alignment: .leading, spacing: 1) {
-                Text(lang.text(label)).font(.caption2).foregroundStyle(.secondary)
+                Text(lang.text(label)).font(.subheadline).foregroundStyle(.secondary)
                 Text(verbatim: compactNumber(count)).font(.caption.weight(.semibold)).foregroundStyle(.primary).monospacedDigit()
             }
         }
@@ -619,7 +609,7 @@ struct ProfileView: View {
     }
 
     private func emptyHint(_ key: String) -> some View {
-        Text(lang.text(key)).font(.caption).foregroundStyle(.secondary).padding(.vertical, 8)
+        Text(lang.text(key)).font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 8)
     }
 
     private func emptyWeeklyUsage(_ profile: Profile, breakdown: Bool = false) -> some View {
@@ -654,7 +644,7 @@ struct ProfileView: View {
                         if profile.unattributed > 0 {
                             Text(lang.text("%@ tokens have no timestamp.", lang.number(profile.unattributed)))
                         }
-                    }.font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                    }.font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
@@ -666,7 +656,7 @@ struct ProfileView: View {
         let usage = reading.description(in: lang)
 
         return VStack(alignment: .leading, spacing: 5) {
-            Text(lang.text(label)).font(.caption).foregroundStyle(.secondary)
+            Text(lang.text(label)).font(.subheadline).foregroundStyle(.secondary)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 if reading.lowerBound {
                     Text(verbatim: reading.compact(in: lang, includeUnit: true))
@@ -676,11 +666,11 @@ struct ProfileView: View {
                     Text(verbatim: reading.compact(in: lang))
                         .font(.system(size: 26, weight: .semibold, design: .rounded)).monospacedDigit()
                         .lineLimit(1).allowsTightening(true).minimumScaleFactor(0.65)
-                    Text(lang.text("tokens")).font(.caption).foregroundStyle(.secondary)
+                    Text(lang.text("tokens")).font(.subheadline).foregroundStyle(.secondary)
                         .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 }
             }
-            if reading.unavailable { Text(lang.text("Unavailable")).font(.caption2).foregroundStyle(.secondary) }
+            if reading.unavailable { Text(lang.text("Unavailable")).font(.subheadline).foregroundStyle(.secondary) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .help(reading.unavailable ? lang.text("No local records for this window") : "\(usage) · \(lang.timestamp(start)) – \(lang.timestamp(now))")

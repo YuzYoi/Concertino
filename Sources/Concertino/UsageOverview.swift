@@ -70,12 +70,10 @@ struct UsageOverview: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .top)
 
-                        VStack(spacing: 14) {
-                            projectsTileGrid
-                            pairedSessionsBento
-                        }
-                        .frame(maxWidth: .infinity, alignment: .top)
+                        projectsTileGrid
+                            .frame(maxWidth: .infinity, alignment: .top)
                     }
+                    pairedSessionsBento
                 } else {
                     VStack(spacing: 14) {
                         ForEach(Agent.allCases, id: \.self) { agentHeroCard($0) }
@@ -147,7 +145,7 @@ struct UsageOverview: View {
                         Spacer(minLength: 8)
                         if let profile {
                             Text(lang.sessionCount(profile.sessions))
-                                .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                                .font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                         }
                         Image(systemName: "chevron.forward").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
                             .accessibilityHidden(true)
@@ -172,7 +170,7 @@ struct UsageOverview: View {
                             Text(verbatim: today.compact(in: lang))
                                 .font(.system(size: 24, weight: .semibold, design: .rounded)).monospacedDigit()
                                 .lineLimit(1).minimumScaleFactor(0.75)
-                            Text(lang.text("Today")).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            Text(lang.text("Today")).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                         }
                         .accessibilityElement(children: .ignore).accessibilityLabel(lang.text("Today"))
                         .accessibilityValue(today.description(in: lang)).help(today.description(in: lang))
@@ -180,7 +178,7 @@ struct UsageOverview: View {
                             SevenDayBarChart(activity: activity, tint: tint)
                         }
                         HStack(spacing: 4) {
-                            Text(lang.text("Last 7 Days")).foregroundStyle(.tertiary)
+                            Text(lang.text("Last 7 Days")).foregroundStyle(.secondary)
                             Text(verbatim: week.compact(in: lang))
                                 .fontWeight(.medium).foregroundStyle(.secondary).monospacedDigit()
                         }
@@ -219,40 +217,29 @@ struct UsageOverview: View {
                 }
                 if pairs.isEmpty {
                     Text(lang.text("Link a conversation to share its title and link with the other agent."))
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
                     VStack(spacing: 8) {
                         ForEach(pairs) { pair in
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
                                     if let project = pair.project {
-                                        Text(verbatim: project).font(.caption2.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
+                                        Text(verbatim: project).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
                                     }
                                     Spacer(minLength: 4)
                                     if let updated = pair.updated {
-                                        Text(lang.timestamp(updated)).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
+                                        Text(lang.timestamp(updated)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                                     }
-                                    Button { store.unlink(pair.id) } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 8.5, weight: .bold)).foregroundStyle(.secondary)
-                                            .frame(width: 18, height: 18)
-                                            .background(Surface.card, in: Circle())
-                                            .overlay { Circle().strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.5) }
-                                            .contentShape(Circle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help(lang.text("Unlink session")).accessibilityLabel(lang.text("Unlink session"))
+                                    UnlinkSessionButton { store.unlink(pair.id) }
                                 }
                                 HStack(spacing: 5) {
                                     pairChip(pair.codex, id: pair.codexID, agent: .codex)
-                                    Image(systemName: "arrow.left.arrow.right")
-                                        .font(.system(size: 8, weight: .semibold)).foregroundStyle(.tertiary)
-                                        .accessibilityHidden(true)
+                                    Hairline(axis: .vertical).frame(height: 16)
                                     pairChip(pair.antigravity, id: pair.antigravityID, agent: .antigravity)
                                 }
                             }
-                            .padding(9)
+                            .padding(.horizontal, 9).padding(.vertical, 6)
                             .background(Surface.innerTile, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             .contextMenu {
                                 Button(lang.text("Unlink session")) { store.unlink(pair.id) }
@@ -271,16 +258,16 @@ struct UsageOverview: View {
         if let session = member {
             Button { store.openInLibrary(session.id) } label: {
                 HStack(spacing: 5) {
-                    AgentIcon(agent: session.agent, size: 12)
+                    AgentIcon(agent: session.agent, size: 14)
                     Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title)
-                        .font(.caption2.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+                        .font(.callout.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.forward").font(.subheadline).foregroundStyle(.secondary).accessibilityHidden(true)
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 9).padding(.vertical, 5)
-                .background(Surface.card, in: Capsule())
-                .contentShape(Capsule())
+                .padding(.horizontal, 8).padding(.vertical, 6)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DetailRowStyle())
             .help(session.title)
         } else {
             UnavailableLinkedSession(id: id, agent: agent)
@@ -307,7 +294,7 @@ struct UsageOverview: View {
                         .font(.caption.weight(.medium)).foregroundStyle(.secondary).monospacedDigit()
                 }
                 if shown.isEmpty {
-                    Text(lang.text("No matching results")).font(.caption).foregroundStyle(.secondary)
+                    Text(lang.text("No matching results")).font(.subheadline).foregroundStyle(.secondary)
                 } else {
                     LazyVGrid(
                         columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
@@ -339,7 +326,7 @@ struct UsageOverview: View {
         let ipTint: Color = medianMS.map { $0 < 300 ? AppPalette.emerald : ($0 < 1000 ? AppPalette.amber : AppPalette.coral) } ?? AppPalette.cobalt
         let ipSubtitle = ipMeasurements?.addressCheckFailed == true ? ipMeasurements?.addressStatus(in: lang) : nil
         let latestVPS = vps.overviewServer
-        let sample = latestVPS.flatMap { vps.samples[$0.id] }
+        let sample = latestVPS.flatMap { vps.history[$0.id]?.first }
         let result = vps.testing == nil ? VPSTestSummary(sample)?.display(in: lang) : nil
 
         return HStack(spacing: 12) {
@@ -374,7 +361,7 @@ struct UsageOverview: View {
                         CardIcon(kind: icon, color: tint)
                         Text(verbatim: title).font(.callout.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
                         if let lastTest {
-                            Text(lang.text("Last test")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            Text(lang.text("Last test")).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                                 .minimumScaleFactor(0.9)
                                 .help(lang.timestamp(lastTest))
                         }

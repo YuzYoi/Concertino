@@ -10,7 +10,8 @@ extension Quota {
 }
 
 enum QuotaForecast: Equatable {
-    case refresh, early, exhausted, unused
+    case refresh, exhausted, unused
+    case early(sustainable: Double, forecastFrom: Date)
     case projection(Projection)
 
     struct Projection: Equatable {
@@ -37,14 +38,16 @@ enum QuotaForecast: Equatable {
         guard elapsed >= 0 else { self = .refresh; return }
         if quota.usedPercent == 100 { self = .exhausted; return }
         if quota.usedPercent == 0 { self = .unused; return }
-        // Ignore the first 5% of each window, when rounded readings are especially noisy.
-        guard elapsed >= duration * 0.05 else { self = .early; return }
-
-        // Anchor both rates to the same observation. Time spent looking at the UI
-        // must never make an unchanged reading appear more sustainable.
+        // The remaining budget doesn't depend on a reliable consumption trend.
+        // Anchor it to the same reading as the projection, even before the 5% gate.
         let unit = weekly ? 86_400.0 : 3_600.0
-        let average = quota.usedPercent / elapsed * unit
         let sustainable = quota.remainingPercent / remaining * unit
+        let forecastFrom = reset.addingTimeInterval(-duration * 0.95)
+        guard quota.observed >= forecastFrom else {
+            self = .early(sustainable: sustainable, forecastFrom: forecastFrom)
+            return
+        }
+        let average = quota.usedPercent / elapsed * unit
         let projected = quota.usedPercent * duration / elapsed
         let depletion = projected > 100.000_001
             ? quota.observed.addingTimeInterval(quota.remainingPercent / quota.usedPercent * elapsed) : nil
@@ -61,12 +64,20 @@ struct QuotaOutlook: View {
     let cached: Bool
 
     var body: some View {
-        VStack(spacing: 3) {
+        VStack(spacing: 4) {
             switch QuotaForecast(quota, at: now, cached: cached) {
             case .refresh:
                 Text(lang.text("Refresh for a forecast"))
-            case .early:
-                Text(lang.text("Too early to forecast"))
+            case let .early(sustainable, forecastFrom):
+                Text(verbatim: rate(sustainable, limit: true))
+                    .font(.callout.weight(.medium)).foregroundStyle(.primary)
+                if now >= forecastFrom {
+                    Text(lang.text("Refresh for a forecast"))
+                } else {
+                    // Don't promise a time a few seconds before the gate actually opens.
+                    let minute = Date(timeIntervalSince1970: ceil(forecastFrom.timeIntervalSince1970 / 60) * 60)
+                    Text(lang.text("Forecast from %@", timestamp(minute)))
+                }
             case .exhausted:
                 Text(lang.text("Quota used up")).foregroundStyle(AppPalette.coral)
                 Text(lang.text("Wait for the reset"))
@@ -77,12 +88,9 @@ struct QuotaOutlook: View {
                     .fontWeight(.medium)
                     .foregroundStyle(forecast.depletion == nil ? Color.primary : AppPalette.coral)
                 if let end = forecast.depletion {
-                    let time = end.formatted(.dateTime.hour().minute().locale(lang.locale))
-                    let day = end.formatted(.dateTime.month(.defaultDigits).day().locale(lang.locale))
-                    let stamp = Calendar.current.isDate(end, inSameDayAs: now) ? time : "\(day) \(time)"
-                    Text(lang.text("May run out %@", stamp))
+                    Text(lang.text("May run out %@", timestamp(end)))
                         .minimumScaleFactor(0.93)
-                    Text(lang.text("Aim for ≤ %@", rate(forecast.sustainable, limit: true)))
+                    Text(verbatim: rate(forecast.sustainable, limit: true))
                 } else if forecast.remainingAtReset < 0.5 {
                     Text(lang.text("Should last until reset"))
                 } else {
@@ -91,9 +99,16 @@ struct QuotaOutlook: View {
             }
         }
         .multilineTextAlignment(.center)
-        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+        .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .combine)
+    }
+
+    private func timestamp(_ date: Date) -> String {
+        let time = date.formatted(.dateTime.hour().minute().locale(lang.locale))
+        guard !Calendar.current.isDate(date, inSameDayAs: now) else { return time }
+        let day = date.formatted(.dateTime.month(.defaultDigits).day().locale(lang.locale))
+        return "\(day) \(time)"
     }
 
     private func rate(_ value: Double, limit: Bool = false) -> String {
@@ -101,6 +116,9 @@ struct QuotaOutlook: View {
         let factor = digits == 2 ? 100.0 : 10.0
         let rounded = limit ? floor(value * factor) / factor : value
         let percent = (rounded / 100).formatted(.percent.precision(.fractionLength(0...digits)).locale(lang.locale))
+        if limit {
+            return lang.text(quota.minutes == 300 ? "Aim for %@ per hour" : "Aim for %@ per day", percent)
+        }
         return lang.text(quota.minutes == 300 ? "%@/h" : "%@/day", percent)
     }
 }

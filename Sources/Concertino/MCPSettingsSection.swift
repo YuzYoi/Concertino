@@ -39,7 +39,6 @@ private struct MCPClientRow: View {
     @ViewState private var configuring = false
     @ViewState private var error: String?
     @ViewState private var alert: ConfigurationError?
-    @ViewState private var showDetails = false
     @ViewState private var revision = 0
 
     private struct ConfigurationError: Identifiable {
@@ -115,28 +114,17 @@ private struct MCPClientRow: View {
                 let hookDetail = scope == nil ? nil : hook.map { lang.text($0.issue?.detail ?? "The Codex prompt hook is enabled and trusted.") }
                 let transportDetail = transportStatus.map { lang.text($0.detail, agent.name) }
                 let detail = [transportDetail, hookDetail, scope, guide].compactMap { $0 }.joined(separator: "\n\n")
-                Button {
-                    showDetails.toggle()
-                } label: {
-                    HStack(spacing: 5) {
-                        Circle().fill(status.color).frame(width: 7, height: 7).accessibilityHidden(true)
-                        Text(lang.text(status.title))
-                        if guide != nil || (agent == .codex && hook?.issue != nil) {
-                            Image(systemName: "info.circle").accessibilityHidden(true)
-                        }
-                    }
-                }
-                .buttonStyle(InlineActionStyle(inset: 9)).font(.body).foregroundStyle(.secondary)
-                .padding(.trailing, -9)
-                .accessibilityHint(detail)
-                .popover(isPresented: $showDetails) {
-                    Text(detail)
-                        .font(.body)
+                let title = lang.text(status.title)
+                InfoButton(label: "\(agent.name) · \(title) · \(lang.text("Connection details"))",
+                           status: (title, status.color)) {
+                    Text(verbatim: detail)
+                        .font(.callout).lineSpacing(2)
                         .lineLimit(nil)
-                        .frame(width: 256, alignment: .leading)
+                        .frame(width: 264, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(12)
                 }
+                .accessibilityHint(detail)
             }
             if configuring || (state == nil && error == nil) || (agent == .codex && state == .ready && verifiedFolder != hookFolder) {
                 ProgressView().controlSize(.small).accessibilityLabel(lang.text("Checking MCP configuration"))
@@ -144,14 +132,15 @@ private struct MCPClientRow: View {
                 Button(lang.text("Unavailable")) {
                     alert = ConfigurationError(id: error, retryWrite: false)
                 }
+                .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
                 .help(lang.text(error))
             } else if let configurationAction {
                 Button(lang.text(configurationAction), action: configure)
+                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
             }
         }
         .font(.body)
-        .frame(minHeight: 28)
-        .controlSize(.regular).buttonBorderShape(.capsule)
+        .frame(minHeight: DesignTokens.iconButtonSize)
         .task(id: "\(revision)|\(agent == .codex ? hookFolder : "")") {
             var recheck = true
             while !Task.isCancelled {

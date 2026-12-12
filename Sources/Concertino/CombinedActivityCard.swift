@@ -88,7 +88,7 @@ struct CombinedActivityCard: View {
 
     private func metric(_ title: String, _ usage: WindowUsage) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(lang.text(title)).font(.caption).foregroundStyle(.secondary)
+            Text(lang.text(title)).font(.subheadline).foregroundStyle(.secondary)
             Text(verbatim: usage.compact(in: lang, includeUnit: true)).font(.callout.weight(.medium)).monospacedDigit()
         }
         .help(usage.description(in: lang))
@@ -106,7 +106,7 @@ struct CombinedActivityCard: View {
             }
             .fixedSize()
         }
-        .buttonStyle(InlineActionStyle(glass: true, inset: 11))
+        .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 11))
         .help(lang.text("API estimate by model") + coverage)
         .accessibilityLabel(lang.text("7-day API equivalent"))
         .accessibilityValue(CombinedUsage.approximateUSD(usage.dollars) + coverage)
@@ -129,11 +129,11 @@ struct APIEstimateDetails: View {
                     Text(verbatim: CombinedUsage.approximateUSD(usage.dollars)).font(.headline).monospacedDigit()
                 }
                 Text(verbatim: lang.timestamp(usage.period.lowerBound) + " – " + lang.timestamp(usage.period.upperBound))
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(.secondary)
             }
             ForEach(usage.entries) { entry in
                 Hairline()
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
                         AgentIcon(agent: entry.id, size: 14)
                         Text(verbatim: entry.id.name)
@@ -147,24 +147,25 @@ struct APIEstimateDetails: View {
                             Text(lang.tokens(line.tokens, compact: true)).foregroundStyle(.secondary)
                             Text(verbatim: CombinedUsage.usd(line.dollars)).frame(minWidth: 68, alignment: .trailing)
                         }
-                        .font(.caption).monospacedDigit()
+                        .font(.subheadline).monospacedDigit()
                     }
                     if let estimate = entry.estimate, estimate.unpricedTokens > 0 {
                         let coverage = "\(lang.number(estimate.pricedRequests))/\(lang.number(estimate.pricedRequests + estimate.unpricedRequests))"
                         Text(lang.text("Priced %@ records. %@ excluded due to missing model, price or token details.",
                                        coverage, lang.tokens(estimate.unpricedTokens)))
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.subheadline).foregroundStyle(.secondary)
                     }
                     if entry.week.unavailable || entry.week.lowerBound {
-                        Text(lang.text("Local records are incomplete.")).font(.caption).foregroundStyle(.secondary)
+                        Text(lang.text("Local records are incomplete.")).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
             }
             Hairline()
             Text(lang.text("Estimated at standard text API rates on Dec 12, 2026. Input, cache reads and output are priced separately. Excludes tools and storage. This is not a charge."))
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.subheadline).foregroundStyle(.secondary)
         }
-        .frame(width: 342, alignment: .leading)
+        .lineSpacing(2)
+        .frame(width: 348, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .padding(16)
     }

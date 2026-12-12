@@ -1,6 +1,21 @@
 import SwiftUI
 import ConcertinoCore
 
+// Preserve occupied rows when another app arrives or leaves. Only paths are
+// remembered. Rates always come from the latest poll, including zero deltas.
+enum VPSOutletOrder {
+    static func arrange(_ apps: [VPSApplicationRate], previous: [String]) -> [VPSApplicationRate] {
+        guard !previous.isEmpty else { return apps }
+        let current = Dictionary(apps.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let retained = Set(previous.prefix(apps.count))
+        var arrivals = apps.filter { !retained.contains($0.id) }.makeIterator()
+        return apps.indices.compactMap { index in
+            if index < previous.count, let app = current[previous[index]] { return app }
+            return arrivals.next()
+        }
+    }
+}
+
 struct VPSRouteDiagram: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.colorScheme) private var colorScheme
@@ -8,6 +23,7 @@ struct VPSRouteDiagram: View {
     @StateObject private var playback = RoutePlayback()
     private typealias InletWidths = State<[String: CGFloat]>
     @InletWidths private var inletWidths = [:]
+    @ViewState private var outletOrder: [String] = []
     @ViewState private var liveStarts: [LiveNote: Date] = [:]
     let server: VPSEndpoint
     let plan: VPSRoutePlan?
@@ -60,7 +76,8 @@ struct VPSRouteDiagram: View {
 
     var body: some View {
         let branches = inlets
-        let rowCount = max(branches.count, testing ? 1 : (showsApplicationOutlets ? (applicationRates?.count ?? 0) : 0))
+        let outlets = applicationRates.map { VPSOutletOrder.arrange($0, previous: outletOrder) }
+        let rowCount = max(branches.count, testing ? 1 : (showsApplicationOutlets ? (outlets?.count ?? 0) : 0))
         let ports = branches.map { $0.port.flatMap(UInt16.init) }
         let live: [VPSActivity?] = branches.indices.map { index in
             guard branches[index].title != "SSH", let port = ports[index],
@@ -196,19 +213,22 @@ struct VPSRouteDiagram: View {
                                 }
                             }
                         }
-                        .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: 4)))
+                        .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(x: -5)))
                     }
                 }
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             }
             if !testing && showsApplicationOutlets {
-                ApplicationOutlets(apps: applicationRates, graph: graph)
+                ApplicationOutlets(apps: outlets, graph: graph)
                     .transition(reduceMotion ? .identity : .opacity)
             }
         }
         .frame(height: max(65, CGFloat(rowCount - 1) * RouteLayout.pitch + 45))
-        .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: testing)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: rowCount)
+        .animation(reduceMotion ? nil : AppMotion.branch, value: testing)
+        .animation(reduceMotion ? nil : AppMotion.branch, value: rowCount)
+        .onChange(of: outlets?.map(\.id), initial: true) { _, ids in
+            if let ids, outletOrder != ids { outletOrder = ids }
+        }
         .onChange(of: flow, initial: true) { _, next in playback.switchTo(next, at: Date()) }
         .onChange(of: notes, initial: true) { _, next in
             let now = Date()
@@ -483,10 +503,12 @@ private struct ApplicationOutlets: View {
                 }
                 ForEach(geometry, id: \.app.id) { item in
                     ApplicationOutletButton(app: item.app, point: item.point, width: graph.labelWidth)
+                        .transition(reduceMotion ? .identity : .opacity)
                 }
             }
         }
         .frame(width: graph.size.width, height: graph.size.height, alignment: .topLeading)
+        .animation(reduceMotion ? nil : AppMotion.branch, value: outlets.map(\.id))
         .onChange(of: activeKeys, initial: true) { _, next in
             let now = Date()
             starts = Dictionary(uniqueKeysWithValues: next.map { ($0, starts[$0] ?? now) })

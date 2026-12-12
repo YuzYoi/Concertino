@@ -30,8 +30,8 @@ enum VPSPreferencesChecks {
         defaults.set(original, forKey: key)
         let store = VPSStore(defaults: defaults, logURL: log)
         try expect(store.servers == [first, second], "An invalid entry hid valid servers")
-        try expect(store.samples[first.id] != nil && store.samples[second.id] != nil, "Valid legacy history did not migrate")
-        try expect(store.overviewServer == second && store.samples[second.id]?.pingLoss == 12,
+        try expect(store.history[first.id]?.first != nil && store.history[second.id]?.first != nil, "Valid legacy history did not migrate")
+        try expect(store.overviewServer == second && store.history[second.id]?.first?.pingLoss == 12,
                    "Overview should use the latest measured server regardless of list order")
         try expect(store.importedRoutes(first, supplementing: nil).map(\.port) == [443], "Valid imported route was lost")
         try expect(store.save(third), "Could not add a server after recovery")
@@ -55,5 +55,67 @@ enum VPSPreferencesChecks {
                    "Duplicate IDs must not produce duplicate panels, probes or silent writes")
         try expect(deduplicated.save(third) && backups().contains(duplicates),
                    "Deduplication must preserve the original settings when saving")
+    }
+
+    @MainActor static func scopedHistory() async throws {
+        let suite = "io.github.idealstarry.concertino.check." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw AppCheckFailure("Missing fixture suite") }
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: scratch)
+        }
+        let log = scratch.appendingPathComponent("history.json")
+        let first = try VPSEndpoint(host: "one.example")
+        let second = try VPSEndpoint(host: "two.example")
+        let third = try VPSEndpoint(host: "three.example")
+        let store = VPSStore(defaults: defaults, logURL: log)
+        try expect(store.save(first) && store.save(second), "Could not seed test servers")
+        let runs = try (1...9).map { i -> VPSSample in
+            guard let sample = VPSHistoryFile.recoverSample([
+                "id": i, "tcpMilliseconds": [], "pingLoss": 100, "downloadMbps": [12.5],
+                "testTarget": i == 9 ? "obsolete.example" : VPSTestTarget.host
+            ]) else { throw AppCheckFailure("Invalid sample fixture") }
+            return sample
+        }
+        var calls: [VPSEndpoint] = []
+        let probe: @MainActor (VPSEndpoint) async -> VPSSample = { server in
+            calls.append(server)
+            return runs[calls.count - 1]
+        }
+        try expect(store.refresh(.server(third), using: probe) == nil, "A stale selection started a full test")
+        // Simulate a temporarily unavailable log directory.
+        try Data().write(to: scratch)
+        let single = store.refresh(.server(second), using: probe)
+        try expect(store.testing == second.id && store.refresh(.all, using: probe) == nil, "Overlapping tests started")
+        await single?.value
+        try expect(calls == [second] && store.testing == nil && store.history[first.id]?.isEmpty == true,
+                   "A single test should touch only the selected endpoint")
+        try expect(store.history[second.id]?.first?.id == runs[0].id, "Fallback history missing from the panel")
+        try FileManager.default.removeItem(at: scratch)
+        await store.refresh(.all, using: probe)?.value
+        try expect(calls == [second, first, second], "All should test each configured server exactly once")
+        let logRuns = try VPSHistoryFile.read(at: log)
+        try expect(logRuns[second.id]?.map(\.id) == [runs[2].id, runs[0].id], "Fallback did not join the next successful write")
+        for _ in 4...8 { await store.refresh(.server(second), using: probe)?.value }
+        let expected = runs[3...7].reversed().map(\.id)
+        try expect(store.history[second.id]?.map(\.id) == expected, "History must retain the latest five tests")
+        try expect(try VPSHistoryFile.read(at: log)[second.id]?.map(\.id) == expected, "In-memory and persisted history diverged")
+        try VPSHistoryFile.update(at: log) { log in
+            log[second.id] = [runs[8], runs[5], runs[5]] + Array(runs[3...7])
+            return true
+        }
+        let reopened = VPSStore(defaults: defaults, logURL: log)
+        try expect(reopened.history[second.id]?.map(\.id) == expected, "Mixed targets or duplicates polluted history")
+        try expect(reopened.overviewServer == second && VPSTestSummary(reopened.history[second.id]?.first) == .routes(measured: 1, total: 1),
+                   "100% ping loss must not hide a successful transfer")
+        await reopened.refresh(.server(second), using: { _ in runs[7] })?.value
+        try expect(try VPSHistoryFile.read(at: log)[second.id]?.map(\.id) == expected,
+                   "A write allowed an obsolete target to evict a comparable test")
+        let queue = reopened.refresh(.all, using: { _ in runs[0] })
+        try expect(reopened.remove(second) && reopened.save(third), "Could not edit a queued server")
+        await queue?.value
+        try expect(reopened.history[second.id] == nil && reopened.history[third.id]?.isEmpty == true,
+                   "The queue resurrected a removed server or tested a new one")
     }
 }

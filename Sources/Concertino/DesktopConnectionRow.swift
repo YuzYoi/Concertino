@@ -93,7 +93,7 @@ struct DesktopConnectionRow: View {
         }
         let title = lang.text(progress?.rawValue ?? actionTitle)
         let color = enabled && progress == nil ? link?.color ?? .gray : .gray
-        let button = Button {
+        Button {
             if enabled && !connected { showStatus = true }
             else { Task { await store.setDesktopConnection(!enabled, path: path, id: id) } }
         } label: {
@@ -111,16 +111,13 @@ struct DesktopConnectionRow: View {
                     showStatus = false
                     Task { await store.setDesktopConnection(false, path: path, id: id) }
                 }
+                .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
             }.frame(width: 250, alignment: .leading).padding(12)
         }
         .help(progress == nil ? hint : title).accessibilityLabel(title).accessibilityHint(progress == nil ? hint : "")
-        .controlSize(.small).buttonBorderShape(.capsule)
+        .font(.callout)
+        .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
         .onChange(of: connected) { _, isConnected in if isConnected { showStatus = false } }
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) { button.buttonStyle(.glass) } else { button.buttonStyle(.bordered) }
-        #else
-        button.buttonStyle(.bordered)
-        #endif
     }
 }
 

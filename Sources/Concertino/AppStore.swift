@@ -59,15 +59,15 @@ final class AppStore: ObservableObject {
     @Published private(set) var agentLoops: [AgentLoopRecord] = []
     var hasActiveAgentLoop: Bool { agentLoops.contains(where: \.phase.isActive) }
     private var openedFromProfile = false
+    private var splitLayout = false
+    enum NavigationDirection { case forward, back, lateral }
+    private(set) var navigationDirection = NavigationDirection.lateral
     @Published private(set) var loading = false
     @Published private(set) var ready = false
     @Published var alert: String?
     @Published var toast: String?
     @Published var appearance: AppAppearance {
         didSet { defaults.set(appearance.rawValue, forKey: "interfaceAppearance") }
-    }
-    @Published var menuBarLogoFlows: Bool {
-        didSet { defaults.set(menuBarLogoFlows, forKey: "menuBarLogoFlows") }
     }
     @Published var libraryVisible = false
     @Published var isFullScreen = false
@@ -111,7 +111,6 @@ final class AppStore: ObservableObject {
     init(defaults: UserDefaults = SessionLinks.preferences) {
         self.defaults = defaults
         linkPreferences = SessionLinkPreferences(defaults: defaults)
-        menuBarLogoFlows = defaults.bool(forKey: "menuBarLogoFlows")
         appearance = defaults.string(forKey: "interfaceAppearance").flatMap(AppAppearance.init(rawValue:)) ?? .system
         language = defaults.string(forKey: "interfaceLanguage").flatMap(AppLanguage.init(rawValue:)) ?? .english
         let home = ProcessInfo.processInfo.environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
@@ -339,7 +338,9 @@ final class AppStore: ObservableObject {
     }
     func select(_ new: Route?, recordHistory: Bool = false) {
         pendingID = nil
+        navigationDirection = .lateral
         if recordHistory, let current = route, current != new {
+            navigationDirection = .forward
             if routeHistory.last != current { routeHistory.append(current) }
             if routeHistory.count > 12 { routeHistory.removeFirst() }
         } else {
@@ -398,19 +399,28 @@ final class AppStore: ObservableObject {
         }
         await refreshDesktopConnections()
     }
+    func showLinked(_ target: Session, from source: Session) {
+        // A split pane selection is not normally in the navigation stack.
+        // Push its actual identity, including a default selection or a filtered row.
+        if trail.isEmpty { show(source) }
+        show(target)
+    }
+
     func show(_ session: Session, fromProfile: Bool = false) {
         pendingID = nil
         if trail.isEmpty { openedFromProfile = fromProfile }
         if let existing = trail.lastIndex(of: session.id) {
             if existing < trail.count - 1 {
                 trail.removeSubrange((existing + 1)...)
-                followOpenSession()
+                restorePreviousSession()
             }
             return
         }
+        navigationDirection = .forward
         trail.append(session.id)
     }
     func back() {
+        navigationDirection = .back
         pendingID = nil
         if !trail.isEmpty {
             trail.removeLast()
@@ -423,13 +433,18 @@ final class AppStore: ObservableObject {
                     followOpenSession()
                 }
             } else {
-                followOpenSession()
+                restorePreviousSession()
             }
             return
         }
         if let previous = routeHistory.popLast() {
             route = previous
         }
+    }
+
+    func splitSelection(for route: Route, in rows: [Session]) -> Session? {
+        let id = selectedSessions[route]
+        return rows.first(where: { $0.id == id }) ?? rows.first
     }
 
     func visibleSessions(for route: Route) -> [Session] {
@@ -453,8 +468,15 @@ final class AppStore: ObservableObject {
         }
     }
 
+    private func restorePreviousSession() {
+        navigationDirection = .back
+        followOpenSession()
+        if splitLayout { syncSplitSelection(isSplit: true) }
+    }
+
     func syncSplitSelection(isSplit: Bool) {
-        guard ready, let route else { return }
+        splitLayout = isSplit
+        guard let route else { return }
         switch route {
         case .project, .chats: break
         default: return

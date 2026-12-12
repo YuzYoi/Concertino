@@ -175,10 +175,15 @@ struct ScoreMark {
         }
     }
 
-    func image(size: NSSize, time: TimeInterval, placement: Placement = .sidebar) -> NSImage {
+    // Use the resting artwork for both templates, including after an upgrade.
+    // VPS traffic draws individual note outlines independently.
+    @MainActor static let menuBarImage = shared.image(size: NSSize(width: 19, height: 21), placement: .menuBar)
+    @MainActor static let sidebarImage = shared.image(size: NSSize(width: 26, height: 26), placement: .sidebar)
+
+    private func image(size: NSSize, placement: Placement) -> NSImage {
         let image = NSImage(size: size, flipped: false) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            draw(in: rect, context: context, ink: CGColor(gray: 0, alpha: 1), placement: placement, time: time)
+            draw(in: rect, context: context, ink: CGColor(gray: 0, alpha: 1), placement: placement)
             return true
         }
         image.isTemplate = true

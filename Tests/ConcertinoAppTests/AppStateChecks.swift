@@ -17,17 +17,25 @@ func expect(_ condition: Bool, _ message: String) throws {
             print("Passed: background and foreground menu reopen events")
             try UsageChecks.transcriptRefresh()
             print("Passed: transcript refresh failure and recovery")
+            try SessionNavigationChecks.run()
+            print("Passed: split and compact navigation, transcript bookmarks, handoff readiness and retry diagnostics")
             try UsageChecks.sevenDayUsage()
             print("Passed: seven-day usage coverage and missing breakdown")
             try UsageChecks.forecasts()
             try UsageChecks.combinedUsage()
             print("Passed: hourly and weekly forecasts, combined usage and partial API estimates")
+            try ActivitySeriesChecks.run()
+            print("Passed: daily, weekly and running totals, coverage, month labels and pointer positions")
             try UsageChecks.activityColors()
             print("Passed: independent profile and combined activity colors across reopen")
             try UsageChecks.dashboardStates()
             print("Passed: actionable project setup and independent VPS transfer evidence")
             try VPSPreferencesChecks.recoverDamagedRecords()
             print("Passed: damaged VPS preferences, legacy history and lossless backup")
+            try await VPSPreferencesChecks.scopedHistory()
+            print("Passed: single and all VPS tests, recovery and comparable five-run history")
+            try VPSTrafficChecks.outletOrder()
+            print("Passed: stable VPS branch ordering with fresh traffic")
             try await VPSTrafficChecks.missedSamples()
             print("Passed: missing or stalled VPS samples stop motion and reset both baselines")
             try await VPSTrafficChecks.changedAlias()
@@ -46,12 +54,16 @@ import XCTest
 final class AppStateTests: XCTestCase {
     @MainActor func testMenuReopen() throws { try UsageChecks.menuReopen() }
     @MainActor func testTranscriptRefresh() throws { try UsageChecks.transcriptRefresh() }
+    @MainActor func testSessionNavigation() throws { try SessionNavigationChecks.run() }
     @MainActor func testSevenDayUsage() throws { try UsageChecks.sevenDayUsage() }
     func testForecasts() throws { try UsageChecks.forecasts() }
     func testCombinedUsage() throws { try UsageChecks.combinedUsage() }
+    func testActivitySeries() throws { try ActivitySeriesChecks.run() }
     @MainActor func testActivityColors() throws { try UsageChecks.activityColors() }
     func testDashboardStates() throws { try UsageChecks.dashboardStates() }
     @MainActor func testVPSPreferencesRecovery() throws { try VPSPreferencesChecks.recoverDamagedRecords() }
+    @MainActor func testScopedVPSHistory() async throws { try await VPSPreferencesChecks.scopedHistory() }
+    func testOutletOrder() throws { try VPSTrafficChecks.outletOrder() }
     @MainActor func testMissingTrafficSamples() async throws { try await VPSTrafficChecks.missedSamples() }
     @MainActor func testChangedAlias() async throws { try await VPSTrafficChecks.changedAlias() }
     @MainActor func testIPExitFreshness() async throws { try await IPMeasurementChecks.exitFreshness() }

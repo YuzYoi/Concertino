@@ -44,46 +44,6 @@ extension NSWindow {
     }
 }
 
-struct NativeGlass: View {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    var body: some View {
-        NativeGlassRepresentable(reduceTransparency: reduceTransparency)
-            .id(reduceTransparency)
-    }
-}
-
-private struct NativeGlassRepresentable: NSViewRepresentable {
-    let reduceTransparency: Bool
-
-    func makeNSView(context: Context) -> NSView {
-        if !reduceTransparency, !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
-            #if compiler(>=6.2)
-            if #available(macOS 26, *) {
-                let glass = NSGlassEffectView()
-                glass.cornerRadius = 16
-                glass.contentView = NSView()
-                return glass
-            }
-            #else
-            if #available(macOS 26, *),
-               let type = NSClassFromString("NSGlassEffectView") as? NSView.Type {
-                let glass = type.init()
-                if glass.responds(to: Selector(("setCornerRadius:"))) { glass.setValue(16, forKey: "cornerRadius") }
-                if glass.responds(to: Selector(("setContentView:"))) { glass.setValue(NSView(), forKey: "contentView") }
-                return glass
-            }
-            #endif
-        }
-        let visual = NSVisualEffectView()
-        visual.blendingMode = .behindWindow
-        visual.material = .sidebar
-        visual.state = .followsWindowActiveState
-        return visual
-    }
-    func updateNSView(_ nsView: NSView, context: Context) {}
-}
-
 struct SettingsView: View {
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
@@ -103,15 +63,6 @@ struct SettingsView: View {
                     )
                 }
                 HStack {
-                    Text(lang.text("Menu bar animation"))
-                    Spacer()
-                    SettingsModePicker(
-                        selection: $store.menuBarLogoFlows, modes: [false, true],
-                        label: lang.text("Menu bar animation"), symbol: { $0 ? "play" : "pause" },
-                        title: { lang.text($0 ? "Continuous motion" : "Still") }
-                    )
-                }
-                HStack {
                     Text(lang.text("Language"))
                     Spacer()
                     Menu {
@@ -123,7 +74,7 @@ struct SettingsView: View {
                     } label: {
                         SettingsMenuLabel(title: store.language.name, width: 106, height: 30, centersTitle: true)
                     }
-                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                    .menuStyle(.button).buttonStyle(InlineActionStyle(appearance: .tinted, inset: 0)).menuIndicator(.hidden)
                     .accessibilityLabel(lang.text("Language"))
                     .accessibilityValue(store.language.name)
                 }
@@ -143,9 +94,10 @@ struct SettingsView: View {
             HStack {
                 Spacer()
                 Button(lang.text("Done")) { dismiss() }
-                    .buttonBorderShape(.capsule).keyboardShortcut(.defaultAction)
+                    .buttonStyle(InlineActionStyle(appearance: .primary, inset: 16))
+                    .keyboardShortcut(.defaultAction)
             }
-        }.padding(24).frame(width: 404)
+        }.padding(24).frame(width: 436)
             .background { SettingsInitialFocus().allowsHitTesting(false).accessibilityHidden(true) }
     }
 
@@ -170,7 +122,6 @@ struct SettingsMenuLabel: View {
             }
             .padding(.horizontal, 9)
             .frame(width: width, height: height)
-            .background { GlassSurface(shape: Capsule()).allowsHitTesting(false) }
             .contentShape(Capsule())
     }
 }
@@ -191,7 +142,6 @@ private struct SettingsInitialFocus: NSViewControllerRepresentable {
 
 private struct SettingsModePicker<Mode: Hashable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.layoutDirection) private var direction
     @Binding var selection: Mode
     let modes: [Mode]
@@ -251,15 +201,11 @@ private struct SettingsModePicker<Mode: Hashable>: View {
             let width = bounds.size.width / CGFloat(modes.count)
             let index = modes.firstIndex(of: selection) ?? 0
             let slot = direction == .rightToLeft ? modes.count - 1 - index : index
-            highlight
+            SelectionThumb()
                 .frame(width: width, height: bounds.size.height)
                 .position(x: width * (CGFloat(slot) + 0.5), y: bounds.size.height / 2)
                 .animation(reduceMotion ? nil : .smooth(duration: 0.34), value: slot)
         }
         .allowsHitTesting(false).accessibilityHidden(true)
-    }
-
-    private var highlight: some View {
-        GlassSurface(shape: Capsule(), tint: Color.white.opacity(scheme == .dark ? 0.12 : 0.65))
     }
 }
