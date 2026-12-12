@@ -8,8 +8,6 @@
 "Dark" = "深色";
 "Follow System" = "跟隨系統";
 "Language" = "語言";
-"Profile colors" = "個人檔案配色";
-"%@ profile color" = "%@ 的基準色";
 "Blue" = "藍色";
 "Green" = "綠色";
 "Yellow" = "黃色";
@@ -351,10 +349,7 @@
 "No live data" = "暫無即時資料";
 "Last test" = "上次測速";
 "No tests yet" = "尚未測速";
-"Ask Codex or Antigravity for an independent review in a connected project chat." = "在已連線專案的 Codex 或 Antigravity 對話中要求獨立複核。";
 "How handoffs work" = "如何協作";
-"Ask for an independent review or a second round of testing in your project chat. The other agent checks the work in its own chat. The first agent reads the reply and compares findings. Reading may need your approval." = "請在專案對話中明確要求獨立複核或多方測試。另一端會在自己的對話中檢查，發起方讀取回覆後比對並整理結論。讀取時可能需要你的核准。";
-"You can continue in either app. The open button goes to the Codex thread or the Antigravity project." = "兩邊都可以繼續對話。外部開啟按鈕會前往 Codex 原對話或 Antigravity 對應專案。";
 "Open project in Antigravity" = "在 Antigravity 中開啟專案";
 "View %@ in Concertino" = "在 Concertino 中檢視 %@ 對話";
 "Refresh for a forecast" = "重新整理以查看預測";
@@ -368,8 +363,6 @@
 "%@/h" = "%@/小時";
 "%@/day" = "%@/天";
 "How the forecast works" = "預測如何計算";
-"Each forecast uses the average share of the full quota used per hour or day since this window began. The suggested pace spreads the remaining quota until reset." = "預測採用本週期開始以來每小時或每天平均用掉的總額度比例。建議用量按重設前的剩餘時間均攤。";
-"Large tasks can change the estimate. If both limits apply, watch the one expected to run out first." = "大型任務可能改變預測。兩個週期同時生效時，請優先留意預計先用完的額度。";
 "Combined activity" = "合計活動";
 "7-day API equivalent" = "近 7 天 API 等值";
 "Partial" = "部分計價";
@@ -379,3 +372,10 @@
 "Should last until reset" = "預計可用到重設";
 "Priced %@ records. %@ excluded due to missing model, price or token details." = "已計價 %@ 筆記錄。有 %@ 因缺少模型、單價或用量明細而未計價。";
 "Independent review · %@" = "獨立複核 · %@";
+"Ask for an independent review in a connected project chat." = "在已連線的專案對話中說「請獨立複核」。";
+"Your agent asks the other for a review and reports back in the original chat." = "另一端獨立複核，結果回到原對話。";
+"The forecast assumes you keep using quota at this window’s average pace." = "依本週期平均消耗速度估算可用時間。";
+"7 Days equivalent" = "近 7 天等值";
+"Colors" = "配色";
+"%@ color" = "%@ 的顏色";
+"Indigo" = "靛藍";

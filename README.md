@@ -61,7 +61,7 @@ Choose **Refresh** to test saved servers in sequence. Cloudflare appears in the 
 
 ## Settings
 
-Choose light, dark or system appearance and a still or animated menu bar icon. Set a separate profile color for each agent. The interface supports English, Simplified Chinese, Traditional Chinese and Japanese. The language and profile color menus use Liquid Glass on supported macOS builds.
+Choose light, dark or system appearance and a still or animated menu bar icon. Under **Colors**, choose separate colors for the combined activity grid, Codex and Antigravity. The interface supports English, Simplified Chinese, Traditional Chinese and Japanese. The language and color menus use Liquid Glass on supported macOS builds.
 
 ## Build and checks
 

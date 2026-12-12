@@ -9,7 +9,6 @@ struct ProfileView: View {
     var availableWidth: CGFloat = 0
     @EnvironmentObject private var store: AppStore
     @ViewState private var showRecentSessions = false
-    @ViewState private var showForecastHelp = false
     @ViewState private var hoveredHour: Int?
     @ViewState private var selectedHour: Int?
     @FocusState private var focusedHour: Int?
@@ -178,22 +177,10 @@ struct ProfileView: View {
                     Text(lang.text("Remaining quota")).font(.headline).lineLimit(1)
                     if refreshing { ProgressView().controlSize(.mini) }
                     Spacer(minLength: 6)
-                    Button { showForecastHelp.toggle() } label: {
-                        Image(systemName: "info.circle").foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(InlineActionStyle())
-                    .help(lang.text("How the forecast works"))
-                    .accessibilityLabel(lang.text("How the forecast works"))
-                    .popover(isPresented: $showForecastHelp) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(lang.text("How the forecast works")).font(.headline)
-                            Text(lang.text("Each forecast uses the average share of the full quota used per hour or day since this window began. The suggested pace spreads the remaining quota until reset."))
-                            Text(lang.text("Large tasks can change the estimate. If both limits apply, watch the one expected to run out first.")).foregroundStyle(.secondary)
-                        }
-                        .frame(width: 280, alignment: .leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(14)
-                    }
+                    CardHelpButton(
+                        symbol: "info", label: lang.text("How the forecast works"),
+                        message: lang.text("The forecast assumes you keep using quota at this window’s average pace.")
+                    )
                 }
 
                 Spacer(minLength: 0)

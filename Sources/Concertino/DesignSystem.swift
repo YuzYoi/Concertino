@@ -302,6 +302,39 @@ struct InlineActionStyle: ButtonStyle {
     }
 }
 
+struct CardHelpButton: View {
+    let symbol: String
+    let label: String
+    let message: String
+    @ViewState private var presented = false
+
+    var body: some View {
+        Button { presented.toggle() } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.primary.opacity(0.8))
+                .frame(width: 20, height: 20)
+                .background {
+                    GlassSurface(shape: Circle(), tint: .primary.opacity(0.045), interactive: true)
+                        .allowsHitTesting(false)
+                }
+                // Keep the small glass circle easy to click.
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .help(label)
+        .popover(isPresented: $presented) {
+            Text(verbatim: message)
+                .font(.callout)
+                .frame(width: 216, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(12)
+        }
+    }
+}
+
 struct ExpandListButton: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

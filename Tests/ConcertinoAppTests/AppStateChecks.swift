@@ -22,6 +22,8 @@ func expect(_ condition: Bool, _ message: String) throws {
             try UsageChecks.forecasts()
             try UsageChecks.combinedUsage()
             print("Passed: hourly and weekly forecasts, combined usage and partial API estimates")
+            try UsageChecks.activityColors()
+            print("Passed: independent profile and combined activity colors across reopen")
             try VPSPreferencesChecks.recoverDamagedRecords()
             print("Passed: damaged VPS preferences, legacy history and lossless backup")
             try await VPSTrafficChecks.missedSamples()
@@ -45,6 +47,7 @@ final class AppStateTests: XCTestCase {
     @MainActor func testSevenDayUsage() throws { try UsageChecks.sevenDayUsage() }
     func testForecasts() throws { try UsageChecks.forecasts() }
     func testCombinedUsage() throws { try UsageChecks.combinedUsage() }
+    @MainActor func testActivityColors() throws { try UsageChecks.activityColors() }
     @MainActor func testVPSPreferencesRecovery() throws { try VPSPreferencesChecks.recoverDamagedRecords() }
     @MainActor func testMissingTrafficSamples() async throws { try await VPSTrafficChecks.missedSamples() }
     @MainActor func testChangedAlias() async throws { try await VPSTrafficChecks.changedAlias() }

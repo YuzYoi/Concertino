@@ -62,7 +62,7 @@ struct CombinedActivityCard: View {
         SectionCard {
             VStack(alignment: .leading, spacing: 12) {
                 TokenActivityGrid(activity: store.combinedActivity ?? TokenActivity(asOf: store.library.refreshed),
-                                  tint: AppPalette.iris, initialWidth: max(200, width), title: "Combined activity")
+                                  tint: store.combinedActivityColor, initialWidth: max(200, width), title: "Combined activity")
                 Hairline()
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 16) {
@@ -98,20 +98,18 @@ struct CombinedActivityCard: View {
     }
 
     private func estimateButton(_ usage: CombinedUsage) -> some View {
-        Button { showEstimate.toggle() } label: {
-            HStack(spacing: 7) {
-                Text(lang.text("7-day API equivalent")).font(.callout).foregroundStyle(.secondary)
-                Text(verbatim: CombinedUsage.approximateUSD(usage.dollars)).font(.callout.weight(.semibold)).monospacedDigit()
-                if usage.partial, usage.dollars != nil {
-                    Text(lang.text("Partial")).font(.caption).foregroundStyle(.secondary)
-                }
-                Image(systemName: "chevron.forward").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
+        let coverage = usage.partial && usage.dollars != nil ? " · " + lang.text("Partial coverage") : ""
+        return Button { showEstimate.toggle() } label: {
+            HStack(spacing: 5) {
+                Text(lang.text("7 Days equivalent")).font(.callout).foregroundStyle(.secondary)
+                Text(verbatim: CombinedUsage.usd(usage.dollars)).font(.callout.weight(.semibold)).monospacedDigit()
             }
             .fixedSize()
         }
         .buttonStyle(InlineActionStyle(glass: true, inset: 11))
-        .help(lang.text("API estimate by model"))
+        .help(lang.text("API estimate by model") + coverage)
+        .accessibilityLabel(lang.text("7-day API equivalent"))
+        .accessibilityValue(CombinedUsage.approximateUSD(usage.dollars) + coverage)
         .popover(isPresented: $showEstimate) {
             APIEstimateDetails(usage: usage)
         }

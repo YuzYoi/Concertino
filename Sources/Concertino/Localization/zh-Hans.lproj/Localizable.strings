@@ -8,8 +8,6 @@
 "Dark" = "深色";
 "Follow System" = "跟随系统";
 "Language" = "语言";
-"Profile colors" = "个人资料配色";
-"%@ profile color" = "%@ 的基准色";
 "Blue" = "蓝色";
 "Green" = "绿色";
 "Yellow" = "黄色";
@@ -351,10 +349,7 @@
 "No live data" = "暂无实时数据";
 "Last test" = "上次测速";
 "No tests yet" = "尚未测速";
-"Ask Codex or Antigravity for an independent review in a connected project chat." = "在已连接项目的 Codex 或 Antigravity 对话里提出独立复核。";
 "How handoffs work" = "如何协作";
-"Ask for an independent review or a second round of testing in your project chat. The other agent checks the work in its own chat. The first agent reads the reply and compares findings. Reading may need your approval." = "在项目对话里明确要求独立复核或多方测试。另一端会在自己的会话里检查，发起方读取回复后对照并汇总结论。读取时可能需要你批准。";
-"You can continue in either app. The open button goes to the Codex thread or the Antigravity project." = "两边都可以继续聊。外部打开按钮会前往 Codex 原对话或 Antigravity 对应项目。";
 "Open project in Antigravity" = "在 Antigravity 中打开项目";
 "View %@ in Concertino" = "在 Concertino 中查看 %@ 对话";
 "Refresh for a forecast" = "刷新后查看预测";
@@ -368,8 +363,6 @@
 "%@/h" = "%@/小时";
 "%@/day" = "%@/天";
 "How the forecast works" = "预测怎么算";
-"Each forecast uses the average share of the full quota used per hour or day since this window began. The suggested pace spreads the remaining quota until reset." = "预测采用本周期开始以来每小时或每天平均用掉的总额度比例。建议用量按重置前的剩余时间均摊。";
-"Large tasks can change the estimate. If both limits apply, watch the one expected to run out first." = "大型任务可能改变预测。两个周期同时生效时，优先留意预计先用完的额度。";
 "Combined activity" = "合计活动";
 "7-day API equivalent" = "近 7 天 API 等值";
 "Partial" = "部分计价";
@@ -379,3 +372,10 @@
 "Should last until reset" = "预计可用到重置";
 "Priced %@ records. %@ excluded due to missing model, price or token details." = "已计价 %@ 条记录。有 %@ 因缺少模型、单价或用量明细而未计价。";
 "Independent review · %@" = "独立复核 · %@";
+"Ask for an independent review in a connected project chat." = "在已连接的项目对话里说「请独立复核」。";
+"Your agent asks the other for a review and reports back in the original chat." = "另一端独立复核，结果回到原对话。";
+"The forecast assumes you keep using quota at this window’s average pace." = "按本周期平均消耗速度估算可用时长。";
+"7 Days equivalent" = "近 7 天等值";
+"Colors" = "配色";
+"%@ color" = "%@ 的颜色";
+"Indigo" = "靛蓝";

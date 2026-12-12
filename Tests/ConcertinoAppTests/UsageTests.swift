@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 #if !CONCERTINO_PORTABLE_TEST
 @testable import Concertino
 #endif
@@ -118,6 +119,41 @@ enum UsageChecks {
                    && forecast(2, remaining: 17900) == .early
                    && QuotaForecast(Quota(minutes: 300, usedPercent: 2, resets: nil, observed: now),
                                     at: now, cached: false) == .refresh, "Quota boundaries and missing reset")
+    }
+
+    @MainActor static func activityColors() throws {
+        try expect(ProfileAccent.Target.allCases == [.combinedActivity, .agent(.codex), .agent(.antigravity)],
+                   "Settings should show combined activity first, followed by the agents in sidebar order")
+        let suite = "io.github.idealstarry.concertino.tests.colors." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var codex = ProfileAccent(), antigravity = ProfileAccent()
+        codex.select(.purple)
+        antigravity.setCustom(0xE77531)
+        codex.save(for: .codex, in: defaults)
+        antigravity.save(for: .antigravity, in: defaults)
+        let store = AppStore(defaults: defaults)
+        try expect(store.combinedActivityColor == AppPalette.iris &&
+                   store.profileAccent(for: .combinedActivity).preset == .indigo,
+                   "Preserve the adaptive combined grid color on upgrade")
+        var combined = store.profileAccent(for: .combinedActivity)
+        combined.setCustom(0x018673)
+        store.setProfileAccent(combined, for: .combinedActivity)
+        try expect(store.combinedActivityColor == Color(profileRGB: 0x018673),
+                   "The combined grid must immediately reflect a custom color")
+        combined.select(.pink)
+        store.setProfileAccent(combined, for: .combinedActivity)
+        let reopened = AppStore(defaults: defaults)
+        try expect(reopened.profileAccent(for: .agent(.codex)) == codex &&
+                   reopened.profileAccent(for: .agent(.antigravity)) == antigravity &&
+                   reopened.profileAccent(for: .combinedActivity) == combined,
+                   "Reopening must keep all three color preferences independent")
+        var restored = reopened.profileAccent(for: .combinedActivity)
+        restored.select(.custom)
+        try expect(restored.rgb == 0x018673, "The combined grid remembers its previous custom choice")
+        defaults.set(Data("invalid".utf8), forKey: "profileAccent.combinedActivity")
+        try expect(ProfileAccent.load(for: .combinedActivity, from: defaults).preset == .indigo,
+                   "Invalid combined color data must fall back to indigo")
     }
 
     static func combinedUsage() throws {

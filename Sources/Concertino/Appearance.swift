@@ -88,9 +88,9 @@ struct SettingsView: View {
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
-    @ViewState private var editingPalette: Agent?
+    @ViewState private var editingPalette: ProfileAccent.Target?
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 16) {
             Text(lang.text("Settings")).font(.title2.weight(.semibold))
             VStack(spacing: 8) {
                 HStack {
@@ -129,12 +129,12 @@ struct SettingsView: View {
                 }
             }
             Divider()
-            VStack(alignment: .leading, spacing: 12) {
-                Text(lang.text("Profile colors")).font(.headline)
-                ForEach(Agent.allCases, id: \.self) { agent in
-                    ProfileAccentRow(agent: agent, accent: Binding(
-                        get: { store.profileAccent(for: agent) },
-                        set: { store.setProfileAccent($0, for: agent) }
+            VStack(alignment: .leading, spacing: 10) {
+                Text(lang.text("Colors")).font(.headline)
+                ForEach(ProfileAccent.Target.allCases, id: \.self) { target in
+                    ProfileAccentRow(target: target, accent: Binding(
+                        get: { store.profileAccent(for: target) },
+                        set: { store.setProfileAccent($0, for: target) }
                     ), editingPalette: $editingPalette)
                 }
             }

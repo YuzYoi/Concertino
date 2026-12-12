@@ -8,8 +8,6 @@
 "Dark" = "Dark";
 "Follow System" = "Follow System";
 "Language" = "Language";
-"Profile colors" = "Profile colors";
-"%@ profile color" = "%@ profile color";
 "Blue" = "Blue";
 "Green" = "Green";
 "Yellow" = "Yellow";
@@ -351,10 +349,7 @@
 "No live data" = "No live data";
 "Last test" = "Last test";
 "No tests yet" = "No tests yet";
-"Ask Codex or Antigravity for an independent review in a connected project chat." = "Ask Codex or Antigravity for an independent review in a connected project chat.";
 "How handoffs work" = "How handoffs work";
-"Ask for an independent review or a second round of testing in your project chat. The other agent checks the work in its own chat. The first agent reads the reply and compares findings. Reading may need your approval." = "Ask for an independent review or a second round of testing in your project chat. The other agent checks the work in its own chat. The first agent reads the reply and compares findings. Reading may need your approval.";
-"You can continue in either app. The open button goes to the Codex thread or the Antigravity project." = "You can continue in either app. The open button goes to the Codex thread or the Antigravity project.";
 "Open project in Antigravity" = "Open project in Antigravity";
 "View %@ in Concertino" = "View %@ in Concertino";
 "Refresh for a forecast" = "Refresh for a forecast";
@@ -368,8 +363,6 @@
 "%@/h" = "%@/h";
 "%@/day" = "%@/day";
 "How the forecast works" = "How the forecast works";
-"Each forecast uses the average share of the full quota used per hour or day since this window began. The suggested pace spreads the remaining quota until reset." = "Each forecast uses the average share of the full quota used per hour or day since this window began. The suggested pace spreads the remaining quota until reset.";
-"Large tasks can change the estimate. If both limits apply, watch the one expected to run out first." = "Large tasks can change the estimate. If both limits apply, watch the one expected to run out first.";
 "Combined activity" = "Combined activity";
 "7-day API equivalent" = "7-day API equivalent";
 "Partial" = "Partial";
@@ -379,3 +372,10 @@
 "Should last until reset" = "Should last until reset";
 "Priced %@ records. %@ excluded due to missing model, price or token details." = "Priced %@ records. %@ excluded due to missing model, price or token details.";
 "Independent review · %@" = "Independent review · %@";
+"Ask for an independent review in a connected project chat." = "Ask for an independent review in a connected project chat.";
+"Your agent asks the other for a review and reports back in the original chat." = "Your agent asks the other for a review and reports back in the original chat.";
+"The forecast assumes you keep using quota at this window’s average pace." = "The forecast assumes you keep using quota at this window’s average pace.";
+"7 Days equivalent" = "7 Days equivalent";
+"Colors" = "Colors";
+"%@ color" = "%@ color";
+"Indigo" = "Indigo";

@@ -93,7 +93,7 @@ final class AppStore: ObservableObject {
     private let codexHome: URL
     private var lastQuotaAttempt: ContinuousClock.Instant?
     private var lastQuotaSuccess: ContinuousClock.Instant?
-    @Published private var profileAccents: [Agent: ProfileAccent]
+    @Published private var profileAccents: [ProfileAccent.Target: ProfileAccent]
     @Published private(set) var activity: [Agent: TokenActivity] = [:]
     private(set) var combinedActivity: TokenActivity?
     private(set) var combinedUsage = CombinedUsage(Library())
@@ -119,7 +119,7 @@ final class AppStore: ObservableObject {
             .appendingPathComponent("io.github.idealstarry.concertino/activity-v1", isDirectory: true)
         codexHome = home ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
         index = LocalIndex(codexHome: codexHome, activityCacheDirectory: cache)
-        profileAccents = Dictionary(uniqueKeysWithValues: Agent.allCases.map {
+        profileAccents = Dictionary(uniqueKeysWithValues: ProfileAccent.Target.allCases.map {
             ($0, ProfileAccent.load(for: $0, from: defaults))
         })
         savedAntigravityQuotas = Quota.savedAntigravityReadings(in: defaults)
@@ -209,16 +209,21 @@ final class AppStore: ObservableObject {
         defaults.set(selection.rawValue, forKey: "interfaceLanguage")
     }
 
-    func profileAccent(for agent: Agent) -> ProfileAccent {
-        profileAccents[agent] ?? ProfileAccent()
+    func profileAccent(for target: ProfileAccent.Target) -> ProfileAccent {
+        profileAccents[target] ?? ProfileAccent.load(for: target, from: defaults)
     }
     func profileColor(for agent: Agent) -> Color {
-        Color(profileRGB: profileAccent(for: agent).rgb)
+        Color(profileRGB: profileAccent(for: .agent(agent)).rgb)
     }
-    func setProfileAccent(_ accent: ProfileAccent, for agent: Agent) {
-        guard profileAccents[agent] != accent else { return }
-        profileAccents[agent] = accent
-        accent.save(for: agent, in: defaults)
+    var combinedActivityColor: Color {
+        let accent = profileAccent(for: .combinedActivity)
+        // Preserve the original light and dark variants of the combined grid.
+        return accent.preset == .indigo ? AppPalette.iris : Color(profileRGB: accent.rgb)
+    }
+    func setProfileAccent(_ accent: ProfileAccent, for target: ProfileAccent.Target) {
+        guard profileAccents[target] != accent else { return }
+        profileAccents[target] = accent
+        accent.save(for: target, in: defaults)
     }
 
     func loadActivity(for agent: Agent) {

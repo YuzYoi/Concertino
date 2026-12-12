@@ -7,7 +7,6 @@ struct LiveLoopsCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var store: AppStore
     @ViewState private var expanded = false
-    @ViewState private var showHelp = false
 
     private struct ResolvedHandoff: Identifiable {
         let record: AgentLoopRecord
@@ -53,14 +52,15 @@ struct LiveLoopsCard: View {
                         )
                     } else if !items.isEmpty {
                         SummaryLabel(text: lang.text("Last 24 hours"))
-                    } else if connected {
-                        SummaryLabel(text: lang.text("Idle"))
                     }
-                    helpButton
+                    CardHelpButton(
+                        symbol: "questionmark", label: lang.text("How handoffs work"),
+                        message: lang.text("Your agent asks the other for a review and reports back in the original chat.")
+                    )
                 }
 
                 if items.isEmpty {
-                    Text(lang.text("Ask Codex or Antigravity for an independent review in a connected project chat."))
+                    Text(lang.text("Ask for an independent review in a connected project chat."))
                         .font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else if activeCount > 0 {
@@ -81,25 +81,6 @@ struct LiveLoopsCard: View {
             }
         }
         .animation(reduceMotion ? nil : AppMotion.interactive, value: items.map(\.id))
-    }
-
-    private var helpButton: some View {
-        Button { showHelp.toggle() } label: {
-            Image(systemName: "questionmark").font(.callout.weight(.medium)).frame(width: 16)
-        }
-        .buttonStyle(InlineActionStyle(glass: true, inset: 6))
-        .accessibilityLabel(lang.text("How handoffs work"))
-        .help(lang.text("How handoffs work"))
-        .popover(isPresented: $showHelp) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(lang.text("How handoffs work")).font(.headline)
-                Text(lang.text("Ask for an independent review or a second round of testing in your project chat. The other agent checks the work in its own chat. The first agent reads the reply and compares findings. Reading may need your approval."))
-                Text(lang.text("You can continue in either app. The open button goes to the Codex thread or the Antigravity project.")).foregroundStyle(.secondary)
-            }
-            .frame(width: 270, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(14)
-        }
     }
 
     private func connectButton(_ project: Project) -> some View {
