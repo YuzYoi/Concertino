@@ -22,7 +22,7 @@ Browse both agents’ chats by folder, filter by agent or archive status, and li
 
 ### Handoffs
 
-In a [connected project](https://github.com/idealstarry/Concertino/releases/tag/0.1.0), either agent can ask the other to review a change or run tests. The reviewer can start a new chat or continue a linked one. The original agent can read the reply and compare findings.
+In a connected project, either agent can ask the other to review a change or run tests. The reviewer can start a new chat or continue a linked one. The original agent can read the reply and compare findings.
 
 Reviews start at your request by default. Enable **Auto** per project to let either agent suggest a review. You approve or skip each suggestion in the original chat before it uses the other agent’s quota.
 
@@ -38,4 +38,6 @@ Choose light or dark mode, or follow macOS. Set chart colors for each agent and 
 
 ## License
 
-[Starry License 1.0](LICENSE) allows personal, noncommercial use, study, and private modifications. Commercial use and redistribution require prior written permission.
+The **macOS app**, including its interface, artwork, and logo, is covered by [Starry License 1.0](LICENSE). Personal use, study, and private modifications are allowed. Commercial use and redistribution require prior written permission.
+
+**ConcertinoCore** is available separately under [GNU GPLv3](Sources/ConcertinoCore/LICENSE) (version 3 only). You can use it commercially, modify it, and redistribute it under the GPL.
