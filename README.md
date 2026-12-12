@@ -1,19 +1,41 @@
 # Concertino
 
-Concertino brings Codex and Google Antigravity together in the macOS menu bar. Check your remaining quota, find a project chat, or ask one agent to review the other’s work.
-
-**[Download Concertino 0.1.0 (.dmg)](https://github.com/idealstarry/Concertino/releases/download/0.1.0/Concertino-0.1.0-arm64.dmg)** · Apple silicon · macOS 14 or later
-
-Open the disk image, drag Concertino to **Applications**, then launch it. Click the menu bar icon and choose **Open Concertino**. This release is not notarized by Apple, so [macOS may block the first launch](https://support.apple.com/en-us/102445).
+Concertino is a macOS menu bar app for tracking Codex and Google Antigravity usage, organizing project chats, and coordinating reviews between the two agents.
 
 ## Features
 
-- **Overview** combines token usage across both agents. Select the seven-day API cost estimate to see the breakdown by agent and model.
-- **Usage** shows five-hour and weekly limits, reset times, and when you might run out at your current pace.
-- **Projects** groups conversations by folder. Search across chats with **⌘F** and link related conversations.
-- **Handoffs** lets either agent start or continue a chat in the other app. Turn on **Auto** per project to get review suggestions. You approve each suggestion in the original chat. [Set up handoffs](https://github.com/idealstarry/Concertino/releases/tag/0.1.0).
-- **Network** shows your public IP, checks website response times, and tracks which apps use your VPS through Clash Verge.
+### Overview
 
-Available in English, Simplified Chinese, Traditional Chinese, and Japanese.
+See both agents’ combined token usage for today and the last seven days. Switch between daily, weekly, and cumulative views. Hover over a day or week to see its token count.
 
-[Personal, noncommercial use only. No redistribution.](LICENSE)
+Select the dollar amount to see what that usage would cost at API rates, broken down by agent and model. The estimate covers today and the previous six local calendar days, excludes unpriced records, and is separate from your subscription bill.
+
+### Usage
+
+Check five-hour and weekly quotas in the menu bar. Early in each window, Concertino suggests an hourly or daily budget. Later, it estimates when you might run out or how much will remain at reset.
+
+Compare projects, sessions, and models to find where your tokens went. Each agent’s breakdown separates input, cached input, and output.
+
+### Projects
+
+Browse both agents’ chats by folder, filter by agent or archive status, and link related conversations. Press **⌘F** to search by title or session ID, or **⌘L** to open a session link.
+
+### Handoffs
+
+In a [connected project](https://github.com/idealstarry/Concertino/releases/tag/0.1.0), either agent can ask the other to review a change or run tests. The reviewer can start a new chat or continue a linked one. The original agent can read the reply and compare findings.
+
+Reviews start at your request by default. Enable **Auto** per project to let either agent suggest a review. You approve or skip each suggestion in the original chat before it uses the other agent’s quota.
+
+### Network
+
+Check your public IP and website response times. With Clash Verge, the VPS diagram shows one branch per app using the server and excludes direct connections.
+
+Measure packet loss and compare upload and download speeds across routes. **History** keeps up to five tests per server.
+
+### Appearance and language
+
+Choose light or dark mode, or follow macOS. Set chart colors for each agent and their combined activity. Concertino supports English, Simplified Chinese, Traditional Chinese, and Japanese.
+
+## License
+
+[Starry License 1.0](LICENSE) allows personal, noncommercial use, study, and private modifications. Commercial use and redistribution require prior written permission.
