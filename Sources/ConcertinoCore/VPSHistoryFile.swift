@@ -3,6 +3,19 @@ import Foundation
 public enum VPSHistoryFile {
     public typealias History = [String: [VPSSample]]
 
+    // An invalid packet count need not invalidate a completed transfer.
+    public static func recoverSample(_ sample: Any) -> VPSSample? {
+        guard var object = sample as? [String: Any] else { return nil }
+        func decode(_ fields: [String: Any]) -> VPSSample? {
+            guard JSONSerialization.isValidJSONObject(fields),
+                  let bytes = try? JSONSerialization.data(withJSONObject: fields) else { return nil }
+            return try? JSONDecoder().decode(VPSSample.self, from: bytes)
+        }
+        if let valid = decode(object) { return valid }
+        guard object.removeValue(forKey: "ping") != nil else { return nil }
+        return decode(object)
+    }
+
     private static func load(_ url: URL) throws -> (history: History, damaged: Data?) {
         let data: Data
         do { data = try Data(contentsOf: url) }
@@ -15,11 +28,7 @@ public enum VPSHistoryFile {
         if let entries = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
             for (id, value) in entries {
                 guard let samples = value as? [Any] else { continue }
-                recovered[id] = samples.compactMap { sample in
-                    guard let object = sample as? [String: Any],
-                          let bytes = try? JSONSerialization.data(withJSONObject: object) else { return nil }
-                    return try? decoder.decode(VPSSample.self, from: bytes)
-                }
+                recovered[id] = samples.compactMap(recoverSample)
             }
         }
         return (recovered, data)

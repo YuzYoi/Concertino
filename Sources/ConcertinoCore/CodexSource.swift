@@ -326,6 +326,7 @@ enum CodexSource {
         let clock = TimestampReader()
         let turnContextMarker = Data("\"turn_context\"".utf8)
         var meter = Metering(), previous: Int?, currentModel: String?
+        var pendingTokens = 0
         try readLines(session.sourceFile) { line in
             if line.range(of: turnContextMarker) != nil,
                let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
@@ -340,11 +341,26 @@ enum CodexSource {
             let info = payload["info"] as? [String: Any]
             let totalUsage = info?["total_token_usage"] as? [String: Any]
             let lastUsage = info?["last_token_usage"] as? [String: Any]
-            let total = totalUsage?["total_tokens"] as? Int
-            let last = lastUsage?["total_tokens"] as? Int
+            let total = (totalUsage?["total_tokens"] as? Int).flatMap { $0 >= 0 ? $0 : nil }
+            let last = (lastUsage?["total_tokens"] as? Int).flatMap { $0 >= 0 ? $0 : nil }
             var delta = last ?? total ?? 0
-            if let total, let previous, total >= previous { delta = total - previous }
-            if let total { previous = total }
+            if let total {
+                // Only a drop below the last reported total is a reset. An
+                // incremental-only event may precede a repeated or lagging total.
+                if let previous, total < previous {
+                    pendingTokens = 0
+                } else if previous != nil || pendingTokens > 0 {
+                    let advance = total - (previous ?? 0)
+                    let uncounted = max(0, advance - pendingTokens)
+                    // The first total may include tokens inherited from a fork.
+                    delta = previous == nil ? min(delta, uncounted) : uncounted
+                    pendingTokens = max(0, pendingTokens - advance)
+                }
+                previous = total
+            } else if let last {
+                let sum = pendingTokens.addingReportingOverflow(last)
+                pendingTokens = sum.overflow ? .max : sum.partialValue
+            }
             guard let stamp = obj["timestamp"] as? String, let at = clock.read(stamp) else {
                 meter.unattributed += max(0, delta)
                 return true

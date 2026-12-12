@@ -48,5 +48,12 @@ enum VPSPreferencesChecks {
         let unreadable = VPSStore(defaults: defaults, logURL: log)
         try expect(defaults.data(forKey: key) == truncated, "An unreadable preference was overwritten on load")
         try expect(unreadable.save(third) && Set(backups()) == Set([original, truncated]), "Second recovery overwrote the prior backup")
+        let duplicates = try JSONEncoder().encode(["servers": [first, try VPSEndpoint(name: "Copy", host: first.host), second]])
+        defaults.set(duplicates, forKey: key)
+        let deduplicated = VPSStore(defaults: defaults, logURL: log)
+        try expect(deduplicated.servers == [first, second] && defaults.data(forKey: key) == duplicates,
+                   "Duplicate IDs must not produce duplicate panels, probes or silent writes")
+        try expect(deduplicated.save(third) && backups().contains(duplicates),
+                   "Deduplication must preserve the original settings when saving")
     }
 }

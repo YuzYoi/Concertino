@@ -1,6 +1,45 @@
 import SwiftUI
 import ConcertinoCore
 
+/// A host's ICMP reply rate is independent of its ability to transfer data.
+enum VPSTestSummary: Equatable {
+    case routes(measured: Int, total: Int)
+    case partial(measured: Int)
+    case noRoutes, noSpeeds
+    case pingLoss(Double)
+
+    init?(_ sample: VPSSample?) {
+        guard let sample else { return nil }
+        func measured(_ down: [Double]?, _ up: [Double]?) -> Bool {
+            down?.isEmpty == false || up?.isEmpty == false
+        }
+        switch sample.routePlan {
+        case .unavailable: self = .noRoutes
+        case .proxy(let paths, let incomplete):
+            let count = paths.filter { $0.unavailable != true && measured($0.downloads, $0.uploads) }.count
+            if count == 0 { self = .noSpeeds }
+            else if incomplete { self = .partial(measured: count) }
+            else { self = .routes(measured: count, total: paths.count) }
+        case .ssh:
+            if measured(sample.downloadMbps, sample.uploadMbps) { self = .routes(measured: 1, total: 1) }
+            else if sample.downloadMbps != nil || sample.uploadMbps != nil || sample.transferIssue != nil { self = .noSpeeds }
+            else if let loss = sample.measuredPingLoss { self = .pingLoss(loss) }
+            else { self = .noSpeeds }
+        }
+    }
+
+    func display(in lang: AppLanguage) -> (value: String?, unit: String?, fallback: String) {
+        switch self {
+        case .routes(let measured, let total):
+            ("\(measured)/\(total)", lang.text(total == 1 ? "route measured" : "routes measured"), "")
+        case .partial(let measured): (String(measured), lang.text("measured · partial"), "")
+        case .noRoutes: (nil, nil, lang.text("Routes unavailable"))
+        case .noSpeeds: (nil, nil, lang.text("No speed data"))
+        case .pingLoss(let loss): (lang.percent(loss), lang.text("Ping loss"), "")
+        }
+    }
+}
+
 struct UsageOverview: View {
     static let symbol = "square.grid.2x2"
     @Environment(\.appLanguage) private var lang
@@ -91,7 +130,7 @@ struct UsageOverview: View {
         let profile = store.library.profiles[agent]
         let quotas = store.readings(for: agent, at: now)
         let windows = agent.usageWindowMinutes(for: quotas)
-        let cached = agent == .antigravity ? !store.geminiReportIsLive : store.codexQuotaRefreshFailed
+        let cached = store.usesCachedQuota(for: agent)
         let tint = store.profileColor(for: agent)
         let today = WindowUsage(profile, since: Calendar.current.startOfDay(for: ref), through: ref, includingStart: true)
         let week = WindowUsage(profile, since: ref.addingTimeInterval(-7 * 86_400), through: ref)
@@ -301,7 +340,7 @@ struct UsageOverview: View {
         let ipSubtitle = ipMeasurements?.addressCheckFailed == true ? ipMeasurements?.addressStatus(in: lang) : nil
         let latestVPS = vps.overviewServer
         let sample = latestVPS.flatMap { vps.samples[$0.id] }
-        let vpsLoss = vps.testing == nil ? (sample?.ping?.loss ?? sample?.pingLoss) : vps.currentPing?.loss
+        let result = vps.testing == nil ? VPSTestSummary(sample)?.display(in: lang) : nil
 
         return HStack(spacing: 12) {
             networkKPITile(
@@ -313,10 +352,10 @@ struct UsageOverview: View {
             )
             networkKPITile(
                 route: .vps, title: "VPS", icon: .vps, tint: AppPalette.ocean, busy: vps.testing != nil,
-                value: vpsLoss.map(lang.percent), unit: vpsLoss != nil ? lang.text("Ping loss") : nil,
-                fallback: latestVPS?.name ?? lang.text("No VPS configured"),
+                value: result?.value, unit: result?.unit,
+                fallback: result?.fallback ?? (vps.testing != nil ? lang.text("Testing…") : latestVPS?.name ?? lang.text("No VPS configured")),
                 monospacedFallback: false,
-                subtitle: vpsLoss != nil ? (latestVPS?.name ?? "—") : (latestVPS?.host ?? "—"),
+                subtitle: (result != nil || vps.testing != nil ? latestVPS?.name : latestVPS?.host) ?? "—",
                 lastTest: vps.testing == nil ? sample?.id : nil
             )
         }
@@ -359,7 +398,7 @@ struct UsageOverview: View {
                             Text(verbatim: fallback)
                                 .font(monospacedFallback ? .system(.callout, design: .monospaced).weight(.semibold) : .callout.weight(.semibold))
                                 .foregroundStyle(monospacedFallback ? .primary : .secondary)
-                                .lineLimit(1).truncationMode(.middle)
+                                .lineLimit(monospacedFallback ? 1 : 2).minimumScaleFactor(0.9)
                         }
                     }
                     .frame(height: 30, alignment: .leading)

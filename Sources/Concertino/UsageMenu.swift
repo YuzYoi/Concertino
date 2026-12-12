@@ -70,7 +70,8 @@ final class UsageMenu: NSObject, NSMenuDelegate {
 
     private func addReading(_ content: some View, to item: NSMenuItem, in menu: NSMenu) {
         let view = NSHostingView(rootView: content.padding(.horizontal, 4))
-        let width = max(164, ceil(view.fittingSize.width))
+        // Allow a clock and a three-digit percentage to appear while the menu is open.
+        let width = max(184, ceil(view.fittingSize.width))
         view.sizingOptions = []
         view.frame = NSRect(x: 0, y: 0, width: width, height: 24)
         view.autoresizingMask = [.width]
@@ -111,24 +112,33 @@ private struct UsageMenuRow: View {
     let action: () -> Void
     @ViewState private var hovered = false
 
-    var reading: (value: String, description: String) {
+    var reading: (value: String, description: String, lastKnown: Bool) {
         let lang = store.language
         let now = Date()
         let reading = store.readings(for: agent, at: now).first { $0.minutes == minutes && $0.displayGroup == group }
         let current = reading.flatMap { $0.hasEnded(at: now) ? nil : $0 }
         let window = lang.quotaWindow(minutes)
         let value = current.map { lang.text("%@ left", lang.percent($0.remainingPercent)) } ?? "–"
-        let description = [agent.name, group, window, value].filter { !$0.isEmpty }.joined(separator: ", ")
-        return (value, description)
+        let lastKnown = current?.isLastKnown(at: now, cached: store.usesCachedQuota(for: agent)) == true
+        var details = [agent.name, group, window, value]
+        if lastKnown, let current {
+            details.append(lang.text("Last recorded %@", lang.timestamp(current.observed)))
+        }
+        return (value, details.filter { !$0.isEmpty }.joined(separator: ", "), lastKnown)
     }
 
     var body: some View {
         let display = reading
         Button(action: action) {
-            HStack(spacing: 12) {
+            HStack(spacing: 0) {
                 Text(store.language.quotaWindow(minutes))
-                Spacer(minLength: 0)
-                Text(display.value).monospacedDigit()
+                Spacer(minLength: 8)
+                HStack(spacing: 4) {
+                    if display.lastKnown { Image(systemName: "clock").font(.caption) }
+                    Text(display.value).monospacedDigit()
+                }
+                .foregroundStyle(hovered ? Color(nsColor: .selectedMenuItemTextColor) :
+                                    (display.lastKnown ? Color.secondary : .primary))
             }
             .menuReadingLine()
             .foregroundStyle(hovered ? Color(nsColor: .selectedMenuItemTextColor) : .primary)
@@ -137,6 +147,7 @@ private struct UsageMenuRow: View {
         .buttonStyle(.plain)
         .background(hovered ? Color(nsColor: .selectedContentBackgroundColor) : .clear, in: Capsule())
         .onHover { hovered = $0 }
+        .help(display.description)
         .accessibilityLabel(display.description)
         .onChange(of: display.description, initial: true) { _, next in updateLabel(next) }
     }

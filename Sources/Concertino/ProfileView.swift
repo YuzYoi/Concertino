@@ -166,7 +166,7 @@ struct ProfileView: View {
         let now = Date()
         let quotas = store.readings(for: agent, at: now)
         let windows = agent.usageWindowMinutes(for: quotas)
-        let cached = agent == .antigravity ? !store.geminiReportIsLive : store.codexQuotaRefreshFailed
+        let cached = store.usesCachedQuota(for: agent)
         let refreshing = (agent == .antigravity && store.refreshingGeminiQuota) || (agent == .codex && store.refreshingCodexQuota)
         let displayed = windows.compactMap { minutes in quotas.first { $0.minutes == minutes } }
 
@@ -205,7 +205,7 @@ struct ProfileView: View {
                 Spacer(minLength: 0)
 
                 if let latest = displayed.max(by: { $0.observed < $1.observed }) {
-                    let recorded = cached || displayed.allSatisfy { $0.hasEnded(at: now) }
+                    let recorded = displayed.allSatisfy { $0.hasEnded(at: now) || $0.isLastKnown(at: now, cached: cached) }
                     Hairline()
                     HStack(spacing: 8) {
                         Text(verbatim: latest.displayGroup.isEmpty ? agent.name : latest.displayGroup)

@@ -429,10 +429,11 @@ struct QuotaRingTile: View {
         let expired = quota?.hasEnded(at: now) ?? false
         let current = expired ? nil : quota
         let fraction = current.map { max(0, min(1, $0.remainingPercent / 100.0)) } ?? 0
-        let ringColor: Color = (quota == nil || expired || cached) ? .secondary : tint
+        let lastKnown = current?.isLastKnown(at: now, cached: cached) == true
+        let ringColor: Color = current == nil || lastKnown ? .secondary : tint
         let tooltip: String = {
             guard let quota else { return lang.text("Unavailable") }
-            var parts = [quota.remainingLabel(in: lang, at: now, cached: cached), quota.observationLabel(in: lang)]
+            var parts = [quota.remainingLabel(in: lang, at: now, cached: lastKnown), quota.observationLabel(in: lang)]
             if let reset = quota.resets {
                 parts.append(lang.text(expired ? "Window ended %@" : "Resets %@", lang.timestamp(reset)))
             }
@@ -462,13 +463,17 @@ struct QuotaRingTile: View {
                 }
                 Text(verbatim: current.map { lang.percent($0.remainingPercent) } ?? "–")
                     .font(.system(size: diameter * 0.25, weight: .semibold, design: .rounded)).monospacedDigit()
-                    .foregroundStyle(current == nil || cached ? Color.secondary : .primary)
+                    .foregroundStyle(current == nil || lastKnown ? Color.secondary : .primary)
                     .lineLimit(1).minimumScaleFactor(0.75)
             }
             .frame(width: diameter, height: diameter)
 
             VStack(spacing: 2) {
-                Text(verbatim: label).font(.caption.weight(.medium)).lineLimit(1)
+                HStack(spacing: 3) {
+                    if lastKnown { Image(systemName: "clock").foregroundStyle(.secondary) }
+                    Text(verbatim: label)
+                }
+                .font(.caption.weight(.medium)).lineLimit(1)
                 Group {
                     if expired {
                         Text(lang.text("Window ended"))

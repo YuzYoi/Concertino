@@ -84,8 +84,56 @@ enum UsageChecks {
         try expect(profile.recordedWeekTokens == 1000, "Model shares must include tokens without a model or project")
     }
 
+    static func dashboardStates() throws {
+        let first = Project(path: "/first", agents: [.codex], sessions: [])
+        let shared = Project(path: "/shared", agents: [.codex, .antigravity], sessions: [])
+        func setup(_ connection: DesktopProjectConnection?, _ link: ProjectLinkStatus? = nil) -> HandoffSetup {
+            var connections: [String: DesktopProjectConnection] = [first.path: .missing, "/removed": .connected("old")]
+            connections[shared.path] = connection
+            var links: [String: ProjectLinkStatus] = ["/removed": .connected]
+            links[shared.path] = link
+            return HandoffSetup(projects: [first, shared], connections: connections, links: links)
+        }
+        try expect(setup(nil) == .checking && setup(.missing) == .needsSharedFolder,
+                   "Removed projects and folders without the other agent cannot be handoff targets")
+        try expect(setup(.available("project")) == .project(path: shared.path, reason: "Connect a project"),
+                   "The connection action must open the eligible project")
+        try expect(setup(.connected("project"), .hookIssue(.needsTrust)) ==
+                   .project(path: shared.path, reason: "Trust required", agent: .codex),
+                   "A project awaiting hook approval must explain which agent needs trust")
+        try expect(setup(.offline("project"), .connected) ==
+                   .project(path: shared.path, reason: "Offline", agent: .antigravity),
+                   "Old MCP state cannot mask a disconnected desktop project")
+        try expect(setup(.connected("project"), .connected) == .ready, "A fully connected project should be usable")
+
+        let measured = VPSRouteReading(name: "one", kind: "AnyTLS", port: 9443, downloads: [], uploads: [9], attempts: 4)
+        let failed = VPSRouteReading(name: "two", kind: "VLESS", port: 443, downloads: [], uploads: [], attempts: 4)
+        var run = VPSSample(id: Date(), pingLoss: 100, tcpMilliseconds: [], downloadMbps: nil, uploadMbps: nil,
+                            transferIssue: nil, routes: [measured, failed])
+        try expect(VPSTestSummary(run) == .routes(measured: 1, total: 2),
+                   "A measured upload must count even if ICMP and the other route time out")
+        run.routeLookupIncomplete = true
+        try expect(VPSTestSummary(run) == .partial(measured: 1),
+                   "An incomplete route list must not imply a known total")
+        run.routeLookupIncomplete = nil
+        run.routes = [failed]
+        try expect(VPSTestSummary(run) == .noSpeeds, "No transfer data is distinct from missing routes")
+        run.routes = nil
+        try expect(VPSTestSummary(run) == .pingLoss(100), "A historical ping-only reading must retain its label")
+        run.routeLookupFailed = true
+        try expect(VPSTestSummary(run) == .noRoutes && VPSTestSummary(nil) == nil,
+                   "Missing configuration must be distinct from an untested VPS")
+    }
+
     static func forecasts() throws {
         let now = Date(timeIntervalSince1970: 1_797_000_000)
+        func stale(_ minutes: Int, age: Double, cached: Bool = false) -> Bool {
+            Quota(minutes: minutes, usedPercent: 15, resets: now.addingTimeInterval(3600), observed: now)
+                .isLastKnown(at: now.addingTimeInterval(age), cached: cached)
+        }
+        try expect(!stale(300, age: 900) && stale(300, age: 901) && !stale(10080, age: 1800)
+                   && stale(10080, age: 3601) && stale(10080, age: 0, cached: true) && stale(300, age: -1),
+                   "Each quota window must independently mark stale, cached and future readings")
         func forecast(_ used: Double, remaining: Double, minutes: Int = 300, age: Double = 0,
                       cached: Bool = false) -> QuotaForecast {
             let q = Quota(minutes: minutes, usedPercent: used, resets: now.addingTimeInterval(remaining), observed: now)

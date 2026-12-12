@@ -111,17 +111,29 @@ struct ActivityFileCache: Sendable {
         let created: Date?
         let metering: Metering
         let codexMeteringVersion: Int?
+
+        func canReuse(version: Int, activityOnly: Bool) -> Bool {
+            if codexMeteringVersion == version { return true }
+            // In v2 and v3, a fork's inherited increments could affect the
+            // baseline without leaving an event in the cache. Only trust the
+            // old keys when no events could have been filtered out. v2 also
+            // lacks reliable pricing details.
+            guard version == 4, codexMeteringVersion == 3 || (activityOnly && codexMeteringVersion == 2) else {
+                return false
+            }
+            guard created == nil, metering.unattributed == 0 else { return false }
+            return metering.events.allSatisfy { $0.requestID?.contains("/-") == false }
+        }
     }
 
     func read(_ session: Session, stamp: UsageFileStamp, activityOnly: Bool = false) throws -> Metering {
         let file = directory?.appendingPathComponent("\(session.agent.rawValue)-\(session.uuid).plist")
         let source = session.meteringFile
-        // Version 3 preserves missing model or cache data for API estimates.
-        let codexMeteringVersion: Int? = session.agent == .codex ? 3 : 2
+        let codexMeteringVersion = session.agent == .codex ? 4 : 2
         if let file, let data = try? Data(contentsOf: file),
            let record = try? PropertyListDecoder().decode(Record.self, from: data),
            record.stamp == stamp, record.source == source, record.created == session.created,
-           record.codexMeteringVersion == codexMeteringVersion || (activityOnly && record.codexMeteringVersion == 2) {
+           record.canReuse(version: codexMeteringVersion, activityOnly: activityOnly) {
             return record.metering
         }
         let metering: Metering

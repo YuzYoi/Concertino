@@ -54,6 +54,7 @@ public actor CodexHookReader {
     private let query: ([String]) async -> [String: CodexHookStatus]
     private let now: () -> ContinuousClock.Instant
     private var cache: [String: CachedRead<CodexHookStatus>] = [:]
+    private var latestQuery: [String: UUID] = [:]
 
     init(config: URL, now: @escaping () -> ContinuousClock.Instant = { .now },
          query: @escaping ([String]) -> [String: CodexHookStatus]) {
@@ -86,9 +87,15 @@ public actor CodexHookReader {
             if recheck || cache[folder]?.isCurrent(for: stamps, at: checkedAt) != true { changed[folder] = stamps }
         }
         if !changed.isEmpty {
+            // The actor can service another request during the query. A newer
+            // Settings recheck supersedes only the folders it actually checked.
+            let id = UUID()
+            for folder in changed.keys { latestQuery[folder] = id }
             let results = await query(Array(changed.keys))
             let completedAt = now()
             for (folder, files) in changed {
+                guard latestQuery[folder] == id else { continue }
+                latestQuery[folder] = nil
                 let status = results[folder] ?? .unavailable
                 cache[folder] = CachedRead(files: files, value: status, failed: status == .unavailable, at: completedAt)
             }

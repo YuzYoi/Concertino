@@ -6,7 +6,7 @@ Concertino is a menu bar app for macOS 14 and later. It shows Codex and Google A
 
 The menu shows the percentage of quota left. Concertino reads Codex’s weekly and five-hour windows from local session logs. Choosing **Refresh** in Codex usage, Overview or the menu bar also asks the signed-in Codex client for current limits. If the query fails, the last available reading keeps its original timestamp. Concertino reads Gemini’s five-hour and weekly limits from `agy -p /usage`.
 
-Gemini quota refreshes at launch, about every five minutes, or on **Refresh**. If a check fails, Concertino keeps the last reading and its timestamp. Expired windows show a dash. If a check needs a login, sign in through Antigravity.
+Gemini quota refreshes at launch, about every five minutes, or on **Refresh**. If a check fails, Concertino keeps the last reading and its timestamp. A clock marks a saved reading after a failed check or when it’s more than 15 minutes old for a five-hour window or one hour old for a weekly window. Expired windows show a dash. If a check needs a login, sign in through Antigravity.
 
 Select an agent to see its token counts and quota forecast. Each forecast uses the average share of the quota consumed since that window began. If the quota may run out before reset, Concertino shows when and suggests an hourly or daily pace. Otherwise it estimates the amount left at reset. Forecasts pause for stale readings and during the first 5% of a window.
 
@@ -29,7 +29,7 @@ If the hook is missing, enable hooks in Codex and install Concertino’s session
 
 With Antigravity Desktop running, ask Codex to start or continue an Antigravity chat in the project. From the same project in Antigravity Desktop, ask it to start or continue a Codex chat. [Antigravity project permissions](https://antigravity.google/docs/permissions) · [Desktop sidecars](https://antigravity.google/docs/sidecars/)
 
-For a second opinion, explicitly ask for an independent review or multi-agent testing in the project chat. Concertino's hook tells the first agent to send the relevant scope to a new desktop chat in the other app, read the reply and compare findings. The reviewer is asked to avoid edits and further delegation. The agents follow these instructions under their existing permissions. Opening **Handoffs** only shows progress and links to both chats. You can continue in either app.
+For a second opinion, explicitly ask for an independent review or multi-agent testing in the project chat. Concertino's hook tells the first agent to send the relevant scope to a new desktop chat in the other app, read the reply and compare findings. The reviewer is asked to avoid edits and further delegation. The agents follow these instructions under their existing permissions. **Handoffs** shows progress and links to both chats. When setup needs attention, it points to the affected project. Opening it never sends a request.
 
 When Antigravity asks to read a reply, choose **Yes, allow this time** on the tool approval card. If a read is denied and no card appears, you can open the linked chat in its original app.
 
@@ -57,7 +57,7 @@ Add a server by hostname, IP address or SSH alias. While the page is open, the d
 
 Click an app for its live rates in B/s or KB/s. Red notes move toward the VPS on upload. Blue notes move toward the app on download. Idle branches stay still. After the initial sample, Concertino can count the first bytes of a connection seen just once if its start time falls within the sampling window. Connections entirely between samples can be missed.
 
-Choose **Refresh** to test saved servers in sequence. Cloudflare appears in the diagram only during the test. Concertino sends 25 pings per server and tests matching AnyTLS and VLESS routes separately, using trusted SSH when no route matches. It attempts four 4 MiB transfers per direction on each route. The page shows the median successful speeds in Mbps and the time of the last test. The local log retains five runs per server.
+Choose **Refresh** to test saved servers in sequence. Cloudflare appears in the diagram only during the test. Concertino sends 25 pings per server and tests matching AnyTLS and VLESS routes separately, using trusted SSH when no route matches. It attempts four 4 MiB transfers per direction on each route. The page shows the median successful speeds in Mbps and the time of the last test. The local log retains five runs per server. **Overview** counts routes with at least one measured upload or download. A server can block ping and still transfer data.
 
 ## Settings
 

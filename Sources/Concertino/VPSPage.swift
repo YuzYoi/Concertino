@@ -154,7 +154,7 @@ private struct VPSPanel: View {
         let imported = store.importedRoutes(server, supplementing: diagramPlan)
         let apps = visible && store.testing == nil ? liveApps : nil
         let ping = testing ? store.currentPing : run?.ping
-        let loss = ping?.loss ?? run?.pingLoss
+        let loss = testing ? ping?.loss : run?.measuredPingLoss
         VStack(alignment: .leading, spacing: 12) {
             NetworkHeading {
                 Text(verbatim: server.name).font(.headline).lineLimit(1).help(server.name)
@@ -230,37 +230,51 @@ private struct VPSPanel: View {
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
             }
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 7) {
-                GridRow {
-                    Text(lang.text("Route")).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                    Text(lang.text("Download")).lineLimit(1).foregroundStyle(TransferColor(direction: .download)).gridColumnAlignment(.trailing)
-                    Text(lang.text("Upload")).lineLimit(1).foregroundStyle(TransferColor(direction: .upload)).gridColumnAlignment(.trailing)
-                }.font(.caption).foregroundStyle(.secondary)
-                if case .proxy(let paths, _) = plan {
-                    ForEach(paths) { route in
-                        GridRow {
-                            Text(verbatim: "\(route.kind) :\(route.port)").lineLimit(1).help(route.name)
-                            if route.unavailable == true {
-                                Text(lang.text("Unavailable")).foregroundStyle(.secondary)
-                                    .gridCellColumns(2).gridCellAnchor(.trailing)
-                            } else {
-                                rate(route.downloads, attempts: route.attempts, timeouts: route.downloadTimeouts)
-                                rate(route.uploads, attempts: route.attempts, timeouts: route.uploadTimeouts)
-                            }
-                        }
-                    }
-                } else {
-                    GridRow {
-                        if case .ssh = plan { Text(verbatim: "SSH") } else { Text(verbatim: "–") }
-                        rate(run?.downloadMbps, attempts: VPSSample.attempts, timeouts: run?.downloadTimeouts)
-                        rate(run?.uploadMbps, attempts: VPSSample.attempts, timeouts: run?.uploadTimeouts)
-                    }
+            if case .unavailable = plan {
+                if run != nil {
+                    Text(lang.text("The route configuration was unavailable during this test."))
+                        .font(.callout).foregroundStyle(.secondary)
                 }
-            }.font(.callout).monospacedDigit()
+            } else {
+                transferTable(plan: plan, run: run)
+                if case .proxy(_, true) = plan {
+                    Text(lang.text("Some routes could not be identified.")).font(.caption).foregroundStyle(.secondary)
+                }
+            }
             if let issue = run?.transferIssue {
                 Text(lang.text(issue)).font(.caption).foregroundStyle(.secondary)
             }
         }
+    }
+
+    private func transferTable(plan: VPSRoutePlan?, run: VPSSample?) -> some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 7) {
+            GridRow {
+                Text(lang.text("Route")).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                Text(lang.text("Download")).lineLimit(1).foregroundStyle(TransferColor(direction: .download)).gridColumnAlignment(.trailing)
+                Text(lang.text("Upload")).lineLimit(1).foregroundStyle(TransferColor(direction: .upload)).gridColumnAlignment(.trailing)
+            }.font(.caption).foregroundStyle(.secondary)
+            if case .proxy(let paths, _) = plan {
+                ForEach(paths) { route in
+                    GridRow {
+                        Text(verbatim: "\(route.kind) :\(route.port)").lineLimit(1).help(route.name)
+                        if route.unavailable == true {
+                            Text(lang.text("Unavailable")).foregroundStyle(.secondary)
+                                .gridCellColumns(2).gridCellAnchor(.trailing)
+                        } else {
+                            rate(route.downloads, attempts: route.attempts, timeouts: route.downloadTimeouts)
+                            rate(route.uploads, attempts: route.attempts, timeouts: route.uploadTimeouts)
+                        }
+                    }
+                }
+            } else {
+                GridRow {
+                    if case .ssh = plan { Text(verbatim: "SSH") } else { Text(verbatim: "–") }
+                    rate(run?.downloadMbps, attempts: VPSSample.attempts, timeouts: run?.downloadTimeouts)
+                    rate(run?.uploadMbps, attempts: VPSSample.attempts, timeouts: run?.uploadTimeouts)
+                }
+            }
+        }.font(.callout).monospacedDigit()
     }
 
     private var liveApps: [VPSApplicationRate]? {

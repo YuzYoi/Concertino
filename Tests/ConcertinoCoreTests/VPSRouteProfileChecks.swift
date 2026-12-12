@@ -118,9 +118,17 @@ enum VPSRouteProfileChecks {
         let fm = FileManager.default
         let file = scratch.appendingPathComponent("VPS-tests.json")
         let sample = ["id": 1, "tcpMilliseconds": []] as [String: Any]
-        let damaged = try JSONSerialization.data(withJSONObject: ["server-A": [sample, ["id": "bad"]], "server-B": [sample]])
+        var badPing = sample
+        badPing["ping"] = ["sent": 0, "received": 0]
+        badPing["pingLoss"] = 150
+        badPing["downloadMbps"] = [8.25]
+        let damaged = try JSONSerialization.data(withJSONObject: ["server-A": [sample, ["id": "bad"]], "server-B": [badPing]])
         try damaged.write(to: file)
         let saved = try VPSHistoryFile.read(at: file)
+        guard let repaired = saved["server-B"]?.first, repaired.ping == nil, repaired.measuredPingLoss == nil,
+              repaired.downloadMbps == [8.25] else {
+            throw Failure("Bad packet counts must not hide throughput or produce an invalid loss percentage")
+        }
         guard saved["server-A"]?.count == 1, saved["server-B"]?.count == 1, try Data(contentsOf: file) == damaged else {
             throw Failure("Reading a damaged sample should salvage both servers without modifying the source")
         }
