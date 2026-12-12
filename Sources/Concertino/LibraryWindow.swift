@@ -341,7 +341,7 @@ struct LibraryView: View {
 
     private var refreshDisabled: Bool {
         switch page {
-        case .root(.ip): return false
+        case .root(.ip): return ipMeasurements.checking
         case .root(.vps): return true
         default:
             let agents = page.quotaAgents
@@ -464,10 +464,17 @@ struct LibraryView: View {
                     if !matchingSessions.isEmpty {
                         section("Sessions")
                         ForEach(matchingSessions) { session in
-                            RailButton(icon: .symbol("bubble.left"), action: { store.openSearchResult(session) }) {
-                                Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title).lineLimit(1)
-                                if session.isAntigravityCLI { Text("CLI").font(.caption2).foregroundStyle(.secondary) }
+                            let title = session.title == "Untitled session" ? lang.text("Untitled session") : session.title
+                            let context = store.searchResultContext(for: session, in: lang)
+                            RailButton(icon: .agent(session.agent), action: { store.openSearchResult(session) }) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(verbatim: title).lineLimit(1)
+                                    Text(verbatim: context).font(.caption).foregroundStyle(.secondary)
+                                        .lineLimit(1).truncationMode(.middle)
+                                }
+                                .padding(.vertical, 4)
                             }
+                            .help(title + "\n" + session.clientName + " · " + context + "\n" + lang.timestamp(session.updated))
                         }
                     }
                     if !showsChats && matchingProjects.isEmpty && matchingSessions.isEmpty {
@@ -551,7 +558,7 @@ struct LibraryView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(lang.text("Projects")).font(.headline).padding(.horizontal, 8).padding(.top, 4)
             if store.library.projects.isEmpty {
-                Text(lang.text("No matching results"))
+                Text(lang.text("No projects yet"))
                     .font(.callout).foregroundStyle(.secondary)
                     .padding(.horizontal, 8).padding(.vertical, 6)
             } else {

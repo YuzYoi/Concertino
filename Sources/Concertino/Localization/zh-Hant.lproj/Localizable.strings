@@ -101,6 +101,7 @@
 "%@ shown of %@ total, including archived sessions and subagents" = "顯示 %@ 則，共 %@ 則（含封存與子對話）";
 "Sessions hidden by filters" = "對話已被目前的篩選條件隱藏";
 "Show all sessions" = "顯示所有對話";
+"No projects yet" = "尚無專案";
 "No sessions yet" = "尚無對話";
 "Copy session link" = "拷貝對話連結";
 "Session link copied" = "已拷貝對話連結";
@@ -113,6 +114,7 @@
 "Search the other agent’s sessions" = "搜尋另一個代理程式的對話";
 "Conversation" = "對話內容";
 "No local messages to display." = "沒有可顯示的本機訊息。";
+"Show %@ earlier message" = "顯示先前的 %@ 則訊息";
 "Show %@ earlier messages" = "顯示先前的 %@ 則訊息";
 "Untitled session" = "未命名對話";
 "This Concertino session link is invalid." = "這個 Concertino 對話連結無效。";
@@ -323,6 +325,7 @@
 "Models" = "模型分佈";
 "Hourly rhythm" = "24 小時節律";
 "Peak %@" = "峰值 %@";
+"%@ turn" = "%@ 輪";
 "%@ turns" = "%@ 輪";
 "No usage in the last 7 days" = "最近 7 天暫無用量記錄";
 "From %@ to %@" = "從 %@ 到 %@";
@@ -331,6 +334,7 @@
 "Open in %@" = "在 %@ 中打開";
 "Clash / VPN" = "Clash / VPN 節點";
 "Session unavailable · %@" = "對話暫時無法使用 · %@";
+"Exit IP unavailable" = "無法取得出口 IP";
 "Could not verify the exit IP. Last verified %@." = "無法確認目前的出口 IP。上次確認於 %@。";
 "Hide Concertino" = "隱藏 Concertino";
 "Undo" = "還原";

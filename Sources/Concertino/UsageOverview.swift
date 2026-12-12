@@ -4,34 +4,45 @@ import ConcertinoCore
 /// A host's ICMP reply rate is independent of its ability to transfer data.
 enum VPSTestSummary: Equatable {
     case routes(measured: Int, total: Int)
+    case byDirection(download: Int, upload: Int, total: Int)
     case partial(measured: Int)
     case noRoutes, noSpeeds
     case pingLoss(Double)
 
     init?(_ sample: VPSSample?) {
         guard let sample else { return nil }
-        func measured(_ down: [Double]?, _ up: [Double]?) -> Bool {
-            down?.isEmpty == false || up?.isEmpty == false
+        // A transfer in only one direction is useful, but doesn't mean
+        // both directions succeeded. Older logs may only record one test.
+        func transfers(_ readings: [(down: [Double]?, up: [Double]?)], total: Int, incomplete: Bool) -> Self {
+            let measured = readings.filter { $0.down?.isEmpty == false || $0.up?.isEmpty == false }
+            guard !measured.isEmpty else { return .noSpeeds }
+            if incomplete { return .partial(measured: measured.count) }
+            if measured.contains(where: { $0.down?.isEmpty == true || $0.up?.isEmpty == true }) {
+                return .byDirection(download: measured.filter { $0.down?.isEmpty == false }.count,
+                                    upload: measured.filter { $0.up?.isEmpty == false }.count, total: total)
+            }
+            return .routes(measured: measured.count, total: total)
         }
         switch sample.routePlan {
         case .unavailable: self = .noRoutes
         case .proxy(let paths, let incomplete):
-            let count = paths.filter { $0.unavailable != true && measured($0.downloads, $0.uploads) }.count
-            if count == 0 { self = .noSpeeds }
-            else if incomplete { self = .partial(measured: count) }
-            else { self = .routes(measured: count, total: paths.count) }
+            let readings = paths.filter { $0.unavailable != true }.map { ($0.downloads, $0.uploads) }
+            self = transfers(readings, total: paths.count, incomplete: incomplete)
         case .ssh:
-            if measured(sample.downloadMbps, sample.uploadMbps) { self = .routes(measured: 1, total: 1) }
-            else if sample.downloadMbps != nil || sample.uploadMbps != nil || sample.transferIssue != nil { self = .noSpeeds }
-            else if let loss = sample.measuredPingLoss { self = .pingLoss(loss) }
+            if sample.downloadMbps != nil || sample.uploadMbps != nil || sample.transferIssue != nil {
+                self = transfers([(sample.downloadMbps, sample.uploadMbps)], total: 1, incomplete: false)
+            } else if let loss = sample.measuredPingLoss { self = .pingLoss(loss) }
             else { self = .noSpeeds }
         }
     }
 
-    func display(in lang: AppLanguage) -> (value: String?, unit: String?, fallback: String) {
+    func display(in lang: AppLanguage, stackDirections: Bool = false) -> (value: String?, unit: String?, fallback: String) {
         switch self {
         case .routes(let measured, let total):
             ("\(measured)/\(total)", lang.text(total == 1 ? "route measured" : "routes measured"), "")
+        case .byDirection(let down, let up, let total):
+            (nil, nil, ["\(lang.text("Download")) \(down)/\(total)", "\(lang.text("Upload")) \(up)/\(total)"]
+                .joined(separator: stackDirections ? "\n" : " · "))
         case .partial(let measured): (String(measured), lang.text("measured · partial"), "")
         case .noRoutes: (nil, nil, lang.text("Routes unavailable"))
         case .noSpeeds: (nil, nil, lang.text("No speed data"))
@@ -49,6 +60,7 @@ struct UsageOverview: View {
     var ipMeasurements: IPMeasurements?
     @ObservedObject var vps: VPSStore
     @ViewState private var pairsExpanded = false
+    @ViewState private var projectsExpanded = false
 
     private var twoColumns: Bool { availableWidth >= DesignTokens.twoColumnBreakpoint }
 
@@ -291,7 +303,8 @@ struct UsageOverview: View {
             if lc != rc { return lc }
             return (lhs.sessions.first?.updated ?? .distantPast) > (rhs.sessions.first?.updated ?? .distantPast)
         }
-        let shown = Array(sortedProjects.prefix(4))
+        let previewLimit = 4
+        let shown = projectsExpanded ? sortedProjects : Array(sortedProjects.prefix(previewLimit))
         return SectionCard(accentTint: AppPalette.emerald) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
@@ -302,7 +315,7 @@ struct UsageOverview: View {
                         .font(.caption.weight(.medium)).foregroundStyle(.secondary).monospacedDigit()
                 }
                 if shown.isEmpty {
-                    Text(lang.text("No matching results")).font(.subheadline).foregroundStyle(.secondary)
+                    Text(lang.text("No projects yet")).font(.subheadline).foregroundStyle(.secondary)
                 } else {
                     LazyVGrid(
                         columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
@@ -311,12 +324,16 @@ struct UsageOverview: View {
                         ForEach(shown) { project in
                             ProjectBentoTile(
                                 project: project,
+                                title: store.projectLabel(for: project.path),
                                 connected: store.isProjectConnected(project.path),
-                                sessionSummary: store.sessionList(for: .project(project.path)).summary(in: lang)
+                                sessionSummary: store.sessionList(for: .project(project.path), overview: true).summary(in: lang)
                             ) {
                                 store.select(.project(project.path), recordHistory: true)
                             }
                         }
+                    }
+                    if sortedProjects.count > previewLimit {
+                        ExpandListButton(expanded: $projectsExpanded, hiddenCount: sortedProjects.count - previewLimit)
                     }
                 }
             }
@@ -332,18 +349,27 @@ struct UsageOverview: View {
         let location = currentIP?.location(in: lang, quality: quality)?.name
         let medianMS = ipMeasurements?.latencySummary?.median
         let ipTint: Color = medianMS.map { $0 < 300 ? AppPalette.emerald : ($0 < 1000 ? AppPalette.amber : AppPalette.coral) } ?? AppPalette.cobalt
-        let ipSubtitle = ipMeasurements?.addressCheckFailed == true ? ipMeasurements?.addressStatus(in: lang) : nil
+        let ipFailure = ipMeasurements?.addressCheckFailed == true ? ipMeasurements?.addressStatus(in: lang) : nil
+        let ipDetail = [location, quality?.networkType?.rawValue].compactMap { $0 }.joined(separator: " · ").nilIfEmpty
+        let ipPlaceholder = checkingIP ? lang.text("Checking network") : ipFailure ?? lang.text("Open IP to check")
+        let ipSubtitle: String? = if medianMS != nil {
+            ipFailure ?? ipDetail ?? currentIP?.ip
+        } else if currentIP != nil {
+            ipFailure ?? ipDetail
+        } else {
+            nil
+        }
         let latestVPS = vps.overviewServer
         let sample = latestVPS.flatMap { vps.history[$0.id]?.first }
-        let result = vps.testing == nil ? VPSTestSummary(sample)?.display(in: lang) : nil
+        let result = vps.testing == nil ? VPSTestSummary(sample)?.display(in: lang, stackDirections: true) : nil
 
         return HStack(spacing: 12) {
             networkKPITile(
                 route: .ip, title: "IPv4", icon: .ip, tint: ipTint, busy: checkingIP,
                 value: medianMS.map(String.init), unit: medianMS != nil ? "ms" : nil,
-                fallback: currentIP?.ip ?? lang.text(checkingIP ? "Checking network" : "Open IP to check"),
+                fallback: currentIP?.ip ?? ipPlaceholder,
                 monospacedFallback: currentIP != nil,
-                subtitle: ipSubtitle ?? [location, quality?.networkType?.rawValue].compactMap { $0 }.joined(separator: " · ").nilIfEmpty ?? currentIP?.ip ?? "—"
+                subtitle: ipSubtitle ?? "—"
             )
             networkKPITile(
                 route: .vps, title: "VPS", icon: .vps, tint: AppPalette.ocean, busy: vps.testing != nil,
@@ -399,6 +425,7 @@ struct UsageOverview: View {
                     .frame(height: 30, alignment: .leading)
                     Text(verbatim: subtitle)
                         .font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        .help(subtitle)
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
             }

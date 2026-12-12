@@ -88,6 +88,7 @@ import Foundation
         store.applyScannedLibrary(Library())
         try expect(store.route == .overview && !store.canGoBack, "A removed project stranded navigation")
         store.library = library
+        try crossProjectNavigation(store, library: library)
         store.select(route)
         store.syncSplitSelection(isSplit: true)
         store.selectedSessions[route] = codex.id
@@ -151,5 +152,57 @@ import Foundation
         var cli = codex
         cli.isCodexCLI = true
         try expect(cli.clientName == "Codex CLI" && !cli.canLink, "Codex CLI identity was hidden")
+    }
+
+    private static func crossProjectNavigation(_ store: AppStore, library: Library) throws {
+        let a = "/Work/A/Design/JP", b = "/Work/B/Design/JP"
+        let original = Session(agent: .codex, uuid: UUID().uuidString.lowercased(), title: "Original", roots: [a, b],
+                               updated: Date(), archived: false, isChild: false, isSideChat: false,
+                               projectID: nil, sourceFile: URL(fileURLWithPath: a))
+        let found = Session(agent: .codex, uuid: UUID().uuidString.lowercased(), title: "Found", roots: [b],
+                            updated: Date(), archived: false, isChild: false, isSideChat: false,
+                            projectID: nil, sourceFile: URL(fileURLWithPath: b))
+        var snapshot = library
+        snapshot.sessions += [original, found]
+        snapshot.projects += [Project(path: b, agents: [.codex], sessions: [found, original]),
+                              Project(path: a, agents: [.codex], sessions: [original])]
+        store.library = snapshot
+        defer { store.select(.overview); store.library = library }
+        try expect(store.projectLabel(for: a) == "A/Design/JP" && store.projectLabel(for: b) == "B/Design/JP"
+                   && store.projectLabel(for: library.projects[0].path) == library.projects[0].name,
+                   "Repeated project names need a distinguishing folder while unique names should stay short")
+        let route = Route.project(a)
+        store.select(route)
+        store.syncSplitSelection(isSplit: true)
+        try expect(store.searchResultContext(for: original, in: .english) == "A/Design/JP"
+                   && store.searchResultContext(for: found, in: .english) == "B/Design/JP",
+                   "Search should identify the same project the result opens")
+        store.openSearchResult(found)
+        try expect(store.route == .project(b) && store.trail.last == found.id,
+                   "A search result from another project left the sidebar on the old project")
+        store.applyScannedLibrary(snapshot)
+        store.back()
+        try expect(store.route == route && store.trail.isEmpty && store.selectedSessions[route] == original.id,
+                   "Returning from a search lost a multi-folder chat's original project")
+        store.sessionSearches[route] = "missing"
+        var filter = SessionFilter()
+        filter.status = .archived
+        store.sessionFilters[route] = filter
+        try expect(store.sessionList(for: route, overview: true).summary(in: .english) == "1 session"
+                   && store.sessionList(for: route).emptyReason == .noMatches && store.sessionFilter(for: route) == filter,
+                   "Overview should count default visible chats without changing a list's filters or search")
+        store.sessionSearches[route] = nil
+        store.sessionFilters[route] = nil
+        store.select(.profile(.codex))
+        store.show(found, fromProfile: true)
+        store.openSearchResult(library.sessions[0])
+        try expect(store.route == .project(library.projects[0].path),
+                   "Opening a search result from a Usage transcript kept the wrong sidebar selection")
+        store.applyScannedLibrary(snapshot)
+        store.back()
+        try expect(store.route == .profile(.codex) && store.trail == [found.id],
+                   "Back should return to the transcript in Usage")
+        store.back()
+        try expect(store.route == .profile(.codex), "A chat opened in Usage should return to Usage")
     }
 }

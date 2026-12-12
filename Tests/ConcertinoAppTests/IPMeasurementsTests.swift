@@ -18,16 +18,25 @@ enum IPMeasurementChecks {
                    && WebsiteResponseRow.resultText(times[0], finished: true, language: .english) == "90 ms",
                    "A rejected HTTP request, no response and a pending check must look different")
         let measurements = IPMeasurements()
-        func refresh(_ fixture: URLProtocol.Type) async {
+        func refresh(_ fixture: URLProtocol.Type, revision: Int = 0) async {
             let config = URLSessionConfiguration.ephemeral
             config.protocolClasses = [fixture]
-            await measurements.measure(using: URLSession(configuration: config))
+            await measurements.measure(using: URLSession(configuration: config), revision: revision)
         }
-        await refresh(FirstExit.self)
+        try expect(measurements.needsMeasurement(revision: 0), "The first visit needs a network reading")
+        try expect(measurements.addressStatus(in: .english) == nil, "An untested exit must not show a failure")
+        await refresh(UnavailableExit.self)
+        try expect(measurements.addressStatus(in: .english) == "Exit IP unavailable"
+                   && measurements.latencySummary != nil && measurements.needsMeasurement(revision: 0),
+                   "Reachable websites must not hide an initial exit IP failure")
+        await refresh(FirstExit.self, revision: 1)
+        try expect(!measurements.needsMeasurement(revision: 1) && measurements.needsMeasurement(revision: 2),
+                   "Returning to IP replayed a manual refresh or suppressed the next one")
         guard let originalDate = measurements.addressVerifiedAt else { throw AppCheckFailure("Missing verified exit date") }
         try expect(measurements.addresses?.first?.ip == "203.0.113.7", "Unexpected first exit")
         UnavailableExit.unexpectedHosts.withLock { $0.removeAll() }
-        await refresh(UnavailableExit.self)
+        await refresh(UnavailableExit.self, revision: 2)
+        try expect(measurements.needsMeasurement(revision: 2), "A failed manual check must retry on return")
         try expect(measurements.addresses?.first?.ip == "203.0.113.7", "Failed exit query discarded the previous IP")
         try expect(measurements.addressVerifiedAt == originalDate, "Website results advanced the exit verification timestamp")
         try expect(measurements.addressCheckFailed && !measurements.isFresh(within: 60), "Failed exit check was marked fresh")
