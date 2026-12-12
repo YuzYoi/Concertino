@@ -253,32 +253,89 @@ struct CardIcon: View {
     }
 }
 
-/// Shared compact flat status pill used in Overview, Usage, and card headers.
-struct SummaryPill: View {
-    @Environment(\.colorScheme) private var colorScheme
+/// A read-only value alongside a heading. Color is confined to the mark.
+struct SummaryLabel: View {
     let text: String
     var dot: Color? = nil
     var symbol: String? = nil
     var tint: Color = .secondary
 
     var body: some View {
-        let dark = colorScheme == .dark
         HStack(spacing: 5) {
             if let dot {
-                Circle().fill(dot).frame(width: 6, height: 6)
+                Circle().fill(dot).frame(width: 6, height: 6).accessibilityHidden(true)
             } else if let symbol {
-                Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(tint)
+                Image(systemName: symbol).font(.caption.weight(.medium)).foregroundStyle(tint)
+                    .accessibilityHidden(true)
             }
-            Text(verbatim: text).font(.caption.weight(.medium)).foregroundStyle(.primary.opacity(0.82)).lineLimit(1)
+            Text(verbatim: text).font(.callout).foregroundStyle(.secondary).lineLimit(1).monospacedDigit()
         }
-        .padding(.horizontal, 9).padding(.vertical, 4)
-        .background(tint.opacity(dark ? 0.14 : 0.08), in: Capsule())
-        .overlay { Capsule().strokeBorder(tint.opacity(dark ? 0.22 : 0.14), lineWidth: 0.5) }
+        .accessibilityElement(children: .combine)
     }
 }
 
-/// Shared clean show-more / show-less capsule toggle for Bento lists.
-struct ExpandPillButton: View {
+/// Primary controls stay visible. Secondary actions only show a fill on hover or press.
+struct InlineActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var hovered = false
+    var glass = false
+    var inset: CGFloat = 5
+
+    func makeBody(configuration: Configuration) -> some View {
+        let highlighted = enabled && (hovered || configuration.isPressed)
+        return configuration.label
+            .padding(.horizontal, inset)
+            .frame(minWidth: 24, minHeight: glass ? 28 : 24)
+            .contentShape(Capsule())
+            .background {
+                if glass {
+                    GlassSurface(shape: Capsule(), tint: .primary.opacity(0.045), interactive: true)
+                        .allowsHitTesting(false)
+                }
+                Capsule()
+                    .fill(Color.primary.opacity(highlighted ? (configuration.isPressed ? 0.11 : 0.06) : 0))
+                    .animation(reduceMotion ? nil : AppMotion.hover, value: highlighted)
+                    .allowsHitTesting(false)
+            }
+            .onHover { hovered = $0 }
+    }
+}
+
+struct CardHelpButton: View {
+    let symbol: String
+    let label: String
+    let message: String
+    @ViewState private var presented = false
+
+    var body: some View {
+        Button { presented.toggle() } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.primary.opacity(0.8))
+                .frame(width: 20, height: 20)
+                .background {
+                    GlassSurface(shape: Circle(), tint: .primary.opacity(0.045), interactive: true)
+                        .allowsHitTesting(false)
+                }
+                // Keep the small glass circle easy to click.
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .help(label)
+        .popover(isPresented: $presented) {
+            Text(verbatim: message)
+                .font(.callout)
+                .frame(width: 216, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(12)
+        }
+    }
+}
+
+struct ExpandListButton: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var expanded: Bool
@@ -289,18 +346,15 @@ struct ExpandPillButton: View {
             withAnimation(reduceMotion ? nil : AppMotion.interactive) { expanded.toggle() }
         } label: {
             HStack(spacing: 4) {
-                Text(expanded ? lang.text("Show less") : lang.text("Show %@ more", lang.number(hiddenCount)))
-                    .font(.caption.weight(.medium))
                 Image(systemName: expanded ? "chevron.up" : "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
+                    .accessibilityHidden(true)
+                Text(expanded ? lang.text("Show less") : lang.text("Show %@ more", lang.number(hiddenCount)))
+                    .font(.callout)
             }
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 10).padding(.vertical, 4)
-            .background(Surface.innerTile, in: Capsule())
-            .overlay { Capsule().strokeBorder(Surface.rule, lineWidth: 0.5) }
-            .contentShape(Capsule())
+            .foregroundStyle(Color.accentColor)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(InlineActionStyle())
     }
 }
 
@@ -373,7 +427,8 @@ struct QuotaRingTile: View {
 
     var body: some View {
         let expired = quota?.hasEnded(at: now) ?? false
-        let fraction = quota.map { max(0, min(1, $0.remainingPercent / 100.0)) } ?? 0
+        let current = expired ? nil : quota
+        let fraction = current.map { max(0, min(1, $0.remainingPercent / 100.0)) } ?? 0
         let ringColor: Color = (quota == nil || expired || cached) ? .secondary : tint
         let tooltip: String = {
             guard let quota else { return lang.text("Unavailable") }
@@ -381,13 +436,16 @@ struct QuotaRingTile: View {
             if let reset = quota.resets {
                 parts.append(lang.text(expired ? "Window ended %@" : "Resets %@", lang.timestamp(reset)))
             }
+            if case let .projection(forecast) = QuotaForecast(quota, at: now, cached: cached) {
+                parts.append(lang.text(forecast.pace))
+            }
             return parts.joined(separator: "\n")
         }()
 
         VStack(spacing: 6) {
             ZStack {
                 Circle().stroke(Color.primary.opacity(0.08), lineWidth: lineWidth)
-                if quota != nil {
+                if current != nil {
                     Circle()
                         .trim(from: 0, to: fraction)
                         .stroke(
@@ -402,32 +460,36 @@ struct QuotaRingTile: View {
                         .rotationEffect(.degrees(-90))
                         .animation(reduceMotion ? nil : AppMotion.gauge, value: fraction)
                 }
-                Text(verbatim: quota.map { lang.percent($0.remainingPercent) } ?? "–")
+                Text(verbatim: current.map { lang.percent($0.remainingPercent) } ?? "–")
                     .font(.system(size: diameter * 0.25, weight: .semibold, design: .rounded)).monospacedDigit()
-                    .foregroundStyle(quota == nil ? Color.secondary : .primary)
+                    .foregroundStyle(current == nil || cached ? Color.secondary : .primary)
                     .lineLimit(1).minimumScaleFactor(0.75)
             }
             .frame(width: diameter, height: diameter)
 
-            if !label.isEmpty {
-                VStack(spacing: 1) {
-                    Text(verbatim: label)
-                        .font(.caption2.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-                    if let reset = quota?.resets {
-                        Text(lang.timestamp(reset))
-                            .font(.system(size: 9.5)).foregroundStyle(.secondary)
-                            .lineLimit(1).allowsTightening(true).minimumScaleFactor(0.75)
+            VStack(spacing: 2) {
+                Text(verbatim: label).font(.caption.weight(.medium)).lineLimit(1)
+                Group {
+                    if expired {
+                        Text(lang.text("Window ended"))
+                    } else if let reset = current?.resets {
+                        ViewThatFits(in: .horizontal) {
+                            Text(lang.text("Resets %@", lang.timestamp(reset))).fixedSize()
+                            Text(lang.text("Resets %@", lang.compactDateOrTime(reset, relativeTo: now)))
+                                .minimumScaleFactor(0.85)
+                        }
                     } else {
-                        Text(" ").font(.system(size: 9.5)).hidden()
+                        Text(" ").hidden()
                     }
                 }
+                .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
         }
-        .frame(minWidth: label.isEmpty ? diameter : diameter + 16, maxWidth: label.isEmpty ? nil : .infinity)
+        .frame(minWidth: diameter + 16, maxWidth: .infinity)
         .help(tooltip)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
-        .accessibilityValue(quota?.remainingLabel(in: lang, at: now, cached: cached) ?? lang.text("Unavailable"))
+        .accessibilityValue(tooltip)
     }
 }
 
@@ -471,9 +533,6 @@ struct SevenDayBarChart: View {
                                     .foregroundStyle(.secondary).monospacedDigit()
                             }
                         }
-                        .padding(.horizontal, 8).padding(.vertical, 2.5)
-                        .background(Surface.innerTile, in: Capsule())
-                        .overlay { Capsule().strokeBorder(Surface.rule, lineWidth: 0.5) }
                     } else {
                         Text(lang.text("Last 7 Days")).foregroundStyle(.tertiary)
                     }

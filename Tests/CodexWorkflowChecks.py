@@ -1,4 +1,5 @@
 """Exercise the Antigravity-to-Codex MCP path inside WorkflowChecks' private fixture."""
+import fcntl
 import json
 import os
 import plistlib
@@ -130,7 +131,7 @@ def fake_app_server():
                     assert "error" in decision and "result" not in decision
                     return
                 if not state["turns"]:
-                    state["marker"] = prompt.split()[-1]
+                    state["marker"] = prompt.splitlines()[0].split()[-1]
                 else:
                     assert state["marker"] not in prompt
                 answer = state["marker"]
@@ -213,6 +214,8 @@ def check_reverse(exe, env, home, project, source_uri):
     hook = subprocess.run([exe, "--session-hook", "antigravity"], input=json.dumps({"conversationId": source_id}),
                           text=True, capture_output=True, env=env, check=True)
     message = json.loads(hook.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert "Only if the current user explicitly requests" in message and "create_codex_session" in message
+    assert "independent_review=true" in message and "reply_ref" in message
     context = message.split("caller_context ")[1].split()[0].rstrip(".")
 
     def request(method, params, host="antigravity"):
@@ -232,7 +235,10 @@ def check_reverse(exe, env, home, project, source_uri):
 
     create, resume = "create_codex_session", "continue_codex_session"
     for host, reverse in (("antigravity", True), ("codex", False)):
-        names = {t["name"] for t in request("tools/list", {}, host)["result"]["tools"]}
+        schemas = {t["name"]: t["inputSchema"] for t in request("tools/list", {}, host)["result"]["tools"]}
+        names = set(schemas)
+        for name, schema in schemas.items():
+            assert ("independent_review" in schema["properties"]) == name.startswith("create_")
         assert (create in names) == (resume in names) == reverse
         assert ("create_antigravity_session" in names) != reverse
 
@@ -276,6 +282,10 @@ def check_reverse(exe, env, home, project, source_uri):
 
     # The server explicitly rejected this request before creating a thread.
     # The same request may be retried even if the server is busy more than once.
+    implicit["independent_review"] = True
+    for wrong in ("true", 1, None):
+        invalid = request("tools/call", {"name": create, "arguments": dict(implicit, independent_review=wrong)})
+        assert invalid["error"]["code"] == -32602
     for _ in range(2):
         (home / "reject-thread").touch()
         assert "Server overloaded" in call(create, implicit, expected_error=True)
@@ -286,10 +296,26 @@ def check_reverse(exe, env, home, project, source_uri):
     assert first["caller_uri"] == source_uri and first["project_id"] == "codex-project"
     uri = first["uri"]
     assert first == call(create, implicit)
+    review_text = call("read_session", {"uri": uri})["messages"][0]["text"]
+    assert review_text.startswith("Independent review · Remember " + marker) and "Do not edit" in review_text
+    call(create, dict(implicit, independent_review=False), expected_error=True)
     call(create, dict(implicit, prompt="an incompatible retry"), expected_error=True)
     for source, target in ((uri, source_uri), (source_uri, uri)):
         assert target in [p["uri"] for p in call("linked_sessions", {"uri": source})]
     follow = dict(args, request_id=str(uuid.uuid4()), uri=uri, effort="medium", prompt="Recall the marker.")
+    # A desktop review being observed after dispatch must also block recursion.
+    domain = plistlib.loads((exe.parents[1] / "Info.plist").read_bytes())["CFBundleIdentifier"]
+    assert domain.startswith("io.github.idealstarry.concertino.check.")
+    review_job = home / "Library/Application Support" / domain / "AgentTurns/Requests" / uri.split("/")[-1] / str(uuid.uuid4())
+    review_job.mkdir(parents=True)
+    (review_job / "ticket.json").write_text(json.dumps({"prompt": "Inspect", "root": str(project), "surface": "desktop", "independentReview": True}))
+    (review_job / "desktop-id").write_text(source_id)
+    with (review_job / "observer.lock").open("wb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        assert "Return this review" in call(resume, follow, expected_error=True)
+        assert "Return this review" in call(create, dict(implicit, request_id=str(uuid.uuid4())), expected_error=True)
+        assert call(create, implicit) == first
+        assert call("read_session", {"uri": uri})["messages"][0]["text"] == review_text
     call(resume, dict(follow, uri="concertino://session/codex/" + str(uuid.uuid4())), expected_error=True)
     (home / "reject-turn").touch()
     assert "Server overloaded" in call(resume, follow, expected_error=True)

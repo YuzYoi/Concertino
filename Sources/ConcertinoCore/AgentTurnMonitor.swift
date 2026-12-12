@@ -19,6 +19,7 @@ public struct AgentLoopRecord: Identifiable, Equatable, Sendable {
         case deliveryUnconfirmed
 
         public var isActive: Bool { self == .running || self == .syncing }
+        public var needsAttention: Bool { self == .awaitingRetry || self == .deliveryUnconfirmed || self == .failed }
     }
 
     public let id: String
@@ -34,10 +35,12 @@ public struct AgentLoopRecord: Identifiable, Equatable, Sendable {
     public let error: String?
     public let startedAt: Date
     public let updatedAt: Date
+    public internal(set) var isIndependentReview = false
 }
 
 public enum AgentTurnMonitor {
     private struct CodexTicketView: Decodable {
+        let independentReview: Bool?
         let prompt: String
         let root: String
         let target: String?
@@ -51,6 +54,7 @@ public enum AgentTurnMonitor {
     }
 
     private struct AntigravityTicketView: Decodable {
+        let independentReview: Bool?
         struct Selection: Decodable {
             let model: String?
             let effort: String?
@@ -82,7 +86,8 @@ public enum AgentTurnMonitor {
 
         typealias Candidate = (direction: AgentLoopRecord.Direction, owner: String, request: String, job: URL, started: Date, modified: Date, running: Bool)
         var activeCandidates: [Candidate] = []
-        var historyCandidates: [Candidate] = []
+        var pendingCandidates: [Candidate] = []
+        var finishedCandidates: [Candidate] = []
         let roots: [(AgentLoopRecord.Direction, URL)] = [
             (.antigravityToCodex, base.appendingPathComponent("CodexTurns/Requests", isDirectory: true)),
             (.codexToAntigravity, base.appendingPathComponent("AgentTurns/Requests", isDirectory: true))
@@ -98,20 +103,25 @@ public enum AgentTurnMonitor {
                     guard UUID(uuidString: request) != nil else { continue }
                     let values = try? job.resourceValues(forKeys: [.contentModificationDateKey, .isDirectoryKey])
                     guard values?.isDirectory == true else { continue }
+                    let running = AgentTurnWorker.isRunning(in: job)
+                    let active = running || AgentTurnWorker.isObserving(in: job)
+                    if limit == 0 && !active { continue }
                     let fallback = values?.contentModificationDate ?? .distantPast
                     let range = dateRange(in: job, fallback: fallback)
-                    let running = AgentTurnWorker.isRunning(in: job)
-                    if running || AgentTurnWorker.isObserving(in: job) {
+                    if active {
                         activeCandidates.append((direction, owner.lowercased(), request.lowercased(), job, range.earliest, range.latest, running))
                     } else if range.latest >= cutoff {
-                        historyCandidates.append((direction, owner.lowercased(), request.lowercased(), job, range.earliest, range.latest, false))
+                        let entry: Candidate = (direction, owner.lowercased(), request.lowercased(), job, range.earliest, range.latest, false)
+                        if range.hasReceipt { finishedCandidates.append(entry) }
+                        else { pendingCandidates.append(entry) }
                     }
                 }
             }
         }
 
         activeCandidates.sort { $0.modified > $1.modified }
-        historyCandidates.sort { $0.modified > $1.modified }
+        pendingCandidates.sort { $0.modified > $1.modified }
+        finishedCandidates.sort { $0.modified > $1.modified }
         var activeRecords: [AgentLoopRecord] = []
         var historyRecords: [AgentLoopRecord] = []
         // Always retain every active turn before capping historical records.
@@ -122,7 +132,9 @@ public enum AgentTurnMonitor {
                 else if item.modified >= cutoff { historyRecords.append(record) }
             }
         }
-        for item in historyCandidates.prefix(max(limit * 3, 24)) {
+        // Bound reads separately so a burst of completed turns cannot hide a pending retry.
+        let budget = max(limit * 3, 24)
+        for item in pendingCandidates.prefix(budget) + finishedCandidates.prefix(budget) {
             if let record = readRecord(direction: item.direction, owner: item.owner, request: item.request,
                                        job: item.job, startedAt: item.started, updatedAt: item.modified, running: item.running) {
                 if record.phase.isActive { activeRecords.append(record) }
@@ -130,6 +142,7 @@ public enum AgentTurnMonitor {
             }
         }
         let sortOrder: (AgentLoopRecord, AgentLoopRecord) -> Bool = { lhs, rhs in
+            if lhs.phase.needsAttention != rhs.phase.needsAttention { return lhs.phase.needsAttention }
             if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
             return lhs.id < rhs.id
         }
@@ -139,18 +152,20 @@ public enum AgentTurnMonitor {
         return activeRecords + Array(historyRecords.prefix(remainingSlots))
     }
 
-    private static func dateRange(in job: URL, fallback: Date) -> (earliest: Date, latest: Date) {
+    private static func dateRange(in job: URL, fallback: Date) -> (earliest: Date, latest: Date, hasReceipt: Bool) {
         let fm = FileManager.default
         guard let files = try? fm.contentsOfDirectory(
             at: job,
             includingPropertiesForKeys: [.creationDateKey, .contentModificationDateKey],
             options: .skipsHiddenFiles
         ) else {
-            return (fallback, fallback)
+            return (fallback, fallback, false)
         }
         var earliest: Date?
         var latest: Date?
+        var hasReceipt = false
         for url in files {
+            if url.lastPathComponent == "receipt.json" { hasReceipt = true }
             guard let vals = try? url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey]) else { continue }
             if let m = vals.contentModificationDate {
                 latest = latest.map { max($0, m) } ?? m
@@ -160,11 +175,14 @@ public enum AgentTurnMonitor {
             }
         }
         let resolvedLatest = latest ?? fallback
-        return (earliest ?? resolvedLatest, resolvedLatest)
+        return (earliest ?? resolvedLatest, resolvedLatest, hasReceipt)
     }
 
-    private static func summarizePrompt(_ raw: String?) -> String? {
-        guard let raw else { return nil }
+    private static func summarizePrompt(_ raw: String?, review: Bool?) -> String? {
+        guard var raw else { return nil }
+        if review == true && raw.hasPrefix(IndependentReview.prefix) {
+            raw.removeFirst(IndependentReview.prefix.count)
+        }
         let line = raw
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -210,10 +228,10 @@ public enum AgentTurnMonitor {
                 callerURI: receipt?.callerURI ?? callerURI,
                 targetURI: targetURI,
                 projectPath: receipt?.projectPath ?? ticket?.root,
-                promptPreview: summarizePrompt(ticket?.prompt),
+                promptPreview: summarizePrompt(ticket?.prompt, review: ticket?.independentReview),
                 model: model,
                 error: phase == .failed ? failureText?.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
-                startedAt: startedAt, updatedAt: updatedAt
+                startedAt: startedAt, updatedAt: updatedAt, isIndependentReview: ticket?.independentReview == true
             )
 
         case .codexToAntigravity:
@@ -243,10 +261,10 @@ public enum AgentTurnMonitor {
                 callerURI: receipt?.callerURI ?? unconfirmed?.callerURI ?? callerURI,
                 targetURI: targetURI,
                 projectPath: receipt?.projectPath ?? unconfirmed?.projectPath ?? ticket?.root,
-                promptPreview: summarizePrompt(ticket?.prompt),
+                promptPreview: summarizePrompt(ticket?.prompt, review: ticket?.independentReview),
                 model: model,
                 error: phase == .failed ? failureText?.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
-                startedAt: startedAt, updatedAt: updatedAt
+                startedAt: startedAt, updatedAt: updatedAt, isIndependentReview: ticket?.independentReview == true
             )
         }
     }

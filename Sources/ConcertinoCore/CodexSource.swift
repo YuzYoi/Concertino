@@ -329,9 +329,8 @@ enum CodexSource {
         try readLines(session.sourceFile) { line in
             if line.range(of: turnContextMarker) != nil,
                let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-               obj["type"] as? String == "turn_context",
-               let model = (obj["payload"] as? [String: Any])?["model"] as? String, !model.isEmpty {
-                currentModel = model
+               obj["type"] as? String == "turn_context" {
+                currentModel = (obj["payload"] as? [String: Any])?["model"] as? String
                 return true
             }
             // The payload can precede either type field and be longer than any fixed prefix.
@@ -355,15 +354,13 @@ enum CodexSource {
             if delta > 0 {
                 let key = "\(stamp)/\(total ?? -1)/\(delta)"
                 var newInput: Int?, cached: Int?, output: Int?
-                if let lastUsage, last == delta {
-                    let rawIn = lastUsage["input_tokens"] as? Int ?? 0
-                    let cachedIn = min(rawIn, lastUsage["cached_input_tokens"] as? Int ?? 0)
-                    let out = lastUsage["output_tokens"] as? Int ?? 0
-                    if rawIn + out > 0 {
-                        newInput = max(0, rawIn - cachedIn)
-                        cached = max(0, cachedIn)
-                        output = max(0, out)
-                    }
+                if let lastUsage, last == delta,
+                   let rawIn = lastUsage["input_tokens"] as? Int, rawIn >= 0,
+                   let cachedIn = lastUsage["cached_input_tokens"] as? Int, (0...rawIn).contains(cachedIn),
+                   let out = lastUsage["output_tokens"] as? Int, out >= 0 {
+                    newInput = rawIn - cachedIn
+                    cached = cachedIn
+                    output = out
                 }
                 meter.events.append(UsageEvent(
                     date: at, tokens: delta, requestID: key,

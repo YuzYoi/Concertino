@@ -16,6 +16,7 @@ public enum CodexWorkflow {
         let target: String?
         let model: String?
         let effort: String?
+        let independentReview: Bool?
     }
     private struct FinalFailure: LocalizedError {
         let message: String
@@ -55,8 +56,12 @@ public enum CodexWorkflow {
     }
 
     public static func run(prompt: String, requestID: String, callerContext: String?, projectPath: String?,
-                           uri: String?, model: String?, effort: String?, waitSeconds: Int,
+                           uri: String?, model: String?, effort: String?, independentReview: Bool = false, waitSeconds: Int,
                            onProgress: ((Int, Int) -> Void)? = nil) throws -> AgentTurnStatus {
+        guard !independentReview || uri == nil else {
+            throw SourceError.unavailable("Start an independent review in a new desktop conversation.")
+        }
+        let prompt = try independentReview ? IndependentReview.prompt(for: prompt) : prompt
         guard let key = UUID(uuidString: requestID)?.uuidString.lowercased(), (0...60).contains(waitSeconds),
               !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, prompt.utf8.count <= 64_000, !prompt.utf8.contains(0)
         else { throw SourceError.unavailable("Provide a request UUID and a nonempty prompt of up to 64 KB.") }
@@ -72,7 +77,8 @@ public enum CodexWorkflow {
                   linked(String(id.dropFirst(6)), source: chat) else { throw SourceError.unavailable("Use a Codex link paired with this Antigravity chat.") }
             target = String(id.dropFirst(6))
         } else { target = nil }
-        let ticket = Ticket(prompt: prompt, root: root, target: target, model: model, effort: effort)
+        let ticket = Ticket(prompt: prompt, root: root, target: target, model: model, effort: effort,
+                            independentReview: independentReview ? true : nil)
         let job = storage.appendingPathComponent("Requests/\(chat.uuid)/\(key)")
         let receipt = job.appendingPathComponent("receipt.json")
         let encoder = JSONEncoder()
@@ -82,7 +88,10 @@ public enum CodexWorkflow {
             let input = job.appendingPathComponent("input")
             if fm.fileExists(atPath: input.path) {
                 guard try Data(contentsOf: input) == hash else { throw SourceError.unavailable("This request_id belongs to a different turn.") }
-            } else { try hash.write(to: input, options: .atomic) }
+            } else {
+                try IndependentReview.checkCaller(chat.link.absoluteString)
+                try hash.write(to: input, options: .atomic)
+            }
             try AgentTurnWorker.start(ticket: ticket, job: job, owner: chat.uuid, request: key, command: "--codex-turn-worker")
         }
         let started = ProcessInfo.processInfo.systemUptime

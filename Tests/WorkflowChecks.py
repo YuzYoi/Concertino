@@ -346,7 +346,10 @@ def check(bundle, home):
     # A different MCP process, without a per-thread environment, resolves the actual hook identity.
     hook = subprocess.run([exe, "--session-hook", "codex"], input=json.dumps({"session_id": owner, "hook_event_name": "UserPromptSubmit", "agent_id": None}),
                           text=True, capture_output=True, env=env, check=True)
-    context = json.loads(hook.stdout)["hookSpecificOutput"]["additionalContext"].split("caller_context ")[1].split()[0].rstrip(".")
+    guidance = json.loads(hook.stdout)["hookSpecificOutput"]["additionalContext"]
+    assert "Only if the current user explicitly requests" in guidance and create in guidance
+    assert "independent_review=true" in guidance and "reply_ref" in guidance
+    context = guidance.split("caller_context ")[1].split()[0].rstrip(".")
     shared = dict(env)
     del shared["CODEX_THREAD_ID"]
     assert rpc(create, args, shared)["isError"]
@@ -441,6 +444,20 @@ def check(bundle, home):
     follow = "continue_antigravity_session"
     cli_next = dict(args, uri=uri, request_id=str(uuid.uuid4()))
     del cli_next["surface"]
+    invalid_review = rpc(create, dict(args, request_id=str(uuid.uuid4()), independent_review=True))
+    assert invalid_review.get("isError") and "new desktop" in invalid_review["content"][0]["text"]
+    # The requesting Antigravity thread holds a live review in the current Codex thread.
+    # Even a plain follow-up must not start a cycle. Existing receipts remain readable.
+    review_job = jobs.parents[2] / "CodexTurns/Requests" / target / str(uuid.uuid4())
+    review_job.mkdir(parents=True)
+    (review_job / "ticket.json").write_text(json.dumps({"prompt": "Inspect", "root": str(project), "independentReview": True}))
+    (review_job / "progress.json").write_text(json.dumps({"thread": owner}))
+    with (review_job / "worker.lock").open("wb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for method, inputs in [(follow, cli_next), (create, dict(first, request_id=str(uuid.uuid4()), independent_review=True))]:
+            denied = rpc(method, inputs)
+            assert denied.get("isError") and "Return this review" in denied["content"][0]["text"], denied
+        assert status(create, args, "completed") == first_cli_turn
     status(follow, cli_next, "syncing")
     append_cli_message(body, cli_next["prompt"], user=True)
     status(follow, cli_next, "syncing")
@@ -822,7 +839,8 @@ def check(bundle, home):
         assert not waiting.get("isError") and json.loads(waiting["content"][0]["text"])["status"] == "running", waiting
         hung_dispatch = queue / (owner + "_" + hung["request_id"])
         wait_for(lambda: hung_dispatch.with_suffix(".output").exists(), "the never-acknowledged send did not start")
-        other = dict(first, request_id=str(uuid.uuid4()), prompt="Independent new chat", wait_seconds=12)
+        other = dict(first, request_id=str(uuid.uuid4()), prompt="Independent new chat", wait_seconds=12, independent_review=True)
+        assert rpc(create, dict(other, surface="cli"))["isError"]
         other_dispatch = queue / (owner + "_" + other["request_id"])
         with ThreadPoolExecutor(max_workers=1) as pool:
             next_chat = pool.submit(rpc, create, other)
@@ -832,6 +850,12 @@ def check(bundle, home):
         assert not response.get("isError"), response
         completed = json.loads(response["content"][0]["text"])
         assert completed["status"] == "completed" and completed["uri"] != native_uri, completed
+        assert status(create, other, "completed") == completed
+        assert rpc(create, dict(other, independent_review=False))["isError"]
+        review = json.loads(rpc("read_session", {"uri": completed["uri"]})["content"][0]["text"])
+        assert review["messages"][0]["text"].startswith("Independent review · Independent new chat")
+        assert "delegate to any agent" in review["messages"][0]["text"]
+        direct_reply(completed, 1, "answer")
         assert hung_dispatch.with_suffix(".claimed").exists() and hung_dispatch.with_suffix(".output").exists()
         assert json.loads(hung_dispatch.with_suffix(".result").read_text())["deliveryUncertain"] is True
         launches = (home / "desktop-launches").read_text()

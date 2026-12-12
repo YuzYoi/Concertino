@@ -38,6 +38,10 @@ enum SessionMCP {
                         "properties": ["uri": ["type": "string", "description": "The Concertino URI of the source conversation."]]] as Object,
         "annotations": ["readOnlyHint": true, "destructiveHint": false, "openWorldHint": false]
     ]
+    private static let reviewOption: Object = [
+        "type": "boolean",
+        "description": "Only for an explicit user request for independent review or multi-agent testing. Start one read-only review in a fresh desktop chat. Send the task scope, omit secrets and do not delegate an incoming review. Read the resulting reply with read_session and reconcile it with your own tests."
+    ]
 
     private static func turnTool(resume: Bool) -> Object {
         var properties: Object = [
@@ -51,6 +55,7 @@ enum SessionMCP {
             "project_path": ["type": "string", "description": "Required when the calling Codex chat has multiple project roots."]
         ]
         if resume { properties["uri"] = ["type": "string", "description": "The linked Antigravity session URI."] }
+        else { properties["independent_review"] = reviewOption }
         return [
             "name": resume ? "continue_antigravity_session" : "create_antigravity_session",
             "description": (resume ? "Send a new turn to this linked Antigravity conversation in its original project."
@@ -74,6 +79,7 @@ enum SessionMCP {
             "wait_seconds": ["type": "integer", "minimum": 0, "maximum": 60, "description": "How long this call waits (default 20 seconds, up to 60). Use a larger value like 45–60 for multi-step Codex tasks to minimize polling."] as Object
         ]
         if resume { properties["uri"] = ["type": "string", "description": "The paired concertino://session/codex/ link."] }
+        else { properties["independent_review"] = reviewOption }
         return [
             "name": resume ? "continue_codex_session" : "create_codex_session",
             "description": (resume ? "Continue the paired Codex Desktop chat in the same project." : "Create a Codex Desktop project chat and pair it immediately with this Antigravity conversation.")
@@ -191,6 +197,13 @@ enum SessionMCP {
                     guard reverse == (client == .antigravity) else { return rpcError(id, -32602, "Invoke this tool from the other agent in its own project chat.") }
                     let resume = name.hasPrefix("continue_")
                     var inputs = arguments
+                    var review = false
+                    if let value = inputs.removeValue(forKey: "independent_review") {
+                        guard !resume, let flag = value as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else {
+                            return rpcError(id, -32602, "independent_review requires a boolean on a new project chat.")
+                        }
+                        review = flag.boolValue
+                    }
                     guard let wait = integer(inputs.removeValue(forKey: "wait_seconds"), default: 20), (0...60).contains(wait),
                           Set(inputs.keys).isSubset(of: ["prompt", "request_id", "caller_context", "project_path", "uri", "surface", "model", "effort"]),
                           let fields = inputs.filter({ !($0.value is NSNull) }) as? [String: String],
@@ -211,12 +224,13 @@ enum SessionMCP {
                         guard fields["caller_context"] != nil, fields["surface"] == nil else { return rpcError(id, -32602, "Expected the Antigravity caller_context and a desktop project turn.") }
                         data = try encoder.encode(CodexWorkflow.run(prompt: prompt, requestID: key, callerContext: fields["caller_context"],
                             projectPath: fields["project_path"], uri: fields["uri"], model: fields["model"], effort: fields["effort"],
-                            waitSeconds: wait, onProgress: progress))
+                            independentReview: review, waitSeconds: wait, onProgress: progress))
                         break
                     }
                     data = try encoder.encode(AntigravityWorkflow.run(prompt: prompt, requestID: key, callerContext: fields["caller_context"],
                                                                       projectPath: fields["project_path"], uri: fields["uri"], surface: fields["surface"],
-                                                                      model: fields["model"], effort: fields["effort"], waitSeconds: wait, onProgress: progress))
+                                                                      model: fields["model"], effort: fields["effort"], independentReview: review,
+                                                                      waitSeconds: wait, onProgress: progress))
                 default: return rpcError(id, -32602, "Unknown tool")
                 }
                 result = ["content": [["type": "text", "text": String(decoding: data, as: UTF8.self)]]]

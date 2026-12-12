@@ -7,8 +7,6 @@ struct LiveLoopsCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var store: AppStore
     @ViewState private var expanded = false
-    @ViewState private var quickDirection: AgentLoopRecord.Direction = .antigravityToCodex
-    @ViewState private var selectedProjectPath: String?
 
     private struct ResolvedHandoff: Identifiable {
         let record: AgentLoopRecord
@@ -30,48 +28,40 @@ struct LiveLoopsCard: View {
         }
     }
 
-    private var connectedProjects: [Project] {
-        store.library.projects.filter { store.projectLinks[$0.path] == .connected }
-    }
-
-    private var activeProject: Project? {
-        if let path = selectedProjectPath, let match = connectedProjects.first(where: { $0.path == path }) {
-            return match
-        }
-        return connectedProjects.first
-    }
-
     var body: some View {
         let items = handoffs
         let activeCount = items.filter(\.record.phase.isActive).count
-        let visible: [ResolvedHandoff] = {
-            if expanded { return items }
-            let active = items.filter(\.record.phase.isActive)
-            let recent = items.filter { !$0.record.phase.isActive }.prefix(max(0, 2 - active.count))
-            return active + recent
-        }()
-        let hiddenCount = max(0, items.count - visible.count)
-        let badgeTint = activeCount > 0 ? AppPalette.emerald : AppPalette.iris
+        // The monitor places active turns first, then problems, then completed turns.
+        let needsAttention = items.contains { $0.record.phase.needsAttention }
+        let previewCount = max(2, activeCount + (needsAttention ? 1 : 0))
+        let visible = expanded ? items : Array(items.prefix(previewCount))
+        let hiddenCount = max(0, items.count - previewCount)
+        let tint = activeCount > 0 ? AppPalette.emerald : AppPalette.iris
+        let connected = store.connectedProjectCount > 0
 
-        return SectionCard(accentTint: badgeTint) {
-            VStack(alignment: .leading, spacing: 11) {
+        return SectionCard(accentTint: tint) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    CardIcon(kind: .handoffs, color: badgeTint)
+                    CardIcon(kind: .handoffs, color: tint)
                     Text(lang.text("Handoffs")).font(.headline).lineLimit(1)
-                    if activeCount > 0 {
-                        SummaryPill(
-                            text: lang.text("%@ active", lang.number(activeCount)),
-                            dot: AppPalette.emerald, tint: AppPalette.emerald
-                        )
-                    }
                     Spacer(minLength: 6)
-                    Text(lang.text(items.isEmpty ? "Idle" : "Last 24 hours"))
-                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    if activeCount > 0 {
+                        SummaryLabel(
+                            text: lang.text("%@ active", lang.number(activeCount)),
+                            dot: AppPalette.emerald
+                        )
+                    } else if !items.isEmpty {
+                        SummaryLabel(text: lang.text("Last 24 hours"))
+                    }
+                    CardHelpButton(
+                        symbol: "questionmark", label: lang.text("How handoffs work"),
+                        message: lang.text("Your agent asks the other for a review and reports back in the original chat.")
+                    )
                 }
 
                 if items.isEmpty {
-                    Text(lang.text("No recent Codex and Antigravity handoffs. Ask either agent in a connected project to start or continue a chat in the other."))
-                        .font(.caption).foregroundStyle(.secondary)
+                    Text(lang.text("Ask for an independent review in a connected project chat."))
+                        .font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else if activeCount > 0 {
                     TimelineView(.periodic(from: .now, by: 1)) { clock in
@@ -81,114 +71,24 @@ struct LiveLoopsCard: View {
                     rows(visible, at: Date())
                 }
 
-                if hiddenCount > 0 || (expanded && items.count > 2) {
-                    ExpandPillButton(expanded: $expanded, hiddenCount: hiddenCount)
+                if hiddenCount > 0 {
+                    ExpandListButton(expanded: $expanded, hiddenCount: hiddenCount)
                 }
 
-                quickHandoffBar
+                if !connected, let firstProject = store.library.projects.first {
+                    connectButton(firstProject)
+                }
             }
         }
         .animation(reduceMotion ? nil : AppMotion.interactive, value: items.map(\.id))
     }
 
-    private func projectLabel(_ project: Project) -> String {
-        store.duplicateProjectNames.contains(project.name) ? displayPath(project.path) : project.name
-    }
-
-    @ViewBuilder
-    private var quickHandoffBar: some View {
-        if let project = activeProject {
-            HStack(spacing: 6) {
-                Button {
-                    withAnimation(reduceMotion ? nil : AppMotion.interactive) {
-                        quickDirection = quickDirection == .antigravityToCodex ? .codexToAntigravity : .antigravityToCodex
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        AgentIcon(agent: quickDirection.sourceAgent, size: 12)
-                        Image(systemName: "arrow.right")
-                            .font(.system(size: 8.5, weight: .bold)).foregroundStyle(.tertiary)
-                        AgentIcon(agent: quickDirection.targetAgent, size: 12)
-                    }
-                    .padding(.horizontal, 9).padding(.vertical, 4.5)
-                    .background(Surface.innerTile, in: Capsule())
-                    .overlay { Capsule().strokeBorder(Surface.rule, lineWidth: 0.5) }
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .help(lang.text("Switch handoff direction"))
-                .accessibilityLabel(lang.text("Switch handoff direction"))
-                .accessibilityValue(lang.text("From %@ to %@", quickDirection.sourceAgent.name, quickDirection.targetAgent.name))
-
-                if connectedProjects.count > 1 {
-                    Menu {
-                        ForEach(connectedProjects) { item in
-                            Button {
-                                selectedProjectPath = item.path
-                            } label: {
-                                if item.path == project.path { Label(projectLabel(item), systemImage: "checkmark") }
-                                else { Text(verbatim: projectLabel(item)) }
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Circle().fill(AppPalette.emerald).frame(width: 5.5, height: 5.5)
-                            Text(verbatim: projectLabel(project)).font(.caption2.weight(.medium)).lineLimit(1)
-                            Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(.tertiary)
-                        }
-                        .padding(.horizontal, 9).padding(.vertical, 4.5)
-                        .background(Surface.innerTile, in: Capsule())
-                        .overlay { Capsule().strokeBorder(Surface.rule, lineWidth: 0.5) }
-                    }
-                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-                } else {
-                    HStack(spacing: 4) {
-                        Circle().fill(AppPalette.emerald).frame(width: 5.5, height: 5.5)
-                        Text(verbatim: projectLabel(project)).font(.caption2.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    .padding(.horizontal, 4)
-                }
-
-                Spacer(minLength: 4)
-
-                Button {
-                    let target = quickDirection.targetAgent.name
-                    let prompt = lang.text("Hand off this task to %@ in project %@ via Concertino.", target, projectLabel(project))
-                    store.copy(prompt, feedback: "Handoff prompt copied")
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "doc.on.doc").font(.system(size: 9.5, weight: .semibold))
-                        Text(lang.text("Copy prompt")).font(.caption2.weight(.medium)).lineLimit(1)
-                    }
-                    .foregroundStyle(.primary.opacity(0.86))
-                    .padding(.horizontal, 9).padding(.vertical, 4.5)
-                    .background(AppPalette.iris.opacity(0.10), in: Capsule())
-                    .overlay { Capsule().strokeBorder(AppPalette.iris.opacity(0.20), lineWidth: 0.5) }
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .help(lang.text("Copy a ready-to-paste handoff prompt"))
-            }
-            .padding(.top, 2)
-        } else if let firstProject = store.library.projects.first {
-            HStack {
-                Button {
-                    store.select(.project(firstProject.path), recordHistory: true)
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "link.badge.plus").font(.system(size: 10, weight: .semibold)).foregroundStyle(AppPalette.emerald)
-                        Text(lang.text("Connect a project to enable handoffs"))
-                            .font(.caption2.weight(.medium)).foregroundStyle(.primary.opacity(0.84)).lineLimit(1)
-                    }
-                    .padding(.horizontal, 10).padding(.vertical, 4.5)
-                    .background(AppPalette.emerald.opacity(0.10), in: Capsule())
-                    .overlay { Capsule().strokeBorder(AppPalette.emerald.opacity(0.20), lineWidth: 0.5) }
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                Spacer(minLength: 0)
-            }
+    private func connectButton(_ project: Project) -> some View {
+        Button { store.select(.project(project.path), recordHistory: true) } label: {
+            Label(lang.text("Connect a project"), systemImage: "link.badge.plus")
+                .font(.callout.weight(.medium)).foregroundStyle(Color.accentColor)
         }
+        .buttonStyle(InlineActionStyle(glass: true, inset: 10))
     }
 
     private func rows(_ items: [ResolvedHandoff], at now: Date) -> some View {
@@ -202,6 +102,7 @@ struct LiveLoopsCard: View {
 
 private struct HandoffRow: View {
     @Environment(\.appLanguage) private var lang
+    @Environment(\.colorScheme) private var scheme
     @EnvironmentObject private var store: AppStore
     let record: AgentLoopRecord
     let caller: Session?
@@ -210,13 +111,19 @@ private struct HandoffRow: View {
 
     private var statusColor: Color {
         switch record.phase {
-        case .running: AppPalette.emerald
+        case .running: scheme == .light ? Color(red: 0.01, green: 0.44, blue: 0.28) : AppPalette.emerald
         case .syncing, .awaitingRetry: AppPalette.amber
         case .endedWithoutReply: .secondary
         case .completed: .secondary
         case .failed: AppPalette.coral
         case .deliveryUnconfirmed: AppPalette.amber
         }
+    }
+
+    private var openLabel: String {
+        record.direction.targetAgent == .antigravity
+            ? lang.text("Open project in Antigravity")
+            : lang.text("Open in %@", record.direction.targetAgent.name)
     }
 
     private var statusLabel: String {
@@ -247,7 +154,7 @@ private struct HandoffRow: View {
 
     private var summaryText: String? {
         if record.phase.isActive, let prompt = record.promptPreview, !prompt.isEmpty {
-            return prompt
+            return record.isIndependentReview ? lang.text("Independent review · %@", prompt) : prompt
         }
         if let title = target?.title, !title.isEmpty, title != "Untitled session" {
             return title
@@ -299,32 +206,33 @@ private struct HandoffRow: View {
                     .lineLimit(1).truncationMode(.tail)
             }
 
-            HStack(spacing: 6) {
+            GlassControlGroup(spacing: 5) {
                 if !record.phase.isActive {
-                    Text(lang.timestamp(record.updatedAt))
-                        .font(.caption2).foregroundStyle(.tertiary)
-                        .lineLimit(1).minimumScaleFactor(0.8)
+                    ViewThatFits(in: .horizontal) {
+                        Text(lang.timestamp(record.updatedAt)).fixedSize()
+                        Text(lang.compactDateOrTime(record.updatedAt, relativeTo: now))
+                    }
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    .help(lang.timestamp(record.updatedAt))
                 } else if let model = record.model {
-                    Text(verbatim: model).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
+                    Text(verbatim: model).font(.caption2).foregroundStyle(.secondary).lineLimit(1).help(model)
                 }
                 Spacer(minLength: 4)
                 if let callerURL = URL(string: record.callerURI) {
-                    handoffChip(agent: record.direction.sourceAgent, url: callerURL, title: caller?.title)
+                    sessionButton(agent: record.direction.sourceAgent, url: callerURL, title: caller?.title)
                 }
                 if let targetString = record.targetURI, let targetURL = URL(string: targetString) {
-                    handoffChip(agent: record.direction.targetAgent, url: targetURL, title: target?.title, isTarget: true)
+                    sessionButton(agent: record.direction.targetAgent, url: targetURL, title: target?.title)
                 }
                 if let nativeLink = target?.originalLink {
                     Button { NSWorkspace.shared.open(nativeLink) } label: {
                         Image(systemName: "arrow.up.forward.app")
                             .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                            .frame(width: 22, height: 22)
-                            .background(Surface.card, in: Circle())
-                            .overlay { Circle().strokeBorder(Surface.rule, lineWidth: 0.5) }
-                            .contentShape(Circle())
+                            .frame(width: 14)
                     }
-                    .buttonStyle(.plain)
-                    .help(lang.text("Open in %@", record.direction.targetAgent.name))
+                    .buttonStyle(InlineActionStyle(glass: true, inset: 7))
+                    .accessibilityLabel(openLabel)
+                    .help(openLabel)
                 }
             }
         }
@@ -340,34 +248,24 @@ private struct HandoffRow: View {
             }
         }
         .contextMenu {
-            if let uri = record.targetURI ?? Optional(record.callerURI) {
-                Button(lang.text("Copy session link")) { store.copy(uri, feedback: "Session link copied") }
+            Button(lang.text("Copy session link")) {
+                store.copy(record.targetURI ?? record.callerURI, feedback: "Session link copied")
             }
             if let nativeLink = target?.originalLink {
-                Button(lang.text("Open in %@", record.direction.targetAgent.name)) { NSWorkspace.shared.open(nativeLink) }
+                Button(openLabel) { NSWorkspace.shared.open(nativeLink) }
             }
         }
     }
 
-    private func handoffChip(agent: Agent, url: URL, title: String?, isTarget: Bool = false) -> some View {
-        Button { store.receive(url) } label: {
-            HStack(spacing: 4) {
-                AgentIcon(agent: agent, size: 11)
-                Text(verbatim: agent.name)
-                    .font(.caption2.weight(.medium)).foregroundStyle(.primary)
-                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                if isTarget {
-                    Image(systemName: "arrow.up.forward")
-                        .font(.system(size: 8, weight: .semibold)).foregroundStyle(.tertiary)
-                }
-            }
-            .padding(.horizontal, 8).padding(.vertical, 3.5)
-            .background(Surface.card, in: Capsule())
-            .overlay { Capsule().strokeBorder(Surface.rule, lineWidth: 0.5) }
-            .contentShape(Capsule())
+    private func sessionButton(agent: Agent, url: URL, title: String?) -> some View {
+        let label = lang.text("View %@ in Concertino", agent.name)
+        return Button { store.receive(url) } label: {
+            Text(verbatim: agent.name).font(.caption.weight(.medium))
+                .foregroundStyle(Color.accentColor).fixedSize()
         }
-        .buttonStyle(.plain)
-        .help(title.map { "\(agent.name) · \($0)" } ?? agent.name)
+        .buttonStyle(InlineActionStyle(glass: true, inset: 9))
+        .accessibilityLabel(label)
+        .help(title.map { label + "\n" + $0 } ?? label)
     }
 }
 

@@ -15,7 +15,7 @@ struct VPSRouteDiagram: View {
     let connections: [UInt16: VPSActivity]?
     var applicationRates: [VPSApplicationRate]? = nil
     var showsApplicationOutlets = true
-    let lastReadings: [VPSRouteReading]
+    let lastTest: VPSSample?
     let testing: Bool
     let loss: Double?
     let flow: VPSTransferFlow?
@@ -31,12 +31,14 @@ struct VPSRouteDiagram: View {
         var branches: [Inlet] = []
         if case .proxy(let routes, _) = plan {
             branches = routes.map { route in
-                let reading = lastReadings.first { $0.name == route.name && $0.port == route.port && $0.kind == route.kind }
-                let detail = [
-                    route.name + " · " + String(route.port),
-                    lang.text("Download") + "  " + vpsRate(reading?.downloads, lang: lang),
-                    lang.text("Upload") + "  " + vpsRate(reading?.uploads, lang: lang)
-                ].joined(separator: "\n")
+                var detail = route.name + " · " + String(route.port)
+                if let lastTest, let reading = lastTest.routes?.first(where: {
+                    $0.name == route.name && $0.port == route.port && $0.kind == route.kind
+                }) {
+                    detail += "\n\n" + lang.text("Last test") + " · " + lang.timestamp(lastTest.id)
+                    detail += "\n" + lang.text("Download") + "  " + vpsRate(reading.downloads, lang: lang)
+                    detail += "\n" + lang.text("Upload") + "  " + vpsRate(reading.uploads, lang: lang)
+                }
                 return Inlet(id: route.name, title: route.kind, port: String(route.port), detail: detail)
             }
         }
@@ -68,7 +70,11 @@ struct VPSRouteDiagram: View {
         let notes: [LiveNote] = reduceMotion || testing ? [] : branches.indices.flatMap { index in
             LiveNote.active(on: ports[index], activity: live[index] ?? .connected)
         }
-        let macDetail = lang.text("Concertino runs the tests on this Mac.") + "\n" + lang.text("Ping loss") + "  " + (loss.map(lang.percent) ?? "–")
+        let macDetail = [
+            lang.text("Concertino runs the tests on this Mac."),
+            lastTest.map { lang.text("Last test") + " · " + lang.timestamp($0.id) },
+            loss.map { lang.text("Ping loss") + "  " + lang.percent($0) }
+        ].compactMap { $0 }.joined(separator: "\n")
         GeometryReader { geo in
             let graph = RouteLayout(size: geo.size, count: branches.count)
             let https = graph.https.path

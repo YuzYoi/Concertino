@@ -22,6 +22,8 @@ struct UsageOverview: View {
                     }
                     .fixedSize(horizontal: false, vertical: true)
 
+                    CombinedActivityCard(availableWidth: availableWidth)
+
                     HStack(alignment: .top, spacing: 14) {
                         VStack(spacing: 14) {
                             LiveLoopsCard()
@@ -38,6 +40,7 @@ struct UsageOverview: View {
                 } else {
                     VStack(spacing: 14) {
                         ForEach(Agent.allCases, id: \.self) { agentHeroCard($0) }
+                        CombinedActivityCard(availableWidth: availableWidth)
                         LiveLoopsCard()
                         pairedSessionsBento
                         projectsTileGrid
@@ -61,16 +64,16 @@ struct UsageOverview: View {
             DetailPageTitle(title: lang.text("Overview"), symbol: Self.symbol)
             Spacer(minLength: 8)
             if store.ready && availableWidth >= 520 {
-                HStack(spacing: 8) {
+                HStack(spacing: 16) {
                     if store.connectedProjectCount > 0 {
-                        SummaryPill(
+                        SummaryLabel(
                             text: lang.text("%@ connected", lang.number(store.connectedProjectCount)),
-                            dot: AppPalette.emerald, tint: AppPalette.emerald
+                            dot: AppPalette.emerald
                         )
                     }
                     if !store.resolvedPairs.isEmpty {
-                        SummaryPill(
-                            text: lang.text("%@ linked pairs", lang.number(store.resolvedPairs.count)),
+                        SummaryLabel(
+                            text: lang.linkedPairCount(store.resolvedPairs.count),
                             symbol: "link", tint: AppPalette.cobalt
                         )
                     }
@@ -104,7 +107,7 @@ struct UsageOverview: View {
                         }
                         Spacer(minLength: 8)
                         if let profile {
-                            Text(lang.text("%@ sessions", lang.number(profile.sessions)))
+                            Text(lang.sessionCount(profile.sessions))
                                 .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                         }
                         Image(systemName: "chevron.forward").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
@@ -114,7 +117,7 @@ struct UsageOverview: View {
                 }.buttonStyle(.plain)
 
                 HStack(alignment: .center, spacing: 14) {
-                    HStack(spacing: 16) {
+                    HStack(spacing: twoColumns ? 8 : 16) {
                         ForEach(windows, id: \.self) { minutes in
                             QuotaRingTile(
                                 label: lang.quotaWindow(minutes),
@@ -218,7 +221,7 @@ struct UsageOverview: View {
                         }
                     }
                     if hiddenCount > 0 || (pairsExpanded && allPairs.count > 2) {
-                        ExpandPillButton(expanded: $pairsExpanded, hiddenCount: hiddenCount)
+                        ExpandListButton(expanded: $pairsExpanded, hiddenCount: hiddenCount)
                     }
                 }
             }
@@ -234,9 +237,9 @@ struct UsageOverview: View {
                         .font(.caption2.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 7).padding(.vertical, 5)
-                .background(Surface.card, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .contentShape(Rectangle())
+                .padding(.horizontal, 9).padding(.vertical, 5)
+                .background(Surface.card, in: Capsule())
+                .contentShape(Capsule())
             }
             .buttonStyle(.plain)
             .help(session.title)
@@ -313,7 +316,8 @@ struct UsageOverview: View {
                 value: vpsLoss.map(lang.percent), unit: vpsLoss != nil ? lang.text("Ping loss") : nil,
                 fallback: latestVPS?.name ?? lang.text("No VPS configured"),
                 monospacedFallback: false,
-                subtitle: vpsLoss != nil ? (latestVPS?.name ?? "—") : (latestVPS?.host ?? "—")
+                subtitle: vpsLoss != nil ? (latestVPS?.name ?? "—") : (latestVPS?.host ?? "—"),
+                lastTest: vps.testing == nil ? sample?.id : nil
             )
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -321,15 +325,21 @@ struct UsageOverview: View {
 
     private func networkKPITile(
         route: Route, title: String, icon: CardIcon.Kind, tint: Color, busy: Bool,
-        value: String?, unit: String?, fallback: String, monospacedFallback: Bool, subtitle: String
+        value: String?, unit: String?, fallback: String, monospacedFallback: Bool, subtitle: String,
+        lastTest: Date? = nil
     ) -> some View {
         Button { store.select(route, recordHistory: true) } label: {
             SectionCard(padding: 13, accentTint: tint) {
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 7) {
+                    HStack(spacing: 5) {
                         CardIcon(kind: icon, color: tint)
                         Text(verbatim: title).font(.callout.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-                        Spacer(minLength: 4)
+                        if let lastTest {
+                            Text(lang.text("Last test")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                .minimumScaleFactor(0.9)
+                                .help(lang.timestamp(lastTest))
+                        }
+                        Spacer(minLength: 0)
                         if busy { ProgressView().controlSize(.mini) }
                         else { Image(systemName: "chevron.forward").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary) }
                     }
@@ -339,7 +349,11 @@ struct UsageOverview: View {
                                 Text(verbatim: value)
                                     .font(.system(size: 24, weight: .semibold, design: .rounded)).monospacedDigit()
                                     .foregroundStyle(route == .ip ? tint : .primary)
-                                if let unit { Text(verbatim: unit).font(.caption2).foregroundStyle(.secondary) }
+                                    .lineLimit(1).minimumScaleFactor(0.75)
+                                if let unit {
+                                    Text(verbatim: unit).font(.caption2).foregroundStyle(.secondary)
+                                        .lineLimit(1).minimumScaleFactor(0.9)
+                                }
                             }
                         } else {
                             Text(verbatim: fallback)

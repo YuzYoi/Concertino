@@ -30,6 +30,17 @@ public struct TokenActivity: Sendable {
     public var isLoading: Bool { pendingThrough != nil }
     public var isIncomplete: Bool { uncertain.contains { $0.overlaps(dates[0]...dates[dates.count - 1]) } }
 
+    // Merge full calendars before paging. Each source already deduplicates its own requests.
+    public func combined(with other: Self) -> Self? {
+        guard asOf == other.asOf, calendar == other.calendar, dates.last == other.dates.last else { return nil }
+        var result = self
+        if other.dates.count > dates.count { result.dates = other.dates }
+        result.tokens.merge(other.tokens, uniquingKeysWith: +)
+        result.uncertain += other.uncertain
+        result.pendingThrough = [pendingThrough, other.pendingThrough].compactMap { $0 }.max()
+        return result
+    }
+
     public func recentWeeks(_ count: Int, endingWeeksAgo offset: Int = 0) -> Self {
         let weeks = min(max(1, count), dates.count / 7)
         guard weeks < dates.count / 7 else { return self }
@@ -102,15 +113,15 @@ struct ActivityFileCache: Sendable {
         let codexMeteringVersion: Int?
     }
 
-    func read(_ session: Session, stamp: UsageFileStamp) throws -> Metering {
+    func read(_ session: Session, stamp: UsageFileStamp, activityOnly: Bool = false) throws -> Metering {
         let file = directory?.appendingPathComponent("\(session.agent.rawValue)-\(session.uuid).plist")
         let source = session.meteringFile
-        // Version 2 stores input/cached/output breakdown and model name per event.
-        let codexMeteringVersion: Int? = 2
+        // Version 3 preserves missing model or cache data for API estimates.
+        let codexMeteringVersion: Int? = session.agent == .codex ? 3 : 2
         if let file, let data = try? Data(contentsOf: file),
            let record = try? PropertyListDecoder().decode(Record.self, from: data),
            record.stamp == stamp, record.source == source, record.created == session.created,
-           record.codexMeteringVersion == codexMeteringVersion {
+           record.codexMeteringVersion == codexMeteringVersion || (activityOnly && record.codexMeteringVersion == 2) {
             return record.metering
         }
         let metering: Metering

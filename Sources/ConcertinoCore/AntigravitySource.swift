@@ -351,7 +351,7 @@ enum AntigravitySource {
             meter.events.append(UsageEvent(
                 date: date, tokens: tokens, requestID: key,
                 inputTokens: rawInput + cacheWrite, cachedTokens: cacheRead, outputTokens: output,
-                model: usage.text(11).flatMap { models[$0] }
+                cacheWriteTokens: cacheWrite, model: usage.text(11).flatMap { models[$0] }
             ))
         }
         return meter

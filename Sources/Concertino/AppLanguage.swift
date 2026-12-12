@@ -12,6 +12,11 @@ struct WindowUsage {
         incomplete = profile?.hasIncompleteUsage(since: start, through: end, includingStart: includingStart) ?? true
     }
 
+    init(combining readings: [Self]) {
+        count = readings.reduce(0) { $0 + $1.count }
+        incomplete = readings.isEmpty || readings.contains { $0.incomplete }
+    }
+
     func compact(in language: AppLanguage, includeUnit: Bool = false) -> String {
         guard !unavailable else { return "—" }
         let number = count.formatted(.number.notation(.compactName).locale(language.locale))
@@ -72,7 +77,23 @@ enum AppLanguage: String, CaseIterable {
     func timestamp(_ date: Date) -> String {
         date.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(locale))
     }
+
+    func compactDateOrTime(_ date: Date, relativeTo now: Date) -> String {
+        if Calendar.current.isDate(date, inSameDayAs: now) {
+            return date.formatted(.dateTime.hour().minute().locale(locale))
+        }
+        return date.formatted(.dateTime.month(self == .japanese ? .defaultDigits : .abbreviated).day().locale(locale))
+    }
     func number(_ value: Int) -> String { value.formatted(.number.locale(locale)) }
+    func sessionCount(_ count: Int) -> String {
+        text(count == 1 ? "%@ session" : "%@ sessions", number(count))
+    }
+    func linkedPairCount(_ count: Int) -> String {
+        text(count == 1 ? "%@ linked pair" : "%@ linked pairs", number(count))
+    }
+    func currentProjectCount(_ count: Int) -> String {
+        text(count == 1 ? "%@ current project" : "%@ current projects", number(count))
+    }
     func tokens(_ count: Int, compact: Bool = false) -> String {
         let format = IntegerFormatStyle<Int>.number.notation(.compactName)
             .precision(.significantDigits(1...3)).locale(Locale(identifier: "en_US"))

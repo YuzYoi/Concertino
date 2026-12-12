@@ -29,11 +29,23 @@ enum VPSTrafficChecks {
             live.observeApplications(nil)
             live.observeSockets(nil, addresses: addresses)
         }
+        func status(_ ports: [UInt16] = [9443]) -> VPSLiveTraffic.Status {
+            live.status(for: "fixture", ports: ports, apps: nil)
+        }
+        try expect(status() == .unavailable, "No traffic sample must not imply an idle server")
         try observe(10, 30)
+        try expect(status() == .idle, "A first snapshot has no measured traffic delta")
         try observe(12, 50)
         try check(.sending)
+        try expect(status() == .live && status([443]) == .idle, "Only the server's own routes can mark it live")
+        try expect(status([9443, 9443]) != .live, "A shared port must not imply unambiguous activity")
+        let apps = VPSApplicationRate.matching(["route"], in: live.applications ?? [:])
+        try expect(live.status(for: "fixture", ports: [], apps: apps) == .live,
+                   "Traffic for a matched application alone should mark its server live")
         miss()
         try check(.connected)
+        try expect(status() == .unavailable && live.status(for: "fixture", ports: [], apps: apps) == .unavailable,
+                   "A missed poll cannot use old samples for live status")
         try observe(16, 500)
         try check(.connected)
         try observe(18, 504)
@@ -51,6 +63,7 @@ enum VPSTrafficChecks {
             try await Task.sleep(for: .milliseconds(10))
         }
         try check(.connected)
+        try expect(status() == .unavailable, "Expired samples must not display a current state")
         try observe(42, 950)
         try check(.connected)
         try observe(44, 955)

@@ -15,22 +15,37 @@ extension Color {
 struct ProfileAccentRow: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let agent: Agent
+    let target: ProfileAccent.Target
     @Binding var accent: ProfileAccent
-    @Binding var editingPalette: Agent?
+    @Binding var editingPalette: ProfileAccent.Target?
     @FocusState private var hexFocused: Bool
     @ViewState private var draft: String?
     @ViewState private var showHexError = false
 
     private var rgb: Int { accent.rgb }
     private var hex: String { ProfileAccent.hex(rgb) }
+    private var title: String {
+        switch target {
+        case .agent(let agent): return agent.name
+        case .combinedActivity: return lang.text("Combined activity")
+        }
+    }
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 8) {
-            HStack(spacing: 8) {
-                AgentIcon(agent: agent, size: 16)
-                Text(agent.name).lineLimit(1)
-                Spacer(minLength: 10)
+            HStack(spacing: 6) {
+                Group {
+                    switch target {
+                    case .agent(let agent):
+                        AgentIcon(agent: agent, size: 16)
+                    case .combinedActivity:
+                        Image(systemName: UsageOverview.symbol).font(.system(size: 14))
+                    }
+                }
+                .frame(width: 16, height: 16)
+                .accessibilityHidden(true)
+                Text(verbatim: title).lineLimit(1).minimumScaleFactor(0.93)
+                Spacer(minLength: 4)
                 presetMenu
                 hexControl
             }
@@ -39,7 +54,7 @@ struct ProfileAccentRow: View {
                     .font(.caption).foregroundStyle(.red)
                     .transition(reduceMotion ? .identity : .opacity)
             }
-            if editingPalette == agent {
+            if editingPalette == target {
                 AccentSpectrum(rgb: Binding(get: { rgb }, set: { value in
                     draft = nil
                     showHexError = false
@@ -49,20 +64,20 @@ struct ProfileAccentRow: View {
                 .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             }
         }
-        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.86), value: editingPalette == agent)
+        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.86), value: editingPalette == target)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: showHexError)
     }
 
     private var presetMenu: some View {
         Menu {
-            Picker(lang.text("%@ profile color", agent.name), selection: Binding(
+            Picker(lang.text("%@ color", title), selection: Binding(
                 get: { accent.preset },
                 set: { preset in
                     hexFocused = false
                     draft = nil
                     showHexError = false
                     accent.select(preset)
-                    editingPalette = preset == .custom ? agent : nil
+                    editingPalette = preset == .custom ? target : nil
                 }
             )) {
                 ForEach(ProfileAccent.Preset.allCases, id: \.self) { preset in
@@ -79,7 +94,7 @@ struct ProfileAccentRow: View {
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
         .frame(width: 88, height: 27)
-        .accessibilityLabel(lang.text("%@ profile color", agent.name))
+        .accessibilityLabel(lang.text("%@ color", title))
         .accessibilityValue(lang.text(accent.preset.rawValue))
     }
 
@@ -87,7 +102,7 @@ struct ProfileAccentRow: View {
         HStack(spacing: 5) {
             Button {
                 hexFocused = false
-                editingPalette = editingPalette == agent ? nil : agent
+                editingPalette = editingPalette == target ? nil : target
             } label: {
                 Circle().fill(Color(profileRGB: rgb))
                     .overlay { Circle().strokeBorder(.primary.opacity(0.14), lineWidth: 0.6) }
@@ -95,8 +110,8 @@ struct ProfileAccentRow: View {
                     .frame(width: 19, height: 24).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(lang.text("Choose a color for %@", agent.name))
-            .accessibilityLabel(lang.text("Choose a color for %@", agent.name))
+            .help(lang.text("Choose a color for %@", title))
+            .accessibilityLabel(lang.text("Choose a color for %@", title))
             TextField("", text: Binding(get: { draft ?? hex }, set: { text in
                 draft = text
                 showHexError = false
@@ -104,7 +119,7 @@ struct ProfileAccentRow: View {
             }))
             .font(.system(size: 12, design: .monospaced))
             .textFieldStyle(.plain).focused($hexFocused)
-            .accessibilityLabel(lang.text("%@ hex color", agent.name))
+            .accessibilityLabel(lang.text("%@ hex color", title))
             .onSubmit {
                 if ProfileAccent.parseHex(draft ?? hex) == nil { showHexError = true }
                 else { hexFocused = false }

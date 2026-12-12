@@ -450,9 +450,7 @@ struct LibraryView: View {
                                     let active = store.agentLoops.filter(\.phase.isActive).count
                                     Text(verbatim: String(active))
                                         .font(.caption2.weight(.semibold)).monospacedDigit()
-                                        .foregroundStyle(.green)
-                                        .padding(.horizontal, 5).padding(.vertical, 1)
-                                        .background(Color.green.opacity(0.14), in: Capsule())
+                                        .foregroundStyle(.secondary)
                                 }
                             }
                         }

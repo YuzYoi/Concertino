@@ -62,7 +62,11 @@ public enum AntigravityWorkflow {
         return session
     }
 
-    public static func run(prompt: String, requestID: String, callerContext: String?, projectPath: String?, uri: String?, surface: String? = nil, model: String? = nil, effort: String? = nil, waitSeconds: Int = 15, onProgress: ((Int, Int) -> Void)? = nil) throws -> AntigravityTurnStatus {
+    public static func run(prompt: String, requestID: String, callerContext: String?, projectPath: String?, uri: String?, surface: String? = nil, model: String? = nil, effort: String? = nil, independentReview: Bool = false, waitSeconds: Int = 15, onProgress: ((Int, Int) -> Void)? = nil) throws -> AntigravityTurnStatus {
+        guard !independentReview || (uri == nil && (surface ?? "desktop") == "desktop") else {
+            throw SourceError.unavailable("Start an independent review in a new desktop conversation.")
+        }
+        let prompt = try independentReview ? IndependentReview.prompt(for: prompt) : prompt
         guard (0...60).contains(waitSeconds), let request = UUID(uuidString: requestID)?.uuidString.lowercased(),
               !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, prompt.utf8.count <= 64_000,
               !prompt.utf8.contains(0) else { throw SourceError.unavailable("Provide a request UUID and a nonempty prompt of up to 64 KB.") }
@@ -115,13 +119,18 @@ public enum AntigravityWorkflow {
             } else { mode = existing ?? surface ?? "desktop" }
             if let surface, surface != mode { throw SourceError.unavailable("This conversation or request belongs to the " + mode + " surface.") }
             let selection = try ModelSelection(model: model, effort: effort, desktop: mode == "desktop")
-            let ticket = Ticket(prompt: prompt, root: root, target: target, surface: mode, selection: selection)
-            let fingerprint = digest((target ?? "create") + "\0" + root + "\0" + prompt + (selection?.fingerprint ?? ""))
+            let ticket = Ticket(prompt: prompt, root: root, target: target, surface: mode, selection: selection,
+                                independentReview: independentReview ? true : nil)
+            let details = (selection?.fingerprint ?? "") + (independentReview ? "\0independent_review" : "")
+            let fingerprint = digest((target ?? "create") + "\0" + root + "\0" + prompt + details)
             if legacy {
                 guard try String(contentsOf: key, encoding: .utf8) == fingerprint else {
                     throw SourceError.unavailable("This request_id belongs to a different turn.")
                 }
-            } else { try Data(fingerprint.utf8).write(to: key, options: .atomic) }
+            } else {
+                try IndependentReview.checkCaller(source.link.absoluteString)
+                try Data(fingerprint.utf8).write(to: key, options: .atomic)
+            }
             if stored != mode { try Data(mode.utf8).write(to: surfaceFile, options: .atomic) }
             let prior = try? JSONDecoder().decode(AntigravityTurn.self, from: Data(contentsOf: unconfirmed))
             try AgentTurnWorker.start(ticket: ticket, job: job, owner: source.uuid, request: request, command: "--antigravity-turn-worker") {
@@ -208,6 +217,7 @@ public enum AntigravityWorkflow {
         let target: String?
         let surface: String?
         let selection: ModelSelection?
+        let independentReview: Bool?
     }
 
     public static func work(owner: String, request: String) {
