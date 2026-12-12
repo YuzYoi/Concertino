@@ -559,6 +559,89 @@ private enum LibraryChecks {
                   "normalize six-digit RGB and reject incomplete, signed or alpha values")
     }
 
+    static func apiEstimates() throws {
+        let now = Date(timeIntervalSince1970: 1_797_000_000)
+        func request(_ model: String?, _ input: Int, _ cached: Int, _ output: Int, writes: Int? = nil) -> UsageEvent {
+            UsageEvent(date: now, tokens: input + cached + output, requestID: nil, inputTokens: input,
+                       cachedTokens: cached, outputTokens: output, cacheWriteTokens: writes, model: model)
+        }
+        var estimate = APIEstimate()
+        let standard = request("gpt-6.2-sol", 20_000, 252_000, 10_000)
+        estimate.add(standard)
+        try check(abs((estimate.dollars ?? 0) - 0.1652) < 1e-9, "generated output must not trigger long-context rates")
+        estimate.add(request("gpt-6.2-sol", 20_000, 252_001, 10_000))
+        try check(abs((estimate.dollars ?? 0) - 0.4456002) < 1e-9,
+                  "long contexts double input and cache rates and multiply output by 1.5 for only that request")
+        estimate.add(request("Gemini 4 Neon (High)", 1000, 2000, 3000))
+        estimate.add(request("Gemini 4 Neon (Medium)", 1000, 2000, 3000))
+        estimate.add(request("Claude Sonnet 5.5 (Medium)", 2000, 3000, 5000, writes: 1000))
+        try check(estimate.pricedRequests == 5 && estimate.lines.count == 3 &&
+                  abs((estimate.dollars ?? 0) - (0.4456002 + 2 * 0.0483 + 0.0548)) < 1e-9,
+                  "group recognized efforts and count cache writes only once")
+        let total = estimate.dollars
+        estimate.add(request(nil, 1, 2, 3))
+        estimate.add(request("Gemini 4 Neon preview", 1, 2, 3))
+        estimate.add(request("gpt-6.2-sol", 1, 2, 3, writes: 2))
+        estimate.add(UsageEvent(date: now, tokens: 10, requestID: nil, model: "gpt-6.3-astra"))
+        estimate.add(UsageEvent(date: now, tokens: 10, requestID: nil, inputTokens: 8, cachedTokens: 3,
+                                outputTokens: 2, model: "gpt-6.2-astra"))
+        try check(estimate.unpricedRequests == 5 && estimate.unpricedTokens == 38 && estimate.dollars == total,
+                  "unknown prices and incomplete or inconsistent records remain unpriced")
+
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent("concertino-estimate-" + UUID().uuidString)
+        defer { try? fm.removeItem(at: home) }
+        try fm.createDirectory(at: home, withIntermediateDirectories: true)
+        let source = home.appendingPathComponent("rollout.jsonl")
+        let session = Session(agent: .codex, uuid: UUID().uuidString, title: "Estimate", roots: [], updated: now,
+                              archived: false, isChild: false, isSideChat: false, projectID: nil, sourceFile: source)
+        let stamp = ISO8601DateFormatter().string(from: now)
+        func usage(_ total: Int, cache: String) -> String {
+            #"{"type":"event_msg","timestamp":"\#(stamp)","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":\#(total)},"last_token_usage":{"total_tokens":100,"input_tokens":90,"output_tokens":10\#(cache)}}}}"#
+        }
+        let lines = [
+            #"{"type":"turn_context","payload":{"model":"gpt-6.2-sol"}}"#,
+            usage(100, cache: #","cached_input_tokens":50"#), usage(200, cache: ""),
+            #"{"type":"turn_context","payload":{}}"#, usage(300, cache: #","cached_input_tokens":50"#)
+        ]
+        try lines.joined(separator: "\n").write(to: source, atomically: true, encoding: .utf8)
+        guard let fileStamp = UsageFileStamp(source) else { throw CheckFailed("missing test rollout") }
+        let cache = ActivityFileCache(directory: home)
+        let metering = try cache.read(session, stamp: fileStamp)
+        var actual = APIEstimate()
+        for event in metering.events { actual.add(event) }
+        try check(actual.pricedRequests == 1 && actual.unpricedTokens == 200 && metering.events.first?.inputTokens == 40,
+                  "do not fabricate missing cache reads or inherit the previous turn's model")
+        let file = home.appendingPathComponent("codex-\(session.uuid).plist")
+        var saved = try PropertyListSerialization.propertyList(from: Data(contentsOf: file), format: nil) as! [String: Any]
+        saved["codexMeteringVersion"] = 2
+        try PropertyListSerialization.data(fromPropertyList: saved, format: .binary, options: 0).write(to: file)
+        let prior = try Data(contentsOf: file)
+        let calendarOnly = try cache.read(session, stamp: fileStamp, activityOnly: true)
+        let after = try Data(contentsOf: file)
+        try check(calendarOnly.events == metering.events && prior == after, "keep v2 totals when building the calendar")
+        _ = try cache.read(session, stamp: fileStamp)
+        let upgraded = try Data(contentsOf: file)
+        try check(upgraded != prior, "re-read legacy details before pricing recent records")
+
+        let older = now.addingTimeInterval(-390 * 86_400)
+        var a = TokenActivity(asOf: now), b = TokenActivity(asOf: now, earliestRecord: older)
+        var seenA = Set<String>(), seenB = Set<String>()
+        a.add([standard], seen: &seenA)
+        b.add([request("Gemini 4 Neon", 1, 2, 3)], seen: &seenB)
+        a.remaining(through: nil)
+        b.markIncomplete(from: older, through: older)
+        let day = Calendar.current.startOfDay(for: older)
+        try check(a.combined(with: b)?.coverage(on: day) == .loading, "one loading calendar must keep the total provisional")
+        b.remaining(through: nil)
+        let combined = a.combined(with: b)
+        try check(combined?.tokens[a.today] == 282_006 && combined?.coverage(on: day) == .incomplete &&
+                  combined?.dates == b.dates && combined?.coverage(on: a.today) == .complete,
+                  "combine daily counts, the longest history and each agent's coverage")
+        try check(a.combined(with: TokenActivity(asOf: now.addingTimeInterval(1))) == nil,
+                  "never merge calendars from different scans")
+    }
+
     static func restoredCodexRecords() async throws {
         let fm = FileManager.default
         let home = fm.temporaryDirectory.appendingPathComponent("concertino-records-" + UUID().uuidString)
@@ -1293,6 +1376,12 @@ private enum LibraryChecks {
         let key = try AntigravityWorkflow.hookContext(uuid: codex, in: callerDir)
         try check((bound["hookSpecificOutput"] as? [String: String])?["additionalContext"]?.contains(key) == true,
                   "the Codex hook supplies a stable caller context independent of titles or recent activity")
+        let codexContext = (bound["hookSpecificOutput"] as? [String: String])?["additionalContext"]
+        try check(codexContext?.contains("create_antigravity_session") == true &&
+                  codexContext?.contains("Only if the current user explicitly") == true &&
+                  codexContext?.contains("independent review or multi-agent testing") == true &&
+                  codexContext?.contains("independent_review=true if offered") == true,
+                  "reviews must be opt-in on the calling turn and support older tool schemas")
         let first = try notice(.codex, codex), second = try notice(.antigravity, antigravity)
         try check(first?.contains("concertino://session/antigravity/" + antigravity) == true && first?.contains("Antigravity sample") == true,
                   "Codex receives the linked conversation without a pasted URI")
@@ -1316,6 +1405,8 @@ private enum LibraryChecks {
         let agyText = (agyFirst["injectSteps"] as? [[String: [String: String]]])?.first?["systemMessage"]?["systemMessage"]
         try check(agyText?.contains("caller_context ") == true && agyText?.contains("no linked sessions") == false,
                   "an unlinked Antigravity conversation receives caller_context without a spurious unlink notice")
+        try check(agyText?.contains("create_codex_session") == true && agyText?.contains("reply_ref") == true,
+                  "the reverse review must identify the originating tool and stable reply")
         let cliUUID = UUID().uuidString.lowercased()
         let cliSession = Session(agent: .antigravity, uuid: cliUUID, title: "CLI follow-up",
                                  roots: ["/tmp/demo"], created: Date(), updated: Date(),
@@ -1903,6 +1994,22 @@ private enum LibraryChecks {
         guard fd >= 0, flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw CheckFailed("acquire mock worker lock") }
         defer { flock(fd, LOCK_UN); close(fd) }
 
+        // An active review may not be forwarded back to the other agent.
+        let review = try IndependentReview.prompt(for: "\nInspect layout")
+        let ticket = activeJob.appendingPathComponent("ticket.json")
+        let saved = try Data(contentsOf: ticket)
+        let mockTicket: [String: Any] = ["prompt": review, "root": "/tmp/demo", "independentReview": true]
+        try JSONSerialization.data(withJSONObject: mockTicket).write(to: ticket)
+        var blocked = false
+        do {
+            try IndependentReview.checkCaller("concertino://session/codex/" + thread, directory: support)
+        } catch { blocked = error.localizedDescription.contains("Return this review") }
+        try check(blocked, "a live reviewer must not start a recursive review")
+        try IndependentReview.checkCaller("concertino://session/codex/" + owner, directory: support)
+        try JSONEncoder().encode(["prompt": review, "root": "/tmp/demo"]).write(to: ticket)
+        try IndependentReview.checkCaller("concertino://session/codex/" + thread, directory: support)
+        try saved.write(to: ticket)
+
         // Completed Codex -> Antigravity turn (ticket.json already cleaned up; projectPath lives in receipt.json)
         let doneJob = support.appendingPathComponent("AgentTurns/Requests/\(owner)/\(doneReq)", isDirectory: true)
         try fm.createDirectory(at: doneJob, withIntermediateDirectories: true)
@@ -2011,6 +2118,7 @@ private enum LibraryChecks {
             try await VPSRouteProfileChecks.recovery()
             try CodexAppServerChecks.boundedWrites()
             try LibraryChecks.profileAccents()
+            try LibraryChecks.apiEstimates()
             try await LibraryChecks.adapters()
             try LibraryChecks.codexSessionVisibility()
             try LibraryChecks.projectMembershipAndRecents()
@@ -2035,6 +2143,7 @@ private enum LibraryChecks {
 }
 #else
 final class LibraryTests: XCTestCase {
+    func testAPIEstimates() throws { try LibraryChecks.apiEstimates() }
     func testNetwork() async throws { try await LibraryChecks.network() }
     func testNetworkRecovery() async throws { try await LibraryChecks.networkRecovery() }
     func testProfileAccents() throws { try LibraryChecks.profileAccents() }

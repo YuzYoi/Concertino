@@ -97,16 +97,20 @@ public struct UsageEvent: Codable, Hashable, Sendable {
     public let inputTokens: Int?
     public let cachedTokens: Int?
     public let outputTokens: Int?
+    // Included in inputTokens. Some sources separately identify cache creation.
+    let cacheWriteTokens: Int?
     public let model: String?
 
     init(date: Date, tokens: Int, requestID: String?,
-         inputTokens: Int? = nil, cachedTokens: Int? = nil, outputTokens: Int? = nil, model: String? = nil) {
+         inputTokens: Int? = nil, cachedTokens: Int? = nil, outputTokens: Int? = nil,
+         cacheWriteTokens: Int? = nil, model: String? = nil) {
         self.date = date
         self.tokens = tokens
         self.requestID = requestID
         self.inputTokens = inputTokens
         self.cachedTokens = cachedTokens
         self.outputTokens = outputTokens
+        self.cacheWriteTokens = cacheWriteTokens
         self.model = model
     }
 }
@@ -193,6 +197,7 @@ public struct Profile: Sendable {
     // Each metered session contributes to one bucket even if its model is unknown.
     public var recordedWeekTokens: Int { projectTokens.values.reduce(0, +) }
     public var breakdown = TokenBreakdown()
+    public internal(set) var apiEstimate = APIEstimate()
     public var modelTokens: [String: Int] = [:]
     public var hourlyTokens: [Int] = Array(repeating: 0, count: 24)
     var usageIndexIncomplete = false

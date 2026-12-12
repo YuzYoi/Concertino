@@ -126,8 +126,8 @@ private struct MCPClientRow: View {
                         }
                     }
                 }
-                .buttonStyle(InlineActionStyle()).font(.body).foregroundStyle(.secondary)
-                .padding(.trailing, -5)
+                .buttonStyle(InlineActionStyle(inset: 9)).font(.body).foregroundStyle(.secondary)
+                .padding(.trailing, -9)
                 .accessibilityHint(detail)
                 .popover(isPresented: $showDetails) {
                     Text(detail)
@@ -151,7 +151,7 @@ private struct MCPClientRow: View {
         }
         .font(.body)
         .frame(minHeight: 28)
-        .controlSize(.regular)
+        .controlSize(.regular).buttonBorderShape(.capsule)
         .task(id: "\(revision)|\(agent == .codex ? hookFolder : "")") {
             var recheck = true
             while !Task.isCancelled {

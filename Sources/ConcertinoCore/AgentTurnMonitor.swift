@@ -35,10 +35,12 @@ public struct AgentLoopRecord: Identifiable, Equatable, Sendable {
     public let error: String?
     public let startedAt: Date
     public let updatedAt: Date
+    public internal(set) var isIndependentReview = false
 }
 
 public enum AgentTurnMonitor {
     private struct CodexTicketView: Decodable {
+        let independentReview: Bool?
         let prompt: String
         let root: String
         let target: String?
@@ -52,6 +54,7 @@ public enum AgentTurnMonitor {
     }
 
     private struct AntigravityTicketView: Decodable {
+        let independentReview: Bool?
         struct Selection: Decodable {
             let model: String?
             let effort: String?
@@ -100,10 +103,12 @@ public enum AgentTurnMonitor {
                     guard UUID(uuidString: request) != nil else { continue }
                     let values = try? job.resourceValues(forKeys: [.contentModificationDateKey, .isDirectoryKey])
                     guard values?.isDirectory == true else { continue }
+                    let running = AgentTurnWorker.isRunning(in: job)
+                    let active = running || AgentTurnWorker.isObserving(in: job)
+                    if limit == 0 && !active { continue }
                     let fallback = values?.contentModificationDate ?? .distantPast
                     let range = dateRange(in: job, fallback: fallback)
-                    let running = AgentTurnWorker.isRunning(in: job)
-                    if running || AgentTurnWorker.isObserving(in: job) {
+                    if active {
                         activeCandidates.append((direction, owner.lowercased(), request.lowercased(), job, range.earliest, range.latest, running))
                     } else if range.latest >= cutoff {
                         let entry: Candidate = (direction, owner.lowercased(), request.lowercased(), job, range.earliest, range.latest, false)
@@ -173,8 +178,11 @@ public enum AgentTurnMonitor {
         return (earliest ?? resolvedLatest, resolvedLatest, hasReceipt)
     }
 
-    private static func summarizePrompt(_ raw: String?) -> String? {
-        guard let raw else { return nil }
+    private static func summarizePrompt(_ raw: String?, review: Bool?) -> String? {
+        guard var raw else { return nil }
+        if review == true && raw.hasPrefix(IndependentReview.prefix) {
+            raw.removeFirst(IndependentReview.prefix.count)
+        }
         let line = raw
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -220,10 +228,10 @@ public enum AgentTurnMonitor {
                 callerURI: receipt?.callerURI ?? callerURI,
                 targetURI: targetURI,
                 projectPath: receipt?.projectPath ?? ticket?.root,
-                promptPreview: summarizePrompt(ticket?.prompt),
+                promptPreview: summarizePrompt(ticket?.prompt, review: ticket?.independentReview),
                 model: model,
                 error: phase == .failed ? failureText?.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
-                startedAt: startedAt, updatedAt: updatedAt
+                startedAt: startedAt, updatedAt: updatedAt, isIndependentReview: ticket?.independentReview == true
             )
 
         case .codexToAntigravity:
@@ -253,10 +261,10 @@ public enum AgentTurnMonitor {
                 callerURI: receipt?.callerURI ?? unconfirmed?.callerURI ?? callerURI,
                 targetURI: targetURI,
                 projectPath: receipt?.projectPath ?? unconfirmed?.projectPath ?? ticket?.root,
-                promptPreview: summarizePrompt(ticket?.prompt),
+                promptPreview: summarizePrompt(ticket?.prompt, review: ticket?.independentReview),
                 model: model,
                 error: phase == .failed ? failureText?.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
-                startedAt: startedAt, updatedAt: updatedAt
+                startedAt: startedAt, updatedAt: updatedAt, isIndependentReview: ticket?.independentReview == true
             )
         }
     }

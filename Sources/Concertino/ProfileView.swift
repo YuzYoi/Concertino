@@ -9,6 +9,7 @@ struct ProfileView: View {
     var availableWidth: CGFloat = 0
     @EnvironmentObject private var store: AppStore
     @ViewState private var showRecentSessions = false
+    @ViewState private var showForecastHelp = false
     @ViewState private var hoveredHour: Int?
     @ViewState private var selectedHour: Int?
     @FocusState private var focusedHour: Int?
@@ -129,7 +130,7 @@ struct ProfileView: View {
         let activity = store.activity[agent]
 
         return SectionCard(accentTint: tint) {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 18) {
                     metric(profile, label: "Today", since: Calendar.current.startOfDay(for: now),
                            through: now, includingStart: true)
@@ -137,13 +138,24 @@ struct ProfileView: View {
                     metric(profile, label: "Last 7 Days", since: now.addingTimeInterval(-7 * 86_400), through: now)
                 }
 
-                Spacer(minLength: 4)
-
                 if let activity {
+                    Spacer(minLength: 0)
                     SevenDayBarChart(
                         activity: activity, tint: tint, barWidth: nil,
-                        maxHeight: 44, spacing: 8, showDayLabels: true, interactive: true
+                        maxHeight: twoColumns ? 66 : 48, spacing: 8, showDayLabels: true, interactive: true
                     )
+                }
+                Spacer(minLength: 0)
+                if let entry = store.combinedUsage.entries.first(where: { $0.id == agent }) {
+                    Hairline()
+                    HStack(spacing: 6) {
+                        Text(lang.text("7-day API equivalent"))
+                        Spacer(minLength: 0)
+                        if entry.dollars != nil, entry.partial {
+                            Text(lang.text("Partial"))
+                        }
+                        Text(verbatim: CombinedUsage.approximateUSD(entry.dollars)).monospacedDigit().foregroundStyle(.primary)
+                    }.font(.caption).foregroundStyle(.secondary)
                 }
             }
             .frame(maxHeight: .infinity, alignment: .top)
@@ -166,17 +178,39 @@ struct ProfileView: View {
                     Text(lang.text("Remaining quota")).font(.headline).lineLimit(1)
                     if refreshing { ProgressView().controlSize(.mini) }
                     Spacer(minLength: 6)
+                    Button { showForecastHelp.toggle() } label: {
+                        Image(systemName: "info.circle").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(InlineActionStyle())
+                    .help(lang.text("How the forecast works"))
+                    .accessibilityLabel(lang.text("How the forecast works"))
+                    .popover(isPresented: $showForecastHelp) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(lang.text("How the forecast works")).font(.headline)
+                            Text(lang.text("Each forecast uses the average share of the full quota used per hour or day since this window began. The suggested pace spreads the remaining quota until reset."))
+                            Text(lang.text("Large tasks can change the estimate. If both limits apply, watch the one expected to run out first.")).foregroundStyle(.secondary)
+                        }
+                        .frame(width: 280, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(14)
+                    }
                 }
 
                 Spacer(minLength: 0)
 
-                HStack(spacing: 20) {
+                HStack(alignment: .top, spacing: 10) {
                     ForEach(windows, id: \.self) { minutes in
-                        QuotaRingTile(
-                            label: lang.quotaWindow(minutes),
-                            quota: displayed.first { $0.minutes == minutes }, tint: tint, now: now, cached: cached,
-                            diameter: 60, lineWidth: 6.5
-                        )
+                        let quota = displayed.first { $0.minutes == minutes }
+                        VStack(spacing: 8) {
+                            QuotaRingTile(
+                                label: lang.quotaWindow(minutes), quota: quota, tint: tint, now: now,
+                                cached: cached, diameter: 60, lineWidth: 6.5
+                            )
+                            if let quota {
+                                QuotaOutlook(quota: quota, now: now, cached: cached)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .top)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .center)

@@ -22,6 +22,8 @@ struct UsageOverview: View {
                     }
                     .fixedSize(horizontal: false, vertical: true)
 
+                    CombinedActivityCard(availableWidth: availableWidth)
+
                     HStack(alignment: .top, spacing: 14) {
                         VStack(spacing: 14) {
                             LiveLoopsCard()
@@ -38,6 +40,7 @@ struct UsageOverview: View {
                 } else {
                     VStack(spacing: 14) {
                         ForEach(Agent.allCases, id: \.self) { agentHeroCard($0) }
+                        CombinedActivityCard(availableWidth: availableWidth)
                         LiveLoopsCard()
                         pairedSessionsBento
                         projectsTileGrid
@@ -234,9 +237,9 @@ struct UsageOverview: View {
                         .font(.caption2.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 7).padding(.vertical, 5)
-                .background(Surface.card, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .contentShape(Rectangle())
+                .padding(.horizontal, 9).padding(.vertical, 5)
+                .background(Surface.card, in: Capsule())
+                .contentShape(Capsule())
             }
             .buttonStyle(.plain)
             .help(session.title)

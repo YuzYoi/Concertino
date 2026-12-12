@@ -274,22 +274,29 @@ struct SummaryLabel: View {
     }
 }
 
-/// Give inline actions a generous hit target without enclosing every label in a button.
+/// Primary controls stay visible. Secondary actions only show a fill on hover or press.
 struct InlineActionStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var hovered = false
+    var glass = false
     var inset: CGFloat = 5
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        let highlighted = enabled && (hovered || configuration.isPressed)
+        return configuration.label
             .padding(.horizontal, inset)
-            .frame(minHeight: 24)
-            .contentShape(Rectangle())
+            .frame(minWidth: 24, minHeight: glass ? 28 : 24)
+            .contentShape(Capsule())
             .background {
-                if enabled && (hovered || configuration.isPressed) {
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(Color.primary.opacity(configuration.isPressed ? 0.11 : 0.06))
+                if glass {
+                    GlassSurface(shape: Capsule(), tint: .primary.opacity(0.045), interactive: true)
+                        .allowsHitTesting(false)
                 }
+                Capsule()
+                    .fill(Color.primary.opacity(highlighted ? (configuration.isPressed ? 0.11 : 0.06) : 0))
+                    .animation(reduceMotion ? nil : AppMotion.hover, value: highlighted)
+                    .allowsHitTesting(false)
             }
             .onHover { hovered = $0 }
     }
@@ -396,7 +403,9 @@ struct QuotaRingTile: View {
             if let reset = quota.resets {
                 parts.append(lang.text(expired ? "Window ended %@" : "Resets %@", lang.timestamp(reset)))
             }
-            if let pace = quota.pace(at: now, cached: cached) { parts.append(lang.text(pace)) }
+            if case let .projection(forecast) = QuotaForecast(quota, at: now, cached: cached) {
+                parts.append(lang.text(forecast.pace))
+            }
             return parts.joined(separator: "\n")
         }()
 

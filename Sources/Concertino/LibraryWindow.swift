@@ -214,7 +214,7 @@ private struct RailIconButton: View {
                 }
             }
             .background {
-                RoundedRectangle(cornerRadius: DesignTokens.controlRadius, style: .continuous)
+                Capsule()
                     .fill(selected ? Surface.selection : hovered ? Color.primary.opacity(0.05) : .clear)
                     .animation(reduceMotion ? nil : AppMotion.hover, value: selected)
                     .animation(reduceMotion ? nil : AppMotion.hover, value: hovered)
@@ -249,16 +249,17 @@ private struct CompactProjectBadge: View {
                 .foregroundStyle(selected ? Color.primary : .secondary)
                 .frame(width: 26, height: 26)
                 .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    Circle()
                         .fill(selected ? Surface.selection : Color.primary.opacity(hovered ? 0.09 : 0.05))
                 )
                 .overlay {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    Circle()
                         .strokeBorder(selected ? Color.primary.opacity(0.22) : Color.primary.opacity(0.08), lineWidth: 1)
                 }
                 .overlay(alignment: .bottomTrailing) {
                     Circle().fill(.green).frame(width: 6, height: 6)
-                        .offset(x: 1, y: 1)
+                        .background(Circle().stroke(Surface.paper, lineWidth: 2))
+                        .offset(x: -1, y: -1)
                 }
                 .frame(width: 36, height: 32)
                 .contentShape(Rectangle())
@@ -303,7 +304,7 @@ private struct RailButton<Content: View>: View {
             }
             .font(.system(size: 13)).padding(.horizontal, 10).frame(minHeight: 33)
             .background {
-                RoundedRectangle(cornerRadius: 8)
+                Capsule()
                     .fill(selected ? Surface.selection : hovered ? Color.primary.opacity(0.04) : .clear)
                     .animation(reduceMotion ? nil : AppMotion.hover, value: selected)
                     .animation(reduceMotion ? nil : AppMotion.hover, value: hovered)

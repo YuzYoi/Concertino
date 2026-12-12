@@ -12,6 +12,11 @@ struct WindowUsage {
         incomplete = profile?.hasIncompleteUsage(since: start, through: end, includingStart: includingStart) ?? true
     }
 
+    init(combining readings: [Self]) {
+        count = readings.reduce(0) { $0 + $1.count }
+        incomplete = readings.isEmpty || readings.contains { $0.incomplete }
+    }
+
     func compact(in language: AppLanguage, includeUnit: Bool = false) -> String {
         guard !unavailable else { return "—" }
         let number = count.formatted(.number.notation(.compactName).locale(language.locale))

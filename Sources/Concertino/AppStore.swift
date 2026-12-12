@@ -95,6 +95,8 @@ final class AppStore: ObservableObject {
     private var lastQuotaSuccess: ContinuousClock.Instant?
     @Published private var profileAccents: [Agent: ProfileAccent]
     @Published private(set) var activity: [Agent: TokenActivity] = [:]
+    private(set) var combinedActivity: TokenActivity?
+    private(set) var combinedUsage = CombinedUsage(Library())
     private var readingActivity: Set<Agent> = []
     let index: LocalIndex
     private var pendingID: String?
@@ -131,6 +133,7 @@ final class AppStore: ObservableObject {
     }
 
     private func rebuildLibraryCaches() {
+        combinedUsage = CombinedUsage(library)
         sessionsByID = Dictionary(library.sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         projectsByPath = Dictionary(library.projects.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         var byAgent: [Agent: [Project]] = [:]
@@ -228,10 +231,18 @@ final class AppStore: ObservableObject {
             }
             showActivity(result, for: agent)
             readingActivity.remove(agent)
-            if snapshot.refreshed != library.refreshed, route == .profile(agent), trail.isEmpty { loadActivity(for: agent) }
+            if snapshot.refreshed != library.refreshed, route == .profile(agent) || route == .overview, trail.isEmpty {
+                loadActivity(for: agent)
+            }
         }
     }
-    private func showActivity(_ result: TokenActivity, for agent: Agent) { activity[agent] = result }
+    private func showActivity(_ result: TokenActivity, for agent: Agent) {
+        activity[agent] = result
+        if let codex = activity[.codex], let gemini = activity[.antigravity],
+           let combined = codex.combined(with: gemini) {
+            combinedActivity = combined
+        }
+    }
 
     func refreshLocalRecords(ifOlderThan age: TimeInterval = 0) {
         guard !ready || Date().timeIntervalSince(library.refreshed) >= age else { return }
@@ -553,18 +564,6 @@ extension Agent {
 }
 
 extension Quota {
-    // Pace describes just this window at its observation time.
-    func pace(at now: Date, cached: Bool) -> String? {
-        guard !cached, observed <= now, !hasEnded(at: now), let resets,
-              minutes == 300 || minutes == 10080 else { return nil }
-        let elapsed = 1 - resets.timeIntervalSince(observed) / (Double(minutes) * 60)
-        guard elapsed >= 0.05 else { return nil }
-        let ratio = (usedPercent / 100) / elapsed
-        if ratio > 1.15 { return "Fast pace" }
-        if ratio < 0.75 { return "Plenty left" }
-        return "On pace"
-    }
-
     func remainingLabel(in lang: AppLanguage, at date: Date, cached: Bool) -> String {
         let format = hasEnded(at: date) ? "%@ left (previous window)" : (cached ? "%@ left (last recorded)" : "%@ left")
         return lang.text(format, lang.percent(remainingPercent))

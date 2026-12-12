@@ -135,7 +135,7 @@ private struct UsageMenuRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(hovered ? Color(nsColor: .selectedContentBackgroundColor) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .background(hovered ? Color(nsColor: .selectedContentBackgroundColor) : .clear, in: Capsule())
         .onHover { hovered = $0 }
         .accessibilityLabel(display.description)
         .onChange(of: display.description, initial: true) { _, next in updateLabel(next) }

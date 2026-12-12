@@ -78,19 +78,77 @@ enum UsageChecks {
                    && reading().description(in: .english) == "At least 100 tokens",
                    "Partial usage including the first event at midnight must show a lower bound")
 
-        let quota = Quota(minutes: 300, usedPercent: 30, resets: now.addingTimeInterval(4 * 3600), observed: now)
-        let later = now.addingTimeInterval(2 * 3600)
-        try expect(quota.pace(at: now, cached: false) == "Fast pace" &&
-                   quota.pace(at: later, cached: false) == "Fast pace",
-                   "Time alone changed the pace of an unchanged quota observation")
-        try expect(quota.pace(at: later, cached: true) == nil &&
-                   quota.pace(at: now.addingTimeInterval(5 * 3600), cached: false) == nil,
-                   "A cached or expired quota must not imply a live pace")
-        let weekly = Quota(minutes: 10080, usedPercent: 20, resets: now.addingTimeInterval(3 * 86400), observed: now)
-        try expect(weekly.pace(at: now, cached: false) == "Plenty left" && quota.pace(at: now, cached: false) == "Fast pace",
-                   "Each ring should describe the pace of its own window")
         profile.projectTokens = [.chats: 150, .unidentified: 100, .project("/fixture"): 750]
         profile.modelTokens = ["known": 100]
         try expect(profile.recordedWeekTokens == 1000, "Model shares must include tokens without a model or project")
+    }
+
+    static func forecasts() throws {
+        let now = Date(timeIntervalSince1970: 1_797_000_000)
+        func forecast(_ used: Double, remaining: Double, minutes: Int = 300, age: Double = 0,
+                      cached: Bool = false) -> QuotaForecast {
+            let q = Quota(minutes: minutes, usedPercent: used, resets: now.addingTimeInterval(remaining), observed: now)
+            return QuotaForecast(q, at: now.addingTimeInterval(age), cached: cached)
+        }
+        let fast = forecast(30, remaining: 4 * 3600)
+        guard case let .projection(hourly) = fast else { throw AppCheckFailure("Missing hourly projection") }
+        try expect(hourly.pace == "Fast pace" && hourly.depletion == now.addingTimeInterval(8400)
+                   && hourly.average == 30 && hourly.sustainable == 17.5,
+                   "30% in the first hour must project two hours and 20 minutes left with a 17.5%/h budget")
+        try expect(fast == forecast(30, remaining: 4 * 3600, age: 600),
+                   "Time alone changed the pace of an unchanged observation")
+        guard case let .projection(weekly) = forecast(20, remaining: 3 * 86400, minutes: 10080),
+              case let .projection(balanced) = forecast(40, remaining: 3 * 3600) else {
+            throw AppCheckFailure("Missing weekly or balanced projection")
+        }
+        try expect(weekly.pace == "Plenty left" && weekly.depletion == nil && weekly.remainingAtReset == 65
+                   && weekly.average == 5 && abs(weekly.sustainable - 80 / 3.0) < 0.0001,
+                   "Weekly budgets use days and must not project past a reset")
+        try expect(balanced.pace == "On pace" && balanced.depletion == nil && balanced.remainingAtReset == 0,
+                   "Depleting exactly at reset is on pace")
+        try expect(forecast(30, remaining: 4 * 3600, cached: true) == .refresh
+                   && forecast(30, remaining: 4 * 3600, age: 2 * 3600) == .refresh
+                   && forecast(30, remaining: 0) == .refresh
+                   && forecast(30, remaining: 4 * 3600, age: -1) == .refresh
+                   && forecast(30, remaining: 6 * 3600) == .refresh
+                   && forecast(99, remaining: 4 * 3600, age: 120) == .refresh
+                   && forecast(30, remaining: 300, minutes: 120) == .refresh,
+                   "Stale, cached, expired, unsupported and past predictions must never imply live usage")
+        try expect(forecast(0, remaining: 3600) == .unused && forecast(100, remaining: 3599) == .exhausted
+                   && forecast(2, remaining: 17900) == .early
+                   && QuotaForecast(Quota(minutes: 300, usedPercent: 2, resets: nil, observed: now),
+                                    at: now, cached: false) == .refresh, "Quota boundaries and missing reset")
+    }
+
+    static func combinedUsage() throws {
+        let now = Date()
+        var library = Library(refreshed: now)
+        var a = Profile(), b = Profile()
+        try expect(CombinedUsage(library).dollars == nil, "Missing indexes must not imply $0")
+        a.available = true
+        b.available = true
+        library.profiles = [.codex: a, .antigravity: b]
+        try expect(CombinedUsage(library).dollars == 0, "A verified empty week has no cost")
+        let event = UsageEvent(date: now, tokens: 80_000, requestID: "a", inputTokens: 40_000,
+                               cachedTokens: 30_000, outputTokens: 10_000, model: "gpt-6.2-sol")
+        let unknown = UsageEvent(date: now, tokens: 100, requestID: "b")
+        b.events = [unknown]
+        b.apiEstimate.add(unknown)
+        library.profiles[.antigravity] = b
+        try expect(CombinedUsage(library).dollars == nil, "Unknown cost mixed with an empty agent must not become $0")
+        a.events = [event]
+        a.apiEstimate.add(event)
+        library.profiles[.codex] = a
+        let mixed = CombinedUsage(library)
+        try expect(mixed.today.count == 80_100 && mixed.week.count == 80_100 && mixed.partial
+                   && mixed.entries.first(where: { $0.id == .antigravity })?.estimate?.unpricedTokens == 100
+                   && abs((mixed.dollars ?? 0) - 0.183) < 0.000_001,
+                   "Totals must include both agents while pricing includes only covered events")
+        library.profiles.removeValue(forKey: .antigravity)
+        let missing = CombinedUsage(library)
+        try expect(missing.partial && missing.week.lowerBound && missing.today.lowerBound,
+                   "An absent agent must mark aggregate readings as lower bounds")
+        try expect(CombinedUsage.usd(0.00005) == "<$0.01" && CombinedUsage.usd(nil) == "—",
+                   "Missing and tiny charges need distinct display values")
     }
 }

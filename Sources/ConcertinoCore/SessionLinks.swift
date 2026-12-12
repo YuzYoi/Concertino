@@ -151,6 +151,7 @@ public enum SessionLinkHook {
             let key = try AntigravityWorkflow.hookContext(uuid: uuid, in: directory)
             let target = agent == .codex ? "Antigravity" : "Codex"
             identity = "Your Concertino session is \(uri). For user-requested \(target) turns, use caller_context \(key)."
+                + "\n" + IndependentReview.guidance(for: agent)
         }
         var snapshot = try encoder.encode(references)
         if agent == .antigravity, let identity { snapshot += Data(identity.utf8) }

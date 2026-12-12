@@ -8,7 +8,11 @@ The menu shows the percentage of quota left. Concertino reads Codex’s weekly a
 
 Gemini quota refreshes at launch, about every five minutes, or on **Refresh**. If a check fails, Concertino keeps the last reading and its timestamp. Expired windows show a dash. If a check needs a login, sign in through Antigravity.
 
-Select an agent to see tokens used today and over the past seven days. The activity grid uses local dates. Hover over a day for its count, or collapse the sidebar for more weeks.
+Select an agent to see its token counts and quota forecast. Each forecast uses the average share of the quota consumed since that window began. If the quota may run out before reset, Concertino shows when and suggests an hourly or daily pace. Otherwise it estimates the amount left at reset. Forecasts pause for stale readings and during the first 5% of a window.
+
+**Overview** combines local Codex and Antigravity activity. Hover over a day for its count. Click the seven-day API equivalent to see estimates in USD by agent and model. The estimate uses the last 168 hours of recorded tokens. Unknown prices and incomplete token details stay in the totals and are marked as unpriced.
+
+Concertino calculates estimates locally using standard text rates from [OpenAI](https://developers.openai.com/api/docs/pricing/), [Google](https://ai.google.dev/gemini-api/docs/pricing) and [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing), checked on December 12, 2026. It prices input, cache reads and output separately, applies long-context rates per request where applicable and uses short-retention rates for identified cache writes. The estimates exclude tools, storage, service-tier adjustments and taxes. They do not reflect actual charges.
 
 ## Projects and chats
 
@@ -25,11 +29,14 @@ If the hook is missing, enable hooks in Codex and install Concertino’s session
 
 With Antigravity Desktop running, ask Codex to start or continue an Antigravity chat in the project. From the same project in Antigravity Desktop, ask it to start or continue a Codex chat. [Antigravity project permissions](https://antigravity.google/docs/permissions) · [Desktop sidecars](https://antigravity.google/docs/sidecars/)
 
+For a second opinion, explicitly ask for an independent review or multi-agent testing in the project chat. Concertino's hook tells the first agent to send the relevant scope to a new desktop chat in the other app, read the reply and compare findings. The reviewer is asked to avoid edits and further delegation. The agents follow these instructions under their existing permissions. Opening **Handoffs** only shows progress and links to both chats. You can continue in either app.
+
 When Antigravity asks to read a reply, choose **Yes, allow this time** on the tool approval card. If a read is denied and no card appears, you can open the linked chat in its original app.
 
 <details>
 <summary>MCP tools, model choice and retries</summary>
 
+- Both creation tools accept `independent_review: true` for a single review in a new desktop chat. A request uses the other agent's quota. This option adds review instructions without changing the client's approval settings.
 - Antigravity uses `create_codex_session` and `continue_codex_session`. Both accept a Codex model and reasoning effort for that turn.
 - Codex uses `create_antigravity_session` and `continue_antigravity_session`. New desktop chats use the desktop default or a variant from `agy models`. Change an existing chat’s model in Antigravity Desktop. A variant supplied on a follow-up checks which model replied. For per-turn overrides, create a CLI chat with `surface` set to `cli`.
 - For `running`, `syncing` or a dropped connection, repeat the call with the same `request_id` and arguments. To read a completed reply, pass its `uri` and `reply_ref` to `read_session`. Start at offset 0 and use `next_offset` with the same reference for subsequent pages. The reference identifies the reply even if earlier messages sync later. Some older receipts only identify the conversation. If Codex needs input, open its linked chat.

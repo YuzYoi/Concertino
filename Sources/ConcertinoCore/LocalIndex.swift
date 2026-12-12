@@ -118,6 +118,7 @@ public actor LocalIndex {
                             for event in meter.events where event.date > since && event.date <= now {
                                 if let key = event.requestID, !seen.insert(key).inserted { continue }
                                 combined.events.append(event)
+                                profile.apiEstimate.add(event)
                                 sessionTotal += event.tokens
                                 sessionTurns += 1
                                 let hour = calendar.component(.hour, from: event.date)
@@ -197,11 +198,14 @@ public actor LocalIndex {
                 } else {
                     hitDisk = true
                     let files = activityFiles
-                    meter = try await Task.detached(priority: .utility) { try files.read(session, stamp: stamp) }.value
+                    meter = try await Task.detached(priority: .utility) {
+                        try files.read(session, stamp: stamp, activityOnly: true)
+                    }.value
                     if UsageFileStamp(file) == stamp, cache[file]?.stamp == previous?.stamp, cache[file]?.created == previous?.created {
                         let created = session.agent == .antigravity ? (previous?.created ?? session.created) : session.created
-                        // The activity cache intentionally skips Antigravity's optional model metadata.
-                        cache[file] = Entry(stamp: stamp, meter: meter, created: created, activityOnly: session.agent == .antigravity)
+                        // The calendar can reuse old totals even if the model metadata
+                        // for recent estimates needs to be read again.
+                        cache[file] = Entry(stamp: stamp, meter: meter, created: created, activityOnly: true)
                     }
                 }
                 result.add(meter.events, seen: &seen)

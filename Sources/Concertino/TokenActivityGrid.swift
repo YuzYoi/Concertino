@@ -6,12 +6,14 @@ struct TokenActivityGrid: View {
     @Environment(\.self) private var environment
     let activity: TokenActivity
     let tint: Color
+    let title: String
     @ViewState private var width: CGFloat
     @ViewState private var page = 0
     @ViewState private var voiceOverEnabled = NSWorkspace.shared.isVoiceOverEnabled
 
-    init(activity: TokenActivity, tint: Color, initialWidth: CGFloat? = nil) {
+    init(activity: TokenActivity, tint: Color, initialWidth: CGFloat? = nil, title: String = "Token activity") {
         self.activity = activity
+        self.title = title
         self.tint = tint
         let fallback = 26 * ActivityGridLayout.pitch + ActivityGridLayout.labelWidth
         _width = ViewState(initialValue: initialWidth.map { max(ActivityGridLayout.side + ActivityGridLayout.labelWidth, $0) } ?? fallback)
@@ -25,7 +27,7 @@ struct TokenActivityGrid: View {
         let currentPage = min(page, lastPage)
         let offset = min(currentPage * layout.weeks, maxOffset)
         let calendar = activity.recentWeeks(layout.weeks, endingWeeksAgo: offset)
-        ActivityCalendar(activity: calendar, tint: tint, environment: environment, layout: layout,
+        ActivityCalendar(activity: calendar, tint: tint, title: title, environment: environment, layout: layout,
                          page: currentPage, lastPage: lastPage, voiceOverEnabled: voiceOverEnabled,
                          navigate: { page = $0 })
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
@@ -60,6 +62,7 @@ private struct ActivityCalendar: View {
     @Environment(\.colorSchemeContrast) private var contrast
     let activity: TokenActivity
     let tint: Color
+    let title: String
     let layout: ActivityGridLayout
     let page: Int
     let lastPage: Int
@@ -68,9 +71,10 @@ private struct ActivityCalendar: View {
     private let borderStrength: Double
     private let thresholds: [Int]
 
-    init(activity: TokenActivity, tint: Color, environment: EnvironmentValues, layout: ActivityGridLayout,
+    init(activity: TokenActivity, tint: Color, title: String, environment: EnvironmentValues, layout: ActivityGridLayout,
          page: Int, lastPage: Int, voiceOverEnabled: Bool, navigate: @escaping (Int) -> Void) {
         self.activity = activity
+        self.title = title
         self.page = page
         self.lastPage = lastPage
         self.voiceOverEnabled = voiceOverEnabled
@@ -125,7 +129,7 @@ private struct ActivityCalendar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text(lang.text("Token activity")).font(.headline)
+                Text(lang.text(title)).font(.headline)
                 Spacer()
                 Text(summary).font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
