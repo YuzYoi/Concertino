@@ -159,6 +159,7 @@ public struct Quota: Codable, Hashable, Sendable {
 }
 
 struct Metering: Codable, Sendable {
+    var cursor: CodexSource.Cursor?
     var events: [UsageEvent] = []
     var quotas: [Int: Quota] = [:]
     private var quotaReportDate: Date?

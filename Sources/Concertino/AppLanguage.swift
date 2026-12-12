@@ -1,15 +1,15 @@
 import ConcertinoCore
 import SwiftUI
 
-struct WindowUsage {
+struct WindowUsage: Codable, Sendable {
     let count: Int
     private let incomplete: Bool
     var unavailable: Bool { incomplete && count == 0 }
     var lowerBound: Bool { incomplete && count > 0 }
 
-    init(_ profile: Profile?, since start: Date, through end: Date, includingStart: Bool = false) {
-        count = profile?.tokens(since: start, through: end, includingStart: includingStart) ?? 0
-        incomplete = profile?.hasIncompleteUsage(since: start, through: end, includingStart: includingStart) ?? true
+    init(count: Int, incomplete: Bool) {
+        self.count = count
+        self.incomplete = incomplete
     }
 
     init(combining readings: [Self]) {
@@ -17,9 +17,18 @@ struct WindowUsage {
         incomplete = readings.isEmpty || readings.contains { $0.incomplete }
     }
 
+    private func number(in language: AppLanguage) -> String {
+        count.formatted(.number.notation(.compactName).locale(language.locale))
+    }
+
+    // The two narrow overview columns keep the value visible even for partial records.
+    func overviewCount(in language: AppLanguage) -> String {
+        unavailable ? "—" : number(in: language) + (lowerBound ? "+" : "")
+    }
+
     func compact(in language: AppLanguage, includeUnit: Bool = false) -> String {
         guard !unavailable else { return "—" }
-        let number = count.formatted(.number.notation(.compactName).locale(language.locale))
+        let number = number(in: language)
         let amount = includeUnit ? language.text(count == 1 ? "%@ token" : "%@ tokens", number) : number
         return lowerBound ? language.text("At least %@", amount) : amount
     }
@@ -76,6 +85,15 @@ enum AppLanguage: String, CaseIterable {
     }
     func timestamp(_ date: Date) -> String {
         date.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(locale))
+    }
+
+    func usageDates(_ period: ClosedRange<Date>) -> String {
+        let start = period.lowerBound, end = period.upperBound
+        let calendar = Calendar.current
+        var style = Date.FormatStyle.dateTime.month(.abbreviated).day().locale(locale)
+        if !calendar.isDate(start, equalTo: end, toGranularity: .year) { style = style.year() }
+        if calendar.isDate(start, inSameDayAs: end) { return start.formatted(style) }
+        return "\(start.formatted(style)) – \(end.formatted(style))"
     }
 
     func compactDateOrTime(_ date: Date, relativeTo now: Date) -> String {

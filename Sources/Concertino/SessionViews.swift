@@ -61,21 +61,14 @@ struct SessionListView: View {
         Binding(get: { store.sessionSearches[route] ?? "" }, set: { store.sessionSearches[route] = $0 })
     }
     private var filter: Binding<SessionFilter> {
-        Binding(get: {
-            var current = store.sessionFilters[route] ?? SessionFilter()
-            if let agent = current.agent, !agents.contains(agent) { current.agent = nil }
-            return current
-        }, set: { store.sessionFilters[route] = $0 })
-    }
-    private var visible: [Session] {
-        store.visibleSessions(for: route)
+        Binding(get: { store.sessionFilter(for: route) }, set: { store.sessionFilters[route] = $0 })
     }
     private func choice<Value: Equatable>(_ title: String, _ value: Value, in selection: Binding<Value>) -> some View {
         Toggle(title, isOn: Binding(get: { selection.wrappedValue == value },
                                     set: { _ in selection.wrappedValue = value }))
     }
 
-    private var filterMenu: some View {
+    private func filterMenu(_ list: AppStore.SessionList) -> some View {
         HeaderIconMenu {
             Section(lang.text("Agent")) {
                 choice(lang.text("All agents"), nil, in: filter.agent)
@@ -92,6 +85,10 @@ struct SessionListView: View {
             if agents.contains(.antigravity) {
                 Toggle(lang.text("Include Antigravity CLI"), isOn: filter.includesAntigravityCLI)
             }
+            if filter.wrappedValue != SessionFilter() {
+                Divider()
+                Button(lang.text("Reset filters")) { store.resetSessionFilter(for: route) }
+            }
         } label: {
             Image(systemName: "line.3.horizontal.decrease")
                 .font(.system(size: DesignTokens.headerIconSize, weight: .medium))
@@ -99,24 +96,25 @@ struct SessionListView: View {
         }
         .frame(width: DesignTokens.iconButtonSize, height: DesignTokens.iconButtonSize)
         .background { FieldSurface() }
-        .help(lang.text("Filter"))
+        .help(list.filterHint(in: lang))
         .accessibilityLabel(lang.text("Filter"))
         .accessibilityValue([filter.wrappedValue.agent?.name ?? lang.text("All agents"), lang.text(filter.wrappedValue.status.rawValue),
                              lang.text(filter.wrappedValue.includesSubagents ? "Including subagents" : "Main sessions"),
-                             filter.wrappedValue.includesAntigravityCLI ? lang.text("Include Antigravity CLI") : nil]
+                             filter.wrappedValue.includesAntigravityCLI ? lang.text("Include Antigravity CLI") : nil,
+                             list.total > list.rows.count ? list.filterHint(in: lang) : nil]
             .compactMap { $0 }.joined(separator: ", "))
     }
 
     var body: some View {
-        let rows = visible
+        let list = store.sessionList(for: route)
         if isSplit {
-            splitBody(rows: rows)
+            splitBody(list)
         } else {
-            singleColumnBody(rows: rows)
+            singleColumnBody(list)
         }
     }
 
-    private func listHeader(compact: Bool) -> some View {
+    private func listHeader(_ list: AppStore.SessionList, compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: Self.headerSpacing) {
             VStack(alignment: .leading, spacing: 4) {
                 if compact {
@@ -154,7 +152,7 @@ struct SessionListView: View {
                     label: project == nil ? "Search Chats by title or ID" : "Search this project by session title or ID",
                     symbol: "magnifyingglass", prompt: "Search this list", text: search, focused: $searchFocused
                 )
-                filterMenu
+                filterMenu(list)
             }
             Hairline()
         }
@@ -174,15 +172,34 @@ struct SessionListView: View {
         }
     }
 
-    private func splitBody(rows: [Session]) -> some View {
+    private func emptyList(_ reason: AppStore.SessionList.EmptyReason) -> some View {
+        VStack(spacing: 10) {
+            switch reason {
+            case .filtered:
+                Text(lang.text("Sessions hidden by filters"))
+                Button(lang.text("Show all sessions")) { store.showAllSessions(for: route) }
+            case .noMatches:
+                Text(lang.text("No matching sessions"))
+                Button(lang.text("Clear search")) { search.wrappedValue = "" }
+            case .empty:
+                Text(lang.text("No sessions yet"))
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .multilineTextAlignment(.center)
+        .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func splitBody(_ list: AppStore.SessionList) -> some View {
+        let rows = list.rows
         let selected = store.splitSelection(for: route, in: rows)
         return HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: Self.headerSpacing) {
-                listHeader(compact: true)
-                if rows.isEmpty {
-                    ContentUnavailableView(lang.text("No matching sessions"), systemImage: "bubble.left.and.bubble.right")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
+                listHeader(list, compact: true)
+                if !rows.isEmpty {
                     DetailScrollView {
                         LazyVStack(alignment: .leading, spacing: 3) {
                             ForEach(rows) { session in
@@ -200,25 +217,25 @@ struct SessionListView: View {
             }
             .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 8)
             .frame(width: listWidth)
+            .frame(maxHeight: .infinity, alignment: .top)
             Hairline(axis: .vertical)
             Group {
                 if let selected {
                     SessionDetail(session: selected, splitRoute: route).id(selected.id)
                 } else {
-                    ContentUnavailableView(lang.text("No matching sessions"), systemImage: "bubble.left.and.bubble.right")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    emptyList(list.emptyReason)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    private func singleColumnBody(rows: [Session]) -> some View {
-        VStack(alignment: .leading, spacing: Self.headerSpacing) {
-            listHeader(compact: false)
+    private func singleColumnBody(_ list: AppStore.SessionList) -> some View {
+        let rows = list.rows
+        return VStack(alignment: .leading, spacing: Self.headerSpacing) {
+            listHeader(list, compact: false)
             if rows.isEmpty {
-                ContentUnavailableView(lang.text("No matching sessions"), systemImage: "bubble.left.and.bubble.right")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                emptyList(list.emptyReason)
             } else {
                 DetailScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -608,8 +625,9 @@ private struct PairPicker: View {
     @FocusState private var searchFocused: Bool
     var body: some View {
         let searchLabel = "Search the other agent’s sessions"
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         let options = store.library.linkCandidates(for: session.id).filter {
-            search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)
+            query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.uuid.localizedCaseInsensitiveContains(query)
         }
         VStack(alignment: .leading, spacing: 12) {
             Text(lang.text("Link sessions in this project")).font(.title2.weight(.semibold))

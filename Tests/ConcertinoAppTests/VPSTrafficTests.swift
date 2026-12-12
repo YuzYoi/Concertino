@@ -114,13 +114,24 @@ enum VPSTrafficChecks {
             store.traffic.updateHosts([server.id: host])
             guard let source = store.traffic.source(for: server) else { throw AppCheckFailure("Missing route context") }
             try expect(store.cachedRoutes(for: server, source: source) == nil, "A prior alias target supplied stale routes")
+            let apps = ["/Applications/ChatGPT.app": VPSByteRate()]
+            try expect(store.activeVPNNodes(in: [name: apps]).isEmpty,
+                       "An unresolved VPS route flashed in the unrelated VPN list")
             guard case .proxy(let routes, false) = await store.configuredRoutes(server, source: source, using: probe) else {
                 throw AppCheckFailure("Expected one proxy route for this target")
             }
             try expect(routes.map(\.name) == [name], "Alias change reused the wrong profile entry")
-            let apps = ["/Applications/ChatGPT.app": VPSByteRate()]
             let other = store.activeVPNNodes(in: ["A": apps, "B": apps])
             try expect(other.map(\.name) == [name == "A" ? "B" : "A"], "VPS panel and active VPN list disagree")
         }
+        let second = try VPSEndpoint(host: "AnotherBox")
+        try expect(store.save(second), "Failed to add an offscreen VPS")
+        store.traffic.updateHosts([server.id: "192.0.2.11", second.id: "192.0.2.12"])
+        let applications = ["A", "B", "subscription"].reduce(into: [String: [String: VPSByteRate]]()) {
+            $0[$1] = ["/Applications/ChatGPT.app": VPSByteRate()]
+        }
+        let retry = await store.resolveRoutes(store.routeLookups, using: probe)
+        try expect(!retry && store.activeVPNNodes(in: applications).map(\.name) == ["subscription"],
+                   "Unseen panels must exclude their own proxy routes without hiding unrelated subscriptions")
     }
 }

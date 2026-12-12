@@ -13,6 +13,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var aboutWindow: NSWindow?
     private var languageObserver: AnyCancellable?
     private var appearanceObserver: AnyCancellable?
+    private var calendarObserver: AnyCancellable?
     private var mouseMonitor: Any?
     private var refreshTimer: Timer?
     private var launched = false
@@ -72,6 +73,11 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.installMenus(language)
             self?.aboutWindow?.title = language.text("About Concertino")
         }
+        let center = NotificationCenter.default
+        calendarObserver = center.publisher(for: .NSCalendarDayChanged)
+            .merge(with: center.publisher(for: .NSSystemTimeZoneDidChange))
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.store.refreshLocalRecords() }
         store.refreshInBackground()
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.store.refreshInBackground(ifOlderThan: 45) }

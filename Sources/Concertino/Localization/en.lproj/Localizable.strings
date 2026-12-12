@@ -92,10 +92,16 @@
 "Main sessions" = "Main sessions";
 "Subagent" = "Subagent";
 "Filter" = "Filter";
+"Reset filters" = "Reset filters";
 "Search this project by session title or ID" = "Search this project by session title or ID";
 "Search Chats by title or ID" = "Search Chats by title or ID";
 "Search this list" = "Search this list";
 "No matching sessions" = "No matching sessions";
+"Hidden by filters" = "Hidden by filters";
+"%@ shown of %@ total, including archived sessions and subagents" = "%@ shown of %@ total, including archived sessions and subagents";
+"Sessions hidden by filters" = "Sessions hidden by filters";
+"Show all sessions" = "Show all sessions";
+"No sessions yet" = "No sessions yet";
 "Copy session link" = "Copy session link";
 "Session link copied" = "Session link copied";
 "Linked sessions" = "Linked sessions";
@@ -338,7 +344,7 @@
 "Retry" = "Retry";
 "Showing messages last read %@." = "Showing messages last read %@.";
 "Token breakdown unavailable" = "Token breakdown unavailable";
-"Window ended" = "Window ended";
+"Window ended" = "Ended";
 "Updated %@" = "Updated %@";
 "Last recorded %@" = "Last recorded %@";
 "Live" = "Live";

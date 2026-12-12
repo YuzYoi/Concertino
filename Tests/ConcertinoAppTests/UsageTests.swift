@@ -45,6 +45,73 @@ enum UsageChecks {
 
     @MainActor
     static func sevenDayUsage() throws {
+        let end = Date(timeIntervalSince1970: 1_797_071_335)
+        var sample = Profile()
+        sample.available = true
+        let days = TokenActivity.lastSevenDays(through: end)
+        let events = [(days[0].addingTimeInterval(-1), 999), (days[0], 2_000_000),
+                      (days[1].addingTimeInterval(-0.001), 3), (days[6].addingTimeInterval(-1), 4),
+                      (end, 9), (end.addingTimeInterval(1), 999)]
+        sample.events = events.map {
+            UsageEvent(date: $0.0, tokens: $0.1, requestID: nil)
+        }
+        let intervals = CombinedUsage.Interval.week(sample, endingAt: end)
+        try expect(intervals.map(\.day) == days && intervals.map(\.usage.count) == [2_000_003, 0, 0, 0, 0, 4, 9]
+                   && WindowUsage(combining: intervals.map(\.usage)).count ==
+                      sample.tokens(since: days[0], through: end, includingStart: true),
+                   "Seven bars must cover today and the six previous calendar days, including the first midnight")
+        let jan1 = Calendar.current.date(from: DateComponents(year: 2027, month: 1, day: 1))!
+        let december = TokenActivity.lastSevenDays(through: jan1)[0]
+        for lang in AppLanguage.allCases {
+            let label = lang.usageDates(days[0]...end)
+            try expect(label == lang.usageDates(days[0]...days[6]) && !label.contains(":"),
+                       "The seven-day date label moved during the day in \(lang)")
+            let newYear = lang.usageDates(december...jan1)
+            try expect(newYear.contains("2026") && newYear.contains("2027") && !newYear.contains(":"),
+                       "Cross-year usage dates must identify both years in \(lang)")
+        }
+        var pacific = Calendar(identifier: .gregorian)
+        pacific.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        for (month, date, hours) in [(3, 8, 23), (11, 1, 25)] {
+            let midnight = pacific.date(from: DateComponents(year: 2026, month: month, day: date + 1))!
+            let week = TokenActivity.lastSevenDays(through: midnight, calendar: pacific)
+            var local = Profile()
+            local.available = true
+            local.events = week.map { UsageEvent(date: $0, tokens: 1, requestID: nil) }
+            let bars = CombinedUsage.Interval.week(local, endingAt: midnight, calendar: pacific)
+            try expect(week[6].timeIntervalSince(week[5]) == Double(hours * 3600)
+                       && bars.map(\.usage.count) == Array(repeating: 1, count: 7),
+                       "Daylight saving time moved a midnight event to a different day")
+        }
+        sample.markIncompleteUsage(from: days[4], through: days[4])
+        let partial = CombinedUsage.Interval.week(sample, endingAt: end)
+        try expect(partial[4].usage.unavailable && !partial[3].usage.unavailable
+                   && WindowUsage(combining: partial.map(\.usage)).lowerBound,
+                   "An unknown interval must not be treated as a measured zero")
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = CombinedUsage.cacheURL(in: directory, codexHome: directory)
+        let other = CombinedUsage.cacheURL(in: directory, codexHome: directory.appendingPathComponent("other"))
+        sample.sessions = 42
+        sample.projectTokens = [.project("/private/sample-project"): 17]
+        sample.quotas = [Quota(minutes: 300, usedPercent: 30, resets: nil, observed: end)]
+        var library = Library(refreshed: end)
+        library.profiles = [.codex: sample, .antigravity: Profile()]
+        let summary = CombinedUsage(library)
+        summary.save(at: cache)
+        let restored = CombinedUsage.saved(at: cache, now: end)
+        try expect(restored?.week.count == summary.week.count && restored?.partial == true &&
+                   restored?.entries.first?.sessions == 42 && restored?.entries.first?.quotas == sample.quotas,
+                   "Startup preview lost coverage or the original quota timestamp")
+        let bytes = try Data(contentsOf: cache)
+        try expect(bytes.range(of: Data("sample-project".utf8)) == nil && cache != other &&
+                   CombinedUsage.saved(at: cache, now: end.addingTimeInterval(-1)) == nil &&
+                   CombinedUsage.saved(at: cache, now: end.addingTimeInterval(86_400)) == nil,
+                   "Startup preview crossed days or data sources, or persisted a project path")
+        try Data("invalid".utf8).write(to: cache)
+        try expect(CombinedUsage.saved(at: cache, now: end) == nil, "A broken preview must fall back to a scan")
+
         let english = AppLanguage.english
         try expect(english.linkedPairCount(1) == "1 linked pair" && english.linkedPairCount(2) == "2 linked pairs"
                    && english.connectedProjectCount(1) == "1 project connected" && english.connectedProjectCount(2) == "2 projects connected"
@@ -53,7 +120,7 @@ enum UsageChecks {
         let now = Date()
         var profile = Profile()
         let start = Calendar.current.startOfDay(for: now)
-        func reading() -> WindowUsage { WindowUsage(profile, since: start, through: now, includingStart: true) }
+        func reading() -> WindowUsage { CombinedUsage.Interval.week(profile, endingAt: now)[6].usage }
         func emptyState(breakdown: Bool) -> String {
             ProfileView.emptyWeeklyUsageKey(profile, through: now, breakdown: breakdown)
         }
@@ -76,7 +143,7 @@ enum UsageChecks {
         try expect(emptyState(breakdown: false) == "Usage unavailable" && emptyState(breakdown: true) == "Usage unavailable",
                    "Incomplete seven-day coverage displayed as zero")
         profile.events = [UsageEvent(date: start, tokens: 100, requestID: nil)]
-        try expect(reading().compact(in: .english) == "At least 100"
+        try expect(reading().overviewCount(in: .english) == "100+" && reading().compact(in: .english) == "At least 100"
                    && reading().description(in: .english) == "At least 100 tokens",
                    "Partial usage including the first event at midnight must show a lower bound")
 
@@ -116,13 +183,13 @@ enum UsageChecks {
             try expect(heights[0] > 0 && Set(heights).count == 1,
                        "Forecast length moved the usage cards at width \(width): \(heights)")
         }
-        @MainActor func chartHeight(_ activity: TokenActivity?) -> CGFloat {
-            let chart = SevenDayBarChart(activity: activity, tint: .blue, barWidth: nil,
+        @MainActor func chartHeight(_ intervals: [CombinedUsage.Interval]) -> CGFloat {
+            let chart = SevenDayBarChart(intervals: intervals, tint: .blue, barWidth: nil,
                                          showDayLabels: true, interactive: true)
             return NSHostingView(rootView: chart.frame(width: 300)).fittingSize.height
         }
-        try expect(chartHeight(nil) == chartHeight(TokenActivity(asOf: now)),
-                   "Loading history moved the seven-day chart footer")
+        try expect(chartHeight([]) == chartHeight(CombinedUsage.Interval.week(nil, endingAt: now)),
+                   "Missing data moved the seven-day chart footer")
     }
 
     static func dashboardStates() throws {
@@ -228,6 +295,12 @@ enum UsageChecks {
     }
 
     @MainActor static func activityColors() throws {
+        var environment = EnvironmentValues()
+        environment.colorScheme = .dark
+        try expect(Color.black.chartTint(in: environment).resolve(in: environment).chartLuminance >= 0.299 &&
+                   Color.white.chartTint(in: environment) == Color.white, "Lift dark marks without changing bright colors")
+        environment.colorScheme = .light
+        try expect(Color.black.chartTint(in: environment) == Color.black, "Keep the original swatch in light mode")
         try expect(ProfileAccent.Target.allCases == [.combinedActivity, .agent(.codex), .agent(.antigravity)],
                    "Settings should show combined activity first, followed by the agents in sidebar order")
         let suite = "io.github.idealstarry.concertino.tests.colors." + UUID().uuidString

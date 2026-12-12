@@ -14,10 +14,35 @@ enum ReviewElicitationChecks {
         try expect(!options.isEnabled(path: path, project: project), "Auto must be opt-in.")
         try options.set(true, path: path, project: project, in: defaults)
         let stored = AutoHandoffs(in: defaults)
+        try expect(stored.switchTarget(path: path, connection: .offline(project)) == project
+                   && stored.switchTarget(path: path, connection: .update(project)) == project
+                   && stored.switchTarget(path: path, connection: .offline("another")) == nil
+                   && stored.switchTarget(path: path, connection: .conflict) == nil,
+                   "An existing Auto setting should be revocable only for its original project")
         try expect(stored.isEnabled(path: path, project: project)
                    && !stored.isEnabled(path: path + "/nested", project: project)
                    && !stored.isEnabled(path: path, project: UUID().uuidString), "Auto escaped its project.")
+        let shared = Project(path: path, agents: [.codex, .antigravity], sessions: [])
+        let another = Project(path: "/Projects/Two", agents: [.codex, .antigravity], sessions: [])
+        let connections: [String: DesktopProjectConnection] = [path: .offline(project), another.path: .connected("two")]
+        let links: [String: ProjectLinkStatus] = [path: .connected, another.path: .connected]
+        func rows(_ projects: [Project]) -> [HandoffSetup.Row] {
+            HandoffSetup(projects: projects, connections: connections, links: links)
+                .rows(projects: projects, connections: connections, links: links, auto: options)
+        }
+        let offline = rows([shared])
+        try expect(offline.count == 1 && offline.first?.target == project &&
+                   offline.first?.status == .project(path: path, reason: "Offline", agent: .antigravity),
+                   "The offline explanation and Auto switch must share one project entry.")
+        let mixed = rows([shared, another])
+        try expect(mixed.map(\.id) == [path, another.path] && mixed.first?.status == offline.first?.status &&
+                   mixed.last?.status == .ready, "A connected project hid another project's offline status.")
         try options.set(false, path: path, project: project, in: defaults)
+        try expect(rows([shared]).count == 1 && rows([shared]).first?.target == nil,
+                   "After disabling Auto, the offline project must remain openable without a switch.")
+        try expect(options.switchTarget(path: path, connection: .offline(project)) == nil
+                   && options.switchTarget(path: path, connection: .connected(project)) == project,
+                   "An offline project must not offer to turn Auto on")
         try expect(!AutoHandoffs(in: defaults).isEnabled(path: path, project: project), "Failed to disable Auto.")
         try options.set(true, path: path, project: project, in: defaults)
         try expect(stored != options, "Re-enabling revived a stale confirmation.")

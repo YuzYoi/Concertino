@@ -72,16 +72,9 @@ private struct ActivityCalendar: View {
         self.lastPage = lastPage
         self.voiceOverEnabled = voiceOverEnabled
         self.navigate = navigate
-        let rgb = tint.resolve(in: environment)
-        let luminance = 0.2126 * rgb.linearRed + 0.7152 * rgb.linearGreen + 0.0722 * rgb.linearBlue
-        if environment.colorScheme == .dark, luminance < 0.30 {
-            let mix = (0.30 - luminance) / (1 - luminance)
-            func lift(_ value: Float) -> Double { Double(value + (1 - value) * mix) }
-            self.tint = Color(.sRGBLinear, red: lift(rgb.linearRed), green: lift(rgb.linearGreen), blue: lift(rgb.linearBlue))
-        } else {
-            self.tint = tint
-        }
+        self.tint = tint.chartTint(in: environment)
         // A graduated edge keeps very pale accents visible on white without changing their fill.
+        let luminance = tint.resolve(in: environment).chartLuminance
         borderStrength = environment.colorScheme == .light ? max(0, Double(luminance) - 0.62) : 0
         self.layout = layout
         let positive = mode == .daily ? activity.tokens.values.filter { $0 > 0 }.sorted() : []

@@ -232,32 +232,42 @@ struct IPAddressBlock: View {
         case response(String, HTTPReading?)
     }
 
-    private(set) var addresses: [IPObservation]?
-    private(set) var sites: [String: SiteCheck] = [:]
+    // Publish progress while keeping the previous complete set intact for cancellation.
+    private struct Results {
+        var addresses: [IPObservation]?
+        var addressVerifiedAt: Date?
+        var addressCheckFailed = false
+        var language: AppLanguage?
+        var sites: [String: SiteCheck] = [:]
+        var sitesCheckedAt: Date?
+    }
+    private var lastResults = Results()
+    private var pendingResults: Results?
+    private var results: Results { pendingResults ?? lastResults }
+    var addresses: [IPObservation]? { results.addresses }
+    var addressVerifiedAt: Date? { results.addressVerifiedAt }
+    var addressCheckFailed: Bool { results.addressCheckFailed }
+    var sites: [String: SiteCheck] { results.sites }
+    var sitesCheckedAt: Date? { results.sitesCheckedAt }
     private let intelligence = IPQualityService()
     private(set) var quality: [String: IPQuality] = [:]
-    private(set) var addressVerifiedAt: Date?
-    private(set) var addressCheckFailed = false
-    private(set) var sitesCheckedAt: Date?
     private var measurementGeneration = 0
     private var completedGeneration: Int?
     private(set) var checking = false
-    private var lastMeasuredLanguage: AppLanguage?
-    private var addressGeneration = 0
 
     func localizePlaces(for language: AppLanguage, using session: URLSession = NetworkDiagnostics.session()) async {
         defer { session.invalidateAndCancel() }
-        let generation = addressGeneration
-        guard let snapshot = addresses, !snapshot.isEmpty else { return }
+        let generation = measurementGeneration
+        guard !checking, let snapshot = addresses, !snapshot.isEmpty else { return }
         var localizedByIP: [String: IPPlace] = [:]
         for entry in snapshot {
             if let place = entry.place, place.language == language, place.city?.isEmpty == false { continue }
             if let localized = await IPPlace.read(ip: entry.ip, language: language, using: session) {
-                guard !Task.isCancelled, generation == addressGeneration else { return }
+                guard !Task.isCancelled, generation == measurementGeneration else { return }
                 localizedByIP[entry.ip] = localized
             }
         }
-        guard !Task.isCancelled, generation == addressGeneration, var current = addresses else { return }
+        guard !Task.isCancelled, generation == measurementGeneration, var current = addresses else { return }
         var changed = false
         for index in current.indices {
             if let localized = localizedByIP[current[index].ip] {
@@ -265,8 +275,8 @@ struct IPAddressBlock: View {
                 changed = true
             }
         }
-        if changed { addresses = current }
-        lastMeasuredLanguage = language
+        if changed { lastResults.addresses = current }
+        lastResults.language = language
     }
 
     func measure(using session: URLSession = NetworkDiagnostics.session(), language: AppLanguage = .english) async {
@@ -274,9 +284,14 @@ struct IPAddressBlock: View {
         let generation = measurementGeneration
         defer {
             session.invalidateAndCancel()
-            if generation == measurementGeneration { checking = false }
+            if generation == measurementGeneration {
+                pendingResults = nil
+                checking = false
+            }
         }
         checking = true
+        pendingResults = Results(addresses: lastResults.addresses, addressVerifiedAt: lastResults.addressVerifiedAt,
+                                 addressCheckFailed: lastResults.addressCheckFailed, language: lastResults.language)
         var verifiedExits: [IPObservation] = []
         await withTaskGroup(of: Reading.self) { group in
             group.addTask { .address(await IPObservation.read(using: session, language: language)) }
@@ -296,25 +311,26 @@ struct IPAddressBlock: View {
                 guard !Task.isCancelled, measurementGeneration == generation else { return }
                 switch result {
                 case let .address(observations):
-                    addressGeneration &+= 1
-                    addressCheckFailed = observations.isEmpty
+                    pendingResults?.addressCheckFailed = observations.isEmpty
                     verifiedExits = observations
                     if !observations.isEmpty {
-                        addresses = observations
-                        addressVerifiedAt = Date()
-                        lastMeasuredLanguage = language
+                        pendingResults?.addresses = observations
+                        pendingResults?.addressVerifiedAt = Date()
+                        pendingResults?.language = language
                     } else if addresses == nil {
-                        addresses = []
+                        pendingResults?.addresses = []
                     }
                 case let .response(id, reading):
-                    sites[id] = SiteCheck(reading: reading)
+                    pendingResults?.sites[id] = SiteCheck(reading: reading)
                     scheduleNextSite()
                 }
             }
         }
         // Finish the latency samples before fetching threat feeds on the same connection.
-        guard !Task.isCancelled, measurementGeneration == generation else { return }
-        sitesCheckedAt = Date()
+        guard !Task.isCancelled, measurementGeneration == generation, var completed = pendingResults else { return }
+        completed.sitesCheckedAt = Date()
+        lastResults = completed
+        pendingResults = nil
         guard !verifiedExits.isEmpty else { return }
         let activeIPs = Set(verifiedExits.map(\.ip))
         quality = quality.filter { activeIPs.contains($0.key) }
@@ -359,7 +375,7 @@ struct IPAddressBlock: View {
     }
 
     func needsPlaceLocalization(for language: AppLanguage) -> Bool {
-        !addressCheckFailed && lastMeasuredLanguage != language && addresses?.isEmpty == false
+        !addressCheckFailed && results.language != language && addresses?.isEmpty == false
     }
 }
 

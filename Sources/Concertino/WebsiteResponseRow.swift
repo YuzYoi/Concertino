@@ -32,13 +32,19 @@ struct WebsiteResponseRow: View {
         }
     }
 
+    static func resultText(_ reading: HTTPReading?, finished: Bool, language: AppLanguage) -> String {
+        guard let reading else { return finished ? language.text("Failed") : "…" }
+        if let elapsed = reading.successfulMilliseconds { return "\(elapsed) ms" }
+        return "HTTP \(reading.status)"
+    }
+
     private var statusText: String {
         guard let reading else { return lang.text(finished ? "Unavailable" : "Checking network") }
         return switch reading.signal {
         case .fast: lang.text("Fast · under 300 ms")
         case .moderate: lang.text("Moderate · 300–999 ms")
         case .slow: lang.text("Slow · 1,000 ms or more")
-        case .httpError: lang.text("Request failed")
+        case .httpError: lang.text("Request failed") + " · HTTP \(reading.status)"
         }
     }
 
@@ -66,12 +72,11 @@ struct WebsiteResponseRow: View {
                 .frame(width: 64, height: 5)
                 .accessibilityHidden(true)
             }
-            HStack(spacing: 3) {
+            HStack(spacing: 6) {
                 Circle().fill(dot).frame(width: 7, height: 7)
                     .overlay { Circle().strokeBorder(.primary.opacity(0.14), lineWidth: 0.5) }
-                Text(verbatim: elapsed.map(String.init) ?? (finished ? "-" : "…")).monospacedDigit()
-                    .frame(minWidth: 32, alignment: .trailing)
-                Text(verbatim: "ms").opacity(finished || elapsed != nil ? 1 : 0)
+                Text(verbatim: Self.resultText(reading, finished: finished, language: lang))
+                    .monospacedDigit().frame(minWidth: 58, alignment: .trailing)
             }
             .foregroundStyle(elapsed == nil ? Color.secondary : .primary)
             .lineLimit(1).minimumScaleFactor(0.8)

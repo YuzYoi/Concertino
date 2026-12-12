@@ -6,19 +6,23 @@ Concertino is a menu bar app for macOS 14 and later. It shows Codex and Google A
 
 The menu shows the percentage of quota left. Concertino reads Codex’s weekly and five-hour windows from local session logs. Choosing **Refresh** in Codex usage, Overview or the menu bar also asks the signed-in Codex client for current limits. If the query fails, the last available reading keeps its original timestamp. Concertino reads Gemini’s five-hour and weekly limits from `agy -p /usage`.
 
-Gemini quota refreshes at launch, about every five minutes, or on **Refresh**. If a check fails, Concertino keeps the last reading and its timestamp. A clock marks a saved reading after a failed check or when it’s more than 15 minutes old for a five-hour window or one hour old for a weekly window. Expired windows show a dash. If a check needs a login, sign in through Antigravity.
+Gemini quota refreshes at launch, about every five minutes, or when you refresh Antigravity usage, Overview or the menu bar. Refreshing a project or chat only rereads local records. If a check fails, Concertino keeps the last reading and its timestamp. A clock marks a saved reading after a failed check or when it’s more than 15 minutes old for a five-hour window or one hour old for a weekly window. Expired windows show a dash. If a check needs a login, sign in through Antigravity.
 
 Select an agent to see its token counts and quota forecast. Each forecast uses the average share of the quota consumed since that window began. If the quota may run out before reset, Concertino shows when and suggests an hourly or daily pace. Otherwise it estimates the amount left at reset. During the first 5% of a window (15 minutes or 8 hours 24 minutes), Concertino shows a suggested budget and when forecasting can start. It needs a fresh reading at or after that time. Stale readings show a refresh prompt.
 
 **Overview** combines local Codex and Antigravity activity. On Overview and each agent’s usage page, switch between daily activity, weekly totals and a running total from the first visible day. Weeks start on Monday. In the weekly view, the busiest week fills seven squares. The cumulative view fills them as usage approaches the visible total. Hover for dates and counts. If records are incomplete, the chart shows the recorded amount. Use the arrows to browse earlier weeks.
 
-Click the seven-day API equivalent to see estimates in USD by agent and model. The estimate uses the last 168 hours of recorded tokens. Unknown prices and incomplete token details stay in the totals and are marked as unpriced.
+**Last 7 Days** covers today and the previous six local calendar days. The chart, totals and API equivalent use the same dates. Hover over a bar to see that day’s usage. Quotas follow each provider’s own reset schedule.
+
+Click the seven-day API equivalent to see estimates in USD by agent and model. Unknown prices and incomplete token details stay in the totals and are marked as unpriced.
 
 Concertino calculates estimates locally using standard text rates from [OpenAI](https://developers.openai.com/api/docs/pricing/), [Google](https://ai.google.dev/gemini-api/docs/pricing) and [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing), checked on December 12, 2026. It prices input, cache reads and output separately, applies long-context rates per request where applicable and uses short-retention rates for identified cache writes. The estimates exclude tools, storage, service-tier adjustments and taxes. They do not reflect actual charges.
 
 ## Projects and chats
 
-Open a project for chats in that folder, or **Chats** for conversations outside projects. Projects appear once a chat belongs to the registered folder, even if the chat is archived. For unassigned Codex chats, Concertino uses the nearest registered parent folder. Lists start with active main chats. Use **Filter** to include archived chats, subagents or Antigravity CLI sessions.
+Open a project for chats in that folder, or **Chats** for conversations outside projects. Projects appear once a chat belongs to the registered folder, even if the chat is archived. For unassigned Codex chats, Concertino uses the nearest registered parent folder.
+
+Lists start with active main chats. Overview counts the chats visible in each project. Hover over **Filter** to check how many are hidden, or open it to include archived chats, subagents or Antigravity CLI sessions. **Show all sessions** and **Reset filters** both keep your search.
 
 Search a list by title or ID, or press **⌘F** to search the whole library. Open a chat to read its local transcript, copy its link or pair active main chats from both agents in the same project. With hooks configured, either agent can look up its partner and read its transcript on request. Press **⌘L** to open a `concertino://session/…` link.
 

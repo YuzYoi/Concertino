@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 struct UsageFileStamp: Codable, Equatable, Sendable {
@@ -8,18 +9,22 @@ struct UsageFileStamp: Codable, Equatable, Sendable {
     var lastWrite: Date { max(file, wal ?? .distantPast) }
 
     init?(_ url: URL) {
-        let url = url.resolvingSymlinksInPath()
-        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
-        var fileURL = url
-        fileURL.removeAllCachedResourceValues()
-        guard let values = try? fileURL.resourceValues(forKeys: keys),
-              let date = values.contentModificationDate, let bytes = values.fileSize else { return nil }
-        file = date
-        size = bytes
-        let sidecar = URL(fileURLWithPath: url.path + "-wal")
-        let walValues = url.pathExtension == "db" ? try? sidecar.resourceValues(forKeys: keys) : nil
-        wal = walValues?.contentModificationDate
-        walSize = walValues?.fileSize
+        func stamp(_ path: String) -> (date: Date, size: Int)? {
+            var info = stat()
+            guard stat(path, &info) == 0 else { return nil }
+            // Match URLResourceValues' precision so existing caches stay valid.
+            let t = info.st_mtimespec
+            let seconds = Double(t.tv_sec) - Date.timeIntervalBetween1970AndReferenceDate
+            return (Date(timeIntervalSinceReferenceDate: seconds + Double(t.tv_nsec) / 1e9), Int(info.st_size))
+        }
+        // stat follows links. SQLite keeps its WAL beside the resolved database.
+        let database = url.pathExtension == "db"
+        let path = database ? url.resolvingSymlinksInPath().path : url.path
+        guard let main = stamp(path) else { return nil }
+        (file, size) = main
+        let sidecar = database ? stamp(path + "-wal") : nil
+        wal = sidecar?.date
+        walSize = sidecar?.size
     }
 }
 
@@ -48,8 +53,69 @@ public actor LocalIndex {
         activityFiles = ActivityFileCache(directory: activityCacheDirectory)
     }
 
+    private enum Detail { case creation, usage, activity }
+    private struct Reading {
+        var stamp: UsageFileStamp?
+        var entry: Entry?
+        var read = false
+    }
+
+    // Limit simultaneous decoders (and zstd processes). Fold the results back in
+    // source order so duplicate requests always belong to the same session.
+    private func readings(_ sessions: ArraySlice<Session>, detail: (Session, Date) -> Detail?) async -> [Reading] {
+        var results = Array(repeating: Reading(), count: sessions.count)
+        let files = activityFiles
+        await withTaskGroup(of: (Int, Entry?).self) { group in
+            var pending = 0
+            for (i, session) in sessions.enumerated() {
+                let file = session.meteringFile
+                guard let stamp = UsageFileStamp(file) else { continue }
+                results[i].stamp = stamp
+                guard let kind = detail(session, max(session.updated, stamp.lastWrite)) else { continue }
+                let old = cache[file]
+                if let old, old.matches(stamp, for: session),
+                   kind == .creation || (old.meter != nil && (kind == .activity || !old.activityOnly)) {
+                    results[i].entry = old
+                    continue
+                }
+                if pending == 4, let (slot, entry) = await group.next() {
+                    results[slot].entry = entry
+                    pending -= 1
+                }
+                results[i].read = true
+                pending += 1
+                group.addTask(priority: .utility) {
+                    let entry = try? autoreleasepool { () -> Entry in
+                        if session.agent == .antigravity && kind != .activity {
+                            let db = try ReadDatabase(file)
+                            let meter = kind == .usage ? try AntigravitySource.usage(in: db, includingModels: true) : nil
+                            return Entry(stamp: stamp, meter: meter, created: try AntigravitySource.created(in: db))
+                        }
+                        let meter = try files.read(session, stamp: stamp, activityOnly: kind == .activity)
+                        let created = session.agent == .antigravity ? (old?.created ?? session.created) : session.created
+                        return Entry(stamp: stamp, meter: meter, created: created, activityOnly: kind == .activity)
+                    }
+                    return (i, entry)
+                }
+            }
+            for await (i, entry) in group { results[i].entry = entry }
+        }
+        for (session, result) in zip(sessions, results) where result.read {
+            let file = session.meteringFile
+            guard let entry = result.entry, UsageFileStamp(file) == entry.stamp else { continue }
+            // A concurrent refresh may have filled in pricing while the calendar was reading.
+            if entry.activityOnly, let current = cache[file], current.matches(entry.stamp, for: session),
+               current.meter != nil, !current.activityOnly { continue }
+            cache[file] = entry
+        }
+        return results
+    }
+
     public func scan(now: Date = Date()) async -> Library {
-        let since = now.addingTimeInterval(-7 * 86400)
+        let calendar = Calendar.current
+        let since = TokenActivity.lastSevenDays(through: now, calendar: calendar)[0]
+        // A provider's weekly quota can still be active before our first local midnight.
+        let quotaSince = now.addingTimeInterval(-7 * 86400)
         let historyStart = now.addingTimeInterval(-183 * 86400)
         let cacheRetention = now.addingTimeInterval(-TimeInterval(TokenActivity.historyWeeks) * 7 * 86400)
         let codexDir = codex, antigravityDir = antigravity, quotaFile = quotaHistory
@@ -74,10 +140,15 @@ public actor LocalIndex {
             var breakdown = TokenBreakdown()
             var modelTokens: [String: Int] = [:]
             var hourlyTokens = Array(repeating: 0, count: 24)
-            let calendar = Calendar.current
-            for var session in index.sessions {
+            let readSince = agent == .codex ? min(since, quotaSince) : since
+            let records = await readings(index.sessions[...]) { session, lastWrite in
+                if lastWrite >= readSince { return .usage }
+                return agent == .antigravity && session.updated >= historyStart ? .creation : nil
+            }
+            for (original, record) in zip(index.sessions, records) {
+                var session = original
                 let file = session.meteringFile
-                guard let stamp = UsageFileStamp(file) else {
+                guard let stamp = record.stamp else {
                     if session.updated >= since {
                         missingRecent += 1
                         profile.markIncompleteUsage(from: session.created ?? session.updated, through: session.updated)
@@ -95,64 +166,42 @@ public actor LocalIndex {
                 let lastEvidence = min(now, max(session.updated, stamp.lastWrite))
                 let recent = lastEvidence >= since
                 if session.updated >= cacheRetention, cache[file] != nil { retained.insert(file) }
-                if recent || (agent == .antigravity && session.updated >= historyStart) {
+                if let entry = record.entry {
                     retained.insert(file)
-                    do {
-                        let entry: Entry
-                        if let old = cache[file], old.matches(stamp, for: session),
-                           !recent || (old.meter != nil && !old.activityOnly) { entry = old }
-                        else {
-                            // A cold scan may decode many large logs before this
-                            // task yields. Release Foundation temporaries per file.
-                            entry = try autoreleasepool {
-                                switch agent {
-                                case .codex:
-                                    let meter = try activityFiles.read(session, stamp: stamp)
-                                    return Entry(stamp: stamp, meter: meter, created: session.created)
-                                case .antigravity:
-                                    let db = try ReadDatabase(file)
-                                    let meter = recent ? try AntigravitySource.usage(in: db, includingModels: true) : nil
-                                    return Entry(stamp: stamp, meter: meter, created: try AntigravitySource.created(in: db))
-                                }
-                            }
-                            if UsageFileStamp(file) == stamp { cache[file] = entry }
-                        }
-                        session.created = entry.created
-                        if recent, let meter = entry.meter {
-                            var sessionTotal = 0, sessionTurns = 0
-                            for event in meter.events where event.date > since && event.date <= now {
-                                if let key = event.requestID, !seen.insert(key).inserted { continue }
-                                combined.events.append(event)
-                                profile.apiEstimate.add(event)
-                                sessionTotal += event.tokens
-                                sessionTurns += 1
-                                let hour = calendar.component(.hour, from: event.date)
-                                if hourlyTokens.indices.contains(hour) { hourlyTokens[hour] += event.tokens }
-                                if let i = event.inputTokens, let c = event.cachedTokens, let o = event.outputTokens {
-                                    breakdown.input += i
-                                    breakdown.cached += c
-                                    breakdown.output += o
-                                }
-                                if let model = event.model, !model.isEmpty {
-                                    modelTokens[model, default: 0] += event.tokens
-                                }
-                            }
-                            if sessionTotal > 0 {
-                                sessionSummaries.append(SessionUsageSummary(sessionID: session.id, tokens: sessionTotal, turns: sessionTurns))
-                                profile.projectTokens[UsageProject(session), default: 0] += sessionTotal
-                            }
-                            if let observed = meter.latestQuotaReport, observed <= now, session.updated >= since || observed >= since {
-                                combined.recordQuotas(meter.quotas.values.filter { $0.observed == observed }, observed: observed)
-                            }
-                            combined.unattributed += meter.unattributed
-                            if meter.unattributed > 0 { profile.markIncompleteUsage(from: session.created, through: lastEvidence) }
-                        }
-                    } catch {
-                        if recent {
-                            missingRecent += 1
-                            profile.markIncompleteUsage(from: session.created ?? session.updated, through: lastEvidence)
-                        }
+                    session.created = entry.created
+                    if let meter = entry.meter, let observed = meter.latestQuotaReport,
+                       observed <= now, session.updated >= quotaSince || observed >= quotaSince {
+                        combined.recordQuotas(meter.quotas.values.filter { $0.observed == observed }, observed: observed)
                     }
+                    if recent, let meter = entry.meter {
+                        var sessionTotal = 0, sessionTurns = 0
+                        for event in meter.events where event.date >= since && event.date <= now {
+                            if let key = event.requestID, !seen.insert(key).inserted { continue }
+                            combined.events.append(event)
+                            profile.apiEstimate.add(event)
+                            sessionTotal += event.tokens
+                            sessionTurns += 1
+                            let hour = calendar.component(.hour, from: event.date)
+                            if hourlyTokens.indices.contains(hour) { hourlyTokens[hour] += event.tokens }
+                            if let i = event.inputTokens, let c = event.cachedTokens, let o = event.outputTokens {
+                                breakdown.input += i
+                                breakdown.cached += c
+                                breakdown.output += o
+                            }
+                            if let model = event.model, !model.isEmpty {
+                                modelTokens[model, default: 0] += event.tokens
+                            }
+                        }
+                        if sessionTotal > 0 {
+                            sessionSummaries.append(SessionUsageSummary(sessionID: session.id, tokens: sessionTotal, turns: sessionTurns))
+                            profile.projectTokens[UsageProject(session), default: 0] += sessionTotal
+                        }
+                        combined.unattributed += meter.unattributed
+                        if meter.unattributed > 0 { profile.markIncompleteUsage(from: session.created, through: lastEvidence) }
+                    }
+                } else if recent {
+                    missingRecent += 1
+                    profile.markIncompleteUsage(from: session.created ?? session.updated, through: lastEvidence)
                 }
                 library.sessions.append(session)
             }
@@ -188,38 +237,24 @@ public actor LocalIndex {
         }
         var seen: Set<String> = []
         var lastReport = ContinuousClock.now
-        for (i, session) in sessions.enumerated() {
+        // Small batches keep progress and cancellation responsive for large archives.
+        for start in stride(from: 0, to: sessions.count, by: 16) {
             if Task.isCancelled { return result }
-            let file = session.meteringFile
-            let stamp = UsageFileStamp(file)
-            let lastEvidence = min(library.refreshed, max(session.updated, stamp?.lastWrite ?? .distantPast))
-            var hitDisk = false
-            do {
-                guard let stamp else { throw CocoaError(.fileNoSuchFile) }
-                let meter: Metering
-                let previous = cache[file]
-                if let previous, previous.matches(stamp, for: session), let readings = previous.meter {
-                    meter = readings
+            let end = min(start + 16, sessions.count)
+            let batch = sessions[start..<end]
+            let records = await readings(batch) { _, _ in .activity }
+            for (session, record) in zip(batch, records) {
+                let lastWrite = max(session.updated, record.stamp?.lastWrite ?? .distantPast)
+                let lastEvidence = min(library.refreshed, lastWrite)
+                if let meter = record.entry?.meter {
+                    result.add(meter.events, seen: &seen)
+                    if meter.unattributed > 0 { result.markIncomplete(from: session.created, through: lastEvidence) }
                 } else {
-                    hitDisk = true
-                    let files = activityFiles
-                    meter = try await Task.detached(priority: .utility) {
-                        try files.read(session, stamp: stamp, activityOnly: true)
-                    }.value
-                    if UsageFileStamp(file) == stamp, cache[file]?.stamp == previous?.stamp, cache[file]?.created == previous?.created {
-                        let created = session.agent == .antigravity ? (previous?.created ?? session.created) : session.created
-                        // The calendar can reuse old totals even if the model metadata
-                        // for recent estimates needs to be read again.
-                        cache[file] = Entry(stamp: stamp, meter: meter, created: created, activityOnly: true)
-                    }
+                    result.markIncomplete(from: session.created ?? session.updated, through: lastEvidence)
                 }
-                result.add(meter.events, seen: &seen)
-                if meter.unattributed > 0 { result.markIncomplete(from: session.created, through: lastEvidence) }
-            } catch {
-                result.markIncomplete(from: session.created ?? session.updated, through: lastEvidence)
             }
-            if hitDisk, i + 1 < sessions.count, lastReport.duration(to: .now) >= .milliseconds(400) {
-                result.remaining(through: sessions[i + 1].updated)
+            if end < sessions.count, records.contains(where: \.read), lastReport.duration(to: .now) >= .milliseconds(400) {
+                result.remaining(through: sessions[end].updated)
                 await progress(result)
                 lastReport = .now
             }

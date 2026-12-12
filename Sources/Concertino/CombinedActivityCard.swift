@@ -1,11 +1,35 @@
+import CryptoKit
 import SwiftUI
 import ConcertinoCore
 
-struct CombinedUsage {
-    struct Entry: Identifiable {
+struct CombinedUsage: Codable, Sendable {
+    struct Interval: Codable, Sendable {
+        let day: Date
+        let usage: WindowUsage
+
+        static func week(_ profile: Profile?, endingAt now: Date, calendar: Calendar = .current) -> [Self] {
+            let days = TokenActivity.lastSevenDays(through: now, calendar: calendar)
+            var counts = Array(repeating: 0, count: days.count)
+            for event in profile?.events ?? [] where event.date <= now {
+                if let index = days.lastIndex(where: { $0 <= event.date }) { counts[index] += event.tokens }
+            }
+            return days.indices.map { i in
+                // Coverage is inclusive at both ends. Midnight belongs only to the next day.
+                let end = i + 1 == days.count ? now
+                    : Date(timeIntervalSinceReferenceDate: days[i + 1].timeIntervalSinceReferenceDate.nextDown)
+                let incomplete = profile?.hasIncompleteUsage(since: days[i], through: end, includingStart: true) ?? true
+                return Self(day: days[i], usage: WindowUsage(count: counts[i], incomplete: incomplete))
+            }
+        }
+    }
+
+    struct Entry: Identifiable, Codable, Sendable {
         let id: Agent
-        let today: WindowUsage
-        let week: WindowUsage
+        let sessions: Int?
+        let quotas: [Quota]
+        let intervals: [Interval]
+        var today: WindowUsage { intervals.last?.usage ?? WindowUsage(combining: []) }
+        var week: WindowUsage { WindowUsage(combining: intervals.map(\.usage)) }
         let estimate: APIEstimate?
         var partial: Bool { week.lowerBound || (estimate?.unpricedTokens ?? 0) > 0 }
         var dollars: Double? {
@@ -15,6 +39,7 @@ struct CombinedUsage {
     }
 
     let entries: [Entry]
+    private let timeZone: String
     let period: ClosedRange<Date>
     let today: WindowUsage
     let week: WindowUsage
@@ -22,21 +47,44 @@ struct CombinedUsage {
     var partial: Bool { week.lowerBound || entries.contains(where: \.partial) }
 
     init(_ library: Library) {
+        timeZone = TimeZone.current.identifier
         let now = library.refreshed
-        let start = Calendar.current.startOfDay(for: now)
-        let since = now.addingTimeInterval(-7 * 86_400)
-        period = since...now
+        period = TokenActivity.lastSevenDays(through: now)[0]...now
         entries = Agent.allCases.map { agent in
             let profile = library.profiles[agent]
             return Entry(id: agent,
-                         today: WindowUsage(profile, since: start, through: now, includingStart: true),
-                         week: WindowUsage(profile, since: since, through: now),
+                         sessions: profile?.sessions,
+                         quotas: profile?.quotas ?? [],
+                         intervals: Interval.week(profile, endingAt: now),
                          estimate: profile?.apiEstimate)
         }
         today = WindowUsage(combining: entries.map(\.today))
         week = WindowUsage(combining: entries.map(\.week))
         let prices = entries.compactMap(\.estimate?.dollars)
         dollars = prices.isEmpty ? (week.count == 0 && !week.unavailable ? 0 : nil) : prices.reduce(0, +)
+    }
+
+    // Presentation only. Never restore session identities, project assignments or permissions.
+    static func cacheURL(in directory: URL, codexHome: URL) -> URL {
+        let key = SHA256.hash(data: Data(codexHome.standardizedFileURL.path.utf8)).prefix(12)
+        return directory.appendingPathComponent("overview-v1-" + key.map { String(format: "%02x", $0) }.joined() + ".plist")
+    }
+
+    static func saved(at file: URL, now: Date = Date()) -> Self? {
+        let days = TokenActivity.lastSevenDays(through: now)
+        guard let data = try? Data(contentsOf: file), data.count < 128 * 1024,
+              let value = try? PropertyListDecoder().decode(Self.self, from: data),
+              value.timeZone == TimeZone.current.identifier,
+              value.period.lowerBound == days[0], value.period.upperBound >= days[6], value.period.upperBound <= now,
+              value.entries.map(\.id) == Agent.allCases,
+              value.entries.allSatisfy({ $0.intervals.map(\.day) == days && $0.sessions != nil }) else { return nil }
+        return value
+    }
+
+    func save(at file: URL) {
+        guard let data = try? PropertyListEncoder().encode(self) else { return }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: file, options: .atomic)
     }
 
     static func usd(_ amount: Double?) -> String {
@@ -59,23 +107,38 @@ struct CombinedActivityCard: View {
     var body: some View {
         let width = min(availableWidth, DesignTokens.contentMaxWidth) - 2 * (DetailLayout.pageInset + DesignTokens.cardPadding)
         let summary = store.combinedUsage
+        // Put the totals beside the calendar only when all 52 weeks still fit.
+        let wide = width >= 970
+        let layout = wide ? AnyLayout(HStackLayout(spacing: 20))
+                          : AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
         SectionCard {
-            VStack(alignment: .leading, spacing: 12) {
-                TokenActivityGrid(activity: store.combinedActivity ?? TokenActivity(asOf: store.library.refreshed),
-                                  tint: store.combinedActivityColor, initialWidth: max(200, width), title: "Combined activity")
-                Hairline()
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 16) {
-                        totals(summary)
-                        Spacer(minLength: 0)
-                        estimateButton(summary)
-                    }.fixedSize(horizontal: false, vertical: true)
-                    VStack(alignment: .leading, spacing: 10) {
-                        totals(summary)
+            layout {
+                if wide {
+                    VStack(alignment: .leading, spacing: 16) {
+                        metric("Today", summary.today)
+                        metric("Last 7 Days", summary.week)
                         estimateButton(summary)
                     }
+                    .frame(width: 224, alignment: .leading)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 16) {
+                            totals(summary)
+                            Spacer(minLength: 0)
+                            estimateButton(summary)
+                        }
+                        VStack(alignment: .leading, spacing: 8) {
+                            totals(summary)
+                            estimateButton(summary)
+                        }
+                    }
                 }
+                Hairline(axis: wide ? .vertical : .horizontal)
+                TokenActivityGrid(activity: store.combinedActivity ?? TokenActivity(asOf: store.library.refreshed),
+                                  tint: store.combinedActivityColor,
+                                  initialWidth: max(200, wide ? width - 265 : width), title: "Combined activity")
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -89,7 +152,7 @@ struct CombinedActivityCard: View {
     private func metric(_ title: String, _ usage: WindowUsage) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(lang.text(title)).font(.subheadline).foregroundStyle(.secondary)
-            Text(verbatim: usage.compact(in: lang, includeUnit: true)).font(.callout.weight(.medium)).monospacedDigit()
+            Text(verbatim: usage.compact(in: lang, includeUnit: true)).font(.body.weight(.semibold)).monospacedDigit()
         }
         .help(usage.description(in: lang))
         .accessibilityElement(children: .ignore)
@@ -128,7 +191,7 @@ struct APIEstimateDetails: View {
                     Spacer()
                     Text(verbatim: CombinedUsage.approximateUSD(usage.dollars)).font(.headline).monospacedDigit()
                 }
-                Text(verbatim: lang.timestamp(usage.period.lowerBound) + " – " + lang.timestamp(usage.period.upperBound))
+                Text(verbatim: lang.usageDates(usage.period))
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             ForEach(usage.entries) { entry in

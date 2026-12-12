@@ -134,6 +134,23 @@ enum AppPalette {
     static let coral   = dynamic(light: (210, 74, 82),  dark: (242, 116, 122))
 }
 
+extension Color.Resolved {
+    var chartLuminance: Float { 0.2126 * linearRed + 0.7152 * linearGreen + 0.0722 * linearBlue }
+}
+
+extension Color {
+    // Keep the user's swatch intact, including black. Lift only the rendered marks.
+    func chartTint(in environment: EnvironmentValues) -> Color {
+        guard environment.colorScheme == .dark else { return self }
+        let rgb = resolve(in: environment)
+        let luminance = rgb.chartLuminance
+        guard luminance < 0.30 else { return self }
+        let mix = (0.30 - luminance) / (1 - luminance)
+        func lift(_ value: Float) -> Double { Double(value + (1 - value) * mix) }
+        return Color(.sRGBLinear, red: lift(rgb.linearRed), green: lift(rgb.linearGreen), blue: lift(rgb.linearBlue))
+    }
+}
+
 /// Crisp 0.5pt hairline separator that keeps chrome and cards whisper-clean.
 struct Hairline: View {
     enum Axis { case horizontal, vertical }
@@ -396,10 +413,9 @@ struct ExpandListButton: View {
 
 /// Shared project Bento tile used in both Overview and Usage pages.
 struct ProjectBentoTile: View {
-    @Environment(\.appLanguage) private var lang
     let project: Project
     let connected: Bool
-    let activeCount: Int
+    let sessionSummary: String
     var showAgents = true
     let action: () -> Void
 
@@ -408,7 +424,7 @@ struct ProjectBentoTile: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 5) {
                     Circle()
-                        .fill(connected ? AppPalette.emerald : Color.secondary.opacity(0.32))
+                        .fill(connected ? AppPalette.emerald : Color.secondary.opacity(0.65))
                         .frame(width: 7, height: 7)
                     Spacer(minLength: 4)
                     if showAgents {
@@ -426,11 +442,11 @@ struct ProjectBentoTile: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: project.name)
                         .font(.callout.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-                    Text(lang.sessionCount(activeCount))
-                        .font(.caption2).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                    Text(sessionSummary)
+                        .font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                 }
             }
-            .padding(11)
+            .padding(.horizontal, 11).padding(.vertical, 13.5)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -516,10 +532,11 @@ struct QuotaRingTile: View {
                     if expired {
                         Text(lang.text("Window ended"))
                     } else if let reset = current?.resets {
+                        let compact = lang.compactDateOrTime(reset, relativeTo: now)
                         ViewThatFits(in: .horizontal) {
                             Text(lang.text("Resets %@", lang.timestamp(reset))).fixedSize()
-                            Text(lang.text("Resets %@", lang.compactDateOrTime(reset, relativeTo: now)))
-                                .minimumScaleFactor(0.85)
+                            Text(lang.text("Resets %@", compact)).fixedSize()
+                            Text(verbatim: compact)
                         }
                     } else {
                         Text(" ").hidden()
@@ -540,7 +557,7 @@ struct QuotaRingTile: View {
 struct SevenDayBarChart: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let activity: TokenActivity?
+    let intervals: [CombinedUsage.Interval]
     let tint: Color
     var barWidth: CGFloat? = 11
     var maxHeight: CGFloat = 30
@@ -552,55 +569,58 @@ struct SevenDayBarChart: View {
     @ViewState private var selectedIndex: Int?
 
     var body: some View {
-        let days = activity.map { history in
-            Array(history.dates.filter { $0 <= history.today }.suffix(7))
-        } ?? []
-        let values = days.map { activity?.tokens[$0] ?? 0 }
-        let total = max(1, values.reduce(0, +))
-        let peak = max(1, values.max() ?? 1)
+        let total = WindowUsage(combining: intervals.map(\.usage))
+        let peak = max(1, intervals.map(\.usage.count).max() ?? 1)
         let activeIndex = hoveredIndex ?? selectedIndex
 
         VStack(alignment: .leading, spacing: interactive ? 6 : 0) {
             if interactive {
                 HStack(spacing: 6) {
-                    if let idx = activeIndex, days.indices.contains(idx) {
-                        let day = days[idx]
-                        let count = values[idx]
-                        let share = Double(count) / Double(total) * 100
+                    if let idx = activeIndex, intervals.indices.contains(idx) {
+                        let interval = intervals[idx]
+                        let usage = interval.usage
                         HStack(spacing: 5) {
-                            Text(day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().locale(lang.locale)))
-                                .foregroundStyle(.secondary)
+                            Text(verbatim: dayLabel(interval)).foregroundStyle(.secondary)
                             Text(verbatim: "·").foregroundStyle(.tertiary)
-                            Text(verbatim: count.formatted(.number.notation(.compactName).locale(lang.locale)))
+                            Text(verbatim: usage.unavailable ? lang.text("Unavailable") : usage.compact(in: lang))
                                 .fontWeight(.semibold).foregroundStyle(.primary).monospacedDigit()
-                            if count > 0 {
+                            if usage.count > 0, !total.lowerBound {
+                                let share = Double(usage.count) / Double(total.count) * 100
                                 Text(verbatim: "(\(lang.percent(share)))")
                                     .foregroundStyle(.secondary).monospacedDigit()
                             }
                         }
+                    } else if !total.unavailable, let first = intervals.first, let last = intervals.last {
+                        Text(verbatim: lang.usageDates(first.day...last.day)).foregroundStyle(.secondary)
                     } else {
-                        Text(lang.text(activity == nil ? "Reading history…" : "Last 7 Days")).foregroundStyle(.secondary)
+                        Text(lang.text("Unavailable")).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
                 }
                 .font(.subheadline)
+                .lineLimit(1).minimumScaleFactor(0.8)
                 .frame(height: 20)
                 .animation(reduceMotion ? nil : AppMotion.hover, value: activeIndex)
             }
 
             HStack(alignment: .bottom, spacing: spacing) {
-                ForEach(Array(zip(days, values).enumerated()), id: \.offset) { index, item in
-                    dayBar(index: index, day: item.0, count: item.1, peak: peak,
-                           isToday: index == values.count - 1, activeIndex: activeIndex)
+                ForEach(intervals.indices, id: \.self) { index in
+                    dayBar(index: index, interval: intervals[index], peak: peak,
+                           isToday: index == intervals.count - 1, activeIndex: activeIndex)
                 }
             }
-            .frame(height: showDayLabels ? maxHeight + 16 : maxHeight, alignment: .bottom)
+            .frame(height: showDayLabels ? maxHeight + 18 : maxHeight, alignment: .bottom)
             .animation(reduceMotion ? nil : AppMotion.hover, value: activeIndex)
         }
         .accessibilityHidden(!interactive)
     }
 
-    private func dayBar(index: Int, day: Date, count: Int, peak: Int, isToday: Bool, activeIndex: Int?) -> some View {
+    private func dayLabel(_ interval: CombinedUsage.Interval) -> String {
+        interval.day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().locale(lang.locale))
+    }
+
+    private func dayBar(index: Int, interval: CombinedUsage.Interval, peak: Int, isToday: Bool, activeIndex: Int?) -> some View {
+        let count = interval.usage.count
         let ratio = count == 0 ? 0.14 : max(0.20, CGFloat(count) / CGFloat(peak))
         let isActive = activeIndex == index
         let dimmed = activeIndex != nil && !isActive
@@ -611,7 +631,7 @@ struct SevenDayBarChart: View {
         let bottomColor: Color = count == 0
             ? Color.primary.opacity(isActive ? 0.12 : 0.07)
             : tint.opacity(isActive ? 0.72 : (dimmed ? 0.18 : (isToday ? 0.62 : 0.36)))
-        let labelColor: Color = isActive ? tint : (isToday ? .primary : .secondary.opacity(0.65))
+        let labelColor: Color = isActive ? tint : (isToday ? .primary : .secondary)
 
         return VStack(spacing: 4) {
             RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -619,14 +639,17 @@ struct SevenDayBarChart: View {
                 .frame(width: barWidth, height: max(4, maxHeight * ratio))
                 .frame(maxWidth: barWidth == nil ? .infinity : nil)
             if showDayLabels {
-                Text(day.formatted(.dateTime.weekday(.narrow).locale(lang.locale)))
-                    .font(.system(size: 9.5, weight: (isActive || isToday) ? .semibold : .regular))
+                Text(interval.day.formatted(.dateTime.weekday(.narrow).locale(lang.locale)))
+                    .font(.subheadline.weight(isActive || isToday ? .semibold : .regular))
                     .foregroundStyle(labelColor)
                     .lineLimit(1)
             }
         }
         .frame(maxHeight: .infinity, alignment: .bottom)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(dayLabel(interval))
+        .accessibilityValue(interval.usage.description(in: lang))
         .onHover { hovering in
             guard interactive else { return }
             if hovering { hoveredIndex = index }

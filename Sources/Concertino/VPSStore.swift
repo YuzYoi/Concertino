@@ -263,11 +263,40 @@ struct VPSRouteSource: Equatable {
         var id: String { name }
     }
 
+    struct RouteLookup: Equatable, Sendable {
+        let server: VPSEndpoint
+        let source: VPSRouteSource
+    }
+
+    var routeLookups: [RouteLookup] {
+        servers.compactMap { server in
+            traffic.source(for: server).map { RouteLookup(server: server, source: $0) }
+        }
+    }
+
+    // A lazy grid may never instantiate offscreen panels. Resolve their routes
+    // too, without blocking traffic sampling or starting a process per server at once.
+    func resolveRoutes(_ lookups: [RouteLookup], using routeProbe: VPSRouteProbe? = nil) async -> Bool {
+        await withTaskGroup(of: Bool.self) { group in
+            var retry = false
+            for (index, lookup) in lookups.enumerated() {
+                if index >= 3, await group.next() == true { retry = true }
+                guard !Task.isCancelled else { break }
+                group.addTask {
+                    await self.configuredRoutes(lookup.server, source: lookup.source, using: routeProbe).needsRetry
+                }
+            }
+            for await needsRetry in group where needsRetry { retry = true }
+            return retry
+        }
+    }
+
     func activeVPNNodes(in applications: [String: [String: VPSByteRate]]?) -> [ActiveVPNNode] {
         guard let applications, !applications.isEmpty else { return [] }
         var vpsRouteNames: Set<String> = []
         for server in servers {
-            if case .proxy(let routes, _) = cachedRoutes(for: server, source: traffic.source(for: server)) {
+            guard let plan = cachedRoutes(for: server, source: traffic.source(for: server)) else { return [] }
+            if case .proxy(let routes, _) = plan {
                 for route in routes { vpsRouteNames.insert(route.name) }
             }
         }

@@ -1,9 +1,9 @@
 import Foundation
 
 /// A comparison against public text API rates. Built from the same deduplicated,
-/// rolling seven-day events as the profile totals, with no network/account lookup.
-public struct APIEstimate: Sendable {
-    public struct Line: Sendable, Identifiable {
+/// local calendar days as the profile totals, with no network/account lookup.
+public struct APIEstimate: Sendable, Codable {
+    public struct Line: Sendable, Identifiable, Codable {
         public let id: String
         public fileprivate(set) var tokens = 0
         public fileprivate(set) var dollars = 0.0

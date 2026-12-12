@@ -92,10 +92,16 @@
 "Main sessions" = "主要對話";
 "Subagent" = "子代理程式";
 "Filter" = "篩選";
+"Reset filters" = "還原預設篩選";
 "Search this project by session title or ID" = "依標題或 ID 搜尋此專案的對話";
 "Search Chats by title or ID" = "依標題或 ID 搜尋專案外對話";
 "Search this list" = "搜尋目前清單";
 "No matching sessions" = "沒有符合的對話";
+"Hidden by filters" = "篩選後無結果";
+"%@ shown of %@ total, including archived sessions and subagents" = "顯示 %@ 則，共 %@ 則（含封存與子對話）";
+"Sessions hidden by filters" = "對話已被目前的篩選條件隱藏";
+"Show all sessions" = "顯示所有對話";
+"No sessions yet" = "尚無對話";
 "Copy session link" = "拷貝對話連結";
 "Session link copied" = "已拷貝對話連結";
 "Linked sessions" = "已連結的對話";

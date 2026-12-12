@@ -12,6 +12,11 @@ enum IPMeasurementChecks {
         try expect(IPMeasurements.medianLatency(times + [failed]) == 30, "Even-count latency needs both middle samples")
         try expect(IPMeasurements.medianLatency(Array(times.prefix(3))) == 40, "Odd-count latency median changed")
         try expect(IPMeasurements.medianLatency([failed]) == nil, "HTTP errors must not contribute to the median")
+        try expect(WebsiteResponseRow.resultText(failed, finished: true, language: .english) == "HTTP 503"
+                   && WebsiteResponseRow.resultText(nil, finished: true, language: .english) == "Failed"
+                   && WebsiteResponseRow.resultText(nil, finished: false, language: .english) == "…"
+                   && WebsiteResponseRow.resultText(times[0], finished: true, language: .english) == "90 ms",
+                   "A rejected HTTP request, no response and a pending check must look different")
         let measurements = IPMeasurements()
         func refresh(_ fixture: URLProtocol.Type) async {
             let config = URLSessionConfiguration.ephemeral
@@ -34,6 +39,22 @@ enum IPMeasurementChecks {
         await refresh(SecondExit.self)
         try expect(measurements.addresses?.first?.ip == "203.0.113.8", "Newly verified exit not published")
         try expect(!measurements.addressCheckFailed && measurements.isFresh(within: 60), "New verified exit remains stale")
+
+        let lastCompleted = measurements.sitesCheckedAt
+        let pending = Task { await refresh(PartialSites.self) }
+        for _ in 0..<200 {
+            if measurements.sites.values.contains(where: { $0.reading?.status == 403 }) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let partial = measurements.sites.values.contains { $0.reading?.status == 403 }
+        let mixed = measurements.sites.values.contains { $0.reading?.status == 200 }
+        pending.cancel()
+        await pending.value
+        try expect(partial && !mixed, "The in-progress network grid mixed new measurements with the previous run")
+        try expect(measurements.sitesCheckedAt == lastCompleted && measurements.addresses?.first?.ip == "203.0.113.8"
+                   && measurements.sites.count == NetworkDiagnostics.sites.count
+                   && measurements.sites.values.allSatisfy { $0.reading?.status == 200 },
+                   "A cancelled site check replaced the last complete network result")
 
         InterruptedExit.started.withLock { $0 = false }
         let interrupted = Task { await refresh(InterruptedExit.self) }
@@ -73,6 +94,16 @@ private class ExitFixture: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 private final class FirstExit: ExitFixture, @unchecked Sendable { override class var address: String? { "203.0.113.7" } }
+private final class PartialSites: ExitFixture, @unchecked Sendable {
+    override class var address: String? { "203.0.113.9" }
+    override func startLoading() {
+        guard request.httpMethod == "HEAD" else { return super.startLoading() }
+        guard let url = request.url, url.host != NetworkDiagnostics.sites[0].url.host else { return }
+        let response = HTTPURLResponse(url: url, statusCode: 403, httpVersion: "HTTP/1.1", headerFields: [:])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
 private final class InterruptedExit: ExitFixture, @unchecked Sendable {
     static let started = OSAllocatedUnfairLock(initialState: false)
     override class var address: String? { "203.0.113.7" }

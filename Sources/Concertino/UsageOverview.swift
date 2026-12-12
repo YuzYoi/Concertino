@@ -42,6 +42,7 @@ enum VPSTestSummary: Equatable {
 
 struct UsageOverview: View {
     static let symbol = "square.grid.2x2"
+    @Environment(\.self) private var environment
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
     var availableWidth: CGFloat = 0
@@ -55,34 +56,43 @@ struct UsageOverview: View {
         DetailScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 headerBar
-                if twoColumns {
-                    HStack(alignment: .top, spacing: 14) {
-                        ForEach(Agent.allCases, id: \.self) { agentHeroCard($0) }
+                let agents = twoColumns ? AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+                                        : AnyLayout(VStackLayout(spacing: 14))
+                agents {
+                    ForEach(Agent.allCases, id: \.self) { agentHeroCard($0) }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                if let saved = store.startupUsage {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(lang.text("Reading local records…"))
+                        Spacer(minLength: 0)
+                        Text(lang.text("Last recorded %@", lang.timestamp(saved.period.upperBound)))
                     }
-                    .fixedSize(horizontal: false, vertical: true)
-
-                    CombinedActivityCard(availableWidth: availableWidth)
-
+                    .font(.callout).foregroundStyle(.secondary)
+                } else if twoColumns {
+                    let hasHandoffs = !store.agentLoops.isEmpty
                     HStack(alignment: .top, spacing: 14) {
                         VStack(spacing: 14) {
                             LiveLoopsCard()
-                            networkMetricPair
+                            if !hasHandoffs { networkMetricPair }
                         }
                         .frame(maxWidth: .infinity, alignment: .top)
 
-                        projectsTileGrid
-                            .frame(maxWidth: .infinity, alignment: .top)
+                        VStack(spacing: 14) {
+                            projectsTileGrid
+                            if hasHandoffs { networkMetricPair }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .top)
                     }
+                    CombinedActivityCard(availableWidth: availableWidth)
                     pairedSessionsBento
                 } else {
-                    VStack(spacing: 14) {
-                        ForEach(Agent.allCases, id: \.self) { agentHeroCard($0) }
-                        CombinedActivityCard(availableWidth: availableWidth)
-                        LiveLoopsCard()
-                        pairedSessionsBento
-                        projectsTileGrid
-                        networkMetricPair
-                    }
+                    LiveLoopsCard()
+                    projectsTileGrid
+                    CombinedActivityCard(availableWidth: availableWidth)
+                    pairedSessionsBento
+                    networkMetricPair
                 }
             }
             .frame(maxWidth: DesignTokens.contentMaxWidth, alignment: .leading)
@@ -125,14 +135,13 @@ struct UsageOverview: View {
 
     private func agentHeroCard(_ agent: Agent) -> some View {
         let now = Date()
-        let ref = store.library.refreshed
-        let profile = store.library.profiles[agent]
         let quotas = store.readings(for: agent, at: now)
         let windows = agent.usageWindowMinutes(for: quotas)
         let cached = store.usesCachedQuota(for: agent)
-        let tint = store.profileColor(for: agent)
-        let today = WindowUsage(profile, since: Calendar.current.startOfDay(for: ref), through: ref, includingStart: true)
-        let week = WindowUsage(profile, since: ref.addingTimeInterval(-7 * 86_400), through: ref)
+        let tint = store.profileColor(for: agent).chartTint(in: environment)
+        let entry = (store.startupUsage ?? store.combinedUsage).entries.first { $0.id == agent }
+        let today = entry?.today ?? WindowUsage(combining: [])
+        let week = entry?.week ?? WindowUsage(combining: [])
 
         return SectionCard(accentTint: tint) {
             VStack(alignment: .leading, spacing: 14) {
@@ -144,18 +153,18 @@ struct UsageOverview: View {
                             ProgressView().controlSize(.mini)
                         }
                         Spacer(minLength: 8)
-                        if let profile {
-                            Text(lang.sessionCount(profile.sessions))
+                        if let count = entry?.sessions {
+                            Text(lang.sessionCount(count))
                                 .font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                         }
-                        Image(systemName: "chevron.forward").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+                        Image(systemName: "chevron.forward").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                             .accessibilityHidden(true)
                     }
                     .contentShape(Rectangle())
                 }.buttonStyle(.plain)
 
-                HStack(alignment: .center, spacing: 14) {
-                    HStack(spacing: twoColumns ? 8 : 16) {
+                HStack(alignment: .lastTextBaseline, spacing: 14) {
+                    HStack(alignment: .lastTextBaseline, spacing: twoColumns ? 8 : 16) {
                         ForEach(windows, id: \.self) { minutes in
                             QuotaRingTile(
                                 label: lang.quotaWindow(minutes),
@@ -168,22 +177,20 @@ struct UsageOverview: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(alignment: .firstTextBaseline, spacing: 5) {
-                            Text(verbatim: today.compact(in: lang))
+                            Text(verbatim: today.overviewCount(in: lang))
                                 .font(.system(size: 24, weight: .semibold, design: .rounded)).monospacedDigit()
                                 .lineLimit(1).minimumScaleFactor(0.75)
                             Text(lang.text("Today")).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                         }
                         .accessibilityElement(children: .ignore).accessibilityLabel(lang.text("Today"))
                         .accessibilityValue(today.description(in: lang)).help(today.description(in: lang))
-                        if let activity = store.activity[agent] {
-                            SevenDayBarChart(activity: activity, tint: tint)
-                        }
-                        HStack(spacing: 4) {
+                        SevenDayBarChart(intervals: entry?.intervals ?? [], tint: tint)
+                        HStack(alignment: .lastTextBaseline, spacing: 4) {
                             Text(lang.text("Last 7 Days")).foregroundStyle(.secondary)
-                            Text(verbatim: week.compact(in: lang))
+                            Text(verbatim: week.overviewCount(in: lang))
                                 .fontWeight(.medium).foregroundStyle(.secondary).monospacedDigit()
                         }
-                        .font(.caption2).lineLimit(1).minimumScaleFactor(0.75)
+                        .font(.subheadline).lineLimit(1).minimumScaleFactor(0.75)
                         .accessibilityElement(children: .ignore).accessibilityLabel(lang.text("Last 7 Days"))
                         .accessibilityValue(week.description(in: lang)).help(week.description(in: lang))
                     }
@@ -279,8 +286,8 @@ struct UsageOverview: View {
 
     private var projectsTileGrid: some View {
         let sortedProjects = store.library.projects.sorted { lhs, rhs in
-            let lc = store.projectLinks[lhs.path] == .connected
-            let rc = store.projectLinks[rhs.path] == .connected
+            let lc = store.isProjectConnected(lhs.path)
+            let rc = store.isProjectConnected(rhs.path)
             if lc != rc { return lc }
             return (lhs.sessions.first?.updated ?? .distantPast) > (rhs.sessions.first?.updated ?? .distantPast)
         }
@@ -304,8 +311,8 @@ struct UsageOverview: View {
                         ForEach(shown) { project in
                             ProjectBentoTile(
                                 project: project,
-                                connected: store.projectLinks[project.path] == .connected,
-                                activeCount: store.activeSessionCount(in: project)
+                                connected: store.isProjectConnected(project.path),
+                                sessionSummary: store.sessionList(for: .project(project.path)).summary(in: lang)
                             ) {
                                 store.select(.project(project.path), recordHistory: true)
                             }
@@ -368,7 +375,7 @@ struct UsageOverview: View {
                         }
                         Spacer(minLength: 0)
                         if busy { ProgressView().controlSize(.mini) }
-                        else { Image(systemName: "chevron.forward").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary) }
+                        else { Image(systemName: "chevron.forward").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary) }
                     }
                     Group {
                         if let value {

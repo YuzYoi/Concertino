@@ -2,10 +2,52 @@ import AppKit
 import SwiftUI
 import ConcertinoCore
 
+extension AutoHandoffs {
+    // Keep an existing opt-in revocable when its desktop bridge goes offline.
+    // Never transfer it to a new project that reuses the same folder.
+    func switchTarget(path: String, connection: DesktopProjectConnection?) -> String? {
+        switch connection {
+        case .connected(let id): id
+        case .offline(let id), .update(let id), .available(let id), .recoverable(let id):
+            isEnabled(path: path, project: id) ? id : nil
+        case .missing, .conflict, nil: nil
+        }
+    }
+}
+
 /// The next useful step must belong to a project the user can actually open.
 enum HandoffSetup: Equatable {
     case ready, checking, needsSharedFolder
     case project(path: String, reason: String, agent: Agent? = nil)
+
+    struct Row: Identifiable {
+        let project: Project
+        let target: String?
+        let status: HandoffSetup
+        var id: String { project.path }
+    }
+
+    func rows(projects: [Project], connections: [String: DesktopProjectConnection],
+              links: [String: ProjectLinkStatus], auto: AutoHandoffs) -> [Row] {
+        projects.compactMap { project in
+            if let id = auto.switchTarget(path: project.path, connection: connections[project.path]) {
+                let status = Self(projects: [project], connections: connections, links: links)
+                return Row(project: project, target: id, status: status)
+            }
+            guard case .project(let path, _, _) = self, path == project.path else { return nil }
+            return Row(project: project, target: nil, status: self)
+        }
+    }
+
+    func description(in lang: AppLanguage) -> String {
+        switch self {
+        case .ready: lang.text("Connected")
+        case .checking: lang.text("Checking MCP configuration")
+        case .needsSharedFolder: lang.text("Open the same folder in Codex and Antigravity.")
+        case let .project(_, reason, agent):
+            [agent?.name, lang.text(reason)].compactMap { $0 }.joined(separator: " · ")
+        }
+    }
 
     init(projects: [Project], connections: [String: DesktopProjectConnection], links: [String: ProjectLinkStatus]) {
         let paths = projects.map(\.path)
@@ -89,6 +131,9 @@ struct LiveLoopsCard: View {
         let setup = HandoffSetup(projects: store.library.projects, connections: store.desktopConnections,
                                  links: store.projectLinks)
 
+        let projects = setup.rows(projects: store.library.projects, connections: store.desktopConnections,
+                                  links: store.projectLinks, auto: store.autoHandoffs)
+
         return SectionCard(accentTint: tint) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
@@ -109,28 +154,23 @@ struct LiveLoopsCard: View {
                     )
                 }
 
-                ForEach(store.library.projects) { project in
-                    if case let .connected(id) = store.desktopConnections[project.path] {
-                        handoffSwitch(for: project, id: id)
-                    }
+                ForEach(projects) { row in
+                    if row.target != nil || activeCount == 0 { projectRow(row) }
                 }
-
-                if items.isEmpty {
-                    setupHint(setup)
-                } else if activeCount > 0 {
+                if items.isEmpty && projects.isEmpty {
+                    Text(setup.description(in: lang)).font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if activeCount > 0 {
                     TimelineView(.periodic(from: .now, by: 1)) { clock in
                         rows(visible, at: clock.date)
                     }
-                } else {
+                } else if !items.isEmpty {
                     rows(visible, at: Date())
                 }
 
                 if hiddenCount > 0 {
                     ExpandListButton(expanded: $expanded, hiddenCount: hiddenCount)
-                }
-
-                if !items.isEmpty, activeCount == 0, case .project = setup {
-                    setupHint(setup)
                 }
             }
         }
@@ -138,70 +178,53 @@ struct LiveLoopsCard: View {
         .animation(reduceMotion ? nil : AppMotion.hover, value: setup)
     }
 
-    private func handoffSwitch(for project: Project, id: String) -> some View {
-        let path = project.path
-        let label = store.duplicateProjectNames.contains(project.name) ? displayPath(path) : project.name
-        let enabled = store.autoHandoffs.isEnabled(path: path, project: id)
-        let ready = store.projectLinks[path] == .connected && store.pendingConnections[path] == nil
-        return HStack(spacing: 7) {
-            Image(systemName: "folder").foregroundStyle(.secondary).accessibilityHidden(true)
-            Text(verbatim: label).lineLimit(1).truncationMode(.middle).help(displayPath(path))
-            Spacer(minLength: 6)
-            Toggle(isOn: Binding(
-                get: { enabled },
-                set: { store.setAutoHandoffs($0, path: path, project: id) }
-            )) {
-                Text(lang.text("Auto")).font(.callout).foregroundStyle(.secondary)
+    private func projectRow(_ row: HandoffSetup.Row) -> some View {
+        let path = row.project.path
+        let label = store.duplicateProjectNames.contains(row.project.name) ? displayPath(path) : row.project.name
+        let pending = store.pendingConnections[path]
+        let ready = row.status == .ready && pending == nil
+        let status = pending.map { lang.text($0.rawValue) } ?? row.status.description(in: lang)
+        return HStack(spacing: 10) {
+            Button { store.select(.project(path), recordHistory: true) } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "folder").foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 5) {
+                            Text(verbatim: label).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                            Image(systemName: "chevron.forward").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                        }
+                        HStack(spacing: 5) {
+                            Circle().fill(ready ? AppPalette.emerald : Color.secondary).frame(width: 6, height: 6)
+                            Text(verbatim: status).font(.subheadline).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
             }
-            .toggleStyle(.switch)
-            .controlSize(.mini)
-            .fixedSize()
-            .disabled(!ready && !enabled)
-            .accessibilityLabel(lang.text("Suggest reviews for %@", label))
-            .help(lang.text("Ask before sending a review to the other agent."))
-        }
-        .font(.callout)
-        .frame(minHeight: DesignTokens.sessionMetadataHeight)
-    }
+            .buttonStyle(DetailRowStyle())
+            .help(displayPath(path))
+            .accessibilityLabel(lang.text("Open project %@", label))
+            .accessibilityValue(status)
 
-    private func setupHint(_ setup: HandoffSetup) -> some View {
-        Group {
-            switch setup {
-            case .ready: EmptyView()
-            case .checking:
-                Text(lang.text("Checking MCP configuration"))
-            case .needsSharedFolder:
-                Text(lang.text("Open the same folder in Codex and Antigravity."))
-            case let .project(path, reason, agent):
-                let status = Text(verbatim: [agent?.name, lang.text(reason)].compactMap { $0 }.joined(separator: " · "))
-                let name = URL(fileURLWithPath: path).lastPathComponent
-                let label = store.duplicateProjectNames.contains(name) ? displayPath(path) : name
-                let openProject = Button { store.select(.project(path), recordHistory: true) } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "folder")
-                        Text(verbatim: label).lineLimit(1).truncationMode(.middle)
-                        Image(systemName: "chevron.forward").font(.caption2)
-                    }
-                    .fontWeight(.medium).foregroundStyle(Color.primary)
+            if let id = row.target {
+                let enabled = store.autoHandoffs.isEnabled(path: path, project: id)
+                Toggle(isOn: Binding(
+                    get: { enabled },
+                    set: { store.setAutoHandoffs($0, path: path, project: id) }
+                )) {
+                    Text(lang.text("Auto")).font(.callout).foregroundStyle(.secondary)
                 }
-                .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
-                .help(displayPath(path))
-                .accessibilityLabel(lang.text("Open project %@", label))
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 0) {
-                        status.fixedSize()
-                        Spacer(minLength: 8)
-                        openProject.fixedSize()
-                    }
-                    VStack(alignment: .leading, spacing: 6) {
-                        status
-                        openProject
-                    }
-                }
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .fixedSize()
+                .disabled(!ready && !enabled)
+                .accessibilityLabel(lang.text("Suggest reviews for %@", label))
+                .help(lang.text("Ask before sending a review to the other agent."))
             }
         }
-        .font(.callout).foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func rows(_ items: [ResolvedHandoff], at now: Date) -> some View {

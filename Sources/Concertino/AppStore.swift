@@ -44,8 +44,6 @@ final class AppStore: ObservableObject {
     private(set) var projectsByAgent: [Agent: [Project]] = [:]
     private(set) var recentSessionsByAgent: [Agent: [Session]] = [:]
     private(set) var duplicateProjectNames: Set<String> = []
-    private(set) var activeProjectSessionCounts: [String: Int] = [:]
-    private(set) var activeAgentProjectSessionCounts: [String: [Agent: Int]] = [:]
     private(set) var linkedSessionsByID: [String: [IndexedSessionPair]] = [:]
     private(set) var resolvedPairs: [IndexedSessionPair] = []
     @Published var route: Route? = .overview
@@ -98,6 +96,8 @@ final class AppStore: ObservableObject {
     @Published private(set) var activity: [Agent: TokenActivity] = [:]
     private(set) var combinedActivity: TokenActivity?
     private(set) var combinedUsage = CombinedUsage(Library())
+    @Published private(set) var startupUsage: CombinedUsage?
+    private let overviewCache: URL?
     private var readingActivity: Set<Agent> = []
     let index: LocalIndex
     private var pendingID: String?
@@ -118,7 +118,9 @@ final class AppStore: ObservableObject {
         let home = ProcessInfo.processInfo.environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
         let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
             .appendingPathComponent("io.github.idealstarry.concertino/activity-v1", isDirectory: true)
-        codexHome = home ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
+        let root = home ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
+        codexHome = root
+        overviewCache = cache.map { CombinedUsage.cacheURL(in: $0, codexHome: root) }
         index = LocalIndex(codexHome: codexHome, activityCacheDirectory: cache)
         profileAccents = Dictionary(uniqueKeysWithValues: ProfileAccent.Target.allCases.map {
             ($0, ProfileAccent.load(for: $0, from: defaults))
@@ -145,24 +147,11 @@ final class AppStore: ObservableObject {
         }
         projectsByAgent = byAgent
         recentSessionsByAgent = recent
-        let activeFilter = SessionFilter()
         var counts: [String: Int] = [:]
-        var activeAll: [String: Int] = [:]
-        var activePerAgent: [String: [Agent: Int]] = [:]
         for project in library.projects {
             counts[project.name, default: 0] += 1
-            var total = 0
-            var perAgent: [Agent: Int] = [:]
-            for session in project.sessions where activeFilter.matches(session) {
-                total += 1
-                perAgent[session.agent, default: 0] += 1
-            }
-            activeAll[project.path] = total
-            activePerAgent[project.path] = perAgent
         }
         duplicateProjectNames = Set(counts.compactMap { $0.value > 1 ? $0.key : nil })
-        activeProjectSessionCounts = activeAll
-        activeAgentProjectSessionCounts = activePerAgent
         rebuildPairCaches()
     }
 
@@ -181,13 +170,12 @@ final class AppStore: ObservableObject {
         linkedSessionsByID = linkedMap
     }
 
-    func activeSessionCount(in project: Project, agent: Agent? = nil) -> Int {
-        if let agent { return activeAgentProjectSessionCounts[project.path]?[agent] ?? 0 }
-        return activeProjectSessionCounts[project.path] ?? 0
+    func isProjectConnected(_ path: String) -> Bool {
+        projectLinks[path] == .connected && desktopConnections[path]?.isConnected == true && pendingConnections[path] == nil
     }
 
     var connectedProjectCount: Int {
-        library.projects.filter { projectLinks[$0.path] == .connected && desktopConnections[$0.path]?.isConnected == true }.count
+        library.projects.filter { isProjectConnected($0.path) }.count
     }
 
     private func readSessionLinks() {
@@ -272,6 +260,9 @@ final class AppStore: ObservableObject {
         guard !loading else { return }
         loading = true
         Task {
+            if !ready, let overviewCache {
+                startupUsage = await Task.detached { CombinedUsage.saved(at: overviewCache) }.value
+            }
             var snapshot = await index.scan()
             codexReport?.apply(to: &snapshot)
             if codexQuotaRefreshFailed, let failedAt = codexQuotaFailedAt,
@@ -279,19 +270,14 @@ final class AppStore: ObservableObject {
                 codexQuotaRefreshFailed = false
                 codexQuotaFailedAt = nil
             }
-            library = snapshot
+            applyScannedLibrary(snapshot)
+            if startupUsage != nil { startupUsage = nil }
+            if let overviewCache {
+                Task.detached(priority: .utility) { [combinedUsage] in combinedUsage.save(at: overviewCache) }
+            }
             let sessions = snapshot.sessions
             linkPreferences.perform({ SessionLinks.reconcile(sessions: sessions, in: $0) }) { [weak self = self] current in
                 self?.applySessionLinks(current)
-            }
-            if !trail.isEmpty {
-                let known = Set(library.sessions.map(\.id))
-                let surviving = trail.filter { known.contains($0) }
-                if trail != surviving { trail = surviving }
-                followOpenSession()
-            }
-            if trail.isEmpty, case .project(let path) = route, !library.projects.contains(where: { $0.path == path }) {
-                route = .profile(.codex)
             }
             ready = true
             loading = false
@@ -304,10 +290,38 @@ final class AppStore: ObservableObject {
             if rescan { reloadLibrary() }
         }
     }
-    func refreshFromUserAction(includeCodexQuota: Bool = true) {
+    func applyScannedLibrary(_ snapshot: Library) {
+        // The first row may be on screen without the user ever clicking it.
+        let reading = splitLayout && trail.isEmpty ? currentSplitSession : nil
+        library = snapshot
+        if let route, let reading, sessionsByID[reading.id] != nil,
+           visibleSessions(for: route).contains(where: { $0.id == reading.id }),
+           selectedSessions[route] != reading.id {
+            selectedSessions[route] = reading.id
+        }
+        let history = routeHistory.filter {
+            if case .project(let path) = $0 { return projectsByPath[path] != nil }
+            return true
+        }
+        if history != routeHistory { routeHistory = history }
+        if !trail.isEmpty {
+            let surviving = trail.filter { sessionsByID[$0] != nil }
+            if trail != surviving { trail = surviving }
+            if trail.isEmpty && returnToRouteAfterTrail {
+                returnToRouteAfterTrail = false
+                if let previous = routeHistory.popLast() { route = previous }
+            }
+            followOpenSession()
+        }
+        if trail.isEmpty, case .project(let path) = route, projectsByPath[path] == nil {
+            route = routeHistory.popLast() ?? .overview
+        }
+    }
+
+    func refreshFromUserAction(quotas: Set<Agent> = Set(Agent.allCases)) {
         refreshLocalRecords()
-        refreshGeminiQuota()
-        guard includeCodexQuota, !refreshingCodexQuota else { return }
+        if quotas.contains(.antigravity) { refreshGeminiQuota() }
+        guard quotas.contains(.codex), !refreshingCodexQuota else { return }
         refreshingCodexQuota = true
         Task {
             let report = await Task.detached(priority: .utility) { [codexHome] in
@@ -386,8 +400,7 @@ final class AppStore: ObservableObject {
 
     func setAutoHandoffs(_ enabled: Bool, path: String, project: String) {
         if enabled {
-            guard desktopConnections[path] == .connected(project), projectLinks[path] == .connected,
-                  pendingConnections[path] == nil else { return }
+            guard desktopConnections[path] == .connected(project), isProjectConnected(path) else { return }
         }
         do {
             try autoHandoffs.set(enabled, path: path, project: project, in: defaults)
@@ -462,25 +475,85 @@ final class AppStore: ObservableObject {
         return rows.first(where: { $0.id == id }) ?? rows.first
     }
 
-    func visibleSessions(for route: Route) -> [Session] {
+    private var currentSplitSession: Session? {
+        guard let route else { return nil }
+        return splitSelection(for: route, in: visibleSessions(for: route))
+    }
+
+    func sessionFilter(for route: Route) -> SessionFilter {
+        var filter = sessionFilters[route] ?? SessionFilter()
+        if case .project(let path) = route, let project = projectsByPath[path] {
+            if let agent = filter.agent, !project.agents.contains(agent) { filter.agent = nil }
+            if !project.agents.contains(.antigravity) { filter.includesAntigravityCLI = false }
+        }
+        return filter
+    }
+
+    private func listQuery(for route: Route) -> String {
+        (sessionSearches[route] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    struct SessionList {
+        enum EmptyReason { case filtered, noMatches, empty }
+        var rows: [Session] = []
+        var total = 0
+        var matching = 0
+        var emptyReason: EmptyReason {
+            if matching > 0 { return .filtered }
+            return total > 0 ? .noMatches : .empty
+        }
+
+        func summary(in language: AppLanguage) -> String {
+            guard rows.isEmpty else { return language.sessionCount(rows.count) }
+            switch emptyReason {
+            case .filtered: return language.text("Hidden by filters")
+            case .noMatches: return language.text("No matching results")
+            case .empty: return language.text("No sessions yet")
+            }
+        }
+
+        func filterHint(in language: AppLanguage) -> String {
+            guard total > rows.count else { return language.text("Filter") }
+            return language.text("%@ shown of %@ total, including archived sessions and subagents",
+                                 language.number(rows.count), language.number(total))
+        }
+    }
+
+    func sessionList(for route: Route) -> SessionList {
+        var list = SessionList()
         let project: Project?
         switch route {
         case .project(let path):
-            guard let found = projectsByPath[path] else { return [] }
+            guard let found = projectsByPath[path] else { return list }
             project = found
         case .chats:
             project = nil
         default:
-            return []
+            return list
         }
-        var criteria = sessionFilters[route] ?? SessionFilter()
-        let agents = Agent.allCases.filter { project?.agents.contains($0) ?? true }
-        if let agent = criteria.agent, !agents.contains(agent) { criteria.agent = nil }
-        let query = sessionSearches[route] ?? ""
-        return (project?.sessions ?? library.sessions).filter { s in
-            (project != nil || s.isProjectless) && criteria.matches(s)
-                && (query.isEmpty || s.title.localizedCaseInsensitiveContains(query) || s.uuid.localizedCaseInsensitiveContains(query))
+        let criteria = sessionFilter(for: route)
+        let query = listQuery(for: route)
+        for s in project?.sessions ?? library.sessions where project != nil || s.isProjectless {
+            list.total += 1
+            guard query.isEmpty || s.title.localizedCaseInsensitiveContains(query)
+                    || s.uuid.localizedCaseInsensitiveContains(query) else { continue }
+            list.matching += 1
+            if criteria.matches(s) { list.rows.append(s) }
         }
+        return list
+    }
+
+    func visibleSessions(for route: Route) -> [Session] { sessionList(for: route).rows }
+
+    func showAllSessions(for route: Route) {
+        var all = SessionFilter(includesAntigravityCLI: true)
+        all.status = .all
+        all.includesSubagents = true
+        sessionFilters[route] = all
+    }
+
+    func resetSessionFilter(for route: Route) {
+        sessionFilters[route] = nil
     }
 
     private func restorePreviousSession() {
@@ -490,6 +563,7 @@ final class AppStore: ObservableObject {
     }
 
     func syncSplitSelection(isSplit: Bool) {
+        let wasSplit = splitLayout
         splitLayout = isSplit
         guard let route else { return }
         switch route {
@@ -502,8 +576,7 @@ final class AppStore: ObservableObject {
                 selectedSessions[route] = id
                 trail.removeAll()
             }
-        } else if trail.isEmpty, let id = selectedSessions[route],
-                  let session = visibleSessions(for: route).first(where: { $0.id == id }) {
+        } else if wasSplit, trail.isEmpty, let session = currentSplitSession {
             show(session)
         }
     }
@@ -530,14 +603,25 @@ final class AppStore: ObservableObject {
             if loading { linkRefreshPending = true } else { reloadLibrary() }
         }
     }
-    func openInLibrary(_ id: String) {
+    func openSearchResult(_ session: Session) {
+        if !trail.isEmpty {
+            show(session)
+        } else if splitLayout, let current = currentSplitSession {
+            if session.id != current.id { showLinked(session, from: current) }
+        } else {
+            openInLibrary(session.id, rememberRoute: true)
+        }
+    }
+
+    func openInLibrary(_ id: String, rememberRoute: Bool = false) {
         guard let session = sessionsByID[id] else {
             alert = Self.missingSession
             return
         }
-        let fromOverview = route == .overview && trail.isEmpty
-        select(location(of: session), recordHistory: fromOverview)
-        returnToRouteAfterTrail = fromOverview
+        let owner = location(of: session)
+        let remember = (rememberRoute || route == .overview) && trail.isEmpty && route != owner && route != nil
+        if owner != route || !rememberRoute { select(owner, recordHistory: remember) }
+        returnToRouteAfterTrail = remember
         show(session)
     }
     func copy(_ text: String, feedback: String) {
@@ -579,12 +663,13 @@ final class AppStore: ObservableObject {
         return linkedSessionsByID[session.id] ?? []
     }
     func usesCachedQuota(for agent: Agent) -> Bool {
-        agent == .antigravity ? !geminiReportIsLive : codexQuotaRefreshFailed
+        agent == .antigravity ? !geminiReportIsLive : codexQuotaRefreshFailed || startupUsage != nil
     }
 
     func readings(for agent: Agent, at date: Date, in snapshot: Library? = nil) -> [Quota] {
         var latest: [String: Quota] = [:]
-        var recorded = (snapshot ?? library).profiles[agent]?.quotas ?? []
+        var recorded = (snapshot ?? library).profiles[agent]?.quotas
+            ?? (snapshot == nil ? startupUsage?.entries.first(where: { $0.id == agent })?.quotas : nil) ?? []
         if agent == .antigravity {
             recorded = (geminiReport ?? (recorded + savedAntigravityQuotas)).filter {
                 Quota.isGeminiGroup($0.group) && [300, 10080].contains($0.minutes)

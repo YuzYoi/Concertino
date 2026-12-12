@@ -1,20 +1,40 @@
 import Darwin
 import Foundation
+import zlib
 
 private let eventMarker = Data("event_msg".utf8)
-private let usageMarker = Data("token_count".utf8)
 private let metaMarker = Data("session_meta".utf8)
 
+private extension Data {
+    func containsMarker(_ marker: StaticString) -> Bool {
+        withUnsafeBytes { bytes in
+            guard let base = bytes.baseAddress else { return false }
+            return memmem(base, bytes.count, marker.utf8Start, marker.utf8CodeUnitCount) != nil
+        }
+    }
+}
+
 private final class TimestampReader {
-    let fractional = ISO8601DateFormatter()
-    let whole = ISO8601DateFormatter()
-    init() { fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds] }
-    func read(_ string: String) -> Date? { fractional.date(from: string) ?? whole.date(from: string) }
+    private let iso = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private lazy var fractional: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    private lazy var whole = ISO8601DateFormatter()
+
+    func read(_ string: String) -> Date? {
+        if string.utf8.count == 24, string.hasSuffix("Z"), let date = try? iso.parse(string) {
+            // Keep the same epoch-millisecond rounding as existing event caches.
+            return Date(timeIntervalSince1970: (date.timeIntervalSince1970 * 1000).rounded() / 1000)
+        }
+        return fractional.date(from: string) ?? whole.date(from: string)
+    }
 }
 
 // Reads one JSONL record at a time, including Codex's compressed archives.
 // Returning false lets the metadata reader stop immediately after the header.
-private func readLines(_ url: URL, _ visit: (Data) -> Bool) throws {
+private func readLines(_ url: URL, prepare: ((Int32) -> Void)? = nil, _ visit: (Data) -> Bool) throws {
     let file = open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
     guard file >= 0 else { throw SourceError.unavailable("The session file could not be opened.") }
     defer { close(file) }
@@ -23,6 +43,7 @@ private func readLines(_ url: URL, _ visit: (Data) -> Bool) throws {
         throw SourceError.unavailable("The session file is not a regular file.")
     }
     if url.pathExtension != "zst" {
+        prepare?(file)
         _ = try readJSONLines(file, waitsForOutput: false, visit)
         return
     }
@@ -37,33 +58,30 @@ private func readLines(_ url: URL, _ visit: (Data) -> Bool) throws {
     process.standardInput = FileHandle(fileDescriptor: file, closeOnDealloc: false)
     process.standardOutput = pipe
     process.standardError = FileHandle.nullDevice
+    let exited = DispatchSemaphore(value: 0)
+    process.terminationHandler = { _ in exited.signal() }
     try process.run()
     defer {
         try? output.close()
         if process.isRunning {
             process.terminate()
-            if !waitForRolloutReader(process, seconds: 0.25) { kill(process.processIdentifier, SIGKILL) }
+            if exited.wait(timeout: .now() + 0.25) == .timedOut, process.isRunning { kill(process.processIdentifier, SIGKILL) }
         }
     }
     if try readJSONLines(output.fileDescriptor, waitsForOutput: true, visit) {
-        guard waitForRolloutReader(process, seconds: 2), process.terminationStatus == 0 else {
+        guard exited.wait(timeout: .now() + 2) == .success, process.terminationStatus == 0 else {
             throw SourceError.unavailable("The compressed session could not be read.")
         }
     }
 }
 
-private func waitForRolloutReader(_ process: Process, seconds: TimeInterval) -> Bool {
-    let clock = ProcessInfo.processInfo
-    let deadline = clock.systemUptime + seconds
-    while process.isRunning, clock.systemUptime < deadline { Thread.sleep(forTimeInterval: 0.01) }
-    return !process.isRunning
-}
-
 private func readJSONLines(_ fd: Int32, waitsForOutput: Bool, _ visit: (Data) -> Bool) throws -> Bool {
     let maximum = 64 * 1024 * 1024
     let chunkSize = 64 * 1024
-    var buffer = [UInt8](repeating: 0, count: chunkSize)
-    var remainder = Data()
+    var buffer = Data(count: chunkSize)
+    // Keep a partial line at the front. Grow only for a long record, and never
+    // search its previous chunks again. The buffer always has at least 64 KiB.
+    var filled = 0
     while true {
         if waitsForOutput {
             var input = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
@@ -71,26 +89,30 @@ private func readJSONLines(_ fd: Int32, waitsForOutput: Bool, _ visit: (Data) ->
             if ready < 0, errno == EINTR { continue }
             guard ready > 0 else { throw SourceError.unavailable("The compressed session stopped producing output.") }
         }
-        let count = Darwin.read(fd, &buffer, chunkSize)
+        if filled == buffer.count { buffer.count = min(buffer.count * 2, maximum + 1) }
+        let count = buffer.withUnsafeMutableBytes {
+            Darwin.read(fd, $0.baseAddress! + filled, min(chunkSize, $0.count - filled))
+        }
         if count < 0, errno == EINTR { continue }
         guard count >= 0 else { throw SourceError.unavailable("Reading the session file was interrupted.") }
-        if count == 0 { return remainder.isEmpty || visit(remainder) }
-        let chunk = Data(buffer.prefix(count))
-        var start = chunk.startIndex
-        while let newline = chunk[start...].firstIndex(of: 10) {
-            let line = chunk[start...newline]
-            if remainder.isEmpty {
-                if !visit(line) { return false }
-            } else {
-                guard remainder.count + line.count <= maximum else { throw SourceError.unavailable("A session record is too large to read.") }
-                remainder.append(line)
-                if !visit(remainder) { return false }
-                remainder.removeAll(keepingCapacity: true)
-            }
+        if count == 0 { return filled == 0 || visit(buffer.prefix(filled)) }
+        let end = filled + count
+        guard end <= maximum else { throw SourceError.unavailable("A session record is too large to read.") }
+        var start = 0, search = filled
+        while let newline = buffer.withUnsafeBytes({ bytes -> Int? in
+            guard let base = bytes.baseAddress, let match = memchr(base + search, 10, end - search) else { return nil }
+            return base.distance(to: UnsafeRawPointer(match))
+        }) {
+            if !visit(buffer[start...newline]) { return false }
             start = newline + 1
+            search = start
         }
-        guard remainder.count + chunk.count - start <= maximum else { throw SourceError.unavailable("A session record is too large to read.") }
-        remainder.append(chunk[start...])
+        filled = end - start
+        if start > 0, filled > 0 {
+            buffer.withUnsafeMutableBytes { bytes in
+                _ = memmove(bytes.baseAddress!, bytes.baseAddress! + start, filled)
+            }
+        }
     }
 }
 
@@ -152,7 +174,14 @@ enum CodexSource {
         let state = dbs.filter { $0.lastPathComponent.range(of: #"^state_\d+\.sqlite$"#, options: .regularExpression) != nil }
             .sorted { $0.lastPathComponent.compare($1.lastPathComponent, options: .numeric) == .orderedDescending }.first
         var indexed: Set<String> = []
-        var indexedFiles: Set<URL> = []
+        var indexedFiles: Set<String> = []
+        var resolvedRoots: [String: String] = [:]
+        func resolve(_ path: String) -> String? {
+            if let known = resolvedRoots[path] { return known }
+            let value = canonicalRoot(path)
+            resolvedRoots[path] = value
+            return value
+        }
         var missingRollouts: [String: Int] = [:]
         var hasProjectRegistry = false
         var projectPaths: [String: [String]] = [:]
@@ -226,20 +255,24 @@ enum CodexSource {
                 try db.rows("SELECT id, \(title), cwd, created_at, updated_at, rollout_path, \(archived), source, \(kind), \(project), \(parent) FROM threads") { r in
                     guard let uuid = UUID(uuidString: r.string(0))?.uuidString.lowercased() else { return }
                     indexed.insert(uuid)
-                    var file = URL(fileURLWithPath: r.string(5))
-                    if file.pathExtension == "jsonl", !fm.fileExists(atPath: file.path),
-                       fm.fileExists(atPath: file.path + ".zst") { file = file.appendingPathExtension("zst") }
-                    indexedFiles.insert(file.standardizedFileURL)
+                    var path = r.string(5)
+                    var exists = fm.fileExists(atPath: path)
+                    if !exists, path.hasSuffix(".jsonl"), fm.fileExists(atPath: path + ".zst") {
+                        path += ".zst"
+                        exists = true
+                    }
+                    indexedFiles.insert(path)
                     // Automated approval reviews are internal system threads, separate from Agent conversations.
                     guard r.string(8) != "guardian_review" else { return }
+                    let file = URL(fileURLWithPath: path, isDirectory: false)
                     let isSideChat = hasAttachmentColumn ? !r.string(10).isEmpty
                         : (try? metadata(in: file)?["attached_thread"] as? Bool) == true
-                    let cwd = canonicalRoot(r.string(2))
+                    let cwd = resolve(r.string(2))
                     let isProjectless = isChat(uuid, cwd: cwd, project: r.string(9), kind: r.string(8)) {
                         try? metadata(in: file)
                     }
                     let roots = isProjectless ? [] : sessionRoots(uuid, project: r.string(9), cwd: cwd)
-                    if !fm.fileExists(atPath: file.path) { missingRollouts[uuid] = index.sessions.count }
+                    if !exists { missingRollouts[uuid] = index.sessions.count }
                     index.sessions.append(Session(agent: .codex, uuid: uuid, title: titleOrFallback(r.string(1)),
                         roots: roots, created: date(r.number(3)), updated: date(r.number(4)), archived: r.number(6) != 0,
                         isChild: r.string(8) == "subagent" || r.string(7).contains("\"subagent\""),
@@ -256,12 +289,13 @@ enum CodexSource {
         lazy var titles = readTitles(root.appendingPathComponent("session_index.jsonl"))
         for dir in ["sessions", "archived_sessions"] {
             let folder = root.appendingPathComponent(dir)
-            guard fm.fileExists(atPath: folder.path), let files = fm.enumerator(at: folder, includingPropertiesForKeys: [.contentModificationDateKey], options: .skipsHiddenFiles) else { continue }
+            guard fm.fileExists(atPath: folder.path), let files = fm.enumerator(at: folder, includingPropertiesForKeys: [], options: .skipsHiddenFiles) else { continue }
             index.available = true
             for case let file as URL in files {
+                guard !indexedFiles.contains(file.path) else { continue }
                 var stem = file
                 if stem.pathExtension == "zst" { stem.deletePathExtension() }
-                guard stem.pathExtension == "jsonl", !indexedFiles.contains(file.standardizedFileURL) else { continue }
+                guard stem.pathExtension == "jsonl" else { continue }
                 do {
                     guard let meta = try metadata(in: file), meta["thread_source"] as? String != "guardian_review" else { continue }
                     // Desktop rollout names can append another UUID after the thread ID.
@@ -279,7 +313,7 @@ enum CodexSource {
                     let created = TimestampReader().read(meta["timestamp"] as? String ?? "")
                     let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
                     // The desktop can retain both a marker and a rollout after removing the thread from its index.
-                    let cwd = canonicalRoot(meta["cwd"] as? String ?? "")
+                    let cwd = resolve(meta["cwd"] as? String ?? "")
                     let project = meta["project_id"] as? String ?? ""
                     let isProjectless = state == nil && isChat(id, cwd: cwd, project: project,
                                                                kind: meta["thread_source"] as? String ?? "") { meta }
@@ -322,20 +356,52 @@ enum CodexSource {
         return result
     }
 
-    static func usage(in session: Session) throws -> Metering {
-        let clock = TimestampReader()
-        let turnContextMarker = Data("\"turn_context\"".utf8)
-        var meter = Metering(), previous: Int?, currentModel: String?
+    // A growing file can also be a rewritten history. Verify the old bytes on
+    // the same descriptor before skipping them, without saving any chat text.
+    struct Cursor: Codable, Sendable {
+        var previous: Int?
         var pendingTokens = 0
-        try readLines(session.sourceFile) { line in
-            if line.range(of: turnContextMarker) != nil,
+        var currentModel: String?
+        var checksum: uLong = 0
+
+        func resume(_ fd: Int32, after size: Int) -> Bool {
+            guard size > 0 else { return false }
+            var buffer = [UInt8](repeating: 0, count: min(size, 512 * 1024))
+            var offset = 0, sum: uLong = 0
+            while offset < size {
+                let n = pread(fd, &buffer, min(size - offset, buffer.count), off_t(offset))
+                guard n > 0 else { return false }
+                sum = crc32(sum, buffer, uInt(n))
+                offset += n
+            }
+            return sum == checksum && lseek(fd, off_t(size), SEEK_SET) == size
+        }
+    }
+
+    static func usage(in session: Session, prior: (meter: Metering, size: Int)? = nil) throws -> Metering {
+        let clock = TimestampReader()
+        let plain = session.sourceFile.pathExtension == "jsonl"
+        var meter = Metering(), cursor = Cursor(), complete = false
+        try readLines(session.sourceFile, prepare: { fd in
+            if plain, let prior, let saved = prior.meter.cursor, saved.resume(fd, after: prior.size) {
+                meter = prior.meter
+                cursor = saved
+            }
+        }) { line in
+            if plain {
+                complete = line.last == 10
+                cursor.checksum = line.withUnsafeBytes {
+                    crc32(cursor.checksum, $0.bindMemory(to: UInt8.self).baseAddress, uInt($0.count))
+                }
+            }
+            if line.containsMarker("\"turn_context\""),
                let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                obj["type"] as? String == "turn_context" {
-                currentModel = (obj["payload"] as? [String: Any])?["model"] as? String
+                cursor.currentModel = (obj["payload"] as? [String: Any])?["model"] as? String
                 return true
             }
             // The payload can precede either type field and be longer than any fixed prefix.
-            guard line.range(of: usageMarker) != nil, line.range(of: eventMarker) != nil,
+            guard line.containsMarker("\"token_count\""), line.containsMarker("\"event_msg\""),
                   let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any], obj["type"] as? String == "event_msg",
                   let payload = obj["payload"] as? [String: Any], payload["type"] as? String == "token_count" else { return true }
             let info = payload["info"] as? [String: Any]
@@ -347,19 +413,19 @@ enum CodexSource {
             if let total {
                 // Only a drop below the last reported total is a reset. An
                 // incremental-only event may precede a repeated or lagging total.
-                if let previous, total < previous {
-                    pendingTokens = 0
-                } else if previous != nil || pendingTokens > 0 {
-                    let advance = total - (previous ?? 0)
-                    let uncounted = max(0, advance - pendingTokens)
+                if let previous = cursor.previous, total < previous {
+                    cursor.pendingTokens = 0
+                } else if cursor.previous != nil || cursor.pendingTokens > 0 {
+                    let advance = total - (cursor.previous ?? 0)
+                    let uncounted = max(0, advance - cursor.pendingTokens)
                     // The first total may include tokens inherited from a fork.
-                    delta = previous == nil ? min(delta, uncounted) : uncounted
-                    pendingTokens = max(0, pendingTokens - advance)
+                    delta = cursor.previous == nil ? min(delta, uncounted) : uncounted
+                    cursor.pendingTokens = max(0, cursor.pendingTokens - advance)
                 }
-                previous = total
+                cursor.previous = total
             } else if let last {
-                let sum = pendingTokens.addingReportingOverflow(last)
-                pendingTokens = sum.overflow ? .max : sum.partialValue
+                let sum = cursor.pendingTokens.addingReportingOverflow(last)
+                cursor.pendingTokens = sum.overflow ? .max : sum.partialValue
             }
             guard let stamp = obj["timestamp"] as? String, let at = clock.read(stamp) else {
                 meter.unattributed += max(0, delta)
@@ -380,7 +446,7 @@ enum CodexSource {
                 }
                 meter.events.append(UsageEvent(
                     date: at, tokens: delta, requestID: key,
-                    inputTokens: newInput, cachedTokens: cached, outputTokens: output, model: currentModel
+                    inputTokens: newInput, cachedTokens: cached, outputTokens: output, model: cursor.currentModel
                 ))
             }
             if let limits = payload["rate_limits"] as? [String: Any],
@@ -397,6 +463,8 @@ enum CodexSource {
             }
             return true
         }
+        // An unterminated final line may be completed by the next write.
+        meter.cursor = complete ? cursor : nil
         return meter
     }
 

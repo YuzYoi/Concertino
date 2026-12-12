@@ -654,6 +654,35 @@ private enum LibraryChecks {
             try check(refreshed.events == counted.events, "repair cached mixed counters without a source edit")
         }
 
+        // Compare every incremental path with a clean parse. Include a cumulative
+        // reset, pending deltas, an interrupted final line and an in-place edit.
+        func verify(_ text: String, complete: Bool) throws -> Metering {
+            try Data(text.utf8).write(to: source)
+            guard let current = UsageFileStamp(source) else { throw CheckFailed("missing log") }
+            let cached = try cache.read(session, stamp: current)
+            let full = try CodexSource.usage(in: session)
+            try check(cached.events == full.events && cached.quotas == full.quotas &&
+                      cached.unattributed == full.unattributed && (cached.cursor != nil) == complete,
+                      "resuming a changed log lost events or kept an unfinished line")
+            return cached
+        }
+        let block = String(repeating: "x", count: 530_000)
+        let prefix = [lines[0], #"{"type":"note","body":"\#(block)"}"#, counters[0], counters[1]]
+            .joined(separator: "\n") + "\n"
+        let initial = try verify(prefix, complete: true)
+        let extended = prefix + counters.dropFirst(2).joined(separator: "\n") + "\n"
+        let resumed = try verify(extended, complete: true)
+        try check(initial.cursor?.pendingTokens == 10 && resumed.events == counted.events,
+                  "an append must retain model and token baselines")
+        let last = usage(130, cache: "")
+        _ = try verify(extended + last.dropLast(3), complete: false)
+        _ = try verify(extended + last + "\n", complete: true)
+        let replaced = extended.replacingOccurrences(of: "gpt-6.2-sol", with: "gpt-6.3-astra") + last + "\n{}\n"
+        let rewritten = try verify(replaced, complete: true)
+        try check(rewritten.events.first?.model == "gpt-6.3-astra", "a longer rewrite must invalidate the old prefix")
+        let short = try verify(counters[0] + "\n", complete: true)
+        try check(short.events.count == 1 && short.events[0].model == nil, "truncation leaked previous usage")
+
         let firstDelta = #"{"type":"event_msg","timestamp":"\#(stamp)","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":100}}}}"#
         let firstTotal = #"{"type":"event_msg","timestamp":"\#(stamp)","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":110}}}}"#
         try [firstDelta, firstTotal].joined(separator: "\n").write(to: source, atomically: true, encoding: .utf8)
@@ -750,11 +779,11 @@ private enum LibraryChecks {
         let didAbort = try CodexSource.recordedInterruption(in: session, turn: "fixture")
         try check(didAbort && profile.events.map(\.tokens) == [8210] && Set(profile.quotas.map(\.minutes)) == [300, 10080],
                   "decode late JSON fields in token_count and interruption events")
-        let week = now.addingTimeInterval(-7 * 86400)
+        let week = TokenActivity.lastSevenDays(through: now)[0]
         try check(profile.tokens(since: today, through: now, includingStart: true) == 0 &&
                   !profile.hasIncompleteUsage(since: today, through: now, includingStart: true) &&
-                  profile.tokens(since: week, through: now) == 8210 &&
-                  profile.hasIncompleteUsage(since: week, through: now),
+                  profile.tokens(since: week, through: now, includingStart: true) == 8210 &&
+                  profile.hasIncompleteUsage(since: week, through: now, includingStart: true),
                   "distinguish a verified zero today from a partial weekly total")
 
         struct LegacyActivityRecord: Encodable {
@@ -879,7 +908,9 @@ private enum LibraryChecks {
         }
         let limits = #"{"type":"token_count","info":null,"rate_limits":{"limit_id":"codex","primary":{"window_minutes":10080,"used_percent":19,"resets_at":1750001000}}}"#
         let bothWindows = #"{"type":"token_count","rate_limits":{"primary":{"window_minutes":300,"used_percent":0},"secondary":{"window_minutes":10080,"used_percent":18}}}"#
-        let log = [meter(-700000, total: 100, last: 100), meter(-500000, total: 160, last: 60),
+        let weekStart = TokenActivity.lastSevenDays(through: now)[0]
+        let cutoff = Int(weekStart.timeIntervalSince(now))
+        let log = [meter(cutoff - 1, total: 100, last: 100), meter(cutoff, total: 160, last: 60),
                    meter(-18000, total: 180, last: 20), meter(-3600, total: 205, last: 25),
                    meter(-3500, total: 205, last: 25), line(-3450, bothWindows), line(-3400, limits),
                    line(-3300, #"{"type":"user_message","message":"question"}"#),
@@ -1026,7 +1057,9 @@ private enum LibraryChecks {
         try check(allFilter.matches(execRun), "headless codex exec runs remain visible in All sessions")
         guard let cp = library.profiles[.codex], let ap = library.profiles[.antigravity] else { throw CheckFailed("two profiles") }
         try check(cp.tokens(since: now.addingTimeInterval(-18000), through: now) == 25, "duplicate counters and exact boundary")
-        try check(cp.tokens(since: now.addingTimeInterval(-604800), through: now) == 105, "weekly delta excludes baseline and future events")
+        try check(cp.tokens(since: weekStart, through: now, includingStart: true) == 105 &&
+                  cp.recordedWeekTokens == 105 && cp.apiEstimate.unpricedTokens == 105 && cp.hourlyTokens.reduce(0, +) == 105,
+                  "activity, projects and pricing include the first midnight and exclude the prior second and future events")
         try check(cp.quotas.count == 1 && cp.quotas[0].minutes == 10080 && cp.quotas[0].usedPercent == 19, "weekly primary is weekly")
         try check(ap.events.count == 1 && ap.events[0].tokens == 155, "model request duplication and token components")
         try check(ap.quotas.isEmpty && ap.available, "tokens do not imply quota")
@@ -1046,7 +1079,7 @@ private enum LibraryChecks {
                   (try? SessionLinkReader.read("concertino://session/antigravity/" + one, home: home)) == nil,
                   "reject invalid links and offsets without substituting another agent's session")
         let antigravityDays = await scanner.tokenActivity(for: .antigravity, in: library)
-        let earlyDay = Calendar.current.startOfDay(for: now.addingTimeInterval(-700000))
+        let earlyDay = Calendar.current.startOfDay(for: weekStart.addingTimeInterval(-1))
         try check(codexDays.tokens[earlyDay] == 100 && codexDays.tokens.values.reduce(0, +) == 205,
                   "calendar includes usage before the seven-day cutoff, skips future events and repeated counters")
         try check(antigravityDays.tokens.values.reduce(0, +) == 155 && !antigravityDays.isLoading,
@@ -1066,7 +1099,7 @@ private enum LibraryChecks {
         let archiveCache = home.appendingPathComponent("daily-cache")
         let historyIndex = LocalIndex(home: home, activityCacheDirectory: archiveCache)
         let archived = await historyIndex.tokenActivity(for: .codex, in: shifted)
-        try check(archived.tokens.values.reduce(0, +) == 215, "read sessions last updated outside the rolling week")
+        try check(archived.tokens.values.reduce(0, +) == 215, "read sessions last updated before the seven calendar days")
         try check((try? fm.contentsOfDirectory(atPath: archiveCache.path).count) == 1, "persist usage metadata for old logs")
         let reopened = LocalIndex(home: home, activityCacheDirectory: archiveCache)
         let cached = await reopened.tokenActivity(for: .codex, in: shifted)
@@ -2087,7 +2120,11 @@ private enum LibraryChecks {
             guard let profile = library.profiles[agent], profile.available,
                   let session = library.sessions.first(where: { $0.agent == agent && !$0.isChild }) else { throw CheckFailed("missing local adapter \(agent)") }
             let messages = try LocalIndex.messages(for: session)
-            let week = profile.tokens(since: library.refreshed.addingTimeInterval(-604800), through: library.refreshed)
+            let week = profile.tokens(since: TokenActivity.lastSevenDays(through: library.refreshed)[0],
+                                      through: library.refreshed, includingStart: true)
+            try check(week == profile.recordedWeekTokens &&
+                      week == profile.apiEstimate.lines.map(\.tokens).reduce(0, +) + profile.apiEstimate.unpricedTokens,
+                      "all local usage and pricing buckets agree")
             let today = profile.tokens(since: Calendar.current.startOfDay(for: library.refreshed),
                                        through: library.refreshed, includingStart: true)
             print("\(agent.rawValue): \(profile.sessions) conversations, \(profile.events.count) usage events, today=\(today), 7d=\(week), quota windows=\(profile.quotas.map(\.minutes)), transcript messages=\(messages.count), warnings=\(profile.issues.count)")

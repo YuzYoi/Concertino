@@ -2,6 +2,7 @@ import SwiftUI
 import ConcertinoCore
 
 struct ProfileView: View {
+    @Environment(\.self) private var environment
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let agent: Agent
@@ -19,7 +20,7 @@ struct ProfileView: View {
         DetailScrollView {
             if let profile = store.library.profiles[agent] {
                 let now = store.library.refreshed
-                let tint = store.profileColor(for: agent)
+                let tint = store.profileColor(for: agent).chartTint(in: environment)
                 let projects = store.projectsByAgent[agent] ?? []
                 let recent = store.recentSessionsByAgent[agent] ?? []
 
@@ -35,7 +36,7 @@ struct ProfileView: View {
 
                     // Row 1: Token rhythm and remaining quota
                     bentoRow {
-                        tokenMetricsCard(profile, now: now, tint: tint)
+                        tokenMetricsCard(now: now, tint: tint)
                     } right: {
                         usageWindowsCard(tint: tint)
                     }
@@ -124,24 +125,24 @@ struct ProfileView: View {
 
     // MARK: - Row 1: Today/7d and remaining quota
 
-    private func tokenMetricsCard(_ profile: Profile, now: Date, tint: Color) -> some View {
+    private func tokenMetricsCard(now: Date, tint: Color) -> some View {
         SectionCard(accentTint: tint) {
+            let entry = store.combinedUsage.entries.first { $0.id == agent }
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 18) {
-                    metric(profile, label: "Today", since: Calendar.current.startOfDay(for: now),
-                           through: now, includingStart: true)
+                    metric(entry?.today, label: "Today", since: Calendar.current.startOfDay(for: now), through: now)
                     Hairline(axis: .vertical).frame(height: 42)
-                    metric(profile, label: "Last 7 Days", since: now.addingTimeInterval(-7 * 86_400), through: now)
+                    metric(entry?.week, label: "Last 7 Days", since: store.combinedUsage.period.lowerBound, through: now)
                 }
 
                 // Anchor the chart to the totals even when the adjacent forecast wraps.
                 SevenDayBarChart(
-                    activity: store.activity[agent], tint: tint, barWidth: nil,
+                    intervals: entry?.intervals ?? [], tint: tint, barWidth: nil,
                     maxHeight: twoColumns ? 66 : 48, spacing: 8, showDayLabels: true, interactive: true
                 )
                 .padding(.top, 12)
                 Spacer(minLength: 0)
-                if let entry = store.combinedUsage.entries.first(where: { $0.id == agent }) {
+                if let entry {
                     Hairline()
                     HStack(spacing: 6) {
                         Text(lang.text("7-day API equivalent"))
@@ -316,7 +317,7 @@ struct ProfileView: View {
                             let project = bucket.path.flatMap { store.projectsByPath[$0] }
                             let name = bucket.path.map { project?.name ?? URL(fileURLWithPath: $0).lastPathComponent }
                                 ?? lang.text(bucket == .chats ? "Chats" : "Unidentified")
-                            let connected = bucket.path.flatMap { store.projectLinks[$0] } == .connected
+                            let connected = bucket.path.map(store.isProjectConnected) ?? false
                             Button {
                                 if bucket == .chats { store.select(.chats, recordHistory: true) }
                                 else if let project { store.select(.project(project.path), recordHistory: true) }
@@ -550,7 +551,7 @@ struct ProfileView: View {
                 }
                 Spacer(minLength: 6)
                 Text(lang.timestamp(session.updated)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                Image(systemName: "chevron.forward").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
+                Image(systemName: "chevron.forward").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
@@ -610,11 +611,11 @@ struct ProfileView: View {
     }
 
     static func emptyWeeklyUsageKey(_ profile: Profile, through now: Date, breakdown: Bool) -> String {
-        let since = now.addingTimeInterval(-7 * 86_400)
-        if breakdown && profile.tokens(since: since, through: now) > 0 {
+        let since = TokenActivity.lastSevenDays(through: now)[0]
+        if breakdown && profile.tokens(since: since, through: now, includingStart: true) > 0 {
             return "Token breakdown unavailable"
         }
-        if profile.hasIncompleteUsage(since: since, through: now) {
+        if profile.hasIncompleteUsage(since: since, through: now, includingStart: true) {
             return "Usage unavailable"
         }
         return "No usage in the last 7 days"
@@ -643,9 +644,8 @@ struct ProfileView: View {
         }
     }
 
-    private func metric(_ profile: Profile, label: String, since start: Date, through now: Date,
-                        includingStart: Bool = false) -> some View {
-        let reading = WindowUsage(profile, since: start, through: now, includingStart: includingStart)
+    private func metric(_ value: WindowUsage?, label: String, since start: Date, through now: Date) -> some View {
+        let reading = value ?? WindowUsage(combining: [])
         let usage = reading.description(in: lang)
 
         return VStack(alignment: .leading, spacing: 5) {
@@ -664,7 +664,7 @@ struct ProfileView: View {
             .frame(minHeight: 30, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .help(reading.unavailable ? lang.text("No local records for this window") : "\(usage) · \(lang.timestamp(start)) – \(lang.timestamp(now))")
+        .help(reading.unavailable ? lang.text("No local records for this window") : "\(usage) · \(lang.usageDates(start...now))")
         .accessibilityElement(children: .ignore).accessibilityLabel(lang.text("%@ usage", lang.text(label)))
         .accessibilityValue(usage)
     }

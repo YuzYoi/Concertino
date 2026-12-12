@@ -84,6 +84,11 @@ public struct TokenActivity: Sendable {
         dates.insert(contentsOf: (-count..<0).map { Self.day($0, from: first, in: calendar) }, at: 0)
     }
 
+    /// Seven local midnights, oldest first. The last day is today, even at midnight.
+    public static func lastSevenDays(through date: Date, calendar: Calendar = .current) -> [Date] {
+        (-6...0).map { day($0, from: date, in: calendar) }
+    }
+
     private static func day(_ offset: Int, from date: Date, in calendar: Calendar) -> Date {
         let noon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: date) ?? date
         return calendar.startOfDay(for: calendar.date(byAdding: .day, value: offset, to: noon) ?? date)
@@ -130,15 +135,19 @@ struct ActivityFileCache: Sendable {
         let file = directory?.appendingPathComponent("\(session.agent.rawValue)-\(session.uuid).plist")
         let source = session.meteringFile
         let codexMeteringVersion = session.agent == .codex ? 4 : 2
+        var prior: (meter: Metering, size: Int)?
         if let file, let data = try? Data(contentsOf: file),
            let record = try? PropertyListDecoder().decode(Record.self, from: data),
-           record.stamp == stamp, record.source == source, record.created == session.created,
+           record.source == source, record.created == session.created,
            record.canReuse(version: codexMeteringVersion, activityOnly: activityOnly) {
-            return record.metering
+            if record.stamp == stamp { return record.metering }
+            if record.stamp.size < stamp.size, record.codexMeteringVersion == codexMeteringVersion {
+                prior = (record.metering, record.stamp.size)
+            }
         }
         let metering: Metering
         switch session.agent {
-        case .codex: metering = try CodexSource.usage(in: session)
+        case .codex: metering = try CodexSource.usage(in: session, prior: prior)
         case .antigravity: metering = try AntigravitySource.usage(in: ReadDatabase(source))
         }
         if let directory, let file, UsageFileStamp(source) == stamp {

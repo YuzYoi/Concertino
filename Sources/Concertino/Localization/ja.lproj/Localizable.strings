@@ -92,10 +92,16 @@
 "Main sessions" = "メインセッション";
 "Subagent" = "サブエージェント";
 "Filter" = "絞り込み";
+"Reset filters" = "フィルタをリセット";
 "Search this project by session title or ID" = "タイトルまたは ID でこのプロジェクトのセッションを検索";
 "Search Chats by title or ID" = "タイトルまたは ID でプロジェクト外のチャットを検索";
 "Search this list" = "このリストを検索";
 "No matching sessions" = "一致するセッションはありません";
+"Hidden by filters" = "絞り込みで非表示";
+"%@ shown of %@ total, including archived sessions and subagents" = "%@ 件を表示、全 %@ 件（アーカイブとサブエージェントを含む）";
+"Sessions hidden by filters" = "フィルタでセッションが非表示になっています";
+"Show all sessions" = "すべてのセッションを表示";
+"No sessions yet" = "セッションはまだありません";
 "Copy session link" = "セッションリンクをコピー";
 "Session link copied" = "セッションリンクをコピーしました";
 "Linked sessions" = "関連セッション";

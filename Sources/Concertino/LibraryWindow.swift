@@ -276,9 +276,17 @@ private struct RailButton<Content: View>: View {
 }
 
 struct LibraryView: View {
-    private enum Page: Hashable {
+    enum Page: Hashable {
         case root(Route?)
         case session(String, depth: Int)
+
+        var quotaAgents: Set<Agent> {
+            switch self {
+            case .root(.overview): Set(Agent.allCases)
+            case .root(.profile(let agent)): [agent]
+            default: []
+            }
+        }
     }
 
     @Environment(\.appLanguage) private var lang
@@ -302,8 +310,10 @@ struct LibraryView: View {
     private let headerHeight: CGFloat = 46
     private static let refreshSpinDuration: TimeInterval = 0.56
 
+    private var searchQuery: String { searching.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var projects: [Project] {
-        store.library.projects.filter { searching.isEmpty || $0.name.localizedCaseInsensitiveContains(searching) || $0.path.localizedCaseInsensitiveContains(searching) }
+        let query = searchQuery
+        return store.library.projects.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.path.localizedCaseInsensitiveContains(query) }
     }
     private func setSidebar(_ visible: Bool) {
         guard sidebar != visible else { return }
@@ -325,8 +335,7 @@ struct LibraryView: View {
         switch page {
         case .root(.ip): ipRevision += 1
         case .root(.vps): return // The VPS page owns the explicit Test All command.
-        case .root(.profile(.codex)), .root(.overview): store.refreshFromUserAction()
-        default: store.refreshFromUserAction(includeCodexQuota: false)
+        default: store.refreshFromUserAction(quotas: page.quotaAgents)
         }
     }
 
@@ -334,10 +343,10 @@ struct LibraryView: View {
         switch page {
         case .root(.ip): return false
         case .root(.vps): return true
-        case .root(.overview): return store.loading || store.refreshingCodexQuota || store.refreshingGeminiQuota
-        case .root(.profile(.codex)): return store.loading || store.refreshingCodexQuota
-        case .root(.profile(.antigravity)): return store.loading || store.refreshingGeminiQuota
-        default: return store.loading
+        default:
+            let agents = page.quotaAgents
+            return store.loading || (agents.contains(.codex) && store.refreshingCodexQuota)
+                || (agents.contains(.antigravity) && store.refreshingGeminiQuota)
         }
     }
 
@@ -382,8 +391,9 @@ struct LibraryView: View {
     }
     private var rail: some View {
         let matchingProjects = projects
-        let matchingSessions = searching.isEmpty ? [] : store.library.searchSessions(searching)
-        let showsChats = searching.isEmpty || lang.text("Chats").localizedCaseInsensitiveContains(searching)
+        let query = searchQuery
+        let matchingSessions = store.library.searchSessions(query)
+        let showsChats = query.isEmpty || lang.text("Chats").localizedCaseInsensitiveContains(query)
 
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
@@ -400,7 +410,7 @@ struct LibraryView: View {
                 .padding(.horizontal, 11).padding(.bottom, 10)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 3) {
-                    if searching.isEmpty {
+                    if query.isEmpty {
                         RailButton(icon: .symbol(UsageOverview.symbol), connected: store.hasActiveAgentLoop,
                                    selected: store.route == .overview, action: { store.select(.overview) }) {
                             HStack(spacing: 6) {
@@ -422,9 +432,9 @@ struct LibraryView: View {
                             }
                         }
                     }
-                    if searching.isEmpty || !matchingProjects.isEmpty { section("Projects") }
+                    if query.isEmpty || !matchingProjects.isEmpty { section("Projects") }
                     ForEach(matchingProjects) { project in
-                        let connected = store.projectLinks[project.path] == .connected
+                        let connected = store.isProjectConnected(project.path)
                         RailButton(icon: .symbol("folder"), connected: connected, selected: store.route == .project(project.path),
                                    action: { store.select(.project(project.path)) }) {
                             VStack(alignment: .leading, spacing: 2) {
@@ -442,7 +452,7 @@ struct LibraryView: View {
                             Text(lang.text("Chats"))
                         }
                     }
-                    if searching.isEmpty {
+                    if query.isEmpty {
                         section("Network")
                         ForEach(NetworkDestination.allCases, id: \.self) { destination in
                             RailButton(icon: .symbol(destination.symbol), selected: store.route == destination.route,
@@ -454,7 +464,7 @@ struct LibraryView: View {
                     if !matchingSessions.isEmpty {
                         section("Sessions")
                         ForEach(matchingSessions) { session in
-                            RailButton(icon: .symbol("bubble.left"), action: { store.openInLibrary(session.id) }) {
+                            RailButton(icon: .symbol("bubble.left"), action: { store.openSearchResult(session) }) {
                                 Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title).lineLimit(1)
                                 if session.isAntigravityCLI { Text("CLI").font(.caption2).foregroundStyle(.secondary) }
                             }
@@ -475,7 +485,7 @@ struct LibraryView: View {
 
     private var compactRail: some View {
         let connectedProjects = store.library.projects
-            .filter { store.projectLinks[$0.path] == .connected }
+            .filter { store.isProjectConnected($0.path) }
             .prefix(5)
         let projectSelected: Bool = {
             if case .project = store.route { return true }
@@ -548,7 +558,7 @@ struct LibraryView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(store.library.projects) { project in
-                            let connected = store.projectLinks[project.path] == .connected
+                            let connected = store.isProjectConnected(project.path)
                             RailButton(icon: .symbol("folder"), connected: connected,
                                        selected: store.route == .project(project.path)) {
                                 showProjectsPopover = false
@@ -796,7 +806,8 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private func detail(for layer: Page, width: CGFloat) -> some View {
-        if !store.ready && layer != .root(.ip) && layer != .root(.vps) {
+        if !store.ready && layer != .root(.ip) && layer != .root(.vps)
+            && !(layer == .root(.overview) && store.startupUsage != nil) {
             ProgressView(lang.text("Reading local records…")).controlSize(.small)
         } else {
             switch layer {

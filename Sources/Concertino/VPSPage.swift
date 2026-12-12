@@ -87,6 +87,7 @@ struct NetworkVPSView: View {
     }
 
     var body: some View {
+        let lookups = visible && store.testing == nil ? store.routeLookups : []
         NetworkPage(destination: .vps) {
             HStack(spacing: 8) {
                 if !store.servers.isEmpty {
@@ -125,6 +126,13 @@ struct NetworkVPSView: View {
         }
         .sheet(item: $editor) { item in VPSEditor(store: store, existing: item.server) }
         .onChange(of: visible, initial: true) { _, visible in store.setPageVisible(visible) }
+        .task(id: lookups) {
+            guard !lookups.isEmpty else { return }
+            while !Task.isCancelled {
+                guard await store.resolveRoutes(lookups) else { return }
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+            }
+        }
         .onDisappear { store.setPageVisible(false) }
         .confirmationDialog(lang.text("Remove VPS and its test history?"), isPresented: Binding(get: { removing != nil },
                             set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { server in
@@ -241,14 +249,6 @@ private struct VPSPanel: View {
         }
         .onChange(of: testing) { _, active in
             if active { showingHistory = false }
-        }
-        .task(id: visible ? source : nil) {
-            guard visible, let source else { return }
-            while !Task.isCancelled {
-                let routes = await store.configuredRoutes(server, source: source)
-                guard !Task.isCancelled, routes.needsRetry else { return }
-                do { try await Task.sleep(for: .seconds(15)) } catch { return }
-            }
         }
     }
 

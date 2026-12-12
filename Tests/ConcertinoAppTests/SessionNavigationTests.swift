@@ -25,6 +25,69 @@ import Foundation
         library.projects = [Project(path: path, agents: [.codex, .antigravity], sessions: library.sessions)]
         store.library = library
         let route = Route.project(path)
+        try expect(LibraryView.Page.root(.overview).quotaAgents == Set(Agent.allCases)
+                   && LibraryView.Page.root(.profile(.codex)).quotaAgents == [.codex]
+                   && LibraryView.Page.root(.profile(.antigravity)).quotaAgents == [.antigravity]
+                   && LibraryView.Page.root(route).quotaAgents.isEmpty
+                   && LibraryView.Page.root(.chats).quotaAgents.isEmpty
+                   && LibraryView.Page.session(other.id, depth: 1).quotaAgents.isEmpty,
+                   "Refreshing the current page would trigger an unrelated quota query")
+
+        store.select(route)
+        store.syncSplitSelection(isSplit: false)
+        try expect(store.trail.isEmpty, "A compact launch should start with the list")
+        store.syncSplitSelection(isSplit: true)
+        store.syncSplitSelection(isSplit: false)
+        try expect(store.trail == [other.id], "Narrowing lost the implicit first-row selection")
+        store.back()
+        store.syncSplitSelection(isSplit: true)
+        var reordered = library
+        reordered.sessions.reverse()
+        reordered.projects = [Project(path: path, agents: [.codex, .antigravity], sessions: reordered.sessions)]
+        store.applyScannedLibrary(reordered)
+        try expect(store.splitSelection(for: route, in: store.visibleSessions(for: route))?.id == other.id,
+                   "A library rescan replaced the open transcript with the newest session")
+        store.openSearchResult(codex)
+        store.back()
+        try expect(store.trail.isEmpty && store.selectedSessions[route] == other.id,
+                   "Back from global search forgot the previous conversation")
+        var archived = library
+        for i in archived.sessions.indices { archived.sessions[i].archived = true }
+        archived.projects = [Project(path: path, agents: [.codex, .antigravity], sessions: archived.sessions)]
+        store.applyScannedLibrary(archived)
+        let hidden = store.sessionList(for: route)
+        try expect(hidden.total == 2 && hidden.rows.isEmpty && hidden.summary(in: .english) == "Hidden by filters"
+                   && hidden.emptyReason == .filtered && store.sessionList(for: .chats).emptyReason == .empty,
+                   "Archived-only projects were indistinguishable from an empty library")
+        store.sessionSearches[route] = " missing "
+        try expect(store.sessionList(for: route).emptyReason == .noMatches, "Unrelated results should not offer to remove filters")
+        store.sessionSearches[route] = "  " + other.uuid + "\n"
+        try expect(store.sessionList(for: route).emptyReason == .filtered, "A pasted session ID lost its hidden match")
+        store.showAllSessions(for: route)
+        let found = store.sessionList(for: route)
+        try expect(found.rows.map(\.id) == [other.id] && found.summary(in: .english) == "1 session"
+                   && found.total == 2 && store.sessionFilters[.chats] == nil,
+                   "Revealing sessions changed another list or discarded the search")
+        store.sessionSearches[route] = "    "
+        try expect(store.visibleSessions(for: route).count == 2, "A whitespace-only query hid all sessions")
+        store.sessionSearches[route] = "Peer"
+        store.sessionFilters[.chats] = SessionFilter(includesAntigravityCLI: true)
+        store.resetSessionFilter(for: route)
+        try expect(store.sessionFilter(for: route) == SessionFilter() && store.sessionSearches[route] == "Peer"
+                   && store.sessionFilter(for: .chats).includesAntigravityCLI && store.visibleSessions(for: route).isEmpty,
+                   "Resetting filters must restore defaults without clearing the query or another route")
+        store.sessionFilters[.chats] = nil
+        store.sessionSearches[route] = nil
+        archived.sessions[0].archived = false
+        archived.projects = [Project(path: path, agents: [.codex, .antigravity], sessions: archived.sessions)]
+        store.applyScannedLibrary(archived)
+        try expect(store.sessionList(for: route).summary(in: .english) == "1 session",
+                   "The project tile counted a hidden transcript as visible")
+        store.select(.overview)
+        store.select(route, recordHistory: true)
+        store.applyScannedLibrary(Library())
+        try expect(store.route == .overview && !store.canGoBack, "A removed project stranded navigation")
+        store.library = library
         store.select(route)
         store.syncSplitSelection(isSplit: true)
         store.selectedSessions[route] = codex.id

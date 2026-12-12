@@ -92,10 +92,16 @@
 "Main sessions" = "主会话";
 "Subagent" = "子智能体";
 "Filter" = "筛选";
+"Reset filters" = "恢复默认筛选";
 "Search this project by session title or ID" = "按标题或 ID 搜索此项目的会话";
 "Search Chats by title or ID" = "按标题或 ID 搜索项目外聊天";
 "Search this list" = "搜索当前列表";
 "No matching sessions" = "没有匹配的会话";
+"Hidden by filters" = "筛选后无结果";
+"%@ shown of %@ total, including archived sessions and subagents" = "显示 %@ 条，共 %@ 条（含归档及子会话）";
+"Sessions hidden by filters" = "会话已被当前筛选条件隐藏";
+"Show all sessions" = "显示全部会话";
+"No sessions yet" = "暂无会话";
 "Copy session link" = "复制会话链接";
 "Session link copied" = "已复制会话链接";
 "Linked sessions" = "关联会话";
