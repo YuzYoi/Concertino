@@ -236,12 +236,29 @@ enum UsageChecks {
         let failed = VPSRouteReading(name: "two", kind: "VLESS", port: 443, downloads: [], uploads: [], attempts: 4)
         var run = VPSSample(id: Date(), pingLoss: 100, tcpMilliseconds: [], downloadMbps: nil, uploadMbps: nil,
                             transferIssue: nil, routes: [measured, failed])
-        try expect(VPSTestSummary(run) == .routes(measured: 1, total: 2),
+        try expect(VPSTestSummary(run) == .byDirection(download: 0, upload: 1, total: 2),
                    "A measured upload must count even if ICMP and the other route time out")
         run.routeLookupIncomplete = true
         try expect(VPSTestSummary(run) == .partial(measured: 1),
                    "An incomplete route list must not imply a known total")
         run.routeLookupIncomplete = nil
+        var both = measured
+        both.downloads = [11]
+        run.routes = [both, failed]
+        try expect(VPSTestSummary(run) == .routes(measured: 1, total: 2),
+                   "Symmetric route results should keep their compact summary")
+        var downloadOnly = both
+        downloadOnly.uploads = []
+        run.routes = [both, downloadOnly]
+        try expect(VPSTestSummary(run)?.display(in: .english).fallback == "Download 2/2 · Upload 1/2"
+                   && VPSTestSummary(run)?.display(in: .english, stackDirections: true).fallback == "Download 2/2\nUpload 1/2",
+                   "A missing upload must not look like two fully measured routes")
+        run.routes = [measured, downloadOnly]
+        try expect(VPSTestSummary(run) == .byDirection(download: 1, upload: 1, total: 2),
+                   "Opposite one-way successes must not be combined into two successful routes")
+        let ssh = VPSSample(id: Date(), pingLoss: 100, tcpMilliseconds: [], downloadMbps: [22], uploadMbps: [], transferIssue: nil)
+        try expect(VPSTestSummary(ssh) == .byDirection(download: 1, upload: 0, total: 1),
+                   "A failed SSH upload must remain distinct from an older download-only log")
         run.routes = [failed]
         try expect(VPSTestSummary(run) == .noSpeeds, "No transfer data is distinct from missing routes")
         run.routes = nil

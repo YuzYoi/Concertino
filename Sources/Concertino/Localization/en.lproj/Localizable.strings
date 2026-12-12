@@ -101,6 +101,7 @@
 "%@ shown of %@ total, including archived sessions and subagents" = "%@ shown of %@ total, including archived sessions and subagents";
 "Sessions hidden by filters" = "Sessions hidden by filters";
 "Show all sessions" = "Show all sessions";
+"No projects yet" = "No projects yet";
 "No sessions yet" = "No sessions yet";
 "Copy session link" = "Copy session link";
 "Session link copied" = "Session link copied";
@@ -113,6 +114,7 @@
 "Search the other agent’s sessions" = "Search the other agent’s sessions";
 "Conversation" = "Conversation";
 "No local messages to display." = "No local messages to display.";
+"Show %@ earlier message" = "Show %@ earlier message";
 "Show %@ earlier messages" = "Show %@ earlier messages";
 "Untitled session" = "Untitled session";
 "This Concertino session link is invalid." = "This Concertino session link is invalid.";
@@ -323,6 +325,7 @@
 "Models" = "Models";
 "Hourly rhythm" = "Hourly rhythm";
 "Peak %@" = "Peak %@";
+"%@ turn" = "%@ turn";
 "%@ turns" = "%@ turns";
 "No usage in the last 7 days" = "No usage in the last 7 days";
 "From %@ to %@" = "From %@ to %@";
@@ -331,6 +334,7 @@
 "Open in %@" = "Open in %@";
 "Clash / VPN" = "Clash / VPN";
 "Session unavailable · %@" = "Session unavailable · %@";
+"Exit IP unavailable" = "Exit IP unavailable";
 "Could not verify the exit IP. Last verified %@." = "Could not verify the exit IP. Last verified %@.";
 "Hide Concertino" = "Hide Concertino";
 "Undo" = "Undo";

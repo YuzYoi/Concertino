@@ -101,6 +101,7 @@
 "%@ shown of %@ total, including archived sessions and subagents" = "显示 %@ 条，共 %@ 条（含归档及子会话）";
 "Sessions hidden by filters" = "会话已被当前筛选条件隐藏";
 "Show all sessions" = "显示全部会话";
+"No projects yet" = "暂无项目";
 "No sessions yet" = "暂无会话";
 "Copy session link" = "复制会话链接";
 "Session link copied" = "已复制会话链接";
@@ -113,6 +114,7 @@
 "Search the other agent’s sessions" = "搜索另一个智能体的会话";
 "Conversation" = "对话内容";
 "No local messages to display." = "暂无可显示的本地消息。";
+"Show %@ earlier message" = "显示之前的 %@ 条消息";
 "Show %@ earlier messages" = "显示之前的 %@ 条消息";
 "Untitled session" = "未命名会话";
 "This Concertino session link is invalid." = "这个 Concertino 会话链接无效。";
@@ -323,6 +325,7 @@
 "Models" = "模型分布";
 "Hourly rhythm" = "24 小时节律";
 "Peak %@" = "峰值 %@";
+"%@ turn" = "%@ 轮";
 "%@ turns" = "%@ 轮";
 "No usage in the last 7 days" = "最近 7 天暂无用量记录";
 "From %@ to %@" = "从 %@ 到 %@";
@@ -331,6 +334,7 @@
 "Open in %@" = "在 %@ 中打开";
 "Clash / VPN" = "Clash / VPN 节点";
 "Session unavailable · %@" = "会话暂不可用 · %@";
+"Exit IP unavailable" = "无法获取出口 IP";
 "Could not verify the exit IP. Last verified %@." = "未能确认当前出口 IP。上次确认于 %@。";
 "Hide Concertino" = "隐藏 Concertino";
 "Undo" = "撤销";

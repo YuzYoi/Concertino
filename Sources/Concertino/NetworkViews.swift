@@ -253,6 +253,7 @@ struct IPAddressBlock: View {
     private(set) var quality: [String: IPQuality] = [:]
     private var measurementGeneration = 0
     private var completedGeneration: Int?
+    private var lastRevision = 0
     private(set) var checking = false
 
     func localizePlaces(for language: AppLanguage, using session: URLSession = NetworkDiagnostics.session()) async {
@@ -279,7 +280,15 @@ struct IPAddressBlock: View {
         lastResults.language = language
     }
 
-    func measure(using session: URLSession = NetworkDiagnostics.session(), language: AppLanguage = .english) async {
+    // A newly mounted IP page can reuse the last manual refresh. Keep the
+    // revision with its results so returning to the page won't replay a click.
+    func needsMeasurement(revision: Int) -> Bool {
+        revision != lastRevision || !isFresh(within: 60)
+    }
+
+    func measure(using session: URLSession = NetworkDiagnostics.session(), language: AppLanguage = .english,
+                 revision: Int = 0) async {
+        lastRevision = revision
         measurementGeneration &+= 1
         let generation = measurementGeneration
         defer {
@@ -350,7 +359,7 @@ struct IPAddressBlock: View {
     }
 
     func addressStatus(in language: AppLanguage) -> String? {
-        guard let addressVerifiedAt else { return nil }
+        guard let addressVerifiedAt else { return addressCheckFailed ? language.text("Exit IP unavailable") : nil }
         return language.text(addressCheckFailed ? "Could not verify the exit IP. Last verified %@." : "Last checked %@",
                              language.timestamp(addressVerifiedAt))
     }
@@ -358,7 +367,8 @@ struct IPAddressBlock: View {
     func isFresh(within age: TimeInterval) -> Bool {
         guard completedGeneration == measurementGeneration, !addressCheckFailed,
               let addressVerifiedAt, let sitesCheckedAt else { return false }
-        return Date().timeIntervalSince(min(addressVerifiedAt, sitesCheckedAt)) < age
+        let elapsed = Date().timeIntervalSince(min(addressVerifiedAt, sitesCheckedAt))
+        return elapsed >= 0 && elapsed < age
     }
 
     var latencySummary: (median: Int, fast: Int, total: Int)? {
@@ -387,7 +397,6 @@ struct NetworkIPView: View {
     var servers: [VPSEndpoint] = []
     var availableWidth: CGFloat = 0
     @ViewState private var selectedIP: String?
-    @ViewState private var lastRevision = 0
 
     private var wideLayout: Bool { availableWidth >= DesignTokens.networkTwoColumnBreakpoint }
     private var equalColumns: Bool { availableWidth >= DesignTokens.twoColumnBreakpoint }
@@ -443,15 +452,11 @@ struct NetworkIPView: View {
         }
         .task(id: visible ? revision : -1) {
             guard visible else { return }
-            let forced = revision != lastRevision
-            lastRevision = revision
-            var initial = true
             while !Task.isCancelled {
-                if !initial || forced || !measurements.isFresh(within: 60) {
-                    await measurements.measure(language: lang)
+                if measurements.needsMeasurement(revision: revision) {
+                    await measurements.measure(language: lang, revision: revision)
                     guard !Task.isCancelled else { return }
                 }
-                initial = false
                 do { try await Task.sleep(for: .seconds(300)) } catch { return }
             }
         }

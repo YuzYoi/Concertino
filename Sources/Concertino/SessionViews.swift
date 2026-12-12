@@ -529,7 +529,8 @@ struct SessionDetail: View {
                     let count = SessionTranscriptState.previewCount
                     if messages.isEmpty { Text(lang.text("No local messages to display.")).foregroundStyle(.secondary) }
                     if !showingAll && messages.count > count {
-                        Button(lang.text("Show %@ earlier messages", lang.number(messages.count - count))) {
+                        let earlier = messages.count - count
+                        Button(lang.text(earlier == 1 ? "Show %@ earlier message" : "Show %@ earlier messages", lang.number(earlier))) {
                             transcript.reading.expanded = true
                             showingAll = true
                         }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).font(.callout)

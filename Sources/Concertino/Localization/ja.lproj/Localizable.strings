@@ -101,6 +101,7 @@
 "%@ shown of %@ total, including archived sessions and subagents" = "%@ 件を表示、全 %@ 件（アーカイブとサブエージェントを含む）";
 "Sessions hidden by filters" = "フィルタでセッションが非表示になっています";
 "Show all sessions" = "すべてのセッションを表示";
+"No projects yet" = "プロジェクトはまだありません";
 "No sessions yet" = "セッションはまだありません";
 "Copy session link" = "セッションリンクをコピー";
 "Session link copied" = "セッションリンクをコピーしました";
@@ -113,6 +114,7 @@
 "Search the other agent’s sessions" = "別のエージェントのセッションを検索";
 "Conversation" = "会話";
 "No local messages to display." = "表示できるローカルメッセージはありません。";
+"Show %@ earlier message" = "以前のメッセージ %@ 件を表示";
 "Show %@ earlier messages" = "以前のメッセージ %@ 件を表示";
 "Untitled session" = "無題のセッション";
 "This Concertino session link is invalid." = "この Concertino セッションリンクは無効です。";
@@ -323,6 +325,7 @@
 "Models" = "モデル別";
 "Hourly rhythm" = "24時間リズム";
 "Peak %@" = "ピーク %@";
+"%@ turn" = "%@ ターン";
 "%@ turns" = "%@ ターン";
 "No usage in the last 7 days" = "過去7日間の利用記録はありません";
 "From %@ to %@" = "%@ から %@ へ";
@@ -331,6 +334,7 @@
 "Open in %@" = "%@ で開く";
 "Clash / VPN" = "Clash / VPN";
 "Session unavailable · %@" = "会話を利用できません · %@";
+"Exit IP unavailable" = "出口 IP を取得できません";
 "Could not verify the exit IP. Last verified %@." = "現在の出口 IP を確認できません。前回の確認は %@ です。";
 "Hide Concertino" = "Concertino を隠す";
 "Undo" = "取り消す";

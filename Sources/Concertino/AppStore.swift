@@ -51,12 +51,13 @@ final class AppStore: ObservableObject {
     @Published var sessionSearches: [Route: String] = [:]
     @Published var selectedSessions: [Route: String] = [:]
     @Published private(set) var trail: [String] = []
+    private var trailOwners: [String: Route] = [:]
     @Published private(set) var routeHistory: [Route] = []
     private var returnToRouteAfterTrail = false
     var canGoBack: Bool { !trail.isEmpty || !routeHistory.isEmpty }
     @Published private(set) var agentLoops: [AgentLoopRecord] = []
     var hasActiveAgentLoop: Bool { agentLoops.contains(where: \.phase.isActive) }
-    private var openedFromProfile = false
+    private var profileSessionID: String?
     private var splitLayout = false
     enum NavigationDirection { case forward, back, lateral }
     private(set) var navigationDirection = NavigationDirection.lateral
@@ -176,6 +177,20 @@ final class AppStore: ObservableObject {
 
     var connectedProjectCount: Int {
         library.projects.filter { isProjectConnected($0.path) }.count
+    }
+
+    // Short names are sufficient unless several current projects share one.
+    func projectLabel(for path: String) -> String {
+        let name = (path as NSString).lastPathComponent
+        guard duplicateProjectNames.contains(name) else { return name }
+        let parts = path.split(separator: "/")
+        for index in parts.indices.dropFirst() {
+            let suffix = parts.suffix(index + 1).joined(separator: "/")
+            if !library.projects.contains(where: { $0.path != path && $0.path.hasSuffix("/" + suffix) }) {
+                return suffix
+            }
+        }
+        return displayPath(path)
     }
 
     private func readSessionLinks() {
@@ -436,7 +451,10 @@ final class AppStore: ObservableObject {
 
     func show(_ session: Session, fromProfile: Bool = false) {
         pendingID = nil
-        if trail.isEmpty { openedFromProfile = fromProfile }
+        if trail.isEmpty {
+            profileSessionID = fromProfile ? session.id : nil
+            trailOwners.removeAll(keepingCapacity: true)
+        }
         if let existing = trail.lastIndex(of: session.id) {
             if existing < trail.count - 1 {
                 trail.removeSubrange((existing + 1)...)
@@ -446,6 +464,8 @@ final class AppStore: ObservableObject {
         }
         navigationDirection = .forward
         trail.append(session.id)
+        trailOwners[session.id] = route
+        followOpenSession()
     }
     func back() {
         navigationDirection = .back
@@ -519,7 +539,7 @@ final class AppStore: ObservableObject {
         }
     }
 
-    func sessionList(for route: Route) -> SessionList {
+    func sessionList(for route: Route, overview: Bool = false) -> SessionList {
         var list = SessionList()
         let project: Project?
         switch route {
@@ -531,8 +551,9 @@ final class AppStore: ObservableObject {
         default:
             return list
         }
-        let criteria = sessionFilter(for: route)
-        let query = listQuery(for: route)
+        // Searches and filters belong to the list, not the project's Overview tile.
+        let criteria = overview ? SessionFilter() : sessionFilter(for: route)
+        let query = overview ? "" : listQuery(for: route)
         for s in project?.sessions ?? library.sessions where project != nil || s.isProjectless {
             list.total += 1
             guard query.isEmpty || s.title.localizedCaseInsensitiveContains(query)
@@ -571,7 +592,7 @@ final class AppStore: ObservableObject {
         default: return
         }
         if isSplit {
-            if trail.count == 1, let id = trail.first, !openedFromProfile, !returnToRouteAfterTrail,
+            if trail.count == 1, let id = trail.first, id != profileSessionID, !returnToRouteAfterTrail,
                visibleSessions(for: route).contains(where: { $0.id == id }) {
                 selectedSessions[route] = id
                 trail.removeAll()
@@ -581,15 +602,37 @@ final class AppStore: ObservableObject {
         }
     }
     private func followOpenSession() {
-        guard !openedFromProfile, let id = trail.last, let session = sessionsByID[id] else { return }
-        let owner = location(of: session)
+        guard let id = trail.last, let session = sessionsByID[id] else { return }
+        if id == profileSessionID, let profile = trailOwners[id] {
+            if route != profile { route = profile }
+            return
+        }
+        // A multi-folder chat can belong to both sides of a search jump.
+        // Back should restore the folder from which this chat was opened.
+        let owner = location(of: session, preferred: trailOwners[id])
+        trailOwners[id] = owner
         if route != owner { route = owner }
     }
-    private func location(of session: Session) -> Route {
+    private func location(of session: Session, preferred: Route? = nil) -> Route {
         if session.isProjectless { return .chats }
-        let owners = library.projects.filter { $0.sessions.contains(where: { $0.id == session.id }) }
-        if case .project(let path) = route, owners.contains(where: { $0.path == path }) { return .project(path) }
-        return owners.first.map { .project($0.path) } ?? .profile(session.agent)
+        // Use the registered roots, as in groupProjects. Search results can
+        // otherwise rescan every session in the library for each visible row.
+        let paths = session.roots.filter { projectsByPath[$0]?.agents.contains(session.agent) == true }
+        if case .project(let path) = preferred ?? route, paths.contains(path) { return .project(path) }
+        if paths.count == 1 { return .project(paths[0]) }
+        return library.projects.first(where: { paths.contains($0.path) }).map { .project($0.path) } ?? .profile(session.agent)
+    }
+
+    func searchResultContext(for session: Session, in language: AppLanguage) -> String {
+        let origin: String
+        switch location(of: session) {
+        case .project(let path): origin = projectLabel(for: path)
+        case .chats: origin = language.text("Chats")
+        default: origin = session.agent.name
+        }
+        return [origin, session.isAntigravityCLI || session.isCodexCLI ? "CLI" : nil,
+                session.isChild ? language.text("Subagent") : nil, session.archived ? language.text("Archived") : nil]
+            .compactMap { $0 }.joined(separator: " · ")
     }
     func receive(_ link: URL) {
         pendingID = nil

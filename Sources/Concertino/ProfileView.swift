@@ -254,7 +254,7 @@ struct ProfileView: View {
                     let weekTotal = max(1, profile.recordedWeekTokens)
                     VStack(spacing: 6) {
                         ForEach(top, id: \.summary.id) { item in
-                            let projectLabel = item.session.roots.first.map { URL(fileURLWithPath: $0).lastPathComponent }
+                            let projectLabel = item.session.roots.first.map(store.projectLabel(for:))
                             let ratio = CGFloat(item.summary.tokens) / CGFloat(peak)
                             let share = Double(item.summary.tokens) / Double(weekTotal) * 100
                             Button { store.show(item.session, fromProfile: true) } label: {
@@ -268,7 +268,7 @@ struct ProfileView: View {
                                                     Text(verbatim: projectLabel).lineLimit(1)
                                                     Text(verbatim: "·")
                                                 }
-                                                Text(lang.text("%@ turns", lang.number(item.summary.turns))).monospacedDigit()
+                                                Text(lang.text(item.summary.turns == 1 ? "%@ turn" : "%@ turns", lang.number(item.summary.turns))).monospacedDigit()
                                             }
                                             .font(.subheadline).foregroundStyle(.secondary)
                                         }
@@ -315,7 +315,7 @@ struct ProfileView: View {
                         ForEach(shown, id: \.key) { bucket, tokens in
                             let share = Double(tokens) / Double(total)
                             let project = bucket.path.flatMap { store.projectsByPath[$0] }
-                            let name = bucket.path.map { project?.name ?? URL(fileURLWithPath: $0).lastPathComponent }
+                            let name = bucket.path.map(store.projectLabel(for:))
                                 ?? lang.text(bucket == .chats ? "Chats" : "Unidentified")
                             let connected = bucket.path.map(store.isProjectConnected) ?? false
                             Button {
@@ -531,7 +531,7 @@ struct ProfileView: View {
 
     private func recentSessionRow(_ session: Session) -> some View {
         let hasLink = !store.linked(to: session).isEmpty
-        let projectLabel = session.roots.first.map { URL(fileURLWithPath: $0).lastPathComponent }
+        let projectLabel = session.roots.first.map(store.projectLabel(for:))
         return Button { store.show(session, fromProfile: true) } label: {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {

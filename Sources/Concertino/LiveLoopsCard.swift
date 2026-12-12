@@ -180,7 +180,7 @@ struct LiveLoopsCard: View {
 
     private func projectRow(_ row: HandoffSetup.Row) -> some View {
         let path = row.project.path
-        let label = store.duplicateProjectNames.contains(row.project.name) ? displayPath(path) : row.project.name
+        let label = store.projectLabel(for: path)
         let pending = store.pendingConnections[path]
         let ready = row.status == .ready && pending == nil
         let status = pending.map { lang.text($0.rawValue) } ?? row.status.description(in: lang)
@@ -328,7 +328,7 @@ private struct HandoffRow: View {
 
     private var projectLabel: String? {
         let root = record.projectPath ?? target?.roots.first ?? caller?.roots.first
-        return root.map { URL(fileURLWithPath: $0).lastPathComponent }
+        return root.map(store.projectLabel(for:))
     }
 
     private var summaryText: String? {

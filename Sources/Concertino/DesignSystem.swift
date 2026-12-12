@@ -414,6 +414,7 @@ struct ExpandListButton: View {
 /// Shared project Bento tile used in both Overview and Usage pages.
 struct ProjectBentoTile: View {
     let project: Project
+    let title: String
     let connected: Bool
     let sessionSummary: String
     var showAgents = true
@@ -440,8 +441,8 @@ struct ProjectBentoTile: View {
                     }
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: project.name)
-                        .font(.callout.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                    Text(verbatim: title)
+                        .font(.callout.weight(.semibold)).foregroundStyle(.primary).lineLimit(1).truncationMode(.middle)
                     Text(sessionSummary)
                         .font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                 }
