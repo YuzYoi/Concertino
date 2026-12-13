@@ -560,6 +560,98 @@ private enum LibraryChecks {
                   "normalize six-digit RGB and reject incomplete, signed or alpha values")
     }
 
+    static func history() async throws {
+        let fm = FileManager.default
+        let directory = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("test.jsonl")
+        let now = Date(timeIntervalSince1970: 1_797_000_000)
+        let stamp = ISO8601DateFormatter().string(from: now)
+        let test = Session(agent: .codex, uuid: UUID().uuidString.lowercased(), title: "Example",
+                           roots: [], created: now, updated: now, archived: false, isChild: false,
+                           isSideChat: false, projectID: nil, sourceFile: file)
+        let text = "Fixed the panel position."
+        let json = #"""
+        {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"user_message","message":"Updated a private draft."}}
+        {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_started","turn_id":"a"}}
+        {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"agent_message","phase":"commentary","message":"Updated a draft."}}
+        {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"agent_message","phase":"final_answer","message":"\#(text)"}}
+        {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_complete","turn_id":"a"}}
+        {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"I will check again."}}
+        {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_started","turn_id":"b"}}
+        {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"agent_message","phase":"final_answer","message":"Added a note."}}
+        {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"turn_aborted","turn_id":"b"}}
+        {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_complete","turn_id":"b","last_agent_message":"Added a note."}}
+        {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Updated password for test@example.com"}}
+        {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_started","turn_id":"c"}}
+        {"timestamp":"\#(stamp)","type":"response_item","payload":{"role":"assistant","type":"message","phase":"final_answer","content":[{"type":"output_text","text":"Fixed an icon."}]}}
+        """#
+        try Data(json.utf8).write(to: file)
+        let interval = now.addingTimeInterval(-60)...now
+        let history = SessionHistory()
+        let first = await history.read([test], agents: [.codex], during: interval)
+        try check(first.map(\.preview) == [text, "I will check again."] && first.map(\.isOutcome) == [true, false],
+                  "only closed assistant replies should appear and plans must not count as results")
+        let snapshot = try TranscriptSnapshot.load(test)
+        let cached = try TranscriptSnapshot.load(test, cached: snapshot)
+        let messages = cached.messages
+        try check(messages.map(\.text) == snapshot.messages.map(\.text) && snapshot.byteCost > 0,
+                  "a cached transcript must match its original read")
+        try check(first[0].messageID(in: messages) == 2 && first[0].messageID(in: messages + messages) == nil,
+                  "locate a matching assistant reply, never guess between identical replies")
+        let priorDate = try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate!
+        let revised = json.replacingOccurrences(of: "panel", with: "table")
+        try Data(revised.utf8).write(to: file, options: .atomic)
+        try fm.setAttributes([.modificationDate: priorDate], ofItemAtPath: file.path)
+        let replacement = try TranscriptSnapshot.load(test, cached: snapshot)
+        try check(replacement.messages[2].text == "Fixed the table position.", "same-size replacements invalidate full transcripts")
+        let latest = await history.read([test], agents: [.codex], during: interval)
+        try check(latest.first?.preview == "Fixed the table position.", "a same-size replacement must bypass cached excerpts")
+        try fm.removeItem(at: file)
+        let missing = try? TranscriptSnapshot.load(test, cached: replacement)
+        try check(missing == nil, "a removed source must not produce a successful cached read")
+        try Data(revised.utf8).write(to: file)
+        var archived = test
+        archived.archived = true
+        let disabled = await history.read([test, archived], agents: [], during: interval)
+        let hidden = await history.read([archived], agents: [.codex], during: interval)
+        try check(disabled.isEmpty && hidden.isEmpty, "never surface cached results after source or visibility changes")
+
+        let db = directory.appendingPathComponent("test.db")
+        let ag = Session(agent: .antigravity, uuid: UUID().uuidString.lowercased(), title: "AG",
+                         roots: [], updated: now, archived: false, isChild: false,
+                         isSideChat: false, projectID: nil, sourceFile: db)
+        let time = blob(field(8, integer(1, Int(now.timeIntervalSince1970))))
+        func answer(_ text: String) -> String { blob(field(20, string(8, text))) }
+        try database(db, """
+            CREATE TABLE steps(idx INTEGER, step_type INTEGER, status INTEGER, step_payload BLOB, metadata BLOB);
+            INSERT INTO steps VALUES
+            (1,14,3,NULL,NULL),(2,15,3,\(answer("Added draft.")),\(time)),(3,132,3,NULL,NULL),
+            (4,15,3,\(answer("Updated the release notes.")),\(time)),(5,17,3,NULL,NULL),
+            (6,14,3,NULL,NULL),(7,15,3,\(answer("Fixed a file.")),\(time)),(8,15,6,NULL,NULL),
+            (9,101,3,NULL,NULL),(10,15,3,\(answer("已修复导航的间距问题。")),\(time));
+            """)
+        let results = await history.read([ag], agents: [.antigravity], during: interval)
+        try check(results.map(\.preview) == ["Updated the release notes.", "已修复导航的间距问题。"] && results.allSatisfy(\.isOutcome),
+                  "do not report intermediate or cancelled Antigravity steps")
+        let transcript = try LocalIndex.messages(for: ag)
+        try check(results.last?.messageID(in: transcript) == 10, "find the original Antigravity step")
+        var writer: OpaquePointer?
+        try check(sqlite3_open(db.path, &writer) == SQLITE_OK, "open WAL test writer")
+        defer { sqlite3_close(writer) }
+        try check(sqlite3_exec(writer, "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;", nil, nil, nil) == SQLITE_OK,
+                  "set up WAL test")
+        let original = try TranscriptSnapshot.load(ag)
+        let freshBody = "Verified the new data."
+        let sql = "UPDATE steps SET step_payload=\(answer(freshBody)) WHERE idx=10"
+        try check(sqlite3_exec(writer, sql, nil, nil, nil) == SQLITE_OK, "change a step in the WAL")
+        let refreshed = try TranscriptSnapshot.load(ag, cached: original)
+        let restored = await history.read([ag], agents: [.antigravity], during: interval)
+        try check(original.messages.last?.text != freshBody && refreshed.messages.last?.text == freshBody &&
+                  restored.last?.preview == freshBody, "a WAL commit must invalidate both views")
+    }
+
     static func apiEstimates() throws {
         let now = Date(timeIntervalSince1970: 1_797_000_000)
         func request(_ model: String?, _ input: Int, _ cached: Int, _ output: Int, writes: Int? = nil) -> UsageEvent {
@@ -568,7 +660,8 @@ private enum LibraryChecks {
         }
         var estimate = APIEstimate()
         let standard = request("gpt-6.2-sol", 20_000, 252_000, 10_000)
-        estimate.add(standard)
+        let price = estimate.add(standard)
+        try check(price == estimate.dollars, "history and overview must share the exact same per-request price")
         try check(abs((estimate.dollars ?? 0) - 0.1652) < 1e-9, "generated output must not trigger long-context rates")
         estimate.add(request("gpt-6.2-sol", 20_000, 252_001, 10_000))
         try check(abs((estimate.dollars ?? 0) - 0.4456002) < 1e-9,
@@ -2317,6 +2410,7 @@ private enum LibraryChecks {
             try CodexAppServerChecks.boundedWrites()
             try LibraryChecks.profileAccents()
             try LibraryChecks.apiEstimates()
+            try await LibraryChecks.history()
             try await LibraryChecks.adapters()
             try LibraryChecks.codexSessionVisibility()
             try LibraryChecks.projectMembershipAndRecents()
@@ -2341,6 +2435,7 @@ private enum LibraryChecks {
 }
 #else
 final class LibraryTests: XCTestCase {
+    func testHistory() async throws { try await LibraryChecks.history() }
     func testAPIEstimates() throws { try LibraryChecks.apiEstimates() }
     func testNetwork() async throws { try await LibraryChecks.network() }
     func testNetworkRecovery() async throws { try await LibraryChecks.networkRecovery() }

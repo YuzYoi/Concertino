@@ -35,20 +35,22 @@ import SystemConfiguration
                    DetailLayout.titleBarHeight(controlsCenterY: 24, fullScreen: true) == 40,
                    "Hidden native controls must leave a usable title bar")
         let backStart = DetailLayout.titleLeading(back: true, toggleLeading: nil)
-        try expect(backStart + DesignTokens.iconButtonSize / 2 == DetailLayout.pageInset &&
-                   backStart + DesignTokens.iconButtonSize == DetailLayout.pageInset + DesignTokens.cardPadding &&
+        try expect(backStart + DesignTokens.iconButtonSize / 2 == DetailLayout.pageInset + 4 &&
+                   backStart + DesignTokens.iconButtonSize == DetailLayout.pageInset + DesignTokens.cardPadding + 4 &&
                    DetailLayout.titleLeading(back: false, toggleLeading: nil) == DetailLayout.pageInset,
-                   "Back arrow, breadcrumb and single title should align with the content grid")
+                   "Inset the back arrow and breadcrumb together, leaving single page titles on the grid")
         for offset: CGFloat in [14, 84] {
             let start = DetailLayout.titleLeading(back: true, toggleLeading: offset)
-            try expect(DesignTokens.railCompactWidth + Hairline.thickness + start >= offset + DesignTokens.iconButtonSize + 4,
+            try expect(DesignTokens.railCompactWidth + Hairline.thickness + start >= offset + DesignTokens.iconButtonSize + 8,
                        "Compact sidebar toggle and back button must not overlap")
         }
-        let outside: [AppLanguage: String] = [.english: "Outside Projects", .simplifiedChinese: "项目外会话",
-                                              .traditionalChinese: "專案外對話", .japanese: "プロジェクト外"]
+        let standalone: [AppLanguage: String] = [
+            .english: "Standalone", .simplifiedChinese: "独立会话",
+            .traditionalChinese: "獨立對話", .japanese: "独立セッション"
+        ]
         for language in AppLanguage.allCases {
-            try expect(WorkspaceItem.chats.title(in: language) == outside[language] &&
-                       language.text(Route.chats.sectionTitle) == outside[language] && WorkspaceItem.chats.key == "chats",
+            try expect(WorkspaceItem.chats.title(in: language) == standalone[language] &&
+                       language.text(Route.chats.sectionTitle) == standalone[language] && WorkspaceItem.chats.key == "chats",
                        "Make projectless sessions explicit while preserving saved visibility preferences")
         }
         var prefs = WorkspacePreferences.load(from: defaults)

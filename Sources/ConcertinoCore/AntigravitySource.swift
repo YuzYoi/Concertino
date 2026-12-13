@@ -428,3 +428,46 @@ enum AntigravitySource {
         return transcript
     }
 }
+
+extension AntigravitySource {
+    static func history(in session: Session, since start: Date) throws -> [SessionReply] {
+        let db = try ReadDatabase(session.sourceFile)
+        guard try db.columns("steps").isSuperset(of: ["idx", "step_type", "status", "step_payload", "metadata"]) else {
+            return []
+        }
+        var replies: [SessionReply] = []
+        var pending: (date: Date, step: Int, text: String)?
+        let id = session.id
+        func finish() {
+            if let pending, let reply = SessionReply(sessionID: id, date: pending.date, text: pending.text, step: pending.step) {
+                replies.append(reply)
+            }
+            pending = nil
+        }
+
+        // Tool calls and failures invalidate intermediate planner messages.
+        // Only inspect the body of successfully finished assistant steps.
+        try db.rows("""
+            SELECT idx, step_type, status,
+                   CASE WHEN step_type = 15 AND status = 3 THEN step_payload END,
+                   CASE WHEN step_type = 15 AND status = 3 THEN metadata END
+            FROM steps ORDER BY idx
+            """) { row in
+            try Task.checkCancellation()
+            switch row.number(1) {
+            case 14, 101: finish()
+            case 17: break
+            case 15 where row.number(2) == 3:
+                pending = nil
+                let meta = WireMessage(row.bytes(4))
+                guard let date = meta.message(8)?.timestamp ?? meta.message(7)?.timestamp ?? meta.message(1)?.timestamp,
+                      date >= start, let answer = WireMessage(row.bytes(3)).message(20),
+                      let text = [answer.text(8), answer.text(1)].compactMap({ $0 }).first(where: { !$0.isEmpty }) else { return }
+                pending = (date, Int(row.number(0)), text)
+            default: pending = nil
+            }
+        }
+        finish()
+        return replies
+    }
+}

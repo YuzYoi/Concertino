@@ -110,6 +110,32 @@ public struct SiteReport: Sendable {
     }
 }
 
+/// A shared symptom across distinct test sites in one completed round.
+/// A fast HTTP rejection is a site response, not a transport failure.
+public enum SiteDiagnosis: Equatable, Sendable {
+    case dns, tls, offline, interrupted, variable, slow
+    case setup(SiteReport.Stage)
+
+    public static func shared(in reports: [String: SiteReport]) -> Self? {
+        let minimum = max(3, (reports.count + 1) / 2)
+        guard reports.count >= minimum else { return nil }
+        let sites = reports.values
+        func frequent(_ test: (SiteReport) -> Bool) -> Bool {
+            sites.filter(test).count >= minimum
+        }
+        if frequent({ $0.failure == .offline }) { return .offline }
+        if frequent({ $0.failure == .lookup }) { return .dns }
+        if frequent({ $0.failure == .tls }) { return .tls }
+        if frequent({ $0.failure == .lost || $0.failure == .connection || $0.failure == .timeout }) { return .interrupted }
+        if frequent({ $0.finding == .variable }) { return .variable }
+        if frequent({ $0.finding == .slow }) { return .slow }
+        for stage in [SiteReport.Stage.dns, .connect, .tls, .wait] {
+            if frequent({ $0.finding == .firstRequest && $0.dominantStage == stage }) { return .setup(stage) }
+        }
+        return nil
+    }
+}
+
 /// Never follow a redirect into a login page. Each delegate belongs to exactly one request.
 final class ProbeDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let lock = NSLock()

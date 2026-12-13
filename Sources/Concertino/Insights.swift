@@ -1,7 +1,7 @@
 import Foundation
 import ConcertinoCore
 
-enum InsightTab: String, CaseIterable { case timeline = "Timeline", projects = "Projects", weekly = "Weekly review" }
+enum InsightTab: String, CaseIterable { case timeline = "Timeline", weekly = "Weekly review" }
 
 /// Only summaries from checks that were actually run are shown. Website, load and
 /// routing results live in this process. VPS results use the existing server history.
@@ -38,48 +38,47 @@ struct NetworkJournal {
     }
 }
 
-struct ProjectInsight: Identifiable, Sendable {
-    let id: UsageProject
-    var tokens = 0
-    var byAgent: [Agent: Int] = [:]
-    var sessions = Set<String>()
-    var days = Set<Date>()
-    var handoffs = 0
-    var lastActivity = Date.distantPast
-}
+/// The optional Overview card needs only today's session counts. It never reads a transcript or the handoff log.
+struct SessionRhythm: Sendable {
+    let day: Date
+    let hours: [Int]
+    let count: Int
 
-struct InsightPeriod: Sendable {
-    let dates: [Date]
-    var incomplete = false
-    var tokens = 0
-    var daily: [Date: Int] = [:]
-    var sessions = Set<String>()
-    var groups: [UsageProject: ProjectInsight] = [:]
-    var projects: [ProjectInsight] {
-        groups.values.sorted {
-            if $0.tokens != $1.tokens { return $0.tokens > $1.tokens }
-            if $0.lastActivity != $1.lastActivity { return $0.lastActivity > $1.lastActivity }
-            return ($0.id.path ?? "") < ($1.id.path ?? "")
+    init(_ library: Library, agents: Set<Agent>, calendar: Calendar = .current) {
+        let now = library.refreshed
+        let start = calendar.startOfDay(for: now)
+        day = start
+        var buckets = Array(repeating: Set<String>(), count: 24)
+        var sessions = Set<String>()
+        for agent in agents {
+            guard let profile = library.profiles[agent] else { continue }
+            for entry in profile.readings where entry.tokens > 0 && entry.date >= start && entry.date <= now {
+                buckets[calendar.component(.hour, from: entry.date)].insert(entry.sessionID)
+                sessions.insert(entry.sessionID)
+            }
         }
-    }
-    var peak: Date? { dates.filter { daily[$0] != nil }.max { daily[$0, default: 0] < daily[$1, default: 0] } }
-
-    mutating func record(_ entry: SessionTokenReading, project: UsageProject, agent: Agent, day: Date) {
-        tokens += entry.tokens
-        daily[day, default: 0] += entry.tokens
-        sessions.insert(entry.sessionID)
-        groups[project, default: ProjectInsight(id: project)].tokens += entry.tokens
-        groups[project]?.byAgent[agent, default: 0] += entry.tokens
-        groups[project]?.sessions.insert(entry.sessionID)
-        groups[project]?.days.insert(day)
-        if let last = groups[project]?.lastActivity, entry.date > last { groups[project]?.lastActivity = entry.date }
+        hours = buckets.map(\.count)
+        count = sessions.count
     }
 }
 
 struct InsightEvent: Identifiable, Sendable {
+    struct Activity: Sendable {
+        let sessionID: String
+        let agent: Agent
+        var reply: SessionReply?
+        var tokens = 0
+        var dollars: Double?
+        var unpriced = false
+        mutating func add(_ reading: SessionTokenReading) {
+            tokens += reading.tokens
+            if let cost = reading.dollars { dollars = (dollars ?? 0) + cost }
+            else { unpriced = true }
+        }
+    }
+
     enum Detail: Sendable {
-        case usage(id: String, agent: Agent, tokens: Int)
-        case updated(id: String, agent: Agent)
+        case session(Activity)
         case handoff(from: Agent, to: Agent, phase: AgentLoopRecord.Phase, session: String?)
         case network(NetworkMoment.Kind)
     }
@@ -89,112 +88,137 @@ struct InsightEvent: Identifiable, Sendable {
     let detail: Detail
 }
 
-/// Group activity once per library revision, away from SwiftUI's layout passes.
+struct WeeklyResult: Identifiable, Sendable {
+    let reply: SessionReply
+    let project: UsageProject
+    let agent: Agent
+    var id: String { reply.id }
+}
+
+enum TimelineFilter: String, CaseIterable {
+    case all = "All events", sessions = "Sessions", handoffs = "Handoffs", network = "Network"
+
+    func includes(_ event: InsightEvent) -> Bool {
+        switch event.detail {
+        case .session: self == .all || self == .sessions
+        case .handoff: self == .all || self == .handoffs
+        case .network: self == .all || self == .network
+        }
+    }
+}
+
+/// Each mark accounts for one session in one local ten-minute interval. It
+/// measures the session's requests in that interval, not the price of a reply.
 struct Insights: Sendable {
     static let historyLimit = 500
+    static let interval: TimeInterval = 600
     let asOf: Date
-    var week, month: InsightPeriod
-    let previous: ClosedRange<Date>
-    private(set) var previousTokens: Int?
-    private(set) var byDay: [Date: [InsightEvent]] = [:]
-    private(set) var handoffs = 0
-    private(set) var completed = 0
+    let agents: Set<Agent>
+    let dates: [Date]
     let limitedHistory: Bool
+    private(set) var byDay: [Date: [InsightEvent]] = [:]
+    private(set) var projects: [UsageProject] = []
+    private(set) var outcomes: [WeeklyResult] = []
 
-    init(library: Library, agents: Set<Agent>, loops: [AgentLoopRecord], calendar: Calendar = .current) {
+    init(library: Library, agents: Set<Agent>, loops: [AgentLoopRecord],
+         replies: [SessionReply] = [], calendar: Calendar = .current) {
         let now = library.refreshed
+        self.agents = agents
         asOf = now
-        let today = calendar.startOfDay(for: now)
-        let days = (-29...0).map { offset in
-            calendar.startOfDay(for: calendar.date(byAdding: .day, value: offset, to: today) ?? today)
-        }
-        let weekDays = Array(days.suffix(7))
-        let start = weekDays[0]
-        let priorEnd = calendar.date(byAdding: .day, value: -7, to: now) ?? start
-        let priorStart = calendar.date(byAdding: .day, value: -13, to: today) ?? priorEnd
-        previous = calendar.startOfDay(for: priorStart)...priorEnd
-        week = InsightPeriod(dates: weekDays)
-        month = InsightPeriod(dates: days)
+        let days = TokenActivity.lastSevenDays(through: now, calendar: calendar)
+        dates = days
+        let period = days[0]...now
         limitedHistory = agents.count > 1 && loops.count > Self.historyLimit
-        let sessions = Dictionary(library.sessions.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        var priorTotal = 0, priorIncomplete = false
-        struct Block: Hashable { let session: String, hour: Date }
-        struct Activity { let project: UsageProject, agent: Agent; var time: Date, tokens: Int }
-        var blocks: [Block: Activity] = [:]
-        var lastHour: DateInterval?, day = today
+        let sessions = Dictionary(library.sessions.lazy.filter { agents.contains($0.agent) && SessionFilter().matches($0) }
+            .map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+
+        struct Block: Hashable { let id: String, start: Date }
+        struct Item {
+            let day: Date
+            var latest: Date
+            var activity: InsightEvent.Activity
+        }
+        var items: [Block: Item] = [:]
+        var seenDays: [String: Set<Date>] = [:]
+        func record(_ session: Session, at date: Date, reading: SessionTokenReading? = nil, reply: SessionReply? = nil) {
+            // Elapsed time since midnight keeps repeated DST hours distinct.
+            guard let day = days.last(where: { $0 <= date }) else { return }
+            let offset = floor(date.timeIntervalSince(day) / Self.interval) * Self.interval
+            let key = Block(id: session.id, start: day.addingTimeInterval(offset))
+            if items[key] == nil {
+                items[key] = Item(day: day, latest: date, activity: .init(sessionID: key.id, agent: session.agent))
+                seenDays[key.id, default: []].insert(day)
+            }
+            if let reading { items[key]?.activity.add(reading) }
+            if let reply, reply.date > (items[key]?.activity.reply?.date ?? .distantPast) { items[key]?.activity.reply = reply }
+            if date > (items[key]?.latest ?? .distantPast) { items[key]?.latest = date }
+        }
+
         for agent in agents {
-            guard let profile = library.profiles[agent] else {
-                week.incomplete = true
-                month.incomplete = true
-                priorIncomplete = true
-                continue
-            }
-            if profile.hasIncompleteUsage(since: days[0], through: now, includingStart: true) { month.incomplete = true }
-            if profile.hasIncompleteUsage(since: start, through: now, includingStart: true) { week.incomplete = true }
-            if profile.hasIncompleteUsage(since: previous.lowerBound, through: priorEnd, includingStart: true) { priorIncomplete = true }
-            for entry in profile.readings where entry.tokens > 0 && entry.date >= days[0] && entry.date <= now {
-                // Cache the current hour without folding together repeated hours at a DST change.
-                if lastHour.map({ entry.date < $0.start || entry.date >= $0.end }) ?? true {
-                    lastHour = calendar.dateInterval(of: .hour, for: entry.date)
-                    day = calendar.startOfDay(for: entry.date)
-                }
-                let project = sessions[entry.sessionID].map(UsageProject.init) ?? .unidentified
-                month.record(entry, project: project, agent: agent, day: day)
-                if previous.contains(entry.date) { priorTotal += entry.tokens }
-                guard day >= start else { continue }
-                week.record(entry, project: project, agent: agent, day: day)
-                let key = Block(session: entry.sessionID, hour: lastHour?.start ?? entry.date)
-                var value = blocks[key] ?? Activity(project: project, agent: agent, time: entry.date, tokens: 0)
-                value.time = max(value.time, entry.date)
-                value.tokens += entry.tokens
-                blocks[key] = value
+            guard let profile = library.profiles[agent] else { continue }
+            for reading in profile.readings where reading.tokens > 0 && period.contains(reading.date) {
+                guard let session = sessions[reading.sessionID], session.agent == agent else { continue }
+                record(session, at: reading.date, reading: reading)
             }
         }
-        previousTokens = !priorIncomplete && !week.incomplete && priorTotal > 0 ? priorTotal : nil
-        var covered: [String: Set<Date>] = [:]
-        for (key, value) in blocks {
-            let day = calendar.startOfDay(for: value.time)
-            covered[key.session, default: []].insert(day)
-            byDay[day, default: []].append(InsightEvent(
-                id: "\(key.session)-\(key.hour.timeIntervalSince1970)", time: value.time, project: value.project,
-                detail: .usage(id: key.session, agent: value.agent, tokens: value.tokens)))
-        }
-        // An updated transcript without usage is a navigation cue, never a zero-token measurement.
-        for session in sessions.values where agents.contains(session.agent) && session.updated >= start &&
-            session.updated <= now && !session.archived && !session.isChild {
-            let day = calendar.startOfDay(for: session.updated)
-            if covered[session.id]?.contains(day) != true {
-                byDay[day, default: []].append(InsightEvent(id: session.id, time: session.updated, project: UsageProject(session),
-                                                         detail: .updated(id: session.id, agent: session.agent)))
+        struct ResultKey: Hashable { let project: UsageProject, text: String }
+        var seen = Set<ResultKey>()
+        for reply in replies.sorted(by: { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }) where period.contains(reply.date) {
+            guard let session = sessions[reply.sessionID] else { continue }
+            record(session, at: reply.date, reply: reply)
+            if reply.isOutcome {
+                let project = UsageProject(session)
+                let key = ResultKey(project: project, text: reply.preview.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " "))
+                if seen.insert(key).inserted { outcomes.append(WeeklyResult(reply: reply, project: project, agent: session.agent)) }
             }
         }
-        guard agents.count > 1 else { return }
-        var seen = Set<String>()
-        for record in loops.prefix(Self.historyLimit) where record.startedAt >= days[0] && record.startedAt <= now {
-            guard seen.insert(record.id).inserted else { continue }
-            let target = record.targetURI.flatMap(URL.init(string:)).flatMap(Session.id(from:))
-            let caller = URL(string: record.callerURI).flatMap(Session.id(from:))
-            let session = [target, caller].compactMap { $0.flatMap { sessions[$0] } }.first
-            let project = record.projectPath.map(UsageProject.project) ?? session.map(UsageProject.init)
-            if let project { month.groups[project]?.handoffs += 1 }
-            guard record.startedAt >= start else { continue }
-            handoffs += 1
-            if record.phase == .completed { completed += 1 }
-            if let project { week.groups[project]?.handoffs += 1 }
-            let day = calendar.startOfDay(for: record.startedAt)
-            byDay[day, default: []].append(InsightEvent(
-                id: "handoff-" + record.id, time: record.startedAt, project: project,
-                detail: .handoff(from: record.direction.sourceAgent, to: record.direction.targetAgent,
-                                 phase: record.phase, session: session?.id)))
+        for session in sessions.values where period.contains(session.updated) {
+            if seenDays[session.id]?.contains(calendar.startOfDay(for: session.updated)) != true {
+                record(session, at: session.updated)
+            }
+        }
+        for (key, item) in items {
+            guard let session = sessions[key.id] else { continue }
+            byDay[item.day, default: []].append(InsightEvent(id: "\(key.id)/\(key.start.timeIntervalSince1970)",
+                time: item.latest, project: UsageProject(session), detail: .session(item.activity)))
+        }
+
+        if agents.count > 1 {
+            var receipts = Set<String>()
+            for record in loops.prefix(Self.historyLimit) where period.contains(record.startedAt) {
+                guard receipts.insert(record.id).inserted else { continue }
+                let target = record.targetURI.flatMap(URL.init(string:)).flatMap(Session.id(from:))
+                let caller = URL(string: record.callerURI).flatMap(Session.id(from:))
+                let session = [target, caller].compactMap { $0.flatMap { sessions[$0] } }.first
+                let project = record.projectPath.map(UsageProject.project) ?? session.map(UsageProject.init)
+                let day = calendar.startOfDay(for: record.startedAt)
+                byDay[day, default: []].append(InsightEvent(id: "handoff-" + record.id, time: record.startedAt, project: project,
+                    detail: .handoff(from: record.direction.sourceAgent, to: record.direction.targetAgent,
+                                     phase: record.phase, session: session?.id)))
+            }
+        }
+        var known = Set<UsageProject>()
+        for day in days.reversed() {
+            byDay[day]?.sort(by: Self.newer)
+            for event in byDay[day] ?? [] {
+                if let project = event.project, known.insert(project).inserted { projects.append(project) }
+            }
         }
     }
 
-    func events(on day: Date, network: [NetworkMoment], calendar: Calendar = .current) -> [InsightEvent] {
-        let checks = network.filter { calendar.isDate($0.date, inSameDayAs: day) }.map {
-            InsightEvent(id: "test-" + $0.id, time: $0.date, project: nil, detail: .network($0.kind))
+    private static func newer(_ a: InsightEvent, _ b: InsightEvent) -> Bool {
+        a.time == b.time ? a.id < b.id : a.time > b.time
+    }
+
+    func events(on day: Date, network: [NetworkMoment], project: UsageProject? = nil,
+                filter: TimelineFilter = .all, calendar: Calendar = .current) -> [InsightEvent] {
+        var entries = (byDay[day] ?? []).filter { (project == nil || project == $0.project) && filter.includes($0) }
+        if project == nil && (filter == .all || filter == .network) {
+            for check in network where calendar.isDate(check.date, inSameDayAs: day) {
+                entries.append(InsightEvent(id: "test-" + check.id, time: check.date, project: nil, detail: .network(check.kind)))
+            }
+            if !network.isEmpty { entries.sort(by: Self.newer) }
         }
-        return ((byDay[day] ?? []) + checks).sorted {
-            $0.time == $1.time ? $0.id < $1.id : $0.time > $1.time
-        }
+        return entries
     }
 }

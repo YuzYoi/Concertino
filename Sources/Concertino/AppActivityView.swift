@@ -103,11 +103,11 @@ private struct TimeSuggestionView: View {
              lang.text("Take 5–10 minutes away from the screen to walk or stretch."))
         case .lookAway(let minutes):
             ("eye", lang.text("%@ min of foreground time in the past 25 minutes.", lang.number(minutes)),
-             lang.text("Look at something about 6 metres away for 20 seconds."))
+             lang.text("Look 6 metres away for 20 seconds."))
         case .planBreaks(let days):
             ("clock", lang.text("At least an hour of app time on %@ of the last %@ days.",
                                 lang.number(days), lang.number(range == .week ? 7 : 30)),
-             lang.text("On longer days, plan a short break from the screen each hour."))
+             lang.text("On busy days, pause for a few minutes each hour."))
         }
     }
 

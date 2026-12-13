@@ -302,8 +302,8 @@ struct IPAddressBlock: View {
             guard !Task.isCancelled, generation == loadGeneration else { return }
             self.responsiveness = result
             if let result {
-                let down = result.impact(result.downloading) == .elevated
-                let up = result.impact(result.uploading) == .elevated
+                let down = result.download.impact == .elevated
+                let up = result.upload.impact == .elevated
                 if down || up { journal.add(.load(down: down, up: up), at: result.measuredAt) }
             }
             self.loadTest = nil

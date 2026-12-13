@@ -2,26 +2,16 @@ import Foundation
 
 /// A user-initiated check of the public release. No GitHub account or background agent.
 enum ReleaseCheck: Equatable {
-    case available(version: String, build: Int?)
-    case current, noPublicRelease, unknownBuild, rateLimited, failed
+    case available(version: String)
+    case current, noPublicRelease, rateLimited, failed
 
     static let page = URL(string: "https://github.com/idealstarry/Concertino/releases/latest")!
     static let endpoint = URL(string: "https://api.github.com/repos/idealstarry/Concertino/releases/latest")!
 
     private struct Release: Decodable {
         let tag_name: String
-        let name: String?
         let draft: Bool
         let prerelease: Bool
-
-        // The private release can be rebuilt without changing the version tag.
-        var build: Int? {
-            guard let name, name.hasSuffix(")"),
-                  let suffix = name.range(of: " (Build ", options: .backwards) else { return nil }
-            let value = name[suffix.upperBound...].dropLast()
-            guard let number = Int(value), number > 0, String(number) == value else { return nil }
-            return number
-        }
     }
 
     private static func components(_ tag: String) -> [Int]? {
@@ -33,7 +23,7 @@ enum ReleaseCheck: Equatable {
         return numbers
     }
 
-    static func result(status: Int, data: Data, version: String, build: Int) -> Self {
+    static func result(status: Int, data: Data, version: String) -> Self {
         switch status {
         case 404: return .noPublicRelease
         case 429: return .rateLimited
@@ -43,16 +33,12 @@ enum ReleaseCheck: Equatable {
         guard let release = try? JSONDecoder().decode(Release.self, from: data),
               !release.draft, !release.prerelease,
               let local = components(version), let remote = components(release.tag_name) else { return .failed }
-        if remote == local {
-            guard let latest = release.build else { return .unknownBuild }
-            guard latest > build else { return .current }
-        } else if remote.lexicographicallyPrecedes(local) {
-            return .current
-        }
-        return .available(version: remote.map(String.init).joined(separator: "."), build: release.build)
+        // CFBundleVersion identifies a local build. A release is identified by its version tag.
+        guard local.lexicographicallyPrecedes(remote) else { return .current }
+        return .available(version: remote.map(String.init).joined(separator: "."))
     }
 
-    static func check(version: String, build: Int) async -> Self {
+    static func check(version: String) async -> Self {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
@@ -71,7 +57,7 @@ enum ReleaseCheck: Equatable {
             if response.statusCode == 403, response.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0" {
                 return .rateLimited
             }
-            return result(status: response.statusCode, data: data, version: version, build: build)
+            return result(status: response.statusCode, data: data, version: version)
         } catch {
             return .failed
         }

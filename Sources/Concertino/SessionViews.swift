@@ -121,12 +121,12 @@ struct SessionListView: View {
                             source: .symbol(project == nil ? "bubble.left.and.bubble.right" : "folder"),
                             symbolSize: 15.5, agentSize: 16, weight: .medium, boxSize: 20
                         ).foregroundStyle(.secondary)
-                        Text(verbatim: project?.name ?? lang.text("Outside Projects"))
+                        Text(verbatim: project?.name ?? lang.text("Standalone"))
                             .font(.system(size: 18, weight: .medium)).lineLimit(1)
                     }
                 } else {
                     DetailPageTitle(
-                        title: project?.name ?? lang.text("Outside Projects"),
+                        title: project?.name ?? lang.text("Standalone"),
                         symbol: project == nil ? "bubble.left.and.bubble.right" : "folder"
                     ).frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -147,7 +147,7 @@ struct SessionListView: View {
             }
             HStack(spacing: 8) {
                 LibrarySearchField(
-                    label: project == nil ? "Search sessions outside projects by title or ID" : "Search this project by session title or ID",
+                    label: project == nil ? "Search standalone sessions by title or ID" : "Search this project by session title or ID",
                     symbol: "magnifyingglass", prompt: "Search this list", text: search, focused: $searchFocused
                 )
                 filterMenu(list)
@@ -289,10 +289,22 @@ struct SessionTranscriptState {
         let readAt: Date
         let messages: [Message]
         let reading: SessionReading
+        let snapshot: TranscriptSnapshot?
+        let byteCost: Int
     }
     private static var order: [String] = []
     private static var entries: [String: Entry] = [:]
     private static let capacity = 12
+    private static let byteLimit = 24 * 1024 * 1024
+
+    static func retain(sessions: [String: Session]) {
+        entries = entries.filter { id, entry in
+            guard let session = sessions[id] else { return false }
+            return entry.snapshot == nil || entry.snapshot?.sourceFile == session.sourceFile
+        }
+        order.removeAll { entries[$0] == nil }
+    }
+
     private let sessionID: String
     private(set) var entry: Entry?
     private(set) var readError: String?
@@ -304,14 +316,20 @@ struct SessionTranscriptState {
         reading = cached?.reading ?? SessionReading()
     }
 
-    mutating func didRead(_ messages: [Message]) {
+    mutating func didRead(_ messages: [Message], snapshot: TranscriptSnapshot? = nil) {
         reading.reconcile(messages)
-        entry = Entry(readAt: Date(), messages: messages, reading: reading)
+        let bytes = snapshot?.byteCost ?? messages.reduce(0) { $0 + $1.text.utf8.count + MemoryLayout<Message>.stride }
+        entry = Entry(readAt: Date(), messages: messages, reading: reading, snapshot: snapshot, byteCost: bytes)
         readError = nil
-        Self.entries[sessionID] = entry
         Self.order.removeAll { $0 == sessionID }
+        // Oversized conversations are held only by the active view.
+        guard bytes <= Self.byteLimit else {
+            Self.entries[sessionID] = nil
+            return
+        }
+        Self.entries[sessionID] = entry
         Self.order.append(sessionID)
-        while Self.order.count > Self.capacity {
+        while Self.order.count > Self.capacity || Self.entries.values.reduce(0, { $0 + $1.byteCost }) > Self.byteLimit {
             let evicted = Self.order.removeFirst()
             Self.entries.removeValue(forKey: evicted)
         }
@@ -411,8 +429,8 @@ struct SessionDetail: View {
                             }
                         }
                         if linked.isEmpty {
-                            Text(lang.text(hasCandidates ? "Link a conversation to share its title and link with the other agent." :
-                                           "No active main sessions from the other agent in this project."))
+                            Text(lang.text(hasCandidates ? "Share the title and link with the other agent." :
+                                           "No active sessions to link in this project."))
                                 .font(.caption).foregroundStyle(.secondary)
                         } else {
                             ForEach(Array(linked.enumerated()), id: \.element.id) { index, pair in
@@ -549,14 +567,22 @@ struct SessionDetail: View {
         // reusing the old preview's estimates when more history is revealed.
         .id(pinnedID)
         .sheet(isPresented: $choosing) { PairPicker(session: session) }
-        // Navigation gives each session its own view. A completed scan also reloads
-        // the visible transcript, including edits that keep the index timestamp.
+        // Validate on navigation and each scan. A retry after a failed read always goes to disk.
         .task(id: ReadRequest(refreshed: store.library.refreshed, retryCount: retryCount)) {
+            let generation = store.sourceGeneration
             do {
-                let result = try await Task.detached(priority: .userInitiated) { try LocalIndex.messages(for: session) }.value
-                guard !Task.isCancelled else { return }
-                let changed = transcript.entry?.messages.count != result.count || transcript.readError != nil
-                transcript.didRead(result)
+                let target = store.pendingInsightReply
+                let cached = transcript.readError == nil ? transcript.entry?.snapshot : nil
+                let (result, messageID) = try await Task.detached(priority: .userInitiated) {
+                    let result = try TranscriptSnapshot.load(session, cached: cached)
+                    return (result, target?.sessionID == session.id ? target?.messageID(in: result.messages) : nil)
+                }.value
+                guard !Task.isCancelled, store.sourceGeneration == generation,
+                      store.sessionsByID[session.id]?.sourceFile == session.sourceFile else { return }
+                if let messageID { transcript.reading.anchor = .init(messageID: messageID, fraction: 0) }
+                if store.pendingInsightReply?.id == target?.id { store.pendingInsightReply = nil }
+                let changed = messageID != nil || transcript.entry?.messages.count != result.messages.count || transcript.readError != nil
+                transcript.didRead(result.messages, snapshot: result)
                 showingAll = transcript.reading.expanded
                 if changed, let anchor = transcript.reading.anchor {
                     pinnedID = anchor.messageID
@@ -565,7 +591,7 @@ struct SessionDetail: View {
                     restoring = nil
                 }
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, store.sourceGeneration == generation else { return }
                 transcript.didFail(error)
             }
         }

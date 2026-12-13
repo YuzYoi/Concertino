@@ -197,6 +197,7 @@ public struct SessionTokenReading: Sendable {
     public let sessionID: String
     public let date: Date
     public let tokens: Int
+    public internal(set) var dollars: Double? = nil
 }
 
 public struct Profile: Sendable {
@@ -214,6 +215,7 @@ public struct Profile: Sendable {
     public var recordedWeekTokens: Int { projectTokens.values.reduce(0, +) }
     public var breakdown = TokenBreakdown()
     public internal(set) var apiEstimate = APIEstimate()
+    public internal(set) var usageSchedule: UsageSchedule?
     public var modelTokens: [String: Int] = [:]
     public var hourlyTokens: [Int] = Array(repeating: 0, count: 24)
     var usageIndexIncomplete = false

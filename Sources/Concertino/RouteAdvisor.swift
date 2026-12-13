@@ -3,7 +3,7 @@ import ConcertinoCore
 
 /// Consent applies to one named pair, target and run. Nothing here is persisted.
 @MainActor @Observable final class RouteAdvisor {
-    enum Phase { case idle, loading, measuring, applying, undoing }
+    enum Phase { case idle, loading, screening, measuring, applying, undoing }
     private(set) var phase = Phase.idle
     private(set) var journal = NetworkJournal()
     private(set) var groups: [RouteSelector] = []
@@ -12,6 +12,7 @@ import ConcertinoCore
     private(set) var undo: RouteComparison?
     private(set) var message: String?
     private(set) var round = 0
+    private(set) var screened = 0
     var groupName = "" { didSet { if groupName != oldValue { resetPair() } } }
     var candidate = "" { didSet { if candidate != oldValue { clearResult() } } }
     var target = RouteTarget.cloudflare { didSet { if target != oldValue { clearResult() } } }
@@ -26,16 +27,17 @@ import ConcertinoCore
     private func clearResult() {
         comparison = nil
         verification = nil
+        screened = 0
         message = nil
     }
 
     private func resetPair() {
-        candidate = choices.first ?? ""
+        candidate = choices.count == 1 ? choices[0] : ""
         clearResult()
     }
 
     func cancelRead() {
-        guard phase == .loading || phase == .measuring else { return }
+        guard phase == .loading || phase == .measuring || phase == .screening else { return }
         work?.cancel()
         end()
     }
@@ -100,25 +102,38 @@ import ConcertinoCore
 
     @discardableResult
     func compare(applyIfFaster: Bool) -> Task<Void, Never>? {
-        guard !busy, let controller, let group, choices.contains(candidate) else { return nil }
-        let route = candidate, service = target
+        guard !busy, let controller, let group, !choices.isEmpty else { return nil }
+        let requested = candidate, service = target
+        guard requested.isEmpty ? !applyIfFaster : choices.contains(requested) else { return nil }
         clearResult()
-        phase = .measuring
+        phase = requested.isEmpty ? .screening : .measuring
         round = 0
         work = Task {
             do {
+                let route: String
+                if requested.isEmpty {
+                    route = try await RouteComparison.shortlistWinner(using: controller, group: group, target: service)
+                    try Task.checkCancellation()
+                    candidate = route
+                    screened = group.shortlist.count
+                    phase = .measuring
+                } else {
+                    route = requested
+                }
                 let result = try await RouteComparison.measure(using: controller, group: group, candidate: route,
                                                                target: service) { [weak self] value in
                     await self?.showProgress(value)
                 }
                 guard !Task.isCancelled else { return }
+                guard self.group == group, route == candidate, target == service else { end(); return }
                 comparison = result
                 if applyIfFaster, result.outcome == .trial {
                     await apply(result, controller: controller)
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                message = "The group changed or is unavailable. Reload the routes."
+                message = error as? RouteComparison.Failure == .insufficient ? "No candidate passed both sites." :
+                    "The group changed or is unavailable. Reload the routes."
             }
             end()
         }
@@ -168,7 +183,7 @@ import ConcertinoCore
                 comparison = nil
                 undo = result
                 groups = []
-                message = "Could not confirm the active route. Check your proxy client."
+                message = "Couldn’t verify the rollback. Check the route in your proxy app."
             }
         } catch {
             comparison = nil
@@ -189,7 +204,7 @@ import ConcertinoCore
                 journal.add(.restored)
                 message = "Original route restored."
             } catch {
-                message = "Could not confirm the active route. Check your proxy client."
+                message = "Couldn’t verify the rollback. Check the route in your proxy app."
             }
             end()
         }

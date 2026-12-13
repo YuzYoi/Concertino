@@ -14,5 +14,6 @@ Check what would become visible before changing repository visibility.
   release with the `0.1.0` tag on that same `main` commit. Upload only the
   DMG. Verify its digest, bundled licenses and GitHub's generated source
   archives against the exact source used to build it.
-- Use the release title `Concertino <version> (Build <CFBundleVersion>)` so
-  manual update checks can distinguish rebuilds of the same version.
+- Keep the GitHub release title `v0.1.0`. Describe the current features only.
+  Omit changelogs and build numbers. Keep the DMG and source in sync with
+  `main`. Track development builds locally and in the Git history.

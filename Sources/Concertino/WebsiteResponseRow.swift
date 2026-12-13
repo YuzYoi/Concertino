@@ -20,9 +20,8 @@ struct WebsiteResponseRow: View {
     @Environment(\.appLanguage) private var lang
     let site: NetworkSite
     let report: SiteReport?
-    let expanded: Bool
     let inline: Bool
-    let toggle: () -> Void
+    @ViewState private var expanded = false
 
     static func resultText(_ reading: HTTPReading?, finished: Bool, language: AppLanguage) -> String {
         guard let reading else { return finished ? language.text("Failed") : "…" }
@@ -43,7 +42,7 @@ struct WebsiteResponseRow: View {
         let value = report?.reading
         let result = report?.failure.map { lang.text($0.rawValue) }
             ?? Self.resultText(value, finished: report != nil, language: lang)
-        Button(action: toggle) {
+        Button { expanded.toggle() } label: {
             HStack(spacing: 8) {
                 if let logo = SiteIcons.images[site.id] {
                     Image(nsImage: logo).resizable().interpolation(.high).scaledToFit()
@@ -64,29 +63,32 @@ struct WebsiteResponseRow: View {
                 }.frame(minWidth: inline ? 71 : 0, alignment: .trailing)
             }
             .lineLimit(1).monospacedDigit()
-            .frame(minHeight: 27).contentShape(Rectangle())
+            .frame(minHeight: 27).padding(.horizontal, 6).contentShape(Rectangle())
         }
-        .buttonStyle(DetailRowStyle())
-        .background { if expanded { RoundedRectangle(cornerRadius: 6).fill(Surface.innerTile).padding(.horizontal, -5) } }
+        .buttonStyle(DetailRowStyle(selected: expanded))
+        .padding(.horizontal, -6)
+        .popover(isPresented: $expanded, attachmentAnchor: .rect(.bounds)) {
+            if let report { TimingDetail(report: report, site: site) }
+        }
+        .onChange(of: report == nil) { _, missing in if missing { expanded = false } }
         .disabled(report == nil)
         .help([site.url.host(), lang.text(expanded ? "Hide timing" : "Show timing")].compactMap { $0 }.joined(separator: " · "))
         .accessibilityLabel(lang.text(site.name))
         .accessibilityValue([report?.first.map { lang.text("First request") + " \($0) ms" }, result].compactMap { $0 }.joined(separator: ", "))
-        if inline, expanded, let report { TimingDetail(report: report) }
     }
 }
 
-private struct TimingDetail: View {
+struct TimingDetail: View {
     @Environment(\.appLanguage) private var lang
     let report: SiteReport
-    var site: NetworkSite?
+    let site: NetworkSite
 
     private var summary: String {
         if let failure = report.failure { return lang.text(failure.rawValue) }
         if let reading = report.reading, reading.signal == .httpError {
             return lang.text("The site returned HTTP %@.", String(reading.status))
         }
-        if let stage = report.dominantStage, report.finding == .firstRequest || report.finding == .slow {
+        if let stage = report.dominantStage, report.finding == .firstRequest {
             return lang.text("Most of the first request was spent on %@.", lang.text(stage.rawValue))
         }
         switch report.finding {
@@ -97,48 +99,93 @@ private struct TimingDetail: View {
         }
     }
 
-    var body: some View {
-        let phases = report.firstPhases
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                if let site { Text(lang.text(site.name)).fontWeight(.medium) }
-                Text(verbatim: summary).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                if let name = phases.transport { Text(verbatim: name).foregroundStyle(.secondary) }
-            }
-            if let first = report.first {
-                HStack(spacing: 6) {
-                    phase("First request", first)
-                    phase("Next 3 · median", report.reading?.successfulMilliseconds)
-                    phase("Response variation", report.variation)
-                        .help(lang.text("Mean change between consecutive follow-up responses."))
-                }
-                Hairline()
-                HStack(spacing: 6) {
-                    phase("DNS", phases.dns)
-                    phase("Connect", phases.connection)
-                    phase("TLS", phases.tls)
-                    phase("First byte", phases.firstByte)
-                }
-                let flags = [
-                    phases.reused == true ? lang.text("Connection reused") : nil,
-                    phases.proxied == true ? lang.text("Via proxy") : nil,
-                    report.samples.first.map { "HTTP " + String($0.status) }
-                ].compactMap { $0 }
-                Text(verbatim: flags.joined(separator: " · ")).foregroundStyle(.secondary)
-            }
-
-        }.font(.callout)
-            .padding(11)
-            .background(Surface.innerTile, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .padding(.vertical, 4)
+    static func protocolName(_ transport: String?) -> String? {
+        switch transport?.lowercased() {
+        case "h2": return "HTTP/2"
+        case "h3": return "HTTP/3"
+        case "http/1.1": return "HTTP/1.1"
+        case "http/1.0": return "HTTP/1.0"
+        default: return nil
+        }
     }
 
-    private func phase(_ title: String, _ value: Int?) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+    private struct Segment: Identifiable {
+        let id: String
+        let color: Color
+        let ms: Int?
+    }
+
+    private var stages: [Segment] {
+        let phases = report.firstPhases
+        return [Segment(id: "DNS", color: AppPalette.sky, ms: phases.dns),
+                Segment(id: "Connect", color: AppPalette.ocean, ms: phases.connection),
+                Segment(id: "TLS", color: AppPalette.iris, ms: phases.tls),
+                Segment(id: "First byte", color: AppPalette.amber, ms: phases.firstByte)]
+    }
+
+    var body: some View {
+        let phases = report.firstPhases
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                if let image = SiteIcons.images[site.id] {
+                    Image(nsImage: image).resizable().scaledToFit().frame(width: 17, height: 17).accessibilityHidden(true)
+                }
+                Text(lang.text(site.name)).font(AppTypography.sectionTitle)
+            }
+            if !summary.isEmpty {
+                Text(verbatim: summary).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let first = report.first {
+                VStack(alignment: .leading, spacing: 8) {
+                    value("First request", first)
+                    if stages.contains(where: { $0.ms != nil }) {
+                        let total = max(first, stages.compactMap(\.ms).reduce(0, +), 1)
+                        GeometryReader { bounds in
+                            HStack(spacing: 0) {
+                                ForEach(stages) { segment in
+                                    segment.color.frame(width: bounds.size.width * CGFloat(segment.ms ?? 0) / CGFloat(total))
+                                }
+                            }
+                        }
+                        .frame(height: 7).background(Color.secondary.opacity(0.12)).clipShape(Capsule())
+                        .accessibilityHidden(true)
+                        ForEach(stages) { stage in
+                            HStack(spacing: 7) {
+                                Circle().fill(stage.color).frame(width: 6, height: 6).accessibilityHidden(true)
+                                value(stage.id, stage.ms)
+                            }.font(.callout)
+                        }
+                    }
+                }
+                if let median = report.reading?.successfulMilliseconds {
+                    Hairline()
+                    VStack(spacing: 7) {
+                        value("Next 3 · median", median)
+                        value("Response variation", report.variation)
+                            .help(lang.text("Mean change between consecutive follow-up responses."))
+                    }
+                }
+            }
+            let flags = [
+                phases.proxied == true ? lang.text("Via proxy") : nil,
+                phases.reused == true ? lang.text("Connection reused") : nil,
+                Self.protocolName(phases.transport),
+                report.reading.map { lang.text("Status %@", String($0.status)) }
+            ].compactMap { $0 }
+            if !flags.isEmpty {
+                Text(verbatim: flags.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }.padding(18).frame(width: 302, alignment: .leading)
+    }
+
+    private func value(_ title: String, _ milliseconds: Int?) -> some View {
+        HStack(spacing: 10) {
             Text(lang.text(title)).foregroundStyle(.secondary)
-            Text(verbatim: value.map { "\($0) ms" } ?? "—").monospacedDigit()
-        }.frame(maxWidth: .infinity, alignment: .leading).lineLimit(2).minimumScaleFactor(0.86)
+            Spacer()
+            Text(verbatim: milliseconds.map { "\($0) ms" } ?? "—").monospacedDigit()
+        }
     }
 }
 
@@ -147,7 +194,6 @@ struct ResponseBoard: View {
     let sites: [String: SiteReport]
     let checkedAt: Date?
     let twoColumns: Bool
-    @ViewState var expandedID: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -157,7 +203,7 @@ struct ResponseBoard: View {
                 Spacer(minLength: 4)
                 let readings = sites.values.compactMap(\.reading)
                 if let median = IPMeasurements.medianLatency(readings) {
-                    let fast = readings.filter { $0.signal == .fast }.count
+                    let fast = sites.values.filter { $0.finding == .normal && $0.reading?.signal == .fast }.count
                     ViewThatFits(in: .horizontal) {
                         Text(lang.text("Median %@ ms · %@/%@ fast", String(median), String(fast), String(sites.count))).fixedSize()
                         Text(lang.text("Median %@ ms", String(median))).fixedSize()
@@ -171,25 +217,38 @@ struct ResponseBoard: View {
                     column(Array(all.prefix(split)))
                     column(Array(all.dropFirst(split)))
                 }
-                if let id = expandedID, let site = all.first(where: { $0.id == id }), let report = sites[id] {
-                    TimingDetail(report: report, site: site)
-                }
             } else {
                 column(NetworkDiagnostics.sites)
             }
             if let checkedAt {
-                Text(lang.text("Last checked %@", lang.timestamp(checkedAt)))
-                    .font(.subheadline).foregroundStyle(.secondary)
+                let time = lang.text("Last checked %@", lang.timestamp(checkedAt))
+                if let symptom = SiteDiagnosis.shared(in: sites) {
+                    Hairline()
+                    Text(verbatim: summary(symptom)).font(.callout)
+                        .fixedSize(horizontal: false, vertical: true).help(time)
+                } else {
+                    Text(time).font(.subheadline).foregroundStyle(.secondary)
+                }
             }
+        }
+    }
+
+    private func summary(_ diagnosis: SiteDiagnosis) -> String {
+        switch diagnosis {
+        case .dns: lang.text("DNS failed on multiple sites. Check your DNS settings.")
+        case .tls: lang.text("Several TLS handshakes failed. Check the system clock and proxy.")
+        case .offline: lang.text("This Mac is offline.")
+        case .interrupted: lang.text("Multiple connections failed. Check the network and proxy.")
+        case .variable: lang.text("Several sites had uneven response times. Test under load to compare.")
+        case .slow: lang.text("Follow-up requests took at least a second on several sites.")
+        case .setup(let stage): lang.text("%@ accounted for most of the first request on several sites.", lang.text(stage.rawValue))
         }
     }
 
     private func column(_ items: [NetworkSite]) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(items) { site in
-                WebsiteResponseRow(site: site, report: sites[site.id], expanded: site.id == expandedID, inline: !twoColumns) {
-                    withAnimation(AppMotion.page) { expandedID = expandedID == site.id ? nil : site.id }
-                }
+                WebsiteResponseRow(site: site, report: sites[site.id], inline: !twoColumns)
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }

@@ -6,6 +6,7 @@ struct RouteAdvisorView: View {
     @Bindable var advisor: RouteAdvisor
     let preferences: VPNPreferences
     @ViewState private var pending: Consent?
+    @ViewState private var switchOnce = false
 
     private struct Consent {
         let group: RouteSelector
@@ -28,7 +29,7 @@ struct RouteAdvisorView: View {
                 Hairline()
                 footer(group)
             } else if !advisor.busy, advisor.message == nil {
-                caption("Compare two nodes in a manual Mihomo group. Comparing alone keeps the current route.")
+                caption("Test latency and stalls on two sites.")
             }
             if let message = advisor.message { caption(message) }
             if let change = advisor.undo {
@@ -42,29 +43,41 @@ struct RouteAdvisorView: View {
                 }
             }
         }
-        .confirmationDialog(lang.text("Change this proxy group?"), isPresented: Binding(
+        .confirmationDialog(lang.text(pending?.measuredAt == nil ? "Switch automatically this time?" : "Switch route?"), isPresented: Binding(
             get: { pending != nil }, set: { if !$0 { pending = nil } }
         ), titleVisibility: .visible, presenting: pending) { value in
-            Button(lang.text(value.measuredAt == nil ? "Compare and switch if faster" : "Switch and verify")) {
+            Button(lang.text(value.measuredAt == nil ? "Start test" : "Switch and verify")) {
                 guard value.group == advisor.group, value.candidate == advisor.candidate, value.target == advisor.target else { return }
                 if let measured = value.measuredAt {
                     if measured == advisor.comparison?.measuredAt { advisor.applyConfirmed() }
                 } else {
+                    switchOnce = false
                     advisor.compare(applyIfFaster: true)
                 }
             }
             Button(lang.text("Cancel"), role: .cancel) {}
         } message: { value in
-            Text(verbatim: "\(value.group.name)\n\(value.group.selected) → \(value.candidate)\n\n" +
-                 lang.text("This affects every app using the group. For this run only, switch if all three tests to %@ are faster and the median improves by at least 20%% and 50 ms. Retest and try to restore if the gain disappears.", value.target.rawValue))
+            let rule = value.measuredAt == nil
+                ? lang.text("Switch only if %@ is consistently faster and %@ stays stable.",
+                            value.target.rawValue, value.target.reference.rawValue) + "\n"
+                : ""
+            Text(verbatim: "\(value.group.selected) → \(value.candidate)\n\n" + rule +
+                 lang.text("All apps in %@ will switch. If the gain disappears, Concertino will try to switch back.", value.group.name))
         }
-        .onDisappear { pending = nil }
+        .onChange(of: advisor.group) { _, _ in resetConsent() }
+        .onChange(of: advisor.target) { _, _ in resetConsent() }
+        .onChange(of: advisor.candidate) { _, _ in resetConsent() }
+        .onDisappear { resetConsent() }
+    }
+
+    private func resetConsent() {
+        pending = nil
+        switchOnce = false
     }
 
     private var header: some View {
         HStack(spacing: 10) {
-            Image(systemName: "arrow.triangle.branch").foregroundStyle(AppPalette.iris)
-            Text(lang.text("Compare routes")).font(AppTypography.sectionTitle).fixedSize()
+            Text(lang.text("Route diagnostics")).font(AppTypography.sectionTitle).fixedSize()
             Spacer(minLength: 0)
             if advisor.group != nil {
                 selection("Policy group", $advisor.groupName, advisor.groups.map(\.name), symbol: "square.stack")
@@ -78,7 +91,7 @@ struct RouteAdvisorView: View {
                 Button(lang.text("Load routes")) { advisor.load(preferences) }
                     .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
             } else {
-                HeaderIconButton { advisor.load(preferences) } label: { Image(systemName: "arrow.clockwise") }
+                HeaderIconButton { resetConsent(); advisor.load(preferences) } label: { Image(systemName: "arrow.clockwise") }
                     .disabled(advisor.busy)
                     .help(lang.text("Reload")).accessibilityLabel(lang.text("Reload"))
             }
@@ -92,6 +105,9 @@ struct RouteAdvisorView: View {
     private func selection(_ key: String, _ binding: Binding<String>, _ options: [String], symbol: String? = nil) -> some View {
         Menu {
             Picker(lang.text(key), selection: binding) {
+                if key == "Compare with", options.count > 1 {
+                    Text(lang.text("Screen %@ routes", String(advisor.group?.shortlist.count ?? 0))).tag("")
+                }
                 ForEach(options, id: \.self) { name in Text(verbatim: name).tag(name) }
             }.pickerStyle(.inline).labelsHidden()
         } label: {
@@ -103,34 +119,30 @@ struct RouteAdvisorView: View {
                         Image(systemName: symbol).font(.callout).foregroundStyle(.secondary)
                     }
                 }
-                Text(verbatim: binding.wrappedValue).lineLimit(1).truncationMode(.middle)
+                Text(verbatim: binding.wrappedValue.isEmpty ? lang.text("Screen %@ routes", String(advisor.group?.shortlist.count ?? 0)) : binding.wrappedValue).lineLimit(1).truncationMode(.middle)
+                if symbol != nil { Spacer(minLength: 0) }
                 Image(systemName: "chevron.down").font(.caption).foregroundStyle(.secondary)
             }
             .padding(.horizontal, symbol == nil ? 0 : 10)
-            .frame(minHeight: 26)
+            .frame(width: symbol == nil ? nil : symbol == "globe" ? 128 : 138, height: 26)
             .background(symbol == nil ? .clear : Surface.innerTile, in: Capsule())
             .contentShape(Rectangle())
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
         .disabled(advisor.busy)
-        .accessibilityLabel(lang.text(key)).accessibilityValue(binding.wrappedValue)
+        .accessibilityLabel(lang.text(key)).accessibilityValue(binding.wrappedValue.isEmpty ? lang.text("Screen %@ routes", String(advisor.group?.shortlist.count ?? 0)) : binding.wrappedValue)
         .help(lang.text(key) + " · " + binding.wrappedValue)
     }
 
-    /// Keep the names, measurements and roles on the same line. In a successful
-    /// retest the candidate is now the selected route, so also swap the readings.
     private func samples(_ group: RouteSelector) -> some View {
         let swapped = advisor.verification != nil
-        let maximum = result?.rounds.flatMap { [$0.current, $0.candidate] }.compactMap { $0 }.max() ?? 1
-        return Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 9) {
-            if result != nil {
+        return Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 7) {
+            if let result {
                 GridRow {
-                    Text(lang.text("Route")).gridCellColumns(2)
-                    ForEach(1...3, id: \.self) { n in
-                        Text(lang.text("Run %@", String(n))).frame(width: 48, alignment: .trailing)
-                    }
-                    Text(lang.text("Median")).frame(width: 74, alignment: .trailing)
-                }.font(.subheadline).foregroundStyle(.secondary)
+                    Text(lang.text("Median")).gridCellColumns(2)
+                    heading(result.target, count: result.rounds.count)
+                    heading(result.target.reference, count: result.referenceRounds.count)
+                }.font(.callout).foregroundStyle(.secondary)
             }
             ForEach([true, false], id: \.self) { selected in
                 GridRow {
@@ -143,37 +155,53 @@ struct RouteAdvisorView: View {
                             selection("Compare with", $advisor.candidate, advisor.choices)
                         }
                         Spacer(minLength: 0)
-                    }.frame(maxWidth: .infinity, minHeight: 27, alignment: .leading)
+                    }.frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                     if let result {
-                        let original = selected != swapped
-                        ForEach(result.rounds.indices, id: \.self) { n in
-                            let pair = result.rounds[n]
-                            sample(original ? pair.current : pair.candidate, maximum, original ? .secondary : AppPalette.cobalt)
-                        }
-                        let median = original ? result.currentMedian : result.candidateMedian
-                        HStack(alignment: .firstTextBaseline, spacing: 3) {
-                            Text(verbatim: median.map(String.init) ?? "—")
-                                .font(AppTypography.total(18)).monospacedDigit()
-                            if median != nil { Text("ms").font(.callout).foregroundStyle(.secondary) }
-                        }.frame(width: 74, alignment: .trailing)
+                        series(result.primary, current: selected, reversed: swapped)
+                        series(result.reference, current: selected, reversed: swapped)
                     }
                 }
             }
         }
     }
 
-    private func sample(_ value: Int?, _ maximum: Int, _ color: Color) -> some View {
-        VStack(alignment: .trailing, spacing: 5) {
-            Text(verbatim: value.map(String.init) ?? "—").font(.callout).monospacedDigit()
-            GeometryReader { geo in
-                Capsule().fill(Color.secondary.opacity(0.11))
-                if let value {
-                    Capsule().fill(color).frame(width: geo.size.width * CGFloat(value) / CGFloat(max(1, maximum)))
+    private func heading(_ target: RouteTarget, count: Int) -> some View {
+        Text(verbatim: target.rawValue + " · " + lang.text("%@ checks", String(count)))
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .lineLimit(1).gridCellUnsizedAxes(.horizontal)
+    }
+
+    private func series(_ pair: RouteComparison.Comparison, current: Bool, reversed: Bool) -> some View {
+        let maximum = max(pair.current.sorted.last ?? 1, pair.candidate.sorted.last ?? 1)
+        let data = current != reversed ? pair.current : pair.candidate
+        let color: Color = current ? .secondary : AppPalette.cobalt
+        let values = data.samples.map { $0.map(String.init) ?? "×" }.joined(separator: " · ")
+        let label = data.median.map { "\($0) ms" } ?? "—"
+        return HStack(spacing: 5) {
+            Canvas { context, size in
+                let step = (size.width - 5) / CGFloat(max(1, data.samples.count - 1))
+                var path = Path(), points = Path(), broken = true
+                for (index, value) in data.samples.enumerated() {
+                    let x = 2.5 + CGFloat(index) * step
+                    guard let value else {
+                        context.fill(Path(ellipseIn: CGRect(x: x - 2, y: size.height - 4, width: 4, height: 4)), with: .color(.orange))
+                        broken = true
+                        continue
+                    }
+                    let y = size.height - 2.5 - (size.height - 5) * CGFloat(value) / CGFloat(maximum)
+                    let point = CGPoint(x: x, y: y)
+                    if broken { path.move(to: point) } else { path.addLine(to: point) }
+                    points.addEllipse(in: CGRect(x: x - 1.8, y: y - 1.8, width: 3.6, height: 3.6))
+                    broken = false
                 }
-            }.frame(height: 3)
+                context.stroke(path, with: .color(color.opacity(0.65)), lineWidth: 1.2)
+                context.fill(points, with: .color(color))
+            }.frame(minWidth: 44, idealWidth: 68, maxWidth: 98, minHeight: 24, maxHeight: 24)
+            Text(verbatim: label).monospacedDigit().foregroundStyle(data.failures > 0 ? AppPalette.amber : Color.primary)
+                .frame(width: 62, alignment: .trailing)
         }
-        .frame(width: 48)
-        .accessibilityLabel(value.map { "\($0) ms" } ?? lang.text("Failed"))
+        .accessibilityElement(children: .ignore).accessibilityLabel(label + " · " + values)
+        .help(values + " ms")
     }
 
     @ViewBuilder private func footer(_ group: RouteSelector) -> some View {
@@ -183,7 +211,11 @@ struct RouteAdvisorView: View {
                 if applying {
                     caption(advisor.phase == .undoing ? "Restoring…" : "Switching and verifying…")
                 } else {
-                    Text("\(advisor.round)/3").monospacedDigit().foregroundStyle(.secondary)
+                    if advisor.phase == .screening {
+                        caption("Screening routes…")
+                    } else {
+                        Text(verbatim: "\(advisor.round)/\(RouteComparison.pairCount)").monospacedDigit().foregroundStyle(.secondary)
+                    }
                     Spacer()
                     cancel
                 }
@@ -207,14 +239,22 @@ struct RouteAdvisorView: View {
                 }
             }
         } else {
-            HStack(spacing: 8) {
+            HStack(spacing: 12) {
+                if advisor.candidate.isEmpty {
+                    caption("Find a faster route without switching.")
+                } else {
+                    Toggle(lang.text("Auto-switch if faster this time"), isOn: $switchOnce)
+                        .toggleStyle(.checkbox).font(.callout)
+                }
                 Spacer(minLength: 0)
-                Button(lang.text("Switch if faster…")) {
-                    pending = Consent(group: group, candidate: advisor.candidate, target: advisor.target, measuredAt: nil)
-                }.buttonStyle(InlineActionStyle())
-                Button(lang.text("Compare")) { advisor.compare(applyIfFaster: false) }
-                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 14))
-            }.disabled(advisor.candidate.isEmpty)
+                Button(lang.text(switchOnce ? "Test and auto-switch…" : "Run diagnostics")) {
+                    if switchOnce && !advisor.candidate.isEmpty {
+                        pending = Consent(group: group, candidate: advisor.candidate, target: advisor.target, measuredAt: nil)
+                    } else {
+                        advisor.compare(applyIfFaster: false)
+                    }
+                }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 14)).fixedSize()
+            }.disabled(advisor.choices.isEmpty)
         }
     }
 
@@ -222,13 +262,18 @@ struct RouteAdvisorView: View {
         switch result.outcome {
         case .trial:
             if let before = result.currentMedian, let after = result.candidateMedian {
-                let percent = lang.percent(100 * Double(before - after) / Double(before))
+                let wins = "\(result.primary.wins)/\(result.rounds.count)"
                 Image(systemName: advisor.verification == nil ? "arrow.down.right" : "checkmark.circle")
                     .foregroundStyle(AppPalette.emerald)
-                let title = advisor.verification == nil ? "%@ ms faster · %@" : "Verified · %@ ms faster · %@"
-                Text(lang.text(title, String(before - after), percent)).monospacedDigit()
+                let title = advisor.verification == nil ? "%@ ms faster · %@ wins" : "Verified · %@ ms faster · %@ wins"
+                Text(lang.text(title, String(before - after), wins)).monospacedDigit()
                     .fixedSize(horizontal: false, vertical: true)
             }
+        case .referenceSlower:
+            Text(lang.text("Keep this route. %@ slowed down.", result.target.reference.rawValue))
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+        case .unreachable: caption("Neither route reached one of the sites.")
+        case .variable: caption("Inconsistent gains or a stall. Keep this route.")
         case .keep: caption("Keep the current route")
         case .similar: caption("No consistent gain")
         case .incomplete: caption("Missing samples. Retest before switching.")

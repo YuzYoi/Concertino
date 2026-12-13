@@ -143,7 +143,7 @@ struct LiveLoopsCard: View {
                     Text(lang.text("Handoffs")).font(AppTypography.sectionTitle).lineLimit(1)
                     CardHelpButton(
                         label: lang.text("How handoffs work"),
-                        message: lang.text("With Auto off, ask for a review in chat. With Auto on, either agent can suggest one. Approve in the original chat to use the other agent’s quota.")
+                        message: lang.text("Ask for a review in chat. Auto lets either agent suggest one. Approving it uses the other agent’s quota.")
                     )
                     Spacer(minLength: 4)
                     if activeCount > 1 {

@@ -4,12 +4,52 @@ import Foundation
 public struct Responsiveness: Sendable {
     public let measuredAt: Date
     public let ipv4, ipv6: Int?
-    public let idle, downloading, uploading: Int?
+    public let idle: Int?
+    public let download, upload: Measurement
 
-    public enum Impact { case elevated, similar, inconclusive }
-    public func impact(_ loaded: Int?) -> Impact {
-        guard let idle, let loaded else { return .inconclusive }
-        return loaded - idle >= 100 && Double(loaded) >= 1.5 * Double(idle) ? .elevated : .similar
+    public enum Impact: Sendable { case elevated, similar, unstable, inconclusive }
+
+    public struct Measurement: Sendable {
+        public let milliseconds: Int?
+        public let impact: Impact
+
+        init(before: [Int], during: [Int], after: [Int]) {
+            let pre = LatencySeries(before), busy = LatencySeries(during), post = LatencySeries(after)
+            milliseconds = busy.sorted.count >= 2 ? busy.median : nil
+            guard pre.sorted.count >= 3, post.sorted.count >= 3, pre.failures + post.failures + busy.failures == 0,
+                  let first = pre.median, let last = post.median, let center = milliseconds else {
+                impact = .inconclusive
+                return
+            }
+            // Require recovery. A change that persists at idle could be unrelated to the transfer.
+            let base = max(first, last)
+            let noise = 3 * max(pre.deviation ?? 0, post.deviation ?? 0)
+            guard abs(last - first) <= max(40, base / 4), noise <= max(100, base / 2) else {
+                impact = .unstable
+                return
+            }
+            // Match both the absolute and the proportional threshold. In particular
+            // an even pair with only one spike must not pass just because its mean did.
+            let threshold = base + max(100, (base + 1) / 2)
+            let raised = busy.sorted.filter { $0 >= threshold }.count
+            if center >= threshold, raised * 3 >= busy.sorted.count * 2 {
+                impact = .elevated
+            } else if raised * 3 >= busy.sorted.count || center >= threshold {
+                impact = .unstable
+            } else {
+                impact = .similar
+            }
+        }
+    }
+
+    init(measuredAt: Date, ipv4: Int?, ipv6: Int?,
+         before: [Int], downloading: [Int], between: [Int], uploading: [Int], after: [Int]) {
+        self.measuredAt = measuredAt
+        self.ipv4 = ipv4
+        self.ipv6 = ipv6
+        idle = before.count >= 3 ? LatencySeries(before).median : nil
+        download = Measurement(before: before, during: downloading, after: between)
+        upload = Measurement(before: between, during: uploading, after: after)
     }
 
     private static let base = "https://" + VPSTestTarget.host
@@ -24,23 +64,32 @@ public struct Responsiveness: Sendable {
 
         let timing = URLSession(configuration: configuration)
         defer { timing.invalidateAndCancel() }
-        // One warm-up, followed by three unloaded samples on the same session.
-        var samples: [Int] = []
-        for index in 0...3 {
-            try Task.checkCancellation()
-            guard let time = await ping(timing) else { break }
-            if index > 0 { samples.append(time.ms) }
-        }
-        let idle = samples.count == 3 ? samples.sorted()[1] : nil
-        var down: Int?, up: Int?
-        if idle != nil {
+        // Bracket each direction with unloaded checks on the same connection.
+        // The middle set doubles as the baseline for upload.
+        let warm = await ping(timing)
+        let before = warm == nil ? [] : try await baseline(5, session: timing)
+        var down = [Int](), up = [Int](), between = [Int](), after = [Int]()
+        if before.count == 5 {
             down = await loaded(upload: false, timing: timing, configuration: configuration)
-            try Task.checkCancellation()
-            up = await loaded(upload: true, timing: timing, configuration: configuration)
+            between = try await baseline(3, session: timing)
+            if between.count == 3 {
+                up = await loaded(upload: true, timing: timing, configuration: configuration)
+                after = try await baseline(3, session: timing)
+            }
         }
         try Task.checkCancellation()
-        return Self(measuredAt: Date(), ipv4: addresses.0, ipv6: addresses.1, idle: idle,
-                    downloading: down, uploading: up)
+        return Self(measuredAt: Date(), ipv4: addresses.0, ipv6: addresses.1,
+                    before: before, downloading: down, between: between, uploading: up, after: after)
+    }
+
+    private static func baseline(_ count: Int, session: URLSession) async throws -> [Int] {
+        var samples: [Int] = []
+        for _ in 0..<count {
+            try Task.checkCancellation()
+            guard let time = await ping(session) else { return [] }
+            samples.append(time.ms)
+        }
+        return samples
     }
 
     // These measure the two family-specific exit endpoints, not the user's LAN.
@@ -80,8 +129,8 @@ public struct Responsiveness: Sendable {
         case sample(Ping?)
     }
 
-    private static func loaded(upload: Bool, timing: URLSession, configuration: URLSessionConfiguration) async -> Int? {
-        guard !Task.isCancelled else { return nil }
+    private static func loaded(upload: Bool, timing: URLSession, configuration: URLSessionConfiguration) async -> [Int] {
+        guard !Task.isCancelled else { return [] }
         return await withTaskGroup(of: Event.self) { group in
             group.addTask { .transfer(await transfer(upload: upload, configuration: configuration)) }
             var samples: [Ping] = []
@@ -96,22 +145,17 @@ public struct Responsiveness: Sendable {
                 switch event {
                 case .transfer(let window):
                     group.cancelAll()
-                    guard let window else { return nil }
+                    guard let window else { return [] }
                     let overlapping = samples.filter { window.contains($0.start) && window.contains($0.end) }
-                    return overlapMedian(overlapping.map(\.ms))
+                    return overlapping.map(\.ms)
                 case .sample(let result):
-                    guard let result else { continue }
+                    guard let result else { group.cancelAll(); return [] }
                     samples.append(result)
                     if samples.count < 30 && !Task.isCancelled { next() }
                 }
             }
-            return nil
+            return []
         }
-    }
-
-    static func overlapMedian(_ samples: [Int]) -> Int? {
-        guard samples.count >= 2 else { return nil }
-        return VPSSample.median(samples.map(Double.init)).map { Int($0.rounded()) }
     }
 
     private static func transfer(upload: Bool, configuration: URLSessionConfiguration) async -> ClosedRange<Date>? {

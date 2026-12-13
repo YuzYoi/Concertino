@@ -31,7 +31,7 @@ enum WorkspaceItem: Hashable {
         case .agent(let agent): agent.name
         case .network(let area): area.rawValue
         case .projects: lang.text("Projects")
-        case .chats: lang.text("Outside Projects")
+        case .chats: lang.text("Standalone")
         case .activity: lang.text("Token activity")
         case .appActivity: lang.text("Time")
         case .insights: lang.text("Insights")

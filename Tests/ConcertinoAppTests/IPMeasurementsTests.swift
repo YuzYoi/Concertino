@@ -32,18 +32,39 @@ enum IPMeasurementChecks {
         for (code, cause) in failures {
             try expect(SiteFailure(URLError(code)) == cause, "Incorrect transport failure classification")
         }
-        let load = Responsiveness(measuredAt: Date(), ipv4: 16, ipv6: nil, idle: 55, downloading: 60, uploading: 410)
-        try expect(load.impact(nil) == .inconclusive && load.impact(60) == .similar && load.impact(410) == .elevated &&
-                   Responsiveness.overlapMedian([13]) == nil && Responsiveness.overlapMedian([2, 10]) == 6,
+        let commonDNS = SiteReport(samples: [], failure: .lookup)
+        var reports = ["a": commonDNS, "b": commonDNS, "c": rejected, "d": rejected, "e": rejected]
+        try expect(SiteDiagnosis.shared(in: reports) == nil, "HTTP rejections are not evidence of a shared network fault")
+        reports["c"] = commonDNS
+        try expect(SiteDiagnosis.shared(in: reports) == .dns, "Missing a joint DNS issue")
+        let setup = SiteReport(samples: slowStart.samples, firstPhases: .init(tls: 325))
+        reports = ["a": setup, "b": setup, "c": setup, "d": slowStart]
+        try expect(SiteDiagnosis.shared(in: reports) == .setup(.tls) && SiteDiagnosis.shared(in: ["a": setup, "b": setup]) == nil,
+                   "Only summarize consistent first-request bottlenecks across multiple sites")
+        let load = Responsiveness(measuredAt: Date(), ipv4: 16, ipv6: nil, before: [54, 55, 56, 50, 60],
+                                  downloading: [56, 60, 64], between: [51, 55, 58],
+                                  uploading: [400, 410, 420], after: [52, 55, 58])
+        func impact(_ base: Int, _ samples: [Int], after: Int? = nil) -> Responsiveness.Impact {
+            Responsiveness.Measurement(before: Array(repeating: base, count: 3), during: samples,
+                                       after: Array(repeating: after ?? base, count: 3)).impact
+        }
+        try expect(load.download.impact == .similar && load.upload.impact == .elevated &&
+                   load.download.milliseconds == 60 && load.upload.milliseconds == 410 &&
+                   impact(55, [500]) == .inconclusive && impact(55, []) == .inconclusive,
                    "Missing or sparse load samples must not suggest an improvement")
-        let highBase = Responsiveness(measuredAt: Date(), ipv4: nil, ipv6: nil, idle: 450, downloading: nil, uploading: nil)
-        try expect(highBase.impact(674) == .similar && highBase.impact(675) == .elevated &&
-                   load.impact(154) == .similar && load.impact(155) == .elevated,
-                   "Flag large absolute and relative increases even on a slow baseline")
+        try expect(impact(450, [674, 674]) == .similar && impact(450, [675, 675]) == .elevated &&
+                   impact(55, [154, 154]) == .similar && impact(55, [155, 155]) == .elevated,
+                   "Require both absolute and relative increases on slow and fast connections")
+        try expect(impact(55, [50, 600]) == .unstable && impact(55, [175, 180, 54]) == .elevated &&
+                   impact(55, [200, 215, 220], after: 208) == .unstable &&
+                   impact(55, [56, 55, 56, 590]) == .similar &&
+                   Responsiveness.Measurement(before: [55, 55, 56], during: [310, 350], after: []).impact == .inconclusive &&
+                   Responsiveness.Measurement(before: [10, 180, 350], during: [470, 480], after: [178, 179, 180]).impact == .unstable,
+                   "Require agreement across samples and a stable return to idle")
         let blocked = NetworkDiagnostics.probeConfiguration()
         blocked.protocolClasses = [UnavailableExit.self]
         let noBaseline = try await Responsiveness.check(configuration: blocked)
-        try expect(noBaseline.idle == nil && noBaseline.ipv6 == nil && noBaseline.uploading == nil,
+        try expect(noBaseline.idle == nil && noBaseline.ipv6 == nil && noBaseline.upload.milliseconds == nil,
                    "Do not send test payloads without a baseline")
         let model = IPMeasurements()
         blocked.protocolClasses = [PendingOverview.self]

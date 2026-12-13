@@ -10,7 +10,6 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var status: NSStatusItem?
     private var usageMenu: UsageMenu?
     private var libraryWindow: NSWindow?
-    private var aboutWindow: NSWindow?
     private var languageObserver: AnyCancellable?
     private var appearanceObserver: AnyCancellable?
     private var calendarObserver: AnyCancellable?
@@ -72,7 +71,6 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         item.menu = usageMenu?.menu
         languageObserver = store.$language.removeDuplicates().sink { [weak self] language in
             self?.installMenus(language)
-            self?.aboutWindow?.title = language.text("About Concertino")
         }
         let center = NotificationCenter.default
         calendarObserver = center.publisher(for: .NSCalendarDayChanged)
@@ -241,9 +239,6 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if closing === libraryWindow {
             store.libraryVisible = false
             store.closeProductPage()
-        }
-        let windows = [libraryWindow, aboutWindow].compactMap { $0 }
-        if !windows.contains(where: { $0 !== closing && ($0.isVisible || $0.isMiniaturized) }) {
             NSApp.setActivationPolicy(.accessory)
         }
     }
@@ -253,24 +248,6 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
     }
     func applicationDidBecomeActive(_ notification: Notification) { store.refreshLocalRecords(ifOlderThan: 45) }
-    @objc private func openAbout() {
-        if aboutWindow == nil {
-            let host = NSHostingController(rootView: AboutView())
-            let window = NSWindow(contentViewController: host)
-            window.styleMask = [.titled, .closable]
-            window.title = store.language.text("About Concertino")
-            window.backgroundColor = .textBackgroundColor
-            window.titlebarAppearsTransparent = true
-            window.toolbarStyle = .unifiedCompact
-            window.toolbar = NSToolbar(identifier: "AboutToolbar")
-            window.titlebarSeparatorStyle = .none
-            window.isReleasedWhenClosed = false
-            window.delegate = self
-            window.center()
-            aboutWindow = window
-        }
-        bringToFront(aboutWindow)
-    }
     @objc private func showInfo(_ sender: NSMenuItem) {
         guard let page = sender.representedObject as? ProductInfo else { return }
         store.openProductPage(page)
@@ -284,7 +261,6 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let bar = NSMenu(), appItem = NSMenuItem(), editItem = NSMenuItem(), windowItem = NSMenuItem()
         bar.addItem(appItem); bar.addItem(editItem); bar.addItem(windowItem)
         let app = NSMenu(title: "Concertino")
-        app.addItem(withTitle: lang.text("About Concertino"), action: #selector(openAbout), keyEquivalent: "").target = self
         for page in ProductInfo.allCases {
             if page == .settings { app.addItem(.separator()) }
             let item = page.menuItem(lang: lang, action: #selector(showInfo(_:)))

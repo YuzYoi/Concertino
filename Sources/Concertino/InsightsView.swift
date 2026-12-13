@@ -7,8 +7,10 @@ struct InsightsView: View {
     let measurements: IPMeasurements
     @ObservedObject var vps: VPSStore
     @ViewState private var report: Insights?
+    @ViewState private var readingReplies = false
 
     private struct Request: Equatable {
+        let revision: Int
         let date: Date
         let agents: Set<Agent>
         let visible: Bool
@@ -27,10 +29,12 @@ struct InsightsView: View {
     }
 
     var body: some View {
-        let request = Request(date: store.library.refreshed, agents: Set(store.detectedAgents), visible: store.contentVisible)
+        let request = Request(revision: store.libraryRevision, date: store.library.refreshed,
+                              agents: Set(store.detectedAgents), visible: store.contentVisible)
         Group {
-            if let report {
-                InsightsPage(data: report, network: store.insightTab == .timeline ? network : [])
+            if let report = report ?? store.recentInsights, report.agents == request.agents {
+                InsightsPage(data: report, network: store.insightTab == .timeline ? network : [],
+                             hasServers: !vps.servers.isEmpty, readingReplies: readingReplies)
             } else {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -38,14 +42,31 @@ struct InsightsView: View {
         .task(id: request) {
             guard request.visible else { return }
             let library = store.library
-            let task = Task.detached(priority: .utility) {
-                let start = APIEstimate.period(through: request.date).lowerBound
-                let history = request.agents.count > 1
-                    ? AgentTurnMonitor.snapshot(now: request.date, limit: Insights.historyLimit + 1, since: start) : []
-                return Insights(library: library, agents: request.agents, loops: history)
+            let reader = store.historyReader
+            if let cached = store.recentInsights, cached.asOf == request.date, cached.agents == request.agents {
+                report = cached
+                readingReplies = false
+                return
             }
-            let result = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-            if !Task.isCancelled { report = result }
+            let start = TokenActivity.lastSevenDays(through: request.date)[0]
+            let preview = report == nil || report?.agents != request.agents
+            let (history, summary) = await Task.detached(priority: .userInitiated) {
+                let loops = request.agents.count > 1
+                    ? AgentTurnMonitor.snapshot(now: request.date, limit: Insights.historyLimit + 1, since: start) : []
+                // Show the indexed timeline immediately while older replies are decoded.
+                return (loops, preview ? Insights(library: library, agents: request.agents, loops: loops) : nil)
+            }.value
+            guard !Task.isCancelled, reader === store.historyReader, store.libraryRevision == request.revision else { return }
+            if let summary { readingReplies = true; report = summary }
+            let replies = await reader.read(library.sessions, agents: request.agents, during: start...request.date)
+            guard !Task.isCancelled, reader === store.historyReader, store.libraryRevision == request.revision else { return }
+            let result = await Task.detached(priority: .utility) {
+                Insights(library: library, agents: request.agents, loops: history, replies: replies)
+            }.value
+            guard !Task.isCancelled, reader === store.historyReader, store.libraryRevision == request.revision else { return }
+            readingReplies = false
+            store.recentInsights = result
+            report = result
         }
     }
 }
@@ -53,23 +74,59 @@ struct InsightsView: View {
 struct InsightsPreview: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
+    @ViewState private var rhythm: SessionRhythm?
+
     var body: some View {
-        Button {
-            store.insightTab = .weekly
+        let library = store.library
+        let agents = Set(store.detectedAgents)
+        return Button {
+            store.insightDay = nil
+            store.insightProject = nil
+            store.insightFilter = .all
+            store.insightTab = .timeline
             store.select(.insights, recordHistory: true)
         } label: {
-            SectionCard {
-                HStack(spacing: 10) {
-                    Image(systemName: InsightsView.symbol).foregroundStyle(store.combinedActivityColor)
-                    Text(lang.text("Weekly review")).font(AppTypography.sectionTitle)
-                    Spacer(minLength: 4)
-                    Text(verbatim: store.combinedUsage.week.compact(in: lang, includeUnit: true))
-                        .foregroundStyle(.secondary).lineLimit(1)
+            SectionCard(castsShadow: false) {
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 7) {
+                            Image(systemName: InsightsView.symbol).foregroundStyle(store.combinedActivityColor)
+                            Text(lang.text("Today’s activity")).font(AppTypography.sectionTitle)
+                        }
+                        HStack(spacing: 6) {
+                            if let rhythm {
+                                Text(lang.sessionCount(rhythm.count))
+                                if let peak = rhythm.hours.max(), peak > 0, let hour = rhythm.hours.firstIndex(of: peak),
+                                   rhythm.hours.lastIndex(of: peak) == hour {
+                                    Text("·")
+                                    Text(lang.text("Peak at %@", String(format: "%02d:00", hour)))
+                                }
+                            }
+                        }.font(.callout).foregroundStyle(.secondary)
+                    }.fixedSize()
+                    Spacer(minLength: 0)
+                    if let rhythm, let peak = rhythm.hours.max(), peak > 0 {
+                        HStack(alignment: .bottom, spacing: 4) {
+                            ForEach(rhythm.hours.indices, id: \.self) { hour in
+                                let count = rhythm.hours[hour]
+                                Capsule().fill(count == 0 ? Color.secondary.opacity(0.18) : store.combinedActivityColor.opacity(count == peak ? 1 : 0.52))
+                                    .frame(maxWidth: 8)
+                                    .frame(height: count == 0 ? 3 : max(5, 32 * CGFloat(count) / CGFloat(peak)))
+                                    .help(String(format: "%02d:00", hour) + " · " + lang.sessionCount(count))
+                            }
+                        }.frame(maxWidth: 284, minHeight: 32, alignment: .bottomTrailing)
+                    }
                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                 }
             }
         }.buttonStyle(.plain)
+        .task(id: Refresh(date: library.refreshed, agents: agents)) {
+            let summary = await Task.detached(priority: .utility) { SessionRhythm(library, agents: agents) }.value
+            if !Task.isCancelled { rhythm = summary }
+        }
     }
+
+    private struct Refresh: Equatable { let date: Date, agents: Set<Agent> }
 }
 
 struct InsightsPage: View {
@@ -77,30 +134,32 @@ struct InsightsPage: View {
     @Environment(\.appLanguage) private var lang
     let data: Insights
     let network: [NetworkMoment]
+    var hasServers = false
+    var readingReplies = false
 
     var body: some View {
         DetailScrollView {
             VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
                 HStack {
                     DetailPageTitle(title: lang.text("Insights"), symbol: InsightsView.symbol)
+                    if readingReplies { ProgressView().controlSize(.small) }
                     Spacer(minLength: 4)
-                    HStack(spacing: 2) {
-                        ForEach(InsightTab.allCases, id: \.self) { tab in
-                            ChartModeButton(title: lang.text(tab.rawValue), selected: store.insightTab == tab) {
-                                store.insightTab = tab
-                            }
-                        }
-                    }
+                    SettingsModePicker(selection: $store.insightTab, modes: InsightTab.allCases,
+                                       label: lang.text("Insights"), symbol: nil) { lang.text($0.rawValue) }
+                        .frame(width: lang == .japanese ? 226 : lang == .english ? 218 : 156)
                 }.frame(height: DetailLayout.pageTitleHeight)
-                switch store.insightTab {
-                case .timeline:
-                    InsightTimeline(data: data, network: network)
-                case .projects:
-                    ProjectInsightsView(data: data)
-                case .weekly:
-                    WeeklyReview(data: data, monitor: store.appActivity)
+
+                SectionCard(padding: 20, castsShadow: false) {
+                    filters.padding(.bottom, 12)
+                    Hairline()
+                    switch store.insightTab {
+                    case .timeline:
+                        InsightTimeline(data: data, network: network, hasServers: hasServers, readingReplies: readingReplies)
+                    case .weekly:
+                        if !readingReplies { WeeklyReview(data: data) }
+                    }
                 }
-                if data.limitedHistory {
+                if data.limitedHistory, store.insightTab == .timeline {
                     Text(lang.text("Showing up to %@ handoffs.", lang.number(Insights.historyLimit)))
                         .font(.callout).foregroundStyle(.secondary)
                 }
@@ -110,6 +169,60 @@ struct InsightsPage: View {
             .padding(.top, DetailLayout.pageTopInset).padding(.bottom, 28)
             .frame(maxWidth: .infinity)
         }
+        .id(store.insightTab)
+        .onChange(of: readingReplies ? nil : data.asOf, initial: true) { _, stamp in
+            guard stamp != nil else { return }
+            if let day = store.insightDay, !data.dates.contains(day) { store.insightDay = nil }
+            if let selected = store.insightProject, !data.projects.contains(selected) { store.insightProject = nil }
+        }
+    }
+
+    private var filters: some View {
+        let period = lang.usageDates(data.dates[0]...data.asOf)
+        return HStack(spacing: 16) {
+            if store.insightTab == .timeline {
+                Menu {
+                    Picker(lang.text("Timeline"), selection: $store.insightDay) {
+                        Text(lang.text("Last 7 Days")).tag(nil as Date?)
+                        Divider()
+                        ForEach(data.dates.reversed(), id: \.self) { date in
+                            Text(verbatim: date == data.dates.last ? lang.text("Today") : lang.usageDates(date...date))
+                                .tag(Optional(date))
+                        }
+                    }.pickerStyle(.inline)
+                } label: {
+                    Text(verbatim: store.insightDay.map { lang.usageDates($0...$0) } ?? period)
+                }.fixedSize()
+            } else {
+                Text(verbatim: period).foregroundStyle(.secondary).fixedSize()
+            }
+            Spacer(minLength: 0)
+            Menu {
+                Picker(lang.text("Projects"), selection: $store.insightProject) {
+                    Text(lang.text("All projects")).tag(nil as UsageProject?)
+                    Divider()
+                    ForEach(data.projects, id: \.self) { project in
+                        Text(verbatim: store.insightTitle(project, in: lang)).tag(Optional(project))
+                    }
+                }.pickerStyle(.inline)
+            } label: {
+                Text(verbatim: store.insightProject.map { store.insightTitle($0, in: lang) } ?? lang.text("All projects"))
+                    .truncationMode(.middle).lineLimit(1)
+            }.onChange(of: store.insightProject) { _, project in
+                if project != nil, store.insightFilter == .network { store.insightFilter = .all }
+            }
+            if store.insightTab == .timeline {
+                Menu {
+                    Picker(lang.text("All events"), selection: $store.insightFilter) {
+                        ForEach(TimelineFilter.allCases, id: \.self) { filter in
+                            if store.insightProject == nil || filter != .network {
+                                Text(lang.text(filter.rawValue)).tag(filter)
+                            }
+                        }
+                    }.pickerStyle(.inline)
+                } label: { Text(lang.text(store.insightFilter.rawValue)) }.fixedSize()
+            }
+        }.menuStyle(.borderlessButton).font(.callout).foregroundStyle(.secondary)
     }
 }
 
@@ -117,16 +230,27 @@ extension AppStore {
     func insightTitle(_ project: UsageProject, in lang: AppLanguage) -> String {
         switch project {
         case .project(let path): projectLabel(for: path)
-        case .chats: lang.text("Outside Projects")
+        case .chats: lang.text("Standalone")
         case .unidentified: lang.text("Unidentified")
         }
     }
 
-    func insightDestination(_ project: UsageProject) -> Route? {
-        switch project {
-        case .project(let path): projectsByPath[path] == nil ? nil : .project(path)
-        case .chats: .chats
-        case .unidentified: nil
+}
+
+private extension NetworkMoment.Kind {
+    var destination: Route {
+        switch self {
+        case .sites, .load: .ip
+        case .switched, .restored: .vpn
+        case .server: .vps
+        }
+    }
+
+    var issue: Bool {
+        switch self {
+        case .sites, .load: true
+        case .server(_, let loss): (loss ?? 0) > 0
+        case .switched, .restored: false
         }
     }
 }
@@ -134,53 +258,62 @@ extension AppStore {
 private struct InsightTimeline: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
-    @ViewState private var limit = 24
+    @ViewState private var collapsed = Set<Date>()
+    @ViewState private var limits: [Date: Int] = [:]
     let data: Insights
     let network: [NetworkMoment]
+    let hasServers: Bool
+    let readingReplies: Bool
+
+    private struct Day: Identifiable {
+        let id: Date
+        let entries: [InsightEvent]
+    }
+    private var days: [Day] {
+        data.dates.reversed().compactMap { day in
+            guard store.insightDay == nil || store.insightDay == day else { return nil }
+            let entries = data.events(on: day, network: network, project: store.insightProject, filter: store.insightFilter)
+            return entries.isEmpty ? nil : Day(id: day, entries: entries)
+        }
+    }
 
     var body: some View {
-        let days = data.week.dates
-        let selected = store.insightDay.flatMap { days.contains($0) ? $0 : nil } ?? days[6]
-        let events = data.events(on: selected, network: network)
-        SectionCard {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 4) {
-                    ForEach(days, id: \.self) { day in
-                        let active = selected == day
-                        let label = day == days.last ? lang.text("Today") : day.formatted(.dateTime.weekday(.abbreviated).locale(lang.locale))
-                        Button { store.insightDay = day == days.last ? nil : day } label: {
-                            VStack(spacing: 4) {
-                                Text(verbatim: label).font(.callout).foregroundStyle(active ? .primary : .secondary)
-                                Text(verbatim: day.formatted(.dateTime.day().locale(lang.locale)))
-                                    .font(.system(size: 16, weight: .medium, design: .rounded))
-                            }
-                            .frame(maxWidth: .infinity).padding(.vertical, 7)
-                            .background(store.combinedActivityColor.opacity(active ? 0.13 : 0), in: RoundedRectangle(cornerRadius: 10))
-                            .contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
-                            .help(lang.usageDates(day...day))
+        let visible = days
+        if visible.isEmpty && readingReplies {
+            EmptyView()
+        } else if visible.isEmpty {
+            Text(lang.text(store.insightDay == nil ? "No events match this filter." : "No activity recorded for this day."))
+                .foregroundStyle(.secondary).padding(.top, 18)
+        } else {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(visible) { day in
+                    let hidden = collapsed.contains(day.id)
+                    let limit = limits[day.id] ?? 18
+                    Button {
+                        if hidden { collapsed.remove(day.id) } else { collapsed.insert(day.id) }
+                    } label: {
+                        HStack(spacing: 7) {
+                            Text(verbatim: day.id == data.dates.last ? lang.text("Today") : lang.usageDates(day.id...day.id))
+                                .font(.body.weight(.medium))
+                            Image(systemName: hidden ? "chevron.right" : "chevron.down")
+                                .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+                        }.padding(.top, 18).padding(.bottom, hidden ? 0 : 17).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityValue(lang.text(hidden ? "Expand" : "Collapse"))
+                    if !hidden {
+                        ForEach(day.entries.prefix(limit)) { event in
+                            InsightEventRow(event: event, hasServers: hasServers,
+                                            last: event.id == day.entries.last?.id)
+                        }
+                        if day.entries.count > limit {
+                            Button(lang.text("Show more")) { limits[day.id] = limit + 24 }
+                                .buttonStyle(InlineActionStyle(appearance: .tinted)).padding(.top, 5)
+                        }
                     }
                 }
-                Hairline()
-                HStack {
-                    Text(verbatim: lang.usageDates(selected...selected)).font(AppTypography.sectionTitle)
-                    Spacer()
-                    if let tokens = data.week.daily[selected] {
-                        Text(verbatim: WindowUsage(count: tokens, incomplete: false).compact(in: lang, includeUnit: true)).monospacedDigit()
-                    }
-                    if data.week.incomplete { Text(lang.text("Partial")).foregroundStyle(.secondary) }
-                }
-                if events.isEmpty {
-                    Text(lang.text("No activity recorded for this day.")).foregroundStyle(.secondary).padding(.vertical, 14)
-                } else {
-                    VStack(spacing: 2) {
-                        ForEach(events.prefix(limit)) { event in InsightEventRow(event: event) }
-                    }
-                    if events.count > limit {
-                        Button(lang.text("Show more")) { limit += 24 }.buttonStyle(InlineActionStyle(appearance: .tinted))
-                    }
-                }
-            }.onChange(of: selected) { _, _ in limit = 24 }
+            }
+            .onChange(of: store.insightDay) { _, _ in collapsed.removeAll() }
+            .onChange(of: store.insightProject) { _, _ in collapsed.removeAll() }
+            .onChange(of: store.insightFilter) { _, _ in collapsed.removeAll() }
         }
     }
 }
@@ -189,24 +322,24 @@ private struct InsightEventRow: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
     let event: InsightEvent
+    let hasServers: Bool
+    let last: Bool
 
     private var sessionID: String? {
         switch event.detail {
-        case .usage(let id, _, _), .updated(let id, _): id
+        case .session(let activity): activity.sessionID
         case .handoff(_, _, _, let id): id
         case .network: nil
         }
     }
 
-    private var labels: (String, String) {
+    private var labels: (String, String?) {
         let name = sessionID.flatMap { store.sessionsByID[$0]?.title }
         switch event.detail {
-        case let .usage(_, _, tokens):
-            return (name ?? lang.text("Session"), WindowUsage(count: tokens, incomplete: false).compact(in: lang, includeUnit: true))
-        case .updated:
-            return (name ?? lang.text("Session"), lang.text("Updated"))
+        case .session(let activity):
+            return (name ?? lang.text("Session"), activity.reply?.preview)
         case let .handoff(_, _, phase, _):
-            return (name ?? lang.text("Handoffs"), phase.label(in: lang))
+            return (lang.text("Handoffs") + " · " + phase.label(in: lang), name)
         case .network(let kind):
             switch kind {
             case let .sites(failed, slow):
@@ -221,43 +354,86 @@ private struct InsightEventRow: View {
         }
     }
 
-    @ViewBuilder private var icon: some View {
-        switch event.detail {
-        case .usage(_, let agent, _), .updated(_, let agent): AgentIcon(agent: agent, size: 16)
-        case .handoff: Image(systemName: "arrow.left.arrow.right").foregroundStyle(AppPalette.iris)
-        case .network: Image(systemName: "waveform.path.ecg").foregroundStyle(AppPalette.ocean)
+    @ViewBuilder private var origin: some View {
+        HStack(spacing: 6) {
+            switch event.detail {
+            case .session(let entry):
+                PersonalAppIcon(app: entry.agent == .codex ? .chatGPT : .antigravity).frame(width: 16, height: 16)
+                    .accessibilityLabel(entry.agent.name).help(entry.agent.name)
+            case .handoff(let from, let to, _, _):
+                AgentIcon(agent: from, size: 14)
+                Image(systemName: "arrow.right").font(.caption2)
+                AgentIcon(agent: to, size: 14)
+            case .network(let kind):
+                Image(systemName: "waveform.path.ecg").foregroundStyle(kind.issue ? Color.orange : .secondary)
+                Text(lang.text("Network"))
+            }
+            if let project = event.project, store.insightProject == nil {
+                Text(verbatim: store.insightTitle(project, in: lang)).lineLimit(1).truncationMode(.middle)
+            }
+        }.font(.subheadline).foregroundStyle(.secondary)
+    }
+
+    private func amount(_ activity: InsightEvent.Activity) -> some View {
+        let tokens = WindowUsage(count: activity.tokens, incomplete: false)
+        return VStack(alignment: .trailing, spacing: 5) {
+            Text(verbatim: tokens.compact(in: lang, includeUnit: true)).foregroundStyle(.secondary)
+            HStack(spacing: 4) {
+                if activity.unpriced && activity.dollars != nil { Text(lang.text("Partial")).font(.caption) }
+                Text(verbatim: CombinedUsage.approximateUSD(activity.dollars))
+            }.foregroundStyle(.secondary)
         }
+        .font(.callout).monospacedDigit().fixedSize()
+        .help(lang.text(activity.dollars == nil ? "No API price for this interval." :
+                        "Session tokens and estimated API cost in USD for this 10-minute interval."))
     }
 
     private var row: some View {
-        let (title, value) = labels
+        let (title, summary) = labels
         let time = event.time.formatted(.dateTime.hour().minute().locale(lang.locale))
-        return HStack(spacing: 11) {
-            Text(verbatim: time).font(.callout).monospacedDigit().foregroundStyle(.secondary).frame(width: lang == .english ? 68 : lang == .traditionalChinese ? 61 : 42, alignment: .leading)
-            icon.frame(width: 19)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: title).lineLimit(1).truncationMode(.tail)
-                HStack(spacing: 6) {
-                    if case let .handoff(from, to, _, _) = event.detail {
-                        Text(verbatim: from.name + " → " + to.name).lineLimit(1)
-                        if event.project != nil { Text("·") }
+        return HStack(alignment: .top, spacing: 11) {
+            Text(verbatim: time).font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                .lineLimit(1).frame(width: lang == .english ? 64 : lang == .traditionalChinese ? 66 : 46,
+                                    height: 18, alignment: .trailing)
+            Color.clear.frame(width: 7)
+                .overlay(alignment: .top) {
+                    if !last {
+                        Rectangle().fill(Color.primary.opacity(0.11)).frame(width: 1).padding(.top, 13).padding(.bottom, -5)
                     }
-                    if let project = event.project {
-                        Text(verbatim: store.insightTitle(project, in: lang)).lineLimit(1).truncationMode(.middle)
-                    }
-                }.font(.subheadline).foregroundStyle(.secondary)
+                }
+                .overlay(alignment: .top) {
+                    Circle().fill(Color.secondary.opacity(0.72)).frame(width: 6, height: 6).padding(.top, 6)
+                }.accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(verbatim: title).font(.body.weight(.medium)).lineLimit(2)
+                    .frame(minHeight: 18, alignment: .leading)
+                if let summary {
+                    Text(verbatim: summary).font(.body).foregroundStyle(.secondary)
+                        .lineSpacing(2).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                }
+                origin
             }
-            Spacer(minLength: 0)
-            Text(verbatim: value).font(.callout).monospacedDigit()
-                .foregroundStyle(.secondary).fixedSize()
-        }.frame(minHeight: 43).contentShape(Rectangle())
-            .help(title + (event.project?.path.map { " · " + displayPath($0) } ?? ""))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, last ? 0 : 22)
+            if case .session(let entry) = event.detail, entry.tokens > 0 {
+                amount(entry)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true).contentShape(Rectangle())
     }
 
     var body: some View {
         if let id = sessionID, store.sessionsByID[id] != nil {
-            Button { store.openInLibrary(id, rememberRoute: true) } label: { row }
-                .buttonStyle(DetailRowStyle())
+            Button {
+                if case .session(let entry) = event.detail {
+                    store.openInLibrary(id, rememberRoute: true, reply: entry.reply)
+                } else {
+                    store.openInLibrary(id, rememberRoute: true)
+                }
+            } label: { row }.buttonStyle(.plain)
+        } else if case .network(let kind) = event.detail, store.layout(hasServers: hasServers).hasEntry(for: kind.destination) {
+            Button { store.select(kind.destination, recordHistory: true) } label: { row }
+                .buttonStyle(.plain)
         } else { row }
     }
 }

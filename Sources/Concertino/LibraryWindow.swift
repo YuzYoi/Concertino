@@ -10,13 +10,13 @@ enum DetailLayout {
     static let trailingControlCenter: CGFloat = 28
     static let networkControlSize = DesignTokens.iconButtonSize
 
-    // Align the back glyph with the page edge and its label with the card text.
+    // Inset the open side of the back chevron a little for optical balance.
     // With the compact rail, leave the toggle its own independent hit area.
     static func titleLeading(back: Bool, toggleLeading: CGFloat?) -> CGFloat {
-        let edge = pageInset - (back ? DesignTokens.iconButtonSize / 2 : 0)
+        let edge = pageInset - (back ? DesignTokens.iconButtonSize / 2 - 4 : 0)
         guard let toggleLeading else { return edge }
         let toggleEnd = toggleLeading + DesignTokens.iconButtonSize
-        return max(edge, toggleEnd + (back ? 4 : 12) - DesignTokens.railCompactWidth - Hairline.thickness)
+        return max(edge, toggleEnd + (back ? 8 : 12) - DesignTokens.railCompactWidth - Hairline.thickness)
     }
 
     // Center the divider and controls around the native traffic lights. In full
@@ -443,8 +443,8 @@ struct LibraryView: View {
     private var rail: some View {
         let matchingProjects = layout.shows(.projects, on: .sidebar) ? projects : []
         let query = searchQuery
-        let matchingSessions = store.library.searchSessions(query)
-        let showsChats = layout.shows(.chats, on: .sidebar) && (query.isEmpty || lang.text("Outside Projects").localizedCaseInsensitiveContains(query))
+        let matchingSessions = store.searchSessions(query)
+        let showsChats = layout.shows(.chats, on: .sidebar) && (query.isEmpty || lang.text("Standalone").localizedCaseInsensitiveContains(query))
 
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
@@ -513,7 +513,7 @@ struct LibraryView: View {
                     if showsChats {
                         RailButton(icon: .symbol("bubble.left.and.bubble.right"), selected: store.route == .chats,
                                    action: { store.select(.chats) }) {
-                            Text(lang.text("Outside Projects"))
+                            Text(lang.text("Standalone"))
                         }
                     }
                     if query.isEmpty && !layout.networks(on: .sidebar).isEmpty {
@@ -608,7 +608,7 @@ struct LibraryView: View {
                     }
                     if layout.shows(.chats, on: .sidebar) {
                         RailIconButton(icon: .symbol("bubble.left.and.bubble.right"),
-                                       label: lang.text("Outside Projects"),
+                                       label: lang.text("Standalone"),
                                        selected: store.route == .chats && store.trail.isEmpty) {
                             store.select(.chats)
                         }

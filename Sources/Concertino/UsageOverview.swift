@@ -218,7 +218,7 @@ struct UsageOverview: View {
                     }
                 }
                 if pairs.isEmpty {
-                    Text(lang.text("Link a conversation to share its title and link with the other agent."))
+                    Text(lang.text("Share the title and link with the other agent."))
                         .font(.subheadline).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
