@@ -174,7 +174,7 @@ struct QuotaOutlook: View {
                 Text(lang.text("Refresh for a forecast"))
             case let .budget(sustainable):
                 Text(verbatim: rate(sustainable, limit: true))
-                    .font(.callout.weight(.medium)).foregroundStyle(.primary)
+                    .font(.callout).foregroundStyle(.primary)
             case .exhausted:
                 Text(lang.text("Quota used up")).foregroundStyle(AppPalette.coral)
                 Text(lang.text("Wait for the reset"))
@@ -182,7 +182,6 @@ struct QuotaOutlook: View {
                 Text(lang.text("No usage yet"))
             case .projection(let forecast):
                 Text(verbatim: lang.text(forecast.pace) + " · " + rate(forecast.average))
-                    .fontWeight(.medium)
                     .foregroundStyle(forecast.provisional || forecast.depletion == nil ? Color.primary : AppPalette.coral)
                 if let end = forecast.depletion {
                     if forecast.provisional {

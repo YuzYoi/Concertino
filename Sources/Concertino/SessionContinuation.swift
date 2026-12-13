@@ -141,7 +141,7 @@ struct SessionContinuationLabel: View {
 
     private func diagnostics(_ status: SessionContinuation, detail: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(lang.text(status.title)).font(.headline)
+            Text(lang.text(status.title)).font(AppTypography.sectionTitle)
             Text(lang.text(detail)).fixedSize(horizontal: false, vertical: true)
             if case .retry(let requestID) = status {
                 Text(verbatim: requestID).font(.caption.monospaced()).textSelection(.enabled)
@@ -161,7 +161,7 @@ struct SessionContinuationLabel: View {
                 } else {
                     Button(lang.text("Settings")) {
                         diagnosing = false
-                        store.settingsPresented = true
+                        store.openSettings(.general)
                     }
                     .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
                 }

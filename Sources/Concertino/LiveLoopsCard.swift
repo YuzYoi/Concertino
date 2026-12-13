@@ -139,7 +139,7 @@ struct LiveLoopsCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     CardIcon(kind: .handoffs, color: tint)
-                    Text(lang.text("Handoffs")).font(.headline).lineLimit(1)
+                    Text(lang.text("Handoffs")).font(AppTypography.sectionTitle).lineLimit(1)
                     CardHelpButton(
                         label: lang.text("How handoffs work"),
                         message: lang.text("With Auto off, ask for a review in chat. With Auto on, either agent can suggest one. Approve in the original chat to use the other agent’s quota.")
@@ -248,7 +248,7 @@ struct HandoffProjectRow: View {
     private var projectButton: some View {
         Button(action: open) {
             HStack(spacing: 5) {
-                Text(verbatim: label).font(.body.weight(.medium)).lineLimit(1)
+                Text(verbatim: label).font(.body).lineLimit(1)
                     .truncationMode(label.contains("/") ? .middle : .tail)
                 Image(systemName: "chevron.forward")
                     .font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)

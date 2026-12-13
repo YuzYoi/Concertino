@@ -24,7 +24,7 @@ struct NetworkHeading<Title: View, Actions: View>: View {
             title()
             Spacer(minLength: 6)
             HStack(spacing: 8) { actions() }
-        }.frame(height: pageTitle ? 34 : DetailLayout.networkControlSize)
+        }.frame(height: pageTitle ? DetailLayout.pageTitleHeight : DetailLayout.networkControlSize)
     }
 }
 
@@ -35,7 +35,7 @@ struct NetworkPage<Actions: View, Content: View>: View {
 
     var body: some View {
         DetailScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
                 NetworkHeading(pageTitle: true) {
                     DetailPageTitle(title: destination.rawValue, symbol: destination.symbol)
                 } actions: {
@@ -152,7 +152,7 @@ struct IPAddressBlock: View {
         let typeSource = assessment?.typeSource ?? server.map { lang.text("Estimated from %@ in your VPS list.", $0.name) }
         return VStack(alignment: .leading, spacing: 3) {
             NetworkHeading {
-                Text(verbatim: "IPv4").font(.headline).foregroundStyle(.primary)
+                Text(verbatim: "IPv4").font(AppTypography.sectionTitle).foregroundStyle(.primary)
             } actions: {
                 if entries.count > 1 {
                     HeaderIconMenu {
@@ -503,7 +503,7 @@ struct NetworkIPView: View {
     private func responseTimesCard(twoColumns: Bool, showBars: Bool) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(lang.text("HTTPS response time")).font(.headline)
+                Text(lang.text("HTTPS response time")).font(AppTypography.sectionTitle)
                     .help(lang.text("Warms up once, then shows the median of three HTTPS HEAD response times."))
                 Spacer(minLength: 6)
                 if let summary = measurements.latencySummary {

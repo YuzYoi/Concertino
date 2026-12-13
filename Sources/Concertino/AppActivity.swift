@@ -140,6 +140,50 @@ struct AppActivityPeriod {
     }
 }
 
+/// Estimates from selected apps only. A gap means no observation, never proof of rest.
+enum TimeSuggestion: Equatable {
+    case move(minutes: Int)
+    case lookAway(minutes: Int)
+    case planBreaks(days: Int)
+
+    static func suggestion(for period: AppActivityPeriod, recent: ForegroundCounter.History,
+                           now: Date) -> Self? {
+        guard !period.apps.isEmpty else { return nil }
+        // Exclude this partial minute. A single foreground minute can span several app switches.
+        let end = ForegroundCounter.minute(now)
+        var hour = 0.0, last25 = 0.0
+        var gap = 0, longestGap = 0
+        var concentratedHour = false, concentrated25 = false
+        for age in 1...60 {
+            var seconds = 0.0
+            for app in period.apps {
+                let value = recent[app]?[end - age]?.seconds ?? 0
+                if value.isFinite { seconds += max(0, value) }
+            }
+            seconds = min(seconds, 60)
+            hour += seconds
+            gap = seconds < 10 ? gap + 1 : 0
+            longestGap = max(gap, longestGap)
+            // Older empty minutes before this run must not cancel a prompt.
+            // Continue counting the full windows for the displayed totals.
+            if age == 2 && gap == 2 { break }
+            if age <= 25 {
+                last25 += seconds
+                if longestGap < 2 && last25 >= 20 * 60 { concentrated25 = true }
+            }
+            if longestGap < 5 && hour >= 50 * 60 { concentratedHour = true }
+        }
+        // Conservative display triggers, not medical cutoffs. Prefer one actionable tip.
+        if concentratedHour { return .move(minutes: Int(hour / 60)) }
+        if concentrated25 { return .lookAway(minutes: Int(last25 / 60)) }
+
+        // Only daily totals survive beyond five hours. Use them for planning, never for a streak.
+        guard period.range != .hours else { return nil }
+        let days = period.dates.filter { period.total(on: $0).seconds >= 3600 }.count
+        return days >= 3 ? .planBreaks(days: days) : nil
+    }
+}
+
 struct ForegroundCounter {
     typealias History = [PersonalApp: [Int: AppActivityDay]]
     var history = History()

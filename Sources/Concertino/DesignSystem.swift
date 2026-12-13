@@ -29,6 +29,12 @@ enum DesignTokens {
     static let chevronSize: CGFloat = 10
 }
 
+enum AppTypography {
+    static let pageTitle = Font.system(size: 25, weight: .medium)
+    static let sectionTitle = Font.body.weight(.medium)
+    static let dialogTitle = Font.title2.weight(.medium)
+}
+
 enum AppMotion {
     static let page = Animation.easeOut(duration: 0.17)
     static let branch = Animation.smooth(duration: 0.22)
@@ -295,7 +301,7 @@ struct ChartModeButton: View {
     var body: some View {
         Button(action: action) {
             Text(verbatim: title)
-                .font(.callout.weight(selected ? .semibold : .regular))
+                .font(.callout.weight(selected ? .medium : .regular))
                 .foregroundStyle(selected ? Color.primary : Color.secondary)
         }
         .buttonStyle(InlineActionStyle(inset: 6))
@@ -460,7 +466,7 @@ struct ProjectBentoTile: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: title)
-                        .font(.callout.weight(.semibold)).foregroundStyle(.primary).lineLimit(1).truncationMode(.middle)
+                        .font(.callout).foregroundStyle(.primary).lineLimit(1).truncationMode(.middle)
                     Text(sessionSummary)
                         .font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                 }
@@ -537,7 +543,7 @@ struct QuotaRingTile: View {
                 Text(verbatim: current.map { lang.percent($0.remainingPercent) } ?? "–")
                     .contentTransition(reduceMotion || current == nil ? .identity : .numericText(value: current?.remainingPercent ?? 0))
                     .animation(reduceMotion ? nil : AppMotion.gauge, value: current?.remainingPercent)
-                    .font(.system(size: diameter * 0.25, weight: .semibold, design: .rounded)).monospacedDigit()
+                    .font(.system(size: diameter * 0.25, weight: .medium, design: .rounded)).monospacedDigit()
                     .foregroundStyle(current == nil || lastKnown ? Color.secondary : .primary)
                     .lineLimit(1).minimumScaleFactor(0.75)
             }
@@ -548,7 +554,7 @@ struct QuotaRingTile: View {
                     if lastKnown { Image(systemName: "clock").foregroundStyle(.secondary) }
                     Text(verbatim: label)
                 }
-                .font(.callout.weight(.medium)).lineLimit(1)
+                .font(.callout).lineLimit(1)
                 Group {
                     if expired {
                         Text(lang.text("Window ended"))
@@ -619,7 +625,7 @@ struct SevenDayBarChart: View {
                             Text(verbatim: dayLabel(interval)).foregroundStyle(.secondary)
                             Text(verbatim: "·").foregroundStyle(.tertiary)
                             Text(verbatim: usage.unavailable ? lang.text("Unavailable") : usage.compact(in: lang))
-                                .fontWeight(.semibold).foregroundStyle(.primary).monospacedDigit()
+                                .fontWeight(.medium).foregroundStyle(.primary).monospacedDigit()
                             if usage.count > 0, !total.lowerBound {
                                 Text(verbatim: "(\(lang.usageShare(usage.count, total: total.count)))")
                                     .foregroundStyle(.secondary).monospacedDigit()
@@ -695,7 +701,7 @@ struct SevenDayBarChart: View {
                 .frame(maxWidth: barWidth == nil ? .infinity : nil)
             if showDayLabels {
                 Text(interval.day.formatted(.dateTime.weekday(.narrow).locale(lang.locale)))
-                    .font(.subheadline.weight(isActive || isToday ? .semibold : .regular))
+                    .font(.subheadline.weight(isActive || isToday ? .medium : .regular))
                     .foregroundStyle(labelColor)
                     .lineLimit(1)
             }

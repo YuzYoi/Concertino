@@ -23,7 +23,7 @@ private struct VPSEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(lang.text(existing == nil ? "Add VPS" : "Edit VPS")).font(.title2.bold())
+            Text(lang.text(existing == nil ? "Add VPS" : "Edit VPS")).font(AppTypography.dialogTitle)
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 9) {
                 field("Host", $host, "example.com")
                 field("Name", $name, lang.text("Optional"))
@@ -182,7 +182,7 @@ private struct VPSPanel: View {
         let loss = testing ? ping?.loss : run?.measuredPingLoss
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 9) {
-                let name = Text(verbatim: server.name).font(.headline).lineLimit(1).help(server.name)
+                let name = Text(verbatim: server.name).font(AppTypography.sectionTitle).lineLimit(1).help(server.name)
                 let status = testStatus(testing: testing, imported: imported, apps: apps).fixedSize()
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) { name.fixedSize(); Spacer(minLength: 0); status }
@@ -268,7 +268,7 @@ private struct VPSTestHistory: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(lang.text("Recent tests")).font(.headline)
+                Text(lang.text("Recent tests")).font(AppTypography.sectionTitle)
                 Spacer()
                 Text(verbatim: server.name).lineLimit(1).foregroundStyle(.secondary)
             }
@@ -368,7 +368,7 @@ struct VPSResults: View {
                         HStack(alignment: .top, spacing: 20) {
                             VStack(alignment: .leading, spacing: 7) {
                                 HStack {
-                                    Text(lang.text("Last test")).font(.callout.weight(.semibold))
+                                    Text(lang.text("Last test")).font(.callout)
                                     Spacer(minLength: 8)
                                     historyAction
                                 }
@@ -433,10 +433,10 @@ struct VPSResults: View {
     @ViewBuilder private var readingTitle: some View {
         if let run {
             if historical {
-                Text(lang.timestamp(run.id)).font(.callout.weight(.semibold)).monospacedDigit()
+                Text(lang.timestamp(run.id)).font(.callout).monospacedDigit()
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: 9) {
-                    Text(lang.text("Last test")).font(.callout.weight(.semibold))
+                    Text(lang.text("Last test")).font(.callout)
                     Text(lang.timestamp(run.id)).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
                 }
             }
@@ -446,7 +446,7 @@ struct VPSResults: View {
     private var pingResult: some View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
             Text(lang.text("Ping loss")).foregroundStyle(.secondary)
-            Text(verbatim: loss.map(lang.percent) ?? "–").fontWeight(.medium)
+            Text(verbatim: loss.map(lang.percent) ?? "–")
             if let ping, !historical {
                 Text(lang.text("%@/%@ replies", String(ping.received), String(ping.sent)))
                     .font(.subheadline).foregroundStyle(.secondary)

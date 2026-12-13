@@ -45,17 +45,21 @@ struct AppActivityView: View {
             overview(days)
         } else {
             DetailScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
                     HStack {
                         DetailPageTitle(title: lang.text("Time"), symbol: "clock")
                         Spacer()
                         Button(lang.text("Data sources")) { store.openSettings(.sources) }
                             .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
                     }
+                    .frame(height: DetailLayout.pageTitleHeight)
                     let period = range == .hours
                         ? AppActivityPeriod(monitor.recent, enabled: enabled, range: .hours, now: monitor.now)
                         : days
                     TimeDetails(period: period, today: days.total(on: monitor.today), range: $range)
+                    if let tip = TimeSuggestion.suggestion(for: period, recent: monitor.recent, now: monitor.now) {
+                        TimeSuggestionView(tip: tip, range: range)
+                    }
                 }
                 .frame(maxWidth: DesignTokens.contentMaxWidth, alignment: .leading)
                 .padding(.horizontal, DetailLayout.pageInset)
@@ -71,19 +75,54 @@ struct AppActivityView: View {
             SectionCard {
                 HStack(spacing: 10) {
                     CardIcon(kind: .recent, color: AppPalette.iris)
-                    Text(lang.text("Time")).font(.headline)
+                    Text(lang.text("Time")).font(AppTypography.sectionTitle)
                     ForEach(period.apps, id: \.self) { app in
                         PersonalAppIcon(app: app).frame(width: 18, height: 18)
                             .help(app.name + " · " + lang.duration(period.total(app, on: monitor.today).seconds))
                     }
                     Spacer(minLength: 4)
                     Text(lang.text("Today")).font(.callout).foregroundStyle(.secondary)
-                    Text(verbatim: lang.duration(today.seconds)).font(.body.weight(.medium)).monospacedDigit()
+                    Text(verbatim: lang.duration(today.seconds)).font(.body).monospacedDigit()
                     Text(lang.text(today.switches == 1 ? "%@ switch" : "%@ switches", lang.number(today.switches))).font(.callout).foregroundStyle(.secondary)
                     Image(systemName: "chevron.forward").font(.caption).foregroundStyle(.secondary)
                 }.lineLimit(1)
             }.contentShape(Rectangle())
         }.buttonStyle(.plain)
+    }
+}
+
+private struct TimeSuggestionView: View {
+    @Environment(\.appLanguage) private var lang
+    let tip: TimeSuggestion
+    let range: AppTimeRange
+
+    private var message: (symbol: String, observation: String, action: String) {
+        switch tip {
+        case .move(let minutes):
+            ("figure.walk", lang.text("%@ min of foreground time in the past hour.", lang.number(minutes)),
+             lang.text("Take 5–10 minutes away from the screen to walk or stretch."))
+        case .lookAway(let minutes):
+            ("eye", lang.text("%@ min of foreground time in the past 25 minutes.", lang.number(minutes)),
+             lang.text("Look at something about 6 metres away for 20 seconds."))
+        case .planBreaks(let days):
+            ("clock", lang.text("At least an hour of app time on %@ of the last %@ days.",
+                                lang.number(days), lang.number(range == .week ? 7 : 30)),
+             lang.text("On longer days, plan a short break from the screen each hour."))
+        }
+    }
+
+    var body: some View {
+        let value = message
+        HStack(alignment: .firstTextBaseline, spacing: 9) {
+            Image(systemName: value.symbol).foregroundStyle(.secondary).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: value.action).font(.body)
+                Text(verbatim: value.observation).font(.callout).foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, DesignTokens.cardPadding).padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -157,7 +196,7 @@ private struct TimeDetails: View {
         VStack(alignment: .leading, spacing: 5) {
             Text(lang.text(title)).font(.callout).foregroundStyle(.secondary)
             Text(verbatim: lang.duration(seconds, compact: true))
-                .font(.system(size: 23, weight: .semibold, design: .rounded))
+                .font(.system(size: 23, design: .rounded))
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.78)
         }
     }
@@ -173,10 +212,11 @@ private struct TimeDetails: View {
         SectionCard {
             // Measure the actual language, including dates that span two years.
             ViewThatFits(in: .horizontal) {
-                rows(separateDate: false)
+                rows(compact: false)
+                rows(compact: true)
                 VStack(alignment: .leading, spacing: 10) {
                     dateHeading
-                    rows(separateDate: true)
+                    rows(compact: true, separateDate: true)
                 }
             }
         }
@@ -185,7 +225,7 @@ private struct TimeDetails: View {
     private var dateHeading: some View {
         HStack(spacing: 6) {
             Text(verbatim: periodLabel(on: activeDay))
-                .font(.headline).foregroundStyle(.primary)
+                .font(.callout).foregroundStyle(.secondary)
             if selected != nil {
                 Button { reset() } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).help(lang.text("Show full period"))
@@ -194,16 +234,17 @@ private struct TimeDetails: View {
         }.fixedSize()
     }
 
-    private func rows(separateDate: Bool) -> some View {
+    private func rows(compact: Bool, separateDate: Bool = false) -> some View {
         let total = period.total(on: activeDay)
         let showsDays = range != .hours && activeDay == nil
-        return Grid(alignment: .trailing, horizontalSpacing: separateDate ? 14 : 20, verticalSpacing: 0) {
+        let meterWidth: CGFloat = compact ? 36 : 56
+        return Grid(alignment: .trailing, horizontalSpacing: compact ? 12 : 20, verticalSpacing: 0) {
             GridRow(alignment: .firstTextBaseline) {
                 Group {
                     if separateDate { Text(lang.text("App")) }
                     else {
                         ZStack(alignment: .leading) {
-                            Text(verbatim: periodLabel(on: nil)).font(.headline).fixedSize().hidden()
+                            Text(verbatim: periodLabel(on: nil)).font(.callout).fixedSize().hidden()
                             dateHeading
                         }
                     }
@@ -211,15 +252,15 @@ private struct TimeDetails: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if range != .hours {
                     Text(lang.text("Active days")).fixedSize()
-                        .frame(minWidth: separateDate ? 0 : 84, alignment: .trailing)
+                        .frame(minWidth: compact ? 0 : 84, alignment: .trailing)
                         .opacity(showsDays ? 1 : 0).accessibilityHidden(!showsDays)
                 }
                 Text(lang.text("Foreground time")).fixedSize()
-                    .frame(minWidth: separateDate ? 0 : 106, alignment: .trailing)
+                    .frame(minWidth: compact ? 0 : 106, alignment: .trailing)
                 Text(lang.text("Share")).fixedSize()
-                    .frame(minWidth: separateDate ? 0 : 58, alignment: .trailing)
+                    .frame(minWidth: meterWidth + 44, alignment: .trailing)
                 Text(lang.text("Switches")).fixedSize()
-                    .frame(minWidth: separateDate ? 0 : 74, alignment: .trailing)
+                    .frame(minWidth: compact ? 0 : 74, alignment: .trailing)
             }
             .font(.callout).foregroundStyle(.secondary)
             .padding(.bottom, 10)
@@ -228,24 +269,36 @@ private struct TimeDetails: View {
                 let sample = period.total(app, on: activeDay)
                 GridRow {
                     HStack(spacing: 8) {
-                        Circle().fill(app.tint).frame(width: 7, height: 7).accessibilityHidden(true)
-                        Text(verbatim: app.name).font(.body.weight(.medium))
+                        PersonalAppIcon(app: app).frame(width: 20, height: 20).accessibilityHidden(true)
+                        Text(verbatim: app.name).font(.body)
                     }.fixedSize().gridColumnAlignment(.leading)
                     if range != .hours {
                         Text(verbatim: lang.number(period.activeDays(app)))
                             .opacity(showsDays ? 1 : 0).accessibilityHidden(!showsDays)
                     }
                     Text(verbatim: lang.duration(sample.seconds, compact: true))
-                        .fontWeight(.medium).fixedSize()
+                        .fixedSize()
                         .accessibilityLabel(lang.duration(sample.seconds))
-                    Text(verbatim: share(sample.seconds, of: total.seconds)).foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        if total.seconds > 0 {
+                            Capsule().fill(Color.primary.opacity(0.07))
+                                .frame(width: meterWidth, height: 4)
+                                .overlay(alignment: .leading) {
+                                    if sample.seconds > 0 {
+                                        Capsule().fill(app.tint)
+                                            .frame(width: max(2, meterWidth * sample.seconds / total.seconds))
+                                    }
+                                }
+                                .accessibilityHidden(true)
+                        }
+                        Text(verbatim: share(sample.seconds, of: total.seconds))
+                            .foregroundStyle(.secondary)
+                            .frame(minWidth: 38, alignment: .trailing)
+                    }
                     Text(verbatim: lang.number(sample.switches))
                 }
-                .padding(.top, 9)
-                .padding(.bottom, app == period.apps.last ? 1 : 9)
-                if app != period.apps.last {
-                    Hairline(opacity: 0.68).gridCellUnsizedAxes(.horizontal)
-                }
+                .padding(.top, app == period.apps.first ? 10 : 7)
+                .padding(.bottom, app == period.apps.last ? 0 : 7)
             }
         }
         .lineLimit(1).monospacedDigit()
@@ -360,7 +413,7 @@ private struct TimePlot: View {
                     VStack(spacing: 0) {
                         if isWeek && day.seconds > 0 {
                             Text(verbatim: compact(day.seconds))
-                                .fontWeight(.medium).lineLimit(1).minimumScaleFactor(0.8).padding(.bottom, 5)
+                                .lineLimit(1).minimumScaleFactor(0.8).padding(.bottom, 5)
                         }
                         VStack(spacing: 0) {
                             if day.seconds == 0 {
@@ -379,7 +432,7 @@ private struct TimePlot: View {
                 .frame(width: stride, height: height, alignment: .bottom)
                 if isWeek {
                     Text(date.formatted(.dateTime.weekday(.abbreviated).locale(lang.locale)))
-                        .fontWeight(active ? .semibold : .regular).padding(.top, 9)
+                        .fontWeight(active ? .medium : .regular).padding(.top, 9)
                 }
             }
             .frame(width: stride, height: height + 24, alignment: .top)

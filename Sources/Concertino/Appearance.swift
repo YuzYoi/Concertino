@@ -47,22 +47,24 @@ extension NSWindow {
 struct SettingsView: View {
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
-    @Environment(\.dismiss) private var dismiss
     @ViewState private var editingPalette: ProfileAccent.Target?
     var hasServers = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(lang.text("Settings")).font(.title2.weight(.semibold))
             SettingsModePicker(
                 selection: $store.settingsTab, modes: SettingsTab.allCases,
                 label: lang.text("Settings"), symbol: nil, title: { lang.text($0.rawValue) }
             )
             ScrollView {
-                Group {
+                VStack(alignment: .leading, spacing: 0) {
                     switch store.settingsTab {
                     case .general: general
-                    case .layout: LayoutSettings(layout: store.layout(hasServers: hasServers))
+                    case .layout:
+                        LayoutSettings(layout: store.layout(hasServers: hasServers))
+                        Button(lang.text("Reset layout")) { store.workspace.resetLayout() }
+                            .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
+                            .padding(.top, 12)
                     case .sources: SourceSettings()
                     }
                 }
@@ -71,19 +73,7 @@ struct SettingsView: View {
             }
             .id(store.settingsTab)
             .padding(.trailing, -14)
-            .frame(height: 363)
-            HStack {
-                if store.settingsTab == .layout {
-                    Button(lang.text("Reset layout")) { store.workspace.resetLayout() }
-                        .buttonStyle(InlineActionStyle())
-                }
-                Spacer()
-                Button(lang.text("Done")) { dismiss() }
-                    .buttonStyle(InlineActionStyle(appearance: .primary, inset: 16))
-                    .keyboardShortcut(.defaultAction)
-            }
-        }.padding(24).frame(width: 466)
-            .background { SettingsInitialFocus().allowsHitTesting(false).accessibilityHidden(true) }
+        }
     }
 
     private var general: some View {
@@ -118,7 +108,7 @@ struct SettingsView: View {
             if !store.detectedAgents.isEmpty {
                 Divider()
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(lang.text("Colors")).font(.headline)
+                    Text(lang.text("Colors")).font(AppTypography.sectionTitle)
                     ForEach(ProfileAccent.Target.allCases.filter(isDisplayed), id: \.self) { target in
                         ProfileAccentRow(target: target, accent: Binding(
                             get: { store.profileAccent(for: target) },
@@ -168,20 +158,6 @@ struct SettingsMenuLabel: View {
     }
 }
 
-private struct SettingsInitialFocus: NSViewControllerRepresentable {
-    func makeNSViewController(context: Context) -> Controller { Controller() }
-    func updateNSViewController(_ controller: Controller, context: Context) {}
-
-    final class Controller: NSViewController {
-        override func loadView() { view = NSView() }
-
-        override func viewDidAppear() {
-            super.viewDidAppear()
-            view.window?.makeFirstResponder(nil)
-        }
-    }
-}
-
 struct SettingsModePicker<Mode: Hashable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var direction
@@ -215,7 +191,7 @@ struct SettingsModePicker<Mode: Hashable>: View {
                         if let symbol {
                             Image(systemName: symbol(mode)).font(.system(size: 14))
                         } else {
-                            Text(name).font(.body.weight(selection == mode ? .semibold : .regular))
+                            Text(name).font(.body.weight(selection == mode ? .medium : .regular))
                                 .lineLimit(1)
                         }
                     }

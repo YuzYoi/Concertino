@@ -24,7 +24,7 @@ struct IPEvidenceView: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 8) {
-                Text(lang.text("IP evidence")).font(.headline)
+                Text(lang.text("IP evidence")).font(AppTypography.sectionTitle)
                 Spacer()
                 if inline, let server {
                     Text(lang.text("Matches saved VPS: %@", server.name))
@@ -35,7 +35,7 @@ struct IPEvidenceView: View {
             }
             if !inline {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(lang.text("IP type")).fontWeight(.semibold)
+                    Text(lang.text("IP type")).font(AppTypography.sectionTitle)
                     if let type = quality.networkType, let source = quality.typeSource {
                         Text(verbatim: type.rawValue + " · " + source)
                     }
@@ -84,7 +84,7 @@ struct IPEvidenceView: View {
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(lang.text(title))
-                .font(.callout.weight(.semibold))
+                .font(.callout)
                 .foregroundStyle(inline ? .secondary : .primary)
             content()
         }

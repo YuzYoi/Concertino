@@ -100,7 +100,7 @@ private struct ActivityCalendar: View {
     }
 
     private var heading: some View {
-        Text(lang.text(title)).font(.headline).fixedSize()
+        Text(lang.text(title)).font(AppTypography.sectionTitle).fixedSize()
     }
 
     private var total: some View {

@@ -473,7 +473,7 @@
 "Share" = "佔比";
 "Updated" = "更新時間";
 
-"Time" = "時間分析";
+"Time" = "使用時間";
 
 "About %@ remaining" = "預估還能用 %@";
 "Last 30 Days" = "最近 30 天";
@@ -502,9 +502,19 @@
 "Check for Updates" = "檢查更新";
 "Checking…" = "正在檢查…";
 "View release" = "查看新版";
-"Update available · %@" = "發現新版本 · %@";
-"No newer release available." = "沒有更新的版本。";
-"No public release found." = "暫未找到公開版本。";
+"No public release found." = "暫無公開版本";
 "The release has no build number." = "發佈版本未標註組建編號。";
 "GitHub rate limit reached. Try again later." = "GitHub 請求次數已達上限，請稍後再試。";
-"Couldn’t check for updates. Try again." = "檢查更新失敗，請再試一次。";
+"Close" = "關閉";
+"Update available" = "有可用更新";
+"You’re up to date!" = "已是最新版本";
+"Couldn’t check for updates" = "無法檢查更新";
+"Try again in a moment." = "請稍後再試。";
+"Concertino %@ (Build %@) is up to date." = "Concertino %@（組建 %@）已是最新版本。";
+"This Mac is running Concertino %@ (Build %@)." = "目前版本 %@（組建 %@）";
+"%@ min of foreground time in the past hour." = "過去 1 小時，所選應用程式的前景使用時間為 %@ 分鐘。";
+"Take 5–10 minutes away from the screen to walk or stretch." = "不妨離開螢幕，走動或伸展 5–10 分鐘。";
+"%@ min of foreground time in the past 25 minutes." = "過去 25 分鐘，所選應用程式的前景使用時間為 %@ 分鐘。";
+"Look at something about 6 metres away for 20 seconds." = "看看 6 公尺左右的遠處，讓眼睛放鬆 20 秒。";
+"At least an hour of app time on %@ of the last %@ days." = "近 %2$@ 天裡，有 %1$@ 天所選應用程式的前景使用時間達到 1 小時。";
+"On longer days, plan a short break from the screen each hour." = "長時間看螢幕時，可以每小時安排一次短暫休息。";

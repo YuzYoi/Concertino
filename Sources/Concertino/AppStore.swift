@@ -8,6 +8,17 @@ enum Route: Hashable {
     case project(String)
     case chats
     case ip, vpn, vps
+
+    var sectionTitle: String {
+        switch self {
+        case .overview: "Overview"
+        case .appActivity: "Time"
+        case .profile: "Usage"
+        case .project: "Projects"
+        case .chats: "Sessions"
+        case .ip, .vpn, .vps: "Network"
+        }
+    }
 }
 
 enum ProjectConnectionAction: String {
@@ -78,7 +89,9 @@ final class AppStore: ObservableObject {
     private var connectionRead = 0
     private static let desktopHelper = AppResources.bundle.url(forResource: "DesktopSidecar", withExtension: "py", subdirectory: "Probe")
     private static let helperRevision = DesktopProjectConnection.revision(of: desktopHelper)
-    @Published var settingsPresented = false
+    @Published private(set) var productPage: ProductInfo?
+    private(set) var updateRequest = 0
+    var contentVisible: Bool { libraryVisible && productPage == nil }
     @Published var settingsTab: SettingsTab = .general
     let appActivity: AppActivityMonitor
     @Published var workspace: WorkspacePreferences {
@@ -89,7 +102,7 @@ final class AppStore: ObservableObject {
                 appActivity.configure(workspace.recordedApps)
                 if workspace.recordedApps.isEmpty {
                     routeHistory.removeAll { $0 == .appActivity }
-                    if route == .appActivity { select(.overview) }
+                    if route == .appActivity { setRoute(.overview) }
                 }
             }
             if workspace.disabledAgents != oldValue.disabledAgents { changeSources() }
@@ -156,9 +169,19 @@ final class AppStore: ObservableObject {
         readSessionLinks()
     }
 
+    // Keep the reader and its history in place while a menu page is open.
+    func openProductPage(_ page: ProductInfo) {
+        if page == .updates { updateRequest += 1 }
+        productPage = page
+    }
+
+    func closeProductPage() {
+        if productPage != nil { productPage = nil }
+    }
+
     func openSettings(_ tab: SettingsTab) {
         settingsTab = tab
-        settingsPresented = true
+        openProductPage(.settings)
     }
 
     var detectedAgents: [Agent] {
@@ -201,9 +224,9 @@ final class AppStore: ObservableObject {
             lastQuotaAttempt = nil
             lastQuotaSuccess = nil
         }
-        if !trail.isEmpty || route == .chats { select(.overview) }
-        if case .profile(let agent) = route, workspace.disabledAgents.contains(agent) { select(.overview) }
-        if case .project = route { select(.overview) }
+        if !trail.isEmpty || route == .chats { setRoute(.overview) }
+        if case .profile(let agent) = route, workspace.disabledAgents.contains(agent) { setRoute(.overview) }
+        if case .project = route { setRoute(.overview) }
         routeHistory.removeAll()
         ready = false
         library = Library()
@@ -473,11 +496,16 @@ final class AppStore: ObservableObject {
             // Let the reader finish the current conversation before leaving its hidden origin.
             if !layout.hasEntry(for: trailOwners[first] ?? route) { returnToRouteAfterTrail = true }
         } else if !layout.hasEntry(for: route) {
-            select(.overview)
+            setRoute(.overview)
         }
     }
 
     func select(_ new: Route?, recordHistory: Bool = false) {
+        closeProductPage()
+        setRoute(new, recordHistory: recordHistory)
+    }
+
+    private func setRoute(_ new: Route?, recordHistory: Bool = false) {
         pendingID = nil
         navigationDirection = .lateral
         if recordHistory, let current = route, current != new {
@@ -579,6 +607,7 @@ final class AppStore: ObservableObject {
         followOpenSession()
     }
     func back() {
+        if productPage != nil { closeProductPage(); return }
         navigationDirection = .back
         pendingID = nil
         if !trail.isEmpty {
@@ -760,6 +789,7 @@ final class AppStore: ObservableObject {
         }
     }
     func openSearchResult(_ session: Session) {
+        closeProductPage()
         if !trail.isEmpty {
             show(session)
         } else if splitLayout, let current = currentSplitSession {
@@ -774,6 +804,7 @@ final class AppStore: ObservableObject {
             alert = Self.missingSession
             return
         }
+        closeProductPage()
         let owner = location(of: session)
         let remember = (rememberRoute || route == .overview) && trail.isEmpty && route != owner && route != nil
         if owner != route || !rememberRoute { select(owner, recordHistory: remember) }

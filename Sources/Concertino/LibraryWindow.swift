@@ -4,6 +4,8 @@ import ConcertinoCore
 enum DetailLayout {
     static let pageInset: CGFloat = 24
     static let pageTopInset: CGFloat = 18
+    static let pageTitleHeight: CGFloat = 34
+    static let pageSpacing: CGFloat = 14
     // The refresh control and the network actions share a trailing centerline.
     static let trailingControlCenter: CGFloat = 28
     static let networkControlSize = DesignTokens.iconButtonSize
@@ -44,7 +46,7 @@ struct DetailPageTitle: View {
             )
             .foregroundStyle(iconStyle)
             Text(verbatim: title)
-                .font(.system(size: 26, weight: .semibold))
+                .font(AppTypography.pageTitle)
                 .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
         }
@@ -213,7 +215,7 @@ private struct CompactProjectBadge: View {
     var body: some View {
         Button(action: action) {
             Text(verbatim: monogram)
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .font(.system(size: 12, weight: .medium, design: .rounded))
                 .foregroundStyle(selected ? Color.primary : .secondary)
                 .frame(width: 26, height: 26)
                 .background(
@@ -441,7 +443,7 @@ struct LibraryView: View {
                     .renderingMode(.template)
                     .foregroundStyle(.primary)
                     .accessibilityHidden(true)
-                Text("Concertino").font(.system(size: 16, weight: .semibold))
+                Text("Concertino").font(.system(size: 16, weight: .medium))
             }
             .padding(.horizontal, 17)
             .frame(height: store.isFullScreen ? headerHeight : nil)
@@ -461,7 +463,7 @@ struct LibraryView: View {
                                 if showActiveHandoff {
                                     let active = store.agentLoops.filter(\.phase.isActive).count
                                     Text(verbatim: String(active))
-                                        .font(.caption2.weight(.semibold)).monospacedDigit()
+                                        .font(.caption2).monospacedDigit()
                                         .foregroundStyle(.secondary)
                                 }
                             }
@@ -532,7 +534,7 @@ struct LibraryView: View {
                     }
                 }.padding(.horizontal, 8)
             }
-            RailButton(icon: .symbol("gearshape"), action: { store.settingsPresented = true }) {
+            RailButton(icon: .symbol("gearshape"), action: { store.openProductPage(.settings) }) {
                 Text(lang.text("Settings"))
             }
             .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 11)
@@ -610,7 +612,7 @@ struct LibraryView: View {
             }
             .scrollIndicators(.never)
             RailIconButton(icon: .symbol("gearshape"), label: lang.text("Settings")) {
-                store.settingsPresented = true
+                store.openProductPage(.settings)
             }
             .padding(.bottom, 10)
         }
@@ -619,7 +621,7 @@ struct LibraryView: View {
 
     private var projectsPopover: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(lang.text("Projects")).font(.headline).padding(.horizontal, 8).padding(.top, 4)
+            Text(lang.text("Projects")).font(AppTypography.sectionTitle).padding(.horizontal, 8).padding(.top, 4)
             if store.library.projects.isEmpty {
                 Text(lang.text("No projects yet"))
                     .font(.callout).foregroundStyle(.secondary)
@@ -656,14 +658,7 @@ struct LibraryView: View {
             .padding(.horizontal, 10).padding(.top, 16).padding(.bottom, 4)
     }
     private var crumb: String {
-        if !store.trail.isEmpty { return "Sessions" }
-        switch store.route {
-        case .overview: return "Overview"
-        case .project: return "Projects"
-        case .chats: return "Sessions"
-        case .ip, .vpn, .vps: return "Network"
-        default: return "Usage"
-        }
+        store.trail.isEmpty ? (store.route?.sectionTitle ?? "Overview") : "Sessions"
     }
 
     private func topHeaderBar(leadingInset: CGFloat) -> some View {
@@ -687,7 +682,7 @@ struct LibraryView: View {
                     .font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
             }
-            Text(lang.text(crumb)).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+            Text(lang.text(crumb)).font(.body).foregroundStyle(.secondary)
                 .contentTransition(.opacity)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: crumb)
             Spacer()
@@ -755,6 +750,16 @@ struct LibraryView: View {
             sidebarToggle.offset(x: sidebar ? railWidth - DetailLayout.trailingControlCenter - toggleWidth / 2 : collapsedToggleLeading)
         }
         .background(Surface.rail)
+        .disabled(store.productPage != nil)
+        .allowsHitTesting(store.productPage == nil)
+        .accessibilityHidden(store.productPage != nil)
+        .overlay {
+            if let info = store.productPage {
+                ProductPanel(page: info, hasServers: !vps.servers.isEmpty)
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : AppMotion.page, value: store.productPage != nil)
         .onChange(of: store.workspace.vpn, initial: true) { _, value in vps.vpn = value }
         .task(id: store.libraryVisible && store.canCollaborate ? store.library.projects.map(\.path) : []) {
             guard store.libraryVisible, store.canCollaborate, !store.library.projects.isEmpty else { return }
@@ -774,14 +779,21 @@ struct LibraryView: View {
             }
         }
         .ignoresSafeArea(.container, edges: .top)
-        .sheet(isPresented: $store.settingsPresented, onDismiss: {
-            if !canSearch { searching = "" }
-            store.applyLayout(layout)
-        }) { SettingsView(hasServers: !vps.servers.isEmpty) }
+        .onChange(of: store.productPage) { previous, current in
+            if current != nil {
+                searchFocus = false
+                showProjectsPopover = false
+            }
+            if previous == .settings {
+                if !canSearch { searching = "" }
+                store.applyLayout(layout)
+            }
+        }
         .background {
-            if canSearch { Button("") { setSidebar(true); searchFocus = true }.keyboardShortcut("f").hidden() }
-            Button("") { store.settingsPresented = true }.keyboardShortcut(",").hidden()
-            Button("") { enteredLink = ""; enteringLink = true }.keyboardShortcut("l").hidden()
+            if store.productPage == nil {
+                if canSearch { Button("") { setSidebar(true); searchFocus = true }.keyboardShortcut("f").hidden() }
+                Button("") { enteredLink = ""; enteringLink = true }.keyboardShortcut("l").hidden()
+            }
         }
         .alert(lang.text("Open Session Link"), isPresented: $enteringLink) {
             TextField("concertino://session/…", text: $enteredLink)
@@ -802,7 +814,7 @@ struct LibraryView: View {
             ZStack {
                 if let toast = store.toast {
                     Label(lang.text(toast), systemImage: "checkmark")
-                        .font(.callout.weight(.medium))
+                        .font(.callout)
                         .padding(.horizontal, 15).padding(.vertical, 9)
                         .background {
                             Capsule().fill(Surface.paper)
@@ -859,10 +871,10 @@ struct LibraryView: View {
     @ViewBuilder private func rootPage(_ route: Route?, sizes: LibraryColumns) -> some View {
         let width = sizes.detailWidth
         switch route {
-        case .ip: NetworkIPView(measurements: ipMeasurements, revision: ipRevision, visible: store.libraryVisible,
+        case .ip: NetworkIPView(measurements: ipMeasurements, revision: ipRevision, visible: store.contentVisible,
                                 servers: vps.servers, availableWidth: width)
-        case .vpn: NetworkVPNView(preferences: store.workspace.vpn, visible: store.libraryVisible, revision: vpnRevision)
-        case .vps: NetworkVPSView(store: vps, traffic: vps.traffic, visible: store.libraryVisible, availableWidth: width)
+        case .vpn: NetworkVPNView(preferences: store.workspace.vpn, visible: store.contentVisible, revision: vpnRevision)
+        case .vps: NetworkVPSView(store: vps, traffic: vps.traffic, visible: store.contentVisible, availableWidth: width)
         case .overview: UsageOverview(availableWidth: width, overviewIP: overviewIP, revision: overviewRevision, vps: vps)
         case .appActivity: AppActivityView(monitor: store.appActivity)
         case .profile(let agent): ProfileView(agent: agent, availableWidth: width)

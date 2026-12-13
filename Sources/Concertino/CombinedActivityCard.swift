@@ -162,7 +162,7 @@ struct CombinedActivityCard: View {
     private func metric(_ title: String, _ usage: WindowUsage) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(lang.text(title)).font(.subheadline).foregroundStyle(.secondary)
-            Text(verbatim: usage.compact(in: lang, includeUnit: true)).font(.body.weight(.semibold)).monospacedDigit()
+            Text(verbatim: usage.compact(in: lang, includeUnit: true)).font(.body.weight(.medium)).monospacedDigit()
         }
         .help(usage.description(in: lang))
         .accessibilityElement(children: .ignore)
@@ -175,7 +175,7 @@ struct CombinedActivityCard: View {
         return Button { showEstimate.toggle() } label: {
             HStack(spacing: 5) {
                 Text(lang.text("30 Days equivalent")).font(.callout).foregroundStyle(.secondary)
-                Text(verbatim: CombinedUsage.usd(usage.dollars)).font(.callout.weight(.semibold)).monospacedDigit()
+                Text(verbatim: CombinedUsage.usd(usage.dollars)).font(.callout.weight(.medium)).monospacedDigit()
             }
             .fixedSize()
         }
@@ -197,9 +197,9 @@ struct APIEstimateDetails: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text(lang.text("30-day API equivalent")).font(.headline)
+                    Text(lang.text("30-day API equivalent")).font(AppTypography.sectionTitle)
                     Spacer()
-                    Text(verbatim: CombinedUsage.approximateUSD(usage.dollars)).font(.headline).monospacedDigit()
+                    Text(verbatim: CombinedUsage.approximateUSD(usage.dollars)).font(AppTypography.sectionTitle).monospacedDigit()
                 }
                 Text(verbatim: lang.usageDates(usage.pricePeriod))
                     .font(.subheadline).foregroundStyle(.secondary)
@@ -212,7 +212,7 @@ struct APIEstimateDetails: View {
                         Text(verbatim: entry.id.name)
                         Spacer()
                         Text(verbatim: CombinedUsage.usd(entry.dollars)).monospacedDigit()
-                    }.font(.callout.weight(.semibold))
+                    }.font(.callout.weight(.medium))
                     ForEach(entry.estimate?.lines ?? []) { line in
                         HStack(spacing: 8) {
                             Text(verbatim: line.id)

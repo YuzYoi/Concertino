@@ -79,7 +79,7 @@ struct NetworkVPNView: View {
 
     private func statusRow(_ label: String, _ detail: String?) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
-            Text(lang.text(label)).font(.body.weight(.medium)).fixedSize()
+            Text(lang.text(label)).font(.body).fixedSize()
             Spacer(minLength: 0)
             Text(verbatim: detail ?? "—").foregroundStyle(.secondary)
                 .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
@@ -121,7 +121,7 @@ private struct ActiveVPNCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 CardIcon(kind: .vpn, color: AppPalette.ocean)
-                Text(lang.text("Proxy routes")).font(.headline).lineLimit(1)
+                Text(lang.text("Proxy routes")).font(AppTypography.sectionTitle).lineLimit(1)
                 SummaryLabel(
                     text: lang.text("%@ active", lang.number(nodes.count)),
                     dot: AppPalette.emerald
@@ -134,7 +134,7 @@ private struct ActiveVPNCard: View {
                         HStack(spacing: 8) {
                             Circle().fill(AppPalette.emerald).frame(width: 6, height: 6)
                             Text(verbatim: node.name)
-                                .font(.callout.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                                .font(.callout).foregroundStyle(.primary).lineLimit(1)
                             Spacer(minLength: 8)
                             HStack(spacing: 10) {
                                 Text(verbatim: "↓ " + VPSByteRate.formatted(node.download, locale: lang.locale))
@@ -152,7 +152,7 @@ private struct ActiveVPNCard: View {
                                     HStack(spacing: 5) {
                                         Image(nsImage: NSWorkspace.shared.icon(forFile: app.bundlePath))
                                             .resizable().frame(width: 14, height: 14)
-                                        Text(verbatim: appName).font(.caption2.weight(.medium)).lineLimit(1)
+                                        Text(verbatim: appName).font(.caption2).lineLimit(1)
                                     }
                                     .padding(.vertical, 2)
                                 }

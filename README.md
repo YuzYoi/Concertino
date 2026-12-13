@@ -40,9 +40,9 @@ The IPv4 card checks your public address while Overview is open, using IP.SB wit
 
 Compare foreground time for ChatGPT (including Codex), Antigravity, Muse and Gemini on this Mac. Choose 5 hours, 7 days or 30 days. Select a bar to see each app’s time, share and switches.
 
-Tracking is off by default. Choose apps under **Settings → Data sources → Time**, independently of **Sessions**. While Concertino runs, Time stores local totals by minute for the last five hours and by day for 30 calendar days. It never reads chat content or infers account quotas from time spent.
+Choose apps under **Settings → Data sources → Time**. Tracking is off by default and independent of **Sessions**. While Concertino runs, it keeps local totals by minute for five hours and by day for 30 calendar days. Recent patterns can suggest a short break below the chart.
 
-Muse and Gemini contribute foreground time only. Concertino does not open their windows or read their chats.
+For Muse and Gemini, Concertino only counts foreground time and switches. It never opens either app or reads chats, tokens or account quotas from them.
 
 ### Appearance and language
 

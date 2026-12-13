@@ -10,10 +10,10 @@ struct LayoutSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 0) {
-                Text(lang.text("Show in")).font(.headline)
+                Text(lang.text("Show in")).font(AppTypography.sectionTitle)
                 Spacer()
                 ForEach(columns, id: \.self) { area in
-                    Text(label(area)).font(.callout.weight(.medium)).foregroundStyle(.secondary).frame(width: 84)
+                    Text(label(area)).font(.callout).foregroundStyle(.secondary).frame(width: 84)
                 }
             }
             Divider()
@@ -56,7 +56,7 @@ struct SourceSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(lang.text("Sessions")).font(.headline)
+            Text(lang.text("Sessions")).font(AppTypography.sectionTitle)
             ForEach(Agent.allCases, id: \.self) { agent in
                 row(agent.name, status: store.detectedAgents.contains(agent) ? lang.text("Detected") : nil,
                     enabled: enabled(agent)) {
@@ -71,7 +71,7 @@ struct SourceSettings: View {
             if !apps.isEmpty {
                 Divider()
                 HStack {
-                    Text(lang.text("Time")).font(.headline)
+                    Text(lang.text("Time")).font(AppTypography.sectionTitle)
                     Spacer()
                     if !monitor.history.isEmpty {
                         Button(lang.text("Clear activity…")) { clearing = true }
@@ -125,7 +125,7 @@ struct VPNSourcePicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(lang.text("App traffic")).font(.headline)
+                Text(lang.text("App traffic")).font(AppTypography.sectionTitle)
                 Spacer(minLength: 8)
                 Menu {
                     Picker(lang.text("App traffic"), selection: $store.workspace.vpn.source) {

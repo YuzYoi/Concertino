@@ -27,7 +27,7 @@ struct ProfileView: View {
                 let projects = store.projectsByAgent[agent] ?? []
                 let recent = store.recentSessionsByAgent[agent] ?? []
 
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
                     headerBar(profile: profile, projectCount: projects.count, tint: tint)
 
                     if !profile.available {
@@ -109,7 +109,7 @@ struct ProfileView: View {
                 )
             }
         }
-        .frame(height: 34)
+        .frame(height: DetailLayout.pageTitleHeight)
     }
 
     // MARK: - Row 1: Today/7d and remaining quota
@@ -159,7 +159,7 @@ struct ProfileView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
                     CardIcon(kind: .windows, color: tint)
-                    Text(lang.text("Remaining quota")).font(.headline).lineLimit(1)
+                    Text(lang.text("Remaining quota")).font(AppTypography.sectionTitle).lineLimit(1)
                     if refreshing { ProgressView().controlSize(.mini) }
                     Spacer(minLength: 6)
                 }
@@ -229,7 +229,7 @@ struct ProfileView: View {
                             withAnimation(reduceMotion ? nil : AppMotion.interactive) { ranking = mode }
                         } label: {
                             Text(lang.text(mode.rawValue))
-                                .font(.body.weight(selected ? .semibold : .regular))
+                                .font(.body.weight(selected ? .medium : .regular))
                                 .foregroundStyle(selected ? .primary : .secondary)
                                 .frame(height: 28, alignment: .top)
                                 .overlay(alignment: .bottom) {
@@ -336,7 +336,7 @@ struct ProfileView: View {
                 Text(verbatim: timestamp).foregroundStyle(.secondary).minimumScaleFactor(0.86)
                     .frame(width: amountWidth + gap + shareWidth, alignment: .trailing)
             } else {
-                Text(verbatim: amount).fontWeight(.medium).monospacedDigit()
+                Text(verbatim: amount).monospacedDigit()
                     .frame(width: amountWidth, alignment: .trailing)
                 Text(verbatim: share).foregroundStyle(.secondary).monospacedDigit()
                     .frame(width: shareWidth, alignment: .trailing)
@@ -351,7 +351,7 @@ struct ProfileView: View {
 
     private func usageAmount(_ tokens: Int, total: Int) -> some View {
         HStack(spacing: 6) {
-            Text(verbatim: compactNumber(tokens)).fontWeight(.medium)
+            Text(verbatim: compactNumber(tokens))
             Text(verbatim: lang.usageShare(tokens, total: total))
                 .font(.subheadline).foregroundStyle(.secondary)
                 .frame(minWidth: 35, alignment: .trailing)
@@ -369,7 +369,7 @@ struct ProfileView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     CardIcon(kind: .breakdown, color: AppPalette.iris)
-                    Text(lang.text("Token breakdown")).font(.headline).lineLimit(1)
+                    Text(lang.text("Token breakdown")).font(AppTypography.sectionTitle).lineLimit(1)
                     Spacer(minLength: 6)
                     if let hitRate = breakdown.cacheHitRate {
                         SummaryLabel(
@@ -412,7 +412,7 @@ struct ProfileView: View {
                 if !models.isEmpty {
                     Hairline()
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(lang.text("Models")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        Text(lang.text("Models")).font(.caption).foregroundStyle(.secondary)
                         ForEach(Array(models.prefix(4)), id: \.key) { model, tokens in
                             HStack(spacing: 8) {
                                 Text(verbatim: model).font(.callout).lineLimit(1).truncationMode(.middle)
@@ -438,7 +438,7 @@ struct ProfileView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     CardIcon(kind: .rhythm, color: AppPalette.ocean)
-                    Text(lang.text("Hourly rhythm")).font(.headline).lineLimit(1)
+                    Text(lang.text("Hourly rhythm")).font(AppTypography.sectionTitle).lineLimit(1)
                     Spacer(minLength: 6)
                     if let hour = activeHour, hours.indices.contains(hour) {
                         let count = hours[hour]
@@ -446,7 +446,7 @@ struct ProfileView: View {
                             Text(verbatim: hourRange(hour))
                                 .foregroundStyle(.secondary)
                             Text(verbatim: compactNumber(count))
-                                .fontWeight(.semibold).foregroundStyle(.primary)
+                                .fontWeight(.medium).foregroundStyle(.primary)
                             if count > 0 {
                                 Text(verbatim: "(\(lang.usageShare(count, total: total)))")
                                     .foregroundStyle(.secondary)
@@ -536,7 +536,7 @@ struct ProfileView: View {
             Circle().fill(color).frame(width: 6, height: 6)
             VStack(alignment: .leading, spacing: 1) {
                 Text(lang.text(label)).font(.subheadline).foregroundStyle(.secondary)
-                Text(verbatim: compactNumber(count)).font(.caption.weight(.semibold)).foregroundStyle(.primary).monospacedDigit()
+                Text(verbatim: compactNumber(count)).font(.caption).foregroundStyle(.primary).monospacedDigit()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -592,7 +592,7 @@ struct ProfileView: View {
             Text(lang.text(label)).font(.subheadline).foregroundStyle(.secondary)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(verbatim: reading.compact(in: lang, includeUnit: reading.lowerBound))
-                    .font(.system(size: reading.lowerBound ? 20 : 26, weight: .semibold, design: .rounded))
+                    .font(.system(size: reading.lowerBound ? 20 : 26, design: .rounded))
                     .monospacedDigit().lineLimit(1).allowsTightening(true)
                     .minimumScaleFactor(reading.lowerBound ? 0.55 : 0.65)
                 if !reading.lowerBound {
