@@ -329,7 +329,6 @@
 "Connect a project" = "プロジェクトを接続";
 "Completed · %@" = "完了 · %@";
 "Open in %@" = "%@ で開く";
-"Clash / VPN" = "Clash / VPN";
 "Session unavailable · %@" = "会話を利用できません · %@";
 "Exit IP unavailable" = "出口 IP を取得できません";
 "Could not verify the exit IP. Last verified %@." = "現在の出口 IP を確認できません。前回の確認は %@ です。";

@@ -154,6 +154,7 @@ extension Color {
 
 /// Crisp 0.5pt hairline separator that keeps chrome and cards whisper-clean.
 struct Hairline: View {
+    static let thickness: CGFloat = 0.5
     enum Axis { case horizontal, vertical }
     var axis: Axis = .horizontal
     var opacity: Double = 1.0
@@ -162,8 +163,8 @@ struct Hairline: View {
         Rectangle()
             .fill(Surface.rule.opacity(opacity))
             .frame(
-                width: axis == .vertical ? 0.5 : nil,
-                height: axis == .horizontal ? 0.5 : nil
+                width: axis == .vertical ? Self.thickness : nil,
+                height: axis == .horizontal ? Self.thickness : nil
             )
     }
 }
@@ -221,9 +222,9 @@ struct CardIcon: View {
             case .projects: "folder"
             case .links: "link"
             case .handoffs: "arrow.left.arrow.right"
-            case .ip: "globe"
-            case .vps: "server.rack"
-            case .vpn: "network"
+            case .ip: NetworkDestination.ip.symbol
+            case .vps: NetworkDestination.vps.symbol
+            case .vpn: NetworkDestination.vpn.symbol
             case .windows: "gauge.with.needle"
             case .recent: "clock"
             case .breakdown: "chart.pie"

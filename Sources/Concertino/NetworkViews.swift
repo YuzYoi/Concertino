@@ -7,7 +7,7 @@ enum NetworkDestination: String, CaseIterable {
     case vps = "VPS"
 
     var symbol: String {
-        switch self { case .ip: "globe"; case .vpn: "network"; case .vps: "server.rack" }
+        switch self { case .ip: "globe"; case .vpn: "airplane.departure"; case .vps: "server.rack" }
     }
     var route: Route {
         switch self { case .ip: .ip; case .vpn: .vpn; case .vps: .vps }

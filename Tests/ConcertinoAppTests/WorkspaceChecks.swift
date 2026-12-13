@@ -16,6 +16,9 @@ import SystemConfiguration
             try? FileManager.default.removeItem(at: home)
         }
         try layout(defaults)
+        try expect(Set(NetworkDestination.allCases.map(\.symbol)).count == 3 &&
+                   CardIcon.Kind.vpn.symbolName == NetworkDestination.vpn.symbol,
+                   "Network pages and sidebar symbols should match and remain distinct")
         try navigation(defaults)
         try await agentSelection(home, defaults)
         try foreground(defaults)

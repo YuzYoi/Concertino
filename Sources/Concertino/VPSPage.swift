@@ -103,17 +103,11 @@ struct NetworkVPSView: View {
                 .help(lang.text("Add VPS")).accessibilityLabel(lang.text("Add VPS"))
             }
         } content: {
-            let vpnNodes = store.activeVPNNodes(in: traffic.applications)
-            if !vpnNodes.isEmpty {
-                SectionCard(accentTint: AppPalette.ocean) {
-                    ActiveVPNCard(nodes: vpnNodes)
-                }
-            }
-            if store.servers.isEmpty && vpnNodes.isEmpty {
+            if store.servers.isEmpty {
                 SectionCard {
                     Text(lang.text("Add a hostname, IP address or SSH alias to test a server from this Mac.")).foregroundStyle(.secondary)
                 }
-            } else if !store.servers.isEmpty {
+            } else {
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
                     ForEach(store.servers) { server in
                         SectionCard {
@@ -524,61 +518,6 @@ struct VPSResults: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         }.help(lang.text("Median of successful transfers"))
-    }
-}
-
-struct ActiveVPNCard: View {
-    @Environment(\.appLanguage) private var lang
-    let nodes: [VPSStore.ActiveVPNNode]
-    var title = "Clash / VPN"
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                CardIcon(kind: .vpn, color: AppPalette.ocean)
-                Text(lang.text(title)).font(.headline).lineLimit(1)
-                SummaryLabel(
-                    text: lang.text("%@ active", lang.number(nodes.count)),
-                    dot: AppPalette.emerald
-                )
-                Spacer(minLength: 0)
-            }
-            VStack(spacing: 8) {
-                ForEach(nodes) { node in
-                    VStack(alignment: .leading, spacing: 7) {
-                        HStack(spacing: 8) {
-                            Circle().fill(AppPalette.emerald).frame(width: 6, height: 6)
-                            Text(verbatim: node.name)
-                                .font(.callout.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-                            Spacer(minLength: 8)
-                            HStack(spacing: 10) {
-                                Text(verbatim: "↓ " + VPSByteRate.formatted(node.download, locale: lang.locale))
-                                    .foregroundStyle(TransferColor(direction: .download))
-                                Text(verbatim: "↑ " + VPSByteRate.formatted(node.upload, locale: lang.locale))
-                                    .foregroundStyle(TransferColor(direction: .upload))
-                            }
-                            .font(.caption.monospacedDigit())
-                        }
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 14) {
-                                ForEach(node.apps) { app in
-                                    let appName = FileManager.default.displayName(atPath: app.bundlePath)
-                                        .replacingOccurrences(of: ".app", with: "")
-                                    HStack(spacing: 5) {
-                                        Image(nsImage: NSWorkspace.shared.icon(forFile: app.bundlePath))
-                                            .resizable().frame(width: 14, height: 14)
-                                        Text(verbatim: appName).font(.caption2.weight(.medium)).lineLimit(1)
-                                    }
-                                    .padding(.vertical, 2)
-                                }
-                            }
-                        }
-                    }
-                    .padding(10)
-                    .background(Surface.innerTile, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-            }
-        }
     }
 }
 

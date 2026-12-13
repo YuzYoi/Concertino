@@ -50,12 +50,10 @@ struct SessionListView: View {
     @Environment(\.appLanguage) private var lang
     private static let headerSpacing: CGFloat = 10
     let project: Project?
-    var availableWidth: CGFloat = 0
+    let chatWidth: CGFloat?
     @EnvironmentObject private var store: AppStore
     @FocusState private var searchFocused: Bool
     private var route: Route { project.map { .project($0.path) } ?? .chats }
-    private var isSplit: Bool { availableWidth >= DesignTokens.splitDetailBreakpoint }
-    private var listWidth: CGFloat { min(340, max(DesignTokens.masterListWidth, availableWidth * 0.27)) }
     private var agents: [Agent] { store.detectedAgents.filter { project?.agents.contains($0) ?? true } }
     private var search: Binding<String> {
         Binding(get: { store.sessionSearches[route] ?? "" }, set: { store.sessionSearches[route] = $0 })
@@ -107,8 +105,8 @@ struct SessionListView: View {
 
     var body: some View {
         let list = store.sessionList(for: route)
-        if isSplit {
-            splitBody(list)
+        if let chatWidth {
+            splitBody(list, chatWidth: chatWidth)
         } else {
             singleColumnBody(list)
         }
@@ -193,7 +191,7 @@ struct SessionListView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func splitBody(_ list: AppStore.SessionList) -> some View {
+    private func splitBody(_ list: AppStore.SessionList, chatWidth: CGFloat) -> some View {
         let rows = list.rows
         let selected = store.splitSelection(for: route, in: rows)
         return HStack(spacing: 0) {
@@ -216,8 +214,8 @@ struct SessionListView: View {
                 }
             }
             .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 8)
-            .frame(width: listWidth)
-            .frame(maxHeight: .infinity, alignment: .top)
+            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .clipped()
             Hairline(axis: .vertical)
             Group {
                 if let selected {
@@ -226,7 +224,8 @@ struct SessionListView: View {
                     emptyList(list.emptyReason)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(width: chatWidth)
+            .frame(maxHeight: .infinity)
         }
     }
 

@@ -282,6 +282,24 @@ private struct RailButton<Content: View>: View {
     }
 }
 
+struct LibraryColumns {
+    let railWidth: CGFloat
+    let detailWidth: CGFloat
+    let chatWidth: CGFloat?
+
+    init(windowWidth: CGFloat, sidebar: Bool) {
+        let divider = Hairline.thickness
+        railWidth = sidebar ? DesignTokens.railExpandedWidth : DesignTokens.railCompactWidth
+        detailWidth = max(0, windowWidth - railWidth - divider)
+
+        // Keep the transcript and split navigation independent of sidebar animation.
+        // Only the middle list absorbs the space freed on the left.
+        let expanded = windowWidth - DesignTokens.railExpandedWidth - divider
+        let list = min(340, max(DesignTokens.masterListWidth, expanded * 0.27))
+        chatWidth = expanded >= DesignTokens.splitDetailBreakpoint ? expanded - list - divider : nil
+    }
+}
+
 struct LibraryView: View {
     enum Page: Hashable {
         case root(Route?)
@@ -686,11 +704,10 @@ struct LibraryView: View {
     }
 
     private func columns(windowWidth: CGFloat) -> some View {
-        let activeRailWidth = sidebar ? railWidth : compactRailWidth
-        let detailWidth = max(0, windowWidth - activeRailWidth - 0.5)
+        let sizes = LibraryColumns(windowWidth: windowWidth, sidebar: sidebar)
         let headerLeading: CGFloat = sidebar
             ? DetailLayout.pageInset
-            : max(16, collapsedToggleLeading + toggleWidth + 12 - (compactRailWidth + 0.5))
+            : max(16, collapsedToggleLeading + toggleWidth + 12 - (compactRailWidth + Hairline.thickness))
 
         return HStack(spacing: 0) {
             ZStack(alignment: .topLeading) {
@@ -712,7 +729,7 @@ struct LibraryView: View {
                     .transition(reduceMotion ? .identity : .opacity)
                 }
             }
-            .frame(width: activeRailWidth)
+            .frame(width: sizes.railWidth)
             .clipped()
 
             Hairline(axis: .vertical, opacity: sidebar ? 1 : 0.75)
@@ -722,11 +739,11 @@ struct LibraryView: View {
             VStack(spacing: 0) {
                 topHeaderBar(leadingInset: headerLeading)
                 Hairline()
-                detailPane(width: detailWidth)
+                detailPane(sizes)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
             }
-            .frame(width: detailWidth)
+            .frame(width: sizes.detailWidth)
             .background(Surface.canvas)
             .clipped()
         }
@@ -811,20 +828,20 @@ struct LibraryView: View {
         return .asymmetric(insertion: .opacity.combined(with: .offset(x: delta)), removal: .opacity)
     }
 
-    private func detailPane(width: CGFloat) -> some View {
+    private func detailPane(_ sizes: LibraryColumns) -> some View {
         ZStack {
-            detail(for: page, width: width)
+            detail(for: page, sizes: sizes)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .id(page)
                 .transition(pageTransition)
         }
         .animation(reduceMotion ? nil : AppMotion.page, value: page)
-        .onChange(of: width >= DesignTokens.splitDetailBreakpoint, initial: true) { _, isSplit in
+        .onChange(of: sizes.chatWidth != nil, initial: true) { _, isSplit in
             store.syncSplitSelection(isSplit: isSplit)
         }
     }
 
-    @ViewBuilder private func detail(for layer: Page, width: CGFloat) -> some View {
+    @ViewBuilder private func detail(for layer: Page, sizes: LibraryColumns) -> some View {
         if !store.ready && layer != .root(.ip) && layer != .root(.vpn) && layer != .root(.vps) && layer != .root(.appActivity)
             && !(layer == .root(.overview) && store.startupUsage != nil) {
             ProgressView(lang.text("Reading local records…")).controlSize(.small)
@@ -833,13 +850,14 @@ struct LibraryView: View {
             case .session(let id, _):
                 if let session = store.sessionsByID[id] {
                     SessionDetail(session: session)
-                } else { rootPage(store.route, width: width) }
-            case .root(let route): rootPage(route, width: width)
+                } else { rootPage(store.route, sizes: sizes) }
+            case .root(let route): rootPage(route, sizes: sizes)
             }
         }
     }
 
-    @ViewBuilder private func rootPage(_ route: Route?, width: CGFloat) -> some View {
+    @ViewBuilder private func rootPage(_ route: Route?, sizes: LibraryColumns) -> some View {
+        let width = sizes.detailWidth
         switch route {
         case .ip: NetworkIPView(measurements: ipMeasurements, revision: ipRevision, visible: store.libraryVisible,
                                 servers: vps.servers, availableWidth: width)
@@ -848,10 +866,10 @@ struct LibraryView: View {
         case .overview: UsageOverview(availableWidth: width, overviewIP: overviewIP, revision: overviewRevision, vps: vps)
         case .appActivity: AppActivityView(monitor: store.appActivity)
         case .profile(let agent): ProfileView(agent: agent, availableWidth: width)
-        case .chats: SessionListView(project: nil, availableWidth: width)
+        case .chats: SessionListView(project: nil, chatWidth: sizes.chatWidth)
         case .project(let path):
             if let project = store.projectsByPath[path] {
-                SessionListView(project: project, availableWidth: width)
+                SessionListView(project: project, chatWidth: sizes.chatWidth)
             } else {
                 ContentUnavailableView(lang.text("Select an agent or project"), systemImage: "sidebar.left")
             }

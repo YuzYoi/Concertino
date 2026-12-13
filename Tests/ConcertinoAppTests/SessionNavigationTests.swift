@@ -5,7 +5,25 @@ import Foundation
 #endif
 
 @MainActor enum SessionNavigationChecks {
+    private static func checkColumns() throws {
+        let gap = Hairline.thickness
+        let threshold = DesignTokens.railExpandedWidth + gap + DesignTokens.splitDetailBreakpoint
+        for width in [DesignTokens.minimumWindowSize.width, threshold - 0.5, threshold, 963, 1080, 1400, 1920] {
+            let open = LibraryColumns(windowWidth: width, sidebar: true)
+            let closed = LibraryColumns(windowWidth: width, sidebar: false)
+            try expect(open.chatWidth == closed.chatWidth && (open.chatWidth != nil) == (width >= threshold),
+                       "Sidebar toggle changed transcript width or split navigation")
+            guard let chat = open.chatWidth else { continue }
+            let list = open.detailWidth - gap - chat
+            let growth = closed.detailWidth - gap - chat - list
+            try expect(list >= DesignTokens.masterListWidth && list <= 340 &&
+                       abs(growth - (open.railWidth - closed.railWidth)) < 0.001,
+                       "The session list did not absorb the change in sidebar width")
+        }
+    }
+
     static func run() throws {
+        try checkColumns()
         let path = "/Projects/Example"
         let root = URL(fileURLWithPath: path)
         let project = UUID().uuidString.lowercased()

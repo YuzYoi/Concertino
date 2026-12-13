@@ -329,7 +329,6 @@
 "Connect a project" = "Connect a project";
 "Completed · %@" = "Completed · %@";
 "Open in %@" = "Open in %@";
-"Clash / VPN" = "Clash / VPN";
 "Session unavailable · %@" = "Session unavailable · %@";
 "Exit IP unavailable" = "Exit IP unavailable";
 "Could not verify the exit IP. Last verified %@." = "Could not verify the exit IP. Last verified %@.";
