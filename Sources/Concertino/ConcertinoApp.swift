@@ -230,10 +230,20 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         store.isFullScreen = false
     }
 
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard sender === libraryWindow, store.productPage != nil else { return true }
+        store.closeProductPage()
+        return false
+    }
+
     func windowWillClose(_ notification: Notification) {
         let closing = notification.object as? NSWindow
-        if closing === libraryWindow { store.libraryVisible = false }
-        if ![libraryWindow, aboutWindow].compactMap({ $0 }).contains(where: { $0 !== closing && ($0.isVisible || $0.isMiniaturized) }) {
+        if closing === libraryWindow {
+            store.libraryVisible = false
+            store.closeProductPage()
+        }
+        let windows = [libraryWindow, aboutWindow].compactMap { $0 }
+        if !windows.contains(where: { $0 !== closing && ($0.isVisible || $0.isMiniaturized) }) {
             NSApp.setActivationPolicy(.accessory)
         }
     }
@@ -261,17 +271,26 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         bringToFront(aboutWindow)
     }
-    @objc private func openSettings() {
-        openLibrary()
-        store.settingsPresented = true
+    @objc private func showInfo(_ sender: NSMenuItem) {
+        guard let page = sender.representedObject as? ProductInfo else { return }
+        store.openProductPage(page)
+        if libraryWindow?.isKeyWindow == true {
+            libraryWindow?.makeFirstResponder(nil)
+        } else {
+            openLibrary()
+        }
     }
     private func installMenus(_ lang: AppLanguage) {
         let bar = NSMenu(), appItem = NSMenuItem(), editItem = NSMenuItem(), windowItem = NSMenuItem()
         bar.addItem(appItem); bar.addItem(editItem); bar.addItem(windowItem)
         let app = NSMenu(title: "Concertino")
         app.addItem(withTitle: lang.text("About Concertino"), action: #selector(openAbout), keyEquivalent: "").target = self
-        app.addItem(.separator())
-        app.addItem(withTitle: lang.text("Settings") + "…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        for page in ProductInfo.allCases {
+            if page == .settings { app.addItem(.separator()) }
+            let item = page.menuItem(lang: lang, action: #selector(showInfo(_:)))
+            item.target = self
+            app.addItem(item)
+        }
         app.addItem(.separator())
         app.addItem(withTitle: lang.text("Hide Concertino"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(.separator())

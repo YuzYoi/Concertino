@@ -32,7 +32,7 @@ enum WorkspaceItem: Hashable {
         case .projects: lang.text("Projects")
         case .chats: lang.text("Chats")
         case .activity: lang.text("Token activity")
-        case .appActivity: lang.text("App activity")
+        case .appActivity: lang.text("Time")
         case .handoffs: lang.text("Handoffs")
         case .linked: lang.text("Linked sessions")
         }
@@ -73,10 +73,30 @@ struct WorkspacePreferences: Equatable, Codable {
 
     var enabledAgents: Set<Agent> { Set(Agent.allCases).subtracting(disabledAgents) }
 
+    init() {}
+
+    // Decode each choice independently. A newer source or a damaged layout must
+    // never turn a disabled scanner back on or opt an app into time tracking.
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        visibility = (try? fields.decode([String: Bool].self, forKey: .visibility)) ?? [:]
+        if let disabled = try? fields.decode([String].self, forKey: .disabledAgents) {
+            disabledAgents = Set(disabled.compactMap(Agent.init(rawValue:)))
+        } else {
+            disabledAgents = Set(Agent.allCases)
+        }
+        let apps = (try? fields.decode([String].self, forKey: .recordedApps)) ?? []
+        recordedApps = Set(apps.compactMap(PersonalApp.init(rawValue:)))
+        vpn = (try? fields.decode(VPNPreferences.self, forKey: .vpn)) ?? VPNPreferences(source: .system)
+    }
+
     static func load(from defaults: UserDefaults) -> Self {
-        guard let data = defaults.data(forKey: key),
-              let prefs = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
-        return prefs
+        guard let value = defaults.object(forKey: key) else { return Self() }
+        if let data = value as? Data, let prefs = try? JSONDecoder().decode(Self.self, from: data) { return prefs }
+        var paused = Self()
+        paused.disabledAgents = Set(Agent.allCases)
+        paused.vpn.source = .system
+        return paused
     }
 
     func save(in defaults: UserDefaults) {

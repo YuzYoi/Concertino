@@ -50,12 +50,10 @@ struct SessionListView: View {
     @Environment(\.appLanguage) private var lang
     private static let headerSpacing: CGFloat = 10
     let project: Project?
-    var availableWidth: CGFloat = 0
+    let chatWidth: CGFloat?
     @EnvironmentObject private var store: AppStore
     @FocusState private var searchFocused: Bool
     private var route: Route { project.map { .project($0.path) } ?? .chats }
-    private var isSplit: Bool { availableWidth >= DesignTokens.splitDetailBreakpoint }
-    private var listWidth: CGFloat { min(340, max(DesignTokens.masterListWidth, availableWidth * 0.27)) }
     private var agents: [Agent] { store.detectedAgents.filter { project?.agents.contains($0) ?? true } }
     private var search: Binding<String> {
         Binding(get: { store.sessionSearches[route] ?? "" }, set: { store.sessionSearches[route] = $0 })
@@ -107,8 +105,8 @@ struct SessionListView: View {
 
     var body: some View {
         let list = store.sessionList(for: route)
-        if isSplit {
-            splitBody(list)
+        if let chatWidth {
+            splitBody(list, chatWidth: chatWidth)
         } else {
             singleColumnBody(list)
         }
@@ -124,7 +122,7 @@ struct SessionListView: View {
                             symbolSize: 15.5, agentSize: 16, weight: .medium, boxSize: 20
                         ).foregroundStyle(.secondary)
                         Text(verbatim: project?.name ?? lang.text("Chats"))
-                            .font(.system(size: 18, weight: .semibold)).lineLimit(1)
+                            .font(.system(size: 18, weight: .medium)).lineLimit(1)
                     }
                 } else {
                     DetailPageTitle(
@@ -193,7 +191,7 @@ struct SessionListView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func splitBody(_ list: AppStore.SessionList) -> some View {
+    private func splitBody(_ list: AppStore.SessionList, chatWidth: CGFloat) -> some View {
         let rows = list.rows
         let selected = store.splitSelection(for: route, in: rows)
         return HStack(spacing: 0) {
@@ -216,8 +214,8 @@ struct SessionListView: View {
                 }
             }
             .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 8)
-            .frame(width: listWidth)
-            .frame(maxHeight: .infinity, alignment: .top)
+            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .clipped()
             Hairline(axis: .vertical)
             Group {
                 if let selected {
@@ -226,7 +224,8 @@ struct SessionListView: View {
                     emptyList(list.emptyReason)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(width: chatWidth)
+            .frame(maxHeight: .infinity)
         }
     }
 
@@ -377,7 +376,7 @@ struct SessionDetail: View {
                 Text(lang.timestamp(session.updated))
             }.font(.callout).foregroundStyle(.secondary)
             Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title)
-                .font(.system(size: 22, weight: .semibold)).textSelection(.enabled)
+                .font(.system(size: 22, weight: .medium)).textSelection(.enabled)
             HStack(alignment: .center, spacing: 10) {
                 if !session.roots.isEmpty {
                     VStack(alignment: .leading, spacing: 3) {
@@ -404,7 +403,7 @@ struct SessionDetail: View {
                 SectionCard(padding: 12) {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Label(lang.text("Linked sessions"), systemImage: "link").font(.headline)
+                            Label(lang.text("Linked sessions"), systemImage: "link").font(AppTypography.sectionTitle)
                             Spacer()
                             if hasCandidates {
                                 Button(lang.text("Link")) { choosing = true }
@@ -443,7 +442,7 @@ struct SessionDetail: View {
                 Text(lang.text("No linked continuation for this session.")).font(.callout).foregroundStyle(.secondary)
             }
             Hairline()
-            Text(lang.text("Conversation")).font(.headline)
+            Text(lang.text("Conversation")).font(AppTypography.sectionTitle)
             if let readError = transcript.readError {
                 Label(lang.diagnostic(readError), systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
                 if let cached = transcript.entry {
@@ -458,7 +457,7 @@ struct SessionDetail: View {
     private func bubble(_ message: Message) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             if !message.isUser {
-                Text(session.agent.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text(session.agent.name).font(.caption).foregroundStyle(.secondary)
             }
             Text(verbatim: message.text).textSelection(.enabled).lineSpacing(2.5)
         }
@@ -631,7 +630,7 @@ private struct PairPicker: View {
             query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.uuid.localizedCaseInsensitiveContains(query)
         }
         VStack(alignment: .leading, spacing: 12) {
-            Text(lang.text("Link sessions in this project")).font(.title2.weight(.semibold))
+            Text(lang.text("Link sessions in this project")).font(AppTypography.dialogTitle)
             LibrarySearchField(label: searchLabel, prompt: searchLabel,
                                text: $search, focused: $searchFocused)
             if options.isEmpty {

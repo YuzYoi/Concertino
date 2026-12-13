@@ -1,11 +1,29 @@
-import Foundation
+import AppKit
 @testable import ConcertinoCore
 #if !CONCERTINO_PORTABLE_TEST
 @testable import Concertino
 #endif
 
 @MainActor enum SessionNavigationChecks {
+    private static func checkColumns() throws {
+        let gap = Hairline.thickness
+        let threshold = DesignTokens.railExpandedWidth + gap + DesignTokens.splitDetailBreakpoint
+        for width in [DesignTokens.minimumWindowSize.width, threshold - 0.5, threshold, 963, 1080, 1400, 1920] {
+            let open = LibraryColumns(windowWidth: width, sidebar: true)
+            let closed = LibraryColumns(windowWidth: width, sidebar: false)
+            try expect(open.chatWidth == closed.chatWidth && (open.chatWidth != nil) == (width >= threshold),
+                       "Sidebar toggle changed transcript width or split navigation")
+            guard let chat = open.chatWidth else { continue }
+            let list = open.detailWidth - gap - chat
+            let growth = closed.detailWidth - gap - chat - list
+            try expect(list >= DesignTokens.masterListWidth && list <= 340 &&
+                       abs(growth - (open.railWidth - closed.railWidth)) < 0.001,
+                       "The session list did not absorb the change in sidebar width")
+        }
+    }
+
     static func run() throws {
+        try checkColumns()
         let path = "/Projects/Example"
         let root = URL(fileURLWithPath: path)
         let project = UUID().uuidString.lowercased()
@@ -30,9 +48,56 @@ import Foundation
                    && LibraryView.Page.root(.profile(.antigravity)).quotaAgents == [.antigravity]
                    && LibraryView.Page.root(route).quotaAgents.isEmpty
                    && LibraryView.Page.root(.chats).quotaAgents.isEmpty
+                   && LibraryView.Page.root(.appActivity).quotaAgents.isEmpty
                    && LibraryView.Page.session(other.id, depth: 1).quotaAgents.isEmpty,
                    "Refreshing the current page would trigger an unrelated quota query")
 
+        try expect(Route.appActivity.sectionTitle == "Time" && Route.profile(.codex).sectionTitle == "Usage"
+                   && Route.overview.sectionTitle == "Overview", "Time inherited the usage heading")
+        try expect(ProductInfo.allCases == [.updates, .changes, .licenses, .settings],
+                   "The application menu changed order")
+        for language in AppLanguage.allCases {
+            let item = ProductInfo.settings.menuItem(lang: language, action: NSSelectorFromString("showInfo:"))
+            try expect(item.title == language.text("Settings") + "…" && item.keyEquivalent == ","
+                       && item.image == nil && item.representedObject as? ProductInfo == .settings,
+                       "Settings lost its text-only menu item or shortcut")
+            #if compiler(>=6.4)
+            if #available(macOS 27, *) {
+                try expect(item.preferredImageVisibility == .hidden, "Automatic images are enabled for Settings")
+            }
+            #endif
+        }
+        store.libraryVisible = true
+        store.select(route, recordHistory: true)
+        store.show(codex)
+        store.show(other)
+        let savedTrail = store.trail
+        let savedHistory = store.routeHistory
+        for page in ProductInfo.allCases {
+            store.openProductPage(page)
+            try expect(store.productPage == page && store.canGoBack && !store.contentVisible,
+                       "A product page did not suspend the covered content")
+            store.back()
+            try expect(store.contentVisible && store.route == route && store.trail == savedTrail
+                       && store.routeHistory == savedHistory, "Back consumed the underlying conversation history")
+        }
+        store.openSettings(.layout)
+        store.openProductPage(.licenses)
+        store.openProductPage(.updates)
+        let request = store.updateRequest
+        store.openProductPage(.updates)
+        try expect(store.updateRequest > request, "The menu can't repeat an update check")
+        store.back()
+        try expect(store.trail == savedTrail && store.productPage == nil && store.settingsTab == .layout,
+                   "The product menu built a second history or reset Settings")
+        store.openProductPage(.changes)
+        store.select(.overview)
+        try expect(!store.canGoBack && store.contentVisible, "Sidebar navigation left the product page open")
+        store.openSettings(.sources)
+        store.openSearchResult(other)
+        try expect(store.productPage == nil, "A search result opened underneath Settings")
+        store.select(.overview)
+        store.libraryVisible = false
         store.select(route)
         store.syncSplitSelection(isSplit: false)
         try expect(store.trail.isEmpty, "A compact launch should start with the list")

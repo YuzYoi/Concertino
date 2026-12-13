@@ -287,6 +287,7 @@
 "Handoffs" = "エージェント連携";
 "%@ active" = "%@ 件実行中";
 "Last 24 hours" = "過去24時間";
+"Running" = "実行中";
 "Running · %@" = "実行中 · %@";
 "Syncing" = "同期中";
 "Awaiting retry" = "再試行待ち";
@@ -313,10 +314,7 @@
 "On pace" = "順調なペース";
 "Fast pace" = "消費が速め";
 "Plenty left" = "余裕あり";
-"Top sessions" = "消費上位セッション";
-"Top" = "上位";
-"Recent" = "最近";
-"Usage by project" = "プロジェクト別消費";
+"Top sessions" = "セッション別";
 "Token breakdown" = "トークン内訳";
 "Cache hit %@" = "キャッシュ率 %@";
 "Cached" = "キャッシュ";
@@ -330,9 +328,7 @@
 "No usage in the last 7 days" = "過去7日間の利用記録はありません";
 "From %@ to %@" = "%@ から %@ へ";
 "Connect a project" = "プロジェクトを接続";
-"Completed · %@" = "完了 · %@";
 "Open in %@" = "%@ で開く";
-"Clash / VPN" = "Clash / VPN";
 "Session unavailable · %@" = "会話を利用できません · %@";
 "Exit IP unavailable" = "出口 IP を取得できません";
 "Could not verify the exit IP. Last verified %@." = "現在の出口 IP を確認できません。前回の確認は %@ です。";
@@ -360,7 +356,6 @@
 "How handoffs work" = "連携の仕組み";
 "Open project in Antigravity" = "Antigravity でプロジェクトを開く";
 "Refresh for a forecast" = "更新して予測を表示";
-"Forecast from %@" = "%@ から予測可能";
 "Quota used up" = "上限に到達";
 "Wait for the reset" = "リセットをお待ちください";
 "No usage yet" = "この期間は未使用";
@@ -371,7 +366,7 @@
 "%@/h" = "%@/時間";
 "%@/day" = "%@/日";
 "Combined activity" = "合計アクティビティ";
-"7-day API equivalent" = "7 日間の API 換算額";
+"30-day API equivalent" = "30 日間の API 換算額";
 "Partial" = "一部のみ";
 "API estimate by model" = "モデル別の API 換算額を表示";
 "Local records are incomplete." = "ローカルの記録に欠落があります。";
@@ -388,7 +383,7 @@
 "Review request" = "レビュー依頼";
 "Approve once" = "今回のみ許可";
 "Skip" = "スキップ";
-"7 Days equivalent" = "7 日間の換算額";
+"30 Days equivalent" = "30 日間の換算額";
 "Colors" = "カラー";
 "%@ color" = "%@ の色";
 "Indigo" = "インディゴ";
@@ -400,10 +395,6 @@
 "Check Antigravity project" = "Antigravity のプロジェクトを確認";
 "Open the same folder in Codex and Antigravity." = "Codex と Antigravity で同じフォルダを開いてください。";
 "Open project %@" = "プロジェクト %@ を開く";
-"route measured" = "経路で速度を計測";
-"routes measured" = "経路で速度を計測";
-"Routes unavailable" = "経路設定の取得に失敗";
-"No speed data" = "速度データなし";
 "The route configuration was unavailable during this test." = "このテストではプロキシの経路設定を取得できませんでした。";
 "measured · partial" = "経路を計測・一部";
 "Some routes could not be identified." = "一部の経路を特定できませんでした。";
@@ -424,7 +415,6 @@
 "Check the Antigravity connection for this folder." = "このフォルダと Antigravity の接続を確認してください。";
 "Connection details" = "接続の詳細";
 "No linked continuation for this session." = "このセッションはエージェント間で引き継げません。";
-"Switch to %@" = "%@ に切り替える";
 "%@ tokens recorded in %@ weeks" = "%2$@週間で %1$@ トークンを記録";
 "Daily" = "日別";
 "Weekly activity" = "週別";
@@ -443,14 +433,13 @@
 "Show in" = "表示する場所";
 "Sidebar" = "サイドバー";
 "Hiding an item keeps its data. Manage scanning in Data sources." = "非表示にしてもデータは残ります。読み取りは「データソース」で停止できます。";
-"Sessions and usage" = "セッションと使用量";
 "Not detected" = "未検出";
 "Detected" = "検出済み";
 "App traffic" = "アプリの通信";
 "Automatic" = "自動";
 "System only" = "システムのみ";
-"Use Clash Verge when available. Otherwise show macOS network status." = "Clash Verge が利用可能なときにアプリの通信を表示します。それ以外は macOS のネットワーク状態のみ表示します。";
-"Show macOS network status without querying a proxy for app traffic." = "アプリの通信をプロキシに問い合わせず、macOS のネットワーク状態を表示します。";
+"Use Clash Verge when available. Otherwise show macOS network status." = "Clash Verge が使えない場合は、macOS のネットワーク状態のみ表示します。";
+"Show macOS network status without querying a proxy for app traffic." = "プロキシに問い合わせず、macOS のネットワーク状態のみ表示します。";
 "Local socket path" = "ローカルソケットのパス";
 "Enter a local Mihomo Unix socket path. URLs and access tokens are not supported." = "ローカルの Mihomo の Unix ソケットパスを入力してください。URL とアクセストークンには対応していません。";
 "System VPN" = "システム VPN";
@@ -464,19 +453,70 @@
 "Local sessions appear here when detected." = "ローカルセッションを検出すると、ここに表示されます。";
 "Choose what appears on your Overview." = "概要に表示する項目を選べます。";
 
-"App activity" = "アプリの利用状況";
 "Turning off scans leaves MCP settings unchanged." = "読み取りを止めても MCP 設定は変わりません。";
 "Clear activity…" = "記録を消去…";
 "Clear activity" = "記録を消去";
-"Clear seven days of app activity?" = "過去7日間のアプリの記録を消去しますか？";
 "Recording" = "記録中";
-"Save daily foreground time and switches on this Mac for seven days. Chats stay private." = "直近7日間の前面表示時間と切り替え回数だけをこの Mac に保存します。チャットの内容は読み取りません。";
-"Foreground time and switches while Concertino is running. Switches are not messages." = "Concertino の起動中にアプリを前面に表示した時間と切り替え回数を記録します。質問数は含みません。";
 "Foreground time" = "前面表示時間";
 "Switches" = "切り替え回数";
+"%@ active day" = "利用 %@ 日";
+"%@ active days" = "利用 %@ 日";
 "%@ switch" = "切り替え %@ 回";
 "%@ switches" = "切り替え %@ 回";
 
 "Ping unavailable" = "Ping データなし";
 "Expand %@" = "%@を展開";
 "Collapse %@" = "%@を折りたたむ";
+
+"Top projects" = "プロジェクト別";
+"Project" = "プロジェクト";
+"Session" = "セッション";
+"Tokens" = "トークン";
+"Share" = "割合";
+"Updated" = "更新日時";
+
+"Time" = "利用時間";
+
+"About %@ remaining" = "残り約 %@";
+"Last 30 Days" = "過去30日間";
+"7 days" = "7日";
+"30 days" = "30日";
+"Clear all recorded app time?" = "アプリの利用時間をすべて消去しますか？";
+"Show full period" = "期間全体を表示";
+
+"Last 5 Hours" = "過去5時間";
+"5 hours" = "5時間";
+
+"Routes with measurements" = "測定できた経路数";
+
+"Active days" = "利用日数";
+"Early estimate" = "暫定予測";
+
+"App" = "アプリ";
+
+"Version %@ (Build %@)" = "バージョン %@（ビルド %@）";
+"What’s New" = "アップデート履歴";
+"Open Source Licenses" = "オープンソースライセンス";
+"Choose which cards to show and view 30 days of estimated API costs." = "表示するカードを選び、過去 30 日間の API 料金の目安を確認できます。";
+"Compare foreground time across apps over 5 hours, 7 days or 30 days." = "5 時間、7 日間、30 日間でアプリごとの使用時間を比較できます。";
+"Forecasts can start earlier when there’s enough recent usage." = "直近の使用状況に応じて、より早く予測を表示します。";
+"View VPN status separately and compare download and upload speeds by route." = "VPN の状態を個別に確認し、経路ごとのダウンロード速度とアップロード速度を比較できます。";
+"Check for Updates" = "アップデートを確認";
+"Checking…" = "確認中…";
+"View release" = "リリースを表示";
+"No public release found" = "公開リリースが見つかりません";
+"The release has no build number." = "ビルド番号を確認できません。";
+"GitHub rate limit reached. Try again later." = "GitHub の制限に達しました。しばらくしてからお試しください。";
+"Close" = "閉じる";
+"Update available" = "アップデートがあります";
+"You’re up to date!" = "最新バージョンです";
+"Couldn’t check for updates" = "アップデートを確認できません";
+"Try again in a moment." = "しばらくしてからもう一度お試しください。";
+"Concertino %@ (Build %@) is up to date." = "Concertino %@（ビルド %@）は最新です。";
+"This Mac is running Concertino %@ (Build %@)." = "現在のバージョンは Concertino %@（ビルド %@）です。";
+"%@ min of foreground time in the past hour." = "過去1時間のうち、選択したアプリの使用時間は%@分です。";
+"Take 5–10 minutes away from the screen to walk or stretch." = "画面から離れて、5〜10分ほど歩いたり体を伸ばしたりしましょう。";
+"%@ min of foreground time in the past 25 minutes." = "過去25分のうち、選択したアプリの使用時間は%@分です。";
+"Look at something about 6 metres away for 20 seconds." = "約6メートル先を20秒ほど眺めて、目を休めましょう。";
+"At least an hour of app time on %@ of the last %@ days." = "この%2$@日間で、選択したアプリを1時間以上使った日は%1$@日です。";
+"On longer days, plan a short break from the screen each hour." = "長く使う日は、1時間ごとに画面から離れる時間を設けましょう。";

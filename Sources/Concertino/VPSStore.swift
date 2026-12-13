@@ -258,14 +258,6 @@ struct VPSRouteSource: Equatable {
         restartMonitor()
     }
 
-    struct ActiveVPNNode: Identifiable {
-        let name: String
-        let apps: [VPSApplicationRate]
-        var download: Double { apps.reduce(0) { $0 + $1.rate.download } }
-        var upload: Double { apps.reduce(0) { $0 + $1.rate.upload } }
-        var id: String { name }
-    }
-
     struct RouteLookup: Equatable, Sendable {
         let server: VPSEndpoint
         let source: VPSRouteSource
@@ -294,43 +286,12 @@ struct VPSRouteSource: Equatable {
         }
     }
 
-    func activeVPNNodes(in applications: [String: [String: VPSByteRate]]?) -> [ActiveVPNNode] {
-        guard let applications, !applications.isEmpty else { return [] }
-        var vpsRouteNames: Set<String> = []
-        for server in servers {
-            guard let plan = cachedRoutes(for: server, source: traffic.source(for: server)) else { return [] }
-            if case .proxy(let routes, _) = plan {
-                for route in routes { vpsRouteNames.insert(route.name) }
-            }
-        }
-        return Self.proxyNodes(in: applications, excluding: vpsRouteNames)
-    }
-
-    static func proxyNodes(in applications: [String: [String: VPSByteRate]],
-                           excluding vpsRouteNames: Set<String> = []) -> [ActiveVPNNode] {
-        applications.compactMap { name, appMap -> ActiveVPNNode? in
-            guard !vpsRouteNames.contains(name), !appMap.isEmpty else { return nil }
-            let apps = appMap.map { VPSApplicationRate(bundlePath: $0.key, rate: $0.value) }
-                .sorted { lhs, rhs in
-                    let l = lhs.rate.download + lhs.rate.upload
-                    let r = rhs.rate.download + rhs.rate.upload
-                    return l == r ? lhs.bundlePath < rhs.bundlePath : l > r
-                }
-            return ActiveVPNNode(name: name, apps: apps)
-        }
-        .sorted { lhs, rhs in
-            let l = lhs.download + lhs.upload
-            let r = rhs.download + rhs.upload
-            return l == r ? lhs.name < rhs.name : l > r
-        }
-    }
-
     private func restartMonitor() {
         monitor?.cancel()
         traffic.resetApplications()
         traffic.resetConnections()
         if testing == nil || !pageVisible { traffic.updateHosts([:]) }
-        guard pageVisible, testing == nil else { monitor = nil; return }
+        guard pageVisible, !servers.isEmpty, testing == nil else { monitor = nil; return }
         monitor = Task { await sampleTraffic(servers) }
     }
 

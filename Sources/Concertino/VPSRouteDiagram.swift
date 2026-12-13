@@ -169,7 +169,7 @@ struct VPSRouteDiagram: View {
                         RouteControl(title: [branch.title, branch.port].compactMap { $0 }.joined(separator: " · "), detail: [status, branch.detail].compactMap { $0 }.joined(separator: "\n")) {
                             HStack(spacing: 4) {
                                 if live[index] != nil { Circle().fill(Color.primary).frame(width: 4, height: 4) }
-                                Text(verbatim: branch.title).fontWeight(.medium)
+                                Text(verbatim: branch.title)
                                 if let port = branch.port {
                                     Text(verbatim: port).font(.system(size: 9, design: .monospaced)).foregroundStyle(.secondary)
                                 }
@@ -258,7 +258,7 @@ struct VPSRouteDiagram: View {
                     .background(Surface.paper, in: RoundedRectangle(cornerRadius: 7))
                     .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(nodeBorder) }
                     .scaleEffect(scale)
-                Text(verbatim: title).font(.caption.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                Text(verbatim: title).font(.caption).lineLimit(1).truncationMode(.middle)
                     .frame(width: width, height: 13)
             }
         }
@@ -535,7 +535,7 @@ private struct ApplicationOutletButton: View {
                 Image(nsImage: AppIconCache.icon(for: app.bundlePath))
                     .resizable().interpolation(.high).scaledToFit()
                     .frame(width: 24, height: 24).frame(width: 30, height: 28)
-                Text(verbatim: title).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8).truncationMode(.tail)
+                Text(verbatim: title).font(.caption).lineLimit(1).minimumScaleFactor(0.8).truncationMode(.tail)
                     .frame(width: width, height: 13)
             }.contentShape(Rectangle())
         }
@@ -547,7 +547,7 @@ private struct ApplicationOutletButton: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(lang.text("Apps using this VPS")).fontWeight(.semibold)
+            Text(lang.text("Apps using this VPS")).font(AppTypography.sectionTitle)
             Text(verbatim: title)
             Text(verbatim: "↓ " + rate(app.rate.download) + "   ↑ " + rate(app.rate.upload))
                 .font(.caption).monospacedDigit().foregroundStyle(.secondary)
@@ -580,12 +580,11 @@ struct TransferColor: ShapeStyle {
     static func color(direction: VPSTransferFlow.Direction, dark: Bool) -> Color {
         switch direction {
         case .upload:
-            // Apple Music's mask icon uses #FA233B.
-            return dark ? Color(.sRGB, red: 1, green: 101 / 255, blue: 122 / 255)
-                        : Color(.sRGB, red: 250 / 255, green: 35 / 255, blue: 59 / 255)
+            return dark ? Color(.sRGB, red: 0.32, green: 0.82, blue: 0.69)
+                        : Color(.sRGB, red: 0.025, green: 0.47, blue: 0.40)
         case .download:
-            return dark ? Color(.sRGB, red: 100 / 255, green: 168 / 255, blue: 1)
-                        : Color(.sRGB, red: 0, green: 109 / 255, blue: 248 / 255)
+            return dark ? Color(.sRGB, red: 0.48, green: 0.70, blue: 1)
+                        : Color(.sRGB, red: 0.18, green: 0.38, blue: 0.74)
         }
     }
 
@@ -665,7 +664,7 @@ private struct RouteControl<Label: View>: View {
             .buttonStyle(.plain).accessibilityLabel(title).accessibilityHint(detail)
             .popover(isPresented: $showing) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(verbatim: title).fontWeight(.semibold)
+                    Text(verbatim: title).font(AppTypography.sectionTitle)
                     Text(verbatim: detail).foregroundStyle(.secondary).textSelection(.enabled)
                 }.font(.callout).padding(12).frame(idealWidth: 190, maxWidth: 245, alignment: .leading)
             }

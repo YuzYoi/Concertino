@@ -287,6 +287,7 @@
 "Handoffs" = "Handoffs";
 "%@ active" = "%@ active";
 "Last 24 hours" = "Last 24 hours";
+"Running" = "Running";
 "Running · %@" = "Running · %@";
 "Syncing" = "Syncing";
 "Awaiting retry" = "Awaiting retry";
@@ -314,9 +315,6 @@
 "Fast pace" = "Fast pace";
 "Plenty left" = "Plenty left";
 "Top sessions" = "Top sessions";
-"Top" = "Top";
-"Recent" = "Recent";
-"Usage by project" = "Usage by project";
 "Token breakdown" = "Token breakdown";
 "Cache hit %@" = "Cache hit %@";
 "Cached" = "Cached";
@@ -330,9 +328,7 @@
 "No usage in the last 7 days" = "No usage in the last 7 days";
 "From %@ to %@" = "From %@ to %@";
 "Connect a project" = "Connect a project";
-"Completed · %@" = "Completed · %@";
 "Open in %@" = "Open in %@";
-"Clash / VPN" = "Clash / VPN";
 "Session unavailable · %@" = "Session unavailable · %@";
 "Exit IP unavailable" = "Exit IP unavailable";
 "Could not verify the exit IP. Last verified %@." = "Could not verify the exit IP. Last verified %@.";
@@ -360,7 +356,6 @@
 "How handoffs work" = "How handoffs work";
 "Open project in Antigravity" = "Open project in Antigravity";
 "Refresh for a forecast" = "Refresh for a forecast";
-"Forecast from %@" = "Forecast from %@";
 "Quota used up" = "Quota used up";
 "Wait for the reset" = "Wait for the reset";
 "No usage yet" = "No usage yet";
@@ -371,7 +366,7 @@
 "%@/h" = "%@/h";
 "%@/day" = "%@/day";
 "Combined activity" = "Combined activity";
-"7-day API equivalent" = "7-day API equivalent";
+"30-day API equivalent" = "30-day API equivalent";
 "Partial" = "Partial";
 "API estimate by model" = "API estimate by model";
 "Local records are incomplete." = "Local records are incomplete.";
@@ -388,7 +383,7 @@
 "Review request" = "Review request";
 "Approve once" = "Approve once";
 "Skip" = "Skip";
-"7 Days equivalent" = "7 Days equivalent";
+"30 Days equivalent" = "30 Days equivalent";
 "Colors" = "Colors";
 "%@ color" = "%@ color";
 "Indigo" = "Indigo";
@@ -400,10 +395,6 @@
 "Check Antigravity project" = "Check Antigravity project";
 "Open the same folder in Codex and Antigravity." = "Open the same folder in Codex and Antigravity.";
 "Open project %@" = "Open project %@";
-"route measured" = "route measured";
-"routes measured" = "routes measured";
-"Routes unavailable" = "Routes unavailable";
-"No speed data" = "No speed data";
 "The route configuration was unavailable during this test." = "The route configuration was unavailable during this test.";
 "measured · partial" = "measured · partial";
 "Some routes could not be identified." = "Some routes could not be identified.";
@@ -424,7 +415,6 @@
 "Check the Antigravity connection for this folder." = "Check the Antigravity connection for this folder.";
 "Connection details" = "Connection details";
 "No linked continuation for this session." = "No linked continuation for this session.";
-"Switch to %@" = "Switch to %@";
 "%@ tokens recorded in %@ weeks" = "%@ tokens recorded in %@ weeks";
 "Daily" = "Daily";
 "Weekly activity" = "Weekly";
@@ -443,7 +433,6 @@
 "Show in" = "Show in";
 "Sidebar" = "Sidebar";
 "Hiding an item keeps its data. Manage scanning in Data sources." = "Hiding an item keeps its data. Manage scanning in Data sources.";
-"Sessions and usage" = "Sessions and usage";
 "Not detected" = "Not detected";
 "Detected" = "Detected";
 "App traffic" = "App traffic";
@@ -464,19 +453,70 @@
 "Local sessions appear here when detected." = "Local sessions appear here when detected.";
 "Choose what appears on your Overview." = "Choose what appears on your Overview.";
 
-"App activity" = "App activity";
 "Turning off scans leaves MCP settings unchanged." = "Turning off scans leaves MCP settings unchanged.";
 "Clear activity…" = "Clear activity…";
 "Clear activity" = "Clear activity";
-"Clear seven days of app activity?" = "Clear seven days of app activity?";
 "Recording" = "Recording";
-"Save daily foreground time and switches on this Mac for seven days. Chats stay private." = "Save daily foreground time and switches on this Mac for seven days. Chats stay private.";
-"Foreground time and switches while Concertino is running. Switches are not messages." = "Foreground time and switches while Concertino is running. Switches are not messages.";
 "Foreground time" = "Foreground time";
 "Switches" = "Switches";
+"%@ active day" = "%@ active day";
+"%@ active days" = "%@ active days";
 "%@ switch" = "%@ switch";
 "%@ switches" = "%@ switches";
 
 "Ping unavailable" = "Ping unavailable";
 "Expand %@" = "Expand %@";
 "Collapse %@" = "Collapse %@";
+
+"Top projects" = "Top projects";
+"Project" = "Project";
+"Session" = "Session";
+"Tokens" = "Tokens";
+"Share" = "Share";
+"Updated" = "Updated";
+
+"Time" = "Time";
+
+"About %@ remaining" = "About %@ remaining";
+"Last 30 Days" = "Last 30 Days";
+"7 days" = "7 days";
+"30 days" = "30 days";
+"Clear all recorded app time?" = "Clear all recorded app time?";
+"Show full period" = "Show full period";
+
+"Last 5 Hours" = "Last 5 Hours";
+"5 hours" = "5 hours";
+
+"Routes with measurements" = "Routes with measurements";
+
+"Active days" = "Active days";
+"Early estimate" = "Early estimate";
+
+"App" = "App";
+
+"Version %@ (Build %@)" = "Version %@ (Build %@)";
+"What’s New" = "What’s New";
+"Open Source Licenses" = "Open Source Licenses";
+"Choose which cards to show and view 30 days of estimated API costs." = "Choose which cards to show and view 30 days of estimated API costs.";
+"Compare foreground time across apps over 5 hours, 7 days or 30 days." = "Compare foreground time across apps over 5 hours, 7 days or 30 days.";
+"Forecasts can start earlier when there’s enough recent usage." = "Forecasts can start earlier when there’s enough recent usage.";
+"View VPN status separately and compare download and upload speeds by route." = "View VPN status separately and compare download and upload speeds by route.";
+"Check for Updates" = "Check for Updates";
+"Checking…" = "Checking…";
+"View release" = "View release";
+"No public release found" = "No public release found";
+"The release has no build number." = "The release has no build number.";
+"GitHub rate limit reached. Try again later." = "GitHub rate limit reached. Try again later.";
+"Close" = "Close";
+"Update available" = "Update available";
+"You’re up to date!" = "You’re up to date!";
+"Couldn’t check for updates" = "Couldn’t check for updates";
+"Try again in a moment." = "Try again in a moment.";
+"Concertino %@ (Build %@) is up to date." = "Concertino %@ (Build %@) is up to date.";
+"This Mac is running Concertino %@ (Build %@)." = "This Mac is running Concertino %@ (Build %@).";
+"%@ min of foreground time in the past hour." = "%@ min of foreground time in the past hour.";
+"Take 5–10 minutes away from the screen to walk or stretch." = "Take 5–10 minutes away from the screen to walk or stretch.";
+"%@ min of foreground time in the past 25 minutes." = "%@ min of foreground time in the past 25 minutes.";
+"Look at something about 6 metres away for 20 seconds." = "Look at something about 6 metres away for 20 seconds.";
+"At least an hour of app time on %@ of the last %@ days." = "At least an hour of app time on %@ of the last %@ days.";
+"On longer days, plan a short break from the screen each hour." = "On longer days, plan a short break from the screen each hour.";

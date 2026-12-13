@@ -5,7 +5,7 @@ struct MCPSettingsSection: View {
     let agents: [Agent]
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(verbatim: "Concertino MCP").font(.headline)
+            Text(verbatim: "Concertino MCP").font(AppTypography.sectionTitle)
             ForEach(agents, id: \.self) { agent in
                 MCPClientRow(agent: agent)
             }

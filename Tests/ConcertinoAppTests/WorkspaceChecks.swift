@@ -16,18 +16,39 @@ import SystemConfiguration
             try? FileManager.default.removeItem(at: home)
         }
         try layout(defaults)
+        try expect(Set(NetworkDestination.allCases.map(\.symbol)).count == 3 &&
+                   CardIcon.Kind.vpn.symbolName == NetworkDestination.vpn.symbol,
+                   "Network pages and sidebar symbols should match and remain distinct")
         try navigation(defaults)
         try await agentSelection(home, defaults)
+        try recoverPreferences(defaults)
         try foreground(defaults)
         try await vpn(home)
     }
 
     private static func layout(_ defaults: UserDefaults) throws {
+        for y: CGFloat in [18, 20, 22.5, 24, 26] {
+            try expect(DetailLayout.titleBarHeight(controlsCenterY: y, fullScreen: false) == y * 2,
+                       "Window controls should sit halfway between the top edge and divider")
+        }
+        try expect(DetailLayout.titleBarHeight(controlsCenterY: 0, fullScreen: false) == 40 &&
+                   DetailLayout.titleBarHeight(controlsCenterY: 24, fullScreen: true) == 40,
+                   "Hidden native controls must leave a usable title bar")
         var prefs = WorkspacePreferences.load(from: defaults)
         func presentation(_ agents: [Agent], servers: Bool = false) -> WorkspaceLayout {
             WorkspaceLayout(preferences: prefs, agents: agents, hasProjects: !agents.isEmpty, hasServers: servers)
         }
         let empty = presentation([])
+        try expect(prefs.recordedApps.isEmpty && !empty.items.contains(.appActivity),
+                   "A fresh workspace must not start personal app tracking")
+        var timeOnly = WorkspacePreferences()
+        timeOnly.disabledAgents = Set(Agent.allCases)
+        timeOnly.recordedApps = [.antigravity, .muse, .gemini]
+        let timeLayout = WorkspaceLayout(preferences: timeOnly, agents: [], hasProjects: false, hasServers: false)
+        try expect(timeOnly.enabledAgents.isEmpty && timeLayout.agents(on: .sidebar).isEmpty
+                   && timeLayout.hasEntry(for: .appActivity) && !timeLayout.shows(.activity, on: .overview)
+                   && !timeLayout.hasEntry(for: .profile(.antigravity)) && !empty.hasEntry(for: .appActivity),
+                   "Time and Sessions must be independent, even for the same app")
         try expect(empty.agents(on: .sidebar).isEmpty && empty.networks(on: .sidebar) == [.ip, .vpn] &&
                    !empty.shows(.activity, on: .overview) && !empty.shows(.chats, on: .sidebar),
                    "A new Mac should show network tools without dummy agents or a server")
@@ -66,6 +87,42 @@ import SystemConfiguration
         prefs.save(in: defaults)
         try expect(WorkspacePreferences.load(from: defaults).vpn.socket.isEmpty, "An invalid controller URL was persisted")
         WorkspacePreferences().save(in: defaults)
+    }
+
+    private static func recoverPreferences(_ defaults: UserDefaults) throws {
+        var prefs = WorkspacePreferences()
+        prefs.disabledAgents = [.antigravity]
+        prefs.recordedApps = [.chatGPT]
+        prefs.vpn.source = .system
+        prefs.set(.network(.vps), on: .sidebar, visible: false)
+        let data = try JSONEncoder().encode(prefs)
+        let original = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        func loading(_ edit: (inout [String: Any]) -> Void) throws -> WorkspacePreferences {
+            var fields = original
+            edit(&fields)
+            defaults.set(try JSONSerialization.data(withJSONObject: fields), forKey: "workspace.v1")
+            return WorkspacePreferences.load(from: defaults)
+        }
+        let newer = try loading {
+            $0["recordedApps"] = [PersonalApp.chatGPT.rawValue, "future.app"]
+            $0["disabledAgents"] = ["antigravity", "future-agent"]
+        }
+        try expect(newer == prefs, "An unknown source changed existing scan or recording choices")
+        let missing = try loading { $0["visibility"] = nil }
+        try expect(missing.enabledAgents == [.codex] && missing.recordedApps == [.chatGPT] &&
+                   missing.vpn.source == .system && missing.isAutomaticLayout, "Missing layout reset source permissions")
+        let invalid = try loading { $0["vpn"] = ["source": "unknown"] }
+        try expect(invalid == prefs, "An invalid VPN source enabled automatic detection or unrelated scans")
+        let damaged = try loading { $0["disabledAgents"] = 1; $0["recordedApps"] = false }
+        try expect(damaged.enabledAgents.isEmpty && damaged.recordedApps.isEmpty && damaged.vpn.source == .system,
+                   "Invalid access settings allowed a data source")
+        defaults.set(Data("broken".utf8), forKey: "workspace.v1")
+        let corrupt = WorkspacePreferences.load(from: defaults)
+        try expect(corrupt.enabledAgents.isEmpty && corrupt.recordedApps.isEmpty && corrupt.vpn.source == .system,
+                   "Unreadable saved preferences must not enable scans")
+        defaults.removeObject(forKey: "workspace.v1")
+        try expect(WorkspacePreferences.load(from: defaults) == WorkspacePreferences(),
+                   "A new installation should retain its defaults")
     }
 
     private static func navigation(_ defaults: UserDefaults) throws {
@@ -136,6 +193,22 @@ import SystemConfiguration
         try await settle(store)
         try expect(store.detectedAgents == [.codex] && store.library.profiles[.antigravity] == nil,
                    "A source could not be re-enabled independently")
+        store.refreshLocalRecords(ifOlderThan: 45)
+        try expect(!store.loading, "A recent snapshot caused a redundant background scan")
+        for age: TimeInterval in [0, 45] {
+            store.applyScannedLibrary(Library(refreshed: Date().addingTimeInterval(3600)))
+            store.refreshLocalRecords(ifOlderThan: age)
+            try expect(store.loading, "Rolling the system clock back prevented a refresh")
+            try await settle(store)
+        }
+        var scans = 0
+        let monitor = store.$library.dropFirst().sink { _ in scans += 1 }
+        defer { monitor.cancel() }
+        store.refreshLocalRecords()
+        store.refreshLocalRecords(ifOlderThan: 45)
+        for _ in 0..<4 { store.refreshFromUserAction(quotas: []) }
+        try await settle(store)
+        try expect(scans == 2, "Refresh requests during a scan should trigger one follow-up scan")
     }
 
     private static func settle(_ store: AppStore) async throws {
@@ -146,7 +219,59 @@ import SystemConfiguration
         throw AppCheckFailure("Source selection never finished")
     }
 
+    private static func breakSuggestions() throws {
+        let end = Date(timeIntervalSince1970: 1_800_000_000)
+        let minute = ForegroundCounter.minute(end)
+        let enabled: Set<PersonalApp> = [.muse, .chatGPT]
+        func advice(_ ages: [Int], _ seconds: Double = 60, in apps: Set<PersonalApp> = enabled) -> TimeSuggestion? {
+            var history = ForegroundCounter.History()
+            for age in ages {
+                let app: PersonalApp = age.isMultiple(of: 2) ? .muse : .chatGPT
+                history[app, default: [:]][minute - age] = AppActivityDay(seconds: seconds, switches: 1)
+            }
+            let hours = AppActivityPeriod(history, enabled: apps, range: .hours, now: end)
+            return TimeSuggestion.suggestion(for: hours, recent: history, now: end)
+        }
+        try expect(advice([]) == nil && advice(Array(1...60), 0) == nil &&
+                   advice(Array(1...60), in: []) == nil, "Inactive apps or switch counts caused a prompt")
+        try expect(advice(Array(-1...19)) == nil && advice(Array(1...19), 120) == nil &&
+                   advice(Array(1...20)) == .lookAway(minutes: 20), "Partial, future or overlapping minutes counted")
+        try expect(advice(Array(1...24), in: [.muse]) == nil && advice(Array(1...50)) == .move(minutes: 50)
+                   && advice(Array(1...60)) == .move(minutes: 60), "Mixed enabled sources lost priority")
+        try expect(advice(Array(3...60)) == nil && advice(Array(1...10) + Array(21...60)) == nil
+                   && advice(Array(1...10) + Array(13...24)) == nil,
+                   "A break in observation was mistaken for sustained activity")
+        let calendar = Calendar(identifier: .gregorian)
+        var history = ForegroundCounter.History()
+        for offset in [-12, -8, -2] {
+            let day = calendar.date(byAdding: .day, value: offset, to: end)!
+            history[.muse, default: [:]][AppActivityDay.key(day, calendar: calendar)] = AppActivityDay(seconds: 3600)
+        }
+        let month = AppActivityPeriod(history, enabled: enabled, range: .month, now: end, calendar: calendar)
+        let week = AppActivityPeriod(history, enabled: enabled, range: .week, now: end, calendar: calendar)
+        try expect(TimeSuggestion.suggestion(for: week, recent: [:], now: end) == nil &&
+                   TimeSuggestion.suggestion(for: month, recent: [:], now: end) == .planBreaks(days: 3),
+                   "Daily totals should only suggest a routine for the selected dates")
+    }
+
     private static func foreground(_ defaults: UserDefaults) throws {
+        try breakSuggestions()
+        try expect(PersonalApp.host("com.openai.codex") == .chatGPT &&
+                   PersonalApp.host("com.openai.chat") == .chatGPT &&
+                   PersonalApp.host("com.openai.chat.helper") == nil, "ChatGPT hosts share a single Time row")
+        for language in AppLanguage.allCases {
+            for seconds: TimeInterval in [0, 3, 119, 3600, 7253, 259_375] {
+                let label = language.compactDuration(seconds)
+                try expect(String(label.characters) == language.duration(seconds, compact: true)
+                           && label.runs.contains { $0.measurement == .unit }
+                           && label.runs.contains { $0.measurement == .value },
+                           "The chart total lost the local time unit or changed its value")
+            }
+            for compact in [false, true] {
+                try expect(language.duration(7253, compact: compact) == language.duration(7260, compact: compact),
+                           "A reading over an hour must round to minutes and omit seconds")
+            }
+        }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
         let midnight = calendar.date(from: DateComponents(year: 2026, month: 12, day: 13))!
@@ -167,20 +292,90 @@ import SystemConfiguration
         move(.muse, 3610, false)
         move(nil, 7210, false)
         try expect(counter.history[.muse]?[20261213]?.seconds == 12, "A clock jump was billed as foreground time")
-        counter.trim(at: midnight.addingTimeInterval(6 * 86400), calendar: calendar)
+        let hourEnd = midnight.addingTimeInterval(3 * 3600)
+        counter.trim(at: hourEnd, calendar: calendar)
+        let hours = AppActivityPeriod(counter.recent, enabled: [.muse, .gemini], range: .hours, now: hourEnd, calendar: calendar)
+        try expect(hours.dates.count == 30 && hours.dates[0] == midnight.addingTimeInterval(-7200) &&
+                   hours.total(.muse) == AppActivityDay(seconds: 27, switches: 1) &&
+                   hours.total(on: midnight) == AppActivityDay(seconds: 22, switches: 1) &&
+                   hours.total() == AppActivityDay(seconds: 42, switches: 2),
+                   "Ten-minute bars lost or repeated a switch, midnight boundary or suspended interval")
+        let localClock = Calendar.current.date(bySettingHour: 14, minute: 2, second: 0, of: midnight)!
+        try expect(AppLanguage.allCases.allSatisfy { $0.timeTick(localClock) == "14:02" },
+                   "Time axis dropped a leading zero or the afternoon hour")
+        let point = ForegroundCounter.minute(midnight)
+        var minuteCounter = ForegroundCounter()
+        minuteCounter.move(to: .muse, at: midnight.addingTimeInterval(49), activation: true, calendar: calendar)
+        minuteCounter.move(to: nil, at: midnight.addingTimeInterval(64), activation: true, calendar: calendar)
+        let end = midnight.addingTimeInterval(301 * 60 + 28)
+        minuteCounter.recent[.gemini] = [point + 300: .init(seconds: 7), point + 301: .init(seconds: 12)]
+        minuteCounter.trim(at: end, calendar: calendar)
+        let recent = AppActivityPeriod(minuteCounter.recent, enabled: [.muse, .gemini], range: .hours, now: end, calendar: calendar)
+        try expect(minuteCounter.recent[.muse]?[point] == nil &&
+                   recent.total(.muse) == .init(seconds: 4) && recent.total(.gemini) == .init(seconds: 7) &&
+                   recent.end == midnight.addingTimeInterval(301 * 60),
+                   "The 5-hour view must exclude an expired minute and an incomplete minute")
+        counter.trim(at: calendar.date(byAdding: .day, value: 29, to: midnight)!, calendar: calendar)
         try expect(counter.history[.muse]?[20261212] == nil && counter.history[.muse]?[20261213] != nil,
-                   "Retention must use seven calendar days")
-        let now = AppActivityDay.key(Date(), calendar: .current)
+                   "Retention must use 30 calendar days across the year boundary")
+        try expect(counter.recent.isEmpty, "Minute records survived past the five-hour window")
+        let recordedAt = Date()
+        let now = AppActivityDay.key(recordedAt, calendar: .current)
+        let lastMinute = ForegroundCounter.minute(recordedAt) - 1
         let saved: ForegroundCounter.History = [.gemini: [now: AppActivityDay(seconds: 15, switches: 1)]]
-        defaults.set(try JSONEncoder().encode(saved), forKey: "personalAppActivity.v1")
+        let minuteHistory: ForegroundCounter.History = [.gemini: [lastMinute: .init(seconds: 15)]]
+        var damagedMinutes = minuteHistory
+        damagedMinutes[.muse] = [lastMinute: .init(seconds: 90)]
+        defaults.set(try JSONEncoder().encode(damagedMinutes), forKey: "personalAppMinutes.v1")
+        var damaged = saved
+        damaged[.muse] = [now: .init(seconds: -80, switches: 4)]
+        damaged[.chatGPT] = [now: .init(seconds: 15, switches: Int.max)]
+        damaged[.antigravity] = [now: .init(seconds: 1e80)]
+        defaults.set(try JSONEncoder().encode(damaged), forKey: "personalAppActivity.v1")
         let monitor = AppActivityMonitor(defaults: defaults)
+        try expect(monitor.history == saved, "Invalid foreground samples should not corrupt the other app totals")
+        try expect(monitor.recent == minuteHistory, "Restart lost the last five hours")
         try expect(monitor.history == saved && !monitor.observing, "Loading daily totals must not start observation")
+        let sample: ForegroundCounter.History = [
+            .chatGPT: [20261206: AppActivityDay(seconds: 300, switches: 7),
+                       20261207: AppActivityDay(seconds: 5, switches: 0),
+                       20261208: AppActivityDay(),
+                       20261212: AppActivityDay(seconds: 8, switches: 2),
+                       20261213: AppActivityDay(seconds: 0, switches: 1)],
+            .antigravity: [20261213: AppActivityDay(seconds: 7, switches: 1)],
+            .gemini: [20261213: AppActivityDay(seconds: 900, switches: 10)]
+        ]
+        let week = AppActivityPeriod(sample, enabled: [.chatGPT, .antigravity], range: .week, now: midnight, calendar: calendar)
+        let month = AppActivityPeriod(sample, enabled: [.chatGPT, .antigravity], range: .month, now: midnight, calendar: calendar)
+        try expect(month.dates.count == 30 && month.total() == .init(seconds: 320, switches: 11) &&
+                   month.activeDays(.chatGPT) == 4 && month.total(.gemini) == AppActivityDay(),
+                   "30-day totals did not include the eighth day or leaked disabled time")
+        var dst = Calendar(identifier: .gregorian)
+        dst.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let march = dst.date(from: DateComponents(year: 2026, month: 3, day: 20, hour: 16))!
+        let spring = AppActivityPeriod([:], enabled: [], range: .month, now: march, calendar: dst)
+        try expect(Set(spring.dates).count == 30 && spring.dates.allSatisfy { dst.startOfDay(for: $0) == $0 } &&
+                   spring.end.timeIntervalSince(spring.dates[0]) == (29 * 24 - 1) * 3600,
+                   "A DST change shifted a local time bar")
+        try expect(PersonalApp(rawValue: "com.openai.codex") == .chatGPT && week.apps == [.chatGPT, .antigravity] &&
+                   week.dates.count == 7 && week.dates.last == midnight && week.activeDays(.chatGPT) == 3 &&
+                   week.total(.chatGPT) == AppActivityDay(seconds: 13, switches: 3) &&
+                   week.total() == AppActivityDay(seconds: 20, switches: 4) &&
+                   week.total(on: midnight) == AppActivityDay(seconds: 7, switches: 2) &&
+                   week.total(.gemini) == AppActivityDay(),
+                   "Time must count the shared ChatGPT host once and exclude disabled apps and expired days")
         let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: monitor.today)!
         monitor.checkpoint(at: tomorrow)
         try expect(monitor.today == tomorrow && monitor.history == saved && !monitor.observing,
                    "An idle midnight left yesterday's counters under Today")
+        // Midnight can fall inside the rolling five hours when this test runs late in the day.
+        let inRange = ForegroundCounter.minute(tomorrow) - lastMinute <= AppTimeRange.recentMinutes
+        try expect(monitor.recent == (inRange ? minuteHistory : [:]), "Midnight changed the rolling window")
+        monitor.checkpoint(at: tomorrow.addingTimeInterval(5 * 3600))
+        try expect(monitor.recent.isEmpty, "Expired minutes survived an idle morning")
         monitor.clear()
-        try expect(AppActivityMonitor(defaults: defaults).history.isEmpty, "Cleared app totals survived relaunch")
+        try expect(AppActivityMonitor(defaults: defaults).history.isEmpty && defaults.data(forKey: "personalAppMinutes.v1") == nil,
+                   "Cleared app totals survived relaunch")
     }
 
     private static func vpn(_ home: URL) async throws {

@@ -23,7 +23,7 @@ private struct VPSEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(lang.text(existing == nil ? "Add VPS" : "Edit VPS")).font(.title2.bold())
+            Text(lang.text(existing == nil ? "Add VPS" : "Edit VPS")).font(AppTypography.dialogTitle)
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 9) {
                 field("Host", $host, "example.com")
                 field("Name", $name, lang.text("Optional"))
@@ -103,17 +103,11 @@ struct NetworkVPSView: View {
                 .help(lang.text("Add VPS")).accessibilityLabel(lang.text("Add VPS"))
             }
         } content: {
-            let vpnNodes = store.activeVPNNodes(in: traffic.applications)
-            if !vpnNodes.isEmpty {
-                SectionCard(accentTint: AppPalette.ocean) {
-                    ActiveVPNCard(nodes: vpnNodes)
-                }
-            }
-            if store.servers.isEmpty && vpnNodes.isEmpty {
+            if store.servers.isEmpty {
                 SectionCard {
                     Text(lang.text("Add a hostname, IP address or SSH alias to test a server from this Mac.")).foregroundStyle(.secondary)
                 }
-            } else if !store.servers.isEmpty {
+            } else {
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
                     ForEach(store.servers) { server in
                         SectionCard {
@@ -156,19 +150,17 @@ struct NetworkVPSView: View {
 
 private struct VPSAction: View {
     let title: String
-    var appearance: InlineActionStyle.Appearance = .tinted
     let action: () -> Void
 
     var body: some View {
         Button(title, action: action)
             .font(.callout)
-            .buttonStyle(InlineActionStyle(appearance: appearance, inset: appearance == .plain ? 6 : 12))
+            .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
             .fixedSize()
     }
 }
 
 private struct VPSPanel: View {
-    @ViewState private var showingHistory = false
     @Environment(\.appLanguage) private var lang
     let server: VPSEndpoint
     @ObservedObject var store: VPSStore
@@ -190,7 +182,7 @@ private struct VPSPanel: View {
         let loss = testing ? ping?.loss : run?.measuredPingLoss
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 9) {
-                let name = Text(verbatim: server.name).font(.headline).lineLimit(1).help(server.name)
+                let name = Text(verbatim: server.name).font(AppTypography.sectionTitle).lineLimit(1).help(server.name)
                 let status = testStatus(testing: testing, imported: imported, apps: apps).fixedSize()
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) { name.fixedSize(); Spacer(minLength: 0); status }
@@ -228,27 +220,12 @@ private struct VPSPanel: View {
                 Text(lang.text("Could not read the proxy route configuration.")).font(.caption).foregroundStyle(.secondary)
             }
             Hairline()
-            if let run {
-                HStack {
-                    Text(lang.text("Last test")).font(.callout.weight(.semibold))
-                    Spacer()
-                    Text(lang.timestamp(run.id)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                    VPSAction(title: lang.text("History"), appearance: .plain) {
-                        showingHistory.toggle()
-                    }
-                    .popover(isPresented: $showingHistory) {
-                        VPSTestHistory(server: server, runs: history)
-                    }
-                }
-            } else if !testing {
+            if testing || run != nil {
+                VPSResults(plan: testing ? store.currentRoutes : run?.routePlan, run: run, ping: ping, loss: loss,
+                           server: server, history: history)
+            } else {
                 Text(lang.text("No tests yet")).font(.callout).foregroundStyle(.secondary)
             }
-            if testing || run != nil {
-                VPSResults(plan: testing ? store.currentRoutes : run?.routePlan, run: run, ping: ping, loss: loss)
-            }
-        }
-        .onChange(of: testing) { _, active in
-            if active { showingHistory = false }
         }
     }
 
@@ -291,7 +268,7 @@ private struct VPSTestHistory: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(lang.text("Recent tests")).font(.headline)
+                Text(lang.text("Recent tests")).font(AppTypography.sectionTitle)
                 Spacer()
                 Text(verbatim: server.name).lineLimit(1).foregroundStyle(.secondary)
             }
@@ -316,82 +293,199 @@ private struct VPSTestHistory: View {
     }
 }
 
-private struct VPSResults: View {
+/// A host's ICMP reply rate is independent of its ability to transfer data.
+enum VPSTestSummary: Equatable {
+    case routes(measured: Int, total: Int)
+    case byDirection(download: Int, upload: Int, total: Int)
+    case partial(measured: Int)
+    case noRoutes, noSpeeds
+    case pingLoss(Double)
+
+    init?(_ sample: VPSSample?) {
+        guard let sample else { return nil }
+        // A transfer in only one direction is useful, but doesn't mean
+        // both directions succeeded. Older logs may only record one test.
+        func transfers(_ readings: [(down: [Double]?, up: [Double]?)], total: Int, incomplete: Bool) -> Self {
+            let measured = readings.filter { $0.down?.isEmpty == false || $0.up?.isEmpty == false }
+            guard !measured.isEmpty else { return .noSpeeds }
+            if incomplete { return .partial(measured: measured.count) }
+            if measured.contains(where: { $0.down?.isEmpty == true || $0.up?.isEmpty == true }) {
+                return .byDirection(download: measured.filter { $0.down?.isEmpty == false }.count,
+                                    upload: measured.filter { $0.up?.isEmpty == false }.count, total: total)
+            }
+            return .routes(measured: measured.count, total: total)
+        }
+        switch sample.routePlan {
+        case .unavailable: self = .noRoutes
+        case .proxy(let paths, let incomplete):
+            let readings = paths.filter { $0.unavailable != true }.map { ($0.downloads, $0.uploads) }
+            self = transfers(readings, total: paths.count, incomplete: incomplete)
+        case .ssh:
+            if sample.downloadMbps != nil || sample.uploadMbps != nil || sample.transferIssue != nil {
+                self = transfers([(sample.downloadMbps, sample.uploadMbps)], total: 1, incomplete: false)
+            } else if let loss = sample.measuredPingLoss { self = .pingLoss(loss) }
+            else { self = .noSpeeds }
+        }
+    }
+
+    /// A missing direction in an older log is unknown, not a successful test.
+    func coverage(_ direction: VPSTransferFlow.Direction, plan: VPSRoutePlan?) -> String? {
+        guard case .proxy(let routes, false) = plan, routes.count > 1,
+              routes.allSatisfy({ $0.unavailable == true || (direction == .download ? $0.downloads : $0.uploads) != nil })
+        else { return nil }
+        switch self {
+        case let .byDirection(download, upload, total): return "\(direction == .download ? download : upload)/\(total)"
+        case let .routes(measured, total): return "\(measured)/\(total)"
+        case .noSpeeds: return "0/\(routes.count)"
+        default: return nil
+        }
+    }
+}
+
+struct VPSResults: View {
     @Environment(\.appLanguage) private var lang
     let plan: VPSRoutePlan?
     let run: VPSSample?
     let ping: VPSPing?
     let loss: Double?
     var historical = false
-
-    private var summary: String? {
-        guard let result = VPSTestSummary(run) else { return nil }
-        if case .pingLoss = result { return nil }
-        let label = result.display(in: lang)
-        if let value = label.value, let unit = label.unit { return value + " " + unit }
-        return label.fallback
-    }
+    var server: VPSEndpoint?
+    var history: [VPSSample] = []
+    @ViewState private var showingHistory = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) {
-                    readingTitle.fixedSize()
-                    Spacer(minLength: 0)
-                    pingResult.fixedSize()
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    readingTitle
-                    pingResult
-                }
-            }
+        let summary = VPSTestSummary(run)
+        VStack(alignment: .leading, spacing: 10) {
             if case .unavailable = plan {
-                if run != nil && historical {
-                    Text(lang.text("The route configuration was unavailable during this test."))
-                        .font(.callout).foregroundStyle(.secondary)
+                header
+                Text(lang.text("The route configuration was unavailable during this test."))
+                    .font(.callout).foregroundStyle(.secondary)
+            } else if case .pingLoss = summary {
+                header
+            } else if plan != nil {
+                ViewThatFits(in: .horizontal) {
+                    if !historical, let run {
+                        HStack(alignment: .top, spacing: 20) {
+                            VStack(alignment: .leading, spacing: 7) {
+                                HStack {
+                                    Text(lang.text("Last test")).font(.callout)
+                                    Spacer(minLength: 8)
+                                    historyAction
+                                }
+                                Text(lang.timestamp(run.id)).font(.subheadline).foregroundStyle(.secondary)
+                                pingResult
+                            }
+                            .frame(minWidth: 178, maxWidth: 204, alignment: .leading)
+                            Hairline(axis: .vertical).padding(.vertical, 2)
+                            transferTable(summary).frame(minWidth: 344, maxWidth: 408)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                    VStack(alignment: .leading, spacing: historical ? 10 : 14) {
+                        header
+                        transferTable(summary)
+                    }
                 }
-            } else {
-                transferTable(plan: plan, run: run)
                 if case .proxy(_, true) = plan {
                     Text(lang.text("Some routes could not be identified.")).font(.caption).foregroundStyle(.secondary)
                 }
+            } else {
+                header
             }
             if !historical, let issue = run?.transferIssue {
                 Text(lang.text(issue)).font(.caption).foregroundStyle(.secondary)
             }
         }
+        .frame(maxWidth: historical ? .infinity : 654, alignment: .leading)
+        .frame(maxWidth: .infinity)
+        .onChange(of: run?.id) { _, _ in showingHistory = false }
+    }
+
+    private var header: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) {
+                readingTitle.fixedSize()
+                Spacer(minLength: 0)
+                pingResult.fixedSize()
+                historyAction
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                HStack { readingTitle; Spacer(); historyAction }
+                pingResult
+            }
+        }
+    }
+
+    @ViewBuilder private var historyAction: some View {
+        if !historical, let server, run != nil {
+            Button(lang.text("History")) {
+                showingHistory.toggle()
+            }
+            .font(.callout)
+            .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: 24))
+            .fixedSize()
+            .popover(isPresented: $showingHistory) {
+                VPSTestHistory(server: server, runs: history)
+            }
+        }
     }
 
     @ViewBuilder private var readingTitle: some View {
-        if historical, let run {
-            Text(lang.timestamp(run.id)).font(.callout.weight(.semibold)).monospacedDigit()
-        } else if let summary {
-            Text(verbatim: summary).font(.callout.weight(.medium))
+        if let run {
+            if historical {
+                Text(lang.timestamp(run.id)).font(.callout).monospacedDigit()
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 9) {
+                    Text(lang.text("Last test")).font(.callout)
+                    Text(lang.timestamp(run.id)).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
         }
     }
 
     private var pingResult: some View {
-        HStack(spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
             Text(lang.text("Ping loss")).foregroundStyle(.secondary)
             Text(verbatim: loss.map(lang.percent) ?? "–")
             if let ping, !historical {
                 Text(lang.text("%@/%@ replies", String(ping.received), String(ping.sent)))
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(.secondary)
             }
         }.font(.callout).monospacedDigit().accessibilityElement(children: .combine)
     }
 
-    private func transferTable(plan: VPSRoutePlan?, run: VPSSample?) -> some View {
-        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 7) {
+    private func column(_ direction: VPSTransferFlow.Direction, summary: VPSTestSummary?) -> some View {
+        let title = lang.text(direction == .download ? "Download" : "Upload")
+        let coverage = historical ? nil : summary?.coverage(direction, plan: plan)
+        return HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Image(systemName: direction == .download ? "arrow.down" : "arrow.up")
+                .font(.caption.weight(.semibold)).foregroundStyle(TransferColor(direction: direction))
+                .accessibilityHidden(true)
+            Text(title)
+            if let coverage {
+                Text(verbatim: coverage).help(lang.text("Routes with measurements"))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .gridColumnAlignment(.trailing)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func transferTable(_ summary: VPSTestSummary?) -> some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: historical ? 7 : 10) {
             GridRow {
-                Text(lang.text("Route")).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                Text(lang.text("Download")).lineLimit(1).foregroundStyle(TransferColor(direction: .download)).gridColumnAlignment(.trailing)
-                Text(lang.text("Upload")).lineLimit(1).foregroundStyle(TransferColor(direction: .upload)).gridColumnAlignment(.trailing)
-            }.font(.caption).foregroundStyle(.secondary)
+                Text(lang.text("Route")).frame(minWidth: 88, minHeight: historical ? nil : 24, alignment: .leading)
+                column(.download, summary: summary)
+                column(.upload, summary: summary)
+            }.font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            Hairline().gridCellUnsizedAxes(.horizontal)
             if case .proxy(let paths, _) = plan {
                 ForEach(paths) { route in
                     GridRow {
-                        Text(verbatim: "\(route.kind) :\(route.port)").lineLimit(1).help(route.name)
+                        HStack(alignment: .firstTextBaseline, spacing: 0) {
+                            Text(verbatim: route.kind).lineLimit(1)
+                            Text(verbatim: ":\(route.port)").foregroundStyle(.secondary).fixedSize()
+                        }.help(route.name)
                         if route.unavailable == true {
                             Text(lang.text("Unavailable")).foregroundStyle(.secondary)
                                 .gridCellColumns(2).gridCellAnchor(.trailing)
@@ -416,7 +510,7 @@ private struct VPSResults: View {
         let empty = measured && values?.isEmpty == true
         let title = empty ? lang.text(timeouts == attempts ? "Timed out" : "Failed") : vpsRate(values, lang: lang)
         return VStack(alignment: .trailing, spacing: 2) {
-            Text(verbatim: title).foregroundStyle(empty ? Color.secondary : .primary)
+            Text(verbatim: title).fontWeight(empty ? .regular : .medium).foregroundStyle(empty ? Color.secondary : .primary)
             if let values, let attempts, values.count < attempts {
                 let count = "\(values.count)/\(attempts)"
                 let detail = timeouts.flatMap { $0 > 0 && $0 < attempts ? lang.text("%@ timed out", String($0)) : nil }
@@ -424,61 +518,6 @@ private struct VPSResults: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         }.help(lang.text("Median of successful transfers"))
-    }
-}
-
-struct ActiveVPNCard: View {
-    @Environment(\.appLanguage) private var lang
-    let nodes: [VPSStore.ActiveVPNNode]
-    var title = "Clash / VPN"
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                CardIcon(kind: .vpn, color: AppPalette.ocean)
-                Text(lang.text(title)).font(.headline).lineLimit(1)
-                SummaryLabel(
-                    text: lang.text("%@ active", lang.number(nodes.count)),
-                    dot: AppPalette.emerald
-                )
-                Spacer(minLength: 0)
-            }
-            VStack(spacing: 8) {
-                ForEach(nodes) { node in
-                    VStack(alignment: .leading, spacing: 7) {
-                        HStack(spacing: 8) {
-                            Circle().fill(AppPalette.emerald).frame(width: 6, height: 6)
-                            Text(verbatim: node.name)
-                                .font(.callout.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-                            Spacer(minLength: 8)
-                            HStack(spacing: 10) {
-                                Text(verbatim: "↓ " + VPSByteRate.formatted(node.download, locale: lang.locale))
-                                    .foregroundStyle(TransferColor(direction: .download))
-                                Text(verbatim: "↑ " + VPSByteRate.formatted(node.upload, locale: lang.locale))
-                                    .foregroundStyle(TransferColor(direction: .upload))
-                            }
-                            .font(.caption.monospacedDigit())
-                        }
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 14) {
-                                ForEach(node.apps) { app in
-                                    let appName = FileManager.default.displayName(atPath: app.bundlePath)
-                                        .replacingOccurrences(of: ".app", with: "")
-                                    HStack(spacing: 5) {
-                                        Image(nsImage: NSWorkspace.shared.icon(forFile: app.bundlePath))
-                                            .resizable().frame(width: 14, height: 14)
-                                        Text(verbatim: appName).font(.caption2.weight(.medium)).lineLimit(1)
-                                    }
-                                    .padding(.vertical, 2)
-                                }
-                            }
-                        }
-                    }
-                    .padding(10)
-                    .background(Surface.innerTile, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-            }
-        }
     }
 }
 

@@ -29,6 +29,12 @@ enum DesignTokens {
     static let chevronSize: CGFloat = 10
 }
 
+enum AppTypography {
+    static let pageTitle = Font.system(size: 25, weight: .medium)
+    static let sectionTitle = Font.body.weight(.medium)
+    static let dialogTitle = Font.title2.weight(.medium)
+}
+
 enum AppMotion {
     static let page = Animation.easeOut(duration: 0.17)
     static let branch = Animation.smooth(duration: 0.22)
@@ -109,7 +115,8 @@ struct SelectionThumb: View {
     var body: some View {
         Capsule().fill(scheme == .dark ? Color(white: 0.31) : .white)
             .overlay {
-                Capsule().strokeBorder(contrast == .increased ? Color.secondary : Surface.cardBorder, lineWidth: 0.75)
+                Capsule().strokeBorder(contrast == .increased ? Color.secondary : Surface.cardBorder,
+                                       lineWidth: contrast == .increased ? 1 : 0.5)
             }
             .allowsHitTesting(false)
     }
@@ -118,7 +125,7 @@ struct SelectionThumb: View {
 /// Curated mineral & editorial palette — restrained, high-taste adaptive hues
 /// that feel calm and architectural in both Light and Dark appearances.
 enum AppPalette {
-    private static func dynamic(light: (CGFloat, CGFloat, CGFloat), dark: (CGFloat, CGFloat, CGFloat)) -> Color {
+    static func dynamic(light: (CGFloat, CGFloat, CGFloat), dark: (CGFloat, CGFloat, CGFloat)) -> Color {
         Color(nsColor: NSColor(name: nil) {
             let c = $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
             return NSColor(srgbRed: c.0 / 255, green: c.1 / 255, blue: c.2 / 255, alpha: 1)
@@ -153,6 +160,7 @@ extension Color {
 
 /// Crisp 0.5pt hairline separator that keeps chrome and cards whisper-clean.
 struct Hairline: View {
+    static let thickness: CGFloat = 0.5
     enum Axis { case horizontal, vertical }
     var axis: Axis = .horizontal
     var opacity: Double = 1.0
@@ -161,8 +169,8 @@ struct Hairline: View {
         Rectangle()
             .fill(Surface.rule.opacity(opacity))
             .frame(
-                width: axis == .vertical ? 0.5 : nil,
-                height: axis == .horizontal ? 0.5 : nil
+                width: axis == .vertical ? Self.thickness : nil,
+                height: axis == .horizontal ? Self.thickness : nil
             )
     }
 }
@@ -220,9 +228,9 @@ struct CardIcon: View {
             case .projects: "folder"
             case .links: "link"
             case .handoffs: "arrow.left.arrow.right"
-            case .ip: "globe"
-            case .vps: "server.rack"
-            case .vpn: "network"
+            case .ip: NetworkDestination.ip.symbol
+            case .vps: NetworkDestination.vps.symbol
+            case .vpn: NetworkDestination.vpn.symbol
             case .windows: "gauge.with.needle"
             case .recent: "clock"
             case .breakdown: "chart.pie"
@@ -281,6 +289,23 @@ struct DetailRowStyle: ButtonStyle {
                     .animation(reduceMotion ? nil : AppMotion.hover, value: active)
             }
             .onHover { hovering = $0 }
+    }
+}
+
+/// Text-only chart choices have the same hit area and feedback across pages.
+struct ChartModeButton: View {
+    let title: String
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(verbatim: title)
+                .font(.callout.weight(selected ? .medium : .regular))
+                .foregroundStyle(selected ? Color.primary : Color.secondary)
+        }
+        .buttonStyle(InlineActionStyle(inset: 6))
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -441,7 +466,7 @@ struct ProjectBentoTile: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: title)
-                        .font(.callout.weight(.semibold)).foregroundStyle(.primary).lineLimit(1).truncationMode(.middle)
+                        .font(.callout).foregroundStyle(.primary).lineLimit(1).truncationMode(.middle)
                     Text(sessionSummary)
                         .font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                 }
@@ -474,6 +499,7 @@ struct QuotaRingTile: View {
     let tint: Color
     let now: Date
     let cached: Bool
+    let outlook: QuotaForecast?
     var diameter: CGFloat = 52
     var lineWidth: CGFloat = 6
     var labelSpacing: CGFloat = 6
@@ -490,7 +516,7 @@ struct QuotaRingTile: View {
             if let reset = quota.resets {
                 parts.append(lang.text(expired ? "Window ended %@" : "Resets %@", lang.timestamp(reset)))
             }
-            if case let .projection(forecast) = QuotaForecast(quota, at: now, cached: cached) {
+            if case let .projection(forecast) = outlook {
                 parts.append(lang.text(forecast.pace))
             }
             return parts.joined(separator: "\n")
@@ -517,7 +543,7 @@ struct QuotaRingTile: View {
                 Text(verbatim: current.map { lang.percent($0.remainingPercent) } ?? "–")
                     .contentTransition(reduceMotion || current == nil ? .identity : .numericText(value: current?.remainingPercent ?? 0))
                     .animation(reduceMotion ? nil : AppMotion.gauge, value: current?.remainingPercent)
-                    .font(.system(size: diameter * 0.25, weight: .semibold, design: .rounded)).monospacedDigit()
+                    .font(.system(size: diameter * 0.25, weight: .medium, design: .rounded)).monospacedDigit()
                     .foregroundStyle(current == nil || lastKnown ? Color.secondary : .primary)
                     .lineLimit(1).minimumScaleFactor(0.75)
             }
@@ -528,7 +554,7 @@ struct QuotaRingTile: View {
                     if lastKnown { Image(systemName: "clock").foregroundStyle(.secondary) }
                     Text(verbatim: label)
                 }
-                .font(.callout.weight(.medium)).lineLimit(1)
+                .font(.callout).lineLimit(1)
                 Group {
                     if expired {
                         Text(lang.text("Window ended"))
@@ -558,6 +584,8 @@ struct QuotaRingTile: View {
 struct SevenDayBarChart: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+    private static let minimumLabelScale: CGFloat = 0.82
     let intervals: [CombinedUsage.Interval]
     let tint: Color
     var barWidth: CGFloat? = 11
@@ -568,6 +596,19 @@ struct SevenDayBarChart: View {
 
     @ViewState private var hoveredIndex: Int?
     @ViewState private var selectedIndex: Int?
+
+    // Use one decision for the entire week. A long localized label should never
+    // move one bar, truncate a number or change its scale relative to its peers.
+    static func valueLabels(_ intervals: [CombinedUsage.Interval], in lang: AppLanguage,
+                            width: CGFloat, spacing: CGFloat) -> [String]? {
+        guard !intervals.isEmpty else { return nil }
+        let cell = (width - spacing * CGFloat(intervals.count - 1)) / CGFloat(intervals.count)
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+        let labels = intervals.map { $0.usage.overviewCount(in: lang) }
+        return cell >= 28 && labels.allSatisfy {
+            ceil(($0 as NSString).size(withAttributes: [.font: font]).width * minimumLabelScale) <= cell - 1
+        } ? labels : nil
+    }
 
     var body: some View {
         let total = WindowUsage(combining: intervals.map(\.usage))
@@ -584,10 +625,9 @@ struct SevenDayBarChart: View {
                             Text(verbatim: dayLabel(interval)).foregroundStyle(.secondary)
                             Text(verbatim: "·").foregroundStyle(.tertiary)
                             Text(verbatim: usage.unavailable ? lang.text("Unavailable") : usage.compact(in: lang))
-                                .fontWeight(.semibold).foregroundStyle(.primary).monospacedDigit()
+                                .fontWeight(.medium).foregroundStyle(.primary).monospacedDigit()
                             if usage.count > 0, !total.lowerBound {
-                                let share = Double(usage.count) / Double(total.count) * 100
-                                Text(verbatim: "(\(lang.percent(share)))")
+                                Text(verbatim: "(\(lang.usageShare(usage.count, total: total.count)))")
                                     .foregroundStyle(.secondary).monospacedDigit()
                             }
                         }
@@ -604,10 +644,14 @@ struct SevenDayBarChart: View {
                 .animation(reduceMotion ? nil : AppMotion.hover, value: activeIndex)
             }
 
-            HStack(alignment: .bottom, spacing: spacing) {
-                ForEach(intervals.indices, id: \.self) { index in
-                    dayBar(index: index, interval: intervals[index], peak: peak,
-                           isToday: index == intervals.count - 1, activeIndex: activeIndex)
+            Group {
+                if interactive && showDayLabels && barWidth == nil {
+                    GeometryReader { proxy in
+                        let labels = Self.valueLabels(intervals, in: lang, width: proxy.size.width, spacing: spacing)
+                        bars(peak: peak, activeIndex: activeIndex, labels: labels)
+                    }
+                } else {
+                    bars(peak: peak, activeIndex: activeIndex, labels: nil)
                 }
             }
             .frame(height: showDayLabels ? maxHeight + 18 : maxHeight, alignment: .bottom)
@@ -620,9 +664,20 @@ struct SevenDayBarChart: View {
         interval.day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().locale(lang.locale))
     }
 
-    private func dayBar(index: Int, interval: CombinedUsage.Interval, peak: Int, isToday: Bool, activeIndex: Int?) -> some View {
+    private func bars(peak: Int, activeIndex: Int?, labels: [String]?) -> some View {
+        HStack(alignment: .bottom, spacing: spacing) {
+            ForEach(intervals.indices, id: \.self) { index in
+                dayBar(index: index, interval: intervals[index], peak: peak,
+                       isToday: index == intervals.count - 1, activeIndex: activeIndex, value: labels?[index])
+            }
+        }
+    }
+
+    private func dayBar(index: Int, interval: CombinedUsage.Interval, peak: Int, isToday: Bool,
+                        activeIndex: Int?, value: String?) -> some View {
         let count = interval.usage.count
         let ratio = count == 0 ? 0.14 : max(0.20, CGFloat(count) / CGFloat(peak))
+        let barHeight = maxHeight - (value == nil ? 0 : 16)
         let isActive = activeIndex == index
         let dimmed = activeIndex != nil && !isActive
         let radius = barWidth.map { min(4, $0 * 0.28) } ?? 4
@@ -631,17 +686,22 @@ struct SevenDayBarChart: View {
             : tint.opacity(isActive ? 1.0 : (dimmed ? 0.30 : (isToday ? 0.92 : 0.66)))
         let bottomColor: Color = count == 0
             ? Color.primary.opacity(isActive ? 0.12 : 0.07)
-            : tint.opacity(isActive ? 0.72 : (dimmed ? 0.18 : (isToday ? 0.62 : 0.36)))
+            : tint.opacity(isActive ? 0.72 : (dimmed ? 0.18 : (isToday ? 0.62 : (scheme == .dark ? 0.54 : 0.36))))
         let labelColor: Color = isActive ? tint : (isToday ? .primary : .secondary)
 
         return VStack(spacing: 4) {
+            if let value {
+                Text(verbatim: value).font(.system(size: 10, weight: .medium)).monospacedDigit()
+                    .foregroundStyle(isActive || isToday ? .primary : .secondary)
+                    .lineLimit(1).minimumScaleFactor(Self.minimumLabelScale).frame(height: 12)
+            }
             RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .fill(LinearGradient(colors: [topColor, bottomColor], startPoint: .top, endPoint: .bottom))
-                .frame(width: barWidth, height: max(4, maxHeight * ratio))
+                .frame(width: barWidth, height: max(4, barHeight * ratio))
                 .frame(maxWidth: barWidth == nil ? .infinity : nil)
             if showDayLabels {
                 Text(interval.day.formatted(.dateTime.weekday(.narrow).locale(lang.locale)))
-                    .font(.subheadline.weight(isActive || isToday ? .semibold : .regular))
+                    .font(.subheadline.weight(isActive || isToday ? .medium : .regular))
                     .foregroundStyle(labelColor)
                     .lineLimit(1)
             }

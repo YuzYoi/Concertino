@@ -114,15 +114,15 @@ enum VPSTrafficChecks {
             store.traffic.updateHosts([server.id: host])
             guard let source = store.traffic.source(for: server) else { throw AppCheckFailure("Missing route context") }
             try expect(store.cachedRoutes(for: server, source: source) == nil, "A prior alias target supplied stale routes")
-            let apps = ["/Applications/ChatGPT.app": VPSByteRate()]
-            try expect(store.activeVPNNodes(in: [name: apps]).isEmpty,
-                       "An unresolved VPS route flashed in the unrelated VPN list")
             guard case .proxy(let routes, false) = await store.configuredRoutes(server, source: source, using: probe) else {
                 throw AppCheckFailure("Expected one proxy route for this target")
             }
             try expect(routes.map(\.name) == [name], "Alias change reused the wrong profile entry")
-            let other = store.activeVPNNodes(in: ["A": apps, "B": apps])
-            try expect(other.map(\.name) == [name == "A" ? "B" : "A"], "VPS panel and active VPN list disagree")
+            let apps = ["A": ["/Applications/ChatGPT.app": VPSByteRate()],
+                        "B": ["/Applications/Gemini.app": VPSByteRate()]]
+            let matches = VPSApplicationRate.matching(Set(routes.map(\.name)), in: apps)
+            try expect(matches.map(\.bundlePath) == [name == "A" ? "/Applications/ChatGPT.app" : "/Applications/Gemini.app"],
+                       "An unrelated VPN application appeared on the VPS")
         }
         let second = try VPSEndpoint(host: "AnotherBox")
         try expect(store.save(second), "Failed to add an offscreen VPS")
@@ -131,7 +131,13 @@ enum VPSTrafficChecks {
             $0[$1] = ["/Applications/ChatGPT.app": VPSByteRate()]
         }
         let retry = await store.resolveRoutes(store.routeLookups, using: probe)
-        try expect(!retry && store.activeVPNNodes(in: applications).map(\.name) == ["subscription"],
-                   "Unseen panels must exclude their own proxy routes without hiding unrelated subscriptions")
+        let resolved = [server, second].compactMap { endpoint -> String? in
+            guard case .proxy(let routes, _) = store.cachedRoutes(for: endpoint, source: store.traffic.source(for: endpoint))
+                else { return nil }
+            return routes.first?.name
+        }
+        try expect(!retry && resolved == ["A", "B"], "Offscreen VPS panels did not resolve their own routes")
+        try expect(VPNRoute.group(applications).map(\.name) == ["A", "B", "subscription"],
+                   "VPN should list every active proxy route independently of saved servers")
     }
 }

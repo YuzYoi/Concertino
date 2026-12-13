@@ -13,8 +13,10 @@ func expect(_ condition: Bool, _ message: String) throws {
 @main enum AppStateChecks {
     @MainActor static func main() async {
         do {
+            try checkUpdates()
+            print("Passed: public release versions, same-tag builds, private repositories and invalid responses")
             try await WorkspaceChecks.run()
-            print("Passed: adaptive layout, source isolation, VPN reporting and opt-in app activity")
+            print("Passed: adaptive layout, source isolation, VPN and opt-in foreground time, switches and active days")
             try UsageChecks.menuReopen()
             print("Passed: background and foreground menu reopen events")
             try UsageChecks.transcriptRefresh()
@@ -37,7 +39,7 @@ func expect(_ condition: Bool, _ message: String) throws {
             try UsageChecks.dashboardStates()
             print("Passed: actionable project setup and independent VPS transfer evidence")
             try UsageChecks.handoffLayout()
-            print("Passed: compact handoff rows and narrow project/status fallback")
+            print("Passed: compact handoffs, stable project height and wrapped status details")
             try VPSPreferencesChecks.recoverDamagedRecords()
             print("Passed: damaged VPS preferences, legacy history and lossless backup")
             try await VPSPreferencesChecks.scopedHistory()
@@ -60,6 +62,7 @@ func expect(_ condition: Bool, _ message: String) throws {
 import XCTest
 
 final class AppStateTests: XCTestCase {
+    func testUpdates() throws { try checkUpdates() }
     @MainActor func testWorkspace() async throws { try await WorkspaceChecks.run() }
     @MainActor func testMenuReopen() throws { try UsageChecks.menuReopen() }
     @MainActor func testTranscriptRefresh() throws { try UsageChecks.transcriptRefresh() }

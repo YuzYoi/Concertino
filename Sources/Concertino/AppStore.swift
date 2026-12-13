@@ -8,6 +8,17 @@ enum Route: Hashable {
     case project(String)
     case chats
     case ip, vpn, vps
+
+    var sectionTitle: String {
+        switch self {
+        case .overview: "Overview"
+        case .appActivity: "Time"
+        case .profile: "Usage"
+        case .project: "Projects"
+        case .chats: "Sessions"
+        case .ip, .vpn, .vps: "Network"
+        }
+    }
 }
 
 enum ProjectConnectionAction: String {
@@ -78,7 +89,9 @@ final class AppStore: ObservableObject {
     private var connectionRead = 0
     private static let desktopHelper = AppResources.bundle.url(forResource: "DesktopSidecar", withExtension: "py", subdirectory: "Probe")
     private static let helperRevision = DesktopProjectConnection.revision(of: desktopHelper)
-    @Published var settingsPresented = false
+    @Published private(set) var productPage: ProductInfo?
+    private(set) var updateRequest = 0
+    var contentVisible: Bool { libraryVisible && productPage == nil }
     @Published var settingsTab: SettingsTab = .general
     let appActivity: AppActivityMonitor
     @Published var workspace: WorkspacePreferences {
@@ -89,7 +102,7 @@ final class AppStore: ObservableObject {
                 appActivity.configure(workspace.recordedApps)
                 if workspace.recordedApps.isEmpty {
                     routeHistory.removeAll { $0 == .appActivity }
-                    if route == .appActivity { select(.overview) }
+                    if route == .appActivity { setRoute(.overview) }
                 }
             }
             if workspace.disabledAgents != oldValue.disabledAgents { changeSources() }
@@ -107,6 +120,7 @@ final class AppStore: ObservableObject {
     @Published private(set) var codexQuotaRefreshFailed = false
     private var codexQuotaFailedAt: Date?
     private var codexReport: CodexQuotaReport?
+    private var quotaTrends = QuotaTrends()
     private let codexHome: URL
     private var lastQuotaAttempt: ContinuousClock.Instant?
     private var lastQuotaSuccess: ContinuousClock.Instant?
@@ -122,7 +136,7 @@ final class AppStore: ObservableObject {
     private static let missingSession = "This session could not be found on this Mac."
     private static let invalidLink = "This Concertino session link is invalid."
     private var toastTask: Task<Void, Never>?
-    private var linkRefreshPending = false
+    private var rescanPending = false
     private var linkObserver: AnyCancellable?
     private let defaults: UserDefaults
     private let linkPreferences: SessionLinkPreferences
@@ -155,9 +169,19 @@ final class AppStore: ObservableObject {
         readSessionLinks()
     }
 
+    // Keep the reader and its history in place while a menu page is open.
+    func openProductPage(_ page: ProductInfo) {
+        if page == .updates { updateRequest += 1 }
+        productPage = page
+    }
+
+    func closeProductPage() {
+        if productPage != nil { productPage = nil }
+    }
+
     func openSettings(_ tab: SettingsTab) {
         settingsTab = tab
-        settingsPresented = true
+        openProductPage(.settings)
     }
 
     var detectedAgents: [Agent] {
@@ -180,6 +204,7 @@ final class AppStore: ObservableObject {
 
     private func changeSources() {
         sourceGeneration += 1
+        quotaTrends = QuotaTrends()
         activityTasks.values.forEach { $0.cancel() }
         activityTasks.removeAll()
         activity.removeAll()
@@ -199,9 +224,9 @@ final class AppStore: ObservableObject {
             lastQuotaAttempt = nil
             lastQuotaSuccess = nil
         }
-        if !trail.isEmpty || route == .chats { select(.overview) }
-        if case .profile(let agent) = route, workspace.disabledAgents.contains(agent) { select(.overview) }
-        if case .project = route { select(.overview) }
+        if !trail.isEmpty || route == .chats { setRoute(.overview) }
+        if case .profile(let agent) = route, workspace.disabledAgents.contains(agent) { setRoute(.overview) }
+        if case .project = route { setRoute(.overview) }
         routeHistory.removeAll()
         ready = false
         library = Library()
@@ -209,6 +234,9 @@ final class AppStore: ObservableObject {
     }
 
     private func rebuildLibraryCaches() {
+        if let profile = library.profiles[.codex], !workspace.disabledAgents.contains(.codex) {
+            quotaTrends.record(profile.quotas, for: .codex)
+        }
         combinedUsage = CombinedUsage(library, agents: detectedAgents)
         sessionsByID = Dictionary(library.sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         projectsByPath = Dictionary(library.projects.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
@@ -276,7 +304,7 @@ final class AppStore: ObservableObject {
         rebuildPairCaches()
         guard canCollaborate, ready || loading, !added.isEmpty else { return }
         if added.contains(where: { sessionsByID[$0.first] == nil || sessionsByID[$0.second] == nil }) {
-            if loading { linkRefreshPending = true } else { reloadLibrary() }
+            reloadLibrary()
         }
     }
     // Only an explicit selection in Settings should change the saved preference.
@@ -331,7 +359,7 @@ final class AppStore: ObservableObject {
     }
 
     func refreshLocalRecords(ifOlderThan age: TimeInterval = 0) {
-        guard !ready || Date().timeIntervalSince(library.refreshed) >= age else { return }
+        if age > 0, loading || (ready && (0..<age).contains(Date().timeIntervalSince(library.refreshed))) { return }
         reloadLibrary()
     }
 
@@ -349,7 +377,9 @@ final class AppStore: ObservableObject {
     }
 
     private func reloadLibrary() {
-        guard !loading else { return }
+        // Coalesce explicit refreshes, new links and changes of source during a scan.
+        guard !loading else { rescanPending = true; return }
+        rescanPending = false
         loading = true
         let generation = sourceGeneration
         let enabled = workspace.enabledAgents
@@ -383,13 +413,11 @@ final class AppStore: ObservableObject {
             }
             ready = true
             loading = false
-            let rescan = linkRefreshPending
-            linkRefreshPending = false
-            if let id = pendingID, !rescan || library.sessions.contains(where: { $0.id == id }) {
+            if let id = pendingID, !rescanPending || library.sessions.contains(where: { $0.id == id }) {
                 pendingID = nil
                 openInLibrary(id)
             }
-            if rescan { reloadLibrary() }
+            if rescanPending { reloadLibrary() }
         }
     }
     func applyScannedLibrary(_ snapshot: Library) {
@@ -453,6 +481,7 @@ final class AppStore: ObservableObject {
             guard generation == sourceGeneration else { return }
             if let report {
                 geminiReport = report
+                quotaTrends.record(report, for: .antigravity)
                 lastQuotaSuccess = .now
                 if let data = try? JSONEncoder().encode(report) { defaults.set(data, forKey: Self.geminiReportKey) }
             }
@@ -467,11 +496,16 @@ final class AppStore: ObservableObject {
             // Let the reader finish the current conversation before leaving its hidden origin.
             if !layout.hasEntry(for: trailOwners[first] ?? route) { returnToRouteAfterTrail = true }
         } else if !layout.hasEntry(for: route) {
-            select(.overview)
+            setRoute(.overview)
         }
     }
 
     func select(_ new: Route?, recordHistory: Bool = false) {
+        closeProductPage()
+        setRoute(new, recordHistory: recordHistory)
+    }
+
+    private func setRoute(_ new: Route?, recordHistory: Bool = false) {
         pendingID = nil
         navigationDirection = .lateral
         if recordHistory, let current = route, current != new {
@@ -573,6 +607,7 @@ final class AppStore: ObservableObject {
         followOpenSession()
     }
     func back() {
+        if productPage != nil { closeProductPage(); return }
         navigationDirection = .back
         pendingID = nil
         if !trail.isEmpty {
@@ -750,10 +785,11 @@ final class AppStore: ObservableObject {
         if ready && sessionsByID[id] != nil { openInLibrary(id) }
         else {
             pendingID = id
-            if loading { linkRefreshPending = true } else { reloadLibrary() }
+            reloadLibrary()
         }
     }
     func openSearchResult(_ session: Session) {
+        closeProductPage()
         if !trail.isEmpty {
             show(session)
         } else if splitLayout, let current = currentSplitSession {
@@ -768,6 +804,7 @@ final class AppStore: ObservableObject {
             alert = Self.missingSession
             return
         }
+        closeProductPage()
         let owner = location(of: session)
         let remember = (rememberRoute || route == .overview) && trail.isEmpty && route != owner && route != nil
         if owner != route || !rememberRoute { select(owner, recordHistory: remember) }
@@ -814,6 +851,11 @@ final class AppStore: ObservableObject {
     }
     func usesCachedQuota(for agent: Agent) -> Bool {
         agent == .antigravity ? !geminiReportIsLive : codexQuotaRefreshFailed || startupUsage != nil
+    }
+
+    func forecast(_ quota: Quota, for agent: Agent, at date: Date) -> QuotaForecast {
+        QuotaForecast(quota, at: date, cached: usesCachedQuota(for: agent),
+                      baseline: quotaTrends.baseline(for: quota, agent: agent))
     }
 
     func readings(for agent: Agent, at date: Date, in snapshot: Library? = nil) -> [Quota] {

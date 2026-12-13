@@ -75,6 +75,10 @@ enum UsageChecks {
         for (month, date, hours) in [(3, 8, 23), (11, 1, 25)] {
             let midnight = pacific.date(from: DateComponents(year: 2026, month: month, day: date + 1))!
             let week = TokenActivity.lastSevenDays(through: midnight, calendar: pacific)
+            let pricing = APIEstimate.period(through: midnight, calendar: pacific)
+            try expect(pacific.dateComponents([.day], from: pricing.lowerBound, to: pricing.upperBound).day == 29 &&
+                       pacific.startOfDay(for: pricing.lowerBound) == pricing.lowerBound,
+                       "The estimate must use 30 local dates across both daylight saving changes")
             var local = Profile()
             local.available = true
             local.events = week.map { UsageEvent(date: $0, tokens: 1, requestID: nil) }
@@ -197,22 +201,43 @@ enum UsageChecks {
         }
         try expect(chartHeight([]) == chartHeight(CombinedUsage.Interval.week(nil, endingAt: now)),
                    "Missing data moved the seven-day chart footer")
+        let sample = [0, 200, 5_000, 450_000, 45_000_000, 600_000_000, 2_100_000_000].map {
+            CombinedUsage.Interval(day: now, usage: WindowUsage(count: $0, incomplete: false))
+        }
+        let typical = [181, 190, 60, 261, 100, 174, 655].map {
+            CombinedUsage.Interval(day: now, usage: WindowUsage(count: $0 * 1_000_000, incomplete: false))
+        }
+        for lang in AppLanguage.allCases {
+            let labels = SevenDayBarChart.valueLabels(sample, in: lang, width: 450, spacing: 8)
+            try expect(labels == sample.map { $0.usage.overviewCount(in: lang) } &&
+                       SevenDayBarChart.valueLabels(sample, in: lang, width: 160, spacing: 8) == nil,
+                       "Show every daily value when it fits and keep narrow charts legible in \(lang)")
+            for width in [280, 300, 312] {
+                try expect(SevenDayBarChart.valueLabels(typical, in: lang, width: CGFloat(width), spacing: 8) ==
+                           typical.map { $0.usage.overviewCount(in: lang) },
+                           "A localized amount hid the whole week in \(lang) at \(width) pt")
+            }
+        }
     }
 
     @MainActor static func handoffLayout() throws {
         @MainActor func height(_ width: CGFloat, name: String = "Concertino", status: String = "Connected",
-                               auto: Bool? = false) -> CGFloat {
+                               auto: Bool? = false, expanded: Bool = false) -> CGFloat {
             let row = HandoffProjectRow(label: name, path: "/Projects/Concertino", status: status,
-                                        ready: status == "Connected", automatic: auto.map { .constant($0) }, open: {})
+                                        ready: status == "Connected", automatic: auto.map { .constant($0) },
+                                        expanded: expanded, open: {})
                 .environment(\.appLanguage, .english)
                 .frame(width: width)
             return NSHostingView(rootView: row).fittingSize.height
         }
         let single = height(480, name: "JP", auto: nil)
-        try expect(single > 0 && single <= 32 && height(310) == single && height(310, auto: true) == single,
-                   "A regular project, status and Auto switch should fit in one row")
-        try expect(height(210) > single && height(310, name: "/Projects/Research and Planning/Concertino") > single,
-                   "Narrow cards and duplicate project paths need room for a separate status line")
+        try expect(height(662, expanded: true) < single && height(210, expanded: true) == single &&
+                   height(310, name: "/Projects/Research and Planning/Concertino", expanded: true) == single,
+                   "Expanded projects should share a line with their status only when both fit")
+        try expect((32...42).contains(single) && height(310) == single && height(310, auto: true) == single,
+                   "The project and its status should stay on two aligned lines with or without Auto")
+        try expect(height(210) == single && height(310, name: "/Projects/Research and Planning/Concertino") == single,
+                   "Long paths and narrow cards should keep a stable project height")
         try expect(height(210, status: "Codex · Hook trust verification required") > height(210),
                    "Long status messages should wrap without clipping")
         for lang in AppLanguage.allCases {
@@ -221,7 +246,7 @@ enum UsageChecks {
                                         ready: false, automatic: .constant(false), compact: true, open: {})
                 .environment(\.appLanguage, lang).frame(width: 300)
             let measured = NSHostingView(rootView: row).fittingSize.height
-            try expect(measured + LiveLoopsCard.compactSpacing + LiveLoopsCard.compactRowHeight <= OverviewDisclosure.previewHeight,
+            try expect(measured + 2 * LiveLoopsCard.compactSpacing + 0.5 + LiveLoopsCard.compactRowHeight <= OverviewDisclosure.previewHeight,
                        "The project and handoff do not fit in the paired preview for \(lang)")
         }
     }
@@ -255,7 +280,8 @@ enum UsageChecks {
         try expect(VPSTestSummary(run) == .byDirection(download: 0, upload: 1, total: 2),
                    "A measured upload must count even if ICMP and the other route time out")
         run.routeLookupIncomplete = true
-        try expect(VPSTestSummary(run) == .partial(measured: 1),
+        try expect(VPSTestSummary(run) == .partial(measured: 1) &&
+                   VPSTestSummary(run)?.coverage(.upload, plan: run.routePlan) == nil,
                    "An incomplete route list must not imply a known total")
         run.routeLookupIncomplete = nil
         var both = measured
@@ -266,9 +292,16 @@ enum UsageChecks {
         var downloadOnly = both
         downloadOnly.uploads = []
         run.routes = [both, downloadOnly]
-        try expect(VPSTestSummary(run)?.display(in: .english).fallback == "Download 2/2 · Upload 1/2"
+        try expect(VPSTestSummary(run)?.coverage(.download, plan: run.routePlan) == "2/2"
+                   && VPSTestSummary(run)?.coverage(.upload, plan: run.routePlan) == "1/2"
                    && run.measuredPingLoss == 100,
                    "A missing upload must not look like two fully measured routes")
+        var legacy = both
+        legacy.uploads = nil
+        run.routes = [both, legacy]
+        try expect(VPSTestSummary(run)?.coverage(.upload, plan: run.routePlan) == nil &&
+                   VPSTestSummary(run)?.coverage(.download, plan: run.routePlan) == "2/2",
+                   "An older log without upload data reported a full set of successful uploads")
         run.routes = [measured, downloadOnly]
         try expect(VPSTestSummary(run) == .byDirection(download: 1, upload: 1, total: 2),
                    "Opposite one-way successes must not be combined into two successful routes")
@@ -325,24 +358,89 @@ enum UsageChecks {
         try expect(forecast(0, remaining: 3600) == .unused && forecast(100, remaining: 3599) == .exhausted
                    && QuotaForecast(Quota(minutes: 300, usedPercent: 2, resets: nil, observed: now),
                                     at: now, cached: false) == .refresh, "Quota boundaries and missing reset")
-        let weeklyRemaining = 7.0 * 86400 - 4 * 3600
-        guard case let .early(hourBudget, hourGate) = forecast(2, remaining: 17900),
-              case let .early(dayBudget, weekGate) = forecast(24, remaining: weeklyRemaining, minutes: 10080) else {
-            throw AppCheckFailure("A budget should be available before there is a reliable consumption trend")
-        }
-        try expect(hourGate == now.addingTimeInterval(800) && abs(hourBudget - 98 * 3600 / 17900.0) < 0.0001
-                   && weekGate == now.addingTimeInterval(4 * 3600 + 24 * 60)
-                   && abs(dayBudget - 76 * 86400 / weeklyRemaining) < 0.0001, "Budget and 5% threshold must use the same window")
         for minutes in [300, 10080] {
-            let boundary = Double(minutes) * 60 * 0.95
-            let before = forecast(10, remaining: boundary + 1, minutes: minutes)
-            guard case .early = before, case .projection = forecast(10, remaining: boundary, minutes: minutes) else {
-                throw AppCheckFailure("Forecast must start with a reading at the exact 5% boundary")
+            let duration = Double(minutes * 60)
+            let unit = minutes == 300 ? 3600.0 : 86400
+            let first = forecast(1, remaining: duration - 60, minutes: minutes)
+            guard case let .budget(aim) = first, case .budget = forecast(2, remaining: duration, minutes: minutes),
+                  case let .projection(early) = forecast(3, remaining: duration - 60, minutes: minutes) else {
+                throw AppCheckFailure("Early usage needs a budget and an estimate as soon as there is meaningful use")
             }
-            try expect(before == forecast(10, remaining: boundary + 1, minutes: minutes, age: 90)
-                       && forecast(10, remaining: boundary + 1, minutes: minutes, cached: true) == .refresh,
-                       "Waiting alone cannot turn an early sample into a trend or revive a stale budget")
+            try expect(abs(aim - 99 * unit / (duration - 60)) < 1e-9 && early.provisional && early.pace == "Early estimate" &&
+                       early.average < 3 * unit / 60 && early.depletion != nil &&
+                       first == forecast(1, remaining: duration - 60, minutes: minutes, age: 600),
+                       "One rounded reading or a repaint should not manufacture an extreme pace")
+            let boundary = duration * 0.95
+            guard case let .projection(before) = forecast(10, remaining: boundary + 1, minutes: minutes),
+                  case let .projection(after) = forecast(10, remaining: boundary, minutes: minutes) else {
+                throw AppCheckFailure("Predictions must be available on both sides of the former 5% gate")
+            }
+            try expect(before.provisional && !after.provisional && abs(before.average - after.average) < 0.1 &&
+                       forecast(10, remaining: boundary + 1, minutes: minutes, cached: true) == .refresh,
+                       "Crossing 5% should be continuous and should not revive a stale reading")
         }
+
+        let reset = now.addingTimeInterval(5 * 86400)
+        func reading(_ ago: Double, _ used: Double, drift: Double = 0, group: String = "", source: String = "Codex") -> Quota {
+            Quota(minutes: 10080, usedPercent: used, resets: reset.addingTimeInterval(drift),
+                  observed: now.addingTimeInterval(-ago), group: group, source: source)
+        }
+        var trends = QuotaTrends()
+        let previous = reading(1800, 30, drift: 1)
+        let current = reading(0, 34)
+        trends.record([previous], for: .codex)
+        trends.record([previous], for: .codex)
+        trends.record([current], for: .codex)
+        let base = trends.baseline(for: current, agent: .codex)
+        let otherStart = reading(1800, 14, group: "Other")
+        let otherEnd = reading(0, 20, group: "Other")
+        var parallel = QuotaTrends()
+        parallel.record([previous, otherStart], for: .antigravity)
+        parallel.record([current], for: .antigravity)
+        parallel.record([otherEnd, previous], for: .antigravity)
+        try expect(parallel.baseline(for: otherEnd, agent: .antigravity) == otherStart &&
+                   parallel.baseline(for: current, agent: .antigravity) == previous,
+                   "A partial or out-of-order report must preserve each group's independent anchors")
+        try expect(base == previous && trends.baseline(for: current, agent: .antigravity) == nil,
+                   "A repeated report must not erase a useful anchor or cross agents")
+        let reference = QuotaForecast(current, at: now, cached: false)
+        guard case let .projection(steady) = reference,
+              case let .projection(rising) = QuotaForecast(current, at: now, cached: false, baseline: base),
+              case let .projection(flat) = QuotaForecast(current, at: now, cached: false, baseline: reading(1800, 34)) else {
+            throw AppCheckFailure("Missing quota trend")
+        }
+        guard let earlier = rising.depletion, let referenceEnd = steady.depletion else {
+            throw AppCheckFailure("A sustained high pace should predict depletion before reset")
+        }
+        try expect(rising.average > steady.average && rising.average <= 6 * steady.average &&
+                   flat.average < steady.average && flat.average > 0 &&
+                   rising.sustainable == steady.sustainable && earlier < referenceEnd,
+                   "A recent burst should move the estimate without changing the budget or erasing long-term pace")
+        let remainingAfterBurst = 66 - rising.nearTerm * (3.0 / 24)
+        try expect(abs(earlier.timeIntervalSince(now) - (10800 + remainingAfterBurst / steady.average * 86400)) < 0.01,
+                   "A brief spike must not be projected across the rest of the week")
+        guard case let .projection(quiet) = QuotaForecast(reading(0, 29.5), at: now, cached: false,
+                                                         baseline: reading(1800, 29.5)),
+              let quietEnd = quiet.depletion else { throw AppCheckFailure("Missing quiet near-term estimate") }
+        try expect(quiet.nearTerm < quiet.sustainable && quiet.average > quiet.sustainable &&
+                   abs(quiet.average * quietEnd.timeIntervalSince(now) / 86400 - 70.5) < 1e-6,
+                   "The displayed pace must support the depletion time even after a quiet interval")
+        guard case let .projection(limited) = QuotaForecast(reading(0, 10), at: now, cached: false, baseline: reading(1800, 0)) else {
+            throw AppCheckFailure("A short surge on a quiet account should still yield a projection")
+        }
+        try expect(limited.depletion == nil && abs(limited.remainingAtReset - 61.875) < 1e-8,
+                   "A short surge should not turn into a whole-week warning")
+        for bad in [reading(1800, 39), reading(1800, 10, drift: 60), reading(1800, 0, group: "Gemini"),
+                    reading(1800, 30, source: "Another source"), reading(-1, 10),
+                    reading(900, 0), reading(7200, 0)] {
+            try expect(QuotaForecast(current, at: now, cached: false, baseline: bad) == reference,
+                       "A reset, correction or different source contaminated the rate")
+        }
+        trends.record([reading(-60, 2, drift: 86400)], for: .codex)
+        try expect(trends.baseline(for: reading(-60, 2, drift: 86400), agent: .codex) == nil,
+                   "A new period leaked the previous period's trend")
+        trends.record([], for: .codex)
+        try expect(trends.baseline(for: current, agent: .codex) == nil, "An empty report must clear trend data")
     }
 
     @MainActor static func activityColors() throws {
@@ -394,7 +492,16 @@ enum UsageChecks {
         a.available = true
         b.available = true
         library.profiles = [.codex: a, .antigravity: b]
-        try expect(CombinedUsage(library).dollars == 0, "A verified empty week has no cost")
+        try expect(CombinedUsage(library).dollars == 0, "A verified empty month has no cost")
+        let start = Calendar.current.date(byAdding: .day, value: -29, to: Calendar.current.startOfDay(for: now))!
+        var older = a
+        older.markIncompleteUsage(from: start, through: start)
+        library.profiles[.codex] = older
+        let month = CombinedUsage(library)
+        try expect(month.pricePeriod == start...now && month.partial && month.dollars == nil &&
+                   !month.week.lowerBound && month.week.count == 0,
+                   "A gap before the seven-day chart makes the price unknown without changing chart coverage")
+        library.profiles[.codex] = a
         let event = UsageEvent(date: now, tokens: 80_000, requestID: "a", inputTokens: 40_000,
                                cachedTokens: 30_000, outputTokens: 10_000, model: "gpt-6.2-sol")
         let unknown = UsageEvent(date: now, tokens: 100, requestID: "b")

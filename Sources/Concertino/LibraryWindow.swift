@@ -4,9 +4,18 @@ import ConcertinoCore
 enum DetailLayout {
     static let pageInset: CGFloat = 24
     static let pageTopInset: CGFloat = 18
+    static let pageTitleHeight: CGFloat = 34
+    static let pageSpacing: CGFloat = 14
     // The refresh control and the network actions share a trailing centerline.
     static let trailingControlCenter: CGFloat = 28
     static let networkControlSize = DesignTokens.iconButtonSize
+
+    // Center the divider and controls around the native traffic lights. In full
+    // screen the native toolbar retracts, so use the compact window height.
+    static func titleBarHeight(controlsCenterY: CGFloat, fullScreen: Bool) -> CGFloat {
+        guard !fullScreen, (18...26).contains(controlsCenterY) else { return 40 }
+        return 2 * controlsCenterY
+    }
 }
 
 struct DetailPageTitle: View {
@@ -37,7 +46,7 @@ struct DetailPageTitle: View {
             )
             .foregroundStyle(iconStyle)
             Text(verbatim: title)
-                .font(.system(size: 26, weight: .semibold))
+                .font(AppTypography.pageTitle)
                 .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
         }
@@ -206,7 +215,7 @@ private struct CompactProjectBadge: View {
     var body: some View {
         Button(action: action) {
             Text(verbatim: monogram)
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .font(.system(size: 12, weight: .medium, design: .rounded))
                 .foregroundStyle(selected ? Color.primary : .secondary)
                 .frame(width: 26, height: 26)
                 .background(
@@ -275,6 +284,24 @@ private struct RailButton<Content: View>: View {
     }
 }
 
+struct LibraryColumns {
+    let railWidth: CGFloat
+    let detailWidth: CGFloat
+    let chatWidth: CGFloat?
+
+    init(windowWidth: CGFloat, sidebar: Bool) {
+        let divider = Hairline.thickness
+        railWidth = sidebar ? DesignTokens.railExpandedWidth : DesignTokens.railCompactWidth
+        detailWidth = max(0, windowWidth - railWidth - divider)
+
+        // Keep the transcript and split navigation independent of sidebar animation.
+        // Only the middle list absorbs the space freed on the left.
+        let expanded = windowWidth - DesignTokens.railExpandedWidth - divider
+        let list = min(340, max(DesignTokens.masterListWidth, expanded * 0.27))
+        chatWidth = expanded >= DesignTokens.splitDetailBreakpoint ? expanded - list - divider : nil
+    }
+}
+
 struct LibraryView: View {
     enum Page: Hashable {
         case root(Route?)
@@ -314,7 +341,9 @@ struct LibraryView: View {
     private let compactRailWidth = DesignTokens.railCompactWidth
     private let toggleWidth = DesignTokens.iconButtonSize
     private var collapsedToggleLeading: CGFloat { store.isFullScreen ? 14 : 84 }
-    private let headerHeight: CGFloat = 46
+    private var headerHeight: CGFloat {
+        DetailLayout.titleBarHeight(controlsCenterY: windowControlsCenterY, fullScreen: store.isFullScreen)
+    }
     private static let refreshSpinDuration: TimeInterval = 0.56
 
     private var searchQuery: String { canSearch ? searching.trimmingCharacters(in: .whitespacesAndNewlines) : "" }
@@ -400,7 +429,7 @@ struct LibraryView: View {
         }
         .help(lang.text(sidebar ? "Hide sidebar" : "Show sidebar"))
         .accessibilityLabel(lang.text(sidebar ? "Hide sidebar" : "Show sidebar"))
-        .frame(width: toggleWidth, height: store.isFullScreen ? headerHeight : 2 * windowControlsCenterY)
+        .frame(width: toggleWidth, height: headerHeight)
     }
     private var rail: some View {
         let matchingProjects = layout.shows(.projects, on: .sidebar) ? projects : []
@@ -414,10 +443,11 @@ struct LibraryView: View {
                     .renderingMode(.template)
                     .foregroundStyle(.primary)
                     .accessibilityHidden(true)
-                Text("Concertino").font(.system(size: 16, weight: .semibold))
+                Text("Concertino").font(.system(size: 16, weight: .medium))
             }
             .padding(.horizontal, 17)
-            .padding(.top, store.isFullScreen ? 14 : 51)
+            .frame(height: store.isFullScreen ? headerHeight : nil)
+            .padding(.top, store.isFullScreen ? 0 : headerHeight + 12)
             .padding(.bottom, 12)
             if canSearch {
                 LibrarySearchField(label: "Search all projects and chats", text: $searching, focused: $searchFocus)
@@ -433,23 +463,23 @@ struct LibraryView: View {
                                 if showActiveHandoff {
                                     let active = store.agentLoops.filter(\.phase.isActive).count
                                     Text(verbatim: String(active))
-                                        .font(.caption2.weight(.semibold)).monospacedDigit()
+                                        .font(.caption2).monospacedDigit()
                                         .foregroundStyle(.secondary)
                                 }
                             }
                         }
                         .padding(.top, 2)
-                        if !layout.agents(on: .sidebar).isEmpty || layout.shows(.appActivity, on: .sidebar) { section("Usage") }
+                        if layout.shows(.appActivity, on: .sidebar) {
+                            RailButton(icon: .symbol("clock"), selected: store.route == .appActivity,
+                                       action: { store.select(.appActivity) }) {
+                                Text(lang.text("Time"))
+                            }
+                        }
+                        if !layout.agents(on: .sidebar).isEmpty { section("Usage") }
                         ForEach(layout.agents(on: .sidebar), id: \.self) { agent in
                             RailButton(icon: .agent(agent), selected: store.route == .profile(agent) && store.trail.isEmpty,
                                        action: { store.select(.profile(agent)) }) {
                                 Text(agent.name)
-                            }
-                        }
-                        if layout.shows(.appActivity, on: .sidebar) {
-                            RailButton(icon: .symbol("clock"), selected: store.route == .appActivity,
-                                       action: { store.select(.appActivity) }) {
-                                Text(lang.text("App activity"))
                             }
                         }
                     }
@@ -504,7 +534,7 @@ struct LibraryView: View {
                     }
                 }.padding(.horizontal, 8)
             }
-            RailButton(icon: .symbol("gearshape"), action: { store.settingsPresented = true }) {
+            RailButton(icon: .symbol("gearshape"), action: { store.openProductPage(.settings) }) {
                 Text(lang.text("Settings"))
             }
             .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 11)
@@ -528,17 +558,17 @@ struct LibraryView: View {
                                    selected: store.route == .overview && store.trail.isEmpty) {
                         store.select(.overview)
                     }
+                    if layout.shows(.appActivity, on: .sidebar) {
+                        RailIconButton(icon: .symbol("clock"), label: lang.text("Time"),
+                                       selected: store.route == .appActivity) {
+                            store.select(.appActivity)
+                        }
+                    }
                     ForEach(layout.agents(on: .sidebar), id: \.self) { agent in
                         RailIconButton(icon: .agent(agent),
                                        label: agent.name,
                                        selected: store.route == .profile(agent) && store.trail.isEmpty) {
                             store.select(.profile(agent))
-                        }
-                    }
-                    if layout.shows(.appActivity, on: .sidebar) {
-                        RailIconButton(icon: .symbol("clock"), label: lang.text("App activity"),
-                                       selected: store.route == .appActivity) {
-                            store.select(.appActivity)
                         }
                     }
                     if layout.shows(.projects, on: .sidebar) || layout.shows(.chats, on: .sidebar) {
@@ -582,7 +612,7 @@ struct LibraryView: View {
             }
             .scrollIndicators(.never)
             RailIconButton(icon: .symbol("gearshape"), label: lang.text("Settings")) {
-                store.settingsPresented = true
+                store.openProductPage(.settings)
             }
             .padding(.bottom, 10)
         }
@@ -591,7 +621,7 @@ struct LibraryView: View {
 
     private var projectsPopover: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(lang.text("Projects")).font(.headline).padding(.horizontal, 8).padding(.top, 4)
+            Text(lang.text("Projects")).font(AppTypography.sectionTitle).padding(.horizontal, 8).padding(.top, 4)
             if store.library.projects.isEmpty {
                 Text(lang.text("No projects yet"))
                     .font(.callout).foregroundStyle(.secondary)
@@ -628,48 +658,10 @@ struct LibraryView: View {
             .padding(.horizontal, 10).padding(.top, 16).padding(.bottom, 4)
     }
     private var crumb: String {
-        if !store.trail.isEmpty { return "Sessions" }
-        switch store.route {
-        case .overview: return "Overview"
-        case .project: return "Projects"
-        case .chats: return "Sessions"
-        case .ip, .vpn, .vps: return "Network"
-        default: return "Usage"
-        }
-    }
-    private func currentSession(split: Bool) -> Session? {
-        if let id = store.trail.last { return store.sessionsByID[id] }
-        guard split, let route = store.route else { return nil }
-        switch route {
-        case .project, .chats:
-            return store.splitSelection(for: route, in: store.visibleSessions(for: route))
-        default: return nil
-        }
+        store.trail.isEmpty ? (store.route?.sectionTitle ?? "Overview") : "Sessions"
     }
 
-    @ViewBuilder private func linkedNavigation(from source: Session) -> some View {
-        let peers = store.linked(to: source).compactMap { source.agent == .codex ? $0.antigravity : $0.codex }
-        if let peer = peers.first {
-            let icon = Image(systemName: "arrow.left.arrow.right")
-            if peers.count == 1 {
-                let title = lang.text("Switch to %@", peer.clientName)
-                HeaderIconButton { store.showLinked(peer, from: source) } label: { icon }
-                    .help(title + " · " + peer.title)
-                    .accessibilityLabel(title).accessibilityHint(peer.title)
-            } else {
-                HeaderIconMenu {
-                    ForEach(peers) { peer in
-                        Button { store.showLinked(peer, from: source) } label: {
-                            Text(verbatim: peer.clientName + " · " + (peer.title == "Untitled session" ? lang.text(peer.title) : peer.title))
-                        }
-                    }
-                } label: { icon }
-                .help(lang.text("Linked sessions")).accessibilityLabel(lang.text("Linked sessions"))
-            }
-        }
-    }
-
-    private func topHeaderBar(leadingInset: CGFloat, split: Bool) -> some View {
+    private func topHeaderBar(leadingInset: CGFloat) -> some View {
         HStack(spacing: 8) {
             if store.canGoBack {
                 HeaderIconButton(action: store.back) {
@@ -690,34 +682,27 @@ struct LibraryView: View {
                     .font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
             }
-            Text(lang.text(crumb)).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+            Text(lang.text(crumb)).font(.body).foregroundStyle(.secondary)
                 .contentTransition(.opacity)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: crumb)
             Spacer()
             if page != .root(.vps) {
-                HStack(spacing: 6) {
-                    if !store.resolvedPairs.isEmpty, let session = currentSession(split: split) {
-                        linkedNavigation(from: session)
-                    }
-                    HeaderIconButton(action: refresh) { refreshGlyph }
-                        .keyboardShortcut("r").disabled(refreshDisabled)
-                        .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
-                }
+                HeaderIconButton(action: refresh) { refreshGlyph }
+                    .keyboardShortcut("r").disabled(refreshDisabled)
+                    .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
             }
         }
         .animation(reduceMotion ? nil : AppMotion.interactive, value: store.canGoBack)
         .padding(.leading, leadingInset)
         .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2)
-        .frame(height: store.isFullScreen ? headerHeight : 2 * windowControlsCenterY)
-        .frame(height: headerHeight, alignment: .top)
+        .frame(height: headerHeight)
     }
 
     private func columns(windowWidth: CGFloat) -> some View {
-        let activeRailWidth = sidebar ? railWidth : compactRailWidth
-        let detailWidth = max(0, windowWidth - activeRailWidth - 0.5)
+        let sizes = LibraryColumns(windowWidth: windowWidth, sidebar: sidebar)
         let headerLeading: CGFloat = sidebar
-            ? 20
-            : max(16, collapsedToggleLeading + toggleWidth + 12 - (compactRailWidth + 0.5))
+            ? DetailLayout.pageInset
+            : max(16, collapsedToggleLeading + toggleWidth + 12 - (compactRailWidth + Hairline.thickness))
 
         return HStack(spacing: 0) {
             ZStack(alignment: .topLeading) {
@@ -739,7 +724,7 @@ struct LibraryView: View {
                     .transition(reduceMotion ? .identity : .opacity)
                 }
             }
-            .frame(width: activeRailWidth)
+            .frame(width: sizes.railWidth)
             .clipped()
 
             Hairline(axis: .vertical, opacity: sidebar ? 1 : 0.75)
@@ -747,13 +732,13 @@ struct LibraryView: View {
                 .background(sidebar ? Color.clear : Surface.canvas)
 
             VStack(spacing: 0) {
-                topHeaderBar(leadingInset: headerLeading, split: detailWidth >= DesignTokens.splitDetailBreakpoint)
+                topHeaderBar(leadingInset: headerLeading)
                 Hairline()
-                detailPane(width: detailWidth)
+                detailPane(sizes)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
             }
-            .frame(width: detailWidth)
+            .frame(width: sizes.detailWidth)
             .background(Surface.canvas)
             .clipped()
         }
@@ -762,9 +747,19 @@ struct LibraryView: View {
     var body: some View {
         GeometryReader { window in columns(windowWidth: window.size.width) }
         .overlay(alignment: .topLeading) {
-            sidebarToggle.offset(x: sidebar ? railWidth - 12 - toggleWidth : collapsedToggleLeading)
+            sidebarToggle.offset(x: sidebar ? railWidth - DetailLayout.trailingControlCenter - toggleWidth / 2 : collapsedToggleLeading)
         }
         .background(Surface.rail)
+        .disabled(store.productPage != nil)
+        .allowsHitTesting(store.productPage == nil)
+        .accessibilityHidden(store.productPage != nil)
+        .overlay {
+            if let info = store.productPage {
+                ProductPanel(page: info, hasServers: !vps.servers.isEmpty)
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : AppMotion.page, value: store.productPage != nil)
         .onChange(of: store.workspace.vpn, initial: true) { _, value in vps.vpn = value }
         .task(id: store.libraryVisible && store.canCollaborate ? store.library.projects.map(\.path) : []) {
             guard store.libraryVisible, store.canCollaborate, !store.library.projects.isEmpty else { return }
@@ -784,14 +779,21 @@ struct LibraryView: View {
             }
         }
         .ignoresSafeArea(.container, edges: .top)
-        .sheet(isPresented: $store.settingsPresented, onDismiss: {
-            if !canSearch { searching = "" }
-            store.applyLayout(layout)
-        }) { SettingsView(hasServers: !vps.servers.isEmpty) }
+        .onChange(of: store.productPage) { previous, current in
+            if current != nil {
+                searchFocus = false
+                showProjectsPopover = false
+            }
+            if previous == .settings {
+                if !canSearch { searching = "" }
+                store.applyLayout(layout)
+            }
+        }
         .background {
-            if canSearch { Button("") { setSidebar(true); searchFocus = true }.keyboardShortcut("f").hidden() }
-            Button("") { store.settingsPresented = true }.keyboardShortcut(",").hidden()
-            Button("") { enteredLink = ""; enteringLink = true }.keyboardShortcut("l").hidden()
+            if store.productPage == nil {
+                if canSearch { Button("") { setSidebar(true); searchFocus = true }.keyboardShortcut("f").hidden() }
+                Button("") { enteredLink = ""; enteringLink = true }.keyboardShortcut("l").hidden()
+            }
         }
         .alert(lang.text("Open Session Link"), isPresented: $enteringLink) {
             TextField("concertino://session/…", text: $enteredLink)
@@ -812,7 +814,7 @@ struct LibraryView: View {
             ZStack {
                 if let toast = store.toast {
                     Label(lang.text(toast), systemImage: "checkmark")
-                        .font(.callout.weight(.medium))
+                        .font(.callout)
                         .padding(.horizontal, 15).padding(.vertical, 9)
                         .background {
                             Capsule().fill(Surface.paper)
@@ -838,20 +840,20 @@ struct LibraryView: View {
         return .asymmetric(insertion: .opacity.combined(with: .offset(x: delta)), removal: .opacity)
     }
 
-    private func detailPane(width: CGFloat) -> some View {
+    private func detailPane(_ sizes: LibraryColumns) -> some View {
         ZStack {
-            detail(for: page, width: width)
+            detail(for: page, sizes: sizes)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .id(page)
                 .transition(pageTransition)
         }
         .animation(reduceMotion ? nil : AppMotion.page, value: page)
-        .onChange(of: width >= DesignTokens.splitDetailBreakpoint, initial: true) { _, isSplit in
+        .onChange(of: sizes.chatWidth != nil, initial: true) { _, isSplit in
             store.syncSplitSelection(isSplit: isSplit)
         }
     }
 
-    @ViewBuilder private func detail(for layer: Page, width: CGFloat) -> some View {
+    @ViewBuilder private func detail(for layer: Page, sizes: LibraryColumns) -> some View {
         if !store.ready && layer != .root(.ip) && layer != .root(.vpn) && layer != .root(.vps) && layer != .root(.appActivity)
             && !(layer == .root(.overview) && store.startupUsage != nil) {
             ProgressView(lang.text("Reading local records…")).controlSize(.small)
@@ -860,25 +862,26 @@ struct LibraryView: View {
             case .session(let id, _):
                 if let session = store.sessionsByID[id] {
                     SessionDetail(session: session)
-                } else { rootPage(store.route, width: width) }
-            case .root(let route): rootPage(route, width: width)
+                } else { rootPage(store.route, sizes: sizes) }
+            case .root(let route): rootPage(route, sizes: sizes)
             }
         }
     }
 
-    @ViewBuilder private func rootPage(_ route: Route?, width: CGFloat) -> some View {
+    @ViewBuilder private func rootPage(_ route: Route?, sizes: LibraryColumns) -> some View {
+        let width = sizes.detailWidth
         switch route {
-        case .ip: NetworkIPView(measurements: ipMeasurements, revision: ipRevision, visible: store.libraryVisible,
+        case .ip: NetworkIPView(measurements: ipMeasurements, revision: ipRevision, visible: store.contentVisible,
                                 servers: vps.servers, availableWidth: width)
-        case .vpn: NetworkVPNView(preferences: store.workspace.vpn, visible: store.libraryVisible, revision: vpnRevision)
-        case .vps: NetworkVPSView(store: vps, traffic: vps.traffic, visible: store.libraryVisible, availableWidth: width)
+        case .vpn: NetworkVPNView(preferences: store.workspace.vpn, visible: store.contentVisible, revision: vpnRevision)
+        case .vps: NetworkVPSView(store: vps, traffic: vps.traffic, visible: store.contentVisible, availableWidth: width)
         case .overview: UsageOverview(availableWidth: width, overviewIP: overviewIP, revision: overviewRevision, vps: vps)
         case .appActivity: AppActivityView(monitor: store.appActivity)
         case .profile(let agent): ProfileView(agent: agent, availableWidth: width)
-        case .chats: SessionListView(project: nil, availableWidth: width)
+        case .chats: SessionListView(project: nil, chatWidth: sizes.chatWidth)
         case .project(let path):
             if let project = store.projectsByPath[path] {
-                SessionListView(project: project, availableWidth: width)
+                SessionListView(project: project, chatWidth: sizes.chatWidth)
             } else {
                 ContentUnavailableView(lang.text("Select an agent or project"), systemImage: "sidebar.left")
             }

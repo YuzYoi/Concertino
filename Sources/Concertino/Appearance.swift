@@ -47,62 +47,40 @@ extension NSWindow {
 struct SettingsView: View {
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var scheme
     @ViewState private var editingPalette: ProfileAccent.Target?
     var hasServers = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(lang.text("Settings")).font(.title2.weight(.semibold))
-            HStack(spacing: 4) {
-                ForEach(SettingsTab.allCases, id: \.self) { tab in
-                    let active = tab == store.settingsTab
-                    Button { store.settingsTab = tab } label: {
-                        Text(lang.text(tab.rawValue))
-                            .font(.body.weight(active ? .semibold : .regular))
-                            .foregroundStyle(active ? .primary : .secondary)
-                            .frame(maxWidth: .infinity, minHeight: 28)
-                            .background {
-                                if active {
-                                    RoundedRectangle(cornerRadius: 7)
-                                        .fill(scheme == .dark ? Color.white.opacity(0.14) : .white)
-                                }
-                            }
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(active ? .isSelected : [])
+            SettingsModePicker(
+                selection: $store.settingsTab, modes: SettingsTab.allCases,
+                label: lang.text("Settings"), symbol: nil, title: { lang.text($0.rawValue) }
+            )
+            GeometryReader { space in
+                ScrollView {
+                    form(compact: space.size.height < 430)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.trailing, 14).padding(.vertical, 3)
                 }
+                .scrollIndicatorsFlash(onAppear: true)
+                .id(store.settingsTab)
+                .padding(.trailing, -14)
             }
-            .padding(3)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.055)))
-            ScrollView {
-                Group {
-                    switch store.settingsTab {
-                    case .general: general
-                    case .layout: LayoutSettings(layout: store.layout(hasServers: hasServers))
-                    case .sources: SourceSettings()
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.trailing, 14).padding(.vertical, 3)
+        }
+    }
+
+    @ViewBuilder
+    private func form(compact: Bool) -> some View {
+        switch store.settingsTab {
+        case .general: general
+        case .layout:
+            VStack(alignment: .leading, spacing: 12) {
+                LayoutSettings(layout: store.layout(hasServers: hasServers))
+                Button(lang.text("Reset layout")) { store.workspace.resetLayout() }
+                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
             }
-            .id(store.settingsTab)
-            .padding(.trailing, -14)
-            .frame(height: 363)
-            HStack {
-                if store.settingsTab == .layout {
-                    Button(lang.text("Reset layout")) { store.workspace.resetLayout() }
-                        .buttonStyle(InlineActionStyle())
-                }
-                Spacer()
-                Button(lang.text("Done")) { dismiss() }
-                    .buttonStyle(InlineActionStyle(appearance: .primary, inset: 16))
-                    .keyboardShortcut(.defaultAction)
-            }
-        }.padding(24).frame(width: 466)
-            .background { SettingsInitialFocus().allowsHitTesting(false).accessibilityHidden(true) }
+        case .sources: SourceSettings(compact: compact)
+        }
     }
 
     private var general: some View {
@@ -137,7 +115,7 @@ struct SettingsView: View {
             if !store.detectedAgents.isEmpty {
                 Divider()
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(lang.text("Colors")).font(.headline)
+                    Text(lang.text("Colors")).font(AppTypography.sectionTitle)
                     ForEach(ProfileAccent.Target.allCases.filter(isDisplayed), id: \.self) { target in
                         ProfileAccentRow(target: target, accent: Binding(
                             get: { store.profileAccent(for: target) },
@@ -187,27 +165,14 @@ struct SettingsMenuLabel: View {
     }
 }
 
-private struct SettingsInitialFocus: NSViewControllerRepresentable {
-    func makeNSViewController(context: Context) -> Controller { Controller() }
-    func updateNSViewController(_ controller: Controller, context: Context) {}
-
-    final class Controller: NSViewController {
-        override func loadView() { view = NSView() }
-
-        override func viewDidAppear() {
-            super.viewDidAppear()
-            view.window?.makeFirstResponder(nil)
-        }
-    }
-}
-
-private struct SettingsModePicker<Mode: Hashable>: View {
+struct SettingsModePicker<Mode: Hashable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var direction
+    @Environment(\.displayScale) private var scale
     @Binding var selection: Mode
     let modes: [Mode]
     let label: String
-    let symbol: (Mode) -> String
+    let symbol: ((Mode) -> String)?
     let title: (Mode) -> String
     @FocusState private var focused: Mode?
 
@@ -215,7 +180,7 @@ private struct SettingsModePicker<Mode: Hashable>: View {
         options
             .background { selectionTrack }
             .padding(3)
-            .frame(width: 106, height: 32)
+            .frame(width: symbol == nil ? nil : 106, height: 32)
             .background(Color.primary.opacity(0.08), in: Capsule())
             .accessibilityElement(children: .contain)
             .accessibilityLabel(label)
@@ -229,11 +194,17 @@ private struct SettingsModePicker<Mode: Hashable>: View {
                 Button {
                     selection = mode
                 } label: {
-                    Image(systemName: symbol(mode))
-                        .font(.system(size: 14, weight: .regular))
-                        .foregroundStyle(selection == mode ? Color.primary : .secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .contentShape(Capsule())
+                    Group {
+                        if let symbol {
+                            Image(systemName: symbol(mode)).font(.system(size: 14))
+                        } else {
+                            Text(name).font(.body.weight(selection == mode ? .medium : .regular))
+                                .lineLimit(1)
+                        }
+                    }
+                    .foregroundStyle(selection == mode ? Color.primary : .secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .focused($focused, equals: mode)
@@ -262,9 +233,11 @@ private struct SettingsModePicker<Mode: Hashable>: View {
             let width = bounds.size.width / CGFloat(modes.count)
             let index = modes.firstIndex(of: selection) ?? 0
             let slot = direction == .rightToLeft ? modes.count - 1 - index : index
+            let start = (width * CGFloat(slot) * scale).rounded() / scale
+            let end = (width * CGFloat(slot + 1) * scale).rounded() / scale
             SelectionThumb()
-                .frame(width: width, height: bounds.size.height)
-                .position(x: width * (CGFloat(slot) + 0.5), y: bounds.size.height / 2)
+                .frame(width: end - start, height: bounds.size.height)
+                .position(x: (start + end) / 2, y: bounds.size.height / 2)
                 .animation(reduceMotion ? nil : .smooth(duration: 0.34), value: slot)
         }
         .allowsHitTesting(false).accessibilityHidden(true)

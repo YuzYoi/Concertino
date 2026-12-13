@@ -287,6 +287,7 @@
 "Handoffs" = "跨 Agent 协作";
 "%@ active" = "%@ 个进行中";
 "Last 24 hours" = "最近 24 小时";
+"Running" = "运行中";
 "Running · %@" = "运行中 · %@";
 "Syncing" = "同步中";
 "Awaiting retry" = "等待重试";
@@ -313,10 +314,7 @@
 "On pace" = "节奏平稳";
 "Fast pace" = "消耗偏快";
 "Plenty left" = "余量充裕";
-"Top sessions" = "高消耗会话";
-"Top" = "排行";
-"Recent" = "最近";
-"Usage by project" = "项目消耗分布";
+"Top sessions" = "会话排行";
 "Token breakdown" = "Token 构成";
 "Cache hit %@" = "缓存命中 %@";
 "Cached" = "缓存命中";
@@ -330,9 +328,7 @@
 "No usage in the last 7 days" = "最近 7 天暂无用量记录";
 "From %@ to %@" = "从 %@ 到 %@";
 "Connect a project" = "连接项目";
-"Completed · %@" = "已完成 · %@";
 "Open in %@" = "在 %@ 中打开";
-"Clash / VPN" = "Clash / VPN 节点";
 "Session unavailable · %@" = "会话暂不可用 · %@";
 "Exit IP unavailable" = "无法获取出口 IP";
 "Could not verify the exit IP. Last verified %@." = "未能确认当前出口 IP。上次确认于 %@。";
@@ -360,7 +356,6 @@
 "How handoffs work" = "如何协作";
 "Open project in Antigravity" = "在 Antigravity 中打开项目";
 "Refresh for a forecast" = "刷新后查看预测";
-"Forecast from %@" = "%@ 起可查看预测";
 "Quota used up" = "额度已用完";
 "Wait for the reset" = "请等待重置";
 "No usage yet" = "本周期尚未使用";
@@ -371,7 +366,7 @@
 "%@/h" = "%@/小时";
 "%@/day" = "%@/天";
 "Combined activity" = "合计活动";
-"7-day API equivalent" = "近 7 天 API 等值";
+"30-day API equivalent" = "近 30 天 API 等值";
 "Partial" = "部分计价";
 "API estimate by model" = "查看各模型的 API 等值估算";
 "Local records are incomplete." = "本地用量记录不完整。";
@@ -388,7 +383,7 @@
 "Review request" = "复核请求";
 "Approve once" = "仅本次允许";
 "Skip" = "跳过";
-"7 Days equivalent" = "近 7 天等值";
+"30 Days equivalent" = "近 30 天等值";
 "Colors" = "配色";
 "%@ color" = "%@ 的颜色";
 "Indigo" = "靛蓝";
@@ -400,10 +395,6 @@
 "Check Antigravity project" = "检查 Antigravity 项目";
 "Open the same folder in Codex and Antigravity." = "在 Codex 和 Antigravity 中打开同一个文件夹。";
 "Open project %@" = "打开项目 %@";
-"route measured" = "条线路有测速数据";
-"routes measured" = "条线路有测速数据";
-"Routes unavailable" = "线路配置不可用";
-"No speed data" = "未测得速率";
 "The route configuration was unavailable during this test." = "本次测速未能读取代理线路配置。";
 "measured · partial" = "条已测，列表不全";
 "Some routes could not be identified." = "部分线路未能识别。";
@@ -424,7 +415,6 @@
 "Check the Antigravity connection for this folder." = "检查这个文件夹与 Antigravity 的连接。";
 "Connection details" = "连接详情";
 "No linked continuation for this session." = "这条会话暂不支持跨端续聊。";
-"Switch to %@" = "切换到 %@";
 "%@ tokens recorded in %@ weeks" = "%2$@ 周已记录 %1$@ token";
 "Daily" = "每日";
 "Weekly activity" = "每周";
@@ -443,7 +433,6 @@
 "Show in" = "显示位置";
 "Sidebar" = "侧边栏";
 "Hiding an item keeps its data. Manage scanning in Data sources." = "隐藏项目不会删除数据。要停止读取，请前往「数据来源」。";
-"Sessions and usage" = "会话与用量";
 "Not detected" = "未检测到";
 "Detected" = "已检测到";
 "App traffic" = "应用流量";
@@ -464,19 +453,70 @@
 "Local sessions appear here when detected." = "检测到本地会话后会自动显示在这里。";
 "Choose what appears on your Overview." = "选择要在总览中显示的内容。";
 
-"App activity" = "应用活动";
 "Turning off scans leaves MCP settings unchanged." = "关闭扫描不会更改 MCP 设置。";
 "Clear activity…" = "清除记录…";
 "Clear activity" = "清除记录";
-"Clear seven days of app activity?" = "清除最近 7 天的应用活动记录？";
 "Recording" = "记录中";
-"Save daily foreground time and switches on this Mac for seven days. Chats stay private." = "仅在本机保存最近 7 天的前台时长和切入次数，不读取聊天内容。";
-"Foreground time and switches while Concertino is running. Switches are not messages." = "统计 Concertino 运行期间应用在前台的时长，以及切换到该应用的次数。切入次数不代表提问次数。";
 "Foreground time" = "前台时长";
 "Switches" = "切入次数";
+"%@ active day" = "活跃 %@ 天";
+"%@ active days" = "活跃 %@ 天";
 "%@ switch" = "切入 %@ 次";
 "%@ switches" = "切入 %@ 次";
 
 "Ping unavailable" = "暂无 Ping 数据";
 "Expand %@" = "展开%@";
 "Collapse %@" = "收起%@";
+
+"Top projects" = "项目排行";
+"Project" = "项目";
+"Session" = "会话";
+"Tokens" = "用量";
+"Share" = "占比";
+"Updated" = "更新时间";
+
+"Time" = "使用时间";
+
+"About %@ remaining" = "预计还能用 %@";
+"Last 30 Days" = "最近 30 天";
+"7 days" = "7 天";
+"30 days" = "30 天";
+"Clear all recorded app time?" = "清除所有应用的时长记录？";
+"Show full period" = "查看整个时段";
+
+"Last 5 Hours" = "最近 5 小时";
+"5 hours" = "5 小时";
+
+"Routes with measurements" = "测速成功的线路数";
+
+"Active days" = "活跃天数";
+"Early estimate" = "初步估算";
+
+"App" = "应用";
+
+"Version %@ (Build %@)" = "版本 %@（构建 %@）";
+"What’s New" = "更新内容";
+"Open Source Licenses" = "开源许可";
+"Choose which cards to show and view 30 days of estimated API costs." = "可自选总览卡片，查看近 30 天的 API 等值费用。";
+"Compare foreground time across apps over 5 hours, 7 days or 30 days." = "可按 5 小时、7 天或 30 天对比各应用的前台时长。";
+"Forecasts can start earlier when there’s enough recent usage." = "近期用量记录足够时，可以更早看到预测。";
+"View VPN status separately and compare download and upload speeds by route." = "可单独查看 VPN 状态，按线路对比下载和上传速度。";
+"Check for Updates" = "检查更新";
+"Checking…" = "正在检查…";
+"View release" = "查看新版";
+"No public release found" = "暂无公开版本";
+"The release has no build number." = "发布版本未标注构建号。";
+"GitHub rate limit reached. Try again later." = "GitHub 请求次数已达上限，请稍后重试。";
+"Close" = "关闭";
+"Update available" = "有可用更新";
+"You’re up to date!" = "已是最新版本";
+"Couldn’t check for updates" = "无法检查更新";
+"Try again in a moment." = "请稍后再试。";
+"Concertino %@ (Build %@) is up to date." = "Concertino %@（构建 %@）已是最新版本。";
+"This Mac is running Concertino %@ (Build %@)." = "当前版本 %@（构建 %@）";
+"%@ min of foreground time in the past hour." = "过去 1 小时，所选应用的前台时长为 %@ 分钟。";
+"Take 5–10 minutes away from the screen to walk or stretch." = "不妨离开屏幕，走动或伸展 5–10 分钟。";
+"%@ min of foreground time in the past 25 minutes." = "过去 25 分钟，所选应用的前台时长为 %@ 分钟。";
+"Look at something about 6 metres away for 20 seconds." = "看看 6 米左右的远处，让眼睛放松 20 秒。";
+"At least an hour of app time on %@ of the last %@ days." = "近 %2$@ 天里，有 %1$@ 天所选应用的前台时长达到 1 小时。";
+"On longer days, plan a short break from the screen each hour." = "长时间看屏幕时，可以每小时休息几分钟。";
