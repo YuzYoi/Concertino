@@ -612,7 +612,6 @@
 "Collapse" = "收起";
 "Expand" = "展开";
 "No API price for this interval." = "这段时间的 API 等值暂无定价。";
-"Session tokens and estimated API cost in USD for this 10-minute interval." = "本次会话在这 10 分钟内的 token 用量与 API 美元估值。";
 "No completed work found in this week’s replies." = "本周的回复中还没有明确的成果记录。";
 "%@ ms faster · %@ wins" = "缩短 %@ ms · %@ 次更快";
 "Inconsistent gains or a stall. Keep this route." = "改善不稳定或出现卡顿，建议保留当前线路。";
@@ -662,3 +661,6 @@
 "Local Mihomo Unix socket path" = "本机 Mihomo Unix 套接字路径";
 "macOS may omit app-managed tunnels." = "macOS 可能不显示应用自建的隧道。";
 "Forecasts account for your usual work hours." = "根据平时的工作时段预测剩余额度。";
+"%@ activity from %@ to %@" = "%@ 活动时段 %@ – %@";
+"Session updated in %@" = "%@ 会话有更新";
+"Tokens and estimated API cost in USD for this activity." = "这段活动的 token 用量与 API 美元估值。";

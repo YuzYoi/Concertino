@@ -576,6 +576,7 @@ private enum LibraryChecks {
         {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"user_message","message":"Updated a private draft."}}
         {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_started","turn_id":"a"}}
         {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"agent_message","phase":"commentary","message":"Updated a draft."}}
+        {"timestamp":"\#(stamp)","type":"response_item","payload":{"role":"assistant","type":"message","phase":"commentary","content":[{"type":"output_text","text":"Updated a draft."}]}}
         {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"agent_message","phase":"final_answer","message":"\#(text)"}}
         {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_complete","turn_id":"a"}}
         {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"I will check again."}}
@@ -586,6 +587,11 @@ private enum LibraryChecks {
         {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Updated password for test@example.com"}}
         {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_started","turn_id":"c"}}
         {"timestamp":"\#(stamp)","type":"response_item","payload":{"role":"assistant","type":"message","phase":"final_answer","content":[{"type":"output_text","text":"Fixed an icon."}]}}
+        {"timestamp":"\#(stamp)","type":"response_item","payload":{"role":"user","type":"message","phase":"commentary","content":[{"type":"output_text","text":"Updated a prompt."}]}}
+        {"timestamp":"\#(stamp)","type":"response_item","payload":{"role":"assistant","type":"reasoning","phase":"commentary","content":[{"type":"output_text","text":"Updated a plan."}]}}
+        {"timestamp":"\#(stamp)","type":"response_item","payload":{"role":"assistant","type":"message","phase":"commentary","content":[{"type":"input_text","text":"Updated input."},{"type":"output_text","text":"Checking the layout."}]}}
+        {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_complete","turn_id":"c","last_agent_message":"Checking the layout."}}
+        {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"agent_message","phase":"commentary","message":"Verified an API key."}}
         """#
         try Data(json.utf8).write(to: file)
         let interval = now.addingTimeInterval(-60)...now
@@ -593,6 +599,10 @@ private enum LibraryChecks {
         let first = await history.read([test], agents: [.codex], during: interval)
         try check(first.map(\.preview) == [text, "I will check again."] && first.map(\.isOutcome) == [true, false],
                   "only closed assistant replies should appear and plans must not count as results")
+        let timeline = await history.read([test], agents: [.codex], during: interval, includeProgress: true)
+        try check(timeline.filter(\.isProgress).map(\.preview) == ["Updated a draft.", "Checking the layout."] &&
+                  timeline.filter(\.isOutcome).map(\.preview) == [text],
+                  "only visible, distinct assistant updates belong in the timeline, never in the review")
         let snapshot = try TranscriptSnapshot.load(test)
         let cached = try TranscriptSnapshot.load(test, cached: snapshot)
         let messages = cached.messages

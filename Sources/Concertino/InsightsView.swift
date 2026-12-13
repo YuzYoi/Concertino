@@ -58,7 +58,8 @@ struct InsightsView: View {
             }.value
             guard !Task.isCancelled, reader === store.historyReader, store.libraryRevision == request.revision else { return }
             if let summary { readingReplies = true; report = summary }
-            let replies = await reader.read(library.sessions, agents: request.agents, during: start...request.date)
+            let replies = await reader.read(library.sessions, agents: request.agents, during: start...request.date,
+                                            includeProgress: true)
             guard !Task.isCancelled, reader === store.historyReader, store.libraryRevision == request.revision else { return }
             let result = await Task.detached(priority: .utility) {
                 Insights(library: library, agents: request.agents, loops: history, replies: replies)
@@ -318,6 +319,16 @@ private struct InsightTimeline: View {
     }
 }
 
+extension InsightEvent.Activity {
+    func summary(through end: Date, in lang: AppLanguage) -> String {
+        if let reply { return reply.preview }
+        let clock = Date.FormatStyle.dateTime.hour().minute().locale(lang.locale)
+        let first = start.formatted(clock), last = end.formatted(clock)
+        if first != last { return lang.text("%@ activity from %@ to %@", agent.name, first, last) }
+        return lang.text("Session updated in %@", agent.name)
+    }
+}
+
 private struct InsightEventRow: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
@@ -333,13 +344,13 @@ private struct InsightEventRow: View {
         }
     }
 
-    private var labels: (String, String?) {
+    private var labels: (String, String) {
         let name = sessionID.flatMap { store.sessionsByID[$0]?.title }
         switch event.detail {
         case .session(let activity):
-            return (name ?? lang.text("Session"), activity.reply?.preview)
-        case let .handoff(_, _, phase, _):
-            return (lang.text("Handoffs") + " · " + phase.label(in: lang), name)
+            return (name ?? lang.text("Session"), activity.summary(through: event.time, in: lang))
+        case let .handoff(from, to, phase, _):
+            return (lang.text("Handoffs") + " · " + phase.label(in: lang), name ?? "\(from.name) → \(to.name)")
         case .network(let kind):
             switch kind {
             case let .sites(failed, slow):
@@ -360,6 +371,7 @@ private struct InsightEventRow: View {
             case .session(let entry):
                 PersonalAppIcon(app: entry.agent == .codex ? .chatGPT : .antigravity).frame(width: 16, height: 16)
                     .accessibilityLabel(entry.agent.name).help(entry.agent.name)
+                if store.insightProject != nil { Text(verbatim: entry.agent.name) }
             case .handoff(let from, let to, _, _):
                 AgentIcon(agent: from, size: 14)
                 Image(systemName: "arrow.right").font(.caption2)
@@ -385,7 +397,7 @@ private struct InsightEventRow: View {
         }
         .font(.callout).monospacedDigit().fixedSize()
         .help(lang.text(activity.dollars == nil ? "No API price for this interval." :
-                        "Session tokens and estimated API cost in USD for this 10-minute interval."))
+                        "Tokens and estimated API cost in USD for this activity."))
     }
 
     private var row: some View {
@@ -407,10 +419,9 @@ private struct InsightEventRow: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(verbatim: title).font(.body.weight(.medium)).lineLimit(2)
                     .frame(minHeight: 18, alignment: .leading)
-                if let summary {
-                    Text(verbatim: summary).font(.body).foregroundStyle(.secondary)
-                        .lineSpacing(2).lineLimit(3).fixedSize(horizontal: false, vertical: true)
-                }
+                Text(verbatim: summary).font(.body).foregroundStyle(.secondary)
+                    .lineSpacing(2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    .help(summary)
                 origin
             }
             .frame(maxWidth: .infinity, alignment: .leading)

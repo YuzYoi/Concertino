@@ -66,6 +66,7 @@ struct InsightEvent: Identifiable, Sendable {
     struct Activity: Sendable {
         let sessionID: String
         let agent: Agent
+        let start: Date
         var reply: SessionReply?
         var tokens = 0
         var dollars: Double?
@@ -107,11 +108,11 @@ enum TimelineFilter: String, CaseIterable {
     }
 }
 
-/// Each mark accounts for one session in one local ten-minute interval. It
-/// measures the session's requests in that interval, not the price of a reply.
+/// A continuous stretch of work is one entry. The amounts belong to all
+/// readings in the stretch, independently of which message is shown.
 struct Insights: Sendable {
     static let historyLimit = 500
-    static let interval: TimeInterval = 600
+    static let activityGap: TimeInterval = 20 * 60
     let asOf: Date
     let agents: Set<Agent>
     let dates: [Date]
@@ -132,55 +133,82 @@ struct Insights: Sendable {
         let sessions = Dictionary(library.sessions.lazy.filter { agents.contains($0.agent) && SessionFilter().matches($0) }
             .map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
-        struct Block: Hashable { let id: String, start: Date }
-        struct Item {
-            let day: Date
-            var latest: Date
-            var activity: InsightEvent.Activity
-        }
-        var items: [Block: Item] = [:]
-        var seenDays: [String: Set<Date>] = [:]
-        func record(_ session: Session, at date: Date, reading: SessionTokenReading? = nil, reply: SessionReply? = nil) {
-            // Elapsed time since midnight keeps repeated DST hours distinct.
-            guard let day = days.last(where: { $0 <= date }) else { return }
-            let offset = floor(date.timeIntervalSince(day) / Self.interval) * Self.interval
-            let key = Block(id: session.id, start: day.addingTimeInterval(offset))
-            if items[key] == nil {
-                items[key] = Item(day: day, latest: date, activity: .init(sessionID: key.id, agent: session.agent))
-                seenDays[key.id, default: []].insert(day)
+        struct SessionDay: Hashable { let id: String, day: Date }
+        struct Moment {
+            let date: Date
+            enum Source {
+                case reading(SessionTokenReading)
+                case reply(Int)
+                case updated
             }
-            if let reading { items[key]?.activity.add(reading) }
-            if let reply, reply.date > (items[key]?.activity.reply?.date ?? .distantPast) { items[key]?.activity.reply = reply }
-            if date > (items[key]?.latest ?? .distantPast) { items[key]?.latest = date }
+            let source: Source
         }
-
+        var groups = [SessionDay: [Moment]]()
+        func key(_ id: String, _ date: Date) -> SessionDay {
+            // Callers have already excluded anything outside the seven local days.
+            SessionDay(id: id, day: days.last(where: { $0 <= date }) ?? days[0])
+        }
         for agent in agents {
             guard let profile = library.profiles[agent] else { continue }
             for reading in profile.readings where reading.tokens > 0 && period.contains(reading.date) {
-                guard let session = sessions[reading.sessionID], session.agent == agent else { continue }
-                record(session, at: reading.date, reading: reading)
+                guard sessions[reading.sessionID]?.agent == agent else { continue }
+                groups[key(reading.sessionID, reading.date), default: []].append(
+                    Moment(date: reading.date, source: .reading(reading)))
             }
         }
         struct ResultKey: Hashable { let project: UsageProject, text: String }
         var seen = Set<ResultKey>()
-        for reply in replies.sorted(by: { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }) where period.contains(reply.date) {
-            guard let session = sessions[reply.sessionID] else { continue }
-            record(session, at: reply.date, reply: reply)
+        // Keep every distinct completed result in the review, even when the
+        // timeline only needs one excerpt for a session's whole stretch.
+        for index in replies.indices.sorted(by: {
+            let a = replies[$0], b = replies[$1]
+            return a.date == b.date ? a.id < b.id : a.date > b.date
+        }) {
+            let reply = replies[index]
+            guard period.contains(reply.date), let session = sessions[reply.sessionID] else { continue }
+            groups[key(session.id, reply.date), default: []].append(Moment(date: reply.date, source: .reply(index)))
             if reply.isOutcome {
                 let project = UsageProject(session)
-                let key = ResultKey(project: project, text: reply.preview.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " "))
+                let key = ResultKey(project: project, text: reply.preview.lowercased())
                 if seen.insert(key).inserted { outcomes.append(WeeklyResult(reply: reply, project: project, agent: session.agent)) }
             }
         }
         for session in sessions.values where period.contains(session.updated) {
-            if seenDays[session.id]?.contains(calendar.startOfDay(for: session.updated)) != true {
-                record(session, at: session.updated)
+            let bucket = key(session.id, session.updated)
+            if groups[bucket] == nil {
+                groups[bucket] = [Moment(date: session.updated, source: .updated)]
             }
         }
-        for (key, item) in items {
-            guard let session = sessions[key.id] else { continue }
-            byDay[item.day, default: []].append(InsightEvent(id: "\(key.id)/\(key.start.timeIntervalSince1970)",
-                time: item.latest, project: UsageProject(session), detail: .session(item.activity)))
+
+        // Group independently so interleaving another session cannot split a
+        // run. Split a clock change too, to avoid displaying reversed times.
+        let transition = calendar.timeZone.nextDaylightSavingTimeTransition(after: days[0])
+        for (bucket, moments) in groups {
+            guard let session = sessions[bucket.id] else { continue }
+            let sorted = moments.sorted { $0.date < $1.date }
+            var index = 0
+            while index < sorted.count {
+                var latest = sorted[index].date
+                var activity = InsightEvent.Activity(sessionID: session.id, agent: session.agent, start: latest)
+                while index < sorted.count {
+                    let moment = sorted[index]
+                    if moment.date.timeIntervalSince(latest) > Self.activityGap { break }
+                    if let transition, latest < transition && moment.date >= transition { break }
+                    switch moment.source {
+                    case .reading(let reading): activity.add(reading)
+                    case .reply(let slot):
+                        let reply = replies[slot]
+                        // New work can follow a completed turn in the same
+                        // session. Prefer the final if the timestamps tie.
+                        if reply.date != activity.reply?.date || !reply.isProgress { activity.reply = reply }
+                    case .updated: break
+                    }
+                    latest = moment.date
+                    index += 1
+                }
+                byDay[bucket.day, default: []].append(InsightEvent(id: "\(session.id)/\(activity.start.timeIntervalSince1970)",
+                    time: latest, project: UsageProject(session), detail: .session(activity)))
+            }
         }
 
         if agents.count > 1 {

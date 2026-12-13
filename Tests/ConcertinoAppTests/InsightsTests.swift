@@ -51,6 +51,7 @@ enum InsightChecks {
         func view(_ agents: Set<Agent> = Set(Agent.allCases)) -> Insights {
             Insights(library: library, agents: agents, loops: [turn, turn], calendar: calendar)
         }
+        try activityHistory(first, chat, now: now, calendar: calendar)
         let report = view()
         let rhythm = SessionRhythm(library, agents: [.codex], calendar: calendar)
         try expect(rhythm.count == 1 && rhythm.hours[15] == 1 && rhythm.hours.reduce(0, +) == 1,
@@ -82,12 +83,12 @@ enum InsightChecks {
                    "Do not infer achievements from receipts, plans, or disabled sources")
         try expect(summary.events(on: today, network: [], project: UsageProject(other), calendar: calendar).count == 1,
                    "A reply must merge with its session rather than duplicate its usage")
-        for text in ["未完成更新。", "测试不通过。", "测试没有通过。", "我会修复这个问题。", "已准备更新文档。",
+        for text in ["未完成更新。", "尚未统一设置页。", "我会统一设置页。", "改完后间距依然不统一。", "测试不通过。", "测试没有通过。", "我会修复这个问题。", "已准备更新文档。",
                      "Did the tests pass?", "I fixed this but the tests failed.", "I haven’t fixed it.", "Tests passed? No.",
                      "テストに失敗しました。", "明日実装する予定です。", "我已經計畫更新介面。"] {
             try expect(SessionReply(sessionID: first.id, date: now, text: text)?.isOutcome != true, "Promoted a plan or failure")
         }
-        for text in ["已修复设置界面。", "測試全部通過。", "I've fixed the preview.", "テストが成功しました。"] {
+        for text in ["已修复设置界面。", "已统一设置页各组之间的间距。", "已對齊圖示。", "測試全部通過。", "I've fixed the preview.", "テストが成功しました。"] {
             try expect(SessionReply(sessionID: first.id, date: now, text: text)?.isOutcome == true, "Lost an explicit result")
         }
         for text in ["Updated API key: sample value", "Fixed the file at /Users/demo/notes", "Verified pat@example.org",
@@ -123,5 +124,65 @@ enum InsightChecks {
         try expect(!store.routeHistory.contains(.insights), "A hidden route must not strand the back button")
         store.workspace.set(.insights, on: .overview, visible: true)
         try expect(store.layout(hasServers: false).hasEntry(for: .insights), "Overview should be an independent entry")
+    }
+
+    private static func activityHistory(_ first: Session, _ other: Session, now: Date, calendar: Calendar) throws {
+        let day = calendar.startOfDay(for: now)
+        func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
+        var library = Library(refreshed: now)
+        library.sessions = [first, other]
+        var profile = Profile()
+        // Interleaved, out-of-order readings across several wall-clock boundaries.
+        for minute in [0.0, 4, 14, 24, 44, 34] {
+            profile.readings.append(.init(sessionID: first.id, date: ago(minute), tokens: 10, dollars: 0.25))
+            profile.readings.append(.init(sessionID: other.id, date: ago(minute), tokens: 2))
+        }
+        profile.readings += [
+            .init(sessionID: first.id, date: ago(64), tokens: 3),
+            .init(sessionID: first.id, date: ago(84).addingTimeInterval(-1), tokens: 8),
+            .init(sessionID: first.id, date: day.addingTimeInterval(-1), tokens: 4),
+            .init(sessionID: first.id, date: day, tokens: 6)
+        ]
+        library.profiles = [.codex: profile]
+        let inventory = "仅只读范围：Sources/Concertino/ 下视图 Swift 文件（含 NetworkViews.swift）。"
+        try expect(SessionReply(sessionID: first.id, date: ago(20), text: inventory) == nil,
+                   "A file inventory must not become the description")
+        let completed = SessionReply(sessionID: first.id, date: ago(9), text: inventory + "\n已修复图标错位。")!
+        let older = SessionReply(sessionID: first.id, date: ago(15), text: "Updated the welcome view.")!
+        let progress = SessionReply(sessionID: other.id, date: ago(5), text: "Updated the draft.", isProgress: true)!
+        let repeated = SessionReply(sessionID: first.id, date: ago(16), text: "Updated   the welcome view.")!
+        let history = Insights(library: library, agents: [.codex], loops: [],
+                               replies: [completed, progress, older, repeated], calendar: calendar)
+        try expect(history.outcomes.map(\.id) == [completed.id, older.id],
+                   "A stretch may contain several results. Only finals reach the review")
+        let sameProject = history.events(on: day, network: [], project: UsageProject(first), calendar: calendar)
+        guard sameProject.count == 3, case .session(let latest) = sameProject[0].detail,
+              case .session(let old) = sameProject[1].detail, case .session(let midnight) = sameProject[2].detail,
+              let parallel = history.events(on: day, network: [], project: .chats, calendar: calendar).first,
+              case .session(let second) = parallel.detail else {
+            throw AppCheckFailure("Split only on a new date, another session, or a gap longer than 20 minutes")
+        }
+        try expect(latest.start == ago(64) && latest.tokens == 63 && latest.dollars == 1.5 && latest.unpriced &&
+                   latest.reply?.preview == "已修复图标错位。" && old.tokens == 8 && midnight.tokens == 6,
+                   "Use the latest reply and count each reading once, respecting midnight and partial pricing")
+        try expect(second.tokens == 12 && second.reply?.id == progress.id && second.dollars == nil,
+                   "A concurrent session retains its own usage and progress")
+        let recent = SessionReply(sessionID: first.id, date: ago(1), text: "Checking the filters.", isProgress: true)!
+        let active = Insights(library: library, agents: [.codex], loops: [], replies: [recent, completed], calendar: calendar)
+        guard case .session(let resumed) = active.events(on: day, network: [], project: UsageProject(first)).first?.detail else {
+            throw AppCheckFailure("A later update should remain in the same activity")
+        }
+        try expect(resumed.reply?.id == recent.id && active.outcomes.map(\.id) == [completed.id],
+                   "Show fresh progress after a finished turn without losing the completed result in the review")
+        let indexed = Insights(library: library, agents: [.codex], loops: [], calendar: calendar)
+        guard let entry = indexed.events(on: day, network: [], project: .chats, calendar: calendar).first,
+              case .session(let period) = entry.detail else { throw AppCheckFailure("Missing indexed session") }
+        for lang in AppLanguage.allCases {
+            let span = period.summary(through: entry.time, in: lang)
+            let single = old.summary(through: old.start, in: lang)
+            try expect(span.contains(first.agent.name) && span.contains(":") && single.contains(first.agent.name) &&
+                       !single.contains(":") && second.summary(through: parallel.time, in: lang) == progress.preview,
+                       "Show a real time span, a single update or the visible excerpt in every language")
+        }
     }
 }

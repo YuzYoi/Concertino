@@ -550,12 +550,14 @@ extension CodexSource {
         let earliest = max(start, session.created ?? .distantPast)
         let id = session.id
         var turn: String?, final: String?
+        var lastProgress: (text: String, date: Date)?
         var interrupted = false
         var replies: [SessionReply] = []
         try readLines(session.sourceFile) { line in
             guard !Task.isCancelled else { return false }
             guard line.containsMarker(#""task_complete""#) || line.containsMarker(#""task_started""#)
                     || line.containsMarker(#""turn_aborted""#) || line.containsMarker(#""final_answer""#)
+                    || line.containsMarker(#""commentary""#)
                     || (final != nil && line.containsMarker(#""user_message""#)),
                   let obj = try? JSONSerialization.jsonObject(with: line) as? NSDictionary,
                   let payload = obj["payload"] as? NSDictionary, let kind = obj["type"] as? String,
@@ -564,6 +566,7 @@ extension CodexSource {
             case ("event_msg", "task_started"):
                 turn = payload["turn_id"] as? String
                 interrupted = false
+                lastProgress = nil
                 final = nil
             case ("event_msg", "turn_aborted"):
                 turn = payload["turn_id"] as? String ?? turn
@@ -571,15 +574,31 @@ extension CodexSource {
                 final = nil
             case ("event_msg", "user_message"):
                 final = nil
-            case ("event_msg", "agent_message") where payload["phase"] as? String == "final_answer":
-                final = payload["message"] as? String
-            case ("response_item", "message") where payload["role"] as? String == "assistant" &&
-                payload["phase"] as? String == "final_answer":
-                final = (payload["content"] as? [[String: Any]])?.compactMap {
-                    ["output_text", "text"].contains($0["type"] as? String ?? "") ? $0["text"] as? String : nil
-                }.joined(separator: "\n")
+            case ("event_msg", "agent_message"), ("response_item", "message"):
+                let phase = payload["phase"] as? String
+                guard phase == "final_answer" || phase == "commentary" else { return true }
+                let message: String?
+                if kind == "event_msg" {
+                    message = payload["message"] as? String
+                } else {
+                    guard payload["role"] as? String == "assistant" else { return true }
+                    message = (payload["content"] as? [[String: Any]])?.compactMap {
+                        ["output_text", "text"].contains($0["type"] as? String ?? "") ? $0["text"] as? String : nil
+                    }.joined(separator: "\n")
+                }
+                if phase == "final_answer" {
+                    final = message
+                    return true
+                }
+                // Codex may echo a public progress message in both record formats.
+                guard !interrupted, let text = message,
+                      let stamp = obj["timestamp"] as? String, let date = clock.read(stamp), date >= earliest,
+                      date != lastProgress?.date || text != lastProgress?.text,
+                      let reply = SessionReply(sessionID: id, date: date, text: text, isProgress: true) else { return true }
+                lastProgress = (text, date)
+                replies.append(reply)
             case ("event_msg", "task_complete"):
-                defer { turn = nil; final = nil; interrupted = false }
+                defer { turn = nil; final = nil; lastProgress = nil; interrupted = false }
                 let completed = payload["turn_id"] as? String
                 // A cancelled turn can still carry its last partial answer on the receipt.
                 if interrupted && (turn == nil || completed == nil || turn == completed) { return true }
@@ -589,6 +608,7 @@ extension CodexSource {
                 let message = payload["last_agent_message"] as? String
                 let sameTurn = turn != nil && turn == completed
                 guard let text = message ?? (sameTurn ? final : nil),
+                      text != lastProgress?.text || (sameTurn && text == final),
                       let reply = SessionReply(sessionID: id, date: date, text: text) else { return true }
                 replies.append(reply)
             default: break
