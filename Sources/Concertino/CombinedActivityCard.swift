@@ -31,37 +31,44 @@ struct CombinedUsage: Codable, Sendable {
         var today: WindowUsage { intervals.last?.usage ?? WindowUsage(combining: []) }
         var week: WindowUsage { WindowUsage(combining: intervals.map(\.usage)) }
         let estimate: APIEstimate?
-        var partial: Bool { week.lowerBound || (estimate?.unpricedTokens ?? 0) > 0 }
+        let estimateIncomplete: Bool
+        var partial: Bool { estimateIncomplete || (estimate?.unpricedTokens ?? 0) > 0 }
         var dollars: Double? {
             if let priced = estimate?.dollars { return priced }
-            return week.count == 0 && !week.unavailable ? 0 : nil
+            return estimate != nil && !partial ? 0 : nil
         }
     }
 
     let entries: [Entry]
     private let timeZone: String
     let period: ClosedRange<Date>
+    let pricePeriod: ClosedRange<Date>
     let today: WindowUsage
     let week: WindowUsage
     let dollars: Double?
-    var partial: Bool { week.lowerBound || entries.contains(where: \.partial) }
+    var partial: Bool { entries.contains(where: \.partial) }
 
     init(_ library: Library, agents: [Agent] = Agent.allCases) {
         timeZone = TimeZone.current.identifier
         let now = library.refreshed
         period = TokenActivity.lastSevenDays(through: now)[0]...now
+        let pricesFrom = APIEstimate.period(through: now)
+        pricePeriod = pricesFrom
         entries = agents.map { agent in
             let profile = library.profiles[agent]
             return Entry(id: agent,
                          sessions: profile?.sessions,
                          quotas: profile?.quotas ?? [],
                          intervals: Interval.week(profile, endingAt: now),
-                         estimate: profile?.apiEstimate)
+                         estimate: profile?.apiEstimate,
+                         estimateIncomplete: profile?.hasIncompleteUsage(since: pricesFrom.lowerBound,
+                                                                       through: now, includingStart: true) ?? true)
         }
         today = WindowUsage(combining: entries.map(\.today))
         week = WindowUsage(combining: entries.map(\.week))
         let prices = entries.compactMap(\.estimate?.dollars)
-        dollars = prices.isEmpty ? (week.count == 0 && !week.unavailable ? 0 : nil) : prices.reduce(0, +)
+        let verifiedZero = !entries.isEmpty && entries.allSatisfy { $0.dollars == 0 }
+        dollars = prices.isEmpty ? (verifiedZero ? 0 : nil) : prices.reduce(0, +)
     }
 
     // Presentation only. Never restore session identities, project assignments or permissions.
@@ -76,6 +83,7 @@ struct CombinedUsage: Codable, Sendable {
               let value = try? PropertyListDecoder().decode(Self.self, from: data),
               value.timeZone == TimeZone.current.identifier,
               value.period.lowerBound == days[0], value.period.upperBound >= days[6], value.period.upperBound <= now,
+              value.pricePeriod == APIEstimate.period(through: value.period.upperBound),
               !value.entries.isEmpty, value.entries.allSatisfy({ allowed.contains($0.id) }),
               value.entries.map(\.id) == Agent.allCases.filter({ id in value.entries.contains { $0.id == id } }),
               value.entries.allSatisfy({ $0.intervals.map(\.day) == days && $0.sessions != nil }) else { return nil }
@@ -166,14 +174,14 @@ struct CombinedActivityCard: View {
         let coverage = usage.partial && usage.dollars != nil ? " · " + lang.text("Partial coverage") : ""
         return Button { showEstimate.toggle() } label: {
             HStack(spacing: 5) {
-                Text(lang.text("7 Days equivalent")).font(.callout).foregroundStyle(.secondary)
+                Text(lang.text("30 Days equivalent")).font(.callout).foregroundStyle(.secondary)
                 Text(verbatim: CombinedUsage.usd(usage.dollars)).font(.callout.weight(.semibold)).monospacedDigit()
             }
             .fixedSize()
         }
         .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 11))
         .help(lang.text("API estimate by model") + coverage)
-        .accessibilityLabel(lang.text("7-day API equivalent"))
+        .accessibilityLabel(lang.text("30-day API equivalent"))
         .accessibilityValue(CombinedUsage.approximateUSD(usage.dollars) + coverage)
         .popover(isPresented: $showEstimate) {
             APIEstimateDetails(usage: usage)
@@ -189,11 +197,11 @@ struct APIEstimateDetails: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text(lang.text("7-day API equivalent")).font(.headline)
+                    Text(lang.text("30-day API equivalent")).font(.headline)
                     Spacer()
                     Text(verbatim: CombinedUsage.approximateUSD(usage.dollars)).font(.headline).monospacedDigit()
                 }
-                Text(verbatim: lang.usageDates(usage.period))
+                Text(verbatim: lang.usageDates(usage.pricePeriod))
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             ForEach(usage.entries) { entry in
@@ -218,7 +226,7 @@ struct APIEstimateDetails: View {
                         let coverage = "\(lang.number(estimate.pricedRequests))/\(lang.number(estimate.pricedRequests + estimate.unpricedRequests))"
                         Text(lang.text("%@ records included", coverage))
                             .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-                    } else if entry.week.unavailable || entry.week.lowerBound {
+                    } else if entry.estimateIncomplete {
                         Text(lang.text("Local records are incomplete.")).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }

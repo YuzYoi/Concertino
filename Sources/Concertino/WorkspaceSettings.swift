@@ -56,7 +56,7 @@ struct SourceSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(lang.text("Sessions and usage")).font(.headline)
+            Text(lang.text("Sessions")).font(.headline)
             ForEach(Agent.allCases, id: \.self) { agent in
                 row(agent.name, status: store.detectedAgents.contains(agent) ? lang.text("Detected") : nil,
                     enabled: enabled(agent)) {
@@ -71,12 +71,12 @@ struct SourceSettings: View {
             if !apps.isEmpty {
                 Divider()
                 HStack {
-                    Text(lang.text("App activity")).font(.headline)
+                    Text(lang.text("Time")).font(.headline)
                     Spacer()
                     if !monitor.history.isEmpty {
                         Button(lang.text("Clear activity…")) { clearing = true }
                             .buttonStyle(InlineActionStyle(minimumHeight: 22))
-                            .confirmationDialog(lang.text("Clear seven days of app activity?"), isPresented: $clearing,
+                            .confirmationDialog(lang.text("Clear all recorded app time?"), isPresented: $clearing,
                                                 titleVisibility: .visible) {
                                 Button(lang.text("Clear activity"), role: .destructive) { monitor.clear() }
                                 Button(lang.text("Cancel"), role: .cancel) {}
@@ -93,8 +93,10 @@ struct SourceSettings: View {
                     }
                     .disabled(!installed && !enabled.wrappedValue)
                 }
-                Text(lang.text("Save daily foreground time and switches on this Mac for seven days. Chats stay private."))
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if apps.contains(.muse) || apps.contains(.gemini) || store.workspace.readGeminiLimits == true {
+                Divider()
+                AccountSources(reader: store.geminiPanel, apps: apps)
             }
             Divider()
             VPNSourcePicker()

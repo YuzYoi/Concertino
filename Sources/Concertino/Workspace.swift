@@ -9,7 +9,7 @@ enum WorkspaceSurface: String { case sidebar, overview }
 
 /// Preferences contain explicit choices only. Unchanged rows follow the local setup.
 enum WorkspaceItem: Hashable {
-    case agent(Agent), projects, chats, handoffs, linked, activity, appActivity
+    case agent(Agent), projects, chats, handoffs, linked, activity, appActivity, accountLimits
     case network(NetworkDestination)
 
     var key: String {
@@ -20,6 +20,7 @@ enum WorkspaceItem: Hashable {
         case .chats: "chats"
         case .activity: "activity"
         case .appActivity: "appActivity"
+        case .accountLimits: "accountLimits"
         case .handoffs: "handoffs"
         case .linked: "linked"
         }
@@ -32,7 +33,8 @@ enum WorkspaceItem: Hashable {
         case .projects: lang.text("Projects")
         case .chats: lang.text("Chats")
         case .activity: lang.text("Token activity")
-        case .appActivity: lang.text("App activity")
+        case .appActivity: lang.text("Time")
+        case .accountLimits: lang.text("Account limits")
         case .handoffs: lang.text("Handoffs")
         case .linked: lang.text("Linked sessions")
         }
@@ -41,7 +43,7 @@ enum WorkspaceItem: Hashable {
     func supports(_ surface: WorkspaceSurface) -> Bool {
         switch self {
         case .chats: surface == .sidebar
-        case .handoffs, .activity, .linked: surface == .overview
+        case .handoffs, .activity, .linked, .accountLimits: surface == .overview
         default: true
         }
     }
@@ -69,6 +71,8 @@ struct WorkspacePreferences: Equatable, Codable {
     private var visibility: [String: Bool] = [:]
     var disabledAgents: Set<Agent> = []
     var recordedApps: Set<PersonalApp> = []
+    // Absent in older workspace files. Only an explicit opt-in enables the reader.
+    var readGeminiLimits: Bool?
     var vpn = VPNPreferences()
 
     var enabledAgents: Set<Agent> { Set(Agent.allCases).subtracting(disabledAgents) }
@@ -109,6 +113,7 @@ struct WorkspaceLayout {
     var items: [WorkspaceItem] {
         var result = agents.map(WorkspaceItem.agent)
         if !preferences.recordedApps.isEmpty { result.append(.appActivity) }
+        if preferences.readGeminiLimits == true { result.append(.accountLimits) }
         if !agents.isEmpty { result += [.projects, .chats, .activity] }
         if agents.count > 1 { result += [.handoffs, .linked] }
         return result + NetworkDestination.allCases.map(WorkspaceItem.network)
@@ -119,6 +124,7 @@ struct WorkspaceLayout {
         switch item {
         case .agent(let agent): guard agents.contains(agent) else { return false }
         case .appActivity: guard !preferences.recordedApps.isEmpty else { return false }
+        case .accountLimits: guard preferences.readGeminiLimits == true else { return false }
         case .projects, .chats, .activity: guard !agents.isEmpty else { return false }
         case .handoffs, .linked: guard agents.count > 1 else { return false }
         case .network: break

@@ -580,12 +580,11 @@ struct TransferColor: ShapeStyle {
     static func color(direction: VPSTransferFlow.Direction, dark: Bool) -> Color {
         switch direction {
         case .upload:
-            // Apple Music's mask icon uses #FA233B.
-            return dark ? Color(.sRGB, red: 1, green: 101 / 255, blue: 122 / 255)
-                        : Color(.sRGB, red: 250 / 255, green: 35 / 255, blue: 59 / 255)
+            return dark ? Color(.sRGB, red: 0.32, green: 0.82, blue: 0.69)
+                        : Color(.sRGB, red: 0.025, green: 0.47, blue: 0.40)
         case .download:
-            return dark ? Color(.sRGB, red: 100 / 255, green: 168 / 255, blue: 1)
-                        : Color(.sRGB, red: 0, green: 109 / 255, blue: 248 / 255)
+            return dark ? Color(.sRGB, red: 0.48, green: 0.70, blue: 1)
+                        : Color(.sRGB, red: 0.18, green: 0.38, blue: 0.74)
         }
     }
 

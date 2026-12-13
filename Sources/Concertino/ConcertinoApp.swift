@@ -58,6 +58,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         store.appActivity.configure(store.workspace.recordedApps)
+        store.geminiPanel.configure(store.workspace.readGeminiLimits == true)
         appearanceObserver = store.$appearance.removeDuplicates().sink { NSApp.appearance = $0.native }
         let item = NSStatusBar.system.statusItem(withLength: 20)
         status = item
@@ -240,12 +241,13 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationWillTerminate(_ notification: Notification) {
         store.appActivity.configure([])
+        store.geminiPanel.configure(false)
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
     }
     func applicationDidBecomeActive(_ notification: Notification) { store.refreshLocalRecords(ifOlderThan: 45) }
     @objc private func openAbout() {
         if aboutWindow == nil {
-            let host = NSHostingController(rootView: AboutView())
+            let host = NSHostingController(rootView: AboutView().modifier(AppEnvironment(store: store)))
             let window = NSWindow(contentViewController: host)
             window.styleMask = [.titled, .closable]
             window.title = store.language.text("About Concertino")

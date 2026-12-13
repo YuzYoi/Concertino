@@ -8,7 +8,11 @@ struct ProfileView: View {
     let agent: Agent
     var availableWidth: CGFloat = 0
     @EnvironmentObject private var store: AppStore
-    @ViewState private var showRecentSessions = false
+    private enum Ranking: String, CaseIterable {
+        case sessions = "Top sessions", projects = "Top projects", recent = "Recent sessions"
+    }
+    @ViewState private var ranking = Ranking.sessions
+    @Namespace private var rankingSelection
     @ViewState private var hoveredHour: Int?
     @ViewState private var selectedHour: Int?
     @FocusState private var focusedHour: Int?
@@ -52,22 +56,7 @@ struct ProfileView: View {
                         )
                     }
 
-                    SectionCard {
-                        if twoColumns {
-                            HStack(alignment: .top, spacing: 20) {
-                                sessionsUsage(profile, recent: recent, tint: tint)
-                                Hairline(axis: .vertical)
-                                projectUsage(profile)
-                            }
-                            .fixedSize(horizontal: false, vertical: true)
-                        } else {
-                            VStack(spacing: 12) {
-                                sessionsUsage(profile, recent: recent, tint: tint)
-                                Hairline()
-                                projectUsage(profile)
-                            }
-                        }
-                    }
+                    rankings(profile, recent: recent, tint: tint)
 
                     bentoRow {
                         tokenBreakdownCard(profile: profile, tint: tint)
@@ -138,14 +127,13 @@ struct ProfileView: View {
                 // Anchor the chart to the totals even when the adjacent forecast wraps.
                 SevenDayBarChart(
                     intervals: entry?.intervals ?? [], tint: tint, barWidth: nil,
-                    maxHeight: twoColumns ? 66 : 48, spacing: 8, showDayLabels: true, interactive: true
+                    maxHeight: twoColumns ? 78 : 60, spacing: 8, showDayLabels: true, interactive: true
                 )
-                .padding(.top, 12)
                 Spacer(minLength: 0)
                 if let entry {
                     Hairline()
                     HStack(spacing: 6) {
-                        Text(lang.text("7-day API equivalent"))
+                        Text(lang.text("30-day API equivalent"))
                         Spacer(minLength: 0)
                         if entry.dollars != nil, entry.partial {
                             Text(lang.text("Partial"))
@@ -180,13 +168,14 @@ struct ProfileView: View {
                 HStack(alignment: .top, spacing: 10) {
                     ForEach(windows, id: \.self) { minutes in
                         let quota = displayed.first { $0.minutes == minutes }
+                        let outlook = quota.map { store.forecast($0, for: agent, at: now) }
                         VStack(spacing: 10) {
                             QuotaRingTile(
                                 label: lang.quotaWindow(minutes), quota: quota, tint: tint, now: now,
-                                cached: cached, diameter: 60, lineWidth: 6.5, labelSpacing: 9
+                                cached: cached, outlook: outlook, diameter: 60, lineWidth: 6.5, labelSpacing: 9
                             )
-                            if let quota {
-                                QuotaOutlook(quota: quota, now: now, cached: cached)
+                            if let quota, let outlook {
+                                QuotaOutlook(quota: quota, now: now, outlook: outlook)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .top)
@@ -216,120 +205,148 @@ struct ProfileView: View {
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
-    // MARK: - Row 3: Top Sessions (7d) / Recent + Usage by Project (7d)
+    // MARK: - Usage rankings
 
-    private func sessionsUsage(_ profile: Profile, recent: [Session], tint: Color) -> some View {
+    private func rankings(_ profile: Profile, recent: [Session], tint: Color) -> some View {
         let top = profile.topSessions.compactMap { item -> (summary: SessionUsageSummary, session: Session)? in
             guard let session = store.sessionsByID[item.sessionID] else { return nil }
             return (item, session)
         }
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                CardIcon(kind: .recent, color: tint)
-                Text(lang.text("Sessions")).font(.headline)
-                Spacer(minLength: 6)
-                modeChip(title: lang.text("Top"), selected: !showRecentSessions) { showRecentSessions = false }
-                    .help(lang.text("Top sessions") + " · " + lang.text("Last 7 Days"))
-                modeChip(title: lang.text("Recent"), selected: showRecentSessions) { showRecentSessions = true }
-                    .help(lang.text("Recent sessions"))
-            }
-            .frame(height: 24).padding(.bottom, 6)
+        let projects = profile.projectTokens.filter { $0.value > 0 }.sorted { $0.value > $1.value }.prefix(5)
+        let total = profile.recordedWeekTokens
+        let hasRows = switch ranking {
+        case .sessions: !top.isEmpty
+        case .projects: !projects.isEmpty
+        case .recent: !recent.isEmpty
+        }
 
-            if showRecentSessions {
-                if recent.isEmpty { emptyHint("No matching sessions") }
-                ForEach(recent) { session in
-                    sessionUsageRow(session, summary: nil, total: profile.recordedWeekTokens)
+        return SectionCard {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 18) {
+                    ForEach(Ranking.allCases, id: \.self) { mode in
+                        let selected = ranking == mode
+                        Button {
+                            withAnimation(reduceMotion ? nil : AppMotion.interactive) { ranking = mode }
+                        } label: {
+                            Text(lang.text(mode.rawValue))
+                                .font(.body.weight(selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? .primary : .secondary)
+                                .frame(height: 28, alignment: .top)
+                                .overlay(alignment: .bottom) {
+                                    if selected {
+                                        Capsule().fill(tint).frame(height: 2)
+                                            .matchedGeometryEffect(id: "ranking", in: rankingSelection)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                    Spacer(minLength: 0)
+                    if ranking != .recent, availableWidth >= 510 {
+                        Text(lang.text("Last 7 Days")).font(.subheadline).foregroundStyle(.secondary)
+                            .frame(height: 28, alignment: .top)
+                    }
                 }
-            } else if top.isEmpty {
-                emptyWeeklyUsage(profile)
-            } else {
-                ForEach(top, id: \.summary.id) { item in
-                    sessionUsageRow(item.session, summary: item.summary, total: profile.recordedWeekTokens)
+                .lineLimit(1)
+                Hairline()
+                if hasRows {
+                    rankingColumns(title: lang.text(ranking == .projects ? "Project" : "Session"),
+                                   project: lang.text("Project"), amount: lang.text("Tokens"),
+                                   share: lang.text("Share"), timestamp: lang.text("Updated"), header: true)
+                        .padding(.top, 7).padding(.bottom, 3)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    switch ranking {
+                    case .sessions:
+                        if top.isEmpty { emptyWeeklyUsage(profile) }
+                        ForEach(top, id: \.summary.id) { item in
+                            sessionUsageRow(item.session, summary: item.summary, total: total)
+                        }
+                    case .recent:
+                        if recent.isEmpty { emptyHint("No matching sessions") }
+                        ForEach(recent) { session in
+                            sessionUsageRow(session, summary: nil, total: total)
+                        }
+                    case .projects:
+                        if projects.isEmpty { emptyWeeklyUsage(profile) }
+                        ForEach(projects, id: \.key) { bucket, tokens in
+                            let project = bucket.path.flatMap { store.projectsByPath[$0] }
+                            let name = bucket.path.map(store.projectLabel(for:))
+                                ?? lang.text(bucket == .chats ? "Chats" : "Unidentified")
+                            Button {
+                                if bucket == .chats { store.select(.chats, recordHistory: true) }
+                                else if let project { store.select(.project(project.path), recordHistory: true) }
+                            } label: {
+                                rankingColumns(title: name, amount: compactNumber(tokens),
+                                               share: lang.usageShare(tokens, total: total),
+                                               connected: bucket.path.map(store.isProjectConnected) == true)
+                            }
+                            .buttonStyle(DetailRowStyle())
+                            .disabled(bucket != .chats && project == nil)
+                            .help((bucket.path.map(displayPath) ?? name) + "\n" + lang.tokens(tokens))
+                        }
+                    }
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func sessionUsageRow(_ session: Session, summary: SessionUsageSummary?, total: Int) -> some View {
         let title = session.title == "Untitled session" ? lang.text("Untitled session") : session.title
-        let project = session.roots.first.map(store.projectLabel(for:))
+        let project = session.roots.first.map(store.projectLabel(for:)) ?? lang.text(session.isProjectless ? "Chats" : "Unidentified")
         let linked = summary == nil && !store.linked(to: session).isEmpty
         let turns = summary.map { lang.text($0.turns == 1 ? "%@ turn" : "%@ turns", lang.number($0.turns)) }
         let detail = [project, turns, linked ? lang.text("Linked") : nil].compactMap { $0 }.joined(separator: " · ")
         return Button { store.show(session, fromProfile: true) } label: {
-            HStack(spacing: 7) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 7) {
-                        Text(verbatim: title)
-                        if let project { Text(verbatim: project).font(.subheadline).foregroundStyle(.secondary) }
-                    }.fixedSize()
-                    Text(verbatim: title)
-                }
-                if linked {
-                    Image(systemName: "link").font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-                if let summary {
-                    usageAmount(summary.tokens, total: total)
-                } else {
-                    Text(lang.timestamp(session.updated)).font(.subheadline).foregroundStyle(.secondary).fixedSize()
-                }
-            }
-            .modifier(UsageRow())
+            rankingColumns(title: title, project: project, amount: summary.map { compactNumber($0.tokens) } ?? "",
+                           share: summary.map { lang.usageShare($0.tokens, total: total) } ?? "",
+                           timestamp: lang.timestamp(session.updated), linked: linked)
         }
         .buttonStyle(DetailRowStyle())
-        .accessibilityLabel([title, detail].filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityLabel(title + ", " + detail)
         .accessibilityValue(summary.map { lang.tokens($0.tokens) + ", " + lang.usageShare($0.tokens, total: total) }
                             ?? lang.timestamp(session.updated))
-        .help([title, detail, summary.map { lang.tokens($0.tokens) }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n"))
+        .help([title, detail, summary.map { lang.tokens($0.tokens) }].compactMap { $0 }.joined(separator: "\n"))
     }
 
-    private func projectUsage(_ profile: Profile) -> some View {
-        let shown = profile.projectTokens.filter { $0.value > 0 }.sorted { $0.value > $1.value }.prefix(5)
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                CardIcon(kind: .projects, color: AppPalette.emerald)
-                Text(lang.text("Usage by project")).font(.headline).lineLimit(1)
-                Spacer()
-                Text(lang.text("Last 7 Days")).font(.subheadline).foregroundStyle(.secondary)
-            }
-            .frame(height: 24).padding(.bottom, 6)
-
-            if shown.isEmpty { emptyWeeklyUsage(profile) }
-            ForEach(shown, id: \.key) { bucket, tokens in
-                let project = bucket.path.flatMap { store.projectsByPath[$0] }
-                let name = bucket.path.map(store.projectLabel(for:))
-                    ?? lang.text(bucket == .chats ? "Chats" : "Unidentified")
-                Button {
-                    if bucket == .chats { store.select(.chats, recordHistory: true) }
-                    else if let project { store.select(.project(project.path), recordHistory: true) }
-                } label: {
-                    HStack(spacing: 7) {
-                        Text(verbatim: name).truncationMode(.middle)
-                        if bucket.path.map(store.isProjectConnected) == true {
-                            Circle().fill(AppPalette.emerald).frame(width: 5, height: 5)
-                                .accessibilityLabel(lang.text("Connected"))
-                        }
-                        Spacer(minLength: 0)
-                        usageAmount(tokens, total: profile.recordedWeekTokens)
-                    }
-                    .modifier(UsageRow())
+    private func rankingColumns(title: String, project: String = "", amount: String, share: String,
+                                timestamp: String = "", header: Bool = false, linked: Bool = false,
+                                connected: Bool = false) -> some View {
+        let compact = availableWidth < 570
+        let amountWidth: CGFloat = compact ? 70 : 88
+        let shareWidth: CGFloat = compact ? 45 : 60
+        let gap: CGFloat = compact ? 8 : 16
+        return HStack(spacing: gap) {
+            HStack(spacing: 6) {
+                Text(verbatim: title)
+                if linked { Image(systemName: "link").font(.caption).foregroundStyle(.secondary) }
+                if connected {
+                    Circle().fill(AppPalette.emerald).frame(width: 5, height: 5)
+                        .accessibilityLabel(lang.text("Connected"))
                 }
-                .buttonStyle(DetailRowStyle())
-                .disabled(bucket != .chats && project == nil)
-                .help((bucket.path.map(displayPath) ?? name) + "\n" + lang.tokens(tokens))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if ranking != .projects {
+                Text(verbatim: project).truncationMode(project.contains("/") ? .middle : .tail).foregroundStyle(.secondary)
+                    .frame(width: min(220, max(82, availableWidth * 0.21)), alignment: .leading)
+            }
+            if ranking == .recent {
+                Text(verbatim: timestamp).foregroundStyle(.secondary).minimumScaleFactor(0.86)
+                    .frame(width: amountWidth + gap + shareWidth, alignment: .trailing)
+            } else {
+                Text(verbatim: amount).fontWeight(.medium).monospacedDigit()
+                    .frame(width: amountWidth, alignment: .trailing)
+                Text(verbatim: share).foregroundStyle(.secondary).monospacedDigit()
+                    .frame(width: shareWidth, alignment: .trailing)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private struct UsageRow: ViewModifier {
-        func body(content: Content) -> some View {
-            content.font(.callout).lineLimit(1)
-                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                .padding(.horizontal, 5)
-        }
+        .lineLimit(1)
+        .font(header ? .subheadline : .callout)
+        .foregroundStyle(header ? .secondary : .primary)
+        .frame(height: header ? 23 : 27)
+        .padding(.horizontal, 3)
     }
 
     private func usageAmount(_ tokens: Int, total: Int) -> some View {
@@ -513,19 +530,6 @@ struct ProfileView: View {
     }
 
     // MARK: - Helpers
-
-    private func modeChip(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button {
-            withAnimation(reduceMotion ? nil : AppMotion.interactive) { action() }
-        } label: {
-            Text(verbatim: title)
-                .font(.callout.weight(selected ? .medium : .regular))
-                .foregroundStyle(selected ? .primary : .secondary)
-                .padding(.horizontal, 3).frame(minHeight: 24)
-        }
-        .buttonStyle(DetailRowStyle())
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
 
     private func breakdownLegend(_ label: String, count: Int, color: Color) -> some View {
         HStack(spacing: 5) {

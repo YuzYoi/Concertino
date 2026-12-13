@@ -81,10 +81,14 @@ final class AppStore: ObservableObject {
     @Published var settingsPresented = false
     @Published var settingsTab: SettingsTab = .general
     let appActivity: AppActivityMonitor
+    let geminiPanel = GeminiPanelReader()
     @Published var workspace: WorkspacePreferences {
         didSet {
             guard workspace != oldValue else { return }
             workspace.save(in: defaults)
+            if workspace.readGeminiLimits != oldValue.readGeminiLimits {
+                geminiPanel.configure(workspace.readGeminiLimits == true)
+            }
             if workspace.recordedApps != oldValue.recordedApps {
                 appActivity.configure(workspace.recordedApps)
                 if workspace.recordedApps.isEmpty {
@@ -107,6 +111,7 @@ final class AppStore: ObservableObject {
     @Published private(set) var codexQuotaRefreshFailed = false
     private var codexQuotaFailedAt: Date?
     private var codexReport: CodexQuotaReport?
+    private var quotaTrends = QuotaTrends()
     private let codexHome: URL
     private var lastQuotaAttempt: ContinuousClock.Instant?
     private var lastQuotaSuccess: ContinuousClock.Instant?
@@ -180,6 +185,7 @@ final class AppStore: ObservableObject {
 
     private func changeSources() {
         sourceGeneration += 1
+        quotaTrends = QuotaTrends()
         activityTasks.values.forEach { $0.cancel() }
         activityTasks.removeAll()
         activity.removeAll()
@@ -209,6 +215,9 @@ final class AppStore: ObservableObject {
     }
 
     private func rebuildLibraryCaches() {
+        if let profile = library.profiles[.codex], !workspace.disabledAgents.contains(.codex) {
+            quotaTrends.record(profile.quotas, for: .codex)
+        }
         combinedUsage = CombinedUsage(library, agents: detectedAgents)
         sessionsByID = Dictionary(library.sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         projectsByPath = Dictionary(library.projects.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
@@ -453,6 +462,7 @@ final class AppStore: ObservableObject {
             guard generation == sourceGeneration else { return }
             if let report {
                 geminiReport = report
+                quotaTrends.record(report, for: .antigravity)
                 lastQuotaSuccess = .now
                 if let data = try? JSONEncoder().encode(report) { defaults.set(data, forKey: Self.geminiReportKey) }
             }
@@ -814,6 +824,11 @@ final class AppStore: ObservableObject {
     }
     func usesCachedQuota(for agent: Agent) -> Bool {
         agent == .antigravity ? !geminiReportIsLive : codexQuotaRefreshFailed || startupUsage != nil
+    }
+
+    func forecast(_ quota: Quota, for agent: Agent, at date: Date) -> QuotaForecast {
+        QuotaForecast(quota, at: date, cached: usesCachedQuota(for: agent),
+                      baseline: quotaTrends.baseline(for: quota, agent: agent))
     }
 
     func readings(for agent: Agent, at date: Date, in snapshot: Library? = nil) -> [Quota] {

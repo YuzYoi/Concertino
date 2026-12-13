@@ -1,20 +1,43 @@
 import AppKit
 import Combine
-import ConcertinoCore
 
-/// These are personal Mac apps, separate from coding agents and their token meters.
+/// Foreground samples use the host app's bundle ID, independently of token and session access.
 enum PersonalApp: String, CaseIterable, Codable, Sendable {
+    // ChatGPT also hosts Codex. A foreground interval belongs to exactly one Mac application.
+    case chatGPT = "com.openai.codex"
+    case antigravity = "com.google.antigravity"
     case muse = "com.meta.endo"
     case gemini = "com.google.GeminiMacOS"
 
-    var name: String { self == .muse ? "Muse" : "Gemini" }
+    var name: String {
+        switch self {
+        case .chatGPT: "ChatGPT"
+        case .antigravity: "Antigravity"
+        case .muse: "Muse"
+        case .gemini: "Gemini"
+        }
+    }
 
-    @MainActor var installation: URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: rawValue) }
+    private static let standaloneChatGPT = "com.openai.chat"
+
+    static func host(_ identifier: String) -> Self? {
+        identifier == standaloneChatGPT ? .chatGPT : Self(rawValue: identifier)
+    }
+
+    @MainActor var installation: URL? {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: rawValue)
+            ?? (self == .chatGPT ? NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.standaloneChatGPT) : nil)
+    }
 }
 
 struct AppActivityDay: Codable, Equatable, Sendable {
     var seconds: TimeInterval = 0
     var switches = 0
+
+    mutating func add(_ other: Self) {
+        seconds += other.seconds
+        switches += other.switches
+    }
 
     static func key(_ date: Date, calendar: Calendar) -> Int {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
@@ -22,9 +45,108 @@ struct AppActivityDay: Codable, Equatable, Sendable {
     }
 }
 
+enum AppTimeRange: CaseIterable {
+    case hours, week, month
+
+    static let recentMinutes = 300
+    static let binMinutes = 10
+    static let retentionDays = 30
+
+    var label: String {
+        switch self {
+        case .hours: "5 hours"
+        case .week: "7 days"
+        case .month: "30 days"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .hours: "Last 5 Hours"
+        case .week: "Last 7 Days"
+        case .month: "Last 30 Days"
+        }
+    }
+}
+
+/// Minute totals cover only the recent window. Longer periods use local dates,
+/// so a 23- or 25-hour day is still a single bar.
+struct AppActivityPeriod {
+    let range: AppTimeRange
+    let dates: [Date]
+    let end: Date
+    let apps: [PersonalApp]
+    private var entries: [PersonalApp: [Date: AppActivityDay]] = [:]
+    private var byDate: [Date: AppActivityDay] = [:]
+    private var byApp: [PersonalApp: AppActivityDay] = [:]
+    private var combined = AppActivityDay()
+
+    init(_ history: ForegroundCounter.History, enabled: Set<PersonalApp>, range: AppTimeRange,
+         now: Date, calendar: Calendar = .current) {
+        self.range = range
+        apps = PersonalApp.allCases.filter(enabled.contains)
+        let firstMinute = ForegroundCounter.minute(now) - AppTimeRange.recentMinutes
+        if range == .hours {
+            // Use complete minutes only. The current partial minute appears at the next tick.
+            end = Date(timeIntervalSince1970: Double(firstMinute + AppTimeRange.recentMinutes) * 60)
+            dates = stride(from: 0, to: AppTimeRange.recentMinutes, by: AppTimeRange.binMinutes).map {
+                Date(timeIntervalSince1970: Double(firstMinute + $0) * 60)
+            }
+        } else {
+            let count = range == .month ? AppTimeRange.retentionDays : 7
+            let noon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: now) ?? now
+            end = calendar.startOfDay(for: now)
+            dates = ((1 - count)...0).map {
+                calendar.startOfDay(for: calendar.date(byAdding: .day, value: $0, to: noon) ?? now)
+            }
+        }
+        for app in apps {
+            guard let values = history[app] else { continue }
+            if range == .hours {
+                for (minute, value) in values {
+                    guard minute >= firstMinute && minute < firstMinute + AppTimeRange.recentMinutes else { continue }
+                    let offset = minute - firstMinute
+                    add(value, for: app, on: dates[offset / AppTimeRange.binMinutes])
+                }
+            } else {
+                for date in dates {
+                    if let value = values[AppActivityDay.key(date, calendar: calendar)] {
+                        add(value, for: app, on: date)
+                    }
+                }
+            }
+        }
+    }
+
+    private mutating func add(_ value: AppActivityDay, for app: PersonalApp, on date: Date) {
+        guard value.seconds > 0 || value.switches > 0 else { return }
+        entries[app, default: [:]][date, default: AppActivityDay()].add(value)
+        byDate[date, default: AppActivityDay()].add(value)
+        byApp[app, default: AppActivityDay()].add(value)
+        combined.add(value)
+    }
+
+    func total(_ app: PersonalApp? = nil, on date: Date? = nil) -> AppActivityDay {
+        if let date {
+            if let app { return entries[app]?[date] ?? AppActivityDay() }
+            return byDate[date] ?? AppActivityDay()
+        }
+        if let app { return byApp[app] ?? AppActivityDay() }
+        return combined
+    }
+
+    func activeDays(_ app: PersonalApp) -> Int {
+        range == .hours ? 0 : entries[app]?.count ?? 0
+    }
+}
+
 struct ForegroundCounter {
     typealias History = [PersonalApp: [Int: AppActivityDay]]
     var history = History()
+    var recent = History()
+
+    static func minute(_ date: Date) -> Int { Int(floor(date.timeIntervalSince1970 / 60)) }
+
     private(set) var current: PersonalApp?
     private var since: Date?
 
@@ -35,27 +157,47 @@ struct ForegroundCounter {
             // The checkpoint timer fires every 30 seconds. Never bill a long suspension or clock jump.
             while start < now {
                 let key = AppActivityDay.key(start, calendar: calendar)
-                let end = min(now, calendar.dateInterval(of: .day, for: start)?.end ?? now)
+                let minute = Self.minute(start)
+                let nextMinute = Date(timeIntervalSince1970: Double(minute + 1) * 60)
+                let end = min(now, nextMinute, calendar.dateInterval(of: .day, for: start)?.end ?? now)
                 guard end > start else { break }
                 history[current, default: [:]][key, default: AppActivityDay()].seconds += end.timeIntervalSince(start)
+                recent[current, default: [:]][minute, default: AppActivityDay()].seconds += end.timeIntervalSince(start)
                 start = end
             }
         }
         if activation, let app, current != app {
             let key = AppActivityDay.key(now, calendar: calendar)
             history[app, default: [:]][key, default: AppActivityDay()].switches += 1
+            recent[app, default: [:]][Self.minute(now), default: AppActivityDay()].switches += 1
         }
         current = app
         since = now
     }
 
     mutating func trim(at now: Date, calendar: Calendar = .current) {
-        let days = Set(TokenActivity.lastSevenDays(through: now, calendar: calendar).map {
-            AppActivityDay.key($0, calendar: calendar)
-        })
-        history = history.compactMapValues { records in
-            let kept = records.filter { days.contains($0.key) }
-            return kept.isEmpty ? nil : kept
+        func keep(_ source: History, in span: ClosedRange<Int>) -> History {
+            source.compactMapValues { records in
+                let kept = records.filter { span.contains($0.key) }
+                return kept.isEmpty ? nil : kept
+            }
+        }
+        let minute = Self.minute(now)
+        recent = keep(recent, in: (minute - AppTimeRange.recentMinutes)...minute)
+        let start = calendar.date(byAdding: .day, value: 1 - AppTimeRange.retentionDays, to: now) ?? now
+        let oldest = AppActivityDay.key(start, calendar: calendar)
+        let today = AppActivityDay.key(now, calendar: calendar)
+        if oldest <= today {
+            history = keep(history, in: oldest...today)
+        } else {
+            // Some calendars restart the year number at an era boundary.
+            let keys = Set((0..<AppTimeRange.retentionDays).compactMap {
+                calendar.date(byAdding: .day, value: -$0, to: now).map { AppActivityDay.key($0, calendar: calendar) }
+            })
+            history = history.compactMapValues { records in
+                let kept = records.filter { keys.contains($0.key) }
+                return kept.isEmpty ? nil : kept
+            }
         }
     }
 }
@@ -64,23 +206,30 @@ struct ForegroundCounter {
 final class AppActivityMonitor: ObservableObject {
     private let defaults: UserDefaults
     private static let key = "personalAppActivity.v1"
+    private static let minutesKey = "personalAppMinutes.v1"
     private var observers: [AnyCancellable] = []
     private var enabled: Set<PersonalApp> = []
     private var counter = ForegroundCounter()
     private enum Pause { case display, computer, user }
     private var pauses = Set<Pause>()
     @Published private(set) var history = ForegroundCounter.History()
-    @Published private(set) var today = Calendar.current.startOfDay(for: Date())
+    @Published private(set) var minute = ForegroundCounter.minute(Date())
+    var now: Date { Date(timeIntervalSince1970: Double(minute) * 60) }
+    var today: Date { Calendar.current.startOfDay(for: now) }
+    private(set) var recent = ForegroundCounter.History()
     var observing: Bool { !observers.isEmpty }
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
-        if let data = defaults.data(forKey: Self.key),
-           let saved = try? JSONDecoder().decode(ForegroundCounter.History.self, from: data) {
-            history = saved
-            counter.history = saved
-            publish(at: Date())
+        func load(_ key: String) -> ForegroundCounter.History {
+            guard let data = defaults.data(forKey: key) else { return [:] }
+            return (try? JSONDecoder().decode(ForegroundCounter.History.self, from: data)) ?? [:]
         }
+        history = load(Self.key)
+        recent = load(Self.minutesKey)
+        counter.history = history
+        counter.recent = recent
+        publish(at: Date())
     }
 
     func configure(_ apps: Set<PersonalApp>) {
@@ -120,7 +269,9 @@ final class AppActivityMonitor: ObservableObject {
     func clear() {
         counter = ForegroundCounter()
         history = [:]
+        recent = [:]
         defaults.removeObject(forKey: Self.key)
+        defaults.removeObject(forKey: Self.minutesKey)
         checkpoint()
     }
 
@@ -130,19 +281,27 @@ final class AppActivityMonitor: ObservableObject {
     }
 
     private func update(_ identifier: String?, activation: Bool, at now: Date = Date()) {
-        let app = identifier.flatMap(PersonalApp.init(rawValue:))
+        let app = identifier.flatMap(PersonalApp.host)
         counter.move(to: app.flatMap { enabled.contains($0) && pauses.isEmpty ? $0 : nil },
                      at: now, activation: activation)
         publish(at: now)
     }
 
     private func publish(at now: Date) {
-        let day = Calendar.current.startOfDay(for: now)
-        if today != day { today = day }
+        func save(_ values: ForegroundCounter.History, key: String) {
+            if values.isEmpty { defaults.removeObject(forKey: key) }
+            else if let data = try? JSONEncoder().encode(values) { defaults.set(data, forKey: key) }
+        }
+        let stamp = ForegroundCounter.minute(now)
         counter.trim(at: now)
-        guard history != counter.history else { return }
-        history = counter.history
-        if history.isEmpty { defaults.removeObject(forKey: Self.key) }
-        else if let data = try? JSONEncoder().encode(history) { defaults.set(data, forKey: Self.key) }
+        if recent != counter.recent {
+            recent = counter.recent
+            save(recent, key: Self.minutesKey)
+        }
+        if minute != stamp { minute = stamp }
+        if history != counter.history {
+            history = counter.history
+            save(history, key: Self.key)
+        }
     }
 }

@@ -76,8 +76,10 @@ struct WebsiteResponseRow: View {
                 Circle().fill(dot).frame(width: 7, height: 7)
                     .overlay { Circle().strokeBorder(.primary.opacity(0.14), lineWidth: 0.5) }
                 Text(verbatim: Self.resultText(reading, finished: finished, language: lang))
-                    .monospacedDigit().frame(minWidth: 58, alignment: .trailing)
+                    .monospacedDigit()
             }
+            // Reserve the column for the pair so a shorter reading never leaves a gap after the dot.
+            .frame(minWidth: 71, alignment: .trailing)
             .foregroundStyle(elapsed == nil ? Color.secondary : .primary)
             .lineLimit(1).minimumScaleFactor(0.8)
             .gridColumnAlignment(.trailing)

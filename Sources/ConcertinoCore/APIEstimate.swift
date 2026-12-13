@@ -1,8 +1,13 @@
 import Foundation
 
-/// A comparison against public text API rates. Built from the same deduplicated,
-/// local calendar days as the profile totals, with no network/account lookup.
+/// Local comparison against public text API rates, independent of the weekly charts.
 public struct APIEstimate: Sendable, Codable {
+    /// Include today so the displayed dates change at midnight, including across DST.
+    public static func period(through now: Date, calendar: Calendar = .current) -> ClosedRange<Date> {
+        let first = calendar.date(byAdding: .day, value: -29, to: now) ?? now
+        return calendar.startOfDay(for: first)...now
+    }
+
     public struct Line: Sendable, Identifiable, Codable {
         public let id: String
         public fileprivate(set) var tokens = 0

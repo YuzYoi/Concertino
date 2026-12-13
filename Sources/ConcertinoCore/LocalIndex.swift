@@ -115,6 +115,7 @@ public actor LocalIndex {
     public func scan(now: Date = Date(), agents: Set<Agent> = Set(Agent.allCases)) async -> Library {
         let calendar = Calendar.current
         let since = TokenActivity.lastSevenDays(through: now, calendar: calendar)[0]
+        let priceWindow = APIEstimate.period(through: now, calendar: calendar)
         // A provider's weekly quota can still be active before our first local midnight.
         let quotaSince = now.addingTimeInterval(-7 * 86400)
         let historyStart = now.addingTimeInterval(-183 * 86400)
@@ -137,7 +138,7 @@ public actor LocalIndex {
         for agent in Agent.allCases where agents.contains(agent) {
             guard let index = indexes[agent] else { continue }
             for path in index.registered { registered[path, default: []].insert(agent) }
-            var profile = Profile(), seen: Set<String> = []
+            var profile = Profile(), seen: Set<String> = [], priced: Set<String> = []
             profile.available = index.available
             profile.usageIndexIncomplete = index.usageIndexIncomplete
             profile.issues = index.issues
@@ -147,17 +148,16 @@ public actor LocalIndex {
             var breakdown = TokenBreakdown()
             var modelTokens: [String: Int] = [:]
             var hourlyTokens = Array(repeating: 0, count: 24)
-            let readSince = agent == .codex ? min(since, quotaSince) : since
             let records = await readings(index.sessions[...]) { session, lastWrite in
-                if lastWrite >= readSince { return .usage }
+                if lastWrite >= priceWindow.lowerBound { return .usage }
                 return agent == .antigravity && session.updated >= historyStart ? .creation : nil
             }
             for (original, record) in zip(index.sessions, records) {
                 var session = original
                 let file = session.meteringFile
                 guard let stamp = record.stamp else {
-                    if session.updated >= since {
-                        missingRecent += 1
+                    if session.updated >= priceWindow.lowerBound {
+                        if session.updated >= since { missingRecent += 1 }
                         profile.markIncompleteUsage(from: session.created ?? session.updated, through: session.updated)
                     }
                     // Desktop and CLI summaries can outlive both copies of the transcript.
@@ -171,7 +171,7 @@ public actor LocalIndex {
                 }
                 // The rollout or SQLite WAL can receive new usage before the session index catches up.
                 let lastEvidence = min(now, max(session.updated, stamp.lastWrite))
-                let recent = lastEvidence >= since
+                let inPriceWindow = lastEvidence >= priceWindow.lowerBound
                 if session.updated >= cacheRetention, cache[file] != nil { retained.insert(file) }
                 if let entry = record.entry {
                     retained.insert(file)
@@ -180,12 +180,16 @@ public actor LocalIndex {
                        observed <= now, session.updated >= quotaSince || observed >= quotaSince {
                         combined.recordQuotas(meter.quotas.values.filter { $0.observed == observed }, observed: observed)
                     }
-                    if recent, let meter = entry.meter {
+                    if inPriceWindow, let meter = entry.meter {
                         var sessionTotal = 0, sessionTurns = 0
-                        for event in meter.events where event.date >= since && event.date <= now {
+                        for event in meter.events where priceWindow.contains(event.date) {
+                            // Copies can straddle the weekly cutoff. Deduplicate each window independently.
+                            if event.requestID.map({ priced.insert($0).inserted }) ?? true {
+                                profile.apiEstimate.add(event)
+                            }
+                            guard event.date >= since else { continue }
                             if let key = event.requestID, !seen.insert(key).inserted { continue }
                             combined.events.append(event)
-                            profile.apiEstimate.add(event)
                             sessionTotal += event.tokens
                             sessionTurns += 1
                             let hour = calendar.component(.hour, from: event.date)
@@ -203,11 +207,11 @@ public actor LocalIndex {
                             sessionSummaries.append(SessionUsageSummary(sessionID: session.id, tokens: sessionTotal, turns: sessionTurns))
                             profile.projectTokens[UsageProject(session), default: 0] += sessionTotal
                         }
-                        combined.unattributed += meter.unattributed
+                        if lastEvidence >= since { combined.unattributed += meter.unattributed }
                         if meter.unattributed > 0 { profile.markIncompleteUsage(from: session.created, through: lastEvidence) }
                     }
-                } else if recent {
-                    missingRecent += 1
+                } else if inPriceWindow {
+                    if lastEvidence >= since { missingRecent += 1 }
                     profile.markIncompleteUsage(from: session.created ?? session.updated, through: lastEvidence)
                 }
                 library.sessions.append(session)

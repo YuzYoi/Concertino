@@ -94,8 +94,8 @@ enum HandoffSetup: Equatable {
 }
 
 struct LiveLoopsCard: View {
-    static let compactSpacing: CGFloat = 4
-    static let compactRowHeight: CGFloat = 28
+    static let compactSpacing: CGFloat = 6
+    static let compactRowHeight: CGFloat = 24
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var store: AppStore
@@ -140,19 +140,17 @@ struct LiveLoopsCard: View {
                 HStack(spacing: 8) {
                     CardIcon(kind: .handoffs, color: tint)
                     Text(lang.text("Handoffs")).font(.headline).lineLimit(1)
-                    Spacer(minLength: 6)
-                    if activeCount > 0 {
-                        SummaryLabel(
-                            text: lang.text("%@ active", lang.number(activeCount)),
-                            dot: AppPalette.emerald
-                        )
-                    } else if !items.isEmpty {
-                        Text(lang.number(items.count)).font(.caption).foregroundStyle(.secondary).help(lang.text("Last 24 hours"))
-                    }
                     CardHelpButton(
                         label: lang.text("How handoffs work"),
                         message: lang.text("With Auto off, ask for a review in chat. With Auto on, either agent can suggest one. Approve in the original chat to use the other agent’s quota.")
                     )
+                    Spacer(minLength: 4)
+                    if activeCount > 1 {
+                        Text(lang.text("%@ active", lang.number(activeCount)))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    } else if expanded && !items.isEmpty {
+                        Text(lang.text("Last 24 hours")).font(.subheadline).foregroundStyle(.secondary)
+                    }
                     if hasDetails {
                         OverviewDisclosure(expanded: $expanded, title: lang.text("Handoffs"))
                     }
@@ -166,6 +164,7 @@ struct LiveLoopsCard: View {
                         Text(setup.description(in: lang)).font(.callout).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    if !available.isEmpty && !items.isEmpty { Hairline() }
                     if activeCount > 0 {
                         TimelineView(.periodic(from: .now, by: 1)) { clock in
                             rows(items, singleProject: singleProject, at: clock.date)
@@ -221,23 +220,13 @@ struct HandoffProjectRow: View {
     let open: () -> Void
 
     private let entryInset: CGFloat = 6
-    private let iconWidth: CGFloat = 18
-    private let iconSpacing: CGFloat = 8
     private let controlHeight: CGFloat = 28
 
     var body: some View {
-        HStack(alignment: .top, spacing: 18) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 0) {
-                    projectButton.fixedSize()
-                    Spacer(minLength: 10)
-                    connection.fixedSize()
-                }
-
-                VStack(alignment: .leading, spacing: 1) {
-                    projectButton.help(displayPath(path))
-                    connection.padding(.leading, iconWidth + iconSpacing)
-                }
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                projectButton.help(displayPath(path))
+                connection
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -258,17 +247,14 @@ struct HandoffProjectRow: View {
 
     private var projectButton: some View {
         Button(action: open) {
-            HStack(spacing: iconSpacing) {
-                Image(systemName: "folder").foregroundStyle(.secondary)
-                    .frame(width: iconWidth)
-                HStack(spacing: 5) {
-                    Text(verbatim: label).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
-                    Image(systemName: "chevron.forward")
-                        .font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
-                }
+            HStack(spacing: 5) {
+                Text(verbatim: label).font(.body.weight(.medium)).lineLimit(1)
+                    .truncationMode(label.contains("/") ? .middle : .tail)
+                Image(systemName: "chevron.forward")
+                    .font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
             }
             .padding(.horizontal, entryInset)
-            .frame(minHeight: controlHeight)
+            .frame(minHeight: 21)
         }
         .buttonStyle(DetailRowStyle())
         .accessibilityLabel(lang.text("Open project %@", label))
@@ -357,11 +343,6 @@ private struct HandoffRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                if record.phase == .running {
-                    PulsingDot(color: AppPalette.emerald)
-                } else {
-                    Circle().fill(statusColor.opacity(0.85)).frame(width: 6, height: 6)
-                }
                 HStack(spacing: 4) {
                     AgentIcon(agent: record.direction.sourceAgent, size: 13)
                     Image(systemName: "arrow.right")
@@ -374,14 +355,19 @@ private struct HandoffRow: View {
                 .accessibilityLabel(lang.text("From %@ to %@", record.direction.sourceAgent.name, record.direction.targetAgent.name))
                 if let title {
                     Text(verbatim: title)
-                        .font(.callout.weight(.medium))
+                        .font(.callout)
                         .lineLimit(1).truncationMode(.tail)
                         .help([projectLabel, summaryText].compactMap { $0 }.joined(separator: "\n"))
                 }
                 Spacer(minLength: 6)
+                if record.phase == .running { PulsingDot(color: AppPalette.emerald) }
+                if record.phase == .failed || record.phase == .deliveryUnconfirmed {
+                    Image(systemName: "exclamationmark.triangle").font(.caption)
+                        .foregroundStyle(statusColor).accessibilityHidden(true)
+                }
                 Text(statusLabel)
-                    .font(.caption2.weight(record.phase.isActive ? .semibold : .medium))
-                    .foregroundStyle(record.phase.isActive ? statusColor : .secondary)
+                    .font(.subheadline)
+                    .foregroundStyle(statusColor)
                     .monospacedDigit().lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }

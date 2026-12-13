@@ -1,56 +1,6 @@
 import SwiftUI
 import ConcertinoCore
 
-/// A host's ICMP reply rate is independent of its ability to transfer data.
-enum VPSTestSummary: Equatable {
-    case routes(measured: Int, total: Int)
-    case byDirection(download: Int, upload: Int, total: Int)
-    case partial(measured: Int)
-    case noRoutes, noSpeeds
-    case pingLoss(Double)
-
-    init?(_ sample: VPSSample?) {
-        guard let sample else { return nil }
-        // A transfer in only one direction is useful, but doesn't mean
-        // both directions succeeded. Older logs may only record one test.
-        func transfers(_ readings: [(down: [Double]?, up: [Double]?)], total: Int, incomplete: Bool) -> Self {
-            let measured = readings.filter { $0.down?.isEmpty == false || $0.up?.isEmpty == false }
-            guard !measured.isEmpty else { return .noSpeeds }
-            if incomplete { return .partial(measured: measured.count) }
-            if measured.contains(where: { $0.down?.isEmpty == true || $0.up?.isEmpty == true }) {
-                return .byDirection(download: measured.filter { $0.down?.isEmpty == false }.count,
-                                    upload: measured.filter { $0.up?.isEmpty == false }.count, total: total)
-            }
-            return .routes(measured: measured.count, total: total)
-        }
-        switch sample.routePlan {
-        case .unavailable: self = .noRoutes
-        case .proxy(let paths, let incomplete):
-            let readings = paths.filter { $0.unavailable != true }.map { ($0.downloads, $0.uploads) }
-            self = transfers(readings, total: paths.count, incomplete: incomplete)
-        case .ssh:
-            if sample.downloadMbps != nil || sample.uploadMbps != nil || sample.transferIssue != nil {
-                self = transfers([(sample.downloadMbps, sample.uploadMbps)], total: 1, incomplete: false)
-            } else if let loss = sample.measuredPingLoss { self = .pingLoss(loss) }
-            else { self = .noSpeeds }
-        }
-    }
-
-    func display(in lang: AppLanguage) -> (value: String?, unit: String?, fallback: String) {
-        switch self {
-        case .routes(let measured, let total):
-            ("\(measured)/\(total)", lang.text(total == 1 ? "route measured" : "routes measured"), "")
-        case .byDirection(let down, let up, let total):
-            (nil, nil, ["\(lang.text("Download")) \(down)/\(total)", "\(lang.text("Upload")) \(up)/\(total)"]
-                .joined(separator: " · "))
-        case .partial(let measured): (String(measured), lang.text("measured · partial"), "")
-        case .noRoutes: (nil, nil, lang.text("Routes unavailable"))
-        case .noSpeeds: (nil, nil, lang.text("No speed data"))
-        case .pingLoss(let loss): (lang.percent(loss), lang.text("Ping loss"), "")
-        }
-    }
-}
-
 struct UsageOverview: View {
     static let symbol = "square.grid.2x2"
     @Environment(\.self) private var environment
@@ -93,7 +43,9 @@ struct UsageOverview: View {
                     .font(.callout).foregroundStyle(.secondary)
                 } else {
                     if shows(.appActivity) { AppActivityView(monitor: store.appActivity, compact: true) }
+                    if shows(.accountLimits) { GeminiLimitsCard(reader: store.geminiPanel) }
                     if layout.agents.isEmpty && !layout.hasServers && store.workspace.recordedApps.isEmpty
+                        && !shows(.accountLimits)
                         && !store.workspace.enabledAgents.isEmpty
                         && store.workspace.isAutomaticLayout {
                         setup(title: "Local sessions appear here when detected.", tab: .sources)
@@ -112,7 +64,7 @@ struct UsageOverview: View {
                             if shows(.projects) { projectsTileGrid }
                         }
                     }
-                    if !network.isEmpty { networkMetricPair }
+                    if !network.isEmpty { networkSummary }
                     if shows(.activity) {
                         let request = ActivityRequest(refreshed: store.library.refreshed, agents: layout.agents)
                         CombinedActivityCard(availableWidth: availableWidth)
@@ -206,10 +158,11 @@ struct UsageOverview: View {
                 HStack(alignment: .lastTextBaseline, spacing: 14) {
                     HStack(alignment: .lastTextBaseline, spacing: twoColumns ? 8 : 16) {
                         ForEach(windows, id: \.self) { minutes in
+                            let reading = quotas.first { $0.minutes == minutes }
                             QuotaRingTile(
                                 label: lang.quotaWindow(minutes),
-                                quota: quotas.first(where: { $0.minutes == minutes }),
-                                tint: tint, now: now, cached: cached
+                                quota: reading, tint: tint, now: now, cached: cached,
+                                outlook: reading.map { store.forecast($0, for: agent, at: now) }
                             )
                         }
                     }
@@ -385,42 +338,16 @@ struct UsageOverview: View {
         let agents: [Agent]
     }
 
-    private var networkMetricPair: some View {
-        let currentIP = overviewIP.address
-        let location = currentIP?.location(in: lang, quality: nil)?.name ?? currentIP?.organization
-        let latestVPS = vps.overviewServer
-        let sample = latestVPS.flatMap { vps.history[$0.id]?.first }
-        let loss = vps.testing == nil ? sample?.measuredPingLoss : nil
-        let placeholder = latestVPS == nil ? "No VPS configured" : (sample == nil ? "No tests yet" : "Ping unavailable")
-        let tiles = network.count == 3 && availableWidth < 650
-            ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
-        return tiles {
-            if network.contains(.ip) {
-                networkKPITile(
-                    route: .ip, title: "IPv4", icon: .ip, tint: AppPalette.cobalt, busy: overviewIP.checking,
-                    value: currentIP?.ip, unit: nil,
-                    fallback: lang.text(overviewIP.failed ? "Exit IP unavailable" : "Checking network"),
-                    subtitle: location ?? currentIP?.asn ?? ""
-                )
-            }
-            if network.contains(.vpn) {
-                networkKPITile(
-                    route: .vpn, title: "VPN", icon: .vpn, tint: AppPalette.iris, busy: false, value: nil, unit: nil,
-                    fallback: vpnStatus?.vpnLabel(in: lang) ?? "—",
-                    subtitle: lang.text("System proxy") + " · " + (vpnStatus?.proxyLabel(in: lang) ?? "—")
-                )
-            }
-            if network.contains(.vps) {
-                networkKPITile(
-                    route: .vps, title: "VPS", icon: .vps, tint: AppPalette.ocean, busy: vps.testing != nil,
-                    value: loss.map(lang.percent), unit: loss == nil ? nil : lang.text("Ping loss"),
-                    fallback: lang.text(vps.testing != nil ? "Testing…" : placeholder),
-                    subtitle: latestVPS?.name ?? "",
-                    lastTest: vps.testing == nil ? sample?.id : nil
-                )
+    private var networkSummary: some View {
+        let destinations = network
+        let usable = min(availableWidth, DesignTokens.contentMaxWidth) - 2 * DetailLayout.pageInset
+        let stacked = (usable + 14) / CGFloat(destinations.count) < 282
+        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 14), count: destinations.count)
+        return LazyVGrid(columns: columns, spacing: 14) {
+            ForEach(destinations, id: \.self) { destination in
+                networkReading(for: destination, stacked: stacked)
             }
         }
-        .fixedSize(horizontal: false, vertical: true)
         .task(id: store.libraryVisible && network.contains(.ip) ? revision : nil) {
             guard store.libraryVisible, network.contains(.ip) else { return }
             while !Task.isCancelled {
@@ -439,48 +366,99 @@ struct UsageOverview: View {
         }
     }
 
-    private func networkKPITile(
-        route: Route, title: String, icon: CardIcon.Kind, tint: Color, busy: Bool,
-        value: String?, unit: String?, fallback: String, subtitle: String,
-        lastTest: Date? = nil
-    ) -> some View {
-        Button { store.select(route, recordHistory: true) } label: {
-            SectionCard(padding: 13, accentTint: tint) {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 5) {
-                        CardIcon(kind: icon, color: tint)
-                        Text(verbatim: title).font(.callout.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-                        Spacer(minLength: 0)
-                        if busy { ProgressView().controlSize(.mini) }
-                        else { Image(systemName: "chevron.forward").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary) }
-                    }
-                    Group {
-                        if let value {
-                            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                                Text(verbatim: value)
-                                    .font(.system(size: route == .ip ? 20 : 22, weight: .semibold, design: .rounded))
-                                    .monospacedDigit().foregroundStyle(.primary)
-                                    .lineLimit(1).minimumScaleFactor(0.75)
-                                if let unit {
-                                    Text(verbatim: unit).font(.caption2).foregroundStyle(.secondary)
-                                        .lineLimit(1).minimumScaleFactor(0.9)
-                                }
-                            }
-                        } else {
-                            Text(verbatim: fallback).font(.callout.weight(.semibold))
-                                .foregroundStyle(.secondary).lineLimit(2).minimumScaleFactor(0.9)
-                        }
-                    }
-                    .frame(height: 30, alignment: .leading)
-                    Text(verbatim: subtitle)
-                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                }
-                .frame(maxHeight: .infinity, alignment: .top)
-            }
-            .frame(maxHeight: .infinity, alignment: .top)
-            .contentShape(Rectangle())
+    private func networkReading(for destination: NetworkDestination, stacked: Bool) -> some View {
+        var reading: NetworkReading
+        switch destination {
+        case .ip:
+            let address = overviewIP.address
+            let location = address?.location(in: lang, quality: nil)?.name ?? address?.organization ?? address?.asn
+            reading = NetworkReading(destination: .ip, subtitle: location, value: address?.ip,
+                                     placeholder: lang.text(overviewIP.failed ? "Exit IP unavailable" : "Checking network"),
+                                     busy: overviewIP.checking)
+        case .vpn:
+            reading = NetworkReading(destination: .vpn,
+                                     subtitle: vpnStatus.map { lang.text("System proxy") + " · " + $0.proxyLabel(in: lang) },
+                                     value: vpnStatus?.vpnLabel(in: lang), placeholder: lang.text("Checking network"))
+        case .vps:
+            let server = vps.overviewServer
+            let sample = server.flatMap { vps.history[$0.id]?.first }
+            let busy = vps.testing != nil
+            let placeholder = server == nil ? "No VPS configured" : (sample == nil ? "No tests yet" : "Ping unavailable")
+            reading = NetworkReading(destination: .vps, subtitle: server?.name,
+                                     value: busy ? nil : sample?.measuredPingLoss.map(lang.percent),
+                                     placeholder: lang.text(busy ? "Testing…" : placeholder),
+                                     busy: busy, lastTest: busy ? nil : sample?.id)
+        }
+        reading.stacked = stacked
+        return Button { store.select(destination.route, recordHistory: true) } label: {
+            reading
         }.buttonStyle(.plain)
-        .help(lastTest.map { subtitle + " · " + lang.text("Last test") + " " + lang.timestamp($0) } ?? subtitle)
+    }
+}
+
+/// Both the label and the reading belong to a single navigation target.
+struct NetworkReading: View {
+    @Environment(\.appLanguage) private var lang
+    let destination: NetworkDestination
+    let subtitle: String?
+    let value: String?
+    let placeholder: String
+    var busy = false
+    var lastTest: Date?
+    var stacked = false
+
+    private var title: String { destination == .ip ? "IPv4" : destination.rawValue }
+    private var label: String? { destination == .vps && value != nil ? lang.text("Ping loss") : nil }
+    private var detail: String {
+        let test = lastTest.map { lang.text("Last test") + " " + lang.timestamp($0) }
+        return [subtitle, label, value ?? placeholder, test].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    var body: some View {
+        SectionCard {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 7) {
+                    switch destination {
+                    case .ip: CardIcon(kind: .ip, color: AppPalette.cobalt)
+                    case .vpn: CardIcon(kind: .vpn, color: AppPalette.iris)
+                    case .vps: CardIcon(kind: .vps, color: AppPalette.ocean)
+                    }
+                    Text(verbatim: title).font(.headline)
+                    if busy { ProgressView().controlSize(.mini) }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.forward").font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary).accessibilityHidden(true)
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    if let value {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(verbatim: value)
+                                .font(destination == .vpn ? .body.weight(.medium) : .system(size: 17, weight: .medium))
+                                .monospacedDigit()
+                            if let label { Text(verbatim: label).font(.callout).foregroundStyle(.secondary) }
+                        }
+                        .layoutPriority(1).minimumScaleFactor(0.82)
+                    } else {
+                        Text(verbatim: placeholder).font(.callout).foregroundStyle(.secondary).layoutPriority(1)
+                    }
+                    Spacer(minLength: 0)
+                    if !stacked, let subtitle, !subtitle.isEmpty {
+                        Text(verbatim: subtitle).font(.callout).foregroundStyle(.secondary).truncationMode(.tail)
+                    }
+                }
+                .frame(height: 22, alignment: .leading)
+                if stacked {
+                    Text(verbatim: subtitle ?? "").font(.callout).foregroundStyle(.secondary)
+                        .frame(height: 14, alignment: .leading).truncationMode(.tail)
+                }
+            }
+            .lineLimit(1)
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(detail)
+        .help(detail)
     }
 }
 

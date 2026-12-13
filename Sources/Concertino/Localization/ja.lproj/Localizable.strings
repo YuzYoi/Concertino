@@ -313,10 +313,7 @@
 "On pace" = "順調なペース";
 "Fast pace" = "消費が速め";
 "Plenty left" = "余裕あり";
-"Top sessions" = "消費上位セッション";
-"Top" = "上位";
-"Recent" = "最近";
-"Usage by project" = "プロジェクト別消費";
+"Top sessions" = "セッション別";
 "Token breakdown" = "トークン内訳";
 "Cache hit %@" = "キャッシュ率 %@";
 "Cached" = "キャッシュ";
@@ -360,7 +357,6 @@
 "How handoffs work" = "連携の仕組み";
 "Open project in Antigravity" = "Antigravity でプロジェクトを開く";
 "Refresh for a forecast" = "更新して予測を表示";
-"Forecast from %@" = "%@ から予測可能";
 "Quota used up" = "上限に到達";
 "Wait for the reset" = "リセットをお待ちください";
 "No usage yet" = "この期間は未使用";
@@ -371,7 +367,7 @@
 "%@/h" = "%@/時間";
 "%@/day" = "%@/日";
 "Combined activity" = "合計アクティビティ";
-"7-day API equivalent" = "7 日間の API 換算額";
+"30-day API equivalent" = "30 日間の API 換算額";
 "Partial" = "一部のみ";
 "API estimate by model" = "モデル別の API 換算額を表示";
 "Local records are incomplete." = "ローカルの記録に欠落があります。";
@@ -388,7 +384,7 @@
 "Review request" = "レビュー依頼";
 "Approve once" = "今回のみ許可";
 "Skip" = "スキップ";
-"7 Days equivalent" = "7 日間の換算額";
+"30 Days equivalent" = "30 日間の換算額";
 "Colors" = "カラー";
 "%@ color" = "%@ の色";
 "Indigo" = "インディゴ";
@@ -400,10 +396,6 @@
 "Check Antigravity project" = "Antigravity のプロジェクトを確認";
 "Open the same folder in Codex and Antigravity." = "Codex と Antigravity で同じフォルダを開いてください。";
 "Open project %@" = "プロジェクト %@ を開く";
-"route measured" = "経路で速度を計測";
-"routes measured" = "経路で速度を計測";
-"Routes unavailable" = "経路設定の取得に失敗";
-"No speed data" = "速度データなし";
 "The route configuration was unavailable during this test." = "このテストではプロキシの経路設定を取得できませんでした。";
 "measured · partial" = "経路を計測・一部";
 "Some routes could not be identified." = "一部の経路を特定できませんでした。";
@@ -424,7 +416,6 @@
 "Check the Antigravity connection for this folder." = "このフォルダと Antigravity の接続を確認してください。";
 "Connection details" = "接続の詳細";
 "No linked continuation for this session." = "このセッションはエージェント間で引き継げません。";
-"Switch to %@" = "%@ に切り替える";
 "%@ tokens recorded in %@ weeks" = "%2$@週間で %1$@ トークンを記録";
 "Daily" = "日別";
 "Weekly activity" = "週別";
@@ -443,7 +434,6 @@
 "Show in" = "表示する場所";
 "Sidebar" = "サイドバー";
 "Hiding an item keeps its data. Manage scanning in Data sources." = "非表示にしてもデータは残ります。読み取りは「データソース」で停止できます。";
-"Sessions and usage" = "セッションと使用量";
 "Not detected" = "未検出";
 "Detected" = "検出済み";
 "App traffic" = "アプリの通信";
@@ -464,14 +454,10 @@
 "Local sessions appear here when detected." = "ローカルセッションを検出すると、ここに表示されます。";
 "Choose what appears on your Overview." = "概要に表示する項目を選べます。";
 
-"App activity" = "アプリの利用状況";
 "Turning off scans leaves MCP settings unchanged." = "読み取りを止めても MCP 設定は変わりません。";
 "Clear activity…" = "記録を消去…";
 "Clear activity" = "記録を消去";
-"Clear seven days of app activity?" = "過去7日間のアプリの記録を消去しますか？";
 "Recording" = "記録中";
-"Save daily foreground time and switches on this Mac for seven days. Chats stay private." = "直近7日間の前面表示時間と切り替え回数だけをこの Mac に保存します。チャットの内容は読み取りません。";
-"Foreground time and switches while Concertino is running. Switches are not messages." = "Concertino の起動中にアプリを前面に表示した時間と切り替え回数を記録します。質問数は含みません。";
 "Foreground time" = "前面表示時間";
 "Switches" = "切り替え回数";
 "%@ switch" = "切り替え %@ 回";
@@ -480,3 +466,51 @@
 "Ping unavailable" = "Ping データなし";
 "Expand %@" = "%@を展開";
 "Collapse %@" = "%@を折りたたむ";
+
+"Top projects" = "プロジェクト別";
+"Project" = "プロジェクト";
+"Session" = "セッション";
+"Tokens" = "トークン";
+"Share" = "割合";
+"Updated" = "更新日時";
+
+"Time" = "利用時間";
+
+"About %@ remaining" = "残り約 %@";
+"Last 30 Days" = "過去30日間";
+"7 days" = "7日";
+"30 days" = "30日";
+"Clear all recorded app time?" = "アプリの利用時間をすべて消去しますか？";
+"Show full period" = "期間全体を表示";
+
+"Last 5 Hours" = "過去5時間";
+"5 hours" = "5時間";
+"Account limits" = "アカウントの上限";
+"View usage in %@" = "%@ で使用量を確認";
+"Settings → Usage Limits" = "設定 → 使用量上限";
+"Menu → Settings" = "メニュー → 設定";
+
+"Routes with measurements" = "測定できた経路数";
+
+"Active days" = "利用日数";
+"Early estimate" = "暫定予測";
+
+"App" = "アプリ";
+
+"Version %@ (Build %@)" = "バージョン %@（ビルド %@）";
+"Check for Updates" = "アップデートを確認";
+"Checking…" = "確認中…";
+"View release" = "リリースを表示";
+"Update available · %@" = "更新あり · %@";
+"No newer release available." = "新しいリリースはありません。";
+"No public release found." = "公開リリースが見つかりません。";
+"The release has no build number." = "ビルド番号を確認できません。";
+"GitHub rate limit reached. Try again later." = "GitHub の制限に達しました。しばらくしてからお試しください。";
+"Couldn’t check for updates. Try again." = "更新を確認できませんでした。もう一度お試しください。";
+
+"Read the open Gemini usage panel" = "開いている Gemini の使用量を読み取る";
+"Requires macOS Accessibility access. Only reads the open usage panel in Gemini." = "macOS のアクセシビリティ権限が必要です。開いている Gemini の使用量画面のみを読み取ります。";
+"Open Accessibility settings" = "アクセシビリティ設定を開く";
+"Open Usage limits in Gemini settings." = "Gemini の設定で「使用量上限」を開いてください。";
+"Couldn’t verify both limits in Gemini." = "Gemini の両方の上限を確認できませんでした。";
+"Refresh the usage panel in Gemini." = "Gemini の使用量画面を更新してください。";

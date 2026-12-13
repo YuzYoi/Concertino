@@ -7,6 +7,13 @@ enum DetailLayout {
     // The refresh control and the network actions share a trailing centerline.
     static let trailingControlCenter: CGFloat = 28
     static let networkControlSize = DesignTokens.iconButtonSize
+
+    // Center the divider and controls around the native traffic lights. In full
+    // screen the native toolbar retracts, so use the compact window height.
+    static func titleBarHeight(controlsCenterY: CGFloat, fullScreen: Bool) -> CGFloat {
+        guard !fullScreen, (18...26).contains(controlsCenterY) else { return 40 }
+        return 2 * controlsCenterY
+    }
 }
 
 struct DetailPageTitle: View {
@@ -314,7 +321,9 @@ struct LibraryView: View {
     private let compactRailWidth = DesignTokens.railCompactWidth
     private let toggleWidth = DesignTokens.iconButtonSize
     private var collapsedToggleLeading: CGFloat { store.isFullScreen ? 14 : 84 }
-    private let headerHeight: CGFloat = 46
+    private var headerHeight: CGFloat {
+        DetailLayout.titleBarHeight(controlsCenterY: windowControlsCenterY, fullScreen: store.isFullScreen)
+    }
     private static let refreshSpinDuration: TimeInterval = 0.56
 
     private var searchQuery: String { canSearch ? searching.trimmingCharacters(in: .whitespacesAndNewlines) : "" }
@@ -400,7 +409,7 @@ struct LibraryView: View {
         }
         .help(lang.text(sidebar ? "Hide sidebar" : "Show sidebar"))
         .accessibilityLabel(lang.text(sidebar ? "Hide sidebar" : "Show sidebar"))
-        .frame(width: toggleWidth, height: store.isFullScreen ? headerHeight : 2 * windowControlsCenterY)
+        .frame(width: toggleWidth, height: headerHeight)
     }
     private var rail: some View {
         let matchingProjects = layout.shows(.projects, on: .sidebar) ? projects : []
@@ -417,7 +426,8 @@ struct LibraryView: View {
                 Text("Concertino").font(.system(size: 16, weight: .semibold))
             }
             .padding(.horizontal, 17)
-            .padding(.top, store.isFullScreen ? 14 : 51)
+            .frame(height: store.isFullScreen ? headerHeight : nil)
+            .padding(.top, store.isFullScreen ? 0 : headerHeight + 12)
             .padding(.bottom, 12)
             if canSearch {
                 LibrarySearchField(label: "Search all projects and chats", text: $searching, focused: $searchFocus)
@@ -439,17 +449,17 @@ struct LibraryView: View {
                             }
                         }
                         .padding(.top, 2)
-                        if !layout.agents(on: .sidebar).isEmpty || layout.shows(.appActivity, on: .sidebar) { section("Usage") }
+                        if layout.shows(.appActivity, on: .sidebar) {
+                            RailButton(icon: .symbol("clock"), selected: store.route == .appActivity,
+                                       action: { store.select(.appActivity) }) {
+                                Text(lang.text("Time"))
+                            }
+                        }
+                        if !layout.agents(on: .sidebar).isEmpty { section("Usage") }
                         ForEach(layout.agents(on: .sidebar), id: \.self) { agent in
                             RailButton(icon: .agent(agent), selected: store.route == .profile(agent) && store.trail.isEmpty,
                                        action: { store.select(.profile(agent)) }) {
                                 Text(agent.name)
-                            }
-                        }
-                        if layout.shows(.appActivity, on: .sidebar) {
-                            RailButton(icon: .symbol("clock"), selected: store.route == .appActivity,
-                                       action: { store.select(.appActivity) }) {
-                                Text(lang.text("App activity"))
                             }
                         }
                     }
@@ -528,17 +538,17 @@ struct LibraryView: View {
                                    selected: store.route == .overview && store.trail.isEmpty) {
                         store.select(.overview)
                     }
+                    if layout.shows(.appActivity, on: .sidebar) {
+                        RailIconButton(icon: .symbol("clock"), label: lang.text("Time"),
+                                       selected: store.route == .appActivity) {
+                            store.select(.appActivity)
+                        }
+                    }
                     ForEach(layout.agents(on: .sidebar), id: \.self) { agent in
                         RailIconButton(icon: .agent(agent),
                                        label: agent.name,
                                        selected: store.route == .profile(agent) && store.trail.isEmpty) {
                             store.select(.profile(agent))
-                        }
-                    }
-                    if layout.shows(.appActivity, on: .sidebar) {
-                        RailIconButton(icon: .symbol("clock"), label: lang.text("App activity"),
-                                       selected: store.route == .appActivity) {
-                            store.select(.appActivity)
                         }
                     }
                     if layout.shows(.projects, on: .sidebar) || layout.shows(.chats, on: .sidebar) {
@@ -637,39 +647,8 @@ struct LibraryView: View {
         default: return "Usage"
         }
     }
-    private func currentSession(split: Bool) -> Session? {
-        if let id = store.trail.last { return store.sessionsByID[id] }
-        guard split, let route = store.route else { return nil }
-        switch route {
-        case .project, .chats:
-            return store.splitSelection(for: route, in: store.visibleSessions(for: route))
-        default: return nil
-        }
-    }
 
-    @ViewBuilder private func linkedNavigation(from source: Session) -> some View {
-        let peers = store.linked(to: source).compactMap { source.agent == .codex ? $0.antigravity : $0.codex }
-        if let peer = peers.first {
-            let icon = Image(systemName: "arrow.left.arrow.right")
-            if peers.count == 1 {
-                let title = lang.text("Switch to %@", peer.clientName)
-                HeaderIconButton { store.showLinked(peer, from: source) } label: { icon }
-                    .help(title + " · " + peer.title)
-                    .accessibilityLabel(title).accessibilityHint(peer.title)
-            } else {
-                HeaderIconMenu {
-                    ForEach(peers) { peer in
-                        Button { store.showLinked(peer, from: source) } label: {
-                            Text(verbatim: peer.clientName + " · " + (peer.title == "Untitled session" ? lang.text(peer.title) : peer.title))
-                        }
-                    }
-                } label: { icon }
-                .help(lang.text("Linked sessions")).accessibilityLabel(lang.text("Linked sessions"))
-            }
-        }
-    }
-
-    private func topHeaderBar(leadingInset: CGFloat, split: Bool) -> some View {
+    private func topHeaderBar(leadingInset: CGFloat) -> some View {
         HStack(spacing: 8) {
             if store.canGoBack {
                 HeaderIconButton(action: store.back) {
@@ -695,28 +674,22 @@ struct LibraryView: View {
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: crumb)
             Spacer()
             if page != .root(.vps) {
-                HStack(spacing: 6) {
-                    if !store.resolvedPairs.isEmpty, let session = currentSession(split: split) {
-                        linkedNavigation(from: session)
-                    }
-                    HeaderIconButton(action: refresh) { refreshGlyph }
-                        .keyboardShortcut("r").disabled(refreshDisabled)
-                        .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
-                }
+                HeaderIconButton(action: refresh) { refreshGlyph }
+                    .keyboardShortcut("r").disabled(refreshDisabled)
+                    .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
             }
         }
         .animation(reduceMotion ? nil : AppMotion.interactive, value: store.canGoBack)
         .padding(.leading, leadingInset)
         .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2)
-        .frame(height: store.isFullScreen ? headerHeight : 2 * windowControlsCenterY)
-        .frame(height: headerHeight, alignment: .top)
+        .frame(height: headerHeight)
     }
 
     private func columns(windowWidth: CGFloat) -> some View {
         let activeRailWidth = sidebar ? railWidth : compactRailWidth
         let detailWidth = max(0, windowWidth - activeRailWidth - 0.5)
         let headerLeading: CGFloat = sidebar
-            ? 20
+            ? DetailLayout.pageInset
             : max(16, collapsedToggleLeading + toggleWidth + 12 - (compactRailWidth + 0.5))
 
         return HStack(spacing: 0) {
@@ -747,7 +720,7 @@ struct LibraryView: View {
                 .background(sidebar ? Color.clear : Surface.canvas)
 
             VStack(spacing: 0) {
-                topHeaderBar(leadingInset: headerLeading, split: detailWidth >= DesignTokens.splitDetailBreakpoint)
+                topHeaderBar(leadingInset: headerLeading)
                 Hairline()
                 detailPane(width: detailWidth)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -762,7 +735,7 @@ struct LibraryView: View {
     var body: some View {
         GeometryReader { window in columns(windowWidth: window.size.width) }
         .overlay(alignment: .topLeading) {
-            sidebarToggle.offset(x: sidebar ? railWidth - 12 - toggleWidth : collapsedToggleLeading)
+            sidebarToggle.offset(x: sidebar ? railWidth - DetailLayout.trailingControlCenter - toggleWidth / 2 : collapsedToggleLeading)
         }
         .background(Surface.rail)
         .onChange(of: store.workspace.vpn, initial: true) { _, value in vps.vpn = value }

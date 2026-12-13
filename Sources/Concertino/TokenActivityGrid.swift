@@ -112,14 +112,9 @@ private struct ActivityCalendar: View {
     private var controls: some View {
         HStack(spacing: 1) {
             ForEach(ActivityMode.allCases, id: \.self) { option in
-                let selected = option == mode
-                Button { select(option) } label: {
-                    Text(lang.text(option.title))
-                        .font(.callout.weight(selected ? .semibold : .regular))
-                        .foregroundStyle(selected ? Color.primary : Color.secondary)
+                ChartModeButton(title: lang.text(option.title), selected: option == mode) {
+                    select(option)
                 }
-                .buttonStyle(InlineActionStyle(inset: 6))
-                .accessibilityAddTraits(selected ? .isSelected : [])
                 .help(lang.text(option.description))
             }
             if lastPage > 0 {

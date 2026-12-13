@@ -23,11 +23,33 @@ import SystemConfiguration
     }
 
     private static func layout(_ defaults: UserDefaults) throws {
+        for y: CGFloat in [18, 20, 22.5, 24, 26] {
+            try expect(DetailLayout.titleBarHeight(controlsCenterY: y, fullScreen: false) == y * 2,
+                       "Window controls should sit halfway between the top edge and divider")
+        }
+        try expect(DetailLayout.titleBarHeight(controlsCenterY: 0, fullScreen: false) == 40 &&
+                   DetailLayout.titleBarHeight(controlsCenterY: 24, fullScreen: true) == 40,
+                   "Hidden native controls must leave a usable title bar")
         var prefs = WorkspacePreferences.load(from: defaults)
         func presentation(_ agents: [Agent], servers: Bool = false) -> WorkspaceLayout {
             WorkspaceLayout(preferences: prefs, agents: agents, hasProjects: !agents.isEmpty, hasServers: servers)
         }
         let empty = presentation([])
+        try expect(!empty.items.contains(.accountLimits) && !empty.shows(.accountLimits, on: .overview),
+                   "An old or new workspace must not assume consent to read account limits")
+        var limitsOnly = prefs
+        limitsOnly.readGeminiLimits = true
+        let separate = WorkspaceLayout(preferences: limitsOnly, agents: [], hasProjects: false, hasServers: false)
+        try expect(separate.shows(.accountLimits, on: .overview) && !separate.shows(.accountLimits, on: .sidebar)
+                   && !separate.shows(.appActivity, on: .overview),
+                   "An account limits setting must not opt in to Time or Sessions")
+        var timeOnly = WorkspacePreferences()
+        timeOnly.disabledAgents = Set(Agent.allCases)
+        timeOnly.recordedApps = [.antigravity]
+        let timeLayout = WorkspaceLayout(preferences: timeOnly, agents: [], hasProjects: false, hasServers: false)
+        try expect(timeLayout.hasEntry(for: .appActivity) && !timeLayout.shows(.activity, on: .overview)
+                   && !timeLayout.hasEntry(for: .profile(.antigravity)) && !empty.hasEntry(for: .appActivity),
+                   "Time and Sessions must be independent, even for the same app")
         try expect(empty.agents(on: .sidebar).isEmpty && empty.networks(on: .sidebar) == [.ip, .vpn] &&
                    !empty.shows(.activity, on: .overview) && !empty.shows(.chats, on: .sidebar),
                    "A new Mac should show network tools without dummy agents or a server")
@@ -147,6 +169,15 @@ import SystemConfiguration
     }
 
     private static func foreground(_ defaults: UserDefaults) throws {
+        try expect(PersonalApp.host("com.openai.codex") == .chatGPT &&
+                   PersonalApp.host("com.openai.chat") == .chatGPT &&
+                   PersonalApp.host("com.openai.chat.helper") == nil, "ChatGPT hosts share a single Time row")
+        for language in AppLanguage.allCases {
+            for compact in [false, true] {
+                try expect(language.duration(7253, compact: compact) == language.duration(7260, compact: compact),
+                           "A reading over an hour must round to minutes and omit seconds")
+            }
+        }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
         let midnight = calendar.date(from: DateComponents(year: 2026, month: 12, day: 13))!
@@ -167,20 +198,76 @@ import SystemConfiguration
         move(.muse, 3610, false)
         move(nil, 7210, false)
         try expect(counter.history[.muse]?[20261213]?.seconds == 12, "A clock jump was billed as foreground time")
-        counter.trim(at: midnight.addingTimeInterval(6 * 86400), calendar: calendar)
+        let hourEnd = midnight.addingTimeInterval(3 * 3600)
+        counter.trim(at: hourEnd, calendar: calendar)
+        let hours = AppActivityPeriod(counter.recent, enabled: [.muse, .gemini], range: .hours, now: hourEnd, calendar: calendar)
+        try expect(hours.dates.count == 30 && hours.dates[0] == midnight.addingTimeInterval(-7200) &&
+                   hours.total(.muse) == AppActivityDay(seconds: 27, switches: 1) &&
+                   hours.total(on: midnight) == AppActivityDay(seconds: 22, switches: 1) &&
+                   hours.total() == AppActivityDay(seconds: 42, switches: 2),
+                   "Ten-minute bars lost or repeated a switch, midnight boundary or suspended interval")
+        let localClock = Calendar.current.date(bySettingHour: 14, minute: 2, second: 0, of: midnight)!
+        try expect(AppLanguage.allCases.allSatisfy { $0.timeTick(localClock) == "14:02" },
+                   "Time axis dropped a leading zero or the afternoon hour")
+        let point = ForegroundCounter.minute(midnight)
+        var minuteCounter = ForegroundCounter()
+        minuteCounter.move(to: .muse, at: midnight.addingTimeInterval(49), activation: true, calendar: calendar)
+        minuteCounter.move(to: nil, at: midnight.addingTimeInterval(64), activation: true, calendar: calendar)
+        let end = midnight.addingTimeInterval(301 * 60 + 28)
+        minuteCounter.recent[.gemini] = [point + 300: .init(seconds: 7), point + 301: .init(seconds: 12)]
+        minuteCounter.trim(at: end, calendar: calendar)
+        let recent = AppActivityPeriod(minuteCounter.recent, enabled: [.muse, .gemini], range: .hours, now: end, calendar: calendar)
+        try expect(minuteCounter.recent[.muse]?[point] == nil &&
+                   recent.total(.muse) == .init(seconds: 4) && recent.total(.gemini) == .init(seconds: 7) &&
+                   recent.end == midnight.addingTimeInterval(301 * 60),
+                   "The 5-hour view must exclude an expired minute and an incomplete minute")
+        counter.trim(at: calendar.date(byAdding: .day, value: 29, to: midnight)!, calendar: calendar)
         try expect(counter.history[.muse]?[20261212] == nil && counter.history[.muse]?[20261213] != nil,
-                   "Retention must use seven calendar days")
+                   "Retention must use 30 calendar days across the year boundary")
+        try expect(counter.recent.isEmpty, "Minute records survived past the five-hour window")
         let now = AppActivityDay.key(Date(), calendar: .current)
         let saved: ForegroundCounter.History = [.gemini: [now: AppActivityDay(seconds: 15, switches: 1)]]
         defaults.set(try JSONEncoder().encode(saved), forKey: "personalAppActivity.v1")
+        let minuteHistory: ForegroundCounter.History = [.gemini: [ForegroundCounter.minute(Date()) - 1: .init(seconds: 15)]]
+        defaults.set(try JSONEncoder().encode(minuteHistory), forKey: "personalAppMinutes.v1")
         let monitor = AppActivityMonitor(defaults: defaults)
+        try expect(monitor.recent == minuteHistory, "Restart lost the last five hours")
         try expect(monitor.history == saved && !monitor.observing, "Loading daily totals must not start observation")
+        let sample: ForegroundCounter.History = [
+            .chatGPT: [20261206: AppActivityDay(seconds: 300, switches: 7),
+                       20261207: AppActivityDay(seconds: 5, switches: 0),
+                       20261208: AppActivityDay(),
+                       20261212: AppActivityDay(seconds: 8, switches: 2),
+                       20261213: AppActivityDay(seconds: 0, switches: 1)],
+            .antigravity: [20261213: AppActivityDay(seconds: 7, switches: 1)],
+            .gemini: [20261213: AppActivityDay(seconds: 900, switches: 10)]
+        ]
+        let week = AppActivityPeriod(sample, enabled: [.chatGPT, .antigravity], range: .week, now: midnight, calendar: calendar)
+        let month = AppActivityPeriod(sample, enabled: [.chatGPT, .antigravity], range: .month, now: midnight, calendar: calendar)
+        try expect(month.dates.count == 30 && month.total() == .init(seconds: 320, switches: 11) &&
+                   month.activeDays(.chatGPT) == 4 && month.total(.gemini) == AppActivityDay(),
+                   "30-day totals did not include the eighth day or leaked disabled time")
+        var dst = Calendar(identifier: .gregorian)
+        dst.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let march = dst.date(from: DateComponents(year: 2026, month: 3, day: 20, hour: 16))!
+        let spring = AppActivityPeriod([:], enabled: [], range: .month, now: march, calendar: dst)
+        try expect(Set(spring.dates).count == 30 && spring.dates.allSatisfy { dst.startOfDay(for: $0) == $0 } &&
+                   spring.end.timeIntervalSince(spring.dates[0]) == (29 * 24 - 1) * 3600,
+                   "A DST change shifted a local time bar")
+        try expect(PersonalApp(rawValue: "com.openai.codex") == .chatGPT && week.apps == [.chatGPT, .antigravity] &&
+                   week.dates.count == 7 && week.dates.last == midnight && week.activeDays(.chatGPT) == 3 &&
+                   week.total(.chatGPT) == AppActivityDay(seconds: 13, switches: 3) &&
+                   week.total() == AppActivityDay(seconds: 20, switches: 4) &&
+                   week.total(on: midnight) == AppActivityDay(seconds: 7, switches: 2) &&
+                   week.total(.gemini) == AppActivityDay(),
+                   "Time must count the shared ChatGPT host once and exclude disabled apps and expired days")
         let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: monitor.today)!
         monitor.checkpoint(at: tomorrow)
-        try expect(monitor.today == tomorrow && monitor.history == saved && !monitor.observing,
+        try expect(monitor.today == tomorrow && monitor.history == saved && monitor.recent.isEmpty && !monitor.observing,
                    "An idle midnight left yesterday's counters under Today")
         monitor.clear()
-        try expect(AppActivityMonitor(defaults: defaults).history.isEmpty, "Cleared app totals survived relaunch")
+        try expect(AppActivityMonitor(defaults: defaults).history.isEmpty && defaults.data(forKey: "personalAppMinutes.v1") == nil,
+                   "Cleared app totals survived relaunch")
     }
 
     private static func vpn(_ home: URL) async throws {

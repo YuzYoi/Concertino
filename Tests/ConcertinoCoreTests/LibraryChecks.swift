@@ -911,7 +911,10 @@ private enum LibraryChecks {
         let bothWindows = #"{"type":"token_count","rate_limits":{"primary":{"window_minutes":300,"used_percent":0},"secondary":{"window_minutes":10080,"used_percent":18}}}"#
         let weekStart = TokenActivity.lastSevenDays(through: now)[0]
         let cutoff = Int(weekStart.timeIntervalSince(now))
-        let log = [meter(cutoff - 1, total: 100, last: 100), meter(cutoff, total: 160, last: 60),
+        let priceStart = Calendar.current.date(byAdding: .day, value: -29, to: Calendar.current.startOfDay(for: now))!
+        let priceCutoff = Int(priceStart.timeIntervalSince(now))
+        let log = [meter(priceCutoff - 1, total: 10, last: 10), meter(priceCutoff, total: 50, last: 40),
+                   meter(cutoff - 1, total: 100, last: 50), meter(cutoff, total: 160, last: 60),
                    meter(-18000, total: 180, last: 20), meter(-3600, total: 205, last: 25),
                    meter(-3500, total: 205, last: 25), line(-3450, bothWindows), line(-3400, limits),
                    line(-3300, #"{"type":"user_message","message":"question"}"#),
@@ -925,7 +928,7 @@ private enum LibraryChecks {
             CREATE TABLE project_roots (project_id TEXT,path TEXT,position INTEGER);
             INSERT INTO projects VALUES ('registered');
             INSERT INTO project_roots VALUES ('registered',\(sqlString(alias.path)),0);
-            INSERT INTO threads VALUES ('\(one)','Codex sample',\(sqlString(alias.path)),\(sqlNow-800000),\(sqlNow),\(sqlString(rollout.path)),'cli');
+            INSERT INTO threads VALUES ('\(one)','Codex sample',\(sqlString(alias.path)),\(sqlNow + priceCutoff - 60),\(sqlNow),\(sqlString(rollout.path)),'cli');
             """)
         let projectsDir = home.appendingPathComponent(".gemini/config/projects")
         try fm.createDirectory(at: projectsDir, withIntermediateDirectories: true)
@@ -1072,8 +1075,8 @@ private enum LibraryChecks {
         guard let cp = library.profiles[.codex], let ap = library.profiles[.antigravity] else { throw CheckFailed("two profiles") }
         try check(cp.tokens(since: now.addingTimeInterval(-18000), through: now) == 25, "duplicate counters and exact boundary")
         try check(cp.tokens(since: weekStart, through: now, includingStart: true) == 105 &&
-                  cp.recordedWeekTokens == 105 && cp.apiEstimate.unpricedTokens == 105 && cp.hourlyTokens.reduce(0, +) == 105,
-                  "activity, projects and pricing include the first midnight and exclude the prior second and future events")
+                  cp.recordedWeekTokens == 105 && cp.apiEstimate.unpricedTokens == 195 && cp.hourlyTokens.reduce(0, +) == 105,
+                  "pricing includes 30 local dates, weekly charts include seven, neither includes the prior second or future")
         try check(cp.quotas.count == 1 && cp.quotas[0].minutes == 10080 && cp.quotas[0].usedPercent == 19, "weekly primary is weekly")
         try check(ap.events.count == 1 && ap.events[0].tokens == 155, "model request duplication and token components")
         try check(ap.quotas.isEmpty && ap.available, "tokens do not imply quota")
@@ -1094,7 +1097,8 @@ private enum LibraryChecks {
                   "reject invalid links and offsets without substituting another agent's session")
         let antigravityDays = await scanner.tokenActivity(for: .antigravity, in: library)
         let earlyDay = Calendar.current.startOfDay(for: weekStart.addingTimeInterval(-1))
-        try check(codexDays.tokens[earlyDay] == 100 && codexDays.tokens.values.reduce(0, +) == 205,
+        try check(codexDays.tokens[earlyDay] == 50 && codexDays.tokens[priceStart] == 40 &&
+                  codexDays.tokens.values.reduce(0, +) == 205,
                   "calendar includes usage before the seven-day cutoff, skips future events and repeated counters")
         try check(antigravityDays.tokens.values.reduce(0, +) == 155 && !antigravityDays.isLoading,
                   "deduplicate Antigravity requests when aggregating by day")
@@ -2136,9 +2140,9 @@ private enum LibraryChecks {
             let messages = try LocalIndex.messages(for: session)
             let week = profile.tokens(since: TokenActivity.lastSevenDays(through: library.refreshed)[0],
                                       through: library.refreshed, includingStart: true)
-            try check(week == profile.recordedWeekTokens &&
-                      week == profile.apiEstimate.lines.map(\.tokens).reduce(0, +) + profile.apiEstimate.unpricedTokens,
-                      "all local usage and pricing buckets agree")
+            let pricedWindow = profile.apiEstimate.lines.map(\.tokens).reduce(0, +) + profile.apiEstimate.unpricedTokens
+            try check(week == profile.recordedWeekTokens && week <= pricedWindow,
+                      "monthly price coverage includes the weekly usage")
             let today = profile.tokens(since: Calendar.current.startOfDay(for: library.refreshed),
                                        through: library.refreshed, includingStart: true)
             print("\(agent.rawValue): \(profile.sessions) conversations, \(profile.events.count) usage events, today=\(today), 7d=\(week), quota windows=\(profile.quotas.map(\.minutes)), transcript messages=\(messages.count), warnings=\(profile.issues.count)")

@@ -128,9 +128,12 @@ enum AppLanguage: String, CaseIterable {
         let value = Double(tokens) / Double(total) * 100
         return value > 0 && value < 1 ? "<" + percent(1) : percent(value)
     }
-    func duration(_ seconds: TimeInterval) -> String {
-        Duration.seconds(max(0, seconds)).formatted(.units(allowed: [.hours, .minutes, .seconds],
-                                                         width: .abbreviated, maximumUnitCount: 2).locale(locale))
+    func duration(_ seconds: TimeInterval, compact: Bool = false) -> String {
+        // Always use adjacent units. Avoid a seconds suffix after whole hours.
+        let value = max(0, seconds.rounded())
+        let units: Set<Duration.UnitsFormatStyle.Unit> = value >= 3600 ? [.hours, .minutes] : [.minutes, .seconds]
+        return Duration.seconds(value).formatted(
+            .units(allowed: units, width: compact ? .narrow : .abbreviated, maximumUnitCount: 2).locale(locale))
     }
     func quotaWindow(_ minutes: Int) -> String {
         switch minutes {
