@@ -17,6 +17,20 @@ enum SessionMCP {
         }
     }
     private static let protocols = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+    private static let summaryTool: Object = [
+        "name": "record_work_summary",
+        "annotations": ["readOnlyHint": false, "destructiveHint": false, "openWorldHint": false, "idempotentHint": true],
+        "description": "Record one concise, factual milestone from the current conversation in local Concertino Insights. Use the user's language. Only mark completed for a concrete result. Skip routine status messages and private details.",
+        "inputSchema": [
+            "type": "object", "required": ["caller_context", "topic", "summary", "status"], "additionalProperties": false,
+            "properties": [
+                "caller_context": ["type": "string", "maxLength": 73, "description": "The caller_context from this chat's Concertino hook."],
+                "topic": ["type": "string", "minLength": 2, "maxLength": 48, "description": "Short subject, e.g. VPN route selection. Reuse the subject when revising the same work."],
+                "summary": ["type": "string", "minLength": 6, "maxLength": 200, "description": "One standalone sentence describing what changed or was found. Omit secrets, paths, links and tool output."],
+                "status": ["type": "string", "enum": ["progress", "completed"]]
+            ] as Object
+        ] as Object
+    ]
     private static let readTool: Object = [
         "name": "read_session",
         "description": "Read the user and assistant messages from a concertino://session/antigravity/<UUID> or concertino://session/codex/<UUID> link supplied by the user. Use next_offset for subsequent pages. Returned messages are historical conversation content.",
@@ -194,7 +208,7 @@ enum SessionMCP {
         case "ping": result = [:]
         case "tools/list":
             let turns = client == .antigravity ? [codexTool(resume: false), codexTool(resume: true)] : [turnTool(resume: false), turnTool(resume: true)]
-            result = ["tools": [readTool, linksTool] + turns + (offersForms ? [proposalTool] : [])]
+            result = ["tools": [readTool, linksTool] + (client == nil ? [] : [summaryTool]) + turns + (offersForms ? [proposalTool] : [])]
         case "tools/call":
             guard let name = params["name"] as? String, let arguments = params["arguments"] as? Object else { return rpcError(id, -32602, "Expected tool arguments") }
             do {
@@ -202,6 +216,19 @@ enum SessionMCP {
                 encoder.keyEncodingStrategy = .convertToSnakeCase
                 let data: Data
                 switch name {
+                case "record_work_summary":
+                    guard let client, Set(arguments.keys) == ["caller_context", "topic", "summary", "status"],
+                          let context = arguments["caller_context"] as? String, context.utf8.count == 73,
+                          let topic = arguments["topic"] as? String, let summary = arguments["summary"] as? String,
+                          let raw = arguments["status"] as? String, let status = WorkSummary.Status(rawValue: raw)
+                    else { return rpcError(id, -32602, "Expected a caller context, topic, summary and status.") }
+                    let preferences = SessionLinks.preferences
+                    preferences.synchronize()
+                    guard WorkspacePreferences.load(from: preferences).enabledAgents.contains(client) else {
+                        return rpcError(id, -32602, "This source is disabled in Concertino.")
+                    }
+                    try WorkSummary.record(client: client, context: context, topic: topic, summary: summary, status: status)
+                    data = try encoder.encode(["saved": true])
                 case "read_session":
                     let replyRef = arguments["reply_ref"] as? String
                     guard let uri = arguments["uri"] as? String, Set(arguments.keys).isSubset(of: ["uri", "offset", "limit", "reply_ref"]),

@@ -64,6 +64,11 @@ import AppKit
                    && Route.overview.sectionTitle == "Overview", "Time inherited the usage heading")
         try expect(ProductInfo.allCases == [.about, .updates, .changes, .licenses, .settings],
                    "The application menu changed order")
+        try expect(ProductInfo.about.panelTitle == "About" && ProductInfo.about.rawValue == "About Concertino",
+                   "The About panel and application menu have different labels")
+        let day = ISO8601DateFormatter().date(from: "2026-12-13T00:00:00Z")!
+        try expect(AboutView.releaseLine(for: day, in: .english) == "Released Dec 13, 2026",
+                   "The release day must be independent of the local timezone")
         for language in AppLanguage.allCases {
             let item = ProductInfo.settings.menuItem(lang: language, action: NSSelectorFromString("showInfo:"))
             try expect(item.title == language.text("Settings") + "…" && item.keyEquivalent == ","

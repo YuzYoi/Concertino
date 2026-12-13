@@ -165,14 +165,14 @@ struct ProfileView: View {
                 }
 
                 // Center the group between header and footer, keeping both rings on one baseline.
-                HStack(alignment: .top, spacing: 10) {
+                HStack(alignment: .top, spacing: 16) {
                     ForEach(windows, id: \.self) { minutes in
                         let quota = displayed.first { $0.minutes == minutes }
                         let outlook = quota.map { store.forecast($0, for: agent, at: now) }
-                        VStack(spacing: 10) {
+                        VStack(spacing: 6) {
                             QuotaRingTile(
                                 label: lang.quotaWindow(minutes), quota: quota, tint: tint, now: now,
-                                cached: cached, outlook: outlook, diameter: 60, lineWidth: 6.5, labelSpacing: 9
+                                cached: cached, outlook: outlook, diameter: 60, lineWidth: 6.5, labelSpacing: 11
                             )
                             if let quota, let outlook {
                                 QuotaOutlook(quota: quota, now: now, outlook: outlook)
@@ -182,8 +182,7 @@ struct ProfileView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.top, twoColumns ? 9 : 19)
-                .padding(.bottom, twoColumns ? 6 : 16)
+                .padding(.vertical, twoColumns ? 8 : 18)
 
                 if let latest = displayed.max(by: { $0.observed < $1.observed }) {
                     let recorded = displayed.allSatisfy { $0.hasEnded(at: now) || $0.isLastKnown(at: now, cached: cached) }

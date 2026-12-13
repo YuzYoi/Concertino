@@ -29,7 +29,7 @@ struct InsightsView: View {
     }
 
     var body: some View {
-        let request = Request(revision: store.libraryRevision, date: store.library.refreshed,
+        let request = Request(revision: store.libraryRevision, date: store.insightsAsOf,
                               agents: Set(store.detectedAgents), visible: store.contentVisible)
         Group {
             if let report = report ?? store.recentInsights, report.agents == request.agents {
@@ -50,21 +50,26 @@ struct InsightsView: View {
             }
             let start = TokenActivity.lastSevenDays(through: request.date)[0]
             let preview = report == nil || report?.agents != request.agents
-            let (history, summary) = await Task.detached(priority: .userInitiated) {
+            let (history, written, summary) = await Task.detached(priority: .userInitiated) {
                 let loops = request.agents.count > 1
                     ? AgentTurnMonitor.snapshot(now: request.date, limit: Insights.historyLimit + 1, since: start) : []
                 // Show the indexed timeline immediately while older replies are decoded.
-                return (loops, preview ? Insights(library: library, agents: request.agents, loops: loops) : nil)
+                let written = WorkSummary.read(agents: request.agents, during: start...request.date).map(SessionReply.init)
+                return (loops, written, preview ? Insights(library: library, agents: request.agents, loops: loops,
+                                                          replies: written, asOf: request.date) : nil)
             }.value
-            guard !Task.isCancelled, reader === store.historyReader, store.libraryRevision == request.revision else { return }
+            guard !Task.isCancelled, reader === store.historyReader, store.libraryRevision == request.revision,
+                  store.insightsAsOf == request.date else { return }
             if let summary { readingReplies = true; report = summary }
             let replies = await reader.read(library.sessions, agents: request.agents, during: start...request.date,
                                             includeProgress: true)
-            guard !Task.isCancelled, reader === store.historyReader, store.libraryRevision == request.revision else { return }
+            guard !Task.isCancelled, reader === store.historyReader, store.libraryRevision == request.revision,
+                  store.insightsAsOf == request.date else { return }
             let result = await Task.detached(priority: .utility) {
-                Insights(library: library, agents: request.agents, loops: history, replies: replies)
+                Insights(library: library, agents: request.agents, loops: history, replies: replies + written, asOf: request.date)
             }.value
-            guard !Task.isCancelled, reader === store.historyReader, store.libraryRevision == request.revision else { return }
+            guard !Task.isCancelled, reader === store.historyReader, store.libraryRevision == request.revision,
+                  store.insightsAsOf == request.date else { return }
             readingReplies = false
             store.recentInsights = result
             report = result
@@ -195,7 +200,10 @@ struct InsightsPage: View {
                     Text(verbatim: store.insightDay.map { lang.usageDates($0...$0) } ?? period)
                 }.fixedSize()
             } else {
-                Text(verbatim: period).foregroundStyle(.secondary).fixedSize()
+                HStack(spacing: 10) {
+                    Text(lang.text("Completed work")).font(.body.weight(.medium)).foregroundStyle(.primary)
+                    Text(verbatim: period).foregroundStyle(.secondary)
+                }.fixedSize()
             }
             Spacer(minLength: 0)
             Menu {
@@ -344,17 +352,26 @@ private struct InsightEventRow: View {
         }
     }
 
-    private var labels: (String, String) {
-        let name = sessionID.flatMap { store.sessionsByID[$0]?.title }
+    private var labels: (String, String?) {
+        let name = SessionReply.meaningfulTitle(sessionID.flatMap { store.sessionsByID[$0]?.title })
         switch event.detail {
         case .session(let activity):
-            return (name ?? lang.text("Session"), activity.summary(through: event.time, in: lang))
+            let topic = activity.reply?.topic ?? name
+            if let reply = activity.reply {
+                if let topic, reply.preview != topic { return (topic, reply.preview) }
+                return (reply.preview, nil)
+            }
+            return (topic ?? event.project.map { store.insightTitle($0, in: lang) } ?? activity.agent.name, nil)
         case let .handoff(from, to, phase, _):
             return (lang.text("Handoffs") + " · " + phase.label(in: lang), name ?? "\(from.name) → \(to.name)")
         case .network(let kind):
             switch kind {
             case let .sites(failed, slow):
-                return (lang.text("HTTPS response time"), lang.text("%@ failed · %@ delayed", String(failed), String(slow)))
+                let issues = [
+                    failed == 0 ? nil : failed == 1 ? lang.text("One site did not respond.") : lang.text("%@ sites did not respond.", lang.number(failed)),
+                    slow == 0 ? nil : slow == 1 ? lang.text("One site responded slowly.") : lang.text("%@ sites responded slowly.", lang.number(slow))
+                ]
+                return (lang.text("HTTPS response time"), issues.compactMap { $0 }.joined(separator: " "))
             case let .load(down, up):
                 return (lang.text("Slower under load"), lang.text(down && up ? "Both directions" : down ? "Download" : "Upload"))
             case .switched: return (lang.text("VPN route"), lang.text("Switched"))
@@ -365,13 +382,23 @@ private struct InsightEventRow: View {
         }
     }
 
-    @ViewBuilder private var origin: some View {
+    @ViewBuilder private func origin(title: String) -> some View {
         HStack(spacing: 6) {
             switch event.detail {
             case .session(let entry):
+                if let from = entry.handedOffBy {
+                    AgentIcon(agent: from, size: 14).accessibilityLabel(from.name)
+                    Image(systemName: "arrow.right").font(.caption2)
+                }
                 PersonalAppIcon(app: entry.agent == .codex ? .chatGPT : .antigravity).frame(width: 16, height: 16)
                     .accessibilityLabel(entry.agent.name).help(entry.agent.name)
-                if store.insightProject != nil { Text(verbatim: entry.agent.name) }
+                if entry.reply == nil {
+                    Text(verbatim: entry.agent.name)
+                    if event.time.timeIntervalSince(entry.start) >= 60 {
+                        let clock = Date.FormatStyle.dateTime.hour().minute().locale(lang.locale)
+                        Text(verbatim: entry.start.formatted(clock) + " – " + event.time.formatted(clock))
+                    }
+                } else if store.insightProject != nil { Text(verbatim: entry.agent.name) }
             case .handoff(let from, let to, _, _):
                 AgentIcon(agent: from, size: 14)
                 Image(systemName: "arrow.right").font(.caption2)
@@ -380,7 +407,7 @@ private struct InsightEventRow: View {
                 Image(systemName: "waveform.path.ecg").foregroundStyle(kind.issue ? Color.orange : .secondary)
                 Text(lang.text("Network"))
             }
-            if let project = event.project, store.insightProject == nil {
+            if let project = event.project, store.insightProject == nil, store.insightTitle(project, in: lang) != title {
                 Text(verbatim: store.insightTitle(project, in: lang)).lineLimit(1).truncationMode(.middle)
             }
         }.font(.subheadline).foregroundStyle(.secondary)
@@ -417,12 +444,14 @@ private struct InsightEventRow: View {
                     Circle().fill(Color.secondary.opacity(0.72)).frame(width: 6, height: 6).padding(.top, 6)
                 }.accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
-                Text(verbatim: title).font(.body.weight(.medium)).lineLimit(2)
+                Text(verbatim: title).font(.body.weight(.medium)).lineLimit(summary == nil ? 3 : 2).help(title)
                     .frame(minHeight: 18, alignment: .leading)
-                Text(verbatim: summary).font(.body).foregroundStyle(.secondary)
-                    .lineSpacing(2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                    .help(summary)
-                origin
+                if let summary {
+                    Text(verbatim: summary).font(.body).foregroundStyle(.secondary)
+                        .lineSpacing(2).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                        .help(summary)
+                }
+                origin(title: title)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.bottom, last ? 0 : 22)

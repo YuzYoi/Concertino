@@ -78,6 +78,8 @@ final class AppStore: ObservableObject {
     private(set) var libraryRevision = 0
     private(set) var historyReader = SessionHistory()
     var recentInsights: Insights?
+    @Published private(set) var lastWorkSummary = Date.distantPast
+    var insightsAsOf: Date { max(library.refreshed, lastWorkSummary) }
     var pendingInsightReply: SessionReply?
     @Published var sessionFilters: [Route: SessionFilter] = [:]
     @Published var sessionSearches: [Route: String] = [:]
@@ -140,7 +142,7 @@ final class AppStore: ObservableObject {
     @Published private(set) var refreshingCodexQuota = false
     @Published private(set) var codexQuotaRefreshFailed = false
     private var codexQuotaFailedAt: Date?
-    private var codexReport: CodexQuotaReport?
+    @Published private(set) var codexReport: CodexQuotaReport?
     private var quotaTrends = QuotaTrends()
     private let codexHome: URL
     private var lastQuotaAttempt: ContinuousClock.Instant?
@@ -159,6 +161,7 @@ final class AppStore: ObservableObject {
     private var toastTask: Task<Void, Never>?
     private var rescanPending = false
     private var linkObserver: AnyCancellable?
+    private var summaryObserver: AnyCancellable?
     private let defaults: UserDefaults
     private let linkPreferences: SessionLinkPreferences
 
@@ -182,6 +185,11 @@ final class AppStore: ObservableObject {
         })
         savedAntigravityQuotas = Quota.savedAntigravityReadings(in: defaults)
         geminiReport = defaults.data(forKey: Self.geminiReportKey).flatMap { try? JSONDecoder().decode([Quota].self, from: $0) }
+        summaryObserver = DistributedNotificationCenter.default().publisher(for: WorkSummary.didChange)
+            .receive(on: RunLoop.main).sink { [weak self] _ in
+                self?.recentInsights = nil
+                self?.lastWorkSummary = Date()
+            }
         linkObserver = DistributedNotificationCenter.default().publisher(for: SessionLinks.didChange)
             .receive(on: RunLoop.main).sink { [weak self] _ in
                 self?.readSessionLinks()
@@ -480,9 +488,19 @@ final class AppStore: ObservableObject {
         }
     }
 
-    func refreshFromUserAction(quotas: Set<Agent> = Set(Agent.allCases)) {
-        let quotas = quotas.intersection(workspace.enabledAgents)
+    func refreshFromUserAction(quotas: Set<Agent>) {
         refreshLocalRecords()
+        refreshQuotas(quotas)
+    }
+
+    // The status item shares live quota readings with the window. It never
+    // invalidates the session index, navigation state or the history cache.
+    func refreshMenuQuotas() {
+        refreshQuotas(Set(detectedAgents))
+    }
+
+    private func refreshQuotas(_ agents: Set<Agent>) {
+        let quotas = agents.intersection(workspace.enabledAgents)
         if quotas.contains(.antigravity) { refreshGeminiQuota() }
         guard quotas.contains(.codex), !refreshingCodexQuota else { return }
         refreshingCodexQuota = true
@@ -494,12 +512,18 @@ final class AppStore: ObservableObject {
             }.value
             guard generation == sourceGeneration else { return }
             if let report {
-                codexReport = report
-                report.apply(to: &library)
+                acceptQuotaReport(report)
             }
             codexQuotaRefreshFailed = report == nil
             codexQuotaFailedAt = report == nil ? Date() : nil
         }
+    }
+
+    func acceptQuotaReport(_ report: CodexQuotaReport) {
+        guard workspace.enabledAgents.contains(.codex),
+              let readings = report.readings(over: library.profiles[.codex]) else { return }
+        codexReport = report
+        quotaTrends.record(readings, for: .codex)
     }
 
     private func refreshGeminiQuota() {
@@ -518,7 +542,9 @@ final class AppStore: ObservableObject {
                 if let data = try? JSONEncoder().encode(report) { defaults.set(data, forKey: Self.geminiReportKey) }
             }
             geminiReportIsLive = report != nil
-            combinedUsage = CombinedUsage(library, agents: detectedAgents)
+            if combinedUsage.entries.map(\.id) != detectedAgents {
+                combinedUsage = CombinedUsage(library, agents: detectedAgents)
+            }
         }
     }
     func applyLayout(_ layout: WorkspaceLayout) {
@@ -911,12 +937,15 @@ final class AppStore: ObservableObject {
                              schedule: pattern?.timeZone == TimeZone.current ? pattern : nil)
     }
 
-    func readings(for agent: Agent, at date: Date, in snapshot: Library? = nil) -> [Quota] {
+    func readings(for agent: Agent, at date: Date, in snapshot: (Library, CodexQuotaReport?)? = nil) -> [Quota] {
         guard !workspace.disabledAgents.contains(agent) else { return [] }
         var latest: [String: Quota] = [:]
-        var recorded = (snapshot ?? library).profiles[agent]?.quotas
-            ?? (snapshot == nil ? startupUsage?.entries.first(where: { $0.id == agent })?.quotas : nil) ?? []
-        if agent == .antigravity {
+        let (source, report) = snapshot ?? (library, codexReport)
+        let profile = source.profiles[agent]
+        var recorded = profile?.quotas ?? startupUsage?.entries.first(where: { $0.id == agent })?.quotas ?? []
+        if agent == .codex, let current = report?.readings(over: profile) {
+            recorded = current
+        } else if agent == .antigravity {
             recorded = (geminiReport ?? (recorded + savedAntigravityQuotas)).filter {
                 Quota.isGeminiGroup($0.group) && [300, 10080].contains($0.minutes)
             }

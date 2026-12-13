@@ -42,7 +42,8 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 let directory = support.appendingPathComponent(domain).appendingPathComponent("DeliveredLinks", isDirectory: true)
                 result = (try? SessionLinkHook.response(agent: agent, input: FileHandle.standardInput.readDataToEndOfFile(),
                     preferences: SessionLinks.preferences, deliveryDirectory: directory,
-                    callerDirectory: directory.deletingLastPathComponent().appendingPathComponent("CallerContexts"))) ?? [:]
+                    callerDirectory: directory.deletingLastPathComponent().appendingPathComponent("CallerContexts"),
+                    recordWork: WorkspacePreferences.load(from: SessionLinks.preferences).enabledAgents.contains(agent))) ?? [:]
             }
             let data = (try? JSONSerialization.data(withJSONObject: result)) ?? Data("{}".utf8)
             FileHandle.standardOutput.write(data + Data([10]))
@@ -243,11 +244,22 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let cleanup = vps.advisor.shutdown() else { return .terminateNow }
+        Task {
+            await cleanup.value
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         store.appActivity.configure([])
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
     }
-    func applicationDidBecomeActive(_ notification: Notification) { store.refreshLocalRecords(ifOlderThan: 45) }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if store.libraryVisible { store.refreshLocalRecords(ifOlderThan: 45) }
+    }
     @objc private func showInfo(_ sender: NSMenuItem) {
         guard let page = sender.representedObject as? ProductInfo else { return }
         store.openProductPage(page)

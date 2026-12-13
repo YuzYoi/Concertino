@@ -7,6 +7,8 @@ enum ProductInfo: String, CaseIterable {
     case licenses = "Open Source Licenses"
     case settings = "Settings"
 
+    var panelTitle: String { self == .about ? "About" : rawValue }
+
     @MainActor func menuItem(lang: AppLanguage, action: Selector) -> NSMenuItem {
         let item = NSMenuItem(title: lang.text(rawValue) + (self == .settings ? "…" : ""),
                               action: action, keyEquivalent: self == .settings ? "," : "")
@@ -49,7 +51,7 @@ struct ProductPanel: View {
                 VStack(alignment: .leading, spacing: 14) {
                     if page != .updates {
                         HStack {
-                            Text(lang.text(page.rawValue)).font(AppTypography.dialogTitle)
+                            Text(lang.text(page.panelTitle)).font(AppTypography.dialogTitle)
                                 .accessibilityAddTraits(.isHeader)
                             Spacer()
                             closeButton
@@ -109,10 +111,10 @@ private struct ProductInfoView: View {
             VStack(alignment: .leading, spacing: 14) {
                 versionLabel
                 Hairline()
-                change("Insights", "Filter your timeline by project and review the week’s outcomes.")
+                change("Insights", "See work summaries on the timeline and completed work by project.")
                 change("Remaining quota", "Forecasts account for your usual work hours.")
                 change("IP", "Inspect first requests and follow-ups. Check responsiveness while downloading or uploading.")
-                change("VPN", "Compare two routes, verify a switch and undo it later.")
+                change("VPN", "Compare routes or switch automatically after two consistent checks.")
                 change("VPS", "Compare reliable routes for downloads, uploads or both.")
             }
             .fixedSize(horizontal: false, vertical: true)

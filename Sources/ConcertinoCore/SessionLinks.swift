@@ -132,7 +132,8 @@ public enum SessionLinks {
 
 public enum SessionLinkHook {
     public static func response(agent: Agent, input: Data, preferences: UserDefaults,
-                                deliveryDirectory: URL, callerDirectory: URL? = nil) throws -> [String: Any] {
+                                deliveryDirectory: URL, callerDirectory: URL? = nil,
+                                recordWork: Bool = false) throws -> [String: Any] {
         guard let event = try JSONSerialization.jsonObject(with: input) as? [String: Any],
               let raw = event[agent == .codex ? "session_id" : "conversationId"] as? String,
               let uuid = UUID(uuidString: raw)?.uuidString.lowercased() else { return [:] }
@@ -154,6 +155,9 @@ public enum SessionLinkHook {
                                                                      contexts: callerDirectory)
             identity = "Your Concertino session is \(uri). For user-requested \(target) turns, use caller_context \(key)."
                 + "\n" + IndependentReview.guidance(for: agent, proposal: proposal)
+            if recordWork {
+                identity? += "\nIf record_work_summary is available, use this caller_context once for a meaningful milestone in this chat. Write a short topic and one factual sentence in the user's language. Reserve completed for concrete outcomes. Skip routine updates, private details and read-only reviews."
+            }
         }
         var snapshot = try encoder.encode(references)
         if agent == .antigravity, let identity { snapshot += Data(identity.utf8) }

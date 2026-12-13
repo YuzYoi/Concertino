@@ -43,7 +43,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
                     row.representedObject = agent.rawValue
                     if agent == .codex && minutes == 300 {
                         // @Published delivers the incoming library before AppStore.library is replaced.
-                        store.$library.map { [store] snapshot in
+                        store.$library.combineLatest(store.$codexReport).map { [store] snapshot in
                             store.readings(for: .codex, at: Date(), in: snapshot)
                                 .contains { $0.minutes == minutes && $0.displayGroup == group }
                         }
@@ -63,7 +63,9 @@ final class UsageMenu: NSObject, NSMenuDelegate {
             menu.addItem(.separator())
         }
         menu.addItem(withTitle: lang.text("Open Concertino"), action: #selector(openWindow), keyEquivalent: "1").target = self
-        menu.addItem(withTitle: lang.text("Refresh"), action: #selector(refresh), keyEquivalent: "r").target = self
+        let refresh = menu.addItem(withTitle: lang.text("Refresh"), action: #selector(self.refresh), keyEquivalent: "r")
+        refresh.target = self
+        refresh.isEnabled = !store.detectedAgents.isEmpty
         menu.addItem(.separator())
         menu.addItem(withTitle: lang.text("Quit Concertino"), action: #selector(quit), keyEquivalent: "q").target = self
     }
@@ -80,8 +82,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
-        store.refreshLocalRecords(ifOlderThan: 30)
-        store.refreshGeminiQuotaIfStale(maxAge: 60)
+        if store.detectedAgents.contains(.antigravity) { store.refreshGeminiQuotaIfStale(maxAge: 60) }
     }
 
     func menuDidClose(_ menu: NSMenu) {
@@ -91,7 +92,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
 
     @objc private func openAgent(_ item: NSMenuItem) { open((item.representedObject as? String).flatMap(Agent.init(rawValue:))) }
     @objc private func openWindow() { open(nil) }
-    @objc private func refresh() { store.refreshFromUserAction() }
+    @objc private func refresh() { store.refreshMenuQuotas() }
     @objc private func quit() { NSApp.terminate(nil) }
 }
 

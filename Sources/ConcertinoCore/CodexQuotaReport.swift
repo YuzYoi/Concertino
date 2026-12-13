@@ -41,9 +41,14 @@ public struct CodexQuotaReport: Sendable {
         self.windows = windows
     }
 
+    public func readings(over profile: Profile?) -> [Quota]? {
+        guard observed >= (profile?.quotaReportDate ?? .distantPast) else { return nil }
+        return windows
+    }
+
     public func apply(to library: inout Library) {
-        guard var profile = library.profiles[.codex], observed >= (profile.quotaReportDate ?? .distantPast) else { return }
-        profile.quotas = windows
+        guard var profile = library.profiles[.codex], let readings = readings(over: profile) else { return }
+        profile.quotas = readings
         profile.quotaReportDate = observed
         library.profiles[.codex] = profile
     }
