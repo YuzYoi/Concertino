@@ -35,7 +35,7 @@ struct LayoutSettings: View {
                             Color.clear.frame(width: 84, height: 1)
                         }
                     }
-                }.frame(minHeight: 21)
+                }.frame(minHeight: 26)
             }
             Divider()
             Text(lang.text("Hiding an item keeps its data. Manage scanning in Data sources."))
@@ -53,10 +53,17 @@ struct SourceSettings: View {
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var monitor: AppActivityMonitor
     @ViewState private var clearing = false
+    let compact: Bool
+
+    private var sectionDivider: some View {
+        Divider().padding(.vertical, compact ? 10 : 14)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 0) {
             Text(lang.text("Sessions")).font(AppTypography.sectionTitle)
+                .frame(minHeight: 22)
+                .padding(.bottom, 4)
             ForEach(Agent.allCases, id: \.self) { agent in
                 row(agent.name, status: store.detectedAgents.contains(agent) ? lang.text("Detected") : nil,
                     enabled: enabled(agent)) {
@@ -64,12 +71,14 @@ struct SourceSettings: View {
                 }
             }
             Text(lang.text("Turning off scans leaves MCP settings unchanged."))
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(.callout).foregroundStyle(.secondary)
+                .lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 4)
             let apps = PersonalApp.allCases.filter {
                 store.workspace.recordedApps.contains($0) || monitor.history[$0] != nil || $0.installation != nil
             }
             if !apps.isEmpty {
-                Divider()
+                sectionDivider
                 HStack {
                     Text(lang.text("Time")).font(AppTypography.sectionTitle)
                     Spacer()
@@ -83,6 +92,8 @@ struct SourceSettings: View {
                             }
                     }
                 }
+                .frame(minHeight: 22)
+                .padding(.bottom, 4)
                 ForEach(apps, id: \.self) { app in
                     let installed = app.installation != nil
                     let enabled = Binding(get: { store.workspace.recordedApps.contains(app) }, set: { active in
@@ -94,7 +105,7 @@ struct SourceSettings: View {
                     .disabled(!installed && !enabled.wrappedValue)
                 }
             }
-            Divider()
+            sectionDivider
             VPNSourcePicker()
         }
     }
@@ -114,7 +125,7 @@ struct SourceSettings: View {
                 .foregroundStyle(.secondary).font(.callout)
             Toggle("", isOn: enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 .accessibilityLabel(name)
-        }.frame(minHeight: 24)
+        }.frame(minHeight: compact ? 36 : 40)
     }
 }
 
@@ -156,6 +167,7 @@ struct VPNSourcePicker: View {
     private func title(_ source: VPNSource) -> String { source == .mihomo ? "Mihomo" : lang.text(source.rawValue) }
 
     private func note(_ key: String) -> some View {
-        Text(lang.text(key)).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        Text(lang.text(key)).font(.callout).foregroundStyle(.secondary)
+            .lineSpacing(2).fixedSize(horizontal: false, vertical: true)
     }
 }

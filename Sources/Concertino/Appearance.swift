@@ -56,23 +56,30 @@ struct SettingsView: View {
                 selection: $store.settingsTab, modes: SettingsTab.allCases,
                 label: lang.text("Settings"), symbol: nil, title: { lang.text($0.rawValue) }
             )
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    switch store.settingsTab {
-                    case .general: general
-                    case .layout:
-                        LayoutSettings(layout: store.layout(hasServers: hasServers))
-                        Button(lang.text("Reset layout")) { store.workspace.resetLayout() }
-                            .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
-                            .padding(.top, 12)
-                    case .sources: SourceSettings()
-                    }
+            GeometryReader { space in
+                ScrollView {
+                    form(compact: space.size.height < 430)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.trailing, 14).padding(.vertical, 3)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.trailing, 14).padding(.vertical, 3)
+                .scrollIndicatorsFlash(onAppear: true)
+                .id(store.settingsTab)
+                .padding(.trailing, -14)
             }
-            .id(store.settingsTab)
-            .padding(.trailing, -14)
+        }
+    }
+
+    @ViewBuilder
+    private func form(compact: Bool) -> some View {
+        switch store.settingsTab {
+        case .general: general
+        case .layout:
+            VStack(alignment: .leading, spacing: 12) {
+                LayoutSettings(layout: store.layout(hasServers: hasServers))
+                Button(lang.text("Reset layout")) { store.workspace.resetLayout() }
+                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
+            }
+        case .sources: SourceSettings(compact: compact)
         }
     }
 

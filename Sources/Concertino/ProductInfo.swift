@@ -38,7 +38,7 @@ struct ProductPanel: View {
     var body: some View {
         GeometryReader { bounds in
             let width = max(0, min(idealWidth, bounds.size.width - 48))
-            let limit = max(0, bounds.size.height - 56)
+            let limit = max(0, bounds.size.height - (page == .settings ? 36 : 56))
             let shape = RoundedRectangle(cornerRadius: page == .updates ? 26 : 18, style: .continuous)
             ZStack {
                 Color.black.opacity(scheme == .dark ? 0.40 : 0.17)
@@ -77,7 +77,7 @@ struct ProductPanel: View {
     private func panelHeight(limit: CGFloat) -> CGFloat? {
         switch page {
         case .licenses: min(572, limit)
-        case .settings: min(526, limit)
+        case .settings: min(580, limit)
         case .updates, .changes: nil
         }
     }
