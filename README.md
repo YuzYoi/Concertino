@@ -1,6 +1,6 @@
 # Concertino
 
-Concertino is a macOS menu bar app for tracking Codex and Google Antigravity usage, finding past work, coordinating reviews and diagnosing network issues.
+Concertino is an AI workspace manager for macOS. From the menu bar, you can pick up past work, coordinate agents, track AI usage and app activity, and diagnose network issues.
 
 ## Features
 
@@ -24,7 +24,7 @@ Browse both agents’ chats by folder or open **Standalone** for sessions outsid
 
 ### Insights
 
-**Timeline** groups the last seven days of work by date. Filter by project or event type to find sessions, handoffs and network checks. Session entries can include an excerpt from a final reply, token usage and an estimated API cost in USD. Open an entry to return to its conversation.
+**Timeline** groups the last seven days of work by date. Filter by project or event type to find sessions, handoffs and network checks. Each stretch of work in a session shows a reply excerpt, a progress message or the recorded activity times, alongside token usage and estimated API cost in USD when available. A new entry starts after more than 20 minutes of inactivity or at midnight. Open an entry to return to its conversation.
 
 **Weekly review** collects reported outcomes from completed replies. Concertino extracts these locally when you open Insights. They reflect what the agents reported and can be checked against the original replies.
 

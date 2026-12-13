@@ -612,7 +612,6 @@
 "Collapse" = "折りたたむ";
 "Expand" = "展開";
 "No API price for this interval." = "この時間帯の API 料金は不明です。";
-"Session tokens and estimated API cost in USD for this 10-minute interval." = "この 10 分間のセッションのトークン数と API 料金の概算（米ドル）。";
 "No completed work found in this week’s replies." = "今週の返信にはまだ成果の記録がありません。";
 "%@ ms faster · %@ wins" = "%@ ms 短縮 · %@ 回優位";
 "Inconsistent gains or a stall. Keep this route." = "改善が不安定か応答が停滞したため、現在の経路を推奨します。";
@@ -662,3 +661,6 @@
 "Local Mihomo Unix socket path" = "ローカルの Mihomo Unix ソケットのパス";
 "macOS may omit app-managed tunnels." = "アプリ独自のトンネルは macOS に表示されない場合があります。";
 "Forecasts account for your usual work hours." = "普段の作業時間帯を考慮して残りの利用枠を予測します。";
+"%@ activity from %@ to %@" = "%@ の記録　%@ 〜 %@";
+"Session updated in %@" = "%@ のセッションが更新されました";
+"Tokens and estimated API cost in USD for this activity." = "この間のトークン数と API 料金の概算（米ドル）。";

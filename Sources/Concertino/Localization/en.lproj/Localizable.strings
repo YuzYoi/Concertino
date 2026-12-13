@@ -612,7 +612,6 @@
 "Collapse" = "Collapse";
 "Expand" = "Expand";
 "No API price for this interval." = "No API price for this interval.";
-"Session tokens and estimated API cost in USD for this 10-minute interval." = "Session tokens and estimated API cost in USD for this 10-minute interval.";
 "No completed work found in this week’s replies." = "No completed work found in this week’s replies.";
 "%@ ms faster · %@ wins" = "%@ ms faster · %@ wins";
 "Inconsistent gains or a stall. Keep this route." = "Inconsistent gains or a stall. Keep this route.";
@@ -662,3 +661,6 @@
 "Local Mihomo Unix socket path" = "Local Mihomo Unix socket path";
 "macOS may omit app-managed tunnels." = "macOS may omit app-managed tunnels.";
 "Forecasts account for your usual work hours." = "Forecasts account for your usual work hours.";
+"%@ activity from %@ to %@" = "%@ activity from %@ to %@";
+"Session updated in %@" = "Session updated in %@";
+"Tokens and estimated API cost in USD for this activity." = "Tokens and estimated API cost in USD for this activity.";
