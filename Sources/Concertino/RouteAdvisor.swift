@@ -1,7 +1,7 @@
 import SwiftUI
 import ConcertinoCore
 
-/// Consent applies to one named pair, target and run. Nothing here is persisted.
+/// Owned by VPSStore, outside the lifetime of the VPN page and library window.
 @MainActor @Observable final class RouteAdvisor {
     enum Phase { case idle, loading, screening, measuring, applying, undoing }
     private(set) var phase = Phase.idle
@@ -12,42 +12,105 @@ import ConcertinoCore
     private(set) var undo: RouteComparison?
     private(set) var message: String?
     private(set) var round = 0
-    private(set) var screened = 0
+    private(set) var automatic = false
+    private(set) var nextCheck: Date?
+    private(set) var monitor: RouteMonitor
     var groupName = "" { didSet { if groupName != oldValue { resetPair() } } }
-    var candidate = "" { didSet { if candidate != oldValue { clearResult() } } }
-    var target = RouteTarget.cloudflare { didSet { if target != oldValue { clearResult() } } }
+    var candidate = "" { didSet { if candidate != oldValue { scopeChanged() } } }
+    var target = RouteTarget.cloudflare { didSet { if target != oldValue { scopeChanged() } } }
     var group: RouteSelector? { groups.first { $0.name == groupName } }
     var choices: [String] { group.map { value in value.routes.filter { $0 != value.selected } } ?? [] }
     var busy: Bool { phase != .idle }
+    var committing: Bool { phase == .applying || phase == .undoing }
     private var controller: (any RouteController)?
     private var work: Task<Void, Never>?
+    private var timer: Task<Void, Never>?
+    private var checkDue = false
     private var source: VPNPreferences?
     private var pendingSourceReset = false
+    private var terminating = false
+
+    init(timing: RouteMonitor.Timing = .init()) { monitor = RouteMonitor(timing: timing) }
 
     private func clearResult() {
         comparison = nil
         verification = nil
-        screened = 0
         message = nil
+    }
+
+    private func scopeChanged() {
+        if automatic && !committing { stopAutomatic() }
+        clearResult()
     }
 
     private func resetPair() {
         candidate = choices.count == 1 ? choices[0] : ""
-        clearResult()
+        scopeChanged()
+    }
+
+    private func cancelTimer() {
+        timer?.cancel()
+        timer = nil
+        nextCheck = nil
+        checkDue = false
+    }
+
+    @discardableResult
+    func startAutomatic() -> Task<Void, Never>? {
+        guard !terminating, !automatic, !busy, controller != nil, !choices.isEmpty,
+              candidate.isEmpty || choices.contains(candidate) else { return nil }
+        monitor.reset()
+        automatic = true
+        return compare()
+    }
+
+    func stopAutomatic() {
+        guard automatic else { return }
+        stopAfterChange()
+        // Cancel even during the preflight read. After a write has begun the
+        // controller finishes verification or rollback in a protected task.
+        if phase == .applying { work?.cancel() }
+        cancelRead()
+    }
+
+    private func scheduleCheck() {
+        guard automatic, !terminating, !busy else { return }
+        let delay = monitor.retryInterval
+        nextCheck = Date().addingTimeInterval(delay)
+        timer = Task(priority: .utility) { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard !Task.isCancelled, let self, self.automatic else { return }
+            self.timer = nil
+            self.nextCheck = nil
+            if self.busy { self.checkDue = true }
+            else { self.compare() }
+        }
     }
 
     func cancelRead() {
-        guard phase == .loading || phase == .measuring || phase == .screening else { return }
+        // Dismissing a page can only cancel a foreground diagnostic.
+        guard !automatic, busy, !committing else { return }
         work?.cancel()
         end()
+    }
+
+    func shutdown() -> Task<Void, Never>? {
+        terminating = true
+        stopAutomatic()
+        cancelRead()
+        if phase == .applying { work?.cancel() }
+        return committing ? work : nil
     }
 
     func updateSource(_ preferences: VPNPreferences) {
         guard source != preferences else { return }
         source = preferences
+        stopAutomatic()
         cancelRead()
-        if busy { pendingSourceReset = true }
-        else { reset() }
+        if committing {
+            if phase == .applying { work?.cancel() }
+            pendingSourceReset = true
+        } else { reset() }
     }
 
     private func reset() {
@@ -63,77 +126,119 @@ import ConcertinoCore
         phase = .idle
         work = nil
         if pendingSourceReset { reset() }
+        if automatic && checkDue { compare() }
+        else if automatic && timer == nil { scheduleCheck() }
     }
 
     func load(_ preferences: VPNPreferences) {
-        guard !busy, preferences.source != .system else { return }
+        guard !terminating, !busy, preferences.source != .system else { return }
         updateSource(preferences)
         phase = .loading
-        clearResult()
         work = Task {
-            let automatic = preferences.source == .automatic
-            let path = automatic ? await VPSDiagnostics.routeProfileRevision(VPSStore.vergeProbe, after: nil).controllerSocket
+            let discover = preferences.source == .automatic
+            let path = discover ? await VPSDiagnostics.routeProfileRevision(VPSStore.vergeProbe, after: nil).controllerSocket
                 : preferences.customPath
-            let local = MihomoController.local(configured: path, automatic: automatic)
+            guard !Task.isCancelled else { return }
+            let local = MihomoController.local(configured: path, automatic: discover)
             let catalog = try? await local?.selectors()
             guard !Task.isCancelled else { return }
-            if let local, let catalog, !catalog.isEmpty {
-                if local != controller as? MihomoController { undo = nil }
-                configure(local, groups: catalog)
+            if let local, let catalog {
+                acceptCatalog(local, groups: catalog, sameSource: local == controller as? MihomoController)
             } else {
-                groups = []
-                if catalog != nil {
-                    message = "Choose a manual Mihomo group with at least two proxy nodes."
-                } else {
-                    message = automatic ? "No compatible local controller detected." :
-                        "Cannot read this socket. Check the path and client settings."
+                if local == nil || local != controller as? MihomoController {
+                    stopAfterChange()
+                    reset()
                 }
+                message = discover ? "No compatible local controller detected." :
+                    "Cannot read this socket. Check the path and client settings."
             }
             end()
         }
     }
 
+    /// A normal refresh keeps the selection, samples, and original timer.
+    /// A new socket, a manual switch or a membership change invalidates consent.
+    func acceptCatalog(_ local: any RouteController, groups catalog: [RouteSelector], sameSource: Bool) {
+        if sameSource, let group, catalog.contains(group) {
+            groups = catalog
+            message = nil
+        } else {
+            let wasMonitoring = automatic
+            if !sameSource { undo = nil }
+            configure(local, groups: catalog)
+            if wasMonitoring { message = "Routes changed. Auto-switch is off." }
+        }
+        if catalog.isEmpty { message = "Choose a manual Mihomo group with at least two proxy nodes." }
+    }
+
     func configure(_ controller: any RouteController, groups: [RouteSelector]) {
+        stopAfterChange()
         self.controller = controller
         self.groups = groups
         if group == nil { groupName = groups.first?.name ?? "" }
         resetPair()
     }
 
+    private func stopAfterChange() {
+        automatic = false
+        cancelTimer()
+        monitor.reset()
+    }
+
     @discardableResult
-    func compare(applyIfFaster: Bool) -> Task<Void, Never>? {
-        guard !busy, let controller, let group, !choices.isEmpty else { return nil }
-        let requested = candidate, service = target
-        guard requested.isEmpty ? !applyIfFaster : choices.contains(requested) else { return nil }
-        clearResult()
+    func compare() -> Task<Void, Never>? {
+        guard !terminating, !busy, let controller, let group, !choices.isEmpty else { return nil }
+        let selected = candidate, service = target
+        let requested = automatic ? monitor.contender ?? selected : selected
+        guard requested.isEmpty || choices.contains(requested) else { return nil }
+        cancelTimer()
+        message = nil
         phase = requested.isEmpty ? .screening : .measuring
         round = 0
-        work = Task {
+        work = Task(priority: automatic ? .utility : .userInitiated) {
             do {
                 let route: String
                 if requested.isEmpty {
-                    route = try await RouteComparison.shortlistWinner(using: controller, group: group, target: service)
+                    route = try await RouteComparison.shortlistWinner(using: controller, group: group, target: service,
+                                                                       pass: automatic ? monitor.pass : 0)
                     try Task.checkCancellation()
-                    candidate = route
-                    screened = group.shortlist.count
                     phase = .measuring
                 } else {
                     route = requested
                 }
+                let start = ContinuousClock.now
                 let result = try await RouteComparison.measure(using: controller, group: group, candidate: route,
                                                                target: service) { [weak self] value in
                     await self?.showProgress(value)
                 }
                 guard !Task.isCancelled else { return }
-                guard self.group == group, route == candidate, target == service else { end(); return }
+                guard self.group == group, candidate == selected, target == service else { end(); return }
                 comparison = result
-                if applyIfFaster, result.outcome == .trial {
+                verification = nil
+                if automatic, monitor.consider(result, started: start) {
                     await apply(result, controller: controller)
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                message = error as? RouteComparison.Failure == .insufficient ? "No candidate passed both sites." :
-                    "The group changed or is unavailable. Reload the routes."
+                clearResult()
+                if let local = controller as? MihomoController, !local.isCurrent {
+                    stopAfterChange()
+                    reset()
+                    message = "No compatible local controller detected."
+                } else if error as? RouteComparison.Failure == .changed {
+                    let wasMonitoring = automatic
+                    stopAfterChange()
+                    let updated = try? await controller.selectors()
+                    guard !Task.isCancelled else { return }
+                    configure(controller, groups: updated ?? [])
+                    undo = nil
+                    message = wasMonitoring ? "Routes changed. Auto-switch is off." :
+                        "The group changed or is unavailable. Reload the routes."
+                } else {
+                    if automatic { monitor.missed() }
+                    message = error as? RouteComparison.Failure == .insufficient ? "No candidate passed both sites." :
+                        "The group changed or is unavailable. Reload the routes."
+                }
             }
             end()
         }
@@ -146,7 +251,9 @@ import ConcertinoCore
 
     @discardableResult
     func applyConfirmed() -> Task<Void, Never>? {
-        guard !busy, let result = comparison, let controller, result.outcome == .trial else { return nil }
+        guard !terminating, !automatic, !busy, let result = comparison, let controller, result.outcome == .trial,
+              result.group == group, result.target == target, candidate.isEmpty || result.candidate == candidate,
+              result.isFresh(at: Date()) else { return nil }
         phase = .applying
         work = Task {
             await apply(result, controller: controller)
@@ -158,42 +265,37 @@ import ConcertinoCore
     private func apply(_ result: RouteComparison, controller: any RouteController) async {
         phase = .applying
         do {
-            switch try await result.apply(using: controller) {
+            let change = try await result.apply(using: controller)
+            monitor.hold()
+            clearResult()
+            switch change {
             case .verified(let confirmed):
+                // Verification already read the complete selector after its last
+                // probe. Preserve that evidence even if the user just turned off.
                 undo = result
-                if let latest = try? await controller.selectors(),
-                   let current = latest.first(where: { $0.name == result.group.name }),
-                   current.selected == result.candidate, current.routes == result.group.routes {
-                    configure(controller, groups: latest)
-                    candidate = result.group.selected
-                } else {
-                    groups = []
-                    comparison = nil
-                    message = "Could not confirm the active route. Check your proxy client."
-                    return
-                }
-                comparison = nil
+                groups = groups.map { $0 == result.group ? result.group.selecting(result.candidate) : $0 }
+                if !candidate.isEmpty { candidate = result.group.selected }
                 verification = confirmed
                 journal.add(.switched)
-                message = nil
             case .restored:
-                comparison = nil
                 message = "Could not confirm the gain. Original route is active."
             case .uncertain:
-                comparison = nil
+                stopAfterChange()
                 undo = result
                 groups = []
                 message = "Couldn’t verify the rollback. Check the route in your proxy app."
             }
         } catch {
-            comparison = nil
-            message = "Comparison expired or group changed. Reload and compare again."
+            stopAfterChange()
+            clearResult()
+            if !Task.isCancelled { message = "Comparison expired or group changed. Reload and compare again." }
         }
     }
 
     @discardableResult
     func restore() -> Task<Void, Never>? {
-        guard !busy, let undo, let controller else { return nil }
+        guard !terminating, !busy, let undo, let controller else { return nil }
+        stopAutomatic()
         phase = .undoing
         work = Task {
             do {
@@ -201,6 +303,7 @@ import ConcertinoCore
                 self.undo = nil
                 let latest = (try? await controller.selectors()) ?? []
                 configure(controller, groups: latest)
+                monitor.hold()
                 journal.add(.restored)
                 message = "Original route restored."
             } catch {

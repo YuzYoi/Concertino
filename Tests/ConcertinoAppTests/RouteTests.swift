@@ -8,24 +8,34 @@ enum RouteChecks {
     static let manual = RouteSelector(name: "Work", selected: "A", routes: ["A", "B", "C"])
 
     private actor Mock: RouteController {
-        enum Mode { case stable, lostGain, takeover, writeTimeout, partial, blocked }
+        enum Mode { case stable, lostGain, takeover, writeTimeout, partial, blocked, slowWrite, slowPreflight, pauseDuringCheck }
         var current = manual
         var reads: [String] = []
         var targets: [RouteTarget] = []
         var writes: [String] = []
+        var preflight = false
+        var hold = false
         let mode: Mode
         init(_ mode: Mode = .stable) { self.mode = mode }
-        func selectors() -> [RouteSelector] { [current] }
-        func select(_ route: String, in group: String) throws {
+        func selectors() async -> [RouteSelector] {
+            if mode == .slowPreflight && reads.count == 56 && writes.isEmpty {
+                if preflight { hold = true; try? await Task.sleep(for: .seconds(2)) }
+                preflight = true
+            }
+            return [current]
+        }
+        func select(_ route: String, in group: String) async throws {
             try expect(group == current.name && current.routes.contains(route), "A different group was modified")
             writes.append(route)
             current = current.selecting(route)
+            if mode == .slowWrite && route == "B" { try await Task.sleep(for: .milliseconds(120)) }
             if mode == .writeTimeout && route == "B" { throw URLError(.timedOut) }
         }
         func externalEdit() { current = current.selecting("C") }
         func delay(route: String, target: RouteTarget) async -> Int? {
             reads.append(route)
             targets.append(target)
+            if mode == .pauseDuringCheck && reads.count <= 2 { try? await Task.sleep(for: .milliseconds(60)) }
             if mode == .blocked { try? await Task.sleep(for: .seconds(2)) }
             if mode == .partial && reads.count == 1 { return nil }
             if !writes.isEmpty {
@@ -74,12 +84,12 @@ enum RouteChecks {
                    !test([25, 30, 35], now).isFresh(at: now.addingTimeInterval(-1)), "Invalid comparison age")
         let stable = Mock(), advisor = RouteAdvisor()
         advisor.configure(stable, groups: [manual])
-        try expect(advisor.compare(applyIfFaster: true) == nil, "Automatic screening cannot authorize a write")
-        await advisor.compare(applyIfFaster: false)?.value
+        try expect(!advisor.automatic && advisor.applyConfirmed() == nil, "Switching requires fresh evidence and consent")
+        await advisor.compare()?.value
         try expect(advisor.comparison?.outcome == .trial && !advisor.busy, "A comparison should show a recommendation")
         try expect(await stable.writes.isEmpty, "Read-only comparison must never switch")
         let reads = await stable.reads, targets = await stable.targets
-        try expect(advisor.screened == 2 && reads.count == 34 && targets.suffix(28).filter { $0 == .google }.count == 10,
+        try expect(advisor.comparison?.candidate == "B" && reads.count == 34 && targets.suffix(28).filter { $0 == .google }.count == 10,
                    "Screening results must be discarded before comparing 9 primary and 5 reference pairs")
         for i in stride(from: 6, to: reads.count, by: 2) {
             try expect(Set(reads[i...i+1]) == ["A", "B"] && targets[i] == targets[i+1],
@@ -95,7 +105,8 @@ enum RouteChecks {
             let mock = Mock(mode), view = RouteAdvisor()
             view.configure(mock, groups: [manual])
             view.candidate = "B"
-            await view.compare(applyIfFaster: true)?.value
+            await view.compare()?.value
+            await view.applyConfirmed()?.value
             let writes = await mock.writes
             switch mode {
             case .takeover:
@@ -118,12 +129,114 @@ enum RouteChecks {
         } catch RouteComparison.Failure.insufficient {}
         let blocked = Mock(.blocked)
         advisor.configure(blocked, groups: [manual])
-        let pending = advisor.compare(applyIfFaster: false)
+        let pending = advisor.compare()
         advisor.updateSource(VPNPreferences(source: .system))
         await pending?.value
         try expect(!advisor.busy && advisor.groups.isEmpty, "Stop when leaving a data source")
         try expect(await blocked.writes.isEmpty, "Cancellation cannot write to the controller")
+        try expect(test([70, 70, 70, 70, 70, 72, 296, 294, 295]).outcome == .variable,
+                   "Six fast readings masked a weak last third")
+        let sliding = (0...big.routes.count).flatMap { big.shortlist(pass: $0) }
+        try expect(Set(sliding) == Set(big.routes.dropFirst()), "Rotation skipped a candidate")
+        try await monitoring()
         try transfers()
+    }
+
+    @MainActor private static func monitoring() async throws {
+        let instant = ContinuousClock.now, date = Date()
+        func good(_ seconds: Double, _ candidate: String = "B") -> RouteComparison {
+            RouteComparison(group: manual, candidate: candidate, target: .github,
+                            measuredAt: date.addingTimeInterval(seconds),
+                            rounds: Array(repeating: .init(current: 200, candidate: 50), count: 9),
+                            referenceRounds: Array(repeating: .init(current: 85, candidate: 95), count: 5))
+        }
+        var policy = RouteMonitor()
+        func consider(_ seconds: Double, _ candidate: String = "B") -> Bool {
+            let time = instant.advanced(by: .seconds(seconds))
+            return policy.consider(good(seconds, candidate), started: time, ended: time,
+                                   date: date.addingTimeInterval(seconds))
+        }
+        try expect(policy.retryInterval == 300 && !consider(0) && policy.retryInterval == 30 &&
+                   !consider(1) && !consider(32, "C") && !consider(63) && consider(94),
+                   "A single pass, a quick retry or a different candidate authorized a switch")
+        policy.hold(at: instant.advanced(by: .seconds(94)))
+        try expect(!consider(395) && !consider(696) && policy.contender == nil && !consider(1000),
+                   "Cooldown did not suppress an immediate reversal")
+        try expect(!consider(1150) && policy.contender == "B", "Confirmation cannot reuse stale evidence")
+        policy.missed()
+        try expect(!consider(1200), "A failed check did not reset the confirmation")
+        for _ in 0..<6 { policy.missed() }
+        try expect(policy.retryInterval == 1200, "Controller retries must back off with an upper bound")
+
+        let live = RouteAdvisor(timing: .init(interval: 0.25, confirmation: 0.12, cooldown: 60))
+        let stable = Mock(.pauseDuringCheck)
+        live.configure(stable, groups: [manual])
+        let checking = live.startAutomatic()
+        try expect(live.automatic && live.busy && live.compare() == nil && live.startAutomatic() == nil,
+                   "Starting the switch must schedule one and only one immediate diagnostic")
+        live.cancelRead() // The page disappeared.
+        await checking?.value
+        try expect(live.automatic && live.nextCheck != nil && live.monitor.contender == "B",
+                   "Hiding the page cancelled the scheduled confirmation")
+        try expect(await stable.writes.isEmpty, "The initial sample alone changed the proxy")
+        let next = live.nextCheck
+        live.acceptCatalog(stable, groups: [manual], sameSource: true)
+        try expect(live.nextCheck == next && live.comparison != nil, "Reload discarded evidence or changed the timer")
+        for _ in 0..<300 where live.undo == nil { try await Task.sleep(for: .milliseconds(5)) }
+        try expect(live.automatic && live.group?.selected == "B" && live.verification != nil && live.nextCheck != nil,
+                   "A second background pass should switch, verify and reschedule")
+        try expect(await stable.writes == ["B"], "An autonomous switch ran more than once")
+        await live.restore()?.value
+        try expect(!live.automatic && live.nextCheck == nil && live.group?.selected == "A", "Undo must also stop monitoring")
+        let count = await stable.reads.count
+        try await Task.sleep(for: .milliseconds(310))
+        try expect(await stable.reads.count == count, "A delayed task fired after undo")
+
+        let changed = RouteAdvisor(), external = Mock()
+        changed.configure(external, groups: [manual])
+        changed.candidate = "B"
+        await changed.startAutomatic()?.value
+        await external.externalEdit()
+        await changed.compare()?.value
+        try expect(!changed.automatic && changed.group?.selected == "C" && changed.nextCheck == nil,
+                   "A manual route change left automatic writes armed")
+        try expect(await external.writes.isEmpty, "Another client's route was overwritten")
+        let off = RouteAdvisor(), blocked = Mock(.blocked)
+        off.configure(blocked, groups: [manual])
+        let read = off.startAutomatic()
+        off.stopAutomatic()
+        await read?.value
+        try expect(!off.busy && !off.automatic && off.nextCheck == nil, "Switch off failed to cancel a read")
+        try expect(await blocked.writes.isEmpty, "A cancelled pass wrote to the controller")
+        let pending = off.startAutomatic()
+        off.updateSource(VPNPreferences(source: .system))
+        await pending?.value
+        try expect(!off.automatic && off.group == nil, "Changing data sources retained automatic consent")
+
+        for mode in [Mock.Mode.slowWrite, .slowPreflight, .lostGain, .takeover] {
+            let proxy = Mock(mode)
+            let watcher = RouteAdvisor(timing: .init(interval: 10, confirmation: 0.01, cooldown: 60))
+            watcher.configure(proxy, groups: [manual])
+            watcher.candidate = "B"
+            await watcher.startAutomatic()?.value
+            for _ in 0..<300 {
+                if mode == .slowPreflight, await proxy.hold { break }
+                if mode == .slowWrite, await !proxy.writes.isEmpty { break }
+                if (mode == .takeover || mode == .lostGain) && watcher.message != nil { break }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            let cleanup = watcher.shutdown()
+            await cleanup?.value
+            try expect(!watcher.automatic && !watcher.busy && watcher.nextCheck == nil && watcher.startAutomatic() == nil,
+                       "Shutdown left background tasks armed")
+            let writes = await proxy.writes
+            switch mode {
+            case .slowWrite: try expect(writes == ["B"] && watcher.verification != nil, "Quit interrupted a committed change")
+            case .slowPreflight: try expect(writes.isEmpty && cleanup != nil, "Quit let a preflight commit")
+            case .takeover: try expect(writes == ["B"] && watcher.groups.isEmpty, "Rollback clobbered a later selection")
+            default: try expect(writes == ["B", "A"] && watcher.undo == nil, "Failed verification did not restore the route")
+            }
+        }
     }
 
     private static func transfers() throws {

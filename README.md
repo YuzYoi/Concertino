@@ -14,7 +14,7 @@ Select the dollar amount to see the last 30 calendar days at API rates, includin
 
 ### Usage
 
-Check five-hour and weekly quotas in the menu bar. When enough local history is available, Concertino estimates when the quota might run out or how much will remain at reset. It learns each agent’s working hours and quieter days from recent activity. Quota readings determine how much has been used. With little history, the weekly card shows a daily budget.
+Check five-hour and weekly quotas in the menu bar. **Refresh** there updates only the displayed agents’ quotas. When enough local history is available, Concertino estimates when the quota might run out or how much will remain at reset. It learns each agent’s working hours and quieter days from recent activity. Quota readings determine how much has been used. With little history, the weekly card shows a daily budget.
 
 Compare projects, sessions, and models to find where your tokens went. Each agent’s breakdown separates input, cached input, and output.
 
@@ -24,9 +24,11 @@ Browse both agents’ chats by folder or open **Standalone** for sessions outsid
 
 ### Insights
 
-**Timeline** groups the last seven days of work by date. Filter by project or event type to find sessions, handoffs and network checks. Each stretch of work in a session shows a reply excerpt, a progress message or the recorded activity times, alongside token usage and estimated API cost in USD when available. A new entry starts after more than 20 minutes of inactivity or at midnight. Open an entry to return to its conversation.
+**Timeline** shows the last seven days of work. Filter by project or event type to find a conversation, handoff or network check. Each entry shows a work summary or an excerpt when available, with token usage and estimated API cost in USD. Completed handoffs appear alongside the receiving session. Entries split at milestones, at midnight, after a gap of more than 20 minutes or when a stretch would exceed 90 minutes.
 
-**Weekly review** collects reported outcomes from completed replies. Concertino extracts these locally when you open Insights. They reflect what the agents reported and can be checked against the original replies.
+**Weekly review** groups completed work by project. Select an outcome to open its source conversation. Progress messages, network checks and routine test receipts stay out of the review.
+
+With Concertino MCP and its prompt hook configured, either assistant can use `record_work_summary` to save a topic and one sentence of progress or completed work for its own session. Concertino keeps these records on this Mac and trims each agent’s history to the most recent seven calendar days and 1,024 entries on its next write. It extracts other excerpts locally from enabled sources when you visit Insights.
 
 ### Handoffs
 
@@ -40,7 +42,9 @@ The IPv4 card checks your public address while Overview is open, using IP.SB wit
 
 **VPN** shows VPN services and system proxies reported by macOS. For app traffic, use automatic Clash Verge detection or a local Mihomo Unix socket. **System only** skips app traffic queries.
 
-Compare a candidate route with the current route on a target site and a reference site. Comparisons leave the selected route in place. A switch requires confirmation, affects the entire policy group and is verified by a second test. If verification fails, Concertino tries to restore the original route.
+**Run diagnostics** compares routes on the selected site and a reference site. With automatic switching off, applying a faster route requires confirmation.
+
+**Auto-switch to a faster route** starts a check immediately, then runs in the background about every five minutes until you turn it off or quit. Switching affects every app in the selected group. Concertino requires two consistent checks at least 30 seconds apart, a median gain of at least 20% and 50 ms, and a stable reference site. It verifies each switch, tries to restore the original route if the gain disappears, and waits 15 minutes before another automatic switch. A change to the controller or selected group stops monitoring.
 
 **VPS** shows the last measured ping loss on Overview. Open a server to compare upload and download speeds across routes. Recommendations account for timeouts and variation across samples. With Clash Verge, the diagram shows one branch per app using the server and excludes direct connections. **History** keeps up to five tests per server.
 

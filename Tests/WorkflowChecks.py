@@ -355,6 +355,31 @@ def check(bundle, home):
     context = guidance.split("caller_context ")[1].split()[0].rstrip(".")
     shared = dict(env)
     del shared["CODEX_THREAD_ID"]
+    assert "record_work_summary" in guidance
+
+    def record_summary(client, data, environment=env):
+        frame = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                 "params": {"name": "record_work_summary", "arguments": data}}
+        reply = subprocess.run([exe, "--mcp"] + ([client] if client else []), input=json.dumps(frame) + "\n",
+                               text=True, capture_output=True, env=environment, cwd=project, timeout=12, check=True)
+        assert context not in reply.stdout and context not in reply.stderr
+        return json.loads(reply.stdout)
+
+    report = dict(caller_context=context, topic="Route selection",
+                  summary="Added a second test site to verify route changes.", status="completed")
+    assert "error" in record_summary(None, report)
+    assert "error" in record_summary("codex", dict(report, uri=uri))
+    assert "error" in record_summary("codex", dict(report, status="success"))
+    assert record_summary("antigravity", report)["result"]["isError"]
+    assert record_summary("codex", report, dict(env, CODEX_THREAD_ID=str(uuid.uuid4())))["result"]["isError"]
+    for environment in (env, shared):
+        response = record_summary("codex", report, environment)["result"]
+        assert json.loads(response["content"][0]["text"]) == {"saved": True}
+    work = home / "Library/Application Support" / domain / "WorkHistory" / "codex.json"
+    records = json.loads(work.read_text())
+    assert len(records) == 1 and records[0]["sessionID"] == "codex/" + owner
+    assert set(records[0]) == {"sessionID", "summary", "status", "topic", "date"}
+    assert context not in work.read_text()
     assert rpc(create, args, shared)["isError"]
     assert rpc(create, dict(args, caller_context=context), dict(env, CODEX_THREAD_ID=str(uuid.uuid4())))["isError"]
     (home / "finish").touch()

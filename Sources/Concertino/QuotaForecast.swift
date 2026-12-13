@@ -201,9 +201,7 @@ struct QuotaOutlook: View {
                 Text(verbatim: rate(forecast.sustainable, limit: true))
                     .font(.callout).foregroundStyle(.primary)
             case .projection(let forecast):
-                if forecast.usesSchedule {
-                    Text(lang.text("Based on recent work hours"))
-                } else {
+                if !forecast.usesSchedule {
                     Text(verbatim: lang.text(forecast.pace) + " · " + rate(forecast.average))
                         .foregroundStyle(forecast.provisional || forecast.depletion == nil ? Color.primary : AppPalette.coral)
                 }

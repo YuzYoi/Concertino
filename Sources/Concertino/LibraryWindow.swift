@@ -335,7 +335,6 @@ struct LibraryView: View {
     @ViewState private var sidebar = true
     @ViewState private var showProjectsPopover = false
     @ViewState private var refreshSpinStart = -TimeInterval.infinity
-    @ViewState private var vpnRevision = 0
     private var layout: WorkspaceLayout { store.layout(hasServers: !vps.servers.isEmpty) }
     private var showActiveHandoff: Bool { layout.shows(.handoffs, on: .overview) && store.hasActiveAgentLoop }
     private var canSearch: Bool { !store.detectedAgents.isEmpty &&
@@ -383,8 +382,7 @@ struct LibraryView: View {
             overviewRevision += 1
             store.refreshFromUserAction(quotas: page.quotaAgents)
         case .root(.appActivity): store.appActivity.checkpoint()
-        case .root(.vpn): vpnRevision += 1
-        case .root(.vps): return // The VPS page owns the explicit Test All command.
+        case .root(.vpn), .root(.vps): return // Each card owns its network actions.
         default: store.refreshFromUserAction(quotas: page.quotaAgents)
         }
     }
@@ -393,7 +391,7 @@ struct LibraryView: View {
         switch page {
         case .root(.ip): return ipMeasurements.checking || ipMeasurements.loadTest != nil
         case .root(.overview) where overviewIP.checking && layout.shows(.network(.ip), on: .overview): return true
-        case .root(.vps): return true
+        case .root(.vpn), .root(.vps): return true
         default:
             let agents = page.quotaAgents
             return store.loading || (agents.contains(.codex) && store.refreshingCodexQuota)
@@ -704,7 +702,7 @@ struct LibraryView: View {
                 .contentTransition(.opacity)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: crumb)
             Spacer()
-            if page != .root(.vps) {
+            if page != .root(.vpn), page != .root(.vps) {
                 HeaderIconButton(action: refresh) { refreshGlyph }
                     .keyboardShortcut("r").disabled(refreshDisabled)
                     .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
@@ -889,7 +887,7 @@ struct LibraryView: View {
         switch route {
         case .ip: NetworkIPView(measurements: ipMeasurements, revision: ipRevision, visible: store.contentVisible,
                                 servers: vps.servers, availableWidth: width)
-        case .vpn: NetworkVPNView(advisor: vps.advisor, preferences: store.workspace.vpn, visible: store.contentVisible, revision: vpnRevision)
+        case .vpn: NetworkVPNView(advisor: vps.advisor, preferences: store.workspace.vpn, visible: store.contentVisible)
         case .vps: NetworkVPSView(store: vps, traffic: vps.traffic, visible: store.contentVisible, availableWidth: width)
         case .overview: UsageOverview(availableWidth: width, overviewIP: overviewIP, revision: overviewRevision, vps: vps)
         case .appActivity: AppActivityView(monitor: store.appActivity)

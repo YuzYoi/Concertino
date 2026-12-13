@@ -21,13 +21,19 @@ public struct RouteSelector: Hashable, Sendable {
     public let routes: [String]
 
     /// Sample across the list, which is often grouped by region. Do not silently test a whole subscription.
-    public var shortlist: [String] {
+    public var shortlist: [String] { shortlist(pass: 0) }
+
+    // Walk four interleaved lanes on later passes. A long subscription gets
+    // coverage across regions without probing every node on each wake-up.
+    public func shortlist(pass: Int) -> [String] {
         let choices = routes.filter { $0 != selected }
         if choices.count <= 4 { return choices }
-        return (0..<4).map { choices[$0 * (choices.count - 1) / 3] }
+        if pass <= 0 { return (0..<4).map { choices[$0 * (choices.count - 1) / 3] } }
+        let offset = (pass - 1) % choices.count
+        return (0..<4).map { choices[($0 * choices.count / 4 + offset) % choices.count] }
     }
 
-    func selecting(_ route: String) -> Self {
+    public func selecting(_ route: String) -> Self {
         Self(name: name, selected: route, routes: routes)
     }
 }
@@ -62,7 +68,7 @@ public struct RouteComparison: Sendable {
     public struct Comparison: Sendable {
         public let current, candidate: LatencySeries
         public let wins: Int
-        let gain, noise: Int?
+        let gain, noise, lowerQuartile: Int?
         let complete: Bool
         let sharedFailure: Bool
 
@@ -77,7 +83,9 @@ public struct RouteComparison: Sendable {
             complete = pairs.count == count && gains.count == count
             sharedFailure = pairs.count >= 2 && current.sorted.isEmpty && candidate.sorted.isEmpty
             wins = gains.filter { $0 > 0 }.count
-            let center = LatencySeries.middle(gains.sorted())
+            let ordered = gains.sorted()
+            lowerQuartile = ordered.isEmpty ? nil : ordered[(ordered.count - 1) / 4]
+            let center = LatencySeries.middle(ordered)
             gain = center
             noise = center.flatMap { mid in LatencySeries.middle(gains.map { abs($0 - mid) }.sorted()) }
         }
@@ -103,9 +111,13 @@ public struct RouteComparison: Sendable {
         let threshold = max(50, Int(ceil(Double(before) * 0.20)))
         if after - before >= threshold { return .keep }
         guard before - after >= threshold, paired >= threshold else { return .similar }
-        guard main.wins >= 8, paired >= noise * 3, !main.tailWorse else { return .variable }
+        // A fast middle sample can hide a long tail of near-ties. Require
+        // seven of the nine pairs to clear at least half the target gain.
+        guard main.wins >= 8, (main.lowerQuartile ?? 0) * 2 >= threshold, paired >= noise * 3,
+              !main.tailWorse else { return .variable }
         let tolerance = max(30, baseline / 5)
-        guard max(control - baseline, -controlGain) < tolerance, !check.tailWorse else { return .referenceSlower }
+        guard max(control - baseline, -controlGain) < tolerance,
+              let floor = check.lowerQuartile, floor > -tolerance, !check.tailWorse else { return .referenceSlower }
         return .trial
     }
 
@@ -118,9 +130,9 @@ public struct RouteComparison: Sendable {
     /// Screen at most four alternatives. These readings are discarded before confirmation
     /// so a lucky result cannot qualify the winner for a switch.
     public static func shortlistWinner(using controller: any RouteController, group: RouteSelector,
-                                       target: RouteTarget) async throws -> String {
+                                       target: RouteTarget, pass: Int = 0) async throws -> String {
         guard try await controller.selectors().contains(group) else { throw Failure.changed }
-        let candidates = group.shortlist
+        let candidates = group.shortlist(pass: pass)
         guard candidates.count > 1 else {
             guard let only = candidates.first else { throw Failure.insufficient }
             return only
@@ -146,7 +158,7 @@ public struct RouteComparison: Sendable {
             }
         }
         try Task.checkCancellation()
-        guard let best else { throw Failure.insufficient }
+        guard let best, start.duration(to: .now) < .seconds(12) else { throw Failure.insufficient }
         return best.name
     }
 
@@ -167,6 +179,7 @@ public struct RouteComparison: Sendable {
             async let b = controller.delay(route: candidate, target: site)
             let pair = await Round(current: a, candidate: b)
             try Task.checkCancellation()
+            if start.duration(to: .now) >= .seconds(20) { break }
             if control { references.append(pair) } else { pairs.append(pair) }
             await progress(index + 1)
             let series = control ? references : pairs
@@ -180,7 +193,8 @@ public struct RouteComparison: Sendable {
 
     public enum Change: Sendable { case verified(RouteComparison), restored, uncertain }
 
-    /// Invoked only after the user confirms this exact comparison. Once the write begins,
+    /// Invoked for a confirmed comparison or a corroborated automatic decision.
+    /// Once the write begins,
     /// UI cancellation must not interrupt verification and restoration.
     public func apply(using controller: any RouteController) async throws -> Change {
         guard outcome == .trial, isFresh(at: Date()) else { throw Failure.insufficient }

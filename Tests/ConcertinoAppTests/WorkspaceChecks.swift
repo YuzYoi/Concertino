@@ -184,6 +184,10 @@ import SystemConfiguration
         try expect(!store.appActivity.observing && store.workspace.recordedApps.isEmpty, "Recording must be opt-in")
         store.applyScannedLibrary(await index.scan())
         try expect(store.detectedAgents.isEmpty, "Missing data was treated as an installed agent")
+        let emptyRevision = store.libraryRevision
+        store.refreshMenuQuotas()
+        try expect(!store.loading && store.libraryRevision == emptyRevision && !store.refreshingCodexQuota &&
+                   !store.refreshingGeminiQuota, "An empty menu started a scan or queried an absent provider")
         var library = Library()
         var codex = Profile()
         codex.available = true
@@ -192,6 +196,20 @@ import SystemConfiguration
         store.applyScannedLibrary(library)
         try expect(store.detectedAgents == [.codex] && !store.canCollaborate && store.combinedUsage.week.count == 17 &&
                    !store.combinedUsage.partial, "An absent provider made complete single-agent usage look partial")
+        let revision = store.libraryRevision, now = Date()
+        let report = CodexQuotaReport(reply: ["rateLimits": ["primary": ["windowDurationMins": 300, "usedPercent": 23]]],
+                                      observed: now)!
+        store.acceptQuotaReport(report)
+        try expect(store.readings(for: .codex, at: now).first?.remainingPercent == 77 &&
+                   store.libraryRevision == revision && !store.loading && store.combinedUsage.week.count == 17,
+                   "Refreshing a quota rebuilt session history or discarded usage")
+        var newer = library
+        let cleared = CodexQuotaReport(reply: ["rateLimits": ["primary": NSNull(), "secondary": NSNull()]],
+                                       observed: now.addingTimeInterval(1))!
+        cleared.apply(to: &newer)
+        store.applyScannedLibrary(newer)
+        try expect(store.readings(for: .codex, at: now.addingTimeInterval(2)).isEmpty,
+                   "An old menu reading overrode a newer quota reset")
         let cache = home.appendingPathComponent("overview.plist")
         store.combinedUsage.save(at: cache)
         try expect(CombinedUsage.saved(at: cache, allowed: [.codex])?.week.count == 17 &&

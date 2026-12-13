@@ -8,6 +8,18 @@ public struct SessionReply: Identifiable, Sendable {
     public let preview: String
     public let isProgress: Bool
     public let isOutcome: Bool
+    public let topic: String?
+    public var isSummary: Bool { topic != nil }
+
+    /// A test receipt may be useful in the timeline without being a weekly accomplishment.
+    public let isWeeklyResult: Bool
+
+    public static func meaningfulTitle(_ title: String?) -> String? {
+        guard let title = title?.trimmingCharacters(in: .whitespacesAndNewlines),
+              title.utf8.count <= 800, !Excerpt.isGenericTitle(title), Excerpt.accepts(title) else { return nil }
+        return title
+    }
+
     private let step: Int?
     private let fingerprint: String
     private let length: Int
@@ -15,6 +27,7 @@ public struct SessionReply: Identifiable, Sendable {
 
     init?(sessionID: String, date: Date, text: String, step: Int? = nil, isProgress: Bool = false) {
         guard let excerpt = Excerpt.extract(text) else { return nil }
+        topic = nil
         self.sessionID = sessionID
         self.date = date
         self.step = step
@@ -24,10 +37,25 @@ public struct SessionReply: Identifiable, Sendable {
         // fingerprint above still points at the exact, unmodified message.
         preview = excerpt.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         self.isProgress = isProgress
-        isOutcome = !isProgress && excerpt.result
+        isOutcome = !isProgress && excerpt.kind != .context
+        isWeeklyResult = !isProgress && excerpt.kind == .outcome
+    }
+
+    public init(_ item: WorkSummary) {
+        sessionID = item.sessionID
+        date = item.date
+        topic = item.topic
+        preview = item.summary
+        isProgress = item.status == .progress
+        isOutcome = !isProgress
+        isWeeklyResult = isOutcome
+        step = nil
+        fingerprint = "summary-" + ReplyReference.hash(item.topic + item.summary)
+        length = 0
     }
 
     public func messageID(in messages: [Message]) -> Int? {
+        guard !isSummary else { return nil }
         // Matching a sentence fragment or title can jump into a different turn.
         // If identical replies have no stable step ID, leave the bookmark alone.
         var match: Int?
@@ -41,7 +69,8 @@ public struct SessionReply: Identifiable, Sendable {
     }
 }
 
-private enum Excerpt {
+enum Excerpt {
+    enum Kind { case context, receipt, outcome }
     // Match actions conservatively. Never promote an unfinished status, a
     // speculative statement or a successful command copied from a code block.
     private static func matchesAny(_ patterns: [String]) -> NSRegularExpression {
@@ -57,54 +86,148 @@ private enum Excerpt {
         #"(?:実装|修正|追加|変更|削除|確認|更新|作成|完了|解決|公開|改善|復元|合格)(?:済み|しました|されました|した)"#,
         #"テスト.{0,8}(?:通過|成功)"#
     ])
-    static let uncertain = matchesAny([
+    private static let uncertain = matchesAny([
         #"[?？]"#,
-        #"\b(?:not|no|never|cannot|\w+n['’]t|failed|fails?|failing|unable|could|would|should|will|might|if|pending|partially|planning|plan to|still|but|however|unless|example|todo)\b"#,
+        #"\b(?:not|no|never|cannot|\w+n['’]t|failed|fails?|failing|unable|could|would|should|will|might|if|pending|partially|planning|plan to|still|but|however|unless|example|todo)\b"#
+    ])
+    private static let uncertainCJK = matchesAny([
         #"计划|計劃|計畫|准备|準備|建议|建議|接下来|接下來|拟|預計|预计|需要|可能|待|尚|未|没|沒"#,
         #"不(?:能|会|會|打算|确定|確定|成功|通过|通過|算|建议|建議|一致|统一|統一|对齐|對齊)|失败|失敗|还要|還要|如果|可以|我会|我會|将会|將會"#,
         #"但是|但还|但還|^例如|^示例|正在|尝试|嘗試|打算|即将|即將|才算|才能|假设|假設"#,
         #"予定|ません|ない|これから|場合|まだ|つもり|例えば"#
     ])
-    static let sensitive = try! NSRegularExpression(pattern:
-        #"(?i)://|/Users/|/home/|/private/|~[/\\]|[a-z0-9_.+-]+@[a-z0-9.-]+\.[a-z]{2,}|(?:api[_ -]?key|secret|password|passwd|credential|authorization|bearer|cookie|access[_ -]?token|私钥|私鑰|密[码碼钥鑰]|口令|凭据|憑證)|(?:sk-|gh[pousr]_|github_pat_|AIza|xox[baprs]-)[\w-]+|[a-z0-9+/=_-]{36,}|<[^>]+>|^:codex-"#)
+    // Keep alternatives with different prefixes separate so the expression engine can skip unrelated text.
+    private static let sensitive = matchesAny([
+        #"://|/(?:Users|home|private|tmp|usr|var|etc|Volumes|opt)/|~[/\\]|(?:api[_ -]?key|secret|password|passwd|credential|authorization|bearer|cookie|access[_ -]?token|私钥|私鑰|密[码碼钥鑰]|口令|凭据|憑證)|(?:sk-|gh[pousr]_|github_pat_|AIza|xox[baprs]-)[\w-]+|<[^>]+>|^:codex-"#
+    ])
     // A scope heading, file inventory or tool transcript makes a poor summary.
-    static let inventory = matchesAny([
+    private static let inventory = matchesAny([
         #"^(?:仅?只读范围|僅?唯讀範圍|僅?只讀範圍|审查范围|審查範圍|read.only scope|files? reviewed|確認範囲|対象ファイル)"#,
         #"(?:Sources|Tests|Scripts|Resources)/|\.(?:swift|tsx?|jsx?|py|rs|jsonl?|plist|toml|md|ya?ml)\b"#
     ])
     static let link = try! NSRegularExpression(pattern: #"\[([^\]\n]{1,100})\]\([^)\n]+\)"#)
     static let separator = try! NSRegularExpression(pattern: #"[。！？!?]|[.](?=\s|$)"#)
 
-    static func extract(_ source: String) -> (text: String, result: Bool)? {
+    static let genericTitle = matchesAny([
+        #"^(?:update[s]?|work|new (?:chat|session|conversation)|untitled|session|chat|continue|progress|更新|进度|進度|继续|繼續|未命名|新会话|新對話|新しいチャット|アップデート)[。.!！ ]*$"#
+    ])
+    static let filler = matchesAny([
+        #"^(?:(?:i|we)(?:['’]ve| have)? )?(?:fixed|updated|completed|verified|resolved|changed|implemented) (?:it|this|that|the rest|the above|everything|a few (?:more )?(?:things|changes|items))[\s.!]*$"#,
+        #"^(?:已|已经|已經)?(?:帮你|幫你)?(?:把|将|將)?(?:这些|這些|以上|上述|所有|剩余|其他|其余|其餘)(?:问题|問題|改动|改動|修改|细节|細節)?(?:也|都|全部|一并|一併|已|已经|已經)?(?:改好|更新|处理|處理|修复|修復|完成|改完|解决|解決)(?:了|完毕|完畢|好|完成|[。！ ])*$"#,
+        #"^(?:刚才|剛才|这次|這次|刚刚|剛剛).{0,32}(?:因为|因為|原因是|是我)"#,
+        #"^(?:另外|其他|其余|其餘|以上|这些|這些|这几|這幾|这个|這個|还有|還有)(?:几处|幾處|几点|幾點|部分|地方|项|項|都|也|已)"#,
+        #"^(?:已经|已經|已|都)?(?:完成|改好|修好|处理好|處理好|搞定|更新|调整|調整|优化|優化|同步|验证|驗證)(?:了|完毕|完畢|并|並|且|更新|同步|完成|到|你|的|本机|本機|本地|最新|版本| ✓|啦|好|也|都|[。.!！ ])*$"#,
+        #"^(?:已|已經|已经)?(?:完成并|完成並)?(?:同步|提交|推送|合并|合併)(?:到|至|了)?\s*(?:github|main|远端|遠端|远程|遠端)"#,
+        #"^(?:我|已|已经|已經|现已|現已|現在|现在|正在){0,3}(?:直接)?(?:查看|看完|阅读|讀取|读完|检查|檢查|读取).{0,56}(?:截图|截圖|离屏|離屏|张图|張圖|日志|日誌|文件列表)"#,
+        #"^(?:未执行动作|未執行動作|非破坏性检查|证据|證據|视觉证据|視覺證據|现状|現況|只读|唯讀|以下|接下来会|已按你的要求|按你的要求|我先|让我先|讓我先|我来先|本轮检修已完成|这轮检修已完成)"#,
+        #"^(?:i(?:['’]ve| have)? |we(?:['’]ve| have)? )?(?:read|opened|looked at|reviewed|checked) (?:all |the )?(?:\d+ )?(?:offscreen |attached )?(?:screenshots|files|images|logs)\b"#,
+        #"^(?:done|all done|done as requested|updated|fixed|changes made|completed|looks good|everything is ready|thanks|ok|好的|可以了|没问题|わかりました)[.!。！ ]*$"#,
+        #"^(?:plutil|git|rg|swiftc?|node|python[3]?|cd|curl|xcodebuild|make|bash|zsh)\s+(?:-|status|diff|log|test|build|run|push|commit)"#,
+        #"^(?:task|scope|summary|status|result|checks?|[一二三四]、|结论|結果|说明|注意|当前进展|下一步)[：:]?$"#
+    ])
+    private static let unsafeFormat = matchesAny([
+        #"(?:^|\s)(?:/{1,2}|[a-z]:\\)|(?:^|[\s"'`])(?:build|tmp|dist|src)/|\b(?:\d{1,3}\.){3}\d{1,3}\b"#,
+        #"[\u202A-\u202E\u2066-\u2069]|\b(?:caller_context|reply_ref|request_id|private[_ -]?key|session[_ -]?id)\b"#
+    ])
+    private static let opaqueToken = matchesAny([#"[a-z0-9+/=_-]{36,}"#])
+    private static let email = matchesAny([#"[a-z0-9_.+-]{1,64}@[a-z0-9.-]+\.[a-z]{2,}"#])
+    private static let leadIn = matchesAny([#"^(?:已完成|已經完成|已经完成|完成了|处理好了|處理好了|done|all done)[，,、]\s*"#])
+    private static let listPrefix = matchesAny([#"^\d{1,2}[.)、]\s*"#])
+    private static let priority = matchesAny([#"^[【\[](?:P[0-3]|高|中|低|严重|嚴重|high|medium|low)[】\]]\s*"#])
+    private static let finding = matchesAny([
+        #"缺少|缺失|省略|脱节|错位|截断|重叠|不一致|重复|建议|发现|確認|原因|问题在|誤り|問題"#,
+        #"\b(?:missing|overlap|truncat\w+|inconsistent|duplicates?|cause|found|identified)\b"#
+    ])
+    private static let receipt = matchesAny([
+        #"^(?:全ての|すべての)?テスト(?:が|は)?(?:成功|通過)しました[。！ ]*$"#,
+        #"^(?:github|gitlab).{0,40}(?:源码压缩包|源码归档|源碼歸檔|校验和|校驗和)"#,
+        #"^(?:已|已经|已經)?(?:完成|同步|发布|安装|部署)[，。！ ]+(?:本地|本機|本机|github|版本|提交|云端|遠端|远端|更新|构建|校验)"#,
+        #"^(?:已|已经|已經)?(?:全部)?(?:测试|測試|检查|檢查|编译|編譯|验证|驗證|构建|建置)(?:全部|均|都|已经|已)?(?:通过|通過|成功)[。！ ]*$"#,
+        #"^(?:all )?(?:\d+ )?(?:tests|checks|builds?) (?:passed|succeeded)[.! ]*$"#,
+        #"^(?:已|已经|已經|又|刚刚|剛剛|本机|本機|这轮|這輪|本次|目前|现在|現在| ){0,5}(?:更新|同步|切换|切換|升級|升级|安装|安裝|打包).{0,18}\bbuild\s*#?\d+\b"#,
+        #"^(?:已|已经|已經)?(?:完成|验证|驗證|检查|檢查|核对|核對).{0,10}(?:源码归档|安装包校验|校验和|dmg 校验)"#
+    ])
+
+    static func isGenericTitle(_ value: String) -> Bool {
+        genericTitle.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)) != nil
+    }
+
+    static func isFiller(_ value: String) -> Bool {
+        let range = NSRange(value.startIndex..., in: value)
+        return filler.firstMatch(in: value, range: range) != nil
+    }
+
+    static func isReceipt(_ value: String) -> Bool {
+        receipt.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)) != nil
+    }
+
+    static func accepts(_ value: String) -> Bool {
+        let range = NSRange(value.startIndex..., in: value)
+        guard !value.isEmpty, value.rangeOfCharacter(from: .controlCharacters) == nil,
+              !value.contains("`"), !value.contains("**"), !value.contains("\u{2028}"), !value.contains("\u{2029}") else { return false }
+        return (!value.utf8.contains(UInt8(ascii: "@")) || email.firstMatch(in: value, range: range) == nil) &&
+            unsafeFormat.firstMatch(in: value, range: range) == nil &&
+            inventory.firstMatch(in: value, range: range) == nil &&
+            (value.utf8.count < 36 || opaqueToken.firstMatch(in: value, range: range) == nil) &&
+            sensitive.firstMatch(in: value, range: range) == nil
+    }
+
+    /// Keep a complete, specific sentence from public assistant text. A scope
+    /// preamble, a numbered list or an isolated "done" is not a work result.
+    static func extract(_ source: String) -> (text: String, kind: Kind)? {
         guard !source.isEmpty, source.utf8.count <= 262_144 else { return nil }
-        var fallback: String?
+        var best: (text: String, score: Int)?
+        var receipt: String?
         var code = false
-        for raw in source.prefix(2_048).split(whereSeparator: \.isNewline).prefix(14) {
+        let lines = source.prefix(6_144).split(maxSplits: 36, whereSeparator: \.isNewline)
+        for raw in lines.prefix(36) {
             var line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("~~~") || line.hasPrefix("'''") || line.hasPrefix("```") { code.toggle(); continue }
-            guard !code, !line.isEmpty, !line.hasPrefix(">"), !line.hasPrefix("#"), !line.hasPrefix("|"),
+            guard !code, !line.isEmpty, line.utf8.count < 4_096, !line.hasPrefix(">"), !line.hasPrefix("|"),
                   !line.hasPrefix(":"), !line.hasPrefix("{"), !line.hasPrefix("<") else { continue }
+            let heading = line.hasPrefix("#")
             if line.contains("](") {
-                line = link.stringByReplacingMatches(in: line, range: NSRange(line.startIndex..., in: line),
-                                                     withTemplate: "$1")
+                line = link.stringByReplacingMatches(in: line, range: NSRange(line.startIndex..., in: line), withTemplate: "$1")
             }
-            line = line.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
-                .trimmingCharacters(in: CharacterSet(charactersIn: "-*• \t"))
-            let range = NSRange(line.startIndex..., in: line)
-            guard !line.isEmpty, sensitive.firstMatch(in: line, range: range) == nil,
-                  inventory.firstMatch(in: line, range: range) == nil else { continue }
-            let boundary = separator.firstMatch(in: line, range: range).flatMap { Range($0.range, in: line) }?.upperBound
-            let sentence = String(line[..<(boundary ?? line.endIndex)])
-            guard sentence.count >= 5 else { continue }
-            let short = sentence.count <= 162 ? sentence : String(sentence.prefix(158)) + "…"
-            if fallback == nil { fallback = short }
-            let span = NSRange(sentence.startIndex..., in: sentence)
-            if sentence.count <= 162, result.firstMatch(in: sentence, range: span) != nil,
-               uncertain.firstMatch(in: sentence, range: span) == nil {
-                return (short, true)
+            if line.contains("*") { line = line.replacingOccurrences(of: "**", with: "") }
+            if line.contains("`") { line = line.replacingOccurrences(of: "`", with: "") }
+            if heading || line.hasPrefix("-") || line.hasPrefix("•") || line.hasPrefix("*") {
+                line = line.trimmingCharacters(in: CharacterSet(charactersIn: "#-*• \t"))
+            }
+            if line.first?.isNumber == true {
+                line = listPrefix.stringByReplacingMatches(in: line, range: NSRange(line.startIndex..., in: line), withTemplate: "")
+            }
+            let ranked = (line.hasPrefix("【") || line.hasPrefix("[")) && priority.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil
+            if ranked { line = priority.stringByReplacingMatches(in: line, range: NSRange(line.startIndex..., in: line), withTemplate: "") }
+            guard (!heading || ranked), accepts(line), !line.hasSuffix(":"), !line.hasSuffix("：") else { continue }
+            var cursor = line.startIndex
+            for _ in 0..<6 {
+                guard cursor < line.endIndex else { break }
+                let range = NSRange(cursor..<line.endIndex, in: line)
+                let end = separator.firstMatch(in: line, range: range).flatMap { Range($0.range, in: line)?.upperBound } ?? line.endIndex
+                var sentence = String(line[cursor..<end]).trimmingCharacters(in: .whitespaces)
+                cursor = end
+                guard (5...162).contains(sentence.count), !isFiller(sentence), !isGenericTitle(sentence) else { continue }
+                if let prefix = leadIn.firstMatch(in: sentence, range: NSRange(sentence.startIndex..., in: sentence)),
+                   let lead = Range(prefix.range, in: sentence) {
+                    let clean = String(sentence[lead.upperBound...])
+                    guard clean.count >= 5, !isFiller(clean), !isGenericTitle(clean) else { continue }
+                    sentence = clean
+                }
+                let span = NSRange(sentence.startIndex..., in: sentence)
+                let uncertain = uncertain.firstMatch(in: sentence, range: span) != nil ||
+                    (sentence.utf8.contains { $0 >= 128 } && uncertainCJK.firstMatch(in: sentence, range: span) != nil)
+                if !ranked, result.firstMatch(in: sentence, range: span) != nil, !uncertain {
+                    if isReceipt(sentence) { receipt = sentence; continue }
+                    return (sentence, .outcome)
+                }
+                // A ranked review finding is context for a task, not an action taken.
+                if ranked { return (sentence, .context) }
+                let score = finding.firstMatch(in: sentence, range: span) != nil ? 3 : uncertain ? 1 : 2
+                if score > (best?.score ?? 0) { best = (sentence, score) }
             }
         }
-        return fallback.map { ($0, false) }
+        return best.map { ($0.text, .context) } ?? receipt.map { ($0, .receipt) }
     }
 }
 
@@ -133,7 +256,8 @@ public actor SessionHistory {
 
     private var generation = 0
 
-    private nonisolated static func decode(_ session: Session, version: TranscriptVersion, start: Date) -> Entry? {
+    private nonisolated static func decode(_ session: Session, version: TranscriptVersion, start: Date,
+                                           retryOnChange: Bool = true) -> Entry? {
         guard !Task.isCancelled else { return nil }
         do {
             let replies = try autoreleasepool {
@@ -142,7 +266,12 @@ public actor SessionHistory {
                 case .antigravity: return try AntigravitySource.history(in: session, since: start)
                 }
             }
-            guard !Task.isCancelled, TranscriptVersion(session) == version else { return nil }
+            guard !Task.isCancelled, let current = TranscriptVersion(session) else { return nil }
+            if current != version {
+                // Active chats can receive a final answer while an older snapshot
+                // is being read. Retry once and only cache a stable read.
+                return retryOnChange ? decode(session, version: current, start: start, retryOnChange: false) : nil
+            }
             return Entry(version: version, start: start, replies: replies)
         } catch { return nil }
     }

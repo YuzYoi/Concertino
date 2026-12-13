@@ -245,6 +245,11 @@ def check_reverse(exe, env, home, project, source_uri):
             assert ("independent_review" in schema["properties"]) == name.startswith("create_")
         assert (create in names) == (resume in names) == reverse
         assert ("create_antigravity_session" in names) != reverse
+        assert set(schemas["record_work_summary"]["required"]) == {"caller_context", "topic", "summary", "status"}
+    assert "record_work_summary" in message
+    report = dict(caller_context=context, topic="Usage display", summary="Reviewed the quota forecast layout.", status="progress")
+    assert call("record_work_summary", report) == {"saved": True}
+    call("record_work_summary", dict(report, summary="Fixed /Users/demo/notes."), expected_error=True)
 
     marker = "CX-" + uuid.uuid4().hex[:8]
     args = {"request_id": str(uuid.uuid4()), "caller_context": context, "model": "fixture-model",

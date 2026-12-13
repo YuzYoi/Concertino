@@ -561,6 +561,7 @@ private enum LibraryChecks {
     }
 
     static func history() async throws {
+        try WorkSummaryChecks.run()
         let fm = FileManager.default
         let directory = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)

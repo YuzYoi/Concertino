@@ -6,7 +6,6 @@ struct NetworkVPNView: View {
     let advisor: RouteAdvisor
     let preferences: VPNPreferences
     let visible: Bool
-    let revision: Int
     @ViewState private var status: VPNStatus?
     @ViewState private var routes: [VPNRoute]?
     @ViewState private var checking = true
@@ -14,7 +13,6 @@ struct NetworkVPNView: View {
     private struct Poll: Equatable {
         let visible: Bool
         let preferences: VPNPreferences
-        let revision: Int
     }
 
     var body: some View {
@@ -49,7 +47,7 @@ struct NetworkVPNView: View {
                 }
             }
         }
-        .task(id: Poll(visible: visible, preferences: preferences, revision: revision)) {
+        .task(id: Poll(visible: visible, preferences: preferences)) {
             routes = nil
             checking = true
             guard visible else { return }
@@ -58,6 +56,9 @@ struct NetworkVPNView: View {
             if preferences.source == .mihomo {
                 // Wait for text editing to settle before checking a new socket path.
                 do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+            }
+            if preferences.source != .system && !advisor.automatic && !Task.isCancelled {
+                advisor.load(preferences)
             }
             while !Task.isCancelled {
                 let network = await Task.detached(priority: .utility) { VPNStatus.read() }.value

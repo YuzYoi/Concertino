@@ -68,6 +68,7 @@ struct InsightEvent: Identifiable, Sendable {
         let agent: Agent
         let start: Date
         var reply: SessionReply?
+        var handedOffBy: Agent?
         var tokens = 0
         var dollars: Double?
         var unpriced = false
@@ -86,7 +87,7 @@ struct InsightEvent: Identifiable, Sendable {
     let id: String
     let time: Date
     let project: UsageProject?
-    let detail: Detail
+    var detail: Detail
 }
 
 struct WeeklyResult: Identifiable, Sendable {
@@ -96,12 +97,18 @@ struct WeeklyResult: Identifiable, Sendable {
     var id: String { reply.id }
 }
 
+struct WeeklyProject: Identifiable, Sendable {
+    let project: UsageProject
+    let results: [WeeklyResult]
+    var id: UsageProject { project }
+}
+
 enum TimelineFilter: String, CaseIterable {
     case all = "All events", sessions = "Sessions", handoffs = "Handoffs", network = "Network"
 
     func includes(_ event: InsightEvent) -> Bool {
         switch event.detail {
-        case .session: self == .all || self == .sessions
+        case .session(let entry): self == .all || self == .sessions || (self == .handoffs && entry.handedOffBy != nil)
         case .handoff: self == .all || self == .handoffs
         case .network: self == .all || self == .network
         }
@@ -113,17 +120,20 @@ enum TimelineFilter: String, CaseIterable {
 struct Insights: Sendable {
     static let historyLimit = 500
     static let activityGap: TimeInterval = 20 * 60
+    // Frequent usage samples shouldn't turn an entire workday into one entry.
+    static let maximumStretch: TimeInterval = 90 * 60
     let asOf: Date
     let agents: Set<Agent>
     let dates: [Date]
     let limitedHistory: Bool
     private(set) var byDay: [Date: [InsightEvent]] = [:]
     private(set) var projects: [UsageProject] = []
-    private(set) var outcomes: [WeeklyResult] = []
+    private(set) var week: [WeeklyProject] = []
+    var outcomes: [WeeklyResult] { week.flatMap(\.results) }
 
     init(library: Library, agents: Set<Agent>, loops: [AgentLoopRecord],
-         replies: [SessionReply] = [], calendar: Calendar = .current) {
-        let now = library.refreshed
+         replies: [SessionReply] = [], asOf snapshot: Date? = nil, calendar: Calendar = .current) {
+        let now = snapshot ?? library.refreshed
         self.agents = agents
         asOf = now
         let days = TokenActivity.lastSevenDays(through: now, calendar: calendar)
@@ -156,23 +166,11 @@ struct Insights: Sendable {
                     Moment(date: reading.date, source: .reading(reading)))
             }
         }
-        struct ResultKey: Hashable { let project: UsageProject, text: String }
-        var seen = Set<ResultKey>()
-        // Keep every distinct completed result in the review, even when the
-        // timeline only needs one excerpt for a session's whole stretch.
-        for index in replies.indices.sorted(by: {
-            let a = replies[$0], b = replies[$1]
-            return a.date == b.date ? a.id < b.id : a.date > b.date
-        }) {
-            let reply = replies[index]
+        for (index, reply) in replies.enumerated() {
             guard period.contains(reply.date), let session = sessions[reply.sessionID] else { continue }
             groups[key(session.id, reply.date), default: []].append(Moment(date: reply.date, source: .reply(index)))
-            if reply.isOutcome {
-                let project = UsageProject(session)
-                let key = ResultKey(project: project, text: reply.preview.lowercased())
-                if seen.insert(key).inserted { outcomes.append(WeeklyResult(reply: reply, project: project, agent: session.agent)) }
-            }
         }
+        var candidates = [UsageProject: [Int]]()
         for session in sessions.values where period.contains(session.updated) {
             let bucket = key(session.id, session.updated)
             if groups[bucket] == nil {
@@ -185,32 +183,54 @@ struct Insights: Sendable {
         let transition = calendar.timeZone.nextDaylightSavingTimeTransition(after: days[0])
         for (bucket, moments) in groups {
             guard let session = sessions[bucket.id] else { continue }
+            let project = UsageProject(session)
             let sorted = moments.sorted { $0.date < $1.date }
             var index = 0
             while index < sorted.count {
                 var latest = sorted[index].date
                 var activity = InsightEvent.Activity(sessionID: session.id, agent: session.agent, start: latest)
+                var results = [Int]()
+                var chosen: Int?
                 while index < sorted.count {
                     let moment = sorted[index]
-                    if moment.date.timeIntervalSince(latest) > Self.activityGap { break }
+                    if moment.date.timeIntervalSince(latest) > Self.activityGap ||
+                        moment.date.timeIntervalSince(activity.start) > Self.maximumStretch { break }
                     if let transition, latest < transition && moment.date >= transition { break }
+                    if let chosen, replies[chosen].isSummary, moment.date > replies[chosen].date {
+                        let last = replies[chosen]
+                        // Keep trailing usage receipts with their milestone, but
+                        // don't let another turn take over its description.
+                        if moment.date.timeIntervalSince(last.date) > 120 { break }
+                        if case .reply(let slot) = moment.source, replies[slot].isSummary,
+                           replies[slot].topic != last.topic || !last.isProgress { break }
+                    }
                     switch moment.source {
                     case .reading(let reading): activity.add(reading)
                     case .reply(let slot):
                         let reply = replies[slot]
-                        // New work can follow a completed turn in the same
-                        // session. Prefer the final if the timestamps tie.
-                        if reply.date != activity.reply?.date || !reply.isProgress { activity.reply = reply }
+                        if reply.isWeeklyResult { results.append(slot) }
+                        if let old = chosen {
+                            if reply.isSummary || (!replies[old].isSummary &&
+                                (reply.date != replies[old].date || !reply.isProgress)) { chosen = slot }
+                        } else { chosen = slot }
                     case .updated: break
                     }
                     latest = moment.date
                     index += 1
                 }
+                activity.reply = chosen.map { replies[$0] }
+                // A written milestone and the assistant's closing message
+                // often describe the same action. Prefer the authored text.
+                if let summary = activity.reply, summary.isSummary {
+                    results.removeAll { !replies[$0].isSummary && abs(summary.date.timeIntervalSince(replies[$0].date)) <= 120 }
+                }
+                if !results.isEmpty { candidates[project, default: []].append(contentsOf: results) }
                 byDay[bucket.day, default: []].append(InsightEvent(id: "\(session.id)/\(activity.start.timeIntervalSince1970)",
-                    time: latest, project: UsageProject(session), detail: .session(activity)))
+                    time: latest, project: project, detail: .session(activity)))
             }
         }
 
+        week = Self.weeklyResults(candidates, replies: replies, sessions: sessions)
         if agents.count > 1 {
             var receipts = Set<String>()
             for record in loops.prefix(Self.historyLimit) where period.contains(record.startedAt) {
@@ -220,6 +240,8 @@ struct Insights: Sendable {
                 let session = [target, caller].compactMap { $0.flatMap { sessions[$0] } }.first
                 let project = record.projectPath.map(UsageProject.project) ?? session.map(UsageProject.init)
                 let day = calendar.startOfDay(for: record.startedAt)
+                if record.phase == .completed, let target, let project,
+                   mergeReceipt(record, target: target, project: project, calendar: calendar) { continue }
                 byDay[day, default: []].append(InsightEvent(id: "handoff-" + record.id, time: record.startedAt, project: project,
                     detail: .handoff(from: record.direction.sourceAgent, to: record.direction.targetAgent,
                                      phase: record.phase, session: session?.id)))
@@ -231,6 +253,59 @@ struct Insights: Sendable {
             for event in byDay[day] ?? [] {
                 if let project = event.project, known.insert(project).inserted { projects.append(project) }
             }
+        }
+    }
+
+    /// Attach a successful handoff only to the matching recipient's activity.
+    /// Matching on a name, or falling back to the caller, can conflate projects.
+    private mutating func mergeReceipt(_ record: AgentLoopRecord, target: String,
+                                       project: UsageProject, calendar: Calendar) -> Bool {
+        guard record.updatedAt >= record.startedAt else { return false }
+        let first = calendar.startOfDay(for: record.startedAt)
+        let last = calendar.startOfDay(for: record.updatedAt.addingTimeInterval(120))
+        var nearest: (day: Date, index: Int, activity: InsightEvent.Activity, distance: TimeInterval)?
+        for day in dates where day >= first && day <= last {
+            guard let entries = byDay[day] else { continue }
+            for (index, entry) in entries.enumerated() where entry.project == project {
+                guard case .session(let activity) = entry.detail, activity.sessionID == target,
+                      activity.agent == record.direction.targetAgent, activity.handedOffBy == nil,
+                      activity.start <= record.updatedAt.addingTimeInterval(120),
+                      entry.time >= record.startedAt else { continue }
+                let distance = abs(entry.time.timeIntervalSince(record.updatedAt))
+                if distance < (nearest?.distance ?? .infinity) { nearest = (day, index, activity, distance) }
+            }
+        }
+        guard var nearest else { return false }
+        nearest.activity.handedOffBy = record.direction.sourceAgent
+        byDay[nearest.day]?[nearest.index].detail = .session(nearest.activity)
+        return true
+    }
+
+    /// Sort indexes for each project, keeping authored milestones ahead
+    /// of local excerpts. A later revision of a topic supersedes its draft.
+    private static func weeklyResults(_ candidates: [UsageProject: [Int]], replies: [SessionReply],
+                                      sessions: [String: Session]) -> [WeeklyProject] {
+        func newer(_ a: Int, _ b: Int) -> Bool {
+            if replies[a].isSummary != replies[b].isSummary { return replies[a].isSummary }
+            if replies[a].date != replies[b].date { return replies[a].date > replies[b].date }
+            return replies[a].id < replies[b].id
+        }
+        return candidates.compactMap { project, indices -> WeeklyProject? in
+            var topics = Set<String>(), sentences = Set<String>()
+            sentences.reserveCapacity(indices.count)
+            let results = indices.sorted(by: newer).compactMap { slot -> WeeklyResult? in
+                let reply = replies[slot]
+                let key = reply.preview.lowercased()
+                if let topic = reply.topic, sentences.contains(key) || !topics.insert(topic.lowercased()).inserted {
+                    return nil
+                }
+                guard sentences.insert(key).inserted, let agent = sessions[reply.sessionID]?.agent else { return nil }
+                return WeeklyResult(reply: reply, project: project, agent: agent)
+            }
+            return results.isEmpty ? nil : WeeklyProject(project: project, results: results)
+        }.sorted {
+            let a = $0.results[0], b = $1.results[0]
+            return a.reply.date == b.reply.date ? a.id < b.id : a.reply.date > b.reply.date
         }
     }
 

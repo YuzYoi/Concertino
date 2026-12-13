@@ -7,6 +7,8 @@ public struct MihomoController: RouteController, Equatable {
     private let path: String
     private let socket: Identity
 
+    public var isCurrent: Bool { Identity(path) == socket }
+
     private struct Identity: Equatable, Sendable {
         let device: dev_t
         let inode: ino_t

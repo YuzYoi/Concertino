@@ -52,6 +52,7 @@ enum InsightChecks {
             Insights(library: library, agents: agents, loops: [turn, turn], calendar: calendar)
         }
         try activityHistory(first, chat, now: now, calendar: calendar)
+        try milestones(first, other, now: now, calendar: calendar)
         let report = view()
         let rhythm = SessionRhythm(library, agents: [.codex], calendar: calendar)
         try expect(rhythm.count == 1 && rhythm.hours[15] == 1 && rhythm.hours.reduce(0, +) == 1,
@@ -124,6 +125,60 @@ enum InsightChecks {
         try expect(!store.routeHistory.contains(.insights), "A hidden route must not strand the back button")
         store.workspace.set(.insights, on: .overview, visible: true)
         try expect(store.layout(hasServers: false).hasEntry(for: .insights), "Overview should be an independent entry")
+    }
+
+    private static func milestones(_ caller: Session, _ recipient: Session, now: Date, calendar: Calendar) throws {
+        let day = calendar.startOfDay(for: now)
+        func before(_ seconds: TimeInterval) -> Date { now.addingTimeInterval(-seconds) }
+        var library = Library(refreshed: before(90))
+        library.sessions = [caller, recipient]
+        var profile = Profile()
+        for minute in stride(from: 0, through: 540, by: 10) {
+            profile.readings.append(.init(sessionID: recipient.id, date: before(Double(minute * 60)), tokens: 100, dollars: 0.5))
+        }
+        library.profiles[recipient.agent] = profile
+        let handoff = AgentLoopRecord(id: "review", requestID: "review", direction: .codexToAntigravity, phase: .completed,
+                                      surface: "desktop", callerURI: caller.link.absoluteString, targetURI: recipient.link.absoluteString,
+                                      projectPath: recipient.roots.first, promptPreview: nil, model: nil, error: nil,
+                                      startedAt: before(75), updatedAt: before(10))
+        func milestone(_ time: TimeInterval, _ topic: String, _ summary: String, _ status: WorkSummary.Status = .completed) -> SessionReply {
+            SessionReply(WorkSummary(sessionID: recipient.id, date: before(time), topic: topic, summary: summary, status: status))
+        }
+        let old = milestone(900, "History", "Added project headings to the weekly review.")
+        let result = milestone(12, "History", "Grouped the weekly review by project and removed duplicate receipts.")
+        let draft = milestone(310, "Network", "Testing the policy group.", .progress)
+        let receipt = SessionReply(sessionID: recipient.id, date: before(9), text: "Updated the weekly review layout.")!
+        let quiet = SessionReply(sessionID: recipient.id, date: before(3250), text: "Tests passed.")!
+        let localized = SessionReply(sessionID: caller.id, date: before(1400), text: "已发布学习网站，保留原来的访问权限。")!
+        func report(_ records: [AgentLoopRecord]) -> Insights {
+            Insights(library: library, agents: [.codex, .antigravity], loops: records,
+                     replies: [old, result, receipt, quiet, draft, localized], asOf: now, calendar: calendar)
+        }
+        let data = report([handoff, handoff])
+        let sessions = data.events(on: day, network: [], project: UsageProject(recipient), filter: .sessions, calendar: calendar)
+        let handoffs = data.events(on: day, network: [], filter: .handoffs, calendar: calendar)
+        guard handoffs.count == 1 && handoffs.first?.id == sessions.first?.id,
+              case .session(let last) = handoffs[0].detail else {
+            throw AppCheckFailure("The recipient and receipt should appear once and remain in both filters")
+        }
+        try expect(last.handedOffBy == caller.agent && last.reply?.id == result.id,
+                   "An explicit work summary outranks the closing message")
+        let stretches = sessions.compactMap { event -> InsightEvent.Activity? in
+            guard case .session(let activity) = event.detail, event.time.timeIntervalSince(activity.start) <= 90 * 60
+            else { return nil }
+            return activity
+        }
+        try expect(stretches.count == sessions.count && stretches.count > 1 &&
+                   stretches.reduce(0) { $0 + $1.tokens } == 5500 &&
+                   stretches.reduce(0) { $0 + ($1.dollars ?? 0) } == 27.5,
+                   "Long sessions must split without losing or doubling costs")
+        try expect(data.week.count == 2 && Set(data.outcomes.map(\.id)) == [result.id, localized.id],
+                   "One result per revised topic. Exclude progress, receipts and duplicate final text")
+        try expect(report([]).events(on: day, network: [], filter: .handoffs).isEmpty, "No synthetic handoffs")
+        let masked = Insights(library: library, agents: [.codex], loops: [handoff], replies: [result, localized],
+                              asOf: now, calendar: calendar)
+        try expect(masked.outcomes.map(\.id) == [localized.id] && masked.events(on: day, network: [], filter: .handoffs).isEmpty,
+                   "Never reveal a disabled source through its summary or handoff")
     }
 
     private static func activityHistory(_ first: Session, _ other: Session, now: Date, calendar: Calendar) throws {
