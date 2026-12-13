@@ -210,7 +210,8 @@ struct Insights: Sendable {
                         let reply = replies[slot]
                         if reply.isWeeklyResult { results.append(slot) }
                         if let old = chosen {
-                            if reply.isSummary || (!replies[old].isSummary &&
+                            if reply.isSummary || (replies[old].isProgress && reply.isWeeklyResult) ||
+                                (!replies[old].isSummary &&
                                 (reply.date != replies[old].date || !reply.isProgress)) { chosen = slot }
                         } else { chosen = slot }
                     case .updated: break
@@ -221,7 +222,7 @@ struct Insights: Sendable {
                 activity.reply = chosen.map { replies[$0] }
                 // A written milestone and the assistant's closing message
                 // often describe the same action. Prefer the authored text.
-                if let summary = activity.reply, summary.isSummary {
+                if let summary = activity.reply, summary.isSummary, summary.isWeeklyResult {
                     results.removeAll { !replies[$0].isSummary && abs(summary.date.timeIntervalSince(replies[$0].date)) <= 120 }
                 }
                 if !results.isEmpty { candidates[project, default: []].append(contentsOf: results) }
@@ -296,9 +297,9 @@ struct Insights: Sendable {
             let results = indices.sorted(by: newer).compactMap { slot -> WeeklyResult? in
                 let reply = replies[slot]
                 let key = reply.preview.lowercased()
-                if let topic = reply.topic, sentences.contains(key) || !topics.insert(topic.lowercased()).inserted {
-                    return nil
-                }
+                // A revised topic stays superseded even if its latest sentence
+                // was already shown for another topic.
+                if let topic = reply.topic, !topics.insert(topic.lowercased()).inserted { return nil }
                 guard sentences.insert(key).inserted, let agent = sessions[reply.sessionID]?.agent else { return nil }
                 return WeeklyResult(reply: reply, project: project, agent: agent)
             }

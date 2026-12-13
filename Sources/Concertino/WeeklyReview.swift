@@ -60,7 +60,7 @@ struct WeeklyReview: View {
                 Text(verbatim: result.reply.preview).font(.body).lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-            }.padding(.vertical, 6).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(source).accessibilityHint(source)
+            }.padding(.vertical, 6).padding(.horizontal, 8)
+        }.buttonStyle(DetailRowStyle()).padding(.horizontal, -8).help(source).accessibilityHint(source)
     }
 }

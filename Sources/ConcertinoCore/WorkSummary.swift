@@ -17,8 +17,13 @@ public struct WorkSummary: Codable, Sendable, Equatable {
 
     // A structured report can name the error it fixed ("failed uploads")
     // without being rejected as a failed task. Reject explicit plans instead.
-    private static let unfinished = try! NSRegularExpression(pattern:
-        #"(?i)[?？]|\b(?:will|might|could|planning|plan to|pending|todo|not (?:yet|done|finished|complete|completed|ready)|still failing|couldn['’]t|cannot|didn['’]t|unable to|haven['’]t)\b|^(?:计划|計畫|計劃|正在|预计|預計|尚未|还未|還未|没有|沒有|未能|未修复|未修復|建议|建議)|我会|我會|将会|將會|接下来|接下來|还没完成|還沒完成|未完成|する予定|これから|できませんでした"#)
+    private static let unfinished = Excerpt.matchesAny([
+        #"[?？]|\b(?:will|might|could|planning|plan to|pending|todo|still failing|couldn['’]t|cannot|didn['’]t|unable to|haven['’]t)\b"#,
+        #"\bnot (?:yet|done|finished|completed?|ready|fix(?:ed)?|resolve(?:d)?|deploy(?:ed)?|implement(?:ed)?|publish(?:ed)?|released?|pass(?:ed)?|successful)\b"#,
+        #"^(?:计划|計畫|計劃|正在|预计|預計|尚未|还未|還未|没有|沒有|未能|未修复|未修復|建议|建議)"#,
+        #"我会|我會|将会|將會|接下来|接下來|还没完成|還沒完成|未完成|する予定|これから|できませんでした"#,
+        Excerpt.deferredAction
+    ])
 
     private var valid: Bool {
         guard (2...48).contains(topic.count), (6...200).contains(summary.count),

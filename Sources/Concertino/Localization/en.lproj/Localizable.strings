@@ -227,7 +227,6 @@
 "Check this folder’s project and existing connection in Antigravity Desktop." = "Check this folder’s project and existing connection in Antigravity Desktop.";
 "Connect this project and allow Antigravity to create, continue, read, and look up linked chats through Concertino." = "Connect this project and allow Antigravity to create, continue, read, and look up linked chats through Concertino.";
 "Disconnect" = "Disconnect";
-"Concertino tools are allowed in this project. Click to disconnect." = "Concertino tools are allowed in this project. Click to disconnect.";
 "Connecting…" = "Connecting…";
 "Disconnecting…" = "Disconnecting…";
 "Could not connect %@." = "Could not connect %@.";
@@ -538,7 +537,6 @@
 "Median" = "Median";
 "Median %@ ms" = "Median %@ ms";
 "Missing samples. Retest before switching." = "Missing samples. Retest before switching.";
-"Most of the first request was spent on %@." = "Most of the first request was spent on %@.";
 "Need two routes with at least 3 of 4 successful tests." = "Need two routes with at least 3 of 4 successful tests.";
 "Next 3 · median" = "Next 3 · median";
 "No activity recorded for this day." = "No activity recorded for this day.";
@@ -671,3 +669,10 @@
 "Released %@" = "Released %@";
 "See work summaries on the timeline and completed work by project." = "See work summaries on the timeline and completed work by project.";
 "Compare routes or switch automatically after two consistent checks." = "Compare routes or switch automatically after two consistent checks.";
+"Search" = "Search";
+"Waiting for the second check" = "Waiting for the second check";
+"Concertino tools are allowed in this project." = "Concertino tools are allowed in this project.";
+"Loading completed work…" = "Loading completed work…";
+"Most of the first request was spent on %@." = "Most of the first request was spent on %@.";
+"Open session" = "Open session";
+"Variable" = "Variable";

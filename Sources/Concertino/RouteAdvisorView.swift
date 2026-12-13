@@ -82,7 +82,8 @@ struct RouteAdvisorView: View {
             Spacer(minLength: 0)
             Button(lang.text("Run diagnostics")) { advisor.compare() }
                 .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 14)).fixedSize()
-                .disabled(advisor.busy || advisor.choices.isEmpty)
+                .disabled(advisor.busy || advisor.awaitingConfirmation || advisor.choices.isEmpty)
+                .help(lang.text(advisor.awaitingConfirmation ? "Waiting for the second check" : "Run diagnostics"))
         }
     }
 
@@ -106,7 +107,9 @@ struct RouteAdvisorView: View {
             }
         }
         .padding(.horizontal, symbol == nil ? 0 : 10)
-        .frame(width: symbol == nil ? nil : symbol == "globe" ? 128 : 138, height: 26)
+        .frame(minWidth: symbol == nil ? nil : symbol == "globe" ? 128 : 108,
+               maxWidth: symbol == nil ? nil : symbol == "globe" ? 128 : 180,
+               minHeight: 26, maxHeight: 26)
         .background(symbol == nil ? .clear : Surface.innerTile, in: Capsule())
         .contentShape(Rectangle())
         return Group {
@@ -161,14 +164,14 @@ struct RouteAdvisorView: View {
 
     private func heading(_ target: RouteTarget, count: Int?) -> some View {
         Text(verbatim: target.rawValue)
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            .frame(maxWidth: .infinity, alignment: .center)
             .lineLimit(1).gridCellUnsizedAxes(.horizontal)
             .help(count.map { lang.text("%@ checks", String($0)) } ?? target.rawValue)
     }
 
     @ViewBuilder private func reading(_ pair: RouteComparison.Comparison?, current: Bool, reversed: Bool) -> some View {
         if let pair { series(pair, current: current, reversed: reversed) }
-        else { Text("—").foregroundStyle(.tertiary).frame(minWidth: 111, idealWidth: 135, maxWidth: 165, alignment: .trailing) }
+        else { Text("—").foregroundStyle(.tertiary).frame(minWidth: 111, idealWidth: 135, maxWidth: 165) }
     }
 
     private func series(_ pair: RouteComparison.Comparison, current: Bool, reversed: Bool) -> some View {

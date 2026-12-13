@@ -84,7 +84,7 @@ final class AppStateTests: XCTestCase {
     @MainActor func testTimeDurationLayout() throws { try UsageChecks.timeDurationLayout() }
     @MainActor func testHandoffLayout() throws { try UsageChecks.handoffLayout() }
     func testForecasts() throws { try UsageChecks.forecasts() }
-    func testCombinedUsage() throws { try UsageChecks.combinedUsage() }
+    @MainActor func testCombinedUsage() throws { try UsageChecks.combinedUsage() }
     func testActivitySeries() throws { try ActivitySeriesChecks.run() }
     @MainActor func testActivityColors() throws { try UsageChecks.activityColors() }
     func testDashboardStates() throws { try UsageChecks.dashboardStates() }

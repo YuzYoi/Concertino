@@ -148,7 +148,7 @@ struct InsightsPage: View {
             VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
                 HStack {
                     DetailPageTitle(title: lang.text("Insights"), symbol: InsightsView.symbol)
-                    if readingReplies { ProgressView().controlSize(.small) }
+                    if readingReplies, store.insightTab == .timeline { ProgressView().controlSize(.small) }
                     Spacer(minLength: 4)
                     SettingsModePicker(selection: $store.insightTab, modes: InsightTab.allCases,
                                        label: lang.text("Insights"), symbol: nil) { lang.text($0.rawValue) }
@@ -162,7 +162,14 @@ struct InsightsPage: View {
                     case .timeline:
                         InsightTimeline(data: data, network: network, hasServers: hasServers, readingReplies: readingReplies)
                     case .weekly:
-                        if !readingReplies { WeeklyReview(data: data) }
+                        if readingReplies {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text(lang.text("Loading completed work…")).font(.callout).foregroundStyle(.secondary)
+                            }.padding(.top, 18)
+                        } else {
+                            WeeklyReview(data: data)
+                        }
                     }
                 }
                 if data.limitedHistory, store.insightTab == .timeline {
@@ -390,7 +397,7 @@ private struct InsightEventRow: View {
                     AgentIcon(agent: from, size: 14).accessibilityLabel(from.name)
                     Image(systemName: "arrow.right").font(.caption2)
                 }
-                PersonalAppIcon(app: entry.agent == .codex ? .chatGPT : .antigravity).frame(width: 16, height: 16)
+                AgentIcon(agent: entry.agent, size: 14)
                     .accessibilityLabel(entry.agent.name).help(entry.agent.name)
                 if entry.reply == nil {
                     Text(verbatim: entry.agent.name)
@@ -427,6 +434,8 @@ private struct InsightEventRow: View {
                         "Tokens and estimated API cost in USD for this activity."))
     }
 
+    private let rowSpacing: CGFloat = 22
+
     private var row: some View {
         let (title, summary) = labels
         let time = event.time.formatted(.dateTime.hour().minute().locale(lang.locale))
@@ -437,7 +446,8 @@ private struct InsightEventRow: View {
             Color.clear.frame(width: 7)
                 .overlay(alignment: .top) {
                     if !last {
-                        Rectangle().fill(Color.primary.opacity(0.11)).frame(width: 1).padding(.top, 13).padding(.bottom, -5)
+                        Rectangle().fill(Color.primary.opacity(0.11)).frame(width: 1)
+                            .padding(.top, 13).padding(.bottom, -rowSpacing - 5)
                     }
                 }
                 .overlay(alignment: .top) {
@@ -454,15 +464,15 @@ private struct InsightEventRow: View {
                 origin(title: title)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.bottom, last ? 0 : 22)
             if case .session(let entry) = event.detail, entry.tokens > 0 {
                 amount(entry)
             }
         }
-        .fixedSize(horizontal: false, vertical: true).contentShape(Rectangle())
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 8).padding(.vertical, 5)
     }
 
-    var body: some View {
+    @ViewBuilder private var action: some View {
         if let id = sessionID, store.sessionsByID[id] != nil {
             Button {
                 if case .session(let entry) = event.detail {
@@ -470,10 +480,19 @@ private struct InsightEventRow: View {
                 } else {
                     store.openInLibrary(id, rememberRoute: true)
                 }
-            } label: { row }.buttonStyle(.plain)
+            } label: { row }
         } else if case .network(let kind) = event.detail, store.layout(hasServers: hasServers).hasEntry(for: kind.destination) {
-            Button { store.select(kind.destination, recordHistory: true) } label: { row }
-                .buttonStyle(.plain)
-        } else { row }
+            Button { store.select(kind.destination, recordHistory: true) } label: {
+                row
+            }
+        } else {
+            row
+        }
+    }
+
+    var body: some View {
+        action.buttonStyle(DetailRowStyle())
+            .padding(.horizontal, -8).padding(.vertical, -5)
+            .padding(.bottom, last ? 0 : rowSpacing)
     }
 }

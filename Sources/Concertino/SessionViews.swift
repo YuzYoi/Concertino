@@ -1,6 +1,15 @@
 import SwiftUI
 import ConcertinoCore
 
+extension Session {
+    func desktopDestination(in lang: AppLanguage) -> (url: URL, title: String)? {
+        guard !isCodexCLI, !isHeadlessExec, agent == .codex || isAntigravityDesktop,
+              let url = originalLink else { return nil }
+        let title = agent == .codex ? lang.text("Open in %@", agent.name) : lang.text("Open project in Antigravity")
+        return (url, title)
+    }
+}
+
 struct SessionRow: View {
     @Environment(\.appLanguage) private var lang
     let session: Session
@@ -161,12 +170,8 @@ struct SessionListView: View {
         Button(lang.text("Copy session link")) {
             store.copy(session.link.absoluteString, feedback: "Session link copied")
         }
-        if let url = session.originalLink, !session.isCodexCLI, !session.isHeadlessExec,
-           session.agent == .codex || session.isAntigravityDesktop {
-            let title = session.agent == .codex
-                ? lang.text("Open in %@", session.agent.name)
-                : lang.text("Open project in Antigravity")
-            Button(title) { NSWorkspace.shared.open(url) }
+        if let destination = session.desktopDestination(in: lang) {
+            Button(destination.title) { NSWorkspace.shared.open(destination.url) }
         }
     }
 
@@ -409,6 +414,12 @@ struct SessionDetail: View {
                     }
                 }
                 Spacer(minLength: 8)
+                if let destination = session.desktopDestination(in: lang) {
+                    HeaderIconButton { NSWorkspace.shared.open(destination.url) } label: {
+                        Image(systemName: "arrow.up.forward.square")
+                    }
+                    .help(destination.title).accessibilityLabel(destination.title)
+                }
                 Button { store.copy(session.link.absoluteString, feedback: "Session link copied") } label: {
                     Label(lang.text("Copy session link"), systemImage: "link").font(.callout)
                 }

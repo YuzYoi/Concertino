@@ -231,8 +231,7 @@ struct QuotaOutlook: View {
     private func timestamp(_ date: Date) -> String {
         let time = date.formatted(.dateTime.hour().minute().locale(lang.locale))
         guard !Calendar.current.isDate(date, inSameDayAs: now) else { return time }
-        let day = date.formatted(.dateTime.month(.defaultDigits).day().locale(lang.locale))
-        return "\(day) \(time)"
+        return lang.timestamp(date)
     }
 
     private func rate(_ value: Double, limit: Bool = false) -> String {

@@ -9,7 +9,11 @@ import ConcertinoCore
     private(set) var groups: [RouteSelector] = []
     private(set) var comparison: RouteComparison?
     private(set) var verification: RouteComparison?
-    private(set) var undo: RouteComparison?
+    private var lastSwitch: RouteComparison?
+    var undo: RouteComparison? {
+        guard let lastSwitch, lastSwitch.group.name == groupName else { return nil }
+        return lastSwitch
+    }
     private(set) var message: String?
     private(set) var round = 0
     private(set) var automatic = false
@@ -21,6 +25,8 @@ import ConcertinoCore
     var group: RouteSelector? { groups.first { $0.name == groupName } }
     var choices: [String] { group.map { value in value.routes.filter { $0 != value.selected } } ?? [] }
     var busy: Bool { phase != .idle }
+    // The timer clears nextCheck before starting its own measurement.
+    var awaitingConfirmation: Bool { automatic && monitor.contender != nil && nextCheck != nil }
     var committing: Bool { phase == .applying || phase == .undoing }
     private var controller: (any RouteController)?
     private var work: Task<Void, Never>?
@@ -118,7 +124,7 @@ import ConcertinoCore
         controller = nil
         groups = []
         groupName = ""
-        undo = nil
+        lastSwitch = nil
         clearResult()
     }
 
@@ -159,12 +165,15 @@ import ConcertinoCore
     /// A normal refresh keeps the selection, samples, and original timer.
     /// A new socket, a manual switch or a membership change invalidates consent.
     func acceptCatalog(_ local: any RouteController, groups catalog: [RouteSelector], sameSource: Bool) {
+        // A manual edit invalidates undo even while another group is on screen.
+        if let lastSwitch, !sameSource || !catalog.contains(lastSwitch.group.selecting(lastSwitch.candidate)) {
+            self.lastSwitch = nil
+        }
         if sameSource, let group, catalog.contains(group) {
             groups = catalog
             message = nil
         } else {
             let wasMonitoring = automatic
-            if !sameSource { undo = nil }
             configure(local, groups: catalog)
             if wasMonitoring { message = "Routes changed. Auto-switch is off." }
         }
@@ -187,7 +196,7 @@ import ConcertinoCore
 
     @discardableResult
     func compare() -> Task<Void, Never>? {
-        guard !terminating, !busy, let controller, let group, !choices.isEmpty else { return nil }
+        guard !terminating, !busy, !awaitingConfirmation, let controller, let group, !choices.isEmpty else { return nil }
         let selected = candidate, service = target
         let requested = automatic ? monitor.contender ?? selected : selected
         guard requested.isEmpty || choices.contains(requested) else { return nil }
@@ -231,7 +240,7 @@ import ConcertinoCore
                     let updated = try? await controller.selectors()
                     guard !Task.isCancelled else { return }
                     configure(controller, groups: updated ?? [])
-                    undo = nil
+                    lastSwitch = nil
                     message = wasMonitoring ? "Routes changed. Auto-switch is off." :
                         "The group changed or is unavailable. Reload the routes."
                 } else {
@@ -272,7 +281,7 @@ import ConcertinoCore
             case .verified(let confirmed):
                 // Verification already read the complete selector after its last
                 // probe. Preserve that evidence even if the user just turned off.
-                undo = result
+                lastSwitch = result
                 groups = groups.map { $0 == result.group ? result.group.selecting(result.candidate) : $0 }
                 if !candidate.isEmpty { candidate = result.group.selected }
                 verification = confirmed
@@ -281,7 +290,7 @@ import ConcertinoCore
                 message = "Could not confirm the gain. Original route is active."
             case .uncertain:
                 stopAfterChange()
-                undo = result
+                lastSwitch = result
                 groups = []
                 message = "Couldn’t verify the rollback. Check the route in your proxy app."
             }
@@ -300,7 +309,7 @@ import ConcertinoCore
         work = Task {
             do {
                 try await undo.restore(using: controller)
-                self.undo = nil
+                self.lastSwitch = nil
                 let latest = (try? await controller.selectors()) ?? []
                 configure(controller, groups: latest)
                 monitor.hold()

@@ -227,7 +227,6 @@
 "Check this folder’s project and existing connection in Antigravity Desktop." = "请在 Antigravity 桌面端检查此文件夹的项目归属和已有连接。";
 "Connect this project and allow Antigravity to create, continue, read, and look up linked chats through Concertino." = "连接此项目，允许 Antigravity 通过 Concertino 创建、续聊、读取和查询关联对话。";
 "Disconnect" = "断开连接";
-"Concertino tools are allowed in this project. Click to disconnect." = "此项目已授权 Concertino 工具。点按可断开连接。";
 "Connecting…" = "正在连接…";
 "Disconnecting…" = "正在断开…";
 "Could not connect %@." = "无法连接项目 %@。";
@@ -538,7 +537,6 @@
 "Median" = "中位数";
 "Median %@ ms" = "中位数 %@ ms";
 "Missing samples. Retest before switching." = "样本不足，请重新比较。";
-"Most of the first request was spent on %@." = "首次请求的耗时主要在%@阶段。";
 "Need two routes with at least 3 of 4 successful tests." = "至少两条线路各测通 3 次，才能比较。";
 "Next 3 · median" = "后 3 次中位数";
 "No activity recorded for this day." = "当天没有活动记录。";
@@ -671,3 +669,10 @@
 "Released %@" = "发布于 %@";
 "See work summaries on the timeline and completed work by project." = "时间线显示工作总结，周报按项目汇总成果。";
 "Compare routes or switch automatically after two consistent checks." = "对比线路，或在两轮检测确认提速后自动切换。";
+"Search" = "搜索";
+"Waiting for the second check" = "等待复核";
+"Concertino tools are allowed in this project." = "此项目已授权 Concertino 工具。";
+"Loading completed work…" = "正在整理本周成果…";
+"Most of the first request was spent on %@." = "首次请求的耗时主要在 %@ 阶段。";
+"Open session" = "打开会话";
+"Variable" = "波动较大";

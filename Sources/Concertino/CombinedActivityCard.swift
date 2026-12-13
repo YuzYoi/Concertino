@@ -191,7 +191,20 @@ struct CombinedActivityCard: View {
 
 struct APIEstimateDetails: View {
     @Environment(\.appLanguage) private var lang
-    let usage: CombinedUsage
+    let entries: [CombinedUsage.Entry]
+    let dollars: Double?
+    let pricePeriod: ClosedRange<Date>
+
+    init(usage: CombinedUsage, entry: CombinedUsage.Entry? = nil) {
+        pricePeriod = usage.pricePeriod
+        if let entry {
+            entries = [entry]
+            dollars = entry.dollars
+        } else {
+            entries = usage.entries
+            dollars = usage.dollars
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -199,12 +212,12 @@ struct APIEstimateDetails: View {
                 HStack {
                     Text(lang.text("30-day API equivalent")).font(AppTypography.sectionTitle)
                     Spacer()
-                    Text(verbatim: CombinedUsage.approximateUSD(usage.dollars)).font(AppTypography.sectionTitle).monospacedDigit()
+                    Text(verbatim: CombinedUsage.approximateUSD(dollars)).font(AppTypography.sectionTitle).monospacedDigit()
                 }
-                Text(verbatim: lang.usageDates(usage.pricePeriod))
+                Text(verbatim: lang.usageDates(pricePeriod))
                     .font(.subheadline).foregroundStyle(.secondary)
             }
-            ForEach(usage.entries) { entry in
+            ForEach(entries) { entry in
                 Hairline()
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {

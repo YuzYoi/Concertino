@@ -437,9 +437,14 @@ struct IPAddressBlock: View {
     }
 
     var latencySummary: (median: Int, fast: Int, total: Int)? {
-        let readings = NetworkDiagnostics.sites.compactMap { sites[$0.id]?.reading }
-        guard let median = Self.medianLatency(readings) else { return nil }
-        return (median, readings.filter { $0.signal == .fast }.count, NetworkDiagnostics.sites.count)
+        Self.latencySummary(for: sites)
+    }
+
+    static func latencySummary(for reports: [String: SiteReport]) -> (median: Int, fast: Int, total: Int)? {
+        let visible = NetworkDiagnostics.sites.compactMap { reports[$0.id] }
+        guard let median = medianLatency(visible.compactMap(\.reading)) else { return nil }
+        let fast = visible.filter { $0.finding == .normal && $0.reading?.signal == .fast }.count
+        return (median, fast, NetworkDiagnostics.sites.count)
     }
 
     static func medianLatency(_ readings: [HTTPReading]) -> Int? {

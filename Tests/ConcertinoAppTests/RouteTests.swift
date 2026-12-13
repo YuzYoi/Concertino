@@ -98,9 +98,26 @@ enum RouteChecks {
         await advisor.applyConfirmed()?.value
         try expect(advisor.undo != nil && advisor.verification?.outcome == .trial && advisor.group?.selected == "B",
                    "Recheck before reporting success and allow undo")
+        let personal = RouteSelector(name: "Personal", selected: "A", routes: manual.routes)
+        advisor.acceptCatalog(stable, groups: [manual.selecting("B"), personal], sameSource: true)
+        advisor.groupName = personal.name
+        try expect(advisor.undo == nil && advisor.restore() == nil, "Undo must never act on another policy group")
+        advisor.groupName = manual.name
+        try expect(advisor.undo != nil, "Returning to the original group lost its undo action")
         await advisor.restore()?.value
         try expect(advisor.undo == nil && advisor.group?.selected == "A", "Undo returns to the original route")
         try expect(await stable.writes == ["B", "A"], "Only the intended changes should be applied")
+        let edited = Mock()
+        let policy = RouteAdvisor()
+        policy.configure(edited, groups: [manual, personal])
+        await policy.compare()?.value
+        await policy.applyConfirmed()?.value
+        policy.groupName = personal.name
+        await edited.externalEdit()
+        policy.acceptCatalog(edited, groups: [manual.selecting("C"), personal], sameSource: true)
+        policy.acceptCatalog(edited, groups: [manual.selecting("B"), personal], sameSource: true)
+        policy.groupName = manual.name
+        try expect(policy.undo == nil && policy.restore() == nil, "A manual change must permanently invalidate stale undo")
         for mode in [Mock.Mode.lostGain, .writeTimeout, .takeover, .partial] {
             let mock = Mock(mode), view = RouteAdvisor()
             view.configure(mock, groups: [manual])
@@ -180,6 +197,8 @@ enum RouteChecks {
                    "Hiding the page cancelled the scheduled confirmation")
         try expect(await stable.writes.isEmpty, "The initial sample alone changed the proxy")
         let next = live.nextCheck
+        try expect(live.awaitingConfirmation && live.compare() == nil && live.nextCheck == next,
+                   "A manual run restarted the automatic confirmation window")
         live.acceptCatalog(stable, groups: [manual], sameSource: true)
         try expect(live.nextCheck == next && live.comparison != nil, "Reload discarded evidence or changed the timer")
         for _ in 0..<300 where live.undo == nil { try await Task.sleep(for: .milliseconds(5)) }
@@ -192,12 +211,12 @@ enum RouteChecks {
         try await Task.sleep(for: .milliseconds(310))
         try expect(await stable.reads.count == count, "A delayed task fired after undo")
 
-        let changed = RouteAdvisor(), external = Mock()
+        let changed = RouteAdvisor(timing: .init(interval: 10, confirmation: 0.08)), external = Mock()
         changed.configure(external, groups: [manual])
         changed.candidate = "B"
         await changed.startAutomatic()?.value
         await external.externalEdit()
-        await changed.compare()?.value
+        for _ in 0..<300 where changed.automatic || changed.busy { try await Task.sleep(for: .milliseconds(5)) }
         try expect(!changed.automatic && changed.group?.selected == "C" && changed.nextCheck == nil,
                    "A manual route change left automatic writes armed")
         try expect(await external.writes.isEmpty, "Another client's route was overwritten")

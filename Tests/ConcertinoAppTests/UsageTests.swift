@@ -301,7 +301,7 @@ enum UsageChecks {
                    "A measured upload must count even if ICMP and the other route time out")
         run.routeLookupIncomplete = true
         try expect(VPSTestSummary(run) == .partial(measured: 1) &&
-                   VPSTestSummary(run)?.coverage(.upload, plan: run.routePlan) == nil,
+                   VPSTestSummary(run)?.partialCoverage(.upload, plan: run.routePlan) == nil,
                    "An incomplete route list must not imply a known total")
         run.routeLookupIncomplete = nil
         var both = measured
@@ -309,18 +309,24 @@ enum UsageChecks {
         run.routes = [both, failed]
         try expect(VPSTestSummary(run) == .routes(measured: 1, total: 2),
                    "Symmetric route results should keep their compact summary")
+        try expect(VPSTestSummary(run)?.partialCoverage(.download, plan: run.routePlan) == "1/2",
+                   "Partial route coverage must stay visible")
+        run.routes = [both, both]
+        try expect(VPSTestSummary(run)?.partialCoverage(.download, plan: run.routePlan) == nil &&
+                   VPSTestSummary(run)?.partialCoverage(.upload, plan: run.routePlan) == nil,
+                   "Complete coverage does not need a second label")
         var downloadOnly = both
         downloadOnly.uploads = []
         run.routes = [both, downloadOnly]
-        try expect(VPSTestSummary(run)?.coverage(.download, plan: run.routePlan) == "2/2"
-                   && VPSTestSummary(run)?.coverage(.upload, plan: run.routePlan) == "1/2"
+        try expect(VPSTestSummary(run)?.partialCoverage(.download, plan: run.routePlan) == nil
+                   && VPSTestSummary(run)?.partialCoverage(.upload, plan: run.routePlan) == "1/2"
                    && run.measuredPingLoss == 100,
                    "A missing upload must not look like two fully measured routes")
         var legacy = both
         legacy.uploads = nil
         run.routes = [both, legacy]
-        try expect(VPSTestSummary(run)?.coverage(.upload, plan: run.routePlan) == nil &&
-                   VPSTestSummary(run)?.coverage(.download, plan: run.routePlan) == "2/2",
+        try expect(VPSTestSummary(run)?.partialCoverage(.upload, plan: run.routePlan) == nil &&
+                   VPSTestSummary(run)?.partialCoverage(.download, plan: run.routePlan) == nil,
                    "An older log without upload data reported a full set of successful uploads")
         run.routes = [measured, downloadOnly]
         try expect(VPSTestSummary(run) == .byDirection(download: 1, upload: 1, total: 2),
@@ -584,7 +590,7 @@ enum UsageChecks {
                    "Invalid combined color data must fall back to indigo")
     }
 
-    static func combinedUsage() throws {
+    @MainActor static func combinedUsage() throws {
         let now = Date()
         var library = Library(refreshed: now)
         var a = Profile(), b = Profile()
@@ -617,6 +623,14 @@ enum UsageChecks {
                    && mixed.entries.first(where: { $0.id == .antigravity })?.estimate?.unpricedTokens == 100
                    && abs((mixed.dollars ?? 0) - 0.183) < 0.000_001,
                    "Totals must include both agents while pricing includes only covered events")
+        guard let unknownEntry = mixed.entries.first(where: { $0.id == .antigravity }) else {
+            throw AppCheckFailure("Missing agent estimate")
+        }
+        let detail = APIEstimateDetails(usage: mixed, entry: unknownEntry)
+        let total = APIEstimateDetails(usage: mixed)
+        try expect(detail.dollars == nil && detail.entries.map(\.id) == [.antigravity] &&
+                   total.entries.count == 2 && total.dollars == mixed.dollars && detail.pricePeriod == total.pricePeriod,
+                   "An unpriced agent must not inherit a different agent’s estimate")
         library.profiles.removeValue(forKey: .antigravity)
         let missing = CombinedUsage(library)
         try expect(missing.partial && missing.week.lowerBound && missing.today.lowerBound,

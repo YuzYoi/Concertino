@@ -33,6 +33,9 @@ import AppKit
         var other = Session(agent: .antigravity, uuid: UUID().uuidString.lowercased(), title: "Peer", roots: [path],
                             updated: Date(), archived: false, isChild: false, isSideChat: false,
                             projectID: project, sourceFile: root, antigravityOrigin: .desktop)
+        try expect(codex.desktopDestination(in: .english)?.url.absoluteString == "codex://threads/" + codex.uuid &&
+                   other.desktopDestination(in: .english)?.url.absoluteString == "antigravity://open?project=" + project,
+                   "Desktop actions must target the original Codex thread or Antigravity project")
         let id = SessionPair(codex.id, other.id)
         let suite = "io.github.idealstarry.concertino.check." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
@@ -225,13 +228,17 @@ import AppKit
                                    model: nil, error: nil, startedAt: .now, updatedAt: .now)
         try expect(status(turns: [turn]) == .retry("request"), "Unknown delivery must not suggest a new send")
         other.antigravityOrigin = nil
-        try expect(status() == .sourceUnknown, "An unresolved surface was treated as Desktop")
+        try expect(status() == .sourceUnknown && other.desktopDestination(in: .english) == nil, "An unresolved surface was treated as Desktop")
         other.antigravityOrigin = .cli
         try expect(status(desktop: .missing) == .cli && other.originalLink == nil && !other.canLink,
                    "A CLI-only target was advertised as a two-way desktop pairing")
         var cli = codex
         cli.isCodexCLI = true
         try expect(cli.clientName == "Codex CLI" && !cli.canLink, "Codex CLI identity was hidden")
+        var headless = codex
+        headless.isHeadlessExec = true
+        try expect([cli, headless, other].allSatisfy { $0.desktopDestination(in: .english) == nil },
+                   "CLI and headless work must not offer desktop actions")
     }
 
     private static func crossProjectNavigation(_ store: AppStore, library: Library) throws {

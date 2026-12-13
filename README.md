@@ -38,7 +38,7 @@ Reviews start at your request by default. Enable **Auto** per project to let eit
 
 ### Network
 
-The IPv4 card checks your public address while Overview is open, using IP.SB with ipify as a fallback. Open **IP** for IPv6 and website response times. Select a site to inspect the first request, subsequent responses and time spent on DNS, connection, TLS and first byte. **Test under load** compares idle response times with transfers using an 8 MiB download and an 8 MiB upload via Cloudflare.
+The IPv4 card checks your public address while Overview is open, using IP.SB with ipify as a fallback. Open **IP** for IPv4 exit details and website response times. Select a site to inspect the first request, subsequent responses and time spent on DNS, connection, TLS and first byte. **Test under load** compares idle response times with transfers using an 8 MiB download and an 8 MiB upload via Cloudflare. It also measures IPv4 and IPv6 response times when available.
 
 **VPN** shows VPN services and system proxies reported by macOS. For app traffic, use automatic Clash Verge detection or a local Mihomo Unix socket. **System only** skips app traffic queries.
 

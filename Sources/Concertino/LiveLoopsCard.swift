@@ -415,35 +415,48 @@ private struct HandoffRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    @ViewBuilder private func linked<Label: View>(@ViewBuilder _ label: () -> Label) -> some View {
+        if let session = target ?? caller {
+            Button { store.openInLibrary(session.id, rememberRoute: true) } label: {
+                label().padding(.horizontal, 6)
+            }
+            .buttonStyle(DetailRowStyle()).padding(.horizontal, -6)
+            .accessibilityHint(lang.text("Open session") + " · " + session.clientName)
+        } else {
+            label().accessibilityElement(children: .combine)
+        }
+    }
+
     var body: some View {
         if compact {
-            HStack(spacing: 8) {
-                summary
-                status
-            }
+            linked {
+                HStack(spacing: 8) {
+                    summary
+                    status
+                }
                 .frame(minHeight: LiveLoopsCard.compactRowHeight)
-                .accessibilityElement(children: .combine)
+            }
         } else if wide {
             GridRow(alignment: .firstTextBaseline) {
-                summary.padding(.vertical, 7)
+                linked { summary.padding(.vertical, 7) }
                 status
                 duration
                 time
             }
-            .accessibilityElement(children: .combine)
         } else {
-            VStack(alignment: .leading, spacing: 5) {
-                summary
-                HStack(spacing: 12) {
-                    status
-                    Spacer(minLength: 0)
-                    duration
-                    time
+            linked {
+                VStack(alignment: .leading, spacing: 5) {
+                    summary
+                    HStack(spacing: 12) {
+                        status
+                        Spacer(minLength: 0)
+                        duration
+                        time
+                    }
+                    .padding(.leading, 54)
                 }
-                .padding(.leading, 54)
+                .padding(.vertical, 6)
             }
-            .padding(.vertical, 6)
-            .accessibilityElement(children: .combine)
         }
     }
 }

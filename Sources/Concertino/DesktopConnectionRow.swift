@@ -74,7 +74,7 @@ struct DesktopConnectionRow: View {
             case .hookIssue(let hook): return lang.text(hook.issue?.detail ?? "Checking MCP configuration")
             case .otherBuild(let agent): return lang.text("%@ is connected to a different build of Concertino MCP.", agent.name)
             case .waitingForClients: return lang.text("This project is enabled. Check the connection for each client in Settings → Concertino MCP.")
-            case .connected: return lang.text("Concertino tools are allowed in this project. Click to disconnect.")
+            case .connected: return lang.text("Concertino tools are allowed in this project.")
             case nil: return lang.text("Checking MCP configuration")
             }
         }
@@ -84,7 +84,6 @@ struct DesktopConnectionRow: View {
     @ViewBuilder private func connectButton(id: String?, progress: ProjectConnectionAction? = nil) -> some View {
         let enabled = state?.isConnected == true
         let link = store.projectLinks[path]
-        let connected = enabled && link == .connected
         let actionTitle: String = switch state {
         case .offline: "Reconnect"
         case .update: "Update"
@@ -93,8 +92,8 @@ struct DesktopConnectionRow: View {
         }
         let title = lang.text(progress?.rawValue ?? actionTitle)
         Button {
-            if enabled && !connected { showStatus = true }
-            else { Task { await store.setDesktopConnection(!enabled, path: path, id: id) } }
+            if enabled { showStatus = true }
+            else { Task { await store.setDesktopConnection(true, path: path, id: id) } }
         } label: {
             HStack(spacing: 4) {
                 if enabled && progress == nil {
@@ -119,7 +118,7 @@ struct DesktopConnectionRow: View {
         .help(progress == nil ? hint : title).accessibilityLabel(title).accessibilityHint(progress == nil ? hint : "")
         .font(.subheadline)
         .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 9, minimumHeight: DesignTokens.sessionMetadataHeight))
-        .onChange(of: connected) { _, isConnected in if isConnected { showStatus = false } }
+        .onChange(of: enabled) { _, isEnabled in if !isEnabled { showStatus = false } }
     }
 }
 

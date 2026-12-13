@@ -40,7 +40,10 @@ enum WorkSummaryChecks {
         try rejects("Wrong agent host") { try save(codex, summary, client: .antigravity) }
         try rejects("Generic topic") { try save(codex, summary, topic: "Update") }
         try rejects("File name as a topic") { try save(codex, summary, topic: "Settings.swift") }
-        for sentence in ["Fixed one. Added another.", "Updated a file.\n", "Fixed /tmp/test placement.",
+        let notDone = ["我已确认登录页将在周一更新。", "已確認要修復下載頁的排版。", "测试通过后才会部署。",
+                       "无法确认已完成发布。", "The upload bug is not fixed.", "I did not complete the deployment.",
+                       "テストが成功したら公開します。"]
+        for sentence in notDone + ["Fixed one. Added another.", "Updated a file.\n", "Fixed /tmp/test placement.",
                          "Updated a file at https://example.org", "I will fix it later.", "稍后我会更新菜单。",
                          "未完成这次检修。", "The migration is not finished.", "Updated the API key.", "Added a note for test@example.org.", "刚才两个安装包是因为临时上传。",
                          "另外几处也已调整。", "已完成并同步至 GitHub，提交为 abc1234。", "Tests passed.",
@@ -93,7 +96,7 @@ enum WorkSummaryChecks {
         try check(excerpt("全部测试均通过。")?.isWeeklyResult != true, "A receipt is not a weekly accomplishment")
         try check(SessionReply.meaningfulTitle("Update") == nil && SessionReply.meaningfulTitle(title) == title,
                   "Suppress placeholder headings")
-        for text in ["Did we fix this issue?", "已修复这个问题吗？", "尚未完成账号迁移。", "Fixed it.", "We updated the above.", "另外几处也已调整。", "已经优化并更新到你本机了。", "已完成并同步至 GitHub，提交为 abc1234。",
+        for text in notDone + ["Did we fix this issue?", "已修复这个问题吗？", "尚未完成账号迁移。", "Fixed it.", "We updated the above.", "另外几处也已调整。", "已经优化并更新到你本机了。", "已完成并同步至 GitHub，提交为 abc1234。",
                      "刚才两个 DMG 是因为我把新包临时上传到了正式发布页。", "已直接查看全部 8 张离屏截图。",
                      "GitHub 自动生成的两个源码压缩包也已验证，仅包含核心项目，能够独立编译。"] {
             try check(excerpt(text)?.isWeeklyResult != true, "Non-specific weekly result: " + text)
