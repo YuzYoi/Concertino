@@ -328,14 +328,16 @@ enum VPSTestSummary: Equatable {
         }
     }
 
-    /// A missing direction in an older log is unknown, not a successful test.
-    func coverage(_ direction: VPSTransferFlow.Direction, plan: VPSRoutePlan?) -> String? {
+    /// Show missing measurements only when the total and direction are both known.
+    func partialCoverage(_ direction: VPSTransferFlow.Direction, plan: VPSRoutePlan?) -> String? {
         guard case .proxy(let routes, false) = plan, routes.count > 1,
               routes.allSatisfy({ $0.unavailable == true || (direction == .download ? $0.downloads : $0.uploads) != nil })
         else { return nil }
         switch self {
-        case let .byDirection(download, upload, total): return "\(direction == .download ? download : upload)/\(total)"
-        case let .routes(measured, total): return "\(measured)/\(total)"
+        case let .byDirection(download, upload, total):
+            let count = direction == .download ? download : upload
+            return count < total ? "\(count)/\(total)" : nil
+        case let .routes(measured, total) where measured < total: return "\(measured)/\(total)"
         case .noSpeeds: return "0/\(routes.count)"
         default: return nil
         }
@@ -465,7 +467,7 @@ struct VPSResults: View {
 
     private func column(_ direction: VPSTransferFlow.Direction, summary: VPSTestSummary?) -> some View {
         let title = lang.text(direction == .download ? "Download" : "Upload")
-        let coverage = historical ? nil : summary?.coverage(direction, plan: plan)
+        let coverage = historical ? nil : summary?.partialCoverage(direction, plan: plan)
         return HStack(alignment: .firstTextBaseline, spacing: 5) {
             Image(systemName: direction == .download ? "arrow.down" : "arrow.up")
                 .font(.caption.weight(.semibold)).foregroundStyle(TransferColor(direction: direction))

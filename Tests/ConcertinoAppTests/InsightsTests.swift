@@ -175,6 +175,21 @@ enum InsightChecks {
         try expect(data.week.count == 2 && Set(data.outcomes.map(\.id)) == [result.id, localized.id],
                    "One result per revised topic. Exclude progress, receipts and duplicate final text")
         try expect(report([]).events(on: day, network: [], filter: .handoffs).isEmpty, "No synthetic handoffs")
+        let pending = milestone(20, "History", "Reviewing the weekly layout.", .progress)
+        for mixed in [[pending, receipt], [receipt, milestone(2, "Review", "Checking the output.", .progress)]] {
+            let history = Insights(library: library, agents: [recipient.agent], loops: [], replies: mixed,
+                                   asOf: now, calendar: calendar)
+            try expect(history.outcomes.map(\.id) == [receipt.id],
+                       "A progress note hid a nearby completed result in the weekly review")
+            guard case .session(let active) = history.events(on: day, network: [], calendar: calendar).first?.detail else {
+                throw AppCheckFailure("Missing progress timeline entry")
+            }
+            try expect(active.reply?.id == mixed.last?.id, "The timeline should follow progress and completion in order")
+        }
+        let duplicate = milestone(4, "Layout", result.preview)
+        let revised = Insights(library: library, agents: [recipient.agent], loops: [], replies: [old, result, duplicate],
+                               asOf: now, calendar: calendar)
+        try expect(revised.outcomes.map(\.id) == [duplicate.id], "A duplicate milestone resurrected superseded work")
         let masked = Insights(library: library, agents: [.codex], loops: [handoff], replies: [result, localized],
                               asOf: now, calendar: calendar)
         try expect(masked.outcomes.map(\.id) == [localized.id] && masked.events(on: day, network: [], filter: .handoffs).isEmpty,

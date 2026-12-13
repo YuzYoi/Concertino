@@ -440,6 +440,7 @@ struct ExpandListButton: View {
 
 /// Shared project Bento tile used in both Overview and Usage pages.
 struct ProjectBentoTile: View {
+    @Environment(\.appLanguage) private var lang
     let project: Project
     let title: String
     let connected: Bool
@@ -451,9 +452,10 @@ struct ProjectBentoTile: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 5) {
-                    Circle()
-                        .fill(connected ? AppPalette.emerald : Color.secondary.opacity(0.65))
-                        .frame(width: 7, height: 7)
+                    if connected {
+                        Circle().fill(AppPalette.emerald).frame(width: 7, height: 7)
+                            .accessibilityLabel(lang.text("Connected"))
+                    }
                     Spacer(minLength: 4)
                     if showAgents {
                         HStack(spacing: 4) {

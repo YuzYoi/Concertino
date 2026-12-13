@@ -77,7 +77,7 @@ struct SourceSettings: View {
                     Spacer()
                     if !monitor.history.isEmpty {
                         Button(lang.text("Clear activity…")) { clearing = true }
-                            .buttonStyle(InlineActionStyle(minimumHeight: 22))
+                            .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: 26))
                             .confirmationDialog(lang.text("Clear all recorded app time?"), isPresented: $clearing,
                                                 titleVisibility: .visible) {
                                 Button(lang.text("Clear activity"), role: .destructive) { monitor.clear() }
@@ -139,8 +139,8 @@ struct VPNSourcePicker: View {
                     }.labelsHidden().pickerStyle(.inline)
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "chevron.down").font(.caption).foregroundStyle(.secondary)
                         Text(verbatim: title(store.workspace.vpn.source))
+                        Image(systemName: "chevron.down").font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 .menuStyle(.button).buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).menuIndicator(.hidden)

@@ -148,7 +148,7 @@ struct LibrarySearchField: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 15)
                 .accessibilityHidden(true)
-            TextField("", text: $text, prompt: prompt.map { Text(verbatim: lang.text($0)) })
+            TextField("", text: $text, prompt: prompt.map { Text(verbatim: lang.text($0)).foregroundColor(.secondary) })
                 .textFieldStyle(.plain).focused($focused).accessibilityLabel(lang.text(label))
             if !text.isEmpty {
                 Button { text = ""; focused = true } label: { Image(systemName: "xmark.circle.fill") }
@@ -359,6 +359,10 @@ struct LibraryView: View {
         let query = searchQuery
         return store.library.projects.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.path.localizedCaseInsensitiveContains(query) }
     }
+    private func focusSearch() {
+        setSidebar(true)
+        searchFocus = true
+    }
     private func setSidebar(_ visible: Bool) {
         guard sidebar != visible else { return }
         if !visible {
@@ -457,7 +461,7 @@ struct LibraryView: View {
             .padding(.top, store.isFullScreen ? 0 : headerHeight + 12)
             .padding(.bottom, 12)
             if canSearch {
-                LibrarySearchField(label: "Search all projects and sessions", text: $searching, focused: $searchFocus)
+                LibrarySearchField(label: "Search all projects and sessions", prompt: "Search", text: $searching, focused: $searchFocus)
                     .padding(.horizontal, 11).padding(.bottom, 10)
             }
             ScrollView {
@@ -543,8 +547,13 @@ struct LibraryView: View {
                         Text(lang.text("No matching results")).font(.caption).foregroundStyle(.secondary)
                             .padding(.horizontal, 10).padding(.top, 21)
                     }
-                }.padding(.horizontal, 8)
+                }.padding(.horizontal, 8).padding(.bottom, 14)
             }
+            .overlay(alignment: .bottom) {
+                LinearGradient(colors: [Surface.rail.opacity(0), Surface.rail], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 14).allowsHitTesting(false).accessibilityHidden(true)
+            }
+            Hairline().padding(.horizontal, 14)
             RailButton(icon: .symbol("gearshape"), action: { store.openProductPage(.settings) }) {
                 Text(lang.text("Settings"))
             }
@@ -563,6 +572,10 @@ struct LibraryView: View {
         return VStack(spacing: 4) {
             ScrollView(.vertical) {
                 VStack(spacing: 4) {
+                    if canSearch {
+                        RailIconButton(icon: .symbol("magnifyingglass"),
+                                       label: lang.text("Search all projects and sessions"), action: focusSearch)
+                    }
                     RailIconButton(icon: .symbol(UsageOverview.symbol),
                                    label: lang.text("Overview"),
                                    badgeColor: showActiveHandoff ? .green : nil,
@@ -591,7 +604,7 @@ struct LibraryView: View {
                     }
                     if layout.shows(.projects, on: .sidebar) {
                         RailIconButton(icon: .symbol("folder"),
-                                       label: lang.text("Projects"),
+                                       label: lang.text("All projects"),
                                        selected: projectSelected && !connectedProjects.contains(where: { store.route == .project($0.path) })) {
                             showProjectsPopover.toggle()
                         }
@@ -805,7 +818,7 @@ struct LibraryView: View {
         }
         .background {
             if store.productPage == nil {
-                if canSearch { Button("") { setSidebar(true); searchFocus = true }.keyboardShortcut("f").hidden() }
+                if canSearch { Button("", action: focusSearch).keyboardShortcut("f").hidden() }
                 Button("") { enteredLink = ""; enteringLink = true }.keyboardShortcut("l").hidden()
             }
         }

@@ -29,6 +29,15 @@ struct WebsiteResponseRow: View {
         return "HTTP \(reading.status)"
     }
 
+    // The main number is the follow-up median. Only annotate a hidden reason for an amber signal.
+    static func context(for report: SiteReport, in lang: AppLanguage) -> String? {
+        switch report.finding {
+        case .firstRequest: return report.first.map { lang.text("First") + " " + String($0) + " ms" }
+        case .variable: return lang.text("Variable")
+        default: return nil
+        }
+    }
+
     private var dot: Color {
         switch report?.finding {
         case .failed, .slow: .red
@@ -42,6 +51,10 @@ struct WebsiteResponseRow: View {
         let value = report?.reading
         let result = report?.failure.map { lang.text($0.rawValue) }
             ?? Self.resultText(value, finished: report != nil, language: lang)
+        let diagnosis = report.map { TimingDetail.summary(for: $0, in: lang) } ?? ""
+        let explanation = diagnosis.isEmpty || diagnosis == result ? nil : diagnosis
+        let first = report?.first.map { lang.text("First request") + " \($0) ms" }
+        let reading = value?.successfulMilliseconds == nil ? result : lang.text("Next 3 · median") + " " + result
         Button { expanded.toggle() } label: {
             HStack(spacing: 8) {
                 if let logo = SiteIcons.images[site.id] {
@@ -50,6 +63,12 @@ struct WebsiteResponseRow: View {
                 }
                 Text(lang.text(site.name)).lineLimit(1)
                 Spacer(minLength: 0)
+                if let report, let context = Self.context(for: report, in: lang) {
+                    ViewThatFits(in: .horizontal) {
+                        Text(verbatim: context).font(.subheadline).foregroundStyle(.secondary).fixedSize()
+                        Color.clear.frame(width: 0, height: 0)
+                    }
+                }
                 if inline, let elapsed = value?.successfulMilliseconds {
                     GeometryReader { geo in
                         Capsule().fill(Color.secondary.opacity(0.11))
@@ -72,9 +91,12 @@ struct WebsiteResponseRow: View {
         }
         .onChange(of: report == nil) { _, missing in if missing { expanded = false } }
         .disabled(report == nil)
-        .help([site.url.host(), lang.text(expanded ? "Hide timing" : "Show timing")].compactMap { $0 }.joined(separator: " · "))
+        .help([site.url.host(), explanation ?? lang.text(expanded ? "Hide timing" : "Show timing")]
+            .compactMap { $0 }.joined(separator: " · "))
         .accessibilityLabel(lang.text(site.name))
-        .accessibilityValue([report?.first.map { lang.text("First request") + " \($0) ms" }, result].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityValue([first, reading, value?.signal == .httpError ? nil : explanation]
+            .compactMap { $0 }.joined(separator: ", "))
+        .accessibilityHint(lang.text(expanded ? "Hide timing" : "Show timing"))
     }
 }
 
@@ -83,7 +105,7 @@ struct TimingDetail: View {
     let report: SiteReport
     let site: NetworkSite
 
-    private var summary: String {
+    static func summary(for report: SiteReport, in lang: AppLanguage) -> String {
         if let failure = report.failure { return lang.text(failure.rawValue) }
         if let reading = report.reading, reading.signal == .httpError {
             return lang.text("The site returned HTTP %@.", String(reading.status))
@@ -95,7 +117,8 @@ struct TimingDetail: View {
         case .firstRequest: return lang.text("The first request took longer.")
         case .slow: return lang.text("Follow-up responses are slow.")
         case .variable: return lang.text("Response times varied.")
-        case .normal, .failed: return ""
+        case .normal: return report.reading?.signal == .moderate ? lang.text("Moderate · 300–999 ms") : ""
+        case .failed: return ""
         }
     }
 
@@ -125,6 +148,7 @@ struct TimingDetail: View {
 
     var body: some View {
         let phases = report.firstPhases
+        let summary = Self.summary(for: report, in: lang)
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 if let image = SiteIcons.images[site.id] {
@@ -201,12 +225,12 @@ struct ResponseBoard: View {
                 Text(lang.text("HTTPS response time")).font(AppTypography.sectionTitle)
                     .help(lang.text("First request and median of the next three. Select a site for timing details."))
                 Spacer(minLength: 4)
-                let readings = sites.values.compactMap(\.reading)
-                if let median = IPMeasurements.medianLatency(readings) {
-                    let fast = sites.values.filter { $0.finding == .normal && $0.reading?.signal == .fast }.count
+                if let stats = IPMeasurements.latencySummary(for: sites) {
                     ViewThatFits(in: .horizontal) {
-                        Text(lang.text("Median %@ ms · %@/%@ fast", String(median), String(fast), String(sites.count))).fixedSize()
-                        Text(lang.text("Median %@ ms", String(median))).fixedSize()
+                        if checkedAt != nil {
+                            Text(lang.text("Median %@ ms · %@/%@ fast", String(stats.median), String(stats.fast), String(stats.total))).fixedSize()
+                        }
+                        Text(lang.text("Median %@ ms", String(stats.median))).fixedSize()
                     }.font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
                 }
             }.frame(minHeight: DetailLayout.networkControlSize)

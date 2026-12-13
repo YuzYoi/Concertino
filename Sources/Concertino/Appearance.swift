@@ -105,7 +105,7 @@ struct SettingsView: View {
                             }
                         }.labelsHidden().pickerStyle(.inline)
                     } label: {
-                        SettingsMenuLabel(title: store.language.name, width: 106, height: 30, centersTitle: true)
+                        SettingsMenuLabel(title: store.language.name, width: SettingsMenuLabel.languageWidth, height: 30)
                     }
                     .menuStyle(.button).buttonStyle(InlineActionStyle(appearance: .tinted, inset: 0)).menuIndicator(.hidden)
                     .accessibilityLabel(lang.text("Language"))
@@ -139,7 +139,8 @@ struct SettingsMenuLabel: View {
     let title: String
     let width: CGFloat
     let height: CGFloat
-    var centersTitle = false
+    static let languageWidth = max(106, leadingWidth(fitting: AppLanguage.allCases.map(\.name),
+                                                     font: .preferredFont(forTextStyle: .body)))
 
     private static let chevronWidth: CGFloat = 11
     private static let titleInset = chevronWidth + 6
@@ -152,10 +153,9 @@ struct SettingsMenuLabel: View {
 
     var body: some View {
         Text(verbatim: title).lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: centersTitle ? .center : .leading)
-            .padding(.leading, Self.titleInset)
-            .padding(.trailing, centersTitle ? Self.titleInset : 0)
-            .overlay(alignment: .leading) {
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.trailing, Self.titleInset)
+            .overlay(alignment: .trailing) {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)
                     .frame(width: Self.chevronWidth).accessibilityHidden(true)
             }

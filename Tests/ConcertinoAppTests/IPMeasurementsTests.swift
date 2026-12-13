@@ -32,6 +32,24 @@ enum IPMeasurementChecks {
         for (code, cause) in failures {
             try expect(SiteFailure(URLError(code)) == cause, "Incorrect transport failure classification")
         }
+        let variable = measured([150, 71, 800, 75])
+        let summary = IPMeasurements.latencySummary(for: [
+            "google": slowStart, "youtube": variable, "github": measured([64, 50, 49, 51]), "facebook": rejected
+        ])
+        try expect(summary?.fast == 1 && summary?.median == 55 && summary?.total == NetworkDiagnostics.sites.count,
+                   "A fast median alone should not count as a green signal")
+        for lang in AppLanguage.allCases {
+            try expect(WebsiteResponseRow.context(for: slowStart, in: lang) == lang.text("First") + " 553 ms" &&
+                       WebsiteResponseRow.context(for: variable, in: lang) == lang.text("Variable") &&
+                       WebsiteResponseRow.context(for: measured([60, 50, 49, 51]), in: lang) == nil &&
+                       WebsiteResponseRow.context(for: rejected, in: lang) == nil,
+                       "Only fast-looking but anomalous rows need extra context")
+            try expect(TimingDetail.summary(for: slowStart, in: lang) == lang.text("The first request took longer.") &&
+                       TimingDetail.summary(for: variable, in: lang) == lang.text("Response times varied.") &&
+                       TimingDetail.summary(for: measured([310, 300, 310, 320]), in: lang) == lang.text("Moderate · 300–999 ms") &&
+                       TimingDetail.summary(for: measured([60, 50, 49, 51]), in: lang).isEmpty,
+                       "Explain each amber signal without adding clutter to healthy results")
+        }
         let commonDNS = SiteReport(samples: [], failure: .lookup)
         var reports = ["a": commonDNS, "b": commonDNS, "c": rejected, "d": rejected, "e": rejected]
         try expect(SiteDiagnosis.shared(in: reports) == nil, "HTTP rejections are not evidence of a shared network fault")

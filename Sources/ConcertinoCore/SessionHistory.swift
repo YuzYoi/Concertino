@@ -73,7 +73,7 @@ enum Excerpt {
     enum Kind { case context, receipt, outcome }
     // Match actions conservatively. Never promote an unfinished status, a
     // speculative statement or a successful command copied from a code block.
-    private static func matchesAny(_ patterns: [String]) -> NSRegularExpression {
+    static func matchesAny(_ patterns: [String]) -> NSRegularExpression {
         try! NSRegularExpression(pattern: patterns.joined(separator: "|"), options: .caseInsensitive)
     }
 
@@ -90,7 +90,16 @@ enum Excerpt {
         #"[?？]"#,
         #"\b(?:not|no|never|cannot|\w+n['’]t|failed|fails?|failing|unable|could|would|should|will|might|if|pending|partially|planning|plan to|still|but|however|unless|example|todo)\b"#
     ])
+    // A decision to do something or a condition for release is not an outcome.
+    // Apply the same rule to older conversations and authored summaries.
+    static let deferredAction = [
+        #"[将將](?:在|于|於|要|会|會)|(?:确认|確認|决定|決定)(?:要|先|将|將)"#,
+        #"(?:通过|通過|完成|修复|修復)[后後](?:再|才|会|會|将|將)"#,
+        #"(?:无法|無法|无从|無從|不能)(?:确认|確認|验证|驗證)"#,
+        #"(?:成功|通過|完了|修正|確認|合格|解決|終了)したら|次第[、，]?(?:公開|更新|修正|実装|リリース)"#
+    ].joined(separator: "|")
     private static let uncertainCJK = matchesAny([
+        deferredAction,
         #"计划|計劃|計畫|准备|準備|建议|建議|接下来|接下來|拟|預計|预计|需要|可能|待|尚|未|没|沒"#,
         #"不(?:能|会|會|打算|确定|確定|成功|通过|通過|算|建议|建議|一致|统一|統一|对齐|對齊)|失败|失敗|还要|還要|如果|可以|我会|我會|将会|將會"#,
         #"但是|但还|但還|^例如|^示例|正在|尝试|嘗試|打算|即将|即將|才算|才能|假设|假設"#,

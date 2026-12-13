@@ -114,6 +114,8 @@ struct ProfileView: View {
 
     // MARK: - Row 1: Today/7d and remaining quota
 
+    @ViewState private var showEstimate = false
+
     private func tokenMetricsCard(now: Date, tint: Color) -> some View {
         SectionCard(accentTint: tint) {
             let entry = store.combinedUsage.entries.first { $0.id == agent }
@@ -132,14 +134,23 @@ struct ProfileView: View {
                 Spacer(minLength: 0)
                 if let entry {
                     Hairline()
-                    HStack(spacing: 6) {
-                        Text(lang.text("30-day API equivalent"))
-                        Spacer(minLength: 0)
-                        if entry.dollars != nil, entry.partial {
-                            Text(lang.text("Partial"))
+                    Button { showEstimate.toggle() } label: {
+                        HStack(spacing: 6) {
+                            Text(lang.text("30-day API equivalent"))
+                            Spacer(minLength: 0)
+                            if entry.dollars != nil, entry.partial {
+                                Text(lang.text("Partial"))
+                            }
+                            Text(verbatim: CombinedUsage.approximateUSD(entry.dollars)).monospacedDigit().foregroundStyle(.primary)
                         }
-                        Text(verbatim: CombinedUsage.approximateUSD(entry.dollars)).monospacedDigit().foregroundStyle(.primary)
-                    }.font(.subheadline).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .padding(.horizontal, 6).padding(.vertical, 4)
+                    }
+                    .buttonStyle(DetailRowStyle()).padding(.horizontal, -6).padding(.vertical, -4)
+                    .help(lang.text("API estimate by model"))
+                    .popover(isPresented: $showEstimate) {
+                        APIEstimateDetails(usage: store.combinedUsage, entry: entry)
+                    }
                 }
             }
             .frame(maxHeight: .infinity, alignment: .top)

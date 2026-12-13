@@ -227,7 +227,6 @@
 "Check this folder’s project and existing connection in Antigravity Desktop." = "請在 Antigravity 桌面版檢查此資料夾所屬的專案和現有連接。";
 "Connect this project and allow Antigravity to create, continue, read, and look up linked chats through Concertino." = "連接此專案，允許 Antigravity 透過 Concertino 建立、接續、讀取及查詢關聯對話。";
 "Disconnect" = "中斷連接";
-"Concertino tools are allowed in this project. Click to disconnect." = "此專案已授權 Concertino 工具。按一下即可中斷連線。";
 "Connecting…" = "正在連接…";
 "Disconnecting…" = "正在中斷連接…";
 "Could not connect %@." = "無法連接專案 %@。";
@@ -538,7 +537,6 @@
 "Median" = "中位數";
 "Median %@ ms" = "中位數 %@ ms";
 "Missing samples. Retest before switching." = "樣本不足，請重新比較。";
-"Most of the first request was spent on %@." = "首次請求的耗時主要在%@階段。";
 "Need two routes with at least 3 of 4 successful tests." = "至少兩條線路各測通 3 次，才能比較。";
 "Next 3 · median" = "後 3 次中位數";
 "No activity recorded for this day." = "當天沒有活動紀錄。";
@@ -597,7 +595,7 @@
 "Verified · %@ ms faster · %@" = "已複測 · 縮短 %@ ms · %@";
 "No public updates available" = "暫無公開更新";
 "Previous 7 days" = "先前 7 天";
-"Sessions per day" = "每日工作階段";
+"Sessions per day" = "每日對話";
 "%@/%@ days" = "%@/%@ 天";
 "Today’s activity" = "今日活動";
 "All events" = "全部動態";
@@ -671,3 +669,10 @@
 "Released %@" = "發布於 %@";
 "See work summaries on the timeline and completed work by project." = "時間軸顯示工作摘要，週報按專案整理成果。";
 "Compare routes or switch automatically after two consistent checks." = "比較線路，或在兩輪檢測確認提速後自動切換。";
+"Search" = "搜尋";
+"Waiting for the second check" = "等待複核";
+"Concertino tools are allowed in this project." = "此專案已授權 Concertino 工具。";
+"Loading completed work…" = "正在整理本週成果…";
+"Most of the first request was spent on %@." = "首次請求的耗時主要在 %@ 階段。";
+"Open session" = "打開對話";
+"Variable" = "波動較大";

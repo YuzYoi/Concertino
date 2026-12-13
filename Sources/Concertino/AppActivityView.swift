@@ -345,6 +345,7 @@ private struct TimePlot: View {
                     .stroke(Color.primary.opacity(0.13), style: StrokeStyle(lineWidth: 0.8, dash: line == 2 ? [] : [3, 3]))
                     if !isWeek {
                         Text(verbatim: line == 2 ? "0" : compact(limit * Double(2 - line) / 2))
+                            .lineLimit(1).minimumScaleFactor(0.8)
                             .frame(width: 39, alignment: .trailing).position(x: width + 22, y: y)
                     }
                 }
@@ -361,7 +362,7 @@ private struct TimePlot: View {
             }
             .font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit()
         }
-        .frame(height: height + 26).padding(.top, isWeek ? 16 : 5)
+        .frame(height: height + 26).padding(.top, isWeek ? 21 : 7)
     }
 
     private var axis: some View {

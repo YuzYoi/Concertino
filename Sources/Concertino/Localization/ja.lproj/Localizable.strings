@@ -227,7 +227,6 @@
 "Check this folder’s project and existing connection in Antigravity Desktop." = "Antigravity デスクトップでこのフォルダのプロジェクトと既存の接続を確認してください。";
 "Connect this project and allow Antigravity to create, continue, read, and look up linked chats through Concertino." = "このプロジェクトを接続し、Antigravity に Concertino でのチャットの作成、継続、読み取り、リンクの確認を許可します。";
 "Disconnect" = "接続を解除";
-"Concertino tools are allowed in this project. Click to disconnect." = "このプロジェクトでは Concertino のツールが許可されています。クリックして切断します。";
 "Connecting…" = "接続中…";
 "Disconnecting…" = "切断中…";
 "Could not connect %@." = "%@ に接続できませんでした。";
@@ -538,7 +537,6 @@
 "Median" = "中央値";
 "Median %@ ms" = "中央値 %@ ms";
 "Missing samples. Retest before switching." = "測定数が足りません。再度比較してください。";
-"Most of the first request was spent on %@." = "初回リクエストの大半は「%@」にかかりました。";
 "Need two routes with at least 3 of 4 successful tests." = "4回中3回以上成功した経路が2つ以上必要です。";
 "Next 3 · median" = "続く3回の中央値";
 "No activity recorded for this day." = "この日の記録はありません。";
@@ -671,3 +669,10 @@
 "Released %@" = "%@ リリース";
 "See work summaries on the timeline and completed work by project." = "タイムラインに作業の概要を、週報にプロジェクトごとの成果を表示。";
 "Compare routes or switch automatically after two consistent checks." = "経路を比較し、2 回の測定で改善を確認したら自動で切り替えられます。";
+"Search" = "検索";
+"Waiting for the second check" = "再確認を待っています";
+"Concertino tools are allowed in this project." = "このプロジェクトでは Concertino のツールが許可されています。";
+"Loading completed work…" = "今週の成果を読み込み中…";
+"Most of the first request was spent on %@." = "初回リクエストの大半は「%@」にかかりました。";
+"Open session" = "セッションを開く";
+"Variable" = "ばらつき";
