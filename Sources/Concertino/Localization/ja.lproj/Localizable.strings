@@ -502,7 +502,7 @@
 "Check for Updates" = "アップデートを確認";
 "Checking…" = "確認中…";
 "View release" = "リリースを表示";
-"No public release found." = "公開リリースが見つかりません。";
+"No public release found" = "公開リリースが見つかりません";
 "The release has no build number." = "ビルド番号を確認できません。";
 "GitHub rate limit reached. Try again later." = "GitHub の制限に達しました。しばらくしてからお試しください。";
 "Close" = "閉じる";

@@ -155,11 +155,13 @@ private struct UpdateDialog: View {
 
             VStack(spacing: 6) {
                 Button(action: performAction) {
-                    Text(lang.text(actionLabel)).font(.body.weight(.medium)).frame(maxWidth: .infinity)
+                    Text(lang.text(actionLabel))
+                        .font(.body.weight(result == nil ? .regular : .medium))
+                        .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(InlineActionStyle(appearance: .primary, inset: 10))
+                .buttonStyle(InlineActionStyle(appearance: result == nil ? .tinted : .primary, inset: 10))
                 .accentColor(.blue)
-                .keyboardShortcut(.defaultAction)
+                .keyboardShortcut(result == nil ? .cancelAction : .defaultAction)
                 if offersAction {
                     Button(lang.text("Cancel"), action: store.closeProductPage)
                         .buttonStyle(InlineActionStyle()).keyboardShortcut(.cancelAction)
@@ -168,7 +170,7 @@ private struct UpdateDialog: View {
             .frame(maxWidth: .infinity)
         }
         .background {
-            if !offersAction {
+            if result != nil && !offersAction {
                 Button("", action: store.closeProductPage).keyboardShortcut(.cancelAction).hidden()
             }
         }
@@ -185,7 +187,7 @@ private struct UpdateDialog: View {
         case .none: "Checking…"
         case .available: "Update available"
         case .current: "You’re up to date!"
-        case .noPublicRelease: "No public release found."
+        case .noPublicRelease: "No public release found"
         case .unknownBuild, .rateLimited, .failed: "Couldn’t check for updates"
         }
     }

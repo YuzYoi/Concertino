@@ -502,7 +502,7 @@
 "Check for Updates" = "检查更新";
 "Checking…" = "正在检查…";
 "View release" = "查看新版";
-"No public release found." = "暂无公开版本";
+"No public release found" = "暂无公开版本";
 "The release has no build number." = "发布版本未标注构建号。";
 "GitHub rate limit reached. Try again later." = "GitHub 请求次数已达上限，请稍后重试。";
 "Close" = "关闭";

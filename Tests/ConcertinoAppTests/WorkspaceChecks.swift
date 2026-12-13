@@ -207,6 +207,13 @@ import SystemConfiguration
                    PersonalApp.host("com.openai.chat") == .chatGPT &&
                    PersonalApp.host("com.openai.chat.helper") == nil, "ChatGPT hosts share a single Time row")
         for language in AppLanguage.allCases {
+            for seconds: TimeInterval in [0, 3, 119, 3600, 7253, 259_375] {
+                let label = language.compactDuration(seconds)
+                try expect(String(label.characters) == language.duration(seconds, compact: true)
+                           && label.runs.contains { $0.measurement == .unit }
+                           && label.runs.contains { $0.measurement == .value },
+                           "The chart total lost the local time unit or changed its value")
+            }
             for compact in [false, true] {
                 try expect(language.duration(7253, compact: compact) == language.duration(7260, compact: compact),
                            "A reading over an hour must round to minutes and omit seconds")

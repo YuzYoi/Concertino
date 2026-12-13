@@ -502,7 +502,7 @@
 "Check for Updates" = "Check for Updates";
 "Checking…" = "Checking…";
 "View release" = "View release";
-"No public release found." = "No public release found.";
+"No public release found" = "No public release found";
 "The release has no build number." = "The release has no build number.";
 "GitHub rate limit reached. Try again later." = "GitHub rate limit reached. Try again later.";
 "Close" = "Close";

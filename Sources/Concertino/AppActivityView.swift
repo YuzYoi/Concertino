@@ -193,11 +193,17 @@ private struct TimeDetails: View {
     }
 
     private func metric(_ title: String, _ seconds: TimeInterval) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        var label = lang.compactDuration(seconds)
+        for (part, range) in label.runs[\.measurement] where part == .unit {
+            label[range].font = .system(size: 15)
+            label[range].foregroundColor = .secondary
+        }
+        return VStack(alignment: .leading, spacing: 5) {
             Text(lang.text(title)).font(.callout).foregroundStyle(.secondary)
-            Text(verbatim: lang.duration(seconds, compact: true))
+            Text(label)
                 .font(.system(size: 23, design: .rounded))
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.78)
+                .accessibilityLabel(lang.duration(seconds))
         }
     }
 
@@ -237,7 +243,6 @@ private struct TimeDetails: View {
     private func rows(compact: Bool, separateDate: Bool = false) -> some View {
         let total = period.total(on: activeDay)
         let showsDays = range != .hours && activeDay == nil
-        let meterWidth: CGFloat = compact ? 36 : 56
         return Grid(alignment: .trailing, horizontalSpacing: compact ? 12 : 20, verticalSpacing: 0) {
             GridRow(alignment: .firstTextBaseline) {
                 Group {
@@ -258,7 +263,7 @@ private struct TimeDetails: View {
                 Text(lang.text("Foreground time")).fixedSize()
                     .frame(minWidth: compact ? 0 : 106, alignment: .trailing)
                 Text(lang.text("Share")).fixedSize()
-                    .frame(minWidth: meterWidth + 44, alignment: .trailing)
+                    .frame(minWidth: compact ? 38 : 58, alignment: .trailing)
                 Text(lang.text("Switches")).fixedSize()
                     .frame(minWidth: compact ? 0 : 74, alignment: .trailing)
             }
@@ -269,36 +274,22 @@ private struct TimeDetails: View {
                 let sample = period.total(app, on: activeDay)
                 GridRow {
                     HStack(spacing: 8) {
-                        PersonalAppIcon(app: app).frame(width: 20, height: 20).accessibilityHidden(true)
+                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                            .fill(app.tint).frame(width: 9, height: 9).accessibilityHidden(true)
                         Text(verbatim: app.name).font(.body)
                     }.fixedSize().gridColumnAlignment(.leading)
                     if range != .hours {
-                        Text(verbatim: lang.number(period.activeDays(app)))
+                        Text(verbatim: lang.number(period.activeDays(app))).foregroundStyle(.secondary)
                             .opacity(showsDays ? 1 : 0).accessibilityHidden(!showsDays)
                     }
                     Text(verbatim: lang.duration(sample.seconds, compact: true))
                         .fixedSize()
                         .accessibilityLabel(lang.duration(sample.seconds))
-                    HStack(spacing: 6) {
-                        if total.seconds > 0 {
-                            Capsule().fill(Color.primary.opacity(0.07))
-                                .frame(width: meterWidth, height: 4)
-                                .overlay(alignment: .leading) {
-                                    if sample.seconds > 0 {
-                                        Capsule().fill(app.tint)
-                                            .frame(width: max(2, meterWidth * sample.seconds / total.seconds))
-                                    }
-                                }
-                                .accessibilityHidden(true)
-                        }
-                        Text(verbatim: share(sample.seconds, of: total.seconds))
-                            .foregroundStyle(.secondary)
-                            .frame(minWidth: 38, alignment: .trailing)
-                    }
-                    Text(verbatim: lang.number(sample.switches))
+                    Text(verbatim: share(sample.seconds, of: total.seconds)).foregroundStyle(.secondary)
+                    Text(verbatim: lang.number(sample.switches)).foregroundStyle(.secondary)
                 }
-                .padding(.top, app == period.apps.first ? 10 : 7)
-                .padding(.bottom, app == period.apps.last ? 0 : 7)
+                .padding(.top, app == period.apps.first ? 12 : 9)
+                .padding(.bottom, app == period.apps.last ? 2 : 9)
             }
         }
         .lineLimit(1).monospacedDigit()
