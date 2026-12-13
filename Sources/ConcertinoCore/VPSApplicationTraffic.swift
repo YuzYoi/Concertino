@@ -31,18 +31,31 @@ public struct VPSApplicationRate: Identifiable, Equatable, Sendable {
 }
 
 public struct VPSApplicationSnapshot: Sendable {
+    // Controllers can encode endpoint ports either as JSON strings or integers.
+    // A missing or unusable port only disables the socket ownership fallback.
+    private struct Port: Decodable {
+        let number: UInt16?
+
+        init(from decoder: Decoder) throws {
+            let field = try decoder.singleValueContainer()
+            if let raw = try? field.decode(String.self) { number = UInt16(raw) }
+            else { number = try? field.decode(UInt16.self) }
+        }
+    }
+
     private struct Metadata: Decodable {
         let network: String?
         let type: String?
         let processPath: String?
-        let sourceIP, sourcePort, inboundIP, inboundPort, destinationIP, destinationPort: String?
+        let sourceIP, inboundIP, destinationIP: String?
+        let sourcePort, inboundPort, destinationPort: Port?
 
         var clientSocket: VPSClientSocket? {
             guard network?.lowercased() == "tcp", let ip = sourceIP.flatMap(VPSDiagnostics.numericAddress),
-                  let port = sourcePort.flatMap(UInt16.init) else { return nil }
+                  let port = sourcePort?.number, port != 0 else { return nil }
             let tun = type?.lowercased() == "tun"
             guard let remote = (tun ? destinationIP : inboundIP).flatMap(VPSDiagnostics.numericAddress),
-                  let remotePort = (tun ? destinationPort : inboundPort).flatMap(UInt16.init) else { return nil }
+                  let remotePort = (tun ? destinationPort : inboundPort)?.number, remotePort != 0 else { return nil }
             return VPSClientSocket(source: VPSPeer(address: ip, port: port),
                                    destination: VPSPeer(address: remote, port: remotePort))
         }
@@ -164,8 +177,10 @@ extension VPSDiagnostics {
         return [service, configured, temporary].compactMap { $0 }.filter { $0.hasPrefix("/") && seen.insert($0).inserted }
     }
 
-    public static func applicationConnections(sockets: VPSSocketSnapshot?, controller: String? = nil) async -> VPSApplicationSnapshot? {
-        for path in controllerPaths(configured: controller) {
+    public static func applicationConnections(sockets: VPSSocketSnapshot?, controller: String? = nil,
+                                              useVergeDefaults: Bool = true) async -> VPSApplicationSnapshot? {
+        let paths = useVergeDefaults ? controllerPaths(configured: controller) : [controller].compactMap { $0 }
+        for path in paths where path.hasPrefix("/") && !path.utf8.contains(0) {
             guard (try? FileManager.default.attributesOfItem(atPath: path)[.type] as? FileAttributeType) == .typeSocket else { continue }
             let args = ["--disable", "--silent", "--fail", "--noproxy", "*", "--max-time", "2", "--max-filesize", "16777216",
                         "--unix-socket", path, "http://localhost/connections"]

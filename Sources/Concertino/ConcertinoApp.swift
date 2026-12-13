@@ -57,6 +57,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        store.appActivity.configure(store.workspace.recordedApps)
         appearanceObserver = store.$appearance.removeDuplicates().sink { NSApp.appearance = $0.native }
         let item = NSStatusBar.system.statusItem(withLength: 20)
         status = item
@@ -77,7 +78,10 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         calendarObserver = center.publisher(for: .NSCalendarDayChanged)
             .merge(with: center.publisher(for: .NSSystemTimeZoneDidChange))
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.store.refreshLocalRecords() }
+            .sink { [weak self] _ in
+                self?.store.appActivity.checkpoint()
+                self?.store.refreshLocalRecords()
+            }
         store.refreshInBackground()
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.store.refreshInBackground(ifOlderThan: 45) }
@@ -235,6 +239,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationWillTerminate(_ notification: Notification) {
+        store.appActivity.configure([])
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
     }
     func applicationDidBecomeActive(_ notification: Notification) { store.refreshLocalRecords(ifOlderThan: 45) }

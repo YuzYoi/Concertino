@@ -36,13 +36,13 @@ enum VPSTestSummary: Equatable {
         }
     }
 
-    func display(in lang: AppLanguage, stackDirections: Bool = false) -> (value: String?, unit: String?, fallback: String) {
+    func display(in lang: AppLanguage) -> (value: String?, unit: String?, fallback: String) {
         switch self {
         case .routes(let measured, let total):
             ("\(measured)/\(total)", lang.text(total == 1 ? "route measured" : "routes measured"), "")
         case .byDirection(let down, let up, let total):
             (nil, nil, ["\(lang.text("Download")) \(down)/\(total)", "\(lang.text("Upload")) \(up)/\(total)"]
-                .joined(separator: stackDirections ? "\n" : " · "))
+                .joined(separator: " · "))
         case .partial(let measured): (String(measured), lang.text("measured · partial"), "")
         case .noRoutes: (nil, nil, lang.text("Routes unavailable"))
         case .noSpeeds: (nil, nil, lang.text("No speed data"))
@@ -57,11 +57,17 @@ struct UsageOverview: View {
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
     var availableWidth: CGFloat = 0
-    var ipMeasurements: IPMeasurements?
+    let overviewIP: OverviewIPv4
+    let revision: Int
     @ObservedObject var vps: VPSStore
     @ViewState private var pairsExpanded = false
     @ViewState private var projectsExpanded = false
+    @ViewState private var handoffsExpanded = false
 
+    @ViewState private var vpnStatus: VPNStatus?
+    private var layout: WorkspaceLayout { store.layout(hasServers: !vps.servers.isEmpty) }
+    private var network: [NetworkDestination] { layout.networks(on: .overview) }
+    private func shows(_ item: WorkspaceItem) -> Bool { layout.shows(item, on: .overview) }
     private var twoColumns: Bool { availableWidth >= DesignTokens.twoColumnBreakpoint }
 
     var body: some View {
@@ -70,10 +76,13 @@ struct UsageOverview: View {
                 headerBar
                 let agents = twoColumns ? AnyLayout(HStackLayout(alignment: .top, spacing: 14))
                                         : AnyLayout(VStackLayout(spacing: 14))
-                agents {
-                    ForEach(Agent.allCases, id: \.self) { agentHeroCard($0) }
+                let heroes = layout.agents(on: .overview)
+                if !heroes.isEmpty {
+                    agents {
+                        ForEach(heroes, id: \.self) { agentHeroCard($0) }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                .fixedSize(horizontal: false, vertical: true)
                 if let saved = store.startupUsage {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
@@ -82,29 +91,36 @@ struct UsageOverview: View {
                         Text(lang.text("Last recorded %@", lang.timestamp(saved.period.upperBound)))
                     }
                     .font(.callout).foregroundStyle(.secondary)
-                } else if twoColumns {
-                    let hasHandoffs = !store.agentLoops.isEmpty
-                    HStack(alignment: .top, spacing: 14) {
-                        VStack(spacing: 14) {
-                            LiveLoopsCard()
-                            if !hasHandoffs { networkMetricPair }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .top)
-
-                        VStack(spacing: 14) {
-                            projectsTileGrid
-                            if hasHandoffs { networkMetricPair }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .top)
-                    }
-                    CombinedActivityCard(availableWidth: availableWidth)
-                    pairedSessionsBento
                 } else {
-                    LiveLoopsCard()
-                    projectsTileGrid
-                    CombinedActivityCard(availableWidth: availableWidth)
-                    pairedSessionsBento
-                    networkMetricPair
+                    if shows(.appActivity) { AppActivityView(monitor: store.appActivity, compact: true) }
+                    if layout.agents.isEmpty && !layout.hasServers && store.workspace.recordedApps.isEmpty
+                        && !store.workspace.enabledAgents.isEmpty
+                        && store.workspace.isAutomaticLayout {
+                        setup(title: "Local sessions appear here when detected.", tab: .sources)
+                    } else if !layout.items.contains(where: shows) {
+                        setup(title: "Choose what appears on your Overview.", tab: .layout)
+                    }
+                    if shows(.handoffs) || shows(.projects) {
+                        // Keep the previews aligned. An open list gets the whole row so
+                        // its height never leaves an empty column alongside it.
+                        let sideBySide = twoColumns && shows(.handoffs) && shows(.projects)
+                            && !handoffsExpanded && !projectsExpanded
+                        let cards = sideBySide ? AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+                                               : AnyLayout(VStackLayout(spacing: 14))
+                        cards {
+                            if shows(.handoffs) { LiveLoopsCard(expanded: $handoffsExpanded, paired: sideBySide) }
+                            if shows(.projects) { projectsTileGrid }
+                        }
+                    }
+                    if !network.isEmpty { networkMetricPair }
+                    if shows(.activity) {
+                        let request = ActivityRequest(refreshed: store.library.refreshed, agents: layout.agents)
+                        CombinedActivityCard(availableWidth: availableWidth)
+                            .task(id: request) {
+                                for agent in request.agents { store.loadActivity(for: agent) }
+                            }
+                    }
+                    if shows(.linked) { pairedSessionsBento }
                 }
             }
             .frame(maxWidth: DesignTokens.contentMaxWidth, alignment: .leading)
@@ -113,8 +129,18 @@ struct UsageOverview: View {
             .padding(.bottom, 28)
             .frame(maxWidth: .infinity)
         }
-        .task(id: store.library.refreshed) {
-            for agent in Agent.allCases { store.loadActivity(for: agent) }
+        .onChange(of: shows(.handoffs)) { _, visible in if !visible { handoffsExpanded = false } }
+        .onChange(of: shows(.projects)) { _, visible in if !visible { projectsExpanded = false } }
+    }
+
+    private func setup(title: String, tab: SettingsTab) -> some View {
+        SectionCard {
+            HStack(spacing: 12) {
+                Text(lang.text(title)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button(lang.text(tab == .layout ? "Customize" : "Data sources")) { store.openSettings(tab) }
+                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).fixedSize()
+            }
         }
     }
 
@@ -125,13 +151,13 @@ struct UsageOverview: View {
             if store.ready && availableWidth >= 520 {
                 HStack(spacing: 16) {
                     let connected = store.connectedProjectCount
-                    if connected > 0 {
+                    if connected > 0 && shows(.handoffs) {
                         SummaryLabel(
                             text: lang.connectedProjectCount(connected),
                             dot: AppPalette.emerald
                         )
                     }
-                    if !store.resolvedPairs.isEmpty {
+                    if shows(.linked) && !store.resolvedPairs.isEmpty {
                         SummaryLabel(
                             text: lang.linkedPairCount(store.resolvedPairs.count),
                             symbol: "link", tint: AppPalette.cobalt
@@ -139,6 +165,8 @@ struct UsageOverview: View {
                     }
                 }
             }
+            HeaderIconButton { store.openSettings(.layout) } label: { Image(systemName: "slider.horizontal.3") }
+                .accessibilityLabel(lang.text("Customize")).help(lang.text("Customize"))
         }
         .frame(height: 34)
     }
@@ -303,22 +331,28 @@ struct UsageOverview: View {
             if lc != rc { return lc }
             return (lhs.sessions.first?.updated ?? .distantPast) > (rhs.sessions.first?.updated ?? .distantPast)
         }
-        let previewLimit = 4
+        let previewLimit = 2
         let shown = projectsExpanded ? sortedProjects : Array(sortedProjects.prefix(previewLimit))
+        let columns = min(max(1, shown.count), projectsExpanded && twoColumns ? 4 : 2)
+        let rows = (shown.count + columns - 1) / columns
         return SectionCard(accentTint: AppPalette.emerald) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     CardIcon(kind: .projects, color: AppPalette.emerald)
                     Text(lang.text("Projects")).font(.headline).lineLimit(1)
                     Spacer()
                     Text(lang.number(store.library.projects.count))
                         .font(.caption.weight(.medium)).foregroundStyle(.secondary).monospacedDigit()
-                }
+                    if sortedProjects.count > previewLimit {
+                        OverviewDisclosure(expanded: $projectsExpanded, title: lang.text("Projects"))
+                    }
+                }.frame(height: OverviewDisclosure.headerHeight)
                 if shown.isEmpty {
                     Text(lang.text("No projects yet")).font(.subheadline).foregroundStyle(.secondary)
+                        .frame(height: OverviewDisclosure.previewHeight)
                 } else {
                     LazyVGrid(
-                        columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
+                        columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns),
                         spacing: 8
                     ) {
                         ForEach(shown) { project in
@@ -330,62 +364,84 @@ struct UsageOverview: View {
                             ) {
                                 store.select(.project(project.path), recordHistory: true)
                             }
+                            .frame(height: OverviewDisclosure.previewHeight)
+                            .transition(.opacity)
                         }
                     }
-                    if sortedProjects.count > previewLimit {
-                        ExpandListButton(expanded: $projectsExpanded, hiddenCount: sortedProjects.count - previewLimit)
-                    }
+                    .frame(height: CGFloat(rows) * (OverviewDisclosure.previewHeight + 8) - 8, alignment: .top)
+                    .clipped()
                 }
+            }
+        }
+        .onChange(of: sortedProjects.count) { _, count in
+            if count <= previewLimit { projectsExpanded = false }
+        }
+    }
+
+    // MARK: - Network summaries
+
+    private struct ActivityRequest: Equatable {
+        let refreshed: Date
+        let agents: [Agent]
+    }
+
+    private var networkMetricPair: some View {
+        let currentIP = overviewIP.address
+        let location = currentIP?.location(in: lang, quality: nil)?.name ?? currentIP?.organization
+        let latestVPS = vps.overviewServer
+        let sample = latestVPS.flatMap { vps.history[$0.id]?.first }
+        let loss = vps.testing == nil ? sample?.measuredPingLoss : nil
+        let placeholder = latestVPS == nil ? "No VPS configured" : (sample == nil ? "No tests yet" : "Ping unavailable")
+        let tiles = network.count == 3 && availableWidth < 650
+            ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+        return tiles {
+            if network.contains(.ip) {
+                networkKPITile(
+                    route: .ip, title: "IPv4", icon: .ip, tint: AppPalette.cobalt, busy: overviewIP.checking,
+                    value: currentIP?.ip, unit: nil,
+                    fallback: lang.text(overviewIP.failed ? "Exit IP unavailable" : "Checking network"),
+                    subtitle: location ?? currentIP?.asn ?? ""
+                )
+            }
+            if network.contains(.vpn) {
+                networkKPITile(
+                    route: .vpn, title: "VPN", icon: .vpn, tint: AppPalette.iris, busy: false, value: nil, unit: nil,
+                    fallback: vpnStatus?.vpnLabel(in: lang) ?? "—",
+                    subtitle: lang.text("System proxy") + " · " + (vpnStatus?.proxyLabel(in: lang) ?? "—")
+                )
+            }
+            if network.contains(.vps) {
+                networkKPITile(
+                    route: .vps, title: "VPS", icon: .vps, tint: AppPalette.ocean, busy: vps.testing != nil,
+                    value: loss.map(lang.percent), unit: loss == nil ? nil : lang.text("Ping loss"),
+                    fallback: lang.text(vps.testing != nil ? "Testing…" : placeholder),
+                    subtitle: latestVPS?.name ?? "",
+                    lastTest: vps.testing == nil ? sample?.id : nil
+                )
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .task(id: store.libraryVisible && network.contains(.ip) ? revision : nil) {
+            guard store.libraryVisible, network.contains(.ip) else { return }
+            while !Task.isCancelled {
+                await overviewIP.refresh(revision: revision)
+                do { try await Task.sleep(for: .seconds(overviewIP.failed ? 60 : 300)) } catch { return }
+            }
+        }
+        .task(id: store.libraryVisible && network.contains(.vpn)) {
+            guard store.libraryVisible && network.contains(.vpn) else { return }
+            while !Task.isCancelled {
+                let reading = await Task.detached(priority: .utility) { VPNStatus.read() }.value
+                guard !Task.isCancelled else { return }
+                if reading != vpnStatus { vpnStatus = reading }
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
             }
         }
     }
 
-    // MARK: - Network KPI Tiles (IPv4 + VPS)
-
-    private var networkMetricPair: some View {
-        let checkingIP = ipMeasurements?.checking == true
-        let currentIP = ipMeasurements?.addresses?.first
-        let quality = currentIP.flatMap { ipMeasurements?.quality[$0.ip] }
-        let location = currentIP?.location(in: lang, quality: quality)?.name
-        let medianMS = ipMeasurements?.latencySummary?.median
-        let ipTint: Color = medianMS.map { $0 < 300 ? AppPalette.emerald : ($0 < 1000 ? AppPalette.amber : AppPalette.coral) } ?? AppPalette.cobalt
-        let ipFailure = ipMeasurements?.addressCheckFailed == true ? ipMeasurements?.addressStatus(in: lang) : nil
-        let ipDetail = [location, quality?.networkType?.rawValue].compactMap { $0 }.joined(separator: " · ").nilIfEmpty
-        let ipPlaceholder = checkingIP ? lang.text("Checking network") : ipFailure ?? lang.text("Open IP to check")
-        let ipSubtitle: String? = if medianMS != nil {
-            ipFailure ?? ipDetail ?? currentIP?.ip
-        } else if currentIP != nil {
-            ipFailure ?? ipDetail
-        } else {
-            nil
-        }
-        let latestVPS = vps.overviewServer
-        let sample = latestVPS.flatMap { vps.history[$0.id]?.first }
-        let result = vps.testing == nil ? VPSTestSummary(sample)?.display(in: lang, stackDirections: true) : nil
-
-        return HStack(spacing: 12) {
-            networkKPITile(
-                route: .ip, title: "IPv4", icon: .ip, tint: ipTint, busy: checkingIP,
-                value: medianMS.map(String.init), unit: medianMS != nil ? "ms" : nil,
-                fallback: currentIP?.ip ?? ipPlaceholder,
-                monospacedFallback: currentIP != nil,
-                subtitle: ipSubtitle ?? "—"
-            )
-            networkKPITile(
-                route: .vps, title: "VPS", icon: .vps, tint: AppPalette.ocean, busy: vps.testing != nil,
-                value: result?.value, unit: result?.unit,
-                fallback: result?.fallback ?? (vps.testing != nil ? lang.text("Testing…") : latestVPS?.name ?? lang.text("No VPS configured")),
-                monospacedFallback: false,
-                subtitle: (result != nil || vps.testing != nil ? latestVPS?.name : latestVPS?.host) ?? "—",
-                lastTest: vps.testing == nil ? sample?.id : nil
-            )
-        }
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
     private func networkKPITile(
         route: Route, title: String, icon: CardIcon.Kind, tint: Color, busy: Bool,
-        value: String?, unit: String?, fallback: String, monospacedFallback: Bool, subtitle: String,
+        value: String?, unit: String?, fallback: String, subtitle: String,
         lastTest: Date? = nil
     ) -> some View {
         Button { store.select(route, recordHistory: true) } label: {
@@ -394,11 +450,6 @@ struct UsageOverview: View {
                     HStack(spacing: 5) {
                         CardIcon(kind: icon, color: tint)
                         Text(verbatim: title).font(.callout.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-                        if let lastTest {
-                            Text(lang.text("Last test")).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                                .minimumScaleFactor(0.9)
-                                .help(lang.timestamp(lastTest))
-                        }
                         Spacer(minLength: 0)
                         if busy { ProgressView().controlSize(.mini) }
                         else { Image(systemName: "chevron.forward").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary) }
@@ -407,8 +458,8 @@ struct UsageOverview: View {
                         if let value {
                             HStack(alignment: .firstTextBaseline, spacing: 3) {
                                 Text(verbatim: value)
-                                    .font(.system(size: 24, weight: .semibold, design: .rounded)).monospacedDigit()
-                                    .foregroundStyle(route == .ip ? tint : .primary)
+                                    .font(.system(size: route == .ip ? 20 : 22, weight: .semibold, design: .rounded))
+                                    .monospacedDigit().foregroundStyle(.primary)
                                     .lineLimit(1).minimumScaleFactor(0.75)
                                 if let unit {
                                     Text(verbatim: unit).font(.caption2).foregroundStyle(.secondary)
@@ -416,25 +467,38 @@ struct UsageOverview: View {
                                 }
                             }
                         } else {
-                            Text(verbatim: fallback)
-                                .font(monospacedFallback ? .system(.callout, design: .monospaced).weight(.semibold) : .callout.weight(.semibold))
-                                .foregroundStyle(monospacedFallback ? .primary : .secondary)
-                                .lineLimit(monospacedFallback ? 1 : 2).minimumScaleFactor(0.9)
+                            Text(verbatim: fallback).font(.callout.weight(.semibold))
+                                .foregroundStyle(.secondary).lineLimit(2).minimumScaleFactor(0.9)
                         }
                     }
                     .frame(height: 30, alignment: .leading)
                     Text(verbatim: subtitle)
                         .font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                        .help(subtitle)
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
             }
             .frame(maxHeight: .infinity, alignment: .top)
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
+        .help(lastTest.map { subtitle + " · " + lang.text("Last test") + " " + lang.timestamp($0) } ?? subtitle)
     }
 }
 
-private extension String {
-    var nilIfEmpty: String? { isEmpty ? nil : self }
+struct OverviewDisclosure: View {
+    static let headerHeight: CGFloat = 28
+    static let previewHeight: CGFloat = 80
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Binding var expanded: Bool
+    let title: String
+
+    var body: some View {
+        let label = lang.text(expanded ? "Collapse %@" : "Expand %@", title)
+        HeaderIconButton {
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) { expanded.toggle() }
+        } label: {
+            Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
+                .rotationEffect(.degrees(expanded ? 180 : 0))
+        }.help(label).accessibilityLabel(label)
+    }
 }

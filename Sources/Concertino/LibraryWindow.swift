@@ -299,7 +299,14 @@ struct LibraryView: View {
     @ViewState private var sidebar = true
     @ViewState private var showProjectsPopover = false
     @ViewState private var refreshSpinStart = -TimeInterval.infinity
+    @ViewState private var vpnRevision = 0
+    private var layout: WorkspaceLayout { store.layout(hasServers: !vps.servers.isEmpty) }
+    private var showActiveHandoff: Bool { layout.shows(.handoffs, on: .overview) && store.hasActiveAgentLoop }
+    private var canSearch: Bool { !store.detectedAgents.isEmpty &&
+        (layout.shows(.projects, on: .sidebar) || layout.shows(.chats, on: .sidebar)) }
     @ViewState private var ipRevision = 0
+    @ViewState private var overviewRevision = 0
+    @ViewState private var overviewIP = OverviewIPv4()
     @ViewState private var ipMeasurements = IPMeasurements()
     @ObservedObject var vps: VPSStore
     @FocusState private var searchFocus: Bool
@@ -310,7 +317,7 @@ struct LibraryView: View {
     private let headerHeight: CGFloat = 46
     private static let refreshSpinDuration: TimeInterval = 0.56
 
-    private var searchQuery: String { searching.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var searchQuery: String { canSearch ? searching.trimmingCharacters(in: .whitespacesAndNewlines) : "" }
     private var projects: [Project] {
         let query = searchQuery
         return store.library.projects.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.path.localizedCaseInsensitiveContains(query) }
@@ -334,6 +341,11 @@ struct LibraryView: View {
         if !reduceMotion, now - refreshSpinStart >= Self.refreshSpinDuration { refreshSpinStart = now }
         switch page {
         case .root(.ip): ipRevision += 1
+        case .root(.overview):
+            overviewRevision += 1
+            store.refreshFromUserAction(quotas: page.quotaAgents)
+        case .root(.appActivity): store.appActivity.checkpoint()
+        case .root(.vpn): vpnRevision += 1
         case .root(.vps): return // The VPS page owns the explicit Test All command.
         default: store.refreshFromUserAction(quotas: page.quotaAgents)
         }
@@ -342,6 +354,7 @@ struct LibraryView: View {
     private var refreshDisabled: Bool {
         switch page {
         case .root(.ip): return ipMeasurements.checking
+        case .root(.overview) where overviewIP.checking && layout.shows(.network(.ip), on: .overview): return true
         case .root(.vps): return true
         default:
             let agents = page.quotaAgents
@@ -390,10 +403,10 @@ struct LibraryView: View {
         .frame(width: toggleWidth, height: store.isFullScreen ? headerHeight : 2 * windowControlsCenterY)
     }
     private var rail: some View {
-        let matchingProjects = projects
+        let matchingProjects = layout.shows(.projects, on: .sidebar) ? projects : []
         let query = searchQuery
         let matchingSessions = store.library.searchSessions(query)
-        let showsChats = query.isEmpty || lang.text("Chats").localizedCaseInsensitiveContains(query)
+        let showsChats = layout.shows(.chats, on: .sidebar) && (query.isEmpty || lang.text("Chats").localizedCaseInsensitiveContains(query))
 
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
@@ -406,16 +419,18 @@ struct LibraryView: View {
             .padding(.horizontal, 17)
             .padding(.top, store.isFullScreen ? 14 : 51)
             .padding(.bottom, 12)
-            LibrarySearchField(label: "Search all projects and chats", text: $searching, focused: $searchFocus)
-                .padding(.horizontal, 11).padding(.bottom, 10)
+            if canSearch {
+                LibrarySearchField(label: "Search all projects and chats", text: $searching, focused: $searchFocus)
+                    .padding(.horizontal, 11).padding(.bottom, 10)
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 3) {
                     if query.isEmpty {
-                        RailButton(icon: .symbol(UsageOverview.symbol), connected: store.hasActiveAgentLoop,
+                        RailButton(icon: .symbol(UsageOverview.symbol), connected: showActiveHandoff,
                                    selected: store.route == .overview, action: { store.select(.overview) }) {
                             HStack(spacing: 6) {
                                 Text(lang.text("Overview"))
-                                if store.hasActiveAgentLoop {
+                                if showActiveHandoff {
                                     let active = store.agentLoops.filter(\.phase.isActive).count
                                     Text(verbatim: String(active))
                                         .font(.caption2.weight(.semibold)).monospacedDigit()
@@ -424,15 +439,21 @@ struct LibraryView: View {
                             }
                         }
                         .padding(.top, 2)
-                        section("Usage")
-                        ForEach(Agent.allCases, id: \.self) { agent in
+                        if !layout.agents(on: .sidebar).isEmpty || layout.shows(.appActivity, on: .sidebar) { section("Usage") }
+                        ForEach(layout.agents(on: .sidebar), id: \.self) { agent in
                             RailButton(icon: .agent(agent), selected: store.route == .profile(agent) && store.trail.isEmpty,
                                        action: { store.select(.profile(agent)) }) {
                                 Text(agent.name)
                             }
                         }
+                        if layout.shows(.appActivity, on: .sidebar) {
+                            RailButton(icon: .symbol("clock"), selected: store.route == .appActivity,
+                                       action: { store.select(.appActivity) }) {
+                                Text(lang.text("App activity"))
+                            }
+                        }
                     }
-                    if query.isEmpty || !matchingProjects.isEmpty { section("Projects") }
+                    if !matchingProjects.isEmpty || showsChats { section("Projects") }
                     ForEach(matchingProjects) { project in
                         let connected = store.isProjectConnected(project.path)
                         RailButton(icon: .symbol("folder"), connected: connected, selected: store.route == .project(project.path),
@@ -452,9 +473,9 @@ struct LibraryView: View {
                             Text(lang.text("Chats"))
                         }
                     }
-                    if query.isEmpty {
+                    if query.isEmpty && !layout.networks(on: .sidebar).isEmpty {
                         section("Network")
-                        ForEach(NetworkDestination.allCases, id: \.self) { destination in
+                        ForEach(layout.networks(on: .sidebar), id: \.self) { destination in
                             RailButton(icon: .symbol(destination.symbol), selected: store.route == destination.route,
                                        action: { store.select(destination.route) }) {
                                 Text(verbatim: destination.rawValue)
@@ -477,7 +498,7 @@ struct LibraryView: View {
                             .help(title + "\n" + session.clientName + " · " + context + "\n" + lang.timestamp(session.updated))
                         }
                     }
-                    if !showsChats && matchingProjects.isEmpty && matchingSessions.isEmpty {
+                    if !query.isEmpty && !showsChats && matchingProjects.isEmpty && matchingSessions.isEmpty {
                         Text(lang.text("No matching results")).font(.caption).foregroundStyle(.secondary)
                             .padding(.horizontal, 10).padding(.top, 21)
                     }
@@ -503,38 +524,52 @@ struct LibraryView: View {
                 VStack(spacing: 4) {
                     RailIconButton(icon: .symbol(UsageOverview.symbol),
                                    label: lang.text("Overview"),
-                                   badgeColor: store.hasActiveAgentLoop ? .green : nil,
+                                   badgeColor: showActiveHandoff ? .green : nil,
                                    selected: store.route == .overview && store.trail.isEmpty) {
                         store.select(.overview)
                     }
-                    ForEach(Agent.allCases, id: \.self) { agent in
+                    ForEach(layout.agents(on: .sidebar), id: \.self) { agent in
                         RailIconButton(icon: .agent(agent),
                                        label: agent.name,
                                        selected: store.route == .profile(agent) && store.trail.isEmpty) {
                             store.select(.profile(agent))
                         }
                     }
-                    Hairline().frame(width: 20).padding(.vertical, 4)
-                    RailIconButton(icon: .symbol("folder"),
-                                   label: lang.text("Projects"),
-                                   selected: projectSelected && !connectedProjects.contains(where: { store.route == .project($0.path) })) {
-                        showProjectsPopover.toggle()
-                    }
-                    .popover(isPresented: $showProjectsPopover, arrowEdge: .trailing) {
-                        projectsPopover
-                    }
-                    ForEach(Array(connectedProjects)) { project in
-                        CompactProjectBadge(project: project, selected: store.route == .project(project.path)) {
-                            store.select(.project(project.path))
+                    if layout.shows(.appActivity, on: .sidebar) {
+                        RailIconButton(icon: .symbol("clock"), label: lang.text("App activity"),
+                                       selected: store.route == .appActivity) {
+                            store.select(.appActivity)
                         }
                     }
-                    RailIconButton(icon: .symbol("bubble.left.and.bubble.right"),
-                                   label: lang.text("Chats"),
-                                   selected: store.route == .chats && store.trail.isEmpty) {
-                        store.select(.chats)
+                    if layout.shows(.projects, on: .sidebar) || layout.shows(.chats, on: .sidebar) {
+                        Hairline().frame(width: 20).padding(.vertical, 4)
                     }
-                    Hairline().frame(width: 20).padding(.vertical, 4)
-                    ForEach(NetworkDestination.allCases, id: \.self) { destination in
+                    if layout.shows(.projects, on: .sidebar) {
+                        RailIconButton(icon: .symbol("folder"),
+                                       label: lang.text("Projects"),
+                                       selected: projectSelected && !connectedProjects.contains(where: { store.route == .project($0.path) })) {
+                            showProjectsPopover.toggle()
+                        }
+                        .popover(isPresented: $showProjectsPopover, arrowEdge: .trailing) {
+                            projectsPopover
+                        }
+                        ForEach(Array(connectedProjects)) { project in
+                            CompactProjectBadge(project: project, selected: store.route == .project(project.path)) {
+                                store.select(.project(project.path))
+                            }
+                        }
+                    }
+                    if layout.shows(.chats, on: .sidebar) {
+                        RailIconButton(icon: .symbol("bubble.left.and.bubble.right"),
+                                       label: lang.text("Chats"),
+                                       selected: store.route == .chats && store.trail.isEmpty) {
+                            store.select(.chats)
+                        }
+                    }
+                    if !layout.networks(on: .sidebar).isEmpty {
+                        Hairline().frame(width: 20).padding(.vertical, 4)
+                    }
+                    ForEach(layout.networks(on: .sidebar), id: \.self) { destination in
                         RailIconButton(icon: .symbol(destination.symbol),
                                        label: destination.rawValue,
                                        selected: store.route == destination.route) {
@@ -598,7 +633,7 @@ struct LibraryView: View {
         case .overview: return "Overview"
         case .project: return "Projects"
         case .chats: return "Sessions"
-        case .ip, .vps: return "Network"
+        case .ip, .vpn, .vps: return "Network"
         default: return "Usage"
         }
     }
@@ -730,8 +765,9 @@ struct LibraryView: View {
             sidebarToggle.offset(x: sidebar ? railWidth - 12 - toggleWidth : collapsedToggleLeading)
         }
         .background(Surface.rail)
-        .task(id: store.libraryVisible ? store.library.projects.map(\.path) : []) {
-            guard store.libraryVisible, !store.library.projects.isEmpty else { return }
+        .onChange(of: store.workspace.vpn, initial: true) { _, value in vps.vpn = value }
+        .task(id: store.libraryVisible && store.canCollaborate ? store.library.projects.map(\.path) : []) {
+            guard store.libraryVisible, store.canCollaborate, !store.library.projects.isEmpty else { return }
             var first = true
             while !Task.isCancelled {
                 await store.refreshDesktopConnections(recheckHooks: first)
@@ -739,8 +775,8 @@ struct LibraryView: View {
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
             }
         }
-        .task(id: store.libraryVisible) {
-            guard store.libraryVisible else { return }
+        .task(id: store.libraryVisible && store.canCollaborate) {
+            guard store.libraryVisible, store.canCollaborate else { return }
             while !Task.isCancelled {
                 await store.refreshAgentLoops()
                 let delay: Duration = store.hasActiveAgentLoop ? .seconds(1) : .seconds(3)
@@ -748,9 +784,12 @@ struct LibraryView: View {
             }
         }
         .ignoresSafeArea(.container, edges: .top)
-        .sheet(isPresented: $store.settingsPresented) { SettingsView() }
+        .sheet(isPresented: $store.settingsPresented, onDismiss: {
+            if !canSearch { searching = "" }
+            store.applyLayout(layout)
+        }) { SettingsView(hasServers: !vps.servers.isEmpty) }
         .background {
-            Button("") { setSidebar(true); searchFocus = true }.keyboardShortcut("f").hidden()
+            if canSearch { Button("") { setSidebar(true); searchFocus = true }.keyboardShortcut("f").hidden() }
             Button("") { store.settingsPresented = true }.keyboardShortcut(",").hidden()
             Button("") { enteredLink = ""; enteringLink = true }.keyboardShortcut("l").hidden()
         }
@@ -813,7 +852,7 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private func detail(for layer: Page, width: CGFloat) -> some View {
-        if !store.ready && layer != .root(.ip) && layer != .root(.vps)
+        if !store.ready && layer != .root(.ip) && layer != .root(.vpn) && layer != .root(.vps) && layer != .root(.appActivity)
             && !(layer == .root(.overview) && store.startupUsage != nil) {
             ProgressView(lang.text("Reading local records…")).controlSize(.small)
         } else {
@@ -831,8 +870,10 @@ struct LibraryView: View {
         switch route {
         case .ip: NetworkIPView(measurements: ipMeasurements, revision: ipRevision, visible: store.libraryVisible,
                                 servers: vps.servers, availableWidth: width)
+        case .vpn: NetworkVPNView(preferences: store.workspace.vpn, visible: store.libraryVisible, revision: vpnRevision)
         case .vps: NetworkVPSView(store: vps, traffic: vps.traffic, visible: store.libraryVisible, availableWidth: width)
-        case .overview: UsageOverview(availableWidth: width, ipMeasurements: ipMeasurements, vps: vps)
+        case .overview: UsageOverview(availableWidth: width, overviewIP: overviewIP, revision: overviewRevision, vps: vps)
+        case .appActivity: AppActivityView(monitor: store.appActivity)
         case .profile(let agent): ProfileView(agent: agent, availableWidth: width)
         case .chats: SessionListView(project: nil, availableWidth: width)
         case .project(let path):

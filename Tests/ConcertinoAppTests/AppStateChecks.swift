@@ -13,6 +13,8 @@ func expect(_ condition: Bool, _ message: String) throws {
 @main enum AppStateChecks {
     @MainActor static func main() async {
         do {
+            try await WorkspaceChecks.run()
+            print("Passed: adaptive layout, source isolation, VPN reporting and opt-in app activity")
             try UsageChecks.menuReopen()
             print("Passed: background and foreground menu reopen events")
             try UsageChecks.transcriptRefresh()
@@ -58,6 +60,7 @@ func expect(_ condition: Bool, _ message: String) throws {
 import XCTest
 
 final class AppStateTests: XCTestCase {
+    @MainActor func testWorkspace() async throws { try await WorkspaceChecks.run() }
     @MainActor func testMenuReopen() throws { try UsageChecks.menuReopen() }
     @MainActor func testTranscriptRefresh() throws { try UsageChecks.transcriptRefresh() }
     @MainActor func testSessionNavigation() throws { try SessionNavigationChecks.run() }

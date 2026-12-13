@@ -123,6 +123,15 @@ enum AppLanguage: String, CaseIterable {
     func percent(_ value: Double) -> String {
         (value.rounded() / 100).formatted(.percent.precision(.fractionLength(0)).locale(locale))
     }
+    func usageShare(_ tokens: Int, total: Int) -> String {
+        guard total > 0 else { return "—" }
+        let value = Double(tokens) / Double(total) * 100
+        return value > 0 && value < 1 ? "<" + percent(1) : percent(value)
+    }
+    func duration(_ seconds: TimeInterval) -> String {
+        Duration.seconds(max(0, seconds)).formatted(.units(allowed: [.hours, .minutes, .seconds],
+                                                         width: .abbreviated, maximumUnitCount: 2).locale(locale))
+    }
     func quotaWindow(_ minutes: Int) -> String {
         switch minutes {
         case 300: text("5-hour")
@@ -155,6 +164,7 @@ extension EnvironmentValues {
 struct AppEnvironment: ViewModifier {
     @ObservedObject var store: AppStore
     func body(content: Content) -> some View {
-        content.environmentObject(store).environment(\.appLanguage, store.language).environment(\.locale, store.language.locale)
+        content.environmentObject(store).environmentObject(store.appActivity)
+            .environment(\.appLanguage, store.language).environment(\.locale, store.language.locale)
     }
 }

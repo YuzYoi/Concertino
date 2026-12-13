@@ -115,6 +115,9 @@ struct VPSRouteSource: Equatable {
 
 @MainActor final class VPSStore: ObservableObject {
     let traffic = VPSLiveTraffic()
+    var vpn = VPNPreferences() {
+        didSet { if pageVisible && vpn != oldValue { restartMonitor() } }
+    }
     private var pageVisible = false
     private var monitor: Task<Void, Never>?
     private struct Saved: Codable {
@@ -300,7 +303,12 @@ struct VPSRouteSource: Equatable {
                 for route in routes { vpsRouteNames.insert(route.name) }
             }
         }
-        return applications.compactMap { name, appMap -> ActiveVPNNode? in
+        return Self.proxyNodes(in: applications, excluding: vpsRouteNames)
+    }
+
+    static func proxyNodes(in applications: [String: [String: VPSByteRate]],
+                           excluding vpsRouteNames: Set<String> = []) -> [ActiveVPNNode] {
+        applications.compactMap { name, appMap -> ActiveVPNNode? in
             guard !vpsRouteNames.contains(name), !appMap.isEmpty else { return nil }
             let apps = appMap.map { VPSApplicationRate(bundlePath: $0.key, rate: $0.value) }
                 .sorted { lhs, rhs in
@@ -359,7 +367,10 @@ struct VPSRouteSource: Equatable {
             traffic.updateProfile(revision)
             let snapshot: VPSSocketSnapshot? = peers.isEmpty ? nil : await VPSDiagnostics.connections(to: peers)
             guard !Task.isCancelled else { return }
-            let apps = await VPSDiagnostics.applicationConnections(sockets: snapshot, controller: revision.controllerSocket)
+            // A custom controller can reuse a Verge route name for a different server.
+            // Only attribute app traffic to VPS routes from their own profile.
+            let apps = vpn.source == .automatic
+                ? await vpn.applications(sockets: snapshot, controller: revision.controllerSocket) : nil
             guard !Task.isCancelled else { return }
             traffic.observeSockets(snapshot, addresses: addresses)
             traffic.observeApplications(apps)
@@ -418,7 +429,9 @@ struct VPSRouteSource: Equatable {
     }()
     @Published private var routePlanCache: [String: (source: VPSRouteSource, plan: VPSRoutePlan)] = [:]
 
-    private var probe: VPSRouteProbe {
+    private var probe: VPSRouteProbe { Self.vergeProbe }
+
+    static var vergeProbe: VPSRouteProbe {
         let resources = AppResources.bundle
         let script = (resources.resourceURL ?? resources.bundleURL).appendingPathComponent("Probe/vps_routes.rb")
         let profile = FileManager.default.homeDirectoryForCurrentUser

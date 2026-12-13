@@ -427,15 +427,16 @@ private struct VPSResults: View {
     }
 }
 
-private struct ActiveVPNCard: View {
+struct ActiveVPNCard: View {
     @Environment(\.appLanguage) private var lang
     let nodes: [VPSStore.ActiveVPNNode]
+    var title = "Clash / VPN"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 CardIcon(kind: .vpn, color: AppPalette.ocean)
-                Text(lang.text("Clash / VPN")).font(.headline).lineLimit(1)
+                Text(lang.text(title)).font(.headline).lineLimit(1)
                 SummaryLabel(
                     text: lang.text("%@ active", lang.number(nodes.count)),
                     dot: AppPalette.emerald

@@ -48,10 +48,65 @@ struct SettingsView: View {
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
     @ViewState private var editingPalette: ProfileAccent.Target?
+    var hasServers = false
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
             Text(lang.text("Settings")).font(.title2.weight(.semibold))
+            HStack(spacing: 4) {
+                ForEach(SettingsTab.allCases, id: \.self) { tab in
+                    let active = tab == store.settingsTab
+                    Button { store.settingsTab = tab } label: {
+                        Text(lang.text(tab.rawValue))
+                            .font(.body.weight(active ? .semibold : .regular))
+                            .foregroundStyle(active ? .primary : .secondary)
+                            .frame(maxWidth: .infinity, minHeight: 28)
+                            .background {
+                                if active {
+                                    RoundedRectangle(cornerRadius: 7)
+                                        .fill(scheme == .dark ? Color.white.opacity(0.14) : .white)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                }
+            }
+            .padding(3)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.055)))
+            ScrollView {
+                Group {
+                    switch store.settingsTab {
+                    case .general: general
+                    case .layout: LayoutSettings(layout: store.layout(hasServers: hasServers))
+                    case .sources: SourceSettings()
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, 14).padding(.vertical, 3)
+            }
+            .id(store.settingsTab)
+            .padding(.trailing, -14)
+            .frame(height: 363)
+            HStack {
+                if store.settingsTab == .layout {
+                    Button(lang.text("Reset layout")) { store.workspace.resetLayout() }
+                        .buttonStyle(InlineActionStyle())
+                }
+                Spacer()
+                Button(lang.text("Done")) { dismiss() }
+                    .buttonStyle(InlineActionStyle(appearance: .primary, inset: 16))
+                    .keyboardShortcut(.defaultAction)
+            }
+        }.padding(24).frame(width: 466)
+            .background { SettingsInitialFocus().allowsHitTesting(false).accessibilityHidden(true) }
+    }
+
+    private var general: some View {
+        VStack(alignment: .leading, spacing: 12) {
             VStack(spacing: 8) {
                 HStack {
                     Text(lang.text("Appearance"))
@@ -79,28 +134,27 @@ struct SettingsView: View {
                     .accessibilityValue(store.language.name)
                 }
             }
-            Divider()
-            VStack(alignment: .leading, spacing: 10) {
-                Text(lang.text("Colors")).font(.headline)
-                ForEach(ProfileAccent.Target.allCases, id: \.self) { target in
-                    ProfileAccentRow(target: target, accent: Binding(
-                        get: { store.profileAccent(for: target) },
-                        set: { store.setProfileAccent($0, for: target) }
-                    ), editingPalette: $editingPalette)
+            if !store.detectedAgents.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(lang.text("Colors")).font(.headline)
+                    ForEach(ProfileAccent.Target.allCases.filter(isDisplayed), id: \.self) { target in
+                        ProfileAccentRow(target: target, accent: Binding(
+                            get: { store.profileAccent(for: target) },
+                            set: { store.setProfileAccent($0, for: target) }
+                        ), editingPalette: $editingPalette)
+                    }
                 }
+                Divider()
+                MCPSettingsSection(agents: store.detectedAgents)
             }
-            Divider()
-            MCPSettingsSection()
-            HStack {
-                Spacer()
-                Button(lang.text("Done")) { dismiss() }
-                    .buttonStyle(InlineActionStyle(appearance: .primary, inset: 16))
-                    .keyboardShortcut(.defaultAction)
-            }
-        }.padding(24).frame(width: 436)
-            .background { SettingsInitialFocus().allowsHitTesting(false).accessibilityHidden(true) }
+        }
     }
 
+    private func isDisplayed(_ target: ProfileAccent.Target) -> Bool {
+        if case .agent(let agent) = target { return store.detectedAgents.contains(agent) }
+        return true
+    }
 }
 
 struct SettingsMenuLabel: View {

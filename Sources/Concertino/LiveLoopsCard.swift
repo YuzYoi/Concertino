@@ -94,10 +94,13 @@ enum HandoffSetup: Equatable {
 }
 
 struct LiveLoopsCard: View {
+    static let compactSpacing: CGFloat = 4
+    static let compactRowHeight: CGFloat = 28
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var store: AppStore
-    @ViewState private var expanded = false
+    @Binding var expanded: Bool
+    let paired: Bool
 
     private struct ResolvedHandoff: Identifiable {
         let record: AgentLoopRecord
@@ -122,11 +125,6 @@ struct LiveLoopsCard: View {
     var body: some View {
         let items = handoffs
         let activeCount = items.filter(\.record.phase.isActive).count
-        // The monitor places active turns first, then problems, then completed turns.
-        let needsAttention = items.contains { $0.record.phase.needsAttention }
-        let previewCount = max(2, activeCount + (needsAttention ? 1 : 0))
-        let visible = expanded ? items : Array(items.prefix(previewCount))
-        let hiddenCount = max(0, items.count - previewCount)
         let tint = activeCount > 0 ? AppPalette.emerald : AppPalette.iris
         let setup = HandoffSetup(projects: store.library.projects, connections: store.desktopConnections,
                                  links: store.projectLinks)
@@ -134,8 +132,11 @@ struct LiveLoopsCard: View {
         let projects = setup.rows(projects: store.library.projects, connections: store.desktopConnections,
                                   links: store.projectLinks, auto: store.autoHandoffs)
 
+        let available = projects.filter { $0.target != nil || activeCount == 0 }
+        let singleProject = available.count == 1 ? available.first?.project.path : nil
+        let hasDetails = available.count > 1 || !items.isEmpty
         return SectionCard(accentTint: tint) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     CardIcon(kind: .handoffs, color: tint)
                     Text(lang.text("Handoffs")).font(.headline).lineLimit(1)
@@ -146,39 +147,43 @@ struct LiveLoopsCard: View {
                             dot: AppPalette.emerald
                         )
                     } else if !items.isEmpty {
-                        SummaryLabel(text: lang.text("Last 24 hours"))
+                        Text(lang.number(items.count)).font(.caption).foregroundStyle(.secondary).help(lang.text("Last 24 hours"))
                     }
                     CardHelpButton(
                         label: lang.text("How handoffs work"),
                         message: lang.text("With Auto off, ask for a review in chat. With Auto on, either agent can suggest one. Approve in the original chat to use the other agent’s quota.")
                     )
-                }
-
-                ForEach(projects) { row in
-                    if row.target != nil || activeCount == 0 { projectRow(row) }
-                }
-                if items.isEmpty && projects.isEmpty {
-                    Text(setup.description(in: lang)).font(.callout).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if activeCount > 0 {
-                    TimelineView(.periodic(from: .now, by: 1)) { clock in
-                        rows(visible, at: clock.date)
+                    if hasDetails {
+                        OverviewDisclosure(expanded: $expanded, title: lang.text("Handoffs"))
                     }
-                } else if !items.isEmpty {
-                    rows(visible, at: Date())
                 }
-
-                if hiddenCount > 0 {
-                    ExpandListButton(expanded: $expanded, hiddenCount: hiddenCount)
+                .frame(height: OverviewDisclosure.headerHeight)
+                VStack(alignment: .leading, spacing: expanded || items.isEmpty ? 8 : Self.compactSpacing) {
+                    ForEach(available.prefix(expanded ? available.count : 1)) { row in
+                        projectRow(row, compact: !expanded && !items.isEmpty)
+                    }
+                    if items.isEmpty && available.isEmpty {
+                        Text(setup.description(in: lang)).font(.callout).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if activeCount > 0 {
+                        TimelineView(.periodic(from: .now, by: 1)) { clock in
+                            rows(items, singleProject: singleProject, at: clock.date)
+                        }
+                    } else if !items.isEmpty {
+                        rows(items, singleProject: singleProject, at: Date())
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: paired ? OverviewDisclosure.previewHeight : nil, alignment: .leading)
             }
         }
+        .onChange(of: hasDetails) { _, more in if !more { expanded = false } }
         .animation(reduceMotion ? nil : AppMotion.interactive, value: items.map(\.id))
         .animation(reduceMotion ? nil : AppMotion.hover, value: setup)
     }
 
-    private func projectRow(_ row: HandoffSetup.Row) -> some View {
+    private func projectRow(_ row: HandoffSetup.Row, compact: Bool) -> some View {
         let path = row.project.path
         let label = store.projectLabel(for: path)
         let pending = store.pendingConnections[path]
@@ -190,15 +195,16 @@ struct LiveLoopsCard: View {
                 set: { store.setAutoHandoffs($0, path: path, project: id) }
             )
         }
-        return HandoffProjectRow(label: label, path: path, status: status, ready: ready, automatic: automatic) {
+        return HandoffProjectRow(label: label, path: path, status: status, ready: ready, automatic: automatic, compact: compact) {
             store.select(.project(path), recordHistory: true)
         }
     }
 
-    private func rows(_ items: [ResolvedHandoff], at now: Date) -> some View {
+    private func rows(_ items: [ResolvedHandoff], singleProject: String?, at now: Date) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(items) { item in
-                HandoffRow(record: item.record, caller: item.caller, target: item.target, now: now)
+            ForEach(items.prefix(expanded ? items.count : 1)) { item in
+                HandoffRow(record: item.record, caller: item.caller, target: item.target,
+                           now: now, compact: !expanded, singleProject: singleProject)
             }
         }
     }
@@ -211,6 +217,7 @@ struct HandoffProjectRow: View {
     let status: String
     let ready: Bool
     let automatic: Binding<Bool>?
+    var compact = false
     let open: () -> Void
 
     private let entryInset: CGFloat = 6
@@ -273,6 +280,7 @@ struct HandoffProjectRow: View {
         HStack(spacing: 5) {
             Circle().fill(ready ? AppPalette.emerald : Color.secondary).frame(width: 6, height: 6)
             Text(verbatim: status).font(.subheadline).foregroundStyle(.secondary)
+                .lineLimit(compact ? 1 : nil).help(status)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityHidden(true)
@@ -287,6 +295,8 @@ private struct HandoffRow: View {
     let caller: Session?
     let target: Session?
     let now: Date
+    let compact: Bool
+    let singleProject: String?
 
     private var statusColor: Color {
         switch record.phase {
@@ -299,17 +309,10 @@ private struct HandoffRow: View {
         }
     }
 
-    private var openLabel: String {
-        record.direction.targetAgent == .antigravity
-            ? lang.text("Open project in Antigravity")
-            : lang.text("Open in %@", record.direction.targetAgent.name)
-    }
-
     private var statusLabel: String {
         switch record.phase {
         case .running:
-            let elapsed = max(0, Int(now.timeIntervalSince(record.startedAt)))
-            return lang.text("Running · %@s", lang.number(elapsed))
+            return lang.text("Running · %@", lang.duration(now.timeIntervalSince(record.startedAt)))
         case .syncing:
             return lang.text("Syncing")
         case .awaitingRetry:
@@ -317,8 +320,8 @@ private struct HandoffRow: View {
         case .endedWithoutReply:
             return lang.text("Ended without reply")
         case .completed:
-            let secs = Int(record.updatedAt.timeIntervalSince(record.startedAt))
-            return secs >= 2 ? lang.text("Completed · %@s", lang.number(secs)) : lang.text("Completed")
+            let elapsed = record.updatedAt.timeIntervalSince(record.startedAt)
+            return !compact && elapsed >= 2 ? lang.text("Completed · %@", lang.duration(elapsed)) : lang.text("Completed")
         case .failed:
             return lang.text("Failed")
         case .deliveryUnconfirmed:
@@ -328,12 +331,13 @@ private struct HandoffRow: View {
 
     private var projectLabel: String? {
         let root = record.projectPath ?? target?.roots.first ?? caller?.roots.first
+        guard root != singleProject else { return nil }
         return root.map(store.projectLabel(for:))
     }
 
     private var summaryText: String? {
         if record.phase.isActive, let prompt = record.promptPreview, !prompt.isEmpty {
-            return record.isIndependentReview ? lang.text("Independent review · %@", prompt) : prompt
+            return prompt
         }
         if let title = target?.title, !title.isEmpty, title != "Untitled session" {
             return title
@@ -342,6 +346,12 @@ private struct HandoffRow: View {
             return title
         }
         return record.promptPreview
+    }
+
+    private var title: String? {
+        if let projectLabel { return projectLabel }
+        if record.isIndependentReview { return lang.text("Independent review") }
+        return compact ? summaryText : nil
     }
 
     var body: some View {
@@ -362,10 +372,11 @@ private struct HandoffRow: View {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(lang.text("From %@ to %@", record.direction.sourceAgent.name, record.direction.targetAgent.name))
-                if let projectLabel {
-                    Text(verbatim: projectLabel)
-                        .font(.caption.weight(.semibold)).foregroundStyle(.primary)
+                if let title {
+                    Text(verbatim: title)
+                        .font(.callout.weight(.medium))
                         .lineLimit(1).truncationMode(.tail)
+                        .help([projectLabel, summaryText].compactMap { $0 }.joined(separator: "\n"))
                 }
                 Spacer(minLength: 6)
                 Text(statusLabel)
@@ -375,76 +386,25 @@ private struct HandoffRow: View {
                     .fixedSize(horizontal: true, vertical: false)
             }
 
-            if let error = record.error, record.phase == .failed {
-                Text(verbatim: error)
-                    .font(.caption).foregroundStyle(AppPalette.coral)
-                    .lineLimit(2)
-            } else if let summaryText {
-                Text(verbatim: summaryText)
-                    .font(.caption).foregroundStyle(.primary.opacity(0.82))
-                    .lineLimit(1).truncationMode(.tail)
-            }
-
-            HStack(spacing: 5) {
-                if !record.phase.isActive {
-                    ViewThatFits(in: .horizontal) {
+            if !compact {
+                HStack(spacing: 10) {
+                    if let error = record.error, record.phase == .failed {
+                        Text(verbatim: error).foregroundStyle(AppPalette.coral).lineLimit(2).help(error)
+                    } else if let summaryText {
+                        Text(verbatim: summaryText).lineLimit(1).help(summaryText)
+                    }
+                    Spacer(minLength: 0)
+                    if !record.phase.isActive {
                         Text(lang.timestamp(record.updatedAt)).fixedSize()
-                        Text(lang.compactDateOrTime(record.updatedAt, relativeTo: now))
+                    } else if let model = record.model {
+                        Text(verbatim: model).lineLimit(1).help(model)
                     }
-                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                    .help(lang.timestamp(record.updatedAt))
-                } else if let model = record.model {
-                    Text(verbatim: model).font(.caption2).foregroundStyle(.secondary).lineLimit(1).help(model)
                 }
-                Spacer(minLength: 4)
-                if let callerURL = URL(string: record.callerURI) {
-                    sessionButton(agent: record.direction.sourceAgent, url: callerURL, title: caller?.title)
-                }
-                if let targetString = record.targetURI, let targetURL = URL(string: targetString) {
-                    sessionButton(agent: record.direction.targetAgent, url: targetURL, title: target?.title)
-                }
-                if let nativeLink = target?.originalLink {
-                    Button { NSWorkspace.shared.open(nativeLink) } label: {
-                        Image(systemName: "arrow.up.forward.app")
-                            .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                            .frame(width: 14)
-                    }
-                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 9))
-                    .accessibilityLabel(openLabel)
-                    .help(openLabel)
-                }
+                .font(.subheadline).foregroundStyle(.secondary)
             }
         }
-        .padding(10)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(record.phase.isActive ? AppPalette.emerald.opacity(0.055) : Surface.innerTile)
-        )
-        .overlay {
-            if record.phase.isActive {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(AppPalette.emerald.opacity(0.18), lineWidth: 0.5)
-            }
-        }
-        .contextMenu {
-            Button(lang.text("Copy session link")) {
-                store.copy(record.targetURI ?? record.callerURI, feedback: "Session link copied")
-            }
-            if let nativeLink = target?.originalLink {
-                Button(openLabel) { NSWorkspace.shared.open(nativeLink) }
-            }
-        }
-    }
-
-    private func sessionButton(agent: Agent, url: URL, title: String?) -> some View {
-        let label = lang.text("View %@ in Concertino", agent.name)
-        return Button { store.receive(url) } label: {
-            Text(verbatim: agent.name).font(.caption.weight(.medium))
-                .foregroundStyle(Color.accentColor).fixedSize()
-        }
-        .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 11))
-        .accessibilityLabel(label)
-        .help(title.map { label + "\n" + $0 } ?? label)
+        .frame(minHeight: compact ? LiveLoopsCard.compactRowHeight : nil)
+        .accessibilityElement(children: .combine)
     }
 }
 

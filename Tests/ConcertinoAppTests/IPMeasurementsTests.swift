@@ -7,6 +7,40 @@ import os
 
 enum IPMeasurementChecks {
     @MainActor static func exitFreshness() async throws {
+        let overview = OverviewIPv4()
+        func automatic(_ type: URLProtocol.Type, revision: Int = 0) async {
+            let config = URLSessionConfiguration.ephemeral
+            config.protocolClasses = [type]
+            await overview.refresh(revision: revision, using: URLSession(configuration: config))
+        }
+        await automatic(FirstExit.self)
+        try expect(overview.address?.ip == "203.0.113.7" && !overview.failed, "Overview did not automatically check IPv4")
+        await automatic(SecondExit.self)
+        try expect(overview.address?.ip == "203.0.113.7", "Overview repeated a fresh request")
+        await automatic(SecondExit.self, revision: 1)
+        try expect(overview.address?.ip == "203.0.113.8", "Overview ignored manual refresh")
+        await automatic(UnavailableExit.self, revision: 2)
+        try expect(overview.address == nil && overview.failed && !overview.checking,
+                   "Overview displayed an old IP as a verified exit")
+        await automatic(FirstExit.self, revision: 2)
+        try expect(!overview.failed && overview.address?.ip == "203.0.113.7", "Overview cached a failed check")
+        OverviewFallback.hosts.withLock { $0 = [] }
+        await automatic(OverviewFallback.self, revision: 3)
+        try expect(overview.address?.ip == "203.0.113.9" &&
+                   OverviewFallback.hosts.withLock({ $0 }) == ["api-ipv4.ip.sb", "api.ipify.org"],
+                   "Overview should fall back to IPv4 only, without website or reputation probes")
+        PendingOverview.started.withLock { $0 = false }
+        let obsolete = Task { await automatic(PendingOverview.self, revision: 4) }
+        for _ in 0..<100 {
+            if PendingOverview.started.withLock({ $0 }) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try expect(overview.checking && PendingOverview.started.withLock({ $0 }), "Missing pending IP request")
+        await automatic(SecondExit.self, revision: 5)
+        obsolete.cancel()
+        await obsolete.value
+        try expect(overview.address?.ip == "203.0.113.8" && !overview.checking && !overview.failed,
+                   "Cancelling an older request erased the newer IP result")
         let times = [90, 10, 40, 20].map { HTTPReading(milliseconds: $0, status: 200) }
         let failed = HTTPReading(milliseconds: 900, status: 503)
         try expect(IPMeasurements.medianLatency(times + [failed]) == 30, "Even-count latency needs both middle samples")
@@ -103,6 +137,22 @@ private class ExitFixture: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 private final class FirstExit: ExitFixture, @unchecked Sendable { override class var address: String? { "203.0.113.7" } }
+private final class PendingOverview: ExitFixture, @unchecked Sendable {
+    static let started = OSAllocatedUnfairLock(initialState: false)
+    override func startLoading() { Self.started.withLock { $0 = true } }
+}
+private final class OverviewFallback: ExitFixture, @unchecked Sendable {
+    static let hosts = OSAllocatedUnfairLock(initialState: [String]())
+    override func startLoading() {
+        let url = request.url!
+        Self.hosts.withLock { $0.append(url.host ?? "") }
+        guard url.host == "api.ipify.org" else { return super.startLoading() }
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [:])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(#"{"ip":"203.0.113.9"}"#.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
 private final class PartialSites: ExitFixture, @unchecked Sendable {
     override class var address: String? { "203.0.113.9" }
     override func startLoading() {

@@ -287,7 +287,7 @@
 "Handoffs" = "跨 Agent 协作";
 "%@ active" = "%@ 个进行中";
 "Last 24 hours" = "最近 24 小时";
-"Running · %@s" = "运行中 · %@ 秒";
+"Running · %@" = "运行中 · %@";
 "Syncing" = "同步中";
 "Awaiting retry" = "等待重试";
 "Ended without reply" = "已结束，无回复";
@@ -330,7 +330,7 @@
 "No usage in the last 7 days" = "最近 7 天暂无用量记录";
 "From %@ to %@" = "从 %@ 到 %@";
 "Connect a project" = "连接项目";
-"Completed · %@s" = "已完成 · %@秒";
+"Completed · %@" = "已完成 · %@";
 "Open in %@" = "在 %@ 中打开";
 "Clash / VPN" = "Clash / VPN 节点";
 "Session unavailable · %@" = "会话暂不可用 · %@";
@@ -359,7 +359,6 @@
 "No tests yet" = "尚未测速";
 "How handoffs work" = "如何协作";
 "Open project in Antigravity" = "在 Antigravity 中打开项目";
-"View %@ in Concertino" = "在 Concertino 中查看 %@ 对话";
 "Refresh for a forecast" = "刷新后查看预测";
 "Forecast from %@" = "%@ 起可查看预测";
 "Quota used up" = "额度已用完";
@@ -378,7 +377,7 @@
 "Local records are incomplete." = "本地用量记录不完整。";
 "Should last until reset" = "预计可用到重置";
 "%@ records included" = "%@ 条记录被纳入统计";
-"Independent review · %@" = "独立复核 · %@";
+"Independent review" = "独立复核";
 "Auto" = "自动";
 "Suggest reviews for %@" = "为「%@」主动建议复核";
 "Ask before sending a review to the other agent." = "主动建议复核，确认后再发送。";
@@ -435,3 +434,49 @@
 "Week of %@" = "%@ 当周";
 "Through week of %@" = "累计至 %@";
 "Through %@" = "截至 %@";
+
+"General" = "通用";
+"Layout" = "布局";
+"Data sources" = "数据来源";
+"Customize" = "自定义";
+"Reset layout" = "恢复默认布局";
+"Show in" = "显示位置";
+"Sidebar" = "侧边栏";
+"Hiding an item keeps its data. Manage scanning in Data sources." = "隐藏项目不会删除数据。要停止读取，请前往「数据来源」。";
+"Sessions and usage" = "会话与用量";
+"Not detected" = "未检测到";
+"Detected" = "已检测到";
+"App traffic" = "应用流量";
+"Automatic" = "自动";
+"System only" = "仅系统";
+"Use Clash Verge when available. Otherwise show macOS network status." = "有 Clash Verge 时显示应用流量，否则仅显示 macOS 网络状态。";
+"Show macOS network status without querying a proxy for app traffic." = "仅显示 macOS 网络状态，不向代理查询应用流量。";
+"Local socket path" = "本地套接字路径";
+"Enter a local Mihomo Unix socket path. URLs and access tokens are not supported." = "请输入本地 Mihomo 的 Unix 套接字路径。不支持网址或访问令牌。";
+"System VPN" = "系统 VPN";
+"System proxy" = "系统代理";
+"None reported" = "系统未报告";
+"Some apps manage their own tunnels and may not appear in macOS." = "部分应用自行管理隧道，macOS 可能无法显示其状态。";
+"Proxy routes" = "代理线路";
+"No apps using proxy routes." = "此刻没有识别到使用代理的应用。";
+"Cannot read this socket. Check the path and client settings." = "无法读取该套接字，请检查路径和客户端设置。";
+"No compatible local controller detected." = "未检测到兼容的本地代理接口。";
+"Local sessions appear here when detected." = "检测到本地会话后会自动显示在这里。";
+"Choose what appears on your Overview." = "选择要在总览中显示的内容。";
+
+"App activity" = "应用活动";
+"Turning off scans leaves MCP settings unchanged." = "关闭扫描不会更改 MCP 设置。";
+"Clear activity…" = "清除记录…";
+"Clear activity" = "清除记录";
+"Clear seven days of app activity?" = "清除最近 7 天的应用活动记录？";
+"Recording" = "记录中";
+"Save daily foreground time and switches on this Mac for seven days. Chats stay private." = "仅在本机保存最近 7 天的前台时长和切入次数，不读取聊天内容。";
+"Foreground time and switches while Concertino is running. Switches are not messages." = "统计 Concertino 运行期间应用在前台的时长，以及切换到该应用的次数。切入次数不代表提问次数。";
+"Foreground time" = "前台时长";
+"Switches" = "切入次数";
+"%@ switch" = "切入 %@ 次";
+"%@ switches" = "切入 %@ 次";
+
+"Ping unavailable" = "暂无 Ping 数据";
+"Expand %@" = "展开%@";
+"Collapse %@" = "收起%@";

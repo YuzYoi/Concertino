@@ -210,19 +210,20 @@ private enum LibraryChecks {
         let chat = "/Applications/ChatGPT.app"
         func snapshot(_ bytes: Int, download: Int = 100, directBytes: Int = 0, time: Double,
                       socketTable: String? = nil) throws -> VPSApplicationSnapshot {
-            func row(_ id: String, _ path: String, _ routes: [String], _ port: String = "7897",
+            func row(_ id: String, _ path: String, _ routes: [String], _ port: Any = "7897",
                      direct: Bool = false) -> [String: Any] {
                 ["id": id, "chains": routes, "upload": direct ? directBytes : bytes, "download": direct ? directBytes : download,
                  "metadata": ["type": "HTTPS", "network": "tcp", "processPath": path, "sourceIP": "127.0.0.1",
                               "sourcePort": "50102", "inboundIP": "127.0.0.1", "inboundPort": port]]
             }
-            let rows = [row("a", "", ["node1", "group"]), row("b", helper, ["node2", "group"]),
+            let rows = [row("a", "", ["node1", "group"], 7897), row("b", helper, ["node2", "group"]),
                         row("c", chat + "/Contents/MacOS/ChatGPT", ["node1"]),
                         row("d", "/usr/libexec/apsd", ["node1"]),
                         row("e", "/Applications/Clash Verge.app/Contents/MacOS/verge-mihomo", ["node1"]),
                         row("f", helper, ["DIRECT", "node1"], direct: true), row("g", "", ["node1"], "7898"),
                         row("h", "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder", ["node1"]),
-                        row("i", "/Applications/Safari.app/Contents/MacOS/Safari", ["DIRECT"], direct: true)]
+                        row("i", "/Applications/Safari.app/Contents/MacOS/Safari", ["DIRECT"], direct: true),
+                        row("j", "", ["node1"], 7897 + 65536)]
             let data = try JSONSerialization.data(withJSONObject: ["connections": rows])
             let sockets = VPSSocketSnapshot(table: socketTable ?? table, addresses: [])
             guard let snapshot = VPSApplicationSnapshot(data: data, sockets: sockets, time: time, resolve: { $0 == 112 ? helper : nil })
@@ -1019,6 +1020,19 @@ private enum LibraryChecks {
             """)
         let scanner = LocalIndex(home: home)
         let library = await scanner.scan(now: now)
+        for agent in Agent.allCases {
+            let subset = await scanner.scan(now: now, agents: [agent])
+            try check(Set(subset.profiles.keys) == [agent] && !subset.sessions.isEmpty &&
+                      subset.sessions.allSatisfy { $0.agent == agent } &&
+                      subset.projects.allSatisfy { $0.agents == [agent] },
+                      "disabling a source must also exclude its projects, quotas and transcripts")
+        }
+        let empty = await scanner.scan(now: now, agents: [])
+        try check(empty.profiles.isEmpty && empty.sessions.isEmpty && empty.projects.isEmpty,
+                  "a network-only installation must produce an empty library")
+        let restoredSources = await scanner.scan(now: now)
+        try check(restoredSources.sessions.map(\.id) == library.sessions.map(\.id),
+                  "re-enabling a source restores the same conversations")
         try check(library.profiles[.antigravity]?.modelTokens == ["Fixture (High)": 155],
                   "use the exact generation request ID and count the same model's duplicated usage only once")
         let activityFirst = LocalIndex(home: home)
