@@ -287,6 +287,7 @@
 "Handoffs" = "エージェント連携";
 "%@ active" = "%@ 件実行中";
 "Last 24 hours" = "過去24時間";
+"Running" = "実行中";
 "Running · %@" = "実行中 · %@";
 "Syncing" = "同期中";
 "Awaiting retry" = "再試行待ち";
@@ -327,7 +328,6 @@
 "No usage in the last 7 days" = "過去7日間の利用記録はありません";
 "From %@ to %@" = "%@ から %@ へ";
 "Connect a project" = "プロジェクトを接続";
-"Completed · %@" = "完了 · %@";
 "Open in %@" = "%@ で開く";
 "Session unavailable · %@" = "会話を利用できません · %@";
 "Exit IP unavailable" = "出口 IP を取得できません";
@@ -459,6 +459,8 @@
 "Recording" = "記録中";
 "Foreground time" = "前面表示時間";
 "Switches" = "切り替え回数";
+"%@ active day" = "利用 %@ 日";
+"%@ active days" = "利用 %@ 日";
 "%@ switch" = "切り替え %@ 回";
 "%@ switches" = "切り替え %@ 回";
 

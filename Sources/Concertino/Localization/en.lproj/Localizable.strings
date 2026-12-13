@@ -287,6 +287,7 @@
 "Handoffs" = "Handoffs";
 "%@ active" = "%@ active";
 "Last 24 hours" = "Last 24 hours";
+"Running" = "Running";
 "Running · %@" = "Running · %@";
 "Syncing" = "Syncing";
 "Awaiting retry" = "Awaiting retry";
@@ -327,7 +328,6 @@
 "No usage in the last 7 days" = "No usage in the last 7 days";
 "From %@ to %@" = "From %@ to %@";
 "Connect a project" = "Connect a project";
-"Completed · %@" = "Completed · %@";
 "Open in %@" = "Open in %@";
 "Session unavailable · %@" = "Session unavailable · %@";
 "Exit IP unavailable" = "Exit IP unavailable";
@@ -459,6 +459,8 @@
 "Recording" = "Recording";
 "Foreground time" = "Foreground time";
 "Switches" = "Switches";
+"%@ active day" = "%@ active day";
+"%@ active days" = "%@ active days";
 "%@ switch" = "%@ switch";
 "%@ switches" = "%@ switches";
 

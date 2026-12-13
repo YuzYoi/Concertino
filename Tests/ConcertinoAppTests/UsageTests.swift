@@ -222,14 +222,18 @@ enum UsageChecks {
 
     @MainActor static func handoffLayout() throws {
         @MainActor func height(_ width: CGFloat, name: String = "Concertino", status: String = "Connected",
-                               auto: Bool? = false) -> CGFloat {
+                               auto: Bool? = false, expanded: Bool = false) -> CGFloat {
             let row = HandoffProjectRow(label: name, path: "/Projects/Concertino", status: status,
-                                        ready: status == "Connected", automatic: auto.map { .constant($0) }, open: {})
+                                        ready: status == "Connected", automatic: auto.map { .constant($0) },
+                                        expanded: expanded, open: {})
                 .environment(\.appLanguage, .english)
                 .frame(width: width)
             return NSHostingView(rootView: row).fittingSize.height
         }
         let single = height(480, name: "JP", auto: nil)
+        try expect(height(662, expanded: true) < single && height(210, expanded: true) == single &&
+                   height(310, name: "/Projects/Research and Planning/Concertino", expanded: true) == single,
+                   "Expanded projects should share a line with their status only when both fit")
         try expect((32...42).contains(single) && height(310) == single && height(310, auto: true) == single,
                    "The project and its status should stay on two aligned lines with or without Auto")
         try expect(height(210) == single && height(310, name: "/Projects/Research and Planning/Concertino") == single,

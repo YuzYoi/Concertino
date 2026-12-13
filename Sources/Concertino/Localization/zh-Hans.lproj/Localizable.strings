@@ -287,6 +287,7 @@
 "Handoffs" = "跨 Agent 协作";
 "%@ active" = "%@ 个进行中";
 "Last 24 hours" = "最近 24 小时";
+"Running" = "运行中";
 "Running · %@" = "运行中 · %@";
 "Syncing" = "同步中";
 "Awaiting retry" = "等待重试";
@@ -327,7 +328,6 @@
 "No usage in the last 7 days" = "最近 7 天暂无用量记录";
 "From %@ to %@" = "从 %@ 到 %@";
 "Connect a project" = "连接项目";
-"Completed · %@" = "已完成 · %@";
 "Open in %@" = "在 %@ 中打开";
 "Session unavailable · %@" = "会话暂不可用 · %@";
 "Exit IP unavailable" = "无法获取出口 IP";
@@ -459,6 +459,8 @@
 "Recording" = "记录中";
 "Foreground time" = "前台时长";
 "Switches" = "切入次数";
+"%@ active day" = "活跃 %@ 天";
+"%@ active days" = "活跃 %@ 天";
 "%@ switch" = "切入 %@ 次";
 "%@ switches" = "切入 %@ 次";
 

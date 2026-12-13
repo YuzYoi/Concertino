@@ -592,7 +592,7 @@ struct ProfileView: View {
             Text(lang.text(label)).font(.subheadline).foregroundStyle(.secondary)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(verbatim: reading.compact(in: lang, includeUnit: reading.lowerBound))
-                    .font(.system(size: reading.lowerBound ? 20 : 26, design: .rounded))
+                    .font(.system(size: reading.lowerBound ? 20 : 26, weight: .semibold, design: .rounded))
                     .monospacedDigit().lineLimit(1).allowsTightening(true)
                     .minimumScaleFactor(reading.lowerBound ? 0.55 : 0.65)
                 if !reading.lowerBound {

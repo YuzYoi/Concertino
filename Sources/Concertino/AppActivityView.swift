@@ -215,84 +215,71 @@ private struct TimeDetails: View {
     }
 
     private var breakdown: some View {
-        SectionCard {
-            // Measure the actual language, including dates that span two years.
-            ViewThatFits(in: .horizontal) {
-                rows(compact: false)
-                rows(compact: true)
-                VStack(alignment: .leading, spacing: 10) {
-                    dateHeading
-                    rows(compact: true, separateDate: true)
+        let total = period.total(on: activeDay)
+        return SectionCard {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Text(verbatim: periodLabel(on: activeDay))
+                    if selected != nil {
+                        Button { reset() } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).help(lang.text("Show full period"))
+                            .accessibilityLabel(lang.text("Show full period"))
+                    }
+                    Spacer()
+                    if activeDay != nil {
+                        Text(verbatim: lang.duration(total.seconds, compact: true)).monospacedDigit()
+                    }
+                }
+                .font(.callout).foregroundStyle(.secondary)
+                ForEach(period.apps, id: \.self) { app in
+                    appRow(app, total: total.seconds)
                 }
             }
         }
     }
 
-    private var dateHeading: some View {
-        HStack(spacing: 6) {
-            Text(verbatim: periodLabel(on: activeDay))
-                .font(.callout).foregroundStyle(.secondary)
-            if selected != nil {
-                Button { reset() } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain).help(lang.text("Show full period"))
-                    .accessibilityLabel(lang.text("Show full period"))
+    private func appRow(_ app: PersonalApp, total: TimeInterval) -> some View {
+        let sample = period.total(app, on: activeDay)
+        let idle = sample.seconds == 0 && sample.switches == 0
+        let fraction = total > 0 ? sample.seconds / total : 0
+        let days = period.activeDays(app)
+        let daysLabel = lang.text(days == 1 ? "%@ active day" : "%@ active days", lang.number(days))
+        let switches = lang.text(sample.switches == 1 ? "%@ switch" : "%@ switches", lang.number(sample.switches))
+        let detail = range == .hours || activeDay != nil ? switches : daysLabel + " · " + switches
+        let ratio = share(sample.seconds, of: total)
+        let duration = lang.duration(sample.seconds, compact: true)
+        return HStack(spacing: 12) {
+            PersonalAppIcon(app: app).frame(width: 28, height: 28)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: app.name).foregroundStyle(idle ? .secondary : .primary)
+                if !idle {
+                    Text(verbatim: detail).font(.callout).foregroundStyle(.secondary)
+                        .minimumScaleFactor(0.9)
+                }
             }
-        }.fixedSize()
-    }
-
-    private func rows(compact: Bool, separateDate: Bool = false) -> some View {
-        let total = period.total(on: activeDay)
-        let showsDays = range != .hours && activeDay == nil
-        return Grid(alignment: .trailing, horizontalSpacing: compact ? 12 : 20, verticalSpacing: 0) {
-            GridRow(alignment: .firstTextBaseline) {
-                Group {
-                    if separateDate { Text(lang.text("App")) }
-                    else {
-                        ZStack(alignment: .leading) {
-                            Text(verbatim: periodLabel(on: nil)).font(.callout).fixedSize().hidden()
-                            dateHeading
+            .frame(width: lang == .english ? 186 : 158, alignment: .leading)
+            Text(verbatim: duration)
+                .foregroundStyle(idle ? .secondary : .primary)
+                .frame(width: 88, alignment: .trailing)
+            GeometryReader { bounds in
+                Capsule().fill(.primary.opacity(0.065))
+                    .overlay(alignment: .leading) {
+                        if fraction > 0 {
+                            Capsule().fill(app.tint).frame(width: max(3, bounds.size.width * fraction))
                         }
                     }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if range != .hours {
-                    Text(lang.text("Active days")).fixedSize()
-                        .frame(minWidth: compact ? 0 : 84, alignment: .trailing)
-                        .opacity(showsDays ? 1 : 0).accessibilityHidden(!showsDays)
-                }
-                Text(lang.text("Foreground time")).fixedSize()
-                    .frame(minWidth: compact ? 0 : 106, alignment: .trailing)
-                Text(lang.text("Share")).fixedSize()
-                    .frame(minWidth: compact ? 38 : 58, alignment: .trailing)
-                Text(lang.text("Switches")).fixedSize()
-                    .frame(minWidth: compact ? 0 : 74, alignment: .trailing)
             }
-            .font(.callout).foregroundStyle(.secondary)
-            .padding(.bottom, 10)
-            Hairline().gridCellUnsizedAxes(.horizontal)
-            ForEach(period.apps, id: \.self) { app in
-                let sample = period.total(app, on: activeDay)
-                GridRow {
-                    HStack(spacing: 8) {
-                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                            .fill(app.tint).frame(width: 9, height: 9).accessibilityHidden(true)
-                        Text(verbatim: app.name).font(.body)
-                    }.fixedSize().gridColumnAlignment(.leading)
-                    if range != .hours {
-                        Text(verbatim: lang.number(period.activeDays(app))).foregroundStyle(.secondary)
-                            .opacity(showsDays ? 1 : 0).accessibilityHidden(!showsDays)
-                    }
-                    Text(verbatim: lang.duration(sample.seconds, compact: true))
-                        .fixedSize()
-                        .accessibilityLabel(lang.duration(sample.seconds))
-                    Text(verbatim: share(sample.seconds, of: total.seconds)).foregroundStyle(.secondary)
-                    Text(verbatim: lang.number(sample.switches)).foregroundStyle(.secondary)
-                }
-                .padding(.top, app == period.apps.first ? 12 : 9)
-                .padding(.bottom, app == period.apps.last ? 2 : 9)
-            }
+            .frame(height: 5)
+            Text(verbatim: idle ? "—" : ratio)
+                .foregroundStyle(.secondary)
+                .frame(width: 40, alignment: .trailing)
         }
+        .frame(minHeight: 36)
         .lineLimit(1).monospacedDigit()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(app.name)
+        .accessibilityValue([lang.duration(sample.seconds), ratio, detail].joined(separator: ", "))
+        .help(detail)
     }
 
     private func share(_ time: TimeInterval, of total: TimeInterval) -> String {

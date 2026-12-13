@@ -101,6 +101,7 @@ struct LiveLoopsCard: View {
     @EnvironmentObject private var store: AppStore
     @Binding var expanded: Bool
     let paired: Bool
+    let wide: Bool
 
     private struct ResolvedHandoff: Identifiable {
         let record: AgentLoopRecord
@@ -194,16 +195,17 @@ struct LiveLoopsCard: View {
                 set: { store.setAutoHandoffs($0, path: path, project: id) }
             )
         }
-        return HandoffProjectRow(label: label, path: path, status: status, ready: ready, automatic: automatic, compact: compact) {
+        return HandoffProjectRow(label: label, path: path, status: status, ready: ready, automatic: automatic,
+                                 compact: compact, expanded: expanded) {
             store.select(.project(path), recordHistory: true)
         }
     }
 
     private func rows(_ items: [ResolvedHandoff], singleProject: String?, at now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        Grid(alignment: .trailing, horizontalSpacing: 18, verticalSpacing: 0) {
             ForEach(items.prefix(expanded ? items.count : 1)) { item in
-                HandoffRow(record: item.record, caller: item.caller, target: item.target,
-                           now: now, compact: !expanded, singleProject: singleProject)
+                HandoffRow(record: item.record, caller: item.caller, target: item.target, now: now,
+                           compact: !expanded, wide: wide, singleProject: singleProject)
             }
         }
     }
@@ -217,6 +219,7 @@ struct HandoffProjectRow: View {
     let ready: Bool
     let automatic: Binding<Bool>?
     var compact = false
+    var expanded = false
     let open: () -> Void
 
     private let entryInset: CGFloat = 6
@@ -224,10 +227,20 @@ struct HandoffProjectRow: View {
 
     var body: some View {
         HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 2) {
-                projectButton.help(displayPath(path))
-                connection
+            ViewThatFits(in: .horizontal) {
+                if expanded {
+                    HStack(spacing: 14) {
+                        projectButton
+                        connection
+                    }
+                    .fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    projectButton
+                    connection
+                }
             }
+            .help(displayPath(path))
             .frame(maxWidth: .infinity, alignment: .leading)
 
             if let automatic {
@@ -282,6 +295,7 @@ private struct HandoffRow: View {
     let target: Session?
     let now: Date
     let compact: Bool
+    let wide: Bool
     let singleProject: String?
 
     private var statusColor: Color {
@@ -298,7 +312,7 @@ private struct HandoffRow: View {
     private var statusLabel: String {
         switch record.phase {
         case .running:
-            return lang.text("Running · %@", lang.duration(now.timeIntervalSince(record.startedAt)))
+            return compact ? lang.text("Running · %@", elapsed) : lang.text("Running")
         case .syncing:
             return lang.text("Syncing")
         case .awaitingRetry:
@@ -306,8 +320,7 @@ private struct HandoffRow: View {
         case .endedWithoutReply:
             return lang.text("Ended without reply")
         case .completed:
-            let elapsed = record.updatedAt.timeIntervalSince(record.startedAt)
-            return !compact && elapsed >= 2 ? lang.text("Completed · %@", lang.duration(elapsed)) : lang.text("Completed")
+            return lang.text("Completed")
         case .failed:
             return lang.text("Failed")
         case .deliveryUnconfirmed:
@@ -334,63 +347,105 @@ private struct HandoffRow: View {
         return record.promptPreview
     }
 
-    private var title: String? {
-        if let projectLabel { return projectLabel }
-        if record.isIndependentReview { return lang.text("Independent review") }
-        return compact ? summaryText : nil
+    private var elapsed: String {
+        let end = record.phase.isActive ? now : record.updatedAt
+        return lang.duration(end.timeIntervalSince(record.startedAt), compact: true)
+    }
+
+    private var direction: some View {
+        HStack(spacing: 4) {
+            AgentIcon(agent: record.direction.sourceAgent, size: 13)
+            Image(systemName: "arrow.right")
+                .font(.system(size: 8, weight: .bold)).foregroundStyle(.tertiary)
+            AgentIcon(agent: record.direction.targetAgent, size: 13)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(lang.text("From %@ to %@", record.direction.sourceAgent.name, record.direction.targetAgent.name))
+    }
+
+    private var status: some View {
+        HStack(spacing: 5) {
+            if record.phase == .running { PulsingDot(color: AppPalette.emerald) }
+            if record.phase == .failed || record.phase == .deliveryUnconfirmed {
+                Image(systemName: "exclamationmark.triangle").font(.caption).accessibilityHidden(true)
+            }
+            Text(verbatim: statusLabel)
+        }
+        .foregroundStyle(statusColor)
+        .font(.subheadline).monospacedDigit().fixedSize()
+    }
+
+    private var duration: some View {
+        Text(verbatim: elapsed).frame(minWidth: 65, alignment: .trailing)
+            .font(.subheadline).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+    }
+
+    private var time: some View {
+        let date = record.phase.isActive ? record.startedAt : record.updatedAt
+        let timestamp = lang.timestamp(date)
+        let today = Calendar.current.isDate(date, inSameDayAs: now)
+        return Text(verbatim: today ? lang.compactDateOrTime(date, relativeTo: now) : timestamp)
+            .frame(minWidth: 58, alignment: .trailing)
+            .font(.subheadline).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+            .help(timestamp).accessibilityLabel(timestamp)
+    }
+
+    private var summary: some View {
+        let review = record.isIndependentReview ? lang.text("Independent review") : nil
+        let title = compact ? projectLabel ?? review ?? summaryText : summaryText ?? review ?? projectLabel
+        return HStack(alignment: .top, spacing: 10) {
+            direction.frame(width: 44, height: 16)
+            VStack(alignment: .leading, spacing: 3) {
+                if let title {
+                    Text(verbatim: title).font(.callout).lineLimit(compact ? 1 : 2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help([projectLabel, review, summaryText].compactMap { $0 }.joined(separator: "\n"))
+                }
+                if !compact {
+                    let detail = [projectLabel == title ? nil : projectLabel, record.phase.isActive ? record.model : nil]
+                        .compactMap { $0 }.joined(separator: " · ")
+                    if !detail.isEmpty {
+                        Text(verbatim: detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).help(detail)
+                    }
+                    if record.phase == .failed, let error = record.error {
+                        Text(verbatim: error).font(.subheadline).foregroundStyle(AppPalette.coral).lineLimit(2).help(error)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                HStack(spacing: 4) {
-                    AgentIcon(agent: record.direction.sourceAgent, size: 13)
-                    Image(systemName: "arrow.right")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(.tertiary)
-                        .accessibilityHidden(true)
-                    AgentIcon(agent: record.direction.targetAgent, size: 13)
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(lang.text("From %@ to %@", record.direction.sourceAgent.name, record.direction.targetAgent.name))
-                if let title {
-                    Text(verbatim: title)
-                        .font(.callout)
-                        .lineLimit(1).truncationMode(.tail)
-                        .help([projectLabel, summaryText].compactMap { $0 }.joined(separator: "\n"))
-                }
-                Spacer(minLength: 6)
-                if record.phase == .running { PulsingDot(color: AppPalette.emerald) }
-                if record.phase == .failed || record.phase == .deliveryUnconfirmed {
-                    Image(systemName: "exclamationmark.triangle").font(.caption)
-                        .foregroundStyle(statusColor).accessibilityHidden(true)
-                }
-                Text(statusLabel)
-                    .font(.subheadline)
-                    .foregroundStyle(statusColor)
-                    .monospacedDigit().lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+        if compact {
+            HStack(spacing: 8) {
+                summary
+                status
             }
-
-            if !compact {
-                HStack(spacing: 10) {
-                    if let error = record.error, record.phase == .failed {
-                        Text(verbatim: error).foregroundStyle(AppPalette.coral).lineLimit(2).help(error)
-                    } else if let summaryText {
-                        Text(verbatim: summaryText).lineLimit(1).help(summaryText)
-                    }
+                .frame(minHeight: LiveLoopsCard.compactRowHeight)
+                .accessibilityElement(children: .combine)
+        } else if wide {
+            GridRow(alignment: .firstTextBaseline) {
+                summary.padding(.vertical, 7)
+                status
+                duration
+                time
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            VStack(alignment: .leading, spacing: 5) {
+                summary
+                HStack(spacing: 12) {
+                    status
                     Spacer(minLength: 0)
-                    if !record.phase.isActive {
-                        Text(lang.timestamp(record.updatedAt)).fixedSize()
-                    } else if let model = record.model {
-                        Text(verbatim: model).lineLimit(1).help(model)
-                    }
+                    duration
+                    time
                 }
-                .font(.subheadline).foregroundStyle(.secondary)
+                .padding(.leading, 54)
             }
+            .padding(.vertical, 6)
+            .accessibilityElement(children: .combine)
         }
-        .frame(minHeight: compact ? LiveLoopsCard.compactRowHeight : nil)
-        .accessibilityElement(children: .combine)
     }
 }
 

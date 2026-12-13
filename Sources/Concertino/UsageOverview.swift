@@ -58,7 +58,9 @@ struct UsageOverview: View {
                         let cards = sideBySide ? AnyLayout(HStackLayout(alignment: .top, spacing: 14))
                                                : AnyLayout(VStackLayout(spacing: 14))
                         cards {
-                            if shows(.handoffs) { LiveLoopsCard(expanded: $handoffsExpanded, paired: sideBySide) }
+                            if shows(.handoffs) {
+                                LiveLoopsCard(expanded: $handoffsExpanded, paired: sideBySide, wide: twoColumns)
+                            }
                             if shows(.projects) { projectsTileGrid }
                         }
                     }
