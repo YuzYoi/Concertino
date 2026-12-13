@@ -3,11 +3,11 @@ import SwiftUI
 import ConcertinoCore
 
 enum Route: Hashable {
-    case overview
+    case overview, appActivity
     case profile(Agent)
     case project(String)
     case chats
-    case ip, vps
+    case ip, vpn, vps
 }
 
 enum ProjectConnectionAction: String {
@@ -79,6 +79,23 @@ final class AppStore: ObservableObject {
     private static let desktopHelper = AppResources.bundle.url(forResource: "DesktopSidecar", withExtension: "py", subdirectory: "Probe")
     private static let helperRevision = DesktopProjectConnection.revision(of: desktopHelper)
     @Published var settingsPresented = false
+    @Published var settingsTab: SettingsTab = .general
+    let appActivity: AppActivityMonitor
+    @Published var workspace: WorkspacePreferences {
+        didSet {
+            guard workspace != oldValue else { return }
+            workspace.save(in: defaults)
+            if workspace.recordedApps != oldValue.recordedApps {
+                appActivity.configure(workspace.recordedApps)
+                if workspace.recordedApps.isEmpty {
+                    routeHistory.removeAll { $0 == .appActivity }
+                    if route == .appActivity { select(.overview) }
+                }
+            }
+            if workspace.disabledAgents != oldValue.disabledAgents { changeSources() }
+        }
+    }
+    private var sourceGeneration = 0
     @Published var language: AppLanguage
     @Published private(set) var pairs: Set<SessionPair> = []
     private let savedAntigravityQuotas: [Quota]
@@ -99,7 +116,7 @@ final class AppStore: ObservableObject {
     private(set) var combinedUsage = CombinedUsage(Library())
     @Published private(set) var startupUsage: CombinedUsage?
     private let overviewCache: URL?
-    private var readingActivity: Set<Agent> = []
+    private var activityTasks: [Agent: Task<Void, Never>] = [:]
     let index: LocalIndex
     private var pendingID: String?
     private static let missingSession = "This session could not be found on this Mac."
@@ -110,8 +127,10 @@ final class AppStore: ObservableObject {
     private let defaults: UserDefaults
     private let linkPreferences: SessionLinkPreferences
 
-    init(defaults: UserDefaults = SessionLinks.preferences) {
+    init(defaults: UserDefaults = SessionLinks.preferences, localIndex: LocalIndex? = nil) {
         self.defaults = defaults
+        workspace = WorkspacePreferences.load(from: defaults)
+        appActivity = AppActivityMonitor(defaults: defaults)
         linkPreferences = SessionLinkPreferences(defaults: defaults)
         autoHandoffs = AutoHandoffs(in: defaults)
         appearance = defaults.string(forKey: "interfaceAppearance").flatMap(AppAppearance.init(rawValue:)) ?? .system
@@ -121,8 +140,8 @@ final class AppStore: ObservableObject {
             .appendingPathComponent("io.github.idealstarry.concertino/activity-v1", isDirectory: true)
         let root = home ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
         codexHome = root
-        overviewCache = cache.map { CombinedUsage.cacheURL(in: $0, codexHome: root) }
-        index = LocalIndex(codexHome: codexHome, activityCacheDirectory: cache)
+        overviewCache = localIndex == nil ? cache.map { CombinedUsage.cacheURL(in: $0, codexHome: root) } : nil
+        index = localIndex ?? LocalIndex(codexHome: codexHome, activityCacheDirectory: cache)
         profileAccents = Dictionary(uniqueKeysWithValues: ProfileAccent.Target.allCases.map {
             ($0, ProfileAccent.load(for: $0, from: defaults))
         })
@@ -136,8 +155,61 @@ final class AppStore: ObservableObject {
         readSessionLinks()
     }
 
+    func openSettings(_ tab: SettingsTab) {
+        settingsTab = tab
+        settingsPresented = true
+    }
+
+    var detectedAgents: [Agent] {
+        Agent.allCases.filter { agent in
+            guard !workspace.disabledAgents.contains(agent) else { return false }
+            if let profile = library.profiles[agent] {
+                if profile.available || profile.sessions > 0 || !profile.quotas.isEmpty || !profile.issues.isEmpty { return true }
+            }
+            return startupUsage?.entries.contains { $0.id == agent } == true
+                || (agent == .antigravity && geminiReportIsLive && geminiReport?.isEmpty == false)
+        }
+    }
+
+    var canCollaborate: Bool { detectedAgents.count == Agent.allCases.count }
+
+    func layout(hasServers: Bool) -> WorkspaceLayout {
+        WorkspaceLayout(preferences: workspace, agents: detectedAgents,
+                        hasProjects: !library.projects.isEmpty, hasServers: hasServers)
+    }
+
+    private func changeSources() {
+        sourceGeneration += 1
+        activityTasks.values.forEach { $0.cancel() }
+        activityTasks.removeAll()
+        activity.removeAll()
+        combinedActivity = nil
+        startupUsage = nil
+        agentLoops = []
+        connectionRead += 1
+        desktopConnections = [:]
+        projectLinks = [:]
+        if workspace.disabledAgents.contains(.codex) {
+            codexReport = nil
+            codexQuotaRefreshFailed = false
+            codexQuotaFailedAt = nil
+        }
+        if workspace.disabledAgents.contains(.antigravity) {
+            geminiReportIsLive = false
+            lastQuotaAttempt = nil
+            lastQuotaSuccess = nil
+        }
+        if !trail.isEmpty || route == .chats { select(.overview) }
+        if case .profile(let agent) = route, workspace.disabledAgents.contains(agent) { select(.overview) }
+        if case .project = route { select(.overview) }
+        routeHistory.removeAll()
+        ready = false
+        library = Library()
+        reloadLibrary()
+    }
+
     private func rebuildLibraryCaches() {
-        combinedUsage = CombinedUsage(library)
+        combinedUsage = CombinedUsage(library, agents: detectedAgents)
         sessionsByID = Dictionary(library.sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         projectsByPath = Dictionary(library.projects.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         var byAgent: [Agent: [Project]] = [:]
@@ -202,7 +274,7 @@ final class AppStore: ObservableObject {
         let added = current.subtracting(pairs)
         pairs = current
         rebuildPairCaches()
-        guard ready || loading, !added.isEmpty else { return }
+        guard canCollaborate, ready || loading, !added.isEmpty else { return }
         if added.contains(where: { sessionsByID[$0.first] == nil || sessionsByID[$0.second] == nil }) {
             if loading { linkRefreshPending = true } else { reloadLibrary() }
         }
@@ -232,22 +304,27 @@ final class AppStore: ObservableObject {
 
     func loadActivity(for agent: Agent) {
         let snapshot = library
-        guard ready, activity[agent]?.asOf != snapshot.refreshed, readingActivity.insert(agent).inserted else { return }
+        guard ready, detectedAgents.contains(agent), activity[agent]?.asOf != snapshot.refreshed,
+              activityTasks[agent] == nil else { return }
         let progressive = activity[agent]?.today != Calendar.current.startOfDay(for: snapshot.refreshed)
-        Task {
+        activityTasks[agent] = Task {
             let result = await index.tokenActivity(for: agent, in: snapshot) { [weak self] partial in
                 if progressive { await self?.showActivity(partial, for: agent) }
             }
+            guard !Task.isCancelled else { return }
             showActivity(result, for: agent)
-            readingActivity.remove(agent)
+            activityTasks[agent] = nil
             if snapshot.refreshed != library.refreshed, route == .profile(agent) || route == .overview, trail.isEmpty {
                 loadActivity(for: agent)
             }
         }
     }
     private func showActivity(_ result: TokenActivity, for agent: Agent) {
+        guard !Task.isCancelled, detectedAgents.contains(agent) else { return }
         activity[agent] = result
-        if let codex = activity[.codex], let gemini = activity[.antigravity],
+        if detectedAgents.count == 1 {
+            combinedActivity = result
+        } else if let codex = activity[.codex], let gemini = activity[.antigravity],
            let combined = codex.combined(with: gemini) {
             combinedActivity = combined
         }
@@ -274,25 +351,35 @@ final class AppStore: ObservableObject {
     private func reloadLibrary() {
         guard !loading else { return }
         loading = true
+        let generation = sourceGeneration
+        let enabled = workspace.enabledAgents
         Task {
-            if !ready, let overviewCache {
-                startupUsage = await Task.detached { CombinedUsage.saved(at: overviewCache) }.value
+            if !ready, !enabled.isEmpty, let overviewCache {
+                let preview = await Task.detached { CombinedUsage.saved(at: overviewCache, allowed: enabled) }.value
+                if generation == sourceGeneration { startupUsage = preview }
             }
-            var snapshot = await index.scan()
-            codexReport?.apply(to: &snapshot)
+            var snapshot = await index.scan(agents: enabled)
+            guard generation == sourceGeneration else {
+                loading = false
+                reloadLibrary()
+                return
+            }
+            if enabled.contains(.codex) { codexReport?.apply(to: &snapshot) }
             if codexQuotaRefreshFailed, let failedAt = codexQuotaFailedAt,
                let reportDate = snapshot.profiles[.codex]?.quotas.map(\.observed).max(), reportDate > failedAt {
                 codexQuotaRefreshFailed = false
                 codexQuotaFailedAt = nil
             }
-            applyScannedLibrary(snapshot)
             if startupUsage != nil { startupUsage = nil }
+            applyScannedLibrary(snapshot)
             if let overviewCache {
                 Task.detached(priority: .utility) { [combinedUsage] in combinedUsage.save(at: overviewCache) }
             }
-            let sessions = snapshot.sessions
-            linkPreferences.perform({ SessionLinks.reconcile(sessions: sessions, in: $0) }) { [weak self = self] current in
-                self?.applySessionLinks(current)
+            if canCollaborate {
+                let sessions = snapshot.sessions
+                linkPreferences.perform({ SessionLinks.reconcile(sessions: sessions, in: $0) }) { [weak self = self] current in
+                    self?.applySessionLinks(current)
+                }
             }
             ready = true
             loading = false
@@ -324,7 +411,7 @@ final class AppStore: ObservableObject {
             if trail != surviving { trail = surviving }
             if trail.isEmpty && returnToRouteAfterTrail {
                 returnToRouteAfterTrail = false
-                if let previous = routeHistory.popLast() { route = previous }
+                route = routeHistory.popLast() ?? .overview
             }
             followOpenSession()
         }
@@ -334,39 +421,56 @@ final class AppStore: ObservableObject {
     }
 
     func refreshFromUserAction(quotas: Set<Agent> = Set(Agent.allCases)) {
+        let quotas = quotas.intersection(workspace.enabledAgents)
         refreshLocalRecords()
         if quotas.contains(.antigravity) { refreshGeminiQuota() }
         guard quotas.contains(.codex), !refreshingCodexQuota else { return }
         refreshingCodexQuota = true
+        let generation = sourceGeneration
         Task {
+            defer { refreshingCodexQuota = false }
             let report = await Task.detached(priority: .utility) { [codexHome] in
                 CodexQuotaReport.fetch(codexHome: codexHome)
             }.value
+            guard generation == sourceGeneration else { return }
             if let report {
                 codexReport = report
                 report.apply(to: &library)
             }
             codexQuotaRefreshFailed = report == nil
             codexQuotaFailedAt = report == nil ? Date() : nil
-            refreshingCodexQuota = false
         }
     }
 
     private func refreshGeminiQuota() {
-        guard !refreshingGeminiQuota else { return }
+        guard !workspace.disabledAgents.contains(.antigravity), !refreshingGeminiQuota else { return }
+        let generation = sourceGeneration
         refreshingGeminiQuota = true
         lastQuotaAttempt = .now
         Task {
+            defer { refreshingGeminiQuota = false }
             let report = await Task.detached(priority: .utility) { AntigravityCLI.fetch() }.value
+            guard generation == sourceGeneration else { return }
             if let report {
                 geminiReport = report
                 lastQuotaSuccess = .now
                 if let data = try? JSONEncoder().encode(report) { defaults.set(data, forKey: Self.geminiReportKey) }
             }
             geminiReportIsLive = report != nil
-            refreshingGeminiQuota = false
+            combinedUsage = CombinedUsage(library, agents: detectedAgents)
         }
     }
+    func applyLayout(_ layout: WorkspaceLayout) {
+        let visibleHistory = routeHistory.filter { layout.hasEntry(for: $0) }
+        if visibleHistory != routeHistory { routeHistory = visibleHistory }
+        if let first = trail.first {
+            // Let the reader finish the current conversation before leaving its hidden origin.
+            if !layout.hasEntry(for: trailOwners[first] ?? route) { returnToRouteAfterTrail = true }
+        } else if !layout.hasEntry(for: route) {
+            select(.overview)
+        }
+    }
+
     func select(_ new: Route?, recordHistory: Bool = false) {
         pendingID = nil
         navigationDirection = .lateral
@@ -383,8 +487,9 @@ final class AppStore: ObservableObject {
     }
 
     func refreshAgentLoops() async {
+        guard canCollaborate else { return }
         let snapshot = await Task.detached(priority: .utility) { AgentTurnMonitor.snapshot() }.value
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, canCollaborate else { return }
         if agentLoops != snapshot { agentLoops = snapshot }
     }
 
@@ -473,9 +578,9 @@ final class AppStore: ObservableObject {
         if !trail.isEmpty {
             trail.removeLast()
             if trail.isEmpty {
-                if returnToRouteAfterTrail, let previous = routeHistory.popLast() {
+                if returnToRouteAfterTrail {
                     returnToRouteAfterTrail = false
-                    route = previous
+                    route = routeHistory.popLast() ?? .overview
                 } else {
                     if let route { selectedSessions[route] = nil }
                     followOpenSession()
@@ -502,6 +607,8 @@ final class AppStore: ObservableObject {
 
     func sessionFilter(for route: Route) -> SessionFilter {
         var filter = sessionFilters[route] ?? SessionFilter()
+        if let agent = filter.agent, workspace.disabledAgents.contains(agent) { filter.agent = nil }
+        if workspace.disabledAgents.contains(.antigravity) { filter.includesAntigravityCLI = false }
         if case .project(let path) = route, let project = projectsByPath[path] {
             if let agent = filter.agent, !project.agents.contains(agent) { filter.agent = nil }
             if !project.agents.contains(.antigravity) { filter.includesAntigravityCLI = false }
@@ -710,6 +817,7 @@ final class AppStore: ObservableObject {
     }
 
     func readings(for agent: Agent, at date: Date, in snapshot: Library? = nil) -> [Quota] {
+        guard !workspace.disabledAgents.contains(agent) else { return [] }
         var latest: [String: Quota] = [:]
         var recorded = (snapshot ?? library).profiles[agent]?.quotas
             ?? (snapshot == nil ? startupUsage?.entries.first(where: { $0.id == agent })?.quotas : nil) ?? []

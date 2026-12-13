@@ -287,7 +287,7 @@
 "Handoffs" = "Handoffs";
 "%@ active" = "%@ active";
 "Last 24 hours" = "Last 24 hours";
-"Running · %@s" = "Running · %@s";
+"Running · %@" = "Running · %@";
 "Syncing" = "Syncing";
 "Awaiting retry" = "Awaiting retry";
 "Ended without reply" = "Ended without reply";
@@ -330,7 +330,7 @@
 "No usage in the last 7 days" = "No usage in the last 7 days";
 "From %@ to %@" = "From %@ to %@";
 "Connect a project" = "Connect a project";
-"Completed · %@s" = "Completed · %@s";
+"Completed · %@" = "Completed · %@";
 "Open in %@" = "Open in %@";
 "Clash / VPN" = "Clash / VPN";
 "Session unavailable · %@" = "Session unavailable · %@";
@@ -359,7 +359,6 @@
 "No tests yet" = "No tests yet";
 "How handoffs work" = "How handoffs work";
 "Open project in Antigravity" = "Open project in Antigravity";
-"View %@ in Concertino" = "View %@ in Concertino";
 "Refresh for a forecast" = "Refresh for a forecast";
 "Forecast from %@" = "Forecast from %@";
 "Quota used up" = "Quota used up";
@@ -378,7 +377,7 @@
 "Local records are incomplete." = "Local records are incomplete.";
 "Should last until reset" = "Should last until reset";
 "%@ records included" = "%@ records included";
-"Independent review · %@" = "Independent review · %@";
+"Independent review" = "Independent review";
 "Auto" = "Auto";
 "Suggest reviews for %@" = "Suggest reviews for %@";
 "Ask before sending a review to the other agent." = "Ask before sending a review to the other agent.";
@@ -435,3 +434,49 @@
 "Week of %@" = "Week of %@";
 "Through week of %@" = "Through week of %@";
 "Through %@" = "Through %@";
+
+"General" = "General";
+"Layout" = "Layout";
+"Data sources" = "Data sources";
+"Customize" = "Customize";
+"Reset layout" = "Reset layout";
+"Show in" = "Show in";
+"Sidebar" = "Sidebar";
+"Hiding an item keeps its data. Manage scanning in Data sources." = "Hiding an item keeps its data. Manage scanning in Data sources.";
+"Sessions and usage" = "Sessions and usage";
+"Not detected" = "Not detected";
+"Detected" = "Detected";
+"App traffic" = "App traffic";
+"Automatic" = "Automatic";
+"System only" = "System only";
+"Use Clash Verge when available. Otherwise show macOS network status." = "Use Clash Verge when available. Otherwise show macOS network status.";
+"Show macOS network status without querying a proxy for app traffic." = "Show macOS network status without querying a proxy for app traffic.";
+"Local socket path" = "Local socket path";
+"Enter a local Mihomo Unix socket path. URLs and access tokens are not supported." = "Enter a local Mihomo Unix socket path. URLs and access tokens are not supported.";
+"System VPN" = "System VPN";
+"System proxy" = "System proxy";
+"None reported" = "None reported";
+"Some apps manage their own tunnels and may not appear in macOS." = "Some apps manage their own tunnels and may not appear in macOS.";
+"Proxy routes" = "Proxy routes";
+"No apps using proxy routes." = "No apps using proxy routes.";
+"Cannot read this socket. Check the path and client settings." = "Cannot read this socket. Check the path and client settings.";
+"No compatible local controller detected." = "No compatible local controller detected.";
+"Local sessions appear here when detected." = "Local sessions appear here when detected.";
+"Choose what appears on your Overview." = "Choose what appears on your Overview.";
+
+"App activity" = "App activity";
+"Turning off scans leaves MCP settings unchanged." = "Turning off scans leaves MCP settings unchanged.";
+"Clear activity…" = "Clear activity…";
+"Clear activity" = "Clear activity";
+"Clear seven days of app activity?" = "Clear seven days of app activity?";
+"Recording" = "Recording";
+"Save daily foreground time and switches on this Mac for seven days. Chats stay private." = "Save daily foreground time and switches on this Mac for seven days. Chats stay private.";
+"Foreground time and switches while Concertino is running. Switches are not messages." = "Foreground time and switches while Concertino is running. Switches are not messages.";
+"Foreground time" = "Foreground time";
+"Switches" = "Switches";
+"%@ switch" = "%@ switch";
+"%@ switches" = "%@ switches";
+
+"Ping unavailable" = "Ping unavailable";
+"Expand %@" = "Expand %@";
+"Collapse %@" = "Collapse %@";

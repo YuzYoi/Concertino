@@ -64,7 +64,7 @@ struct QuotaOutlook: View {
     let cached: Bool
 
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 3) {
             switch QuotaForecast(quota, at: now, cached: cached) {
             case .refresh:
                 Text(lang.text("Refresh for a forecast"))

@@ -1,0 +1,59 @@
+import Foundation
+import SystemConfiguration
+import ConcertinoCore
+
+/// VPN service state and system proxy configuration answer different questions.
+/// In particular, neither a proxy nor an arbitrary utun interface proves a VPN is connected.
+struct VPNStatus: Equatable, Sendable {
+    let connected: [String]?
+    let proxies: [String]?
+
+    static func read() -> Self {
+        let settings = SCDynamicStoreCopyProxies(nil) as? [String: Any]
+        return Self(connected: connectedServices(), proxies: settings.map(proxyTypes))
+    }
+
+    static func proxyTypes(_ settings: [String: Any]) -> [String] {
+        let flags = [(kSCPropNetProxiesHTTPEnable, "HTTP"), (kSCPropNetProxiesHTTPSEnable, "HTTPS"),
+                     (kSCPropNetProxiesSOCKSEnable, "SOCKS"), (kSCPropNetProxiesProxyAutoConfigEnable, "PAC"),
+                     (kSCPropNetProxiesProxyAutoDiscoveryEnable, "WPAD")]
+        return flags.compactMap { key, name in (settings[key as String] as? NSNumber)?.boolValue == true ? name : nil }
+    }
+
+    private static func connectedServices() -> [String]? {
+        guard let prefs = SCPreferencesCreate(nil, "Concertino" as CFString, nil),
+              let services = SCNetworkServiceCopyAll(prefs) as? [SCNetworkService] else { return nil }
+        return services.compactMap { service -> String? in
+            guard SCNetworkServiceGetEnabled(service), let interface = SCNetworkServiceGetInterface(service),
+                  let type = SCNetworkInterfaceGetInterfaceType(interface) as String? else { return nil }
+            let child = SCNetworkInterfaceGetInterface(interface).flatMap(SCNetworkInterfaceGetInterfaceType) as String?
+            guard type == "VPN" || type == "IPSec" || type == "L2TP" || (type == "PPP" && child == "L2TP"),
+                  let id = SCNetworkServiceGetServiceID(service),
+                  let connection = SCNetworkConnectionCreateWithServiceID(nil, id, nil, nil),
+                  SCNetworkConnectionGetStatus(connection) == .connected else { return nil }
+            return SCNetworkServiceGetName(service) as String? ?? "VPN"
+        }.sorted()
+    }
+
+    func vpnLabel(in lang: AppLanguage) -> String {
+        guard let connected else { return lang.text("Unavailable") }
+        return connected.isEmpty ? lang.text("None reported") : connected.joined(separator: ", ")
+    }
+
+    func proxyLabel(in lang: AppLanguage) -> String {
+        guard let proxies else { return lang.text("Unavailable") }
+        return proxies.isEmpty ? lang.text("None reported") : proxies.joined(separator: " · ")
+    }
+}
+
+extension VPNPreferences {
+    func applications(sockets: VPSSocketSnapshot?, controller: String?) async -> VPSApplicationSnapshot? {
+        switch source {
+        case .system: return nil
+        case .automatic: return await VPSDiagnostics.applicationConnections(sockets: sockets, controller: controller)
+        case .mihomo:
+            guard let customPath else { return nil }
+            return await VPSDiagnostics.applicationConnections(sockets: sockets, controller: customPath, useVergeDefaults: false)
+        }
+    }
+}

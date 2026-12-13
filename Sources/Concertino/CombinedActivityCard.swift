@@ -46,11 +46,11 @@ struct CombinedUsage: Codable, Sendable {
     let dollars: Double?
     var partial: Bool { week.lowerBound || entries.contains(where: \.partial) }
 
-    init(_ library: Library) {
+    init(_ library: Library, agents: [Agent] = Agent.allCases) {
         timeZone = TimeZone.current.identifier
         let now = library.refreshed
         period = TokenActivity.lastSevenDays(through: now)[0]...now
-        entries = Agent.allCases.map { agent in
+        entries = agents.map { agent in
             let profile = library.profiles[agent]
             return Entry(id: agent,
                          sessions: profile?.sessions,
@@ -70,13 +70,14 @@ struct CombinedUsage: Codable, Sendable {
         return directory.appendingPathComponent("overview-v1-" + key.map { String(format: "%02x", $0) }.joined() + ".plist")
     }
 
-    static func saved(at file: URL, now: Date = Date()) -> Self? {
+    static func saved(at file: URL, now: Date = Date(), allowed: Set<Agent> = Set(Agent.allCases)) -> Self? {
         let days = TokenActivity.lastSevenDays(through: now)
         guard let data = try? Data(contentsOf: file), data.count < 128 * 1024,
               let value = try? PropertyListDecoder().decode(Self.self, from: data),
               value.timeZone == TimeZone.current.identifier,
               value.period.lowerBound == days[0], value.period.upperBound >= days[6], value.period.upperBound <= now,
-              value.entries.map(\.id) == Agent.allCases,
+              !value.entries.isEmpty, value.entries.allSatisfy({ allowed.contains($0.id) }),
+              value.entries.map(\.id) == Agent.allCases.filter({ id in value.entries.contains { $0.id == id } }),
               value.entries.allSatisfy({ $0.intervals.map(\.day) == days && $0.sessions != nil }) else { return nil }
         return value
     }
@@ -136,7 +137,8 @@ struct CombinedActivityCard: View {
                 Hairline(axis: wide ? .vertical : .horizontal)
                 TokenActivityGrid(activity: store.combinedActivity ?? TokenActivity(asOf: store.library.refreshed),
                                   tint: store.combinedActivityColor,
-                                  initialWidth: max(200, wide ? width - 265 : width), title: "Combined activity")
+                                  initialWidth: max(200, wide ? width - 265 : width),
+                                  title: summary.entries.count == 1 ? "Token activity" : "Combined activity")
             }
             .fixedSize(horizontal: false, vertical: true)
         }

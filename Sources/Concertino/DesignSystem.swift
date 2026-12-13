@@ -213,7 +213,7 @@ struct SectionCard<Content: View>: View {
 struct CardIcon: View {
     enum Kind {
         case projects, links, handoffs, ip, vps, vpn
-        case windows, topSessions, recent, breakdown, rhythm
+        case windows, recent, breakdown, rhythm
 
         var symbolName: String {
             switch self {
@@ -224,7 +224,6 @@ struct CardIcon: View {
             case .vps: "server.rack"
             case .vpn: "network"
             case .windows: "gauge.with.needle"
-            case .topSessions: "flame"
             case .recent: "clock"
             case .breakdown: "chart.pie"
             case .rhythm: "waveform"
@@ -477,6 +476,7 @@ struct QuotaRingTile: View {
     let cached: Bool
     var diameter: CGFloat = 52
     var lineWidth: CGFloat = 6
+    var labelSpacing: CGFloat = 6
 
     var body: some View {
         let expired = quota?.hasEnded(at: now) ?? false
@@ -496,7 +496,7 @@ struct QuotaRingTile: View {
             return parts.joined(separator: "\n")
         }()
 
-        VStack(spacing: 6) {
+        VStack(spacing: labelSpacing) {
             ZStack {
                 Circle().stroke(Color.primary.opacity(0.08), lineWidth: lineWidth)
                 if current != nil {

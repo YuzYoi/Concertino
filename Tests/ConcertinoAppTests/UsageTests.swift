@@ -153,6 +153,12 @@ enum UsageChecks {
     }
 
     @MainActor static func profileLayout() throws {
+        for lang in AppLanguage.allCases {
+            try expect(lang.usageShare(64, total: 16_206) == "<" + lang.percent(1)
+                       && lang.usageShare(42, total: 16_206) != lang.percent(0)
+                       && lang.usageShare(8460, total: 16_206) == lang.percent(52)
+                       && lang.usageShare(0, total: 0) == "—", "Usage share lost a small positive value")
+        }
         let suite = "io.github.idealstarry.concertino.check." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -160,13 +166,13 @@ enum UsageChecks {
         let now = Date()
 
         // Measure the real layout without presenting a window or running profile refresh tasks.
-        @MainActor func height(width: CGFloat, used: Double?) -> CGFloat {
+        @MainActor func height(width: CGFloat, used: Double?, early: Bool = false, weeklyOnly: Bool = false) -> CGFloat {
             var profile = Profile()
             profile.available = true
             if let used {
-                profile.quotas = [300, 10_080].map { minutes in
+                profile.quotas = (weeklyOnly ? [10_080] : [300, 10_080]).map { minutes in
                     Quota(minutes: minutes, usedPercent: used,
-                          resets: now.addingTimeInterval(Double(minutes) * 30), observed: now)
+                          resets: now.addingTimeInterval(Double(minutes) * (early ? 59.4 : 30)), observed: now)
                 }
             }
             var library = Library(refreshed: now)
@@ -180,6 +186,7 @@ enum UsageChecks {
 
         for width in [DesignTokens.profileTwoColumnBreakpoint, DesignTokens.profileMaxWidth] {
             let heights = [nil, 0, 25, 85, 100].map { height(width: width, used: $0) }
+                + [height(width: width, used: 3, early: true, weeklyOnly: true), height(width: width, used: 3, early: true)]
             try expect(heights[0] > 0 && Set(heights).count == 1,
                        "Forecast length moved the usage cards at width \(width): \(heights)")
         }
@@ -208,6 +215,15 @@ enum UsageChecks {
                    "Narrow cards and duplicate project paths need room for a separate status line")
         try expect(height(210, status: "Codex · Hook trust verification required") > height(210),
                    "Long status messages should wrap without clipping")
+        for lang in AppLanguage.allCases {
+            let row = HandoffProjectRow(label: "A very long project name that should wrap",
+                                        path: "/Projects/Review", status: lang.text("Hook trust verification required"),
+                                        ready: false, automatic: .constant(false), compact: true, open: {})
+                .environment(\.appLanguage, lang).frame(width: 300)
+            let measured = NSHostingView(rootView: row).fittingSize.height
+            try expect(measured + LiveLoopsCard.compactSpacing + LiveLoopsCard.compactRowHeight <= OverviewDisclosure.previewHeight,
+                       "The project and handoff do not fit in the paired preview for \(lang)")
+        }
     }
 
     static func dashboardStates() throws {
@@ -251,7 +267,7 @@ enum UsageChecks {
         downloadOnly.uploads = []
         run.routes = [both, downloadOnly]
         try expect(VPSTestSummary(run)?.display(in: .english).fallback == "Download 2/2 · Upload 1/2"
-                   && VPSTestSummary(run)?.display(in: .english, stackDirections: true).fallback == "Download 2/2\nUpload 1/2",
+                   && run.measuredPingLoss == 100,
                    "A missing upload must not look like two fully measured routes")
         run.routes = [measured, downloadOnly]
         try expect(VPSTestSummary(run) == .byDirection(download: 1, upload: 1, total: 2),

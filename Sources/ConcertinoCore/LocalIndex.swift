@@ -111,7 +111,8 @@ public actor LocalIndex {
         return results
     }
 
-    public func scan(now: Date = Date()) async -> Library {
+    /// Limit disk access at the source, before reading either agent's index or quota history.
+    public func scan(now: Date = Date(), agents: Set<Agent> = Set(Agent.allCases)) async -> Library {
         let calendar = Calendar.current
         let since = TokenActivity.lastSevenDays(through: now, calendar: calendar)[0]
         // A provider's weekly quota can still be active before our first local midnight.
@@ -119,15 +120,21 @@ public actor LocalIndex {
         let historyStart = now.addingTimeInterval(-183 * 86400)
         let cacheRetention = now.addingTimeInterval(-TimeInterval(TokenActivity.historyWeeks) * 7 * 86400)
         let codexDir = codex, antigravityDir = antigravity, quotaFile = quotaHistory
-        async let codexScan = Task.detached(priority: .utility) { CodexSource.index(at: codexDir) }.value
-        async let antigravityScan = Task.detached(priority: .utility) { AntigravitySource.index(at: antigravityDir) }.value
-        async let antigravityQuotas = Task.detached(priority: .utility) { QuotaHistory.read(quotaFile, through: now) }.value
+        async let codexScan = Task.detached(priority: .utility) {
+            agents.contains(.codex) ? CodexSource.index(at: codexDir) : SourceIndex()
+        }.value
+        async let antigravityScan = Task.detached(priority: .utility) {
+            agents.contains(.antigravity) ? AntigravitySource.index(at: antigravityDir) : SourceIndex()
+        }.value
+        async let antigravityQuotas = Task.detached(priority: .utility) {
+            agents.contains(.antigravity) ? QuotaHistory.read(quotaFile, through: now) : []
+        }.value
         let indexes: [Agent: SourceIndex] = [.codex: await codexScan, .antigravity: await antigravityScan]
         let loadedAGQuotas = await antigravityQuotas
 
         var library = Library(refreshed: now), registered: [String: Set<Agent>] = [:]
         var retained: Set<URL> = []
-        for agent in Agent.allCases {
+        for agent in Agent.allCases where agents.contains(agent) {
             guard let index = indexes[agent] else { continue }
             for path in index.registered { registered[path, default: []].insert(agent) }
             var profile = Profile(), seen: Set<String> = []

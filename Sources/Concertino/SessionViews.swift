@@ -56,7 +56,7 @@ struct SessionListView: View {
     private var route: Route { project.map { .project($0.path) } ?? .chats }
     private var isSplit: Bool { availableWidth >= DesignTokens.splitDetailBreakpoint }
     private var listWidth: CGFloat { min(340, max(DesignTokens.masterListWidth, availableWidth * 0.27)) }
-    private var agents: [Agent] { Agent.allCases.filter { project?.agents.contains($0) ?? true } }
+    private var agents: [Agent] { store.detectedAgents.filter { project?.agents.contains($0) ?? true } }
     private var search: Binding<String> {
         Binding(get: { store.sessionSearches[route] ?? "" }, set: { store.sessionSearches[route] = $0 })
     }
@@ -142,7 +142,7 @@ struct SessionListView: View {
                         .font(compact ? .caption : .callout).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            if let project, !project.path.isEmpty {
+            if store.canCollaborate, let project, !project.path.isEmpty {
                 DesktopConnectionRow(path: project.path, agents: agents)
             } else {
                 SessionAgentBadges(agents: agents)
@@ -399,7 +399,7 @@ struct SessionDetail: View {
                 .fixedSize()
             }
             let linked = store.linked(to: session)
-            if session.canLink || !linked.isEmpty {
+            if store.canCollaborate && (session.canLink || !linked.isEmpty) {
                 let hasCandidates = !store.library.linkCandidates(for: session.id).isEmpty
                 SectionCard(padding: 12) {
                     VStack(alignment: .leading, spacing: 8) {

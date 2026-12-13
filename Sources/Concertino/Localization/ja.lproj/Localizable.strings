@@ -287,7 +287,7 @@
 "Handoffs" = "エージェント連携";
 "%@ active" = "%@ 件実行中";
 "Last 24 hours" = "過去24時間";
-"Running · %@s" = "実行中 · %@秒";
+"Running · %@" = "実行中 · %@";
 "Syncing" = "同期中";
 "Awaiting retry" = "再試行待ち";
 "Ended without reply" = "応答なしで終了";
@@ -330,7 +330,7 @@
 "No usage in the last 7 days" = "過去7日間の利用記録はありません";
 "From %@ to %@" = "%@ から %@ へ";
 "Connect a project" = "プロジェクトを接続";
-"Completed · %@s" = "完了 · %@秒";
+"Completed · %@" = "完了 · %@";
 "Open in %@" = "%@ で開く";
 "Clash / VPN" = "Clash / VPN";
 "Session unavailable · %@" = "会話を利用できません · %@";
@@ -359,7 +359,6 @@
 "No tests yet" = "未測定";
 "How handoffs work" = "連携の仕組み";
 "Open project in Antigravity" = "Antigravity でプロジェクトを開く";
-"View %@ in Concertino" = "Concertino で %@ のチャットを表示";
 "Refresh for a forecast" = "更新して予測を表示";
 "Forecast from %@" = "%@ から予測可能";
 "Quota used up" = "上限に到達";
@@ -378,7 +377,7 @@
 "Local records are incomplete." = "ローカルの記録に欠落があります。";
 "Should last until reset" = "リセットまで足りる見込み";
 "%@ records included" = "集計対象 %@ 件";
-"Independent review · %@" = "独立レビュー · %@";
+"Independent review" = "独立レビュー";
 "Auto" = "自動";
 "Suggest reviews for %@" = "%@ でレビューを提案";
 "Ask before sending a review to the other agent." = "レビューを提案し、確認後に依頼します。";
@@ -435,3 +434,49 @@
 "Week of %@" = "%@ の週";
 "Through week of %@" = "%@ の週まで";
 "Through %@" = "%@ まで";
+
+"General" = "一般";
+"Layout" = "レイアウト";
+"Data sources" = "データソース";
+"Customize" = "カスタマイズ";
+"Reset layout" = "配置をリセット";
+"Show in" = "表示する場所";
+"Sidebar" = "サイドバー";
+"Hiding an item keeps its data. Manage scanning in Data sources." = "非表示にしてもデータは残ります。読み取りは「データソース」で停止できます。";
+"Sessions and usage" = "セッションと使用量";
+"Not detected" = "未検出";
+"Detected" = "検出済み";
+"App traffic" = "アプリの通信";
+"Automatic" = "自動";
+"System only" = "システムのみ";
+"Use Clash Verge when available. Otherwise show macOS network status." = "Clash Verge が利用可能なときにアプリの通信を表示します。それ以外は macOS のネットワーク状態のみ表示します。";
+"Show macOS network status without querying a proxy for app traffic." = "アプリの通信をプロキシに問い合わせず、macOS のネットワーク状態を表示します。";
+"Local socket path" = "ローカルソケットのパス";
+"Enter a local Mihomo Unix socket path. URLs and access tokens are not supported." = "ローカルの Mihomo の Unix ソケットパスを入力してください。URL とアクセストークンには対応していません。";
+"System VPN" = "システム VPN";
+"System proxy" = "システムプロキシ";
+"None reported" = "報告なし";
+"Some apps manage their own tunnels and may not appear in macOS." = "独自のトンネルを使うアプリの状態は、macOS に表示されないことがあります。";
+"Proxy routes" = "プロキシ経路";
+"No apps using proxy routes." = "プロキシ経由のアプリは検出されていません。";
+"Cannot read this socket. Check the path and client settings." = "ソケットを読み取れません。パスとクライアント設定を確認してください。";
+"No compatible local controller detected." = "対応するローカルコントローラが見つかりません。";
+"Local sessions appear here when detected." = "ローカルセッションを検出すると、ここに表示されます。";
+"Choose what appears on your Overview." = "概要に表示する項目を選べます。";
+
+"App activity" = "アプリの利用状況";
+"Turning off scans leaves MCP settings unchanged." = "読み取りを止めても MCP 設定は変わりません。";
+"Clear activity…" = "記録を消去…";
+"Clear activity" = "記録を消去";
+"Clear seven days of app activity?" = "過去7日間のアプリの記録を消去しますか？";
+"Recording" = "記録中";
+"Save daily foreground time and switches on this Mac for seven days. Chats stay private." = "直近7日間の前面表示時間と切り替え回数だけをこの Mac に保存します。チャットの内容は読み取りません。";
+"Foreground time and switches while Concertino is running. Switches are not messages." = "Concertino の起動中にアプリを前面に表示した時間と切り替え回数を記録します。質問数は含みません。";
+"Foreground time" = "前面表示時間";
+"Switches" = "切り替え回数";
+"%@ switch" = "切り替え %@ 回";
+"%@ switches" = "切り替え %@ 回";
+
+"Ping unavailable" = "Ping データなし";
+"Expand %@" = "%@を展開";
+"Collapse %@" = "%@を折りたたむ";

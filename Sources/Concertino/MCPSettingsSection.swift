@@ -2,10 +2,11 @@ import SwiftUI
 import ConcertinoCore
 
 struct MCPSettingsSection: View {
+    let agents: [Agent]
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(verbatim: "Concertino MCP").font(.headline)
-            ForEach(Agent.allCases, id: \.self) { agent in
+            ForEach(agents, id: \.self) { agent in
                 MCPClientRow(agent: agent)
             }
         }

@@ -30,7 +30,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         let now = Date()
         codexWindowUpdates.removeAll()
         menu.removeAllItems()
-        for agent in Agent.allCases {
+        for agent in store.detectedAgents {
             let readings = store.readings(for: agent, at: now).filter { [300, 10080].contains($0.minutes) }
             let groups: Set<String> = agent == .antigravity ? ["Gemini"] : Set(readings.map(\.displayGroup))
             for group in groups.isEmpty ? [""] : groups.sorted() {

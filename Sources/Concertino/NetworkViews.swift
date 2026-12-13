@@ -3,10 +3,15 @@ import ConcertinoCore
 
 enum NetworkDestination: String, CaseIterable {
     case ip = "IP"
+    case vpn = "VPN"
     case vps = "VPS"
 
-    var symbol: String { self == .ip ? "globe" : "server.rack" }
-    var route: Route { self == .ip ? .ip : .vps }
+    var symbol: String {
+        switch self { case .ip: "globe"; case .vpn: "network"; case .vps: "server.rack" }
+    }
+    var route: Route {
+        switch self { case .ip: .ip; case .vpn: .vpn; case .vps: .vps }
+    }
 }
 
 struct NetworkHeading<Title: View, Actions: View>: View {
@@ -221,6 +226,35 @@ struct IPAddressBlock: View {
         }.frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
             .help(detail ?? value ?? lang.text("Insufficient data"))
             .accessibilityElement(children: .combine)
+    }
+}
+
+/// The Overview reads only the public IPv4 exit. Site benchmarks and reputation
+/// lookups still require opening the IP page.
+@MainActor @Observable final class OverviewIPv4 {
+    private(set) var address: IPObservation?
+    private(set) var checking = false
+    private(set) var failed = false
+    private var checked: Date?
+    private var revision = 0
+    private var generation = 0
+
+    func refresh(revision: Int, using session: URLSession = NetworkDiagnostics.session()) async {
+        defer { session.invalidateAndCancel() }
+        if let checked, revision == self.revision, (0..<60).contains(Date().timeIntervalSince(checked)) { return }
+        generation += 1
+        let id = generation
+        checking = true
+        defer { if generation == id { checking = false } }
+        let exit = await NetworkDiagnostics.address(.v4, using: session)
+        guard !Task.isCancelled, generation == id else { return }
+        address = exit.map { entry, _ in
+            IPObservation(ip: entry.ip, place: IPPlace(country: entry.country_code, city: entry.city, language: .english),
+                          asn: entry.asn.map { "AS\($0)" }, organization: entry.isp ?? entry.organization)
+        }
+        failed = address == nil
+        self.revision = revision
+        checked = failed ? nil : Date()
     }
 }
 
