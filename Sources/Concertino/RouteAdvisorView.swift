@@ -227,8 +227,9 @@ struct RouteAdvisorView: View {
                 if let message = advisor.message {
                     caption(message)
                 } else if let result {
-                    if advisor.automatic, advisor.monitor.contender != nil {
-                        caption("Faster on the first check")
+                    if advisor.automatic, advisor.monitor.contender != nil,
+                       let before = result.currentMedian, let after = result.candidateMedian {
+                        Text(lang.text("First check · %@ ms faster", String(before - after))).monospacedDigit()
                     } else if advisor.automatic && advisor.monitor.coolingDown() && advisor.comparison?.outcome == .trial {
                         caption("Waiting after a recent switch")
                     } else {
@@ -269,9 +270,27 @@ struct RouteAdvisorView: View {
             Text(lang.text("Keep this route. %@ slowed down.", result.target.reference.rawValue))
                 .font(.callout).fixedSize(horizontal: false, vertical: true)
         case .unreachable: caption("Neither route reached one of the sites.")
-        case .variable: caption("Inconsistent gains or a stall. Keep this route.")
-        case .keep: caption("Keep the current route")
-        case .similar: caption("No consistent gain")
+        case .variable:
+            if result.primary.tailWorse, let worst = result.primary.candidate.sorted.last {
+                Text(lang.text("Alternative peaked at %@ ms. Keep this route.", String(worst)))
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(lang.text("Faster in %@/%@ tests, but gains varied.", String(result.primary.wins), String(result.rounds.count)))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        case .keep:
+            if let before = result.currentMedian, let after = result.candidateMedian {
+                Text(lang.text("Current route is %@ ms faster.", String(after - before)))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        case .similar:
+            if let threshold = result.requiredGain, let before = result.currentMedian, let after = result.candidateMedian {
+                let gain = before - after
+                Text(gain > 0 && gain < threshold
+                     ? lang.text("%@ ms faster. Need %@ ms to switch.", String(gain), String(threshold))
+                     : lang.text("No consistent gain of %@ ms.", String(threshold)))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         case .incomplete: caption("Missing samples. Retest before switching.")
         }
     }

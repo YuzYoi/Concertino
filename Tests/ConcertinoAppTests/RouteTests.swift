@@ -65,6 +65,8 @@ enum RouteChecks {
                             rounds: (0..<9).map { .init(current: current, candidate: candidates[$0 % candidates.count]) },
                             referenceRounds: Array(repeating: .init(current: 100, candidate: reference), count: 5))
         }
+        try expect(test([240]).requiredGain == 60 && test([40], current: 85).requiredGain == 50 &&
+                   test([80], current: 301).requiredGain == 61, "Show the threshold used to decide a switch")
         try expect(test([240]).outcome == .trial && test([241, 241, 230]).outcome == .similar &&
                    test([40], current: 85).outcome == .similar &&
                    test([20, 125, 305]).outcome == .variable && test([350, 390, 420]).outcome == .keep &&
@@ -205,8 +207,14 @@ enum RouteChecks {
         try expect(live.automatic && live.group?.selected == "B" && live.verification != nil && live.nextCheck != nil,
                    "A second background pass should switch, verify and reschedule")
         try expect(await stable.writes == ["B"], "An autonomous switch ran more than once")
+        guard case .check(.switched) = live.journal.entries.last?.kind else {
+            throw AppCheckFailure("Only a verified switch should be logged")
+        }
         await live.restore()?.value
         try expect(!live.automatic && live.nextCheck == nil && live.group?.selected == "A", "Undo must also stop monitoring")
+        guard case .check(.restored) = live.journal.entries.last?.kind else {
+            throw AppCheckFailure("A manual undo should be logged as a restoration")
+        }
         let count = await stable.reads.count
         try await Task.sleep(for: .milliseconds(310))
         try expect(await stable.reads.count == count, "A delayed task fired after undo")

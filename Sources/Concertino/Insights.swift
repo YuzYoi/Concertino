@@ -3,41 +3,6 @@ import ConcertinoCore
 
 enum InsightTab: String, CaseIterable { case timeline = "Timeline", weekly = "Weekly review" }
 
-/// Only summaries from checks that were actually run are shown. Website, load and
-/// routing results live in this process. VPS results use the existing server history.
-struct NetworkMoment: Identifiable, Sendable {
-    enum Kind: Sendable {
-        case sites(failed: Int, slow: Int)
-        case load(down: Bool, up: Bool)
-        case switched, restored
-        case server(name: String, loss: Double?)
-    }
-    let date: Date
-    let kind: Kind
-    let id: String
-
-    init(_ kind: Kind, at date: Date, id: String = UUID().uuidString) {
-        self.kind = kind
-        self.date = date
-        self.id = id
-    }
-}
-
-struct NetworkJournal {
-    private(set) var entries: [NetworkMoment] = []
-
-    mutating func add(_ kind: NetworkMoment.Kind, at date: Date = Date()) {
-        entries = Array(entries.suffix(47))
-        entries.append(NetworkMoment(kind, at: date))
-    }
-
-    mutating func record(_ reports: [String: SiteReport], at date: Date) {
-        let failed = reports.values.filter { $0.finding == .failed }.count
-        let slow = reports.values.filter { ![.failed, .normal].contains($0.finding) }.count
-        if failed + slow > 0 { add(.sites(failed: failed, slow: slow), at: date) }
-    }
-}
-
 /// The optional Overview card needs only today's session counts. It never reads a transcript or the handoff log.
 struct SessionRhythm: Sendable {
     let day: Date
@@ -131,6 +96,11 @@ struct Insights: Sendable {
     private(set) var week: [WeeklyProject] = []
     var outcomes: [WeeklyResult] { week.flatMap(\.results) }
 
+    func weeklyProjects(matching selection: UsageProject?) -> [WeeklyProject] {
+        guard let selection else { return week }
+        return week.filter { $0.project == selection }
+    }
+
     init(library: Library, agents: Set<Agent>, loops: [AgentLoopRecord],
          replies: [SessionReply] = [], asOf snapshot: Date? = nil, calendar: Calendar = .current) {
         let now = snapshot ?? library.refreshed
@@ -210,6 +180,8 @@ struct Insights: Sendable {
                         let reply = replies[slot]
                         if reply.isWeeklyResult { results.append(slot) }
                         if let old = chosen {
+                            // Routine receipts should not hide the work they verified.
+                            if reply.isOutcome && !reply.isWeeklyResult && replies[old].isWeeklyResult { break }
                             if reply.isSummary || (replies[old].isProgress && reply.isWeeklyResult) ||
                                 (!replies[old].isSummary &&
                                 (reply.date != replies[old].date || !reply.isProgress)) { chosen = slot }
@@ -291,16 +263,22 @@ struct Insights: Sendable {
             if replies[a].date != replies[b].date { return replies[a].date > replies[b].date }
             return replies[a].id < replies[b].id
         }
+        func key(_ text: String) -> String {
+            // Ignore typography on retries, but preserve numbers, identifiers
+            // and symbols that can change the meaning of a result.
+            text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                .trimmingCharacters(in: CharacterSet(charactersIn: ".。!！"))
+                .folding(options: [.caseInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+        }
         return candidates.compactMap { project, indices -> WeeklyProject? in
             var topics = Set<String>(), sentences = Set<String>()
             sentences.reserveCapacity(indices.count)
             let results = indices.sorted(by: newer).compactMap { slot -> WeeklyResult? in
                 let reply = replies[slot]
-                let key = reply.preview.lowercased()
                 // A revised topic stays superseded even if its latest sentence
                 // was already shown for another topic.
-                if let topic = reply.topic, !topics.insert(topic.lowercased()).inserted { return nil }
-                guard sentences.insert(key).inserted, let agent = sessions[reply.sessionID]?.agent else { return nil }
+                if let topic = reply.topic, !topics.insert(key(topic)).inserted { return nil }
+                guard sentences.insert(key(reply.preview)).inserted, let agent = sessions[reply.sessionID]?.agent else { return nil }
                 return WeeklyResult(reply: reply, project: project, agent: agent)
             }
             return results.isEmpty ? nil : WeeklyProject(project: project, results: results)

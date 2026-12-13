@@ -26,15 +26,24 @@ struct ResponsivenessCard: View {
                     .help(running ? lang.text("Cancel") : transfer)
             }
             if let report, !running {
-                HStack(spacing: 10) {
-                    metric("Idle", report.idle)
-                    metric("Downloading", report.download.milliseconds, report.download.impact)
-                    metric("Uploading", report.upload.milliseconds, report.upload.impact)
-                    metric("IPv4", report.ipv4).help(lang.text("Exit check via ipify"))
-                    metric("IPv6", report.ipv6).help(lang.text("Exit check via ipify"))
+                let longest = max(1, report.idle ?? 0, report.download.milliseconds ?? 0, report.upload.milliseconds ?? 0)
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 9) {
+                    metric("Idle", report.idle, scale: longest)
+                    metric("Downloading", report.download.milliseconds, scale: longest, impact: report.download.impact)
+                    metric("Uploading", report.upload.milliseconds, scale: longest, impact: report.upload.impact)
                 }
                 Hairline()
-                Text(verbatim: summary(report)).fixedSize(horizontal: false, vertical: true)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 16) {
+                        Text(verbatim: summary(report)).fixedSize()
+                        Spacer(minLength: 0)
+                        exits(report)
+                    }
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text(verbatim: summary(report)).fixedSize(horizontal: false, vertical: true)
+                        exits(report)
+                    }
+                }
             } else {
                 Text(verbatim: running ? lang.text("Checking IPv4, IPv6 and response times during transfers…") : transfer)
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -42,13 +51,30 @@ struct ResponsivenessCard: View {
         }
     }
 
-    private func metric(_ key: String, _ ms: Int?, _ impact: Responsiveness.Impact? = nil) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(lang.text(key)).font(.callout).foregroundStyle(.secondary)
-            Text(verbatim: ms.map { "\($0) ms" } ?? "—")
-                .monospacedDigit()
-                .foregroundStyle(impact == .elevated ? AppPalette.amber : Color.primary)
-        }.lineLimit(1).minimumScaleFactor(0.84).frame(maxWidth: .infinity, alignment: .leading)
+    private func exits(_ result: Responsiveness) -> some View {
+        HStack(spacing: 14) {
+            Text(verbatim: "IPv4 " + time(result.ipv4))
+            Text(verbatim: "IPv6 " + time(result.ipv6))
+        }
+        .font(.callout).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+        .help(lang.text("Exit check via ipify"))
+    }
+
+    private func time(_ value: Int?) -> String { value.map { "\($0) ms" } ?? "—" }
+
+    private func metric(_ key: String, _ ms: Int?, scale: Int, impact: Responsiveness.Impact? = nil) -> some View {
+        let tint = impact == .elevated ? AppPalette.amber : impact == .similar ? AppPalette.cobalt : Color.secondary
+        return GridRow {
+            Text(lang.text(key)).foregroundStyle(.secondary).fixedSize()
+            GeometryReader { bounds in
+                if let ms {
+                    Capsule().fill(Color.secondary.opacity(0.10))
+                    Capsule().fill(tint.opacity(0.83))
+                        .frame(width: bounds.size.width * CGFloat(ms) / CGFloat(scale))
+                }
+            }.frame(height: 6).accessibilityHidden(true)
+            Text(verbatim: time(ms)).monospacedDigit().gridColumnAlignment(.trailing)
+        }.accessibilityElement(children: .combine)
     }
 
     private func summary(_ result: Responsiveness) -> String {

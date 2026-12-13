@@ -90,7 +90,7 @@ public struct RouteComparison: Sendable {
             noise = center.flatMap { mid in LatencySeries.middle(gains.map { abs($0 - mid) }.sorted()) }
         }
 
-        var tailWorse: Bool {
+        public var tailWorse: Bool {
             guard let baseline = current.sorted.last, let worst = candidate.sorted.last else { return true }
             // A single bad stall matters for interactive use even when the median is low.
             return worst > baseline + max(40, baseline / 5)
@@ -102,13 +102,21 @@ public struct RouteComparison: Sendable {
     public var currentMedian: Int? { primary.current.median }
     public var candidateMedian: Int? { primary.candidate.median }
 
+    public var requiredGain: Int? {
+        currentMedian.map { Self.threshold(for: $0) }
+    }
+
+    private static func threshold(for baseline: Int) -> Int {
+        max(50, Int(ceil(Double(baseline) * 0.20)))
+    }
+
     public var outcome: Outcome {
         let main = primary, check = reference
         if main.sharedFailure || check.sharedFailure { return .unreachable }
         guard main.complete, check.complete, let before = main.current.median, let after = main.candidate.median,
               let paired = main.gain, let noise = main.noise, let baseline = check.current.median,
               let control = check.candidate.median, let controlGain = check.gain else { return .incomplete }
-        let threshold = max(50, Int(ceil(Double(before) * 0.20)))
+        let threshold = Self.threshold(for: before)
         if after - before >= threshold { return .keep }
         guard before - after >= threshold, paired >= threshold else { return .similar }
         // A fast middle sample can hide a long tail of near-ties. Require

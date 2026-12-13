@@ -26,7 +26,9 @@ Browse both agents’ chats by folder or open **Standalone** for sessions outsid
 
 **Timeline** shows the last seven days of work. Filter by project or event type to find a conversation, handoff or network check. Each entry shows a work summary or an excerpt when available, with token usage and estimated API cost in USD. Completed handoffs appear alongside the receiving session. Entries split at milestones, at midnight, after a gap of more than 20 minutes or when a stretch would exceed 90 minutes.
 
-**Weekly review** groups completed work by project. Select an outcome to open its source conversation. Progress messages, network checks and routine test receipts stay out of the review.
+**Weekly review** groups completed work by project. Select an outcome to open its source conversation. Concertino prefers the assistant’s own summary, removes repeated results and filters out plans, progress messages and routine test receipts.
+
+Use **Copy weekly review** to copy the filtered results as Markdown, including collapsed items. Only the project name appears in each heading. Choose **Copy with session links** from the adjacent menu to include links back to Concertino.
 
 With Concertino MCP and its prompt hook configured, either assistant can use `record_work_summary` to save a topic and one sentence of progress or completed work for its own session. Concertino keeps these records on this Mac and trims each agent’s history to the most recent seven calendar days and 1,024 entries on its next write. It extracts other excerpts locally from enabled sources when you visit Insights.
 
@@ -38,7 +40,13 @@ Reviews start at your request by default. Enable **Auto** per project to let eit
 
 ### Network
 
-The IPv4 card checks your public address while Overview is open, using IP.SB with ipify as a fallback. Open **IP** for IPv4 exit details and website response times. Select a site to inspect the first request, subsequent responses and time spent on DNS, connection, TLS and first byte. **Test under load** compares idle response times with transfers using an 8 MiB download and an 8 MiB upload via Cloudflare. It also measures IPv4 and IPv6 response times when available.
+The IPv4 card checks your public address while Overview is open, using IP.SB with ipify as a fallback. Open **IP** to inspect your exit and website response times. Filter the list to affected sites or select a site to inspect DNS, connection, TLS and first-byte timings. Concertino distinguishes a slow first request from persistent delays, an HTTP error or a connection failure. It suggests what to check next.
+
+Two checks within 15 minutes on the same verified exit can show a trend. Concertino compares each site’s median follow-up time with its own previous result. It needs at least five comparable sites and a consistent shift across at least two thirds of them, beyond normal variation.
+
+**Test under load** compares idle response times with an 8 MiB download and an 8 MiB upload via Cloudflare. It also measures IPv4 and IPv6 response times when available.
+
+Network issues and verified route changes appear on the Timeline. Repeated checks of the same problem on the same verified exit appear as one incident. Turn on **Settings → Data sources → Keep network events for 7 days** to retain up to 48 events across app launches. This local history stores times, categories and counts without addresses, site names, route names or app names. Turning it off clears these records. VPS test history is separate.
 
 **VPN** shows VPN services and system proxies reported by macOS. For app traffic, use automatic Clash Verge detection or a local Mihomo Unix socket. **System only** skips app traffic queries.
 

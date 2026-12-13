@@ -213,66 +213,135 @@ struct TimingDetail: View {
     }
 }
 
+extension SiteCheck.Focus {
+    func label(in lang: AppLanguage, site: String? = nil, status: Int? = nil,
+               failure: SiteFailure? = nil) -> String {
+        let reason: String = switch symptom {
+        case .offline: lang.text("Offline")
+        case .dns: lang.text("DNS failed")
+        case .tls: lang.text("TLS failed")
+        case .interrupted: lang.text(failure?.rawValue ?? "Connection failed")
+        case .slow: lang.text("Slow follow-ups")
+        case .variable: lang.text("Variable")
+        case .setup(let stage): lang.text("Slow start · %@", lang.text(stage.rawValue))
+        case .firstRequest: lang.text("Slow start")
+        case .http: status.map { "HTTP \($0)" } ?? lang.text("HTTP error")
+        }
+        if let site, affected == 1 { return site + " · " + reason }
+        return reason + " · " + lang.text("%@/%@ sites", String(affected), String(total))
+    }
+
+    func guidance(in lang: AppLanguage, status: Int? = nil) -> String {
+        let key: String = switch symptom {
+        case .offline: widespread ? "Reconnect to the network and retry." : "Check the connection and retry."
+        case .dns: widespread ? "Check the DNS resolver, then retry." : "Retry before changing DNS settings."
+        case .tls: widespread ? "Check the system clock and proxy settings." : "Check the certificate in a browser."
+        case .interrupted: widespread ? "Check the connection and proxy, then retry." : "Retry and check the site’s proxy rule if needed."
+        case .slow, .variable: widespread ? "Test under load to see if transfers slow responses." : "Repeat the check before changing routes."
+        case .setup, .firstRequest: "Subsequent requests were faster. Check the first request for details."
+        case .http:
+            switch status ?? 0 {
+            case 429: "Too many requests. Wait before retrying."
+            case 500...599: "Check the service status and retry later."
+            default: "The server responded. Check access in a browser."
+            }
+        }
+        return lang.text(key)
+    }
+}
+
 struct ResponseBoard: View {
     @Environment(\.appLanguage) private var lang
     let sites: [String: SiteReport]
     let checkedAt: Date?
     let twoColumns: Bool
+    var trend: SiteTrend?
+    @ViewState private var onlyIssues = false
 
     var body: some View {
+        let all = NetworkDiagnostics.sites
+        let check = SiteCheck(checkedAt == nil ? [:] : sites)
+        let canFilter = !check.attention.isEmpty && check.attention.count < all.count
+        let filtered = canFilter && onlyIssues
+        let items = filtered ? all.filter { check.attention.contains($0.id) } : all
+        let splitColumns = twoColumns && items.count >= 4
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 Text(lang.text("HTTPS response time")).font(AppTypography.sectionTitle)
                     .help(lang.text("First request and median of the next three. Select a site for timing details."))
                 Spacer(minLength: 4)
-                if let stats = IPMeasurements.latencySummary(for: sites) {
+                if let stats = IPMeasurements.latencySummary(for: sites), !filtered {
                     ViewThatFits(in: .horizontal) {
-                        if checkedAt != nil {
+                        if checkedAt != nil && (check.focus != nil || !canFilter) {
                             Text(lang.text("Median %@ ms · %@/%@ fast", String(stats.median), String(stats.fast), String(stats.total))).fixedSize()
                         }
                         Text(lang.text("Median %@ ms", String(stats.median))).fixedSize()
                     }.font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
                 }
+                if check.focus == nil && canFilter {
+                    filterButton(filtered, count: check.attention.count)
+                }
             }.frame(minHeight: DetailLayout.networkControlSize)
-            if twoColumns {
-                let all = NetworkDiagnostics.sites
-                let split = (all.count + 1) / 2
+            if let focus = check.focus {
+                HStack(alignment: .top, spacing: 10) {
+                    diagnosis(focus, check: check)
+                    if canFilter {
+                        filterButton(filtered, count: check.attention.count)
+                    }
+                }
+                Hairline()
+            }
+            if splitColumns {
+                let split = (items.count + 1) / 2
                 HStack(alignment: .top, spacing: 22) {
-                    column(Array(all.prefix(split)))
-                    column(Array(all.dropFirst(split)))
+                    column(Array(items.prefix(split)))
+                    column(Array(items.dropFirst(split)))
                 }
             } else {
-                column(NetworkDiagnostics.sites)
+                column(items, inline: true)
             }
             if let checkedAt {
-                let time = lang.text("Last checked %@", lang.timestamp(checkedAt))
-                if let symptom = SiteDiagnosis.shared(in: sites) {
+                if let trend, !filtered {
                     Hairline()
-                    Text(verbatim: summary(symptom)).font(.callout)
-                        .fixedSize(horizontal: false, vertical: true).help(time)
-                } else {
-                    Text(time).font(.subheadline).foregroundStyle(.secondary)
+                    let key = trend.delta > 0 ? "%@/%@ sites slower · +%@ ms" : "%@/%@ sites faster · −%@ ms"
+                    Text(lang.text(key, String(trend.agreeing), String(trend.compared), String(abs(trend.delta))))
+                        .font(.callout).monospacedDigit()
+                        .help(lang.text("Median change since %@ across sites in both checks.", lang.timestamp(trend.since)))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                Text(lang.text("Last checked %@", lang.timestamp(checkedAt))).font(.subheadline).foregroundStyle(.secondary)
             }
-        }
+        }.onChange(of: checkedAt) { _, _ in onlyIssues = false }
     }
 
-    private func summary(_ diagnosis: SiteDiagnosis) -> String {
-        switch diagnosis {
-        case .dns: lang.text("DNS failed on multiple sites. Check your DNS settings.")
-        case .tls: lang.text("Several TLS handshakes failed. Check the system clock and proxy.")
-        case .offline: lang.text("This Mac is offline.")
-        case .interrupted: lang.text("Multiple connections failed. Check the network and proxy.")
-        case .variable: lang.text("Several sites had uneven response times. Test under load to compare.")
-        case .slow: lang.text("Follow-up requests took at least a second on several sites.")
-        case .setup(let stage): lang.text("%@ accounted for most of the first request on several sites.", lang.text(stage.rawValue))
-        }
+    private func filterButton(_ filtered: Bool, count: Int) -> some View {
+        Button {
+            onlyIssues.toggle()
+        } label: {
+            Text(filtered ? lang.text("All sites") : lang.text("Issues · %@", String(count))).font(.callout)
+        }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: 25))
+            .fixedSize().accessibilityLabel(lang.text(filtered ? "All sites" : "Show only affected sites"))
     }
 
-    private func column(_ items: [NetworkSite]) -> some View {
+    private func diagnosis(_ focus: SiteCheck.Focus, check: SiteCheck) -> some View {
+        let site = focus.affected == 1 ? NetworkDiagnostics.sites.first { check.issues[$0.id] == focus.symptom } : nil
+        let reports = check.issues.compactMap { id, issue in issue == focus.symptom ? sites[id] : nil }
+        let codes = Set(reports.compactMap { $0.reading?.status })
+        let failures = Set(reports.compactMap(\.failure))
+        let status = codes.count == 1 ? codes.first : nil
+        let failure = failures.count == 1 ? failures.first : nil
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: focus.label(in: lang, site: site.map { lang.text($0.name) }, status: status, failure: failure))
+                .fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: focus.guidance(in: lang, status: status)).font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func column(_ items: [NetworkSite], inline: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(items) { site in
-                WebsiteResponseRow(site: site, report: sites[site.id], inline: !twoColumns)
+                WebsiteResponseRow(site: site, report: sites[site.id], inline: inline)
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }

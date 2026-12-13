@@ -5,7 +5,7 @@ import ConcertinoCore
 @MainActor @Observable final class RouteAdvisor {
     enum Phase { case idle, loading, screening, measuring, applying, undoing }
     private(set) var phase = Phase.idle
-    private(set) var journal = NetworkJournal()
+    let journal: NetworkJournal
     private(set) var groups: [RouteSelector] = []
     private(set) var comparison: RouteComparison?
     private(set) var verification: RouteComparison?
@@ -36,7 +36,10 @@ import ConcertinoCore
     private var pendingSourceReset = false
     private var terminating = false
 
-    init(timing: RouteMonitor.Timing = .init()) { monitor = RouteMonitor(timing: timing) }
+    init(timing: RouteMonitor.Timing = .init(), journal: NetworkJournal? = nil) {
+        self.journal = journal ?? NetworkJournal()
+        monitor = RouteMonitor(timing: timing)
+    }
 
     private func clearResult() {
         comparison = nil
@@ -287,6 +290,7 @@ import ConcertinoCore
                 verification = confirmed
                 journal.add(.switched)
             case .restored:
+                journal.add(.rolledBack)
                 message = "Could not confirm the gain. Original route is active."
             case .uncertain:
                 stopAfterChange()

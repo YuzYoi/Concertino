@@ -53,6 +53,7 @@ enum InsightChecks {
         }
         try activityHistory(first, chat, now: now, calendar: calendar)
         try milestones(first, other, now: now, calendar: calendar)
+        try weeklyCopy(first, other, chat, now: now, calendar: calendar)
         let report = view()
         let rhythm = SessionRhythm(library, agents: [.codex], calendar: calendar)
         try expect(rhythm.count == 1 && rhythm.hours[15] == 1 && rhythm.hours.reduce(0, +) == 1,
@@ -64,7 +65,7 @@ enum InsightChecks {
         try expect(report.projects.count == 3 && report.projects.contains(.chats), "Keep distinct full paths and projectless sessions")
         let one = view([.codex])
         try expect(one.byDay[today]?.count == 2 && one.projects.count == 2, "Disabled agents and their handoffs must be hidden")
-        let moment = NetworkMoment(.sites(failed: 1, slow: 2), at: now.addingTimeInterval(2))
+        let moment = NetworkMoment(.sites(.init(symptom: .dns, affected: 2, total: 11)), at: now.addingTimeInterval(2))
         let events = report.events(on: today, network: [moment, NetworkMoment(.restored, at: fallback)], calendar: calendar)
         try expect(events.count == 5 && events.first?.time == moment.date, "Order session events, deduplicated handoffs and today's checks")
         let filtered = report.events(on: today, network: [moment], project: UsageProject(first), filter: .sessions, calendar: calendar)
@@ -96,14 +97,29 @@ enum InsightChecks {
                      "Updated cookie settings", "Added https://example.org/private", "已更新账户密码。"] {
             try expect(SessionReply(sessionID: first.id, date: now, text: text) == nil, "A sensitive excerpt was retained")
         }
-        var journal = NetworkJournal()
+        let journal = NetworkJournal()
         journal.record([:], at: now)
         try expect(journal.entries.isEmpty, "No incident for an empty result")
-        for _ in 0..<54 { journal.record(["test": SiteReport(samples: [], failure: .timeout)], at: now) }
+        let timeout = SiteReport(samples: [], failure: .timeout)
+        let missing = ["one": timeout]
+        for n in 0..<3 { journal.record(missing, at: now.addingTimeInterval(Double(n * 300))) }
+        guard case .check(.sites(_, 3)) = journal.entries.last?.kind, journal.entries.count == 1 else {
+            throw AppCheckFailure("Repeated observations must fold into one incident")
+        }
+        journal.record(["two": timeout], at: now.addingTimeInterval(620))
+        journal.record(["two": timeout], at: now.addingTimeInterval(640), sameExit: false)
+        journal.record(["two": SiteReport(samples: [], failure: .lost)], at: now.addingTimeInterval(660))
+        journal.record(missing, at: now.addingTimeInterval(680))
+        journal.record([:], at: now.addingTimeInterval(700))
+        journal.record(missing, at: now.addingTimeInterval(720))
+        journal.record(missing, at: now.addingTimeInterval(1800))
+        try expect(journal.entries.count == 7, "Site, exit, failure, recovery and time gaps separate incidents")
+        for i in 0..<54 { journal.record(["test-\(i)": timeout], at: now.addingTimeInterval(1900)) }
         try expect(journal.entries.count == 48, "The in-memory incident history must be bounded")
         let suite = "io.github.idealstarry.concertino.insights." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
+        try networkPrivacy(defaults, now: now)
         let store = AppStore(defaults: defaults)
         store.library = library
         let revision = store.libraryRevision
@@ -125,6 +141,81 @@ enum InsightChecks {
         try expect(!store.routeHistory.contains(.insights), "A hidden route must not strand the back button")
         store.workspace.set(.insights, on: .overview, visible: true)
         try expect(store.layout(hasServers: false).hasEntry(for: .insights), "Overview should be an independent entry")
+    }
+
+    @MainActor private static func networkPrivacy(_ defaults: UserDefaults, now: Date) throws {
+        let first = NetworkJournal(defaults: defaults, now: now)
+        first.record(["sensitive-site": SiteReport(samples: [], failure: .lookup)], at: now.addingTimeInterval(-10))
+        try expect(!first.saving && NetworkJournal(defaults: defaults, now: now).entries.isEmpty,
+                   "The default journal must not write history")
+        first.setSaving(true)
+        let before = NetworkJournal(defaults: defaults, now: now)
+        try expect(before.saving && before.entries.isEmpty, "Saving should not backfill private events")
+        first.record(["sensitive-site": SiteReport(samples: [], failure: .lookup)], at: now)
+        first.record(["sensitive-site": SiteReport(samples: [], failure: .lookup)], at: now)
+        first.add(.load(down: false, up: true), at: now)
+        first.add(.rolledBack, at: now)
+        let key = "network.incidents.v1"
+        guard let data = defaults.data(forKey: key) else { throw AppCheckFailure("History not saved") }
+        let saved = String(decoding: data, as: UTF8.self)
+        try expect(!saved.contains("sensitive-site") && !saved.contains(first.entries[1].id),
+                   "Saving retained a host name or long-lived identifier")
+        let reload = NetworkJournal(defaults: defaults, now: now)
+        guard case .check(.sites(_, 2)) = reload.entries.first?.kind else {
+            throw AppCheckFailure("A saved incident must retain only the post-consent repeat count")
+        }
+        try expect(reload.entries.count == 3 && reload.entries.map(\.date).allSatisfy { $0 == now },
+                   "A retained event is missing or predates the opt-in")
+        for _ in 0..<55 { reload.add(.restored, at: now) }
+        let capped = NetworkJournal(defaults: defaults, now: now)
+        try expect(capped.entries.count == 48, "The disk journal must have one cap across IP and VPN")
+        let nextWeek = Calendar.current.date(byAdding: .day, value: 7, to: now)!
+        let expired = NetworkJournal(defaults: defaults, now: nextWeek)
+        try expect(expired.saving && expired.entries.isEmpty, "Retain only seven local days after relaunch")
+        expired.add(.switched, at: nextWeek)
+        expired.setSaving(false)
+        try expect(defaults.object(forKey: key) == nil && expired.entries.isEmpty &&
+                   !NetworkJournal(defaults: defaults, now: nextWeek).saving, "Turning off saving must purge stored records")
+        defaults.set(Data("broken".utf8), forKey: key)
+        let unreadable = NetworkJournal(defaults: defaults, now: nextWeek)
+        try expect(!unreadable.saving && unreadable.entries.isEmpty, "Corrupt history must not opt a user into saving")
+        defaults.removeObject(forKey: key)
+    }
+
+    private static func weeklyCopy(_ first: Session, _ other: Session, _ chat: Session,
+                                   now: Date, calendar: Calendar) throws {
+        let day = calendar.startOfDay(for: now)
+        var library = Library(refreshed: now)
+        library.sessions = [first, other, chat]
+        let distinct = ["Fixed missing sidebar icons.", "Added new project search filters.",
+                        "Updated the weekly review layout.", "Added support for [Q1] and task_lists."]
+        let results = distinct.enumerated().map { index, sentence in
+            SessionReply(sessionID: first.id, date: now.addingTimeInterval(Double(-index - 2)), text: sentence)!
+        }
+        let routine = SessionReply(sessionID: first.id, date: now, text: "All 39 tests passed.")!
+        let duplicate = SessionReply(sessionID: first.id, date: now.addingTimeInterval(-7), text: "Fixed missing sidebar icons")!
+        let parallel = SessionReply(sessionID: other.id, date: now.addingTimeInterval(-9), text: "Added network diagnostics.")!
+        let progress = SessionReply(sessionID: chat.id, date: now, text: "Working on a draft.", isProgress: true)!
+        let report = Insights(library: library, agents: [.codex, .antigravity], loops: [],
+                              replies: results + [duplicate, routine, parallel, progress], calendar: calendar)
+        let project = UsageProject(first)
+        let entries = report.events(on: day, network: [], project: project, calendar: calendar)
+        guard case .session(let activity) = entries.first?.detail else { throw AppCheckFailure("Missing timeline work") }
+        try expect(activity.reply?.id == results[0].id, "A test receipt replaced the change it verified")
+        try expect(report.weeklyProjects(matching: project).first?.results.map(\.id) == results.map(\.id),
+                   "Only deduplicate punctuation variants within the same project")
+        for lang in AppLanguage.allCases {
+            let text = report.weeklyMarkdown(matching: nil, in: lang) ?? ""
+            try expect(text.hasPrefix("# " + lang.text("Weekly review")) && text.contains("## Example (1)") &&
+                       text.contains("## Example (2)") && !text.contains("/") && !text.contains("Working on") &&
+                       !text.contains(first.uuid) && !text.contains("tests passed") && text.contains("network diagnostics"),
+                       "The default report must omit paths, links, IDs, progress, receipts and hidden state")
+            let filtered = report.weeklyMarkdown(matching: project, in: lang, includeSessionLinks: true) ?? ""
+            try expect(filtered.components(separatedBy: first.link.absoluteString).count == 5 && !filtered.contains(other.uuid) &&
+                       !filtered.contains("network diagnostics") && filtered.contains(#"\[Q1\] and task\_lists"#),
+                       "Linked Markdown must include all four results of only the chosen project and escape markup")
+            try expect(report.weeklyMarkdown(matching: .chats, in: lang) == nil, "Empty filters must not copy unrelated content")
+        }
     }
 
     private static func milestones(_ caller: Session, _ recipient: Session, now: Date, calendar: Calendar) throws {
