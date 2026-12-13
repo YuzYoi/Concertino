@@ -220,6 +220,26 @@ enum UsageChecks {
         }
     }
 
+    @MainActor static func timeDurationLayout() throws {
+        // The old 88 pt column clipped the last unit in “37小时54分钟”.
+        let samples: [TimeInterval] = [0, 59, 3599, 37 * 3600 + 54 * 60, 719 * 3600 + 59 * 60]
+        for lang in AppLanguage.allCases {
+            var widths = Set<CGFloat>()
+            for seconds in samples {
+                let value = lang.duration(seconds, compact: true)
+                let text = Text(verbatim: value).monospacedDigit().fixedSize()
+                    .environment(\.locale, lang.locale)
+                let cell = AppTimeDuration(seconds: seconds)
+                    .environment(\.appLanguage, lang).environment(\.locale, lang.locale)
+                let width = NSHostingView(rootView: cell).fittingSize.width
+                try expect(width >= NSHostingView(rootView: text).fittingSize.width,
+                           "Time column truncates \(value) in \(lang)")
+                widths.insert(width)
+            }
+            try expect(widths.count == 1, "Switching between a day and the month shifted the bars in \(lang)")
+        }
+    }
+
     @MainActor static func handoffLayout() throws {
         @MainActor func height(_ width: CGFloat, name: String = "Concertino", status: String = "Connected",
                                auto: Bool? = false, expanded: Bool = false) -> CGFloat {
