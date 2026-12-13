@@ -265,12 +265,20 @@ final class AppActivityMonitor: ObservableObject {
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
-        func load(_ key: String) -> ForegroundCounter.History {
-            guard let data = defaults.data(forKey: key) else { return [:] }
-            return (try? JSONDecoder().decode(ForegroundCounter.History.self, from: data)) ?? [:]
+        func load(_ key: String, maxSeconds: TimeInterval) -> ForegroundCounter.History {
+            guard let data = defaults.data(forKey: key),
+                  let saved = try? JSONDecoder().decode(ForegroundCounter.History.self, from: data) else { return [:] }
+            // Discard damaged samples before adding counts or formatting durations.
+            return saved.compactMapValues { records in
+                let valid = records.filter { _, value in
+                    (0...maxSeconds).contains(value.seconds) && UInt32(exactly: value.switches) != nil
+                }
+                return valid.isEmpty ? nil : valid
+            }
         }
-        history = load(Self.key)
-        recent = load(Self.minutesKey)
+        // Allow for long local days and changes of time zone.
+        history = load(Self.key, maxSeconds: 48 * 3600)
+        recent = load(Self.minutesKey, maxSeconds: 60.001)
         counter.history = history
         counter.recent = recent
         publish(at: Date())

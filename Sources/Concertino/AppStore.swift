@@ -136,7 +136,7 @@ final class AppStore: ObservableObject {
     private static let missingSession = "This session could not be found on this Mac."
     private static let invalidLink = "This Concertino session link is invalid."
     private var toastTask: Task<Void, Never>?
-    private var linkRefreshPending = false
+    private var rescanPending = false
     private var linkObserver: AnyCancellable?
     private let defaults: UserDefaults
     private let linkPreferences: SessionLinkPreferences
@@ -304,7 +304,7 @@ final class AppStore: ObservableObject {
         rebuildPairCaches()
         guard canCollaborate, ready || loading, !added.isEmpty else { return }
         if added.contains(where: { sessionsByID[$0.first] == nil || sessionsByID[$0.second] == nil }) {
-            if loading { linkRefreshPending = true } else { reloadLibrary() }
+            reloadLibrary()
         }
     }
     // Only an explicit selection in Settings should change the saved preference.
@@ -359,7 +359,7 @@ final class AppStore: ObservableObject {
     }
 
     func refreshLocalRecords(ifOlderThan age: TimeInterval = 0) {
-        guard !ready || Date().timeIntervalSince(library.refreshed) >= age else { return }
+        if age > 0, loading || (ready && (0..<age).contains(Date().timeIntervalSince(library.refreshed))) { return }
         reloadLibrary()
     }
 
@@ -377,7 +377,9 @@ final class AppStore: ObservableObject {
     }
 
     private func reloadLibrary() {
-        guard !loading else { return }
+        // Coalesce explicit refreshes, new links and changes of source during a scan.
+        guard !loading else { rescanPending = true; return }
+        rescanPending = false
         loading = true
         let generation = sourceGeneration
         let enabled = workspace.enabledAgents
@@ -411,13 +413,11 @@ final class AppStore: ObservableObject {
             }
             ready = true
             loading = false
-            let rescan = linkRefreshPending
-            linkRefreshPending = false
-            if let id = pendingID, !rescan || library.sessions.contains(where: { $0.id == id }) {
+            if let id = pendingID, !rescanPending || library.sessions.contains(where: { $0.id == id }) {
                 pendingID = nil
                 openInLibrary(id)
             }
-            if rescan { reloadLibrary() }
+            if rescanPending { reloadLibrary() }
         }
     }
     func applyScannedLibrary(_ snapshot: Library) {
@@ -785,7 +785,7 @@ final class AppStore: ObservableObject {
         if ready && sessionsByID[id] != nil { openInLibrary(id) }
         else {
             pendingID = id
-            if loading { linkRefreshPending = true } else { reloadLibrary() }
+            reloadLibrary()
         }
     }
     func openSearchResult(_ session: Session) {

@@ -21,6 +21,7 @@ import SystemConfiguration
                    "Network pages and sidebar symbols should match and remain distinct")
         try navigation(defaults)
         try await agentSelection(home, defaults)
+        try recoverPreferences(defaults)
         try foreground(defaults)
         try await vpn(home)
     }
@@ -86,6 +87,42 @@ import SystemConfiguration
         prefs.save(in: defaults)
         try expect(WorkspacePreferences.load(from: defaults).vpn.socket.isEmpty, "An invalid controller URL was persisted")
         WorkspacePreferences().save(in: defaults)
+    }
+
+    private static func recoverPreferences(_ defaults: UserDefaults) throws {
+        var prefs = WorkspacePreferences()
+        prefs.disabledAgents = [.antigravity]
+        prefs.recordedApps = [.chatGPT]
+        prefs.vpn.source = .system
+        prefs.set(.network(.vps), on: .sidebar, visible: false)
+        let data = try JSONEncoder().encode(prefs)
+        let original = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        func loading(_ edit: (inout [String: Any]) -> Void) throws -> WorkspacePreferences {
+            var fields = original
+            edit(&fields)
+            defaults.set(try JSONSerialization.data(withJSONObject: fields), forKey: "workspace.v1")
+            return WorkspacePreferences.load(from: defaults)
+        }
+        let newer = try loading {
+            $0["recordedApps"] = [PersonalApp.chatGPT.rawValue, "future.app"]
+            $0["disabledAgents"] = ["antigravity", "future-agent"]
+        }
+        try expect(newer == prefs, "An unknown source changed existing scan or recording choices")
+        let missing = try loading { $0["visibility"] = nil }
+        try expect(missing.enabledAgents == [.codex] && missing.recordedApps == [.chatGPT] &&
+                   missing.vpn.source == .system && missing.isAutomaticLayout, "Missing layout reset source permissions")
+        let invalid = try loading { $0["vpn"] = ["source": "unknown"] }
+        try expect(invalid == prefs, "An invalid VPN source enabled automatic detection or unrelated scans")
+        let damaged = try loading { $0["disabledAgents"] = 1; $0["recordedApps"] = false }
+        try expect(damaged.enabledAgents.isEmpty && damaged.recordedApps.isEmpty && damaged.vpn.source == .system,
+                   "Invalid access settings allowed a data source")
+        defaults.set(Data("broken".utf8), forKey: "workspace.v1")
+        let corrupt = WorkspacePreferences.load(from: defaults)
+        try expect(corrupt.enabledAgents.isEmpty && corrupt.recordedApps.isEmpty && corrupt.vpn.source == .system,
+                   "Unreadable saved preferences must not enable scans")
+        defaults.removeObject(forKey: "workspace.v1")
+        try expect(WorkspacePreferences.load(from: defaults) == WorkspacePreferences(),
+                   "A new installation should retain its defaults")
     }
 
     private static func navigation(_ defaults: UserDefaults) throws {
@@ -156,6 +193,22 @@ import SystemConfiguration
         try await settle(store)
         try expect(store.detectedAgents == [.codex] && store.library.profiles[.antigravity] == nil,
                    "A source could not be re-enabled independently")
+        store.refreshLocalRecords(ifOlderThan: 45)
+        try expect(!store.loading, "A recent snapshot caused a redundant background scan")
+        for age: TimeInterval in [0, 45] {
+            store.applyScannedLibrary(Library(refreshed: Date().addingTimeInterval(3600)))
+            store.refreshLocalRecords(ifOlderThan: age)
+            try expect(store.loading, "Rolling the system clock back prevented a refresh")
+            try await settle(store)
+        }
+        var scans = 0
+        let monitor = store.$library.dropFirst().sink { _ in scans += 1 }
+        defer { monitor.cancel() }
+        store.refreshLocalRecords()
+        store.refreshLocalRecords(ifOlderThan: 45)
+        for _ in 0..<4 { store.refreshFromUserAction(quotas: []) }
+        try await settle(store)
+        try expect(scans == 2, "Refresh requests during a scan should trigger one follow-up scan")
     }
 
     private static func settle(_ store: AppStore) async throws {
@@ -266,12 +319,21 @@ import SystemConfiguration
         try expect(counter.history[.muse]?[20261212] == nil && counter.history[.muse]?[20261213] != nil,
                    "Retention must use 30 calendar days across the year boundary")
         try expect(counter.recent.isEmpty, "Minute records survived past the five-hour window")
-        let now = AppActivityDay.key(Date(), calendar: .current)
+        let recordedAt = Date()
+        let now = AppActivityDay.key(recordedAt, calendar: .current)
+        let lastMinute = ForegroundCounter.minute(recordedAt) - 1
         let saved: ForegroundCounter.History = [.gemini: [now: AppActivityDay(seconds: 15, switches: 1)]]
-        defaults.set(try JSONEncoder().encode(saved), forKey: "personalAppActivity.v1")
-        let minuteHistory: ForegroundCounter.History = [.gemini: [ForegroundCounter.minute(Date()) - 1: .init(seconds: 15)]]
-        defaults.set(try JSONEncoder().encode(minuteHistory), forKey: "personalAppMinutes.v1")
+        let minuteHistory: ForegroundCounter.History = [.gemini: [lastMinute: .init(seconds: 15)]]
+        var damagedMinutes = minuteHistory
+        damagedMinutes[.muse] = [lastMinute: .init(seconds: 90)]
+        defaults.set(try JSONEncoder().encode(damagedMinutes), forKey: "personalAppMinutes.v1")
+        var damaged = saved
+        damaged[.muse] = [now: .init(seconds: -80, switches: 4)]
+        damaged[.chatGPT] = [now: .init(seconds: 15, switches: Int.max)]
+        damaged[.antigravity] = [now: .init(seconds: 1e80)]
+        defaults.set(try JSONEncoder().encode(damaged), forKey: "personalAppActivity.v1")
         let monitor = AppActivityMonitor(defaults: defaults)
+        try expect(monitor.history == saved, "Invalid foreground samples should not corrupt the other app totals")
         try expect(monitor.recent == minuteHistory, "Restart lost the last five hours")
         try expect(monitor.history == saved && !monitor.observing, "Loading daily totals must not start observation")
         let sample: ForegroundCounter.History = [
@@ -304,8 +366,13 @@ import SystemConfiguration
                    "Time must count the shared ChatGPT host once and exclude disabled apps and expired days")
         let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: monitor.today)!
         monitor.checkpoint(at: tomorrow)
-        try expect(monitor.today == tomorrow && monitor.history == saved && monitor.recent.isEmpty && !monitor.observing,
+        try expect(monitor.today == tomorrow && monitor.history == saved && !monitor.observing,
                    "An idle midnight left yesterday's counters under Today")
+        // Midnight can fall inside the rolling five hours when this test runs late in the day.
+        let inRange = ForegroundCounter.minute(tomorrow) - lastMinute <= AppTimeRange.recentMinutes
+        try expect(monitor.recent == (inRange ? minuteHistory : [:]), "Midnight changed the rolling window")
+        monitor.checkpoint(at: tomorrow.addingTimeInterval(5 * 3600))
+        try expect(monitor.recent.isEmpty, "Expired minutes survived an idle morning")
         monitor.clear()
         try expect(AppActivityMonitor(defaults: defaults).history.isEmpty && defaults.data(forKey: "personalAppMinutes.v1") == nil,
                    "Cleared app totals survived relaunch")
