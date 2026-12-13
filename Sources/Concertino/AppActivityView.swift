@@ -126,6 +126,19 @@ private struct TimeSuggestionView: View {
     }
 }
 
+struct AppTimeDuration: View {
+    @Environment(\.appLanguage) private var lang
+    let seconds: TimeInterval
+
+    var body: some View {
+        Text(verbatim: lang.duration(seconds, compact: true))
+            .monospacedDigit()
+            // Keep the bar origin steady when switching between a month and a single day.
+            .frame(minWidth: 100, alignment: .trailing)
+            .fixedSize()
+    }
+}
+
 private struct TimeDetails: View {
     @Environment(\.appLanguage) private var lang
     let period: AppActivityPeriod
@@ -231,8 +244,10 @@ private struct TimeDetails: View {
                     }
                 }
                 .font(.callout).foregroundStyle(.secondary)
-                ForEach(period.apps, id: \.self) { app in
-                    appRow(app, total: total.seconds)
+                Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 10) {
+                    ForEach(period.apps, id: \.self) { app in
+                        appRow(app, total: total.seconds)
+                    }
                 }
             }
         }
@@ -247,9 +262,8 @@ private struct TimeDetails: View {
         let switches = lang.text(sample.switches == 1 ? "%@ switch" : "%@ switches", lang.number(sample.switches))
         let detail = range == .hours || activeDay != nil ? switches : daysLabel + " · " + switches
         let ratio = share(sample.seconds, of: total)
-        let duration = lang.duration(sample.seconds, compact: true)
-        return HStack(spacing: 12) {
-            PersonalAppIcon(app: app).frame(width: 28, height: 28)
+        return GridRow {
+            PersonalAppIcon(app: app).frame(width: 28, height: 28).frame(minHeight: 36)
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: app.name).foregroundStyle(idle ? .secondary : .primary)
                 if !idle {
@@ -258,9 +272,8 @@ private struct TimeDetails: View {
                 }
             }
             .frame(width: lang == .english ? 186 : 158, alignment: .leading)
-            Text(verbatim: duration)
+            AppTimeDuration(seconds: sample.seconds)
                 .foregroundStyle(idle ? .secondary : .primary)
-                .frame(width: 88, alignment: .trailing)
             GeometryReader { bounds in
                 Capsule().fill(.primary.opacity(0.065))
                     .overlay(alignment: .leading) {
@@ -274,7 +287,6 @@ private struct TimeDetails: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 40, alignment: .trailing)
         }
-        .frame(minHeight: 36)
         .lineLimit(1).monospacedDigit()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(app.name)
@@ -391,7 +403,9 @@ private struct TimePlot: View {
                     VStack(spacing: 0) {
                         if isWeek && day.seconds > 0 {
                             Text(verbatim: compact(day.seconds))
-                                .lineLimit(1).minimumScaleFactor(0.8).padding(.bottom, 5)
+                                .lineLimit(1).minimumScaleFactor(0.76)
+                                .frame(width: max(0, stride - 8))
+                                .padding(.bottom, 5)
                         }
                         VStack(spacing: 0) {
                             if day.seconds == 0 {

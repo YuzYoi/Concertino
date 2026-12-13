@@ -29,6 +29,8 @@ func expect(_ condition: Bool, _ message: String) throws {
             print("Passed: seven-day usage coverage and missing breakdown")
             try UsageChecks.profileLayout()
             print("Passed: stable usage layout across quota forecasts and history loading")
+            try UsageChecks.timeDurationLayout()
+            print("Passed: complete localized durations and aligned time shares")
             try UsageChecks.forecasts()
             try UsageChecks.combinedUsage()
             print("Passed: hourly and weekly forecasts, combined usage and partial API estimates")
@@ -70,6 +72,7 @@ final class AppStateTests: XCTestCase {
     func testReviewElicitation() throws { try ReviewElicitationChecks.run() }
     @MainActor func testSevenDayUsage() throws { try UsageChecks.sevenDayUsage() }
     @MainActor func testProfileLayout() throws { try UsageChecks.profileLayout() }
+    @MainActor func testTimeDurationLayout() throws { try UsageChecks.timeDurationLayout() }
     @MainActor func testHandoffLayout() throws { try UsageChecks.handoffLayout() }
     func testForecasts() throws { try UsageChecks.forecasts() }
     func testCombinedUsage() throws { try UsageChecks.combinedUsage() }
