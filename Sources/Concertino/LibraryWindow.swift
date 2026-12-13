@@ -10,6 +10,15 @@ enum DetailLayout {
     static let trailingControlCenter: CGFloat = 28
     static let networkControlSize = DesignTokens.iconButtonSize
 
+    // Inset the open side of the back chevron a little for optical balance.
+    // With the compact rail, leave the toggle its own independent hit area.
+    static func titleLeading(back: Bool, toggleLeading: CGFloat?) -> CGFloat {
+        let edge = pageInset - (back ? DesignTokens.iconButtonSize / 2 - 4 : 0)
+        guard let toggleLeading else { return edge }
+        let toggleEnd = toggleLeading + DesignTokens.iconButtonSize
+        return max(edge, toggleEnd + (back ? 8 : 12) - DesignTokens.railCompactWidth - Hairline.thickness)
+    }
+
     // Center the divider and controls around the native traffic lights. In full
     // screen the native toolbar retracts, so use the compact window height.
     static func titleBarHeight(controlsCenterY: CGFloat, fullScreen: Bool) -> CGFloat {
@@ -382,7 +391,7 @@ struct LibraryView: View {
 
     private var refreshDisabled: Bool {
         switch page {
-        case .root(.ip): return ipMeasurements.checking
+        case .root(.ip): return ipMeasurements.checking || ipMeasurements.loadTest != nil
         case .root(.overview) where overviewIP.checking && layout.shows(.network(.ip), on: .overview): return true
         case .root(.vps): return true
         default:
@@ -434,8 +443,8 @@ struct LibraryView: View {
     private var rail: some View {
         let matchingProjects = layout.shows(.projects, on: .sidebar) ? projects : []
         let query = searchQuery
-        let matchingSessions = store.library.searchSessions(query)
-        let showsChats = layout.shows(.chats, on: .sidebar) && (query.isEmpty || lang.text("Chats").localizedCaseInsensitiveContains(query))
+        let matchingSessions = store.searchSessions(query)
+        let showsChats = layout.shows(.chats, on: .sidebar) && (query.isEmpty || lang.text("Standalone").localizedCaseInsensitiveContains(query))
 
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
@@ -450,7 +459,7 @@ struct LibraryView: View {
             .padding(.top, store.isFullScreen ? 0 : headerHeight + 12)
             .padding(.bottom, 12)
             if canSearch {
-                LibrarySearchField(label: "Search all projects and chats", text: $searching, focused: $searchFocus)
+                LibrarySearchField(label: "Search all projects and sessions", text: $searching, focused: $searchFocus)
                     .padding(.horizontal, 11).padding(.bottom, 10)
             }
             ScrollView {
@@ -474,6 +483,10 @@ struct LibraryView: View {
                                        action: { store.select(.appActivity) }) {
                                 Text(lang.text("Time"))
                             }
+                        }
+                        if layout.shows(.insights, on: .sidebar) {
+                            RailButton(icon: .symbol(InsightsView.symbol), selected: store.route == .insights,
+                                       action: { store.select(.insights) }) { Text(lang.text("Insights")) }
                         }
                         if !layout.agents(on: .sidebar).isEmpty { section("Usage") }
                         ForEach(layout.agents(on: .sidebar), id: \.self) { agent in
@@ -500,7 +513,7 @@ struct LibraryView: View {
                     if showsChats {
                         RailButton(icon: .symbol("bubble.left.and.bubble.right"), selected: store.route == .chats,
                                    action: { store.select(.chats) }) {
-                            Text(lang.text("Chats"))
+                            Text(lang.text("Standalone"))
                         }
                     }
                     if query.isEmpty && !layout.networks(on: .sidebar).isEmpty {
@@ -564,6 +577,10 @@ struct LibraryView: View {
                             store.select(.appActivity)
                         }
                     }
+                    if layout.shows(.insights, on: .sidebar) {
+                        RailIconButton(icon: .symbol(InsightsView.symbol), label: lang.text("Insights"),
+                                       selected: store.route == .insights) { store.select(.insights) }
+                    }
                     ForEach(layout.agents(on: .sidebar), id: \.self) { agent in
                         RailIconButton(icon: .agent(agent),
                                        label: agent.name,
@@ -591,7 +608,7 @@ struct LibraryView: View {
                     }
                     if layout.shows(.chats, on: .sidebar) {
                         RailIconButton(icon: .symbol("bubble.left.and.bubble.right"),
-                                       label: lang.text("Chats"),
+                                       label: lang.text("Standalone"),
                                        selected: store.route == .chats && store.trail.isEmpty) {
                             store.select(.chats)
                         }
@@ -662,7 +679,7 @@ struct LibraryView: View {
     }
 
     private func topHeaderBar(leadingInset: CGFloat) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 0) {
             if store.canGoBack {
                 HeaderIconButton(action: store.back) {
                     Image(systemName: "chevron.backward")
@@ -672,14 +689,15 @@ struct LibraryView: View {
                 .help(lang.text("Back") + " ⌘[").accessibilityLabel(lang.text("Back"))
                 .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(x: -4)))
             }
-            if store.routeHistory.last == .overview && store.route != .overview {
+            if store.trail.isEmpty && store.routeHistory.last == .overview && store.route != .overview {
                 Button(action: store.back) {
                     Text(lang.text("Overview"))
                         .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
                 Image(systemName: "chevron.forward")
-                    .font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
+                    .font(.system(size: 10, weight: .medium)).foregroundStyle(.tertiary)
+                    .padding(.horizontal, 6)
                     .accessibilityHidden(true)
             }
             Text(lang.text(crumb)).font(.body).foregroundStyle(.secondary)
@@ -700,9 +718,7 @@ struct LibraryView: View {
 
     private func columns(windowWidth: CGFloat) -> some View {
         let sizes = LibraryColumns(windowWidth: windowWidth, sidebar: sidebar)
-        let headerLeading: CGFloat = sidebar
-            ? DetailLayout.pageInset
-            : max(16, collapsedToggleLeading + toggleWidth + 12 - (compactRailWidth + Hairline.thickness))
+        let headerLeading = DetailLayout.titleLeading(back: store.canGoBack, toggleLeading: sidebar ? nil : collapsedToggleLeading)
 
         return HStack(spacing: 0) {
             ZStack(alignment: .topLeading) {
@@ -873,10 +889,11 @@ struct LibraryView: View {
         switch route {
         case .ip: NetworkIPView(measurements: ipMeasurements, revision: ipRevision, visible: store.contentVisible,
                                 servers: vps.servers, availableWidth: width)
-        case .vpn: NetworkVPNView(preferences: store.workspace.vpn, visible: store.contentVisible, revision: vpnRevision)
+        case .vpn: NetworkVPNView(advisor: vps.advisor, preferences: store.workspace.vpn, visible: store.contentVisible, revision: vpnRevision)
         case .vps: NetworkVPSView(store: vps, traffic: vps.traffic, visible: store.contentVisible, availableWidth: width)
         case .overview: UsageOverview(availableWidth: width, overviewIP: overviewIP, revision: overviewRevision, vps: vps)
         case .appActivity: AppActivityView(monitor: store.appActivity)
+        case .insights: InsightsView(measurements: ipMeasurements, vps: vps)
         case .profile(let agent): ProfileView(agent: agent, availableWidth: width)
         case .chats: SessionListView(project: nil, chatWidth: sizes.chatWidth)
         case .project(let path):

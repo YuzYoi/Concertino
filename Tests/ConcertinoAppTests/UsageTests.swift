@@ -338,6 +338,7 @@ enum UsageChecks {
     }
 
     static func forecasts() throws {
+        try schedules()
         let now = Date(timeIntervalSince1970: 1_797_000_000)
         func stale(_ minutes: Int, age: Double, cached: Bool = false) -> Bool {
             Quota(minutes: minutes, usedPercent: 15, resets: now.addingTimeInterval(3600), observed: now)
@@ -461,6 +462,85 @@ enum UsageChecks {
                    "A new period leaked the previous period's trend")
         trends.record([], for: .codex)
         try expect(trends.baseline(for: current, agent: .codex) == nil, "An empty report must clear trend data")
+    }
+
+    static func schedules() throws {
+        var local = Calendar(identifier: .gregorian)
+        local.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        let sunday = local.date(from: DateComponents(year: 2026, month: 12, day: 13))!
+        let now = sunday.addingTimeInterval(19 * 3600 + 60)
+        let reset = sunday.addingTimeInterval(7 * 86400 + 11 * 3600 + 31 * 60)
+        let quota = Quota(minutes: 10_080, usedPercent: 24, resets: reset, observed: now)
+
+        func history(hours: Range<Int>, count: Int = 28, weekdays: Bool = false) -> Profile {
+            var profile = Profile()
+            profile.available = true
+            for offset in 1...count {
+                let day = local.date(byAdding: .day, value: -offset, to: sunday)!
+                if weekdays && local.isDateInWeekend(day) { continue }
+                for hour in hours {
+                    for slot in 0..<4 {
+                        let time = day.addingTimeInterval(Double(hour * 3600 + slot * 900))
+                        profile.readings.append(SessionTokenReading(sessionID: "job", date: time, tokens: 1))
+                    }
+                }
+            }
+            return profile
+        }
+
+        let work = history(hours: 10..<19)
+        guard let routine = UsageSchedule(profile: work, through: now, calendar: local),
+              let office = UsageSchedule(profile: history(hours: 10..<19, weekdays: true), through: now, calendar: local),
+              let continuous = UsageSchedule(profile: history(hours: 0..<24), through: now, calendar: local),
+              case let .projection(flat) = QuotaForecast(quota, at: now, cached: false),
+              case let .projection(daily) = QuotaForecast(quota, at: now, cached: false, schedule: routine),
+              case let .projection(always) = QuotaForecast(quota, at: now, cached: false, schedule: continuous),
+              let early = flat.depletion, let later = daily.depletion else { throw AppCheckFailure("Missing work-hour model") }
+        try expect(daily.usesSchedule && later.timeIntervalSince(early) > 86400 && later < reset &&
+                   abs(always.average - flat.average) < 0.01 && quota.remainingPercent == 76,
+                   "A workday must not be spread over 24 hours, or change the provider balance")
+        let monday = sunday.addingTimeInterval(86400)
+        let day = office.exposure(from: monday, to: monday.addingTimeInterval(86400))!
+        let weekend = office.exposure(from: sunday, to: monday)!
+        try expect(weekend < day / 2 && office.date(after: sunday, exposure: weekend) == monday,
+                   "Learn regular days off and invert the weighted time axis")
+        let burst = SessionTokenReading(sessionID: "job", date: work.readings[0].date, tokens: 90_000_000)
+        var packed = work
+        packed.readings += Array(repeating: burst, count: 500)
+        packed.readings += [.init(sessionID: "today", date: now, tokens: 99),
+                            .init(sessionID: "future", date: reset, tokens: 999)]
+        let same = UsageSchedule(profile: packed, through: now, calendar: local)
+        try expect(QuotaForecast(quota, at: now, cached: false, schedule: same) == .projection(daily),
+                   "Retries, large tokens, partial days and future readings must not bias the pattern")
+        var sparse = history(hours: 9..<18, count: 3)
+        try expect(UsageSchedule(profile: sparse, through: now, calendar: local) == nil, "Three days cannot establish a schedule")
+        sparse = work
+        sparse.markIncompleteUsage(from: nil, through: sunday.addingTimeInterval(-2 * 86400))
+        try expect(UsageSchedule(profile: sparse, through: now, calendar: local) == nil &&
+                   QuotaForecast(quota, at: now, cached: true, schedule: routine) == .refresh &&
+                   QuotaForecast(quota, at: now.addingTimeInterval(3601), cached: false, schedule: routine) == .refresh,
+                   "Missing data and stale quotas must not yield a work-hour forecast")
+        let evening = Quota(minutes: 300, usedPercent: 40, resets: now.addingTimeInterval(4 * 3600), observed: now)
+        guard case let .projection(light) = QuotaForecast(evening, at: now, cached: false, schedule: routine) else {
+            throw AppCheckFailure("Missing five-hour projection")
+        }
+        try expect(light.depletion == nil && light.remainingAtReset > 20, "Respect the end of the workday in short windows")
+
+        var eastern = Calendar(identifier: .gregorian)
+        eastern.timeZone = TimeZone(identifier: "America/New_York")!
+        for (month, day, hours) in [(3, 8, 23), (11, 1, 25)] {
+            let start = eastern.date(from: DateComponents(year: 2026, month: month, day: day))!
+            let end = eastern.date(byAdding: .day, value: 1, to: start)!
+            var uniform = Profile()
+            uniform.available = true
+            for slot in 1...(28 * 96) {
+                uniform.readings.append(.init(sessionID: "continuous", date: start.addingTimeInterval(Double(-slot * 900)), tokens: 1))
+            }
+            let zone = UsageSchedule(profile: uniform, through: start, calendar: eastern)
+            let elapsed = Double(hours * 3600)
+            try expect(zone?.exposure(from: start, to: end) == elapsed && zone?.date(after: start, exposure: elapsed) == end,
+                       "DST day boundaries must preserve elapsed work")
+        }
     }
 
     @MainActor static func activityColors() throws {

@@ -90,7 +90,7 @@ private struct MCPClientRow: View {
     private var reconnectGuide: String? {
         guard activity == .otherBuild || activity == .mixed else { return nil }
         switch agent {
-        case .codex: return lang.text("After your tasks finish, open Settings → MCP servers in Codex. Click Restart if shown. Otherwise, quit and reopen Codex (or ChatGPT if you use Codex there).")
+        case .codex: return lang.text("When tasks finish, restart the server in Codex Settings → MCP servers, or reopen Codex or ChatGPT.")
         case .antigravity: return lang.text("In Antigravity, open Customizations → Installed → MCP Servers. Next to concertino, choose ⋮ → Restart.")
         }
     }

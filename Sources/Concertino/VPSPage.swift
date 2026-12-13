@@ -30,7 +30,7 @@ private struct VPSEditor: View {
                 field("SSH user", $login, lang.text("SSH configuration"))
                 field("Port", $port, lang.text("SSH configuration or 22"))
             }
-            Text(lang.text("Each test measures ping loss and attempts four 4 MiB uploads and downloads per route."))
+            Text(lang.text("Ping loss and four 4 MiB transfers per direction on each route."))
                 .font(.caption).foregroundStyle(.secondary)
             if let error { Text(lang.text(error)).foregroundStyle(.red).font(.caption) }
             HStack {
@@ -105,7 +105,7 @@ struct NetworkVPSView: View {
         } content: {
             if store.servers.isEmpty {
                 SectionCard {
-                    Text(lang.text("Add a hostname, IP address or SSH alias to test a server from this Mac.")).foregroundStyle(.secondary)
+                    Text(lang.text("Enter a hostname, IP address or SSH alias.")).foregroundStyle(.secondary)
                 }
             } else {
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
@@ -373,7 +373,7 @@ struct VPSResults: View {
                                     historyAction
                                 }
                                 Text(lang.timestamp(run.id)).font(.subheadline).foregroundStyle(.secondary)
-                                pingResult
+                                pingResult(stacked: true)
                             }
                             .frame(minWidth: 178, maxWidth: 204, alignment: .leading)
                             Hairline(axis: .vertical).padding(.vertical, 2)
@@ -385,6 +385,10 @@ struct VPSResults: View {
                         header
                         transferTable(summary)
                     }
+                }
+                if !historical, let run, case .proxy(let routes, false) = run.routePlan, routes.count > 1 {
+                    Hairline()
+                    TransferAdviceRow(sample: run)
                 }
                 if case .proxy(_, true) = plan {
                     Text(lang.text("Some routes could not be identified.")).font(.caption).foregroundStyle(.secondary)
@@ -406,12 +410,12 @@ struct VPSResults: View {
             HStack(spacing: 14) {
                 readingTitle.fixedSize()
                 Spacer(minLength: 0)
-                pingResult.fixedSize()
+                pingResult().fixedSize()
                 historyAction
             }
             VStack(alignment: .leading, spacing: 5) {
                 HStack { readingTitle; Spacer(); historyAction }
-                pingResult
+                pingResult()
             }
         }
     }
@@ -443,10 +447,15 @@ struct VPSResults: View {
         }
     }
 
-    private var pingResult: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
-            Text(lang.text("Ping loss")).foregroundStyle(.secondary)
-            Text(verbatim: loss.map(lang.percent) ?? "–")
+    private func pingResult(stacked: Bool = false) -> some View {
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 7))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 5))
+        return layout {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(lang.text("Ping loss")).foregroundStyle(.secondary)
+                Text(verbatim: loss.map(lang.percent) ?? "–")
+            }
             if let ping, !historical {
                 Text(lang.text("%@/%@ replies", String(ping.received), String(ping.sent)))
                     .font(.subheadline).foregroundStyle(.secondary)

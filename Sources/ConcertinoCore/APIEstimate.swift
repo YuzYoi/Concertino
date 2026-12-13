@@ -18,6 +18,17 @@ public struct APIEstimate: Sendable, Codable {
     public private(set) var unpricedRequests = 0
     public private(set) var unpricedTokens = 0
     private var byModel: [String: Line] = [:]
+    // Consecutive requests usually share a model. Don't serialize this lookup hint.
+    private var lastRate: (name: String, rate: Rate)?
+    private enum CodingKeys: String, CodingKey { case pricedRequests, unpricedRequests, unpricedTokens, byModel }
+
+    private mutating func rate(for model: String) -> Rate? {
+        if let lastRate, lastRate.name == model { return lastRate.rate }
+        guard let result = Rate.lookup(model) else { return nil }
+        lastRate = (model, result)
+        return result
+    }
+
     public var lines: [Line] {
         byModel.values.sorted { $0.dollars == $1.dollars ? $0.id < $1.id : $0.dollars > $1.dollars }
     }
@@ -26,17 +37,18 @@ public struct APIEstimate: Sendable, Codable {
         return byModel.values.reduce(0) { $0 + $1.dollars }
     }
 
-    mutating func add(_ event: UsageEvent) {
-        guard event.tokens > 0 else { return }
+    @discardableResult
+    mutating func add(_ event: UsageEvent) -> Double? {
+        guard event.tokens > 0 else { return nil }
         let write = event.cacheWriteTokens ?? 0
-        guard let model = event.model, let rate = Rate.lookup(model),
+        guard let model = event.model, let rate = rate(for: model),
               let input = event.inputTokens, (0...event.tokens).contains(input),
               let read = event.cachedTokens, (0...(event.tokens - input)).contains(read),
               let output = event.outputTokens, output == event.tokens - input - read,
               (0...input).contains(write) else {
             unpricedRequests += 1
             unpricedTokens += event.tokens
-            return
+            return nil
         }
 
         // The long-context threshold is per prompt, including cache hits. It is
@@ -49,13 +61,14 @@ public struct APIEstimate: Sendable, Codable {
         line.dollars += cost
         byModel[rate.name] = line
         pricedRequests += 1
+        return cost
     }
 
     // Standard USD per million tokens, checked 2026-12-12.
     // https://developers.openai.com/api/docs/models/
     // https://ai.google.dev/gemini-api/docs/pricing
     // https://platform.claude.com/docs/en/about-claude/pricing
-    private struct Rate {
+    private struct Rate: Sendable {
         let name: String
         let input, read, write, output: Double
         let longContext: Bool

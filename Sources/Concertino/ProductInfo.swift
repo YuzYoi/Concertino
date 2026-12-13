@@ -1,6 +1,7 @@
 import SwiftUI
 
 enum ProductInfo: String, CaseIterable {
+    case about = "About Concertino"
     case updates = "Check for Updates"
     case changes = "What’s New"
     case licenses = "Open Source Licenses"
@@ -28,7 +29,8 @@ struct ProductPanel: View {
 
     private var idealWidth: CGFloat {
         switch page {
-        case .updates: 266
+        case .about: 334
+        case .updates: 276
         case .changes: 468
         case .settings: 476
         case .licenses: 648
@@ -78,7 +80,7 @@ struct ProductPanel: View {
         switch page {
         case .licenses: min(572, limit)
         case .settings: min(580, limit)
-        case .updates, .changes: nil
+        case .about, .updates, .changes: nil
         }
     }
 
@@ -100,19 +102,21 @@ private struct ProductInfoView: View {
 
     var body: some View {
         switch page {
+        case .about: AboutView(version: version)
         case .settings: SettingsView(hasServers: hasServers)
         case .licenses: LicenseReader()
         case .changes:
             VStack(alignment: .leading, spacing: 14) {
                 versionLabel
                 Hairline()
-                change("Overview", "Choose which cards to show and view 30 days of estimated API costs.")
-                change("Time", "Compare foreground time across apps over 5 hours, 7 days or 30 days.")
-                change("Remaining quota", "Forecasts can start earlier when there’s enough recent usage.")
-                change("Network", "View VPN status separately and compare download and upload speeds by route.")
+                change("Insights", "Filter your timeline by project and review the week’s outcomes.")
+                change("Remaining quota", "Forecasts account for your usual work hours.")
+                change("IP", "Inspect first requests and follow-ups. Check responsiveness while downloading or uploading.")
+                change("VPN", "Compare two routes, verify a switch and undo it later.")
+                change("VPS", "Compare reliable routes for downloads, uploads or both.")
             }
             .fixedSize(horizontal: false, vertical: true)
-        case .updates: UpdateDialog(version: version, build: build)
+        case .updates: UpdateDialog(version: version)
         }
     }
 
@@ -135,7 +139,6 @@ private struct UpdateDialog: View {
     @Environment(\.openURL) private var openURL
     @EnvironmentObject private var store: AppStore
     let version: String?
-    let build: Int?
     @ViewState private var result: ReleaseCheck?
 
     var body: some View {
@@ -176,8 +179,8 @@ private struct UpdateDialog: View {
         }
         .task(id: result == nil) {
             guard result == nil else { return }
-            guard let version, let build else { result = .failed; return }
-            let status = await ReleaseCheck.check(version: version, build: build)
+            guard let version else { result = .failed; return }
+            let status = await ReleaseCheck.check(version: version)
             if !Task.isCancelled { result = status }
         }
     }
@@ -187,23 +190,18 @@ private struct UpdateDialog: View {
         case .none: "Checking…"
         case .available: "Update available"
         case .current: "You’re up to date!"
-        case .noPublicRelease: "No public release found"
-        case .unknownBuild, .rateLimited, .failed: "Couldn’t check for updates"
+        case .noPublicRelease: "No public updates available"
+        case .rateLimited, .failed: "Couldn’t check for updates"
         }
     }
 
     private var detail: String {
         switch result {
-        case .available(let version, let build):
-            let label = build.map { lang.text("Version %@ (Build %@)", version, String($0)) } ?? version
-            return "Concertino " + label
-        case .unknownBuild: return lang.text("The release has no build number.")
+        case .available(let version): return "Concertino v\(version)"
         case .rateLimited: return lang.text("GitHub rate limit reached. Try again later.")
         case .failed: return lang.text("Try again in a moment.")
         case .none, .current, .noPublicRelease:
-            guard let version, let build else { return "" }
-            return lang.text(result == .current ? "Concertino %@ (Build %@) is up to date."
-                             : "This Mac is running Concertino %@ (Build %@).", version, String(build))
+            return version.map { "Concertino v\($0)" } ?? ""
         }
     }
 

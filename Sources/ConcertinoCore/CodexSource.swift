@@ -2,7 +2,6 @@ import Darwin
 import Foundation
 import zlib
 
-private let eventMarker = Data("event_msg".utf8)
 private let metaMarker = Data("session_meta".utf8)
 
 private extension Data {
@@ -500,18 +499,17 @@ enum CodexSource {
         var reply: Message?
         var messages: [Message] = []
         var lastWasItem: Bool?
-        let item = Data("response_item".utf8), message = Data("\"message\"".utf8)
-        let user = Data("\"user\"".utf8), assistant = Data("\"assistant\"".utf8)
-        let userEvent = Data("user_message".utf8), agentEvent = Data("agent_message".utf8)
-        let started = Data("task_started".utf8), context = Data("turn_context".utf8)
         try readLines(session.sourceFile) { line in
-            // Key order is arbitrary. A long content field can precede the type, role or turn ID.
-            let isItem = line.range(of: item) != nil && line.range(of: message) != nil &&
-                (line.range(of: user) != nil || line.range(of: assistant) != nil)
-            let isEvent = line.range(of: eventMarker) != nil && (line.range(of: userEvent) != nil || line.range(of: agentEvent) != nil)
-            let isBoundary = turn != nil && (line.range(of: started) != nil || line.range(of: context) != nil)
-            guard isItem || isEvent || isBoundary, let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-                  let payload = obj["payload"] as? [String: Any] else { return true }
+            // Every supported chat record contains "message". Skip long tool
+            // outputs in one pass, but still inspect turn boundaries for handoffs.
+            guard turn != nil || line.containsMarker("message") else { return true }
+            // Key order is arbitrary. Long content can precede the type, role or turn ID.
+            let isItem = line.containsMarker("response_item") && line.containsMarker("\"message\"") &&
+                (line.containsMarker("\"user\"") || line.containsMarker("\"assistant\""))
+            let isEvent = line.containsMarker("event_msg") && (line.containsMarker("user_message") || line.containsMarker("agent_message"))
+            let isBoundary = turn != nil && (line.containsMarker("task_started") || line.containsMarker("turn_context"))
+            guard isItem || isEvent || isBoundary, let obj = try? JSONSerialization.jsonObject(with: line) as? NSDictionary,
+                  let payload = obj["payload"] as? NSDictionary else { return true }
             if isBoundary, obj["type"] as? String == "turn_context" || payload["type"] as? String == "task_started",
                let id = payload["turn_id"] as? String { active = id }
             guard let type = payload["type"] as? String else { return true }
@@ -543,5 +541,60 @@ enum CodexSource {
             return true
         }
         return (messages, reply)
+    }
+}
+
+extension CodexSource {
+    static func history(in session: Session, since start: Date) throws -> [SessionReply] {
+        let clock = TimestampReader()
+        let earliest = max(start, session.created ?? .distantPast)
+        let id = session.id
+        var turn: String?, final: String?
+        var interrupted = false
+        var replies: [SessionReply] = []
+        try readLines(session.sourceFile) { line in
+            guard !Task.isCancelled else { return false }
+            guard line.containsMarker(#""task_complete""#) || line.containsMarker(#""task_started""#)
+                    || line.containsMarker(#""turn_aborted""#) || line.containsMarker(#""final_answer""#)
+                    || (final != nil && line.containsMarker(#""user_message""#)),
+                  let obj = try? JSONSerialization.jsonObject(with: line) as? NSDictionary,
+                  let payload = obj["payload"] as? NSDictionary, let kind = obj["type"] as? String,
+                  let type = payload["type"] as? String else { return true }
+            switch (kind, type) {
+            case ("event_msg", "task_started"):
+                turn = payload["turn_id"] as? String
+                interrupted = false
+                final = nil
+            case ("event_msg", "turn_aborted"):
+                turn = payload["turn_id"] as? String ?? turn
+                interrupted = true
+                final = nil
+            case ("event_msg", "user_message"):
+                final = nil
+            case ("event_msg", "agent_message") where payload["phase"] as? String == "final_answer":
+                final = payload["message"] as? String
+            case ("response_item", "message") where payload["role"] as? String == "assistant" &&
+                payload["phase"] as? String == "final_answer":
+                final = (payload["content"] as? [[String: Any]])?.compactMap {
+                    ["output_text", "text"].contains($0["type"] as? String ?? "") ? $0["text"] as? String : nil
+                }.joined(separator: "\n")
+            case ("event_msg", "task_complete"):
+                defer { turn = nil; final = nil; interrupted = false }
+                let completed = payload["turn_id"] as? String
+                // A cancelled turn can still carry its last partial answer on the receipt.
+                if interrupted && (turn == nil || completed == nil || turn == completed) { return true }
+                guard let stamp = obj["timestamp"] as? String, let date = clock.read(stamp), date >= earliest else { return true }
+                // Prefer the final answer on the receipt. Some versions only
+                // include it on the corresponding turn's final message.
+                let message = payload["last_agent_message"] as? String
+                let sameTurn = turn != nil && turn == completed
+                guard let text = message ?? (sameTurn ? final : nil),
+                      let reply = SessionReply(sessionID: id, date: date, text: text) else { return true }
+                replies.append(reply)
+            default: break
+            }
+            return true
+        }
+        return replies
     }
 }

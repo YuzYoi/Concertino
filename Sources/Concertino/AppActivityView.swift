@@ -23,7 +23,7 @@ private extension PersonalApp {
     }
 }
 
-private extension AppPalette {
+extension AppPalette {
     static let timeViolet = dynamic(light: (139, 92, 246), dark: (170, 131, 255))
     static let timeCloud = dynamic(light: (67, 185, 250), dark: (87, 196, 255))
     static let timeBerry = dynamic(light: (246, 96, 151), dark: (255, 119, 170))
@@ -103,11 +103,11 @@ private struct TimeSuggestionView: View {
              lang.text("Take 5–10 minutes away from the screen to walk or stretch."))
         case .lookAway(let minutes):
             ("eye", lang.text("%@ min of foreground time in the past 25 minutes.", lang.number(minutes)),
-             lang.text("Look at something about 6 metres away for 20 seconds."))
+             lang.text("Look 6 metres away for 20 seconds."))
         case .planBreaks(let days):
             ("clock", lang.text("At least an hour of app time on %@ of the last %@ days.",
                                 lang.number(days), lang.number(range == .week ? 7 : 30)),
-             lang.text("On longer days, plan a short break from the screen each hour."))
+             lang.text("On busy days, pause for a few minutes each hour."))
         }
     }
 
@@ -214,7 +214,7 @@ private struct TimeDetails: View {
         return VStack(alignment: .leading, spacing: 5) {
             Text(lang.text(title)).font(.callout).foregroundStyle(.secondary)
             Text(label)
-                .font(.system(size: 23, design: .rounded))
+                .font(AppTypography.total(23))
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.78)
                 .accessibilityLabel(lang.duration(seconds))
         }

@@ -33,6 +33,7 @@ enum AppTypography {
     static let pageTitle = Font.system(size: 25, weight: .medium)
     static let sectionTitle = Font.body.weight(.medium)
     static let dialogTitle = Font.title2.weight(.medium)
+    static func total(_ size: CGFloat) -> Font { .system(size: size, weight: .regular, design: .rounded) }
 }
 
 enum AppMotion {
@@ -180,6 +181,7 @@ struct SectionCard<Content: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     var padding: CGFloat = DesignTokens.cardPadding
     var accentTint: Color? = nil
+    var castsShadow = true
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -191,7 +193,7 @@ struct SectionCard<Content: View>: View {
             .background {
                 ZStack {
                     shape.fill(Surface.card)
-                        .shadow(color: .black.opacity(dark ? 0.08 : 0.024), radius: 4, y: 1)
+                        .shadow(color: castsShadow ? .black.opacity(dark ? 0.08 : 0.024) : .clear, radius: 4, y: 1)
                     if let accentTint {
                         shape.fill(
                             LinearGradient(
@@ -275,6 +277,7 @@ struct SummaryLabel: View {
 
 /// Keep row hover distinct from persistent selection.
 struct DetailRowStyle: ButtonStyle {
+    var selected = false
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var hovering = false
@@ -285,7 +288,7 @@ struct DetailRowStyle: ButtonStyle {
             .contentShape(Rectangle())
             .background {
                 RoundedRectangle(cornerRadius: DesignTokens.controlRadius, style: .continuous)
-                    .fill(Color.primary.opacity(active ? (configuration.isPressed ? 0.095 : 0.045) : 0))
+                    .fill(selected ? Surface.innerTile : Color.primary.opacity(active ? (configuration.isPressed ? 0.095 : 0.045) : 0))
                     .animation(reduceMotion ? nil : AppMotion.hover, value: active)
             }
             .onHover { hovering = $0 }

@@ -115,8 +115,12 @@ struct VPSRouteSource: Equatable {
 
 @MainActor final class VPSStore: ObservableObject {
     let traffic = VPSLiveTraffic()
+    let advisor = RouteAdvisor()
     var vpn = VPNPreferences() {
-        didSet { if pageVisible && vpn != oldValue { restartMonitor() } }
+        didSet {
+            advisor.updateSource(vpn)
+            if pageVisible && vpn != oldValue { restartMonitor() }
+        }
     }
     private var pageVisible = false
     private var monitor: Task<Void, Never>?

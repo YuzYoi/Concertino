@@ -1,6 +1,6 @@
 # Concertino
 
-Concertino is a macOS menu bar app for tracking Codex and Google Antigravity usage, organizing project chats, and coordinating reviews between the two agents.
+Concertino is a macOS menu bar app for tracking Codex and Google Antigravity usage, finding past work, coordinating reviews and diagnosing network issues.
 
 ## Features
 
@@ -14,13 +14,19 @@ Select the dollar amount to see the last 30 calendar days at API rates, includin
 
 ### Usage
 
-Check five-hour and weekly quotas in the menu bar. Usage shows a budget and estimates when you might run out or how much will remain at reset. Early estimates are approximate. As fresh readings arrive, Concertino blends recent usage with the pace for the current window.
+Check five-hour and weekly quotas in the menu bar. When enough local history is available, Concertino estimates when the quota might run out or how much will remain at reset. It learns each agent’s working hours and quieter days from recent activity. Quota readings determine how much has been used. With little history, the weekly card shows a daily budget.
 
 Compare projects, sessions, and models to find where your tokens went. Each agent’s breakdown separates input, cached input, and output.
 
 ### Projects
 
-Browse both agents’ chats by folder, filter by agent or archive status, and link related conversations. Press **⌘F** to search by title or session ID, or **⌘L** to open a session link.
+Browse both agents’ chats by folder or open **Standalone** for sessions outside a project. Filter by agent or archive status and link related conversations. Press **⌘F** to search by title or session ID, or **⌘L** to open a session link.
+
+### Insights
+
+**Timeline** groups the last seven days of work by date. Filter by project or event type to find sessions, handoffs and network checks. Session entries can include an excerpt from a final reply, token usage and an estimated API cost in USD. Open an entry to return to its conversation.
+
+**Weekly review** collects reported outcomes from completed replies. Concertino extracts these locally when you open Insights. They reflect what the agents reported and can be checked against the original replies.
 
 ### Handoffs
 
@@ -30,11 +36,13 @@ Reviews start at your request by default. Enable **Auto** per project to let eit
 
 ### Network
 
-The IPv4 card checks your public address while Overview is open, using IP.SB with ipify as a fallback. Open **IP** for IPv6, connection details, and website response times.
+The IPv4 card checks your public address while Overview is open, using IP.SB with ipify as a fallback. Open **IP** for IPv6 and website response times. Select a site to inspect the first request, subsequent responses and time spent on DNS, connection, TLS and first byte. **Test under load** compares idle response times with transfers using an 8 MiB download and an 8 MiB upload via Cloudflare.
 
 **VPN** shows VPN services and system proxies reported by macOS. For app traffic, use automatic Clash Verge detection or a local Mihomo Unix socket. **System only** skips app traffic queries.
 
-**VPS** shows the last measured ping loss on Overview. Open a server to compare upload and download speeds across routes. With Clash Verge, the diagram shows one branch per app using the server and excludes direct connections. **History** keeps up to five tests per server.
+Compare a candidate route with the current route on a target site and a reference site. Comparisons leave the selected route in place. A switch requires confirmation, affects the entire policy group and is verified by a second test. If verification fails, Concertino tries to restore the original route.
+
+**VPS** shows the last measured ping loss on Overview. Open a server to compare upload and download speeds across routes. Recommendations account for timeouts and variation across samples. With Clash Verge, the diagram shows one branch per app using the server and excludes direct connections. **History** keeps up to five tests per server.
 
 ### Time
 
@@ -50,7 +58,7 @@ Choose light or dark mode, or follow macOS. Set chart colors for each agent and 
 
 ### Updates
 
-Choose **Concertino → Check for Updates** to compare your version and build with the latest public GitHub release. Checks run only on request. If an update is available, open the release page to download the DMG. **What’s New** and **Open Source Licenses** work offline.
+Choose **Concertino → Check for Updates** to compare your version with the latest public GitHub release tag. Checks run only on request. If an update is available, open the release page to download the DMG. **What’s New** and **Open Source Licenses** work offline.
 
 ## License
 

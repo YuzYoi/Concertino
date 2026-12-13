@@ -43,6 +43,14 @@ import AppKit
         library.projects = [Project(path: path, agents: [.codex, .antigravity], sessions: library.sessions)]
         store.library = library
         let route = Route.project(path)
+        try expect(store.searchSessions("Peer").map(\.id) == [other.id] && store.searchSessions("Peer").count == 1
+                   && store.searchSessions("Source").map(\.id) == [codex.id] && store.searchSessions("").isEmpty,
+                   "Sidebar search must follow the current query")
+        try expect(store.sessionList(for: route).rows.count == 2, "Initial project list")
+        store.library = Library(refreshed: library.refreshed)
+        try expect(store.searchSessions("Source").isEmpty && store.sessionList(for: route).rows.isEmpty,
+                   "A replacement library must invalidate lists and search even at the same timestamp")
+        store.library = library
         try expect(LibraryView.Page.root(.overview).quotaAgents == Set(Agent.allCases)
                    && LibraryView.Page.root(.profile(.codex)).quotaAgents == [.codex]
                    && LibraryView.Page.root(.profile(.antigravity)).quotaAgents == [.antigravity]
@@ -54,7 +62,7 @@ import AppKit
 
         try expect(Route.appActivity.sectionTitle == "Time" && Route.profile(.codex).sectionTitle == "Usage"
                    && Route.overview.sectionTitle == "Overview", "Time inherited the usage heading")
-        try expect(ProductInfo.allCases == [.updates, .changes, .licenses, .settings],
+        try expect(ProductInfo.allCases == [.about, .updates, .changes, .licenses, .settings],
                    "The application menu changed order")
         for language in AppLanguage.allCases {
             let item = ProductInfo.settings.menuItem(lang: language, action: NSSelectorFromString("showInfo:"))
@@ -187,6 +195,8 @@ import AppKit
                    "New replies hid the reading position or another agent inherited it")
         reopened.didFail(CocoaError(.fileReadNoPermission))
         try expect(reopened.reading.anchor == anchor, "A failed refresh should keep the bookmark")
+        SessionTranscriptState.retain(sessions: [:])
+        try expect(SessionTranscriptState(sessionID: codex.id).entry == nil, "Removed sources must release cached transcripts")
         reopened.didRead(messages.filter { $0.id != 66 })
         try expect(reopened.reading.anchor == nil && reopened.reading.expanded, "Restoration targeted a missing message")
 

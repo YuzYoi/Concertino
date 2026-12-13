@@ -6,6 +6,76 @@ import os
 #endif
 
 enum IPMeasurementChecks {
+    @MainActor static func timing() async throws {
+        func measured(_ times: [Int]) -> SiteReport {
+            SiteReport(samples: times.map { HTTPReading(milliseconds: $0, status: 200) })
+        }
+        let slowStart = measured([553, 55, 64, 52])
+        try expect(slowStart.first == 553 && slowStart.reading?.milliseconds == 55 &&
+                   slowStart.finding == .firstRequest && slowStart.variation == 11,
+                   "Do not hide a slow first response or mix it into the follow-up median")
+        try expect(slowStart.firstPhases.dns == nil && slowStart.firstPhases.tls == nil,
+                   "Unreported phases must stay unknown")
+        try expect(SiteReport(samples: slowStart.samples, firstPhases: .init(dns: 325)).dominantStage == .dns &&
+                   SiteReport(samples: slowStart.samples, firstPhases: .init(dns: 225, tls: 235)).dominantStage == nil &&
+                   SiteReport(samples: slowStart.samples, firstPhases: .init(tls: 301, reused: true)).dominantStage == nil,
+                   "Do not guess which stage dominated when there is no majority or when the connection was reused")
+        try expect(measured([150, 71, 800, 75]).finding == .variable &&
+                   measured([50, 1100, 1100, 1100]).finding == .slow &&
+                   measured([59, 51, 55, 53]).finding == .normal && measured([44, 98]).reading == nil,
+                   "Unstable, slow, normal and partial samples must not be conflated")
+        let rejected = SiteReport(samples: [HTTPReading(milliseconds: 30, status: 200), HTTPReading(milliseconds: 8, status: 403)])
+        try expect(rejected.finding == .failed && rejected.reading?.status == 403 && rejected.variation == nil,
+                   "Keep HTTP failures distinct from latency")
+        let failures: [(URLError.Code, SiteFailure)] = [(.cannotFindHost, .lookup), (.timedOut, .timeout),
+              (.cannotConnectToHost, .connection), (.secureConnectionFailed, .tls), (.notConnectedToInternet, .offline)]
+        for (code, cause) in failures {
+            try expect(SiteFailure(URLError(code)) == cause, "Incorrect transport failure classification")
+        }
+        let commonDNS = SiteReport(samples: [], failure: .lookup)
+        var reports = ["a": commonDNS, "b": commonDNS, "c": rejected, "d": rejected, "e": rejected]
+        try expect(SiteDiagnosis.shared(in: reports) == nil, "HTTP rejections are not evidence of a shared network fault")
+        reports["c"] = commonDNS
+        try expect(SiteDiagnosis.shared(in: reports) == .dns, "Missing a joint DNS issue")
+        let setup = SiteReport(samples: slowStart.samples, firstPhases: .init(tls: 325))
+        reports = ["a": setup, "b": setup, "c": setup, "d": slowStart]
+        try expect(SiteDiagnosis.shared(in: reports) == .setup(.tls) && SiteDiagnosis.shared(in: ["a": setup, "b": setup]) == nil,
+                   "Only summarize consistent first-request bottlenecks across multiple sites")
+        let load = Responsiveness(measuredAt: Date(), ipv4: 16, ipv6: nil, before: [54, 55, 56, 50, 60],
+                                  downloading: [56, 60, 64], between: [51, 55, 58],
+                                  uploading: [400, 410, 420], after: [52, 55, 58])
+        func impact(_ base: Int, _ samples: [Int], after: Int? = nil) -> Responsiveness.Impact {
+            Responsiveness.Measurement(before: Array(repeating: base, count: 3), during: samples,
+                                       after: Array(repeating: after ?? base, count: 3)).impact
+        }
+        try expect(load.download.impact == .similar && load.upload.impact == .elevated &&
+                   load.download.milliseconds == 60 && load.upload.milliseconds == 410 &&
+                   impact(55, [500]) == .inconclusive && impact(55, []) == .inconclusive,
+                   "Missing or sparse load samples must not suggest an improvement")
+        try expect(impact(450, [674, 674]) == .similar && impact(450, [675, 675]) == .elevated &&
+                   impact(55, [154, 154]) == .similar && impact(55, [155, 155]) == .elevated,
+                   "Require both absolute and relative increases on slow and fast connections")
+        try expect(impact(55, [50, 600]) == .unstable && impact(55, [175, 180, 54]) == .elevated &&
+                   impact(55, [200, 215, 220], after: 208) == .unstable &&
+                   impact(55, [56, 55, 56, 590]) == .similar &&
+                   Responsiveness.Measurement(before: [55, 55, 56], during: [310, 350], after: []).impact == .inconclusive &&
+                   Responsiveness.Measurement(before: [10, 180, 350], during: [470, 480], after: [178, 179, 180]).impact == .unstable,
+                   "Require agreement across samples and a stable return to idle")
+        let blocked = NetworkDiagnostics.probeConfiguration()
+        blocked.protocolClasses = [UnavailableExit.self]
+        let noBaseline = try await Responsiveness.check(configuration: blocked)
+        try expect(noBaseline.idle == nil && noBaseline.ipv6 == nil && noBaseline.upload.milliseconds == nil,
+                   "Do not send test payloads without a baseline")
+        let model = IPMeasurements()
+        blocked.protocolClasses = [PendingOverview.self]
+        model.testLoad(configuration: blocked)
+        let pending = model.loadTest
+        model.cancelLoad()
+        await pending?.value
+        try expect(pending != nil && model.loadTest == nil && model.responsiveness == nil,
+                   "A cancelled transfer published an invalid result")
+    }
+
     @MainActor static func exitFreshness() async throws {
         let overview = OverviewIPv4()
         func automatic(_ type: URLProtocol.Type, revision: Int = 0) async {

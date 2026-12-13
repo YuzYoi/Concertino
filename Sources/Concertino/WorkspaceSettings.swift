@@ -37,9 +37,6 @@ struct LayoutSettings: View {
                     }
                 }.frame(minHeight: 26)
             }
-            Divider()
-            Text(lang.text("Hiding an item keeps its data. Manage scanning in Data sources."))
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -70,10 +67,6 @@ struct SourceSettings: View {
                     AgentIcon(agent: agent, size: 16)
                 }
             }
-            Text(lang.text("Turning off scans leaves MCP settings unchanged."))
-                .font(.callout).foregroundStyle(.secondary)
-                .lineSpacing(2).fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 4)
             let apps = PersonalApp.allCases.filter {
                 store.workspace.recordedApps.contains($0) || monitor.history[$0] != nil || $0.installation != nil
             }
@@ -152,22 +145,22 @@ struct VPNSourcePicker: View {
                 }
                 .menuStyle(.button).buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).menuIndicator(.hidden)
                 .accessibilityLabel(lang.text("App traffic")).accessibilityValue(title(store.workspace.vpn.source))
+                .help(lang.text(sourceHint))
             }
-            switch store.workspace.vpn.source {
-            case .automatic: note("Use Clash Verge when available. Otherwise show macOS network status.")
-            case .system: note("Show macOS network status without querying a proxy for app traffic.")
-            case .mihomo:
+            if store.workspace.vpn.source == .mihomo {
                 TextField("/path/to/mihomo.sock", text: $store.workspace.vpn.socket)
                     .textFieldStyle(.roundedBorder).accessibilityLabel(lang.text("Local socket path"))
-                note("Enter a local Mihomo Unix socket path. URLs and access tokens are not supported.")
             }
         }
     }
 
     private func title(_ source: VPNSource) -> String { source == .mihomo ? "Mihomo" : lang.text(source.rawValue) }
 
-    private func note(_ key: String) -> some View {
-        Text(lang.text(key)).font(.callout).foregroundStyle(.secondary)
-            .lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+    private var sourceHint: String {
+        switch store.workspace.vpn.source {
+        case .automatic: "Use Clash Verge when available. Otherwise show macOS network status."
+        case .system: "Show macOS network status without querying a proxy for app traffic."
+        case .mihomo: "Local Mihomo Unix socket path"
+        }
     }
 }

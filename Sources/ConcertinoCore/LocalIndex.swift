@@ -138,7 +138,7 @@ public actor LocalIndex {
         for agent in Agent.allCases where agents.contains(agent) {
             guard let index = indexes[agent] else { continue }
             for path in index.registered { registered[path, default: []].insert(agent) }
-            var profile = Profile(), seen: Set<String> = [], priced: Set<String> = []
+            var profile = Profile(), seen: Set<String> = [], priced: [String: Int] = [:]
             profile.available = index.available
             profile.usageIndexIncomplete = index.usageIndexIncomplete
             profile.issues = index.issues
@@ -148,6 +148,7 @@ public actor LocalIndex {
             var breakdown = TokenBreakdown()
             var modelTokens: [String: Int] = [:]
             var hourlyTokens = Array(repeating: 0, count: 24)
+            var previousHour: (range: DateInterval, hour: Int)?
             let records = await readings(index.sessions[...]) { session, lastWrite in
                 if lastWrite >= priceWindow.lowerBound { return .usage }
                 return agent == .antigravity && session.updated >= historyStart ? .creation : nil
@@ -182,17 +183,34 @@ public actor LocalIndex {
                     }
                     if inPriceWindow, let meter = entry.meter {
                         var sessionTotal = 0, sessionTurns = 0
+                        let sessionID = session.id
                         for event in meter.events where priceWindow.contains(event.date) {
                             // Copies can straddle the weekly cutoff. Deduplicate each window independently.
-                            if event.requestID.map({ priced.insert($0).inserted }) ?? true {
-                                profile.apiEstimate.add(event)
+                            var reading = SessionTokenReading(sessionID: sessionID, date: event.date, tokens: event.tokens)
+                            if let key = event.requestID, let slot = priced[key] {
+                                // If a duplicate spans the seven-day boundary, show the same
+                                // session as the weekly usage view without counting both copies.
+                                if event.date >= since && profile.readings[slot].date < since {
+                                    reading.dollars = profile.readings[slot].dollars
+                                    profile.readings[slot] = reading
+                                }
+                            } else {
+                                if let key = event.requestID { priced[key] = profile.readings.count }
+                                reading.dollars = profile.apiEstimate.add(event)
+                                profile.readings.append(reading)
                             }
                             guard event.date >= since else { continue }
                             if let key = event.requestID, !seen.insert(key).inserted { continue }
                             combined.events.append(event)
                             sessionTotal += event.tokens
                             sessionTurns += 1
-                            let hour = calendar.component(.hour, from: event.date)
+                            let hour: Int
+                            if let cached = previousHour, event.date >= cached.range.start, event.date < cached.range.end {
+                                hour = cached.hour
+                            } else {
+                                hour = calendar.component(.hour, from: event.date)
+                                previousHour = calendar.dateInterval(of: .hour, for: event.date).map { ($0, hour) }
+                            }
                             if hourlyTokens.indices.contains(hour) { hourlyTokens[hour] += event.tokens }
                             if let i = event.inputTokens, let c = event.cachedTokens, let o = event.outputTokens {
                                 breakdown.input += i
@@ -227,6 +245,7 @@ public actor LocalIndex {
             profile.breakdown = breakdown
             profile.modelTokens = modelTokens
             profile.hourlyTokens = hourlyTokens
+            profile.usageSchedule = UsageSchedule(profile: profile, through: now, calendar: calendar)
             library.profiles[agent] = profile
         }
         cache = cache.filter { retained.contains($0.key) }

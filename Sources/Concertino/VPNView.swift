@@ -3,6 +3,7 @@ import ConcertinoCore
 
 struct NetworkVPNView: View {
     @Environment(\.appLanguage) private var lang
+    let advisor: RouteAdvisor
     let preferences: VPNPreferences
     let visible: Bool
     let revision: Int
@@ -21,11 +22,15 @@ struct NetworkVPNView: View {
             SectionCard {
                 VStack(alignment: .leading, spacing: 12) {
                     statusRow("System VPN", status?.vpnLabel(in: lang))
+                        .help(lang.text("macOS may omit app-managed tunnels."))
                     Divider()
                     statusRow("System proxy", status?.proxyLabel(in: lang))
-                    Text(lang.text("Some apps manage their own tunnels and may not appear in macOS."))
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
+            }
+            if preferences.source != .system {
+                SectionCard { RouteAdvisorView(advisor: advisor, preferences: preferences) }
+                    .onDisappear { advisor.cancelRead() }
+                    .onChange(of: visible) { _, active in if !active { advisor.cancelRead() } }
             }
             SectionCard {
                 VPNSourcePicker()

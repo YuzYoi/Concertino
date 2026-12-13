@@ -259,11 +259,9 @@ struct IPAddressBlock: View {
 }
 
 @MainActor @Observable final class IPMeasurements {
-    struct SiteCheck { let reading: HTTPReading? }
-
     private enum Reading {
         case address([IPObservation])
-        case response(String, HTTPReading?)
+        case response(String, SiteReport)
     }
 
     // Publish progress while keeping the previous complete set intact for cancellation.
@@ -272,7 +270,7 @@ struct IPAddressBlock: View {
         var addressVerifiedAt: Date?
         var addressCheckFailed = false
         var language: AppLanguage?
-        var sites: [String: SiteCheck] = [:]
+        var sites: [String: SiteReport] = [:]
         var sitesCheckedAt: Date?
     }
     private var lastResults = Results()
@@ -281,10 +279,37 @@ struct IPAddressBlock: View {
     var addresses: [IPObservation]? { results.addresses }
     var addressVerifiedAt: Date? { results.addressVerifiedAt }
     var addressCheckFailed: Bool { results.addressCheckFailed }
-    var sites: [String: SiteCheck] { results.sites }
+    var sites: [String: SiteReport] { results.sites }
     var sitesCheckedAt: Date? { results.sitesCheckedAt }
     private let intelligence = IPQualityService()
     private(set) var quality: [String: IPQuality] = [:]
+    private(set) var journal = NetworkJournal()
+    private(set) var responsiveness: Responsiveness?
+    private(set) var loadTest: Task<Void, Never>?
+    private var loadGeneration = 0
+
+    func cancelLoad() {
+        loadGeneration &+= 1
+        loadTest?.cancel()
+        loadTest = nil
+    }
+
+    func testLoad(configuration: URLSessionConfiguration = NetworkDiagnostics.probeConfiguration()) {
+        guard loadTest == nil, !checking else { return }
+        let generation = loadGeneration
+        loadTest = Task {
+            let result = try? await Responsiveness.check(configuration: configuration)
+            guard !Task.isCancelled, generation == loadGeneration else { return }
+            self.responsiveness = result
+            if let result {
+                let down = result.download.impact == .elevated
+                let up = result.upload.impact == .elevated
+                if down || up { journal.add(.load(down: down, up: up), at: result.measuredAt) }
+            }
+            self.loadTest = nil
+        }
+    }
+
     private var measurementGeneration = 0
     private var completedGeneration: Int?
     private var lastRevision = 0
@@ -322,6 +347,7 @@ struct IPAddressBlock: View {
 
     func measure(using session: URLSession = NetworkDiagnostics.session(), language: AppLanguage = .english,
                  revision: Int = 0) async {
+        cancelLoad()
         lastRevision = revision
         measurementGeneration &+= 1
         let generation = measurementGeneration
@@ -345,7 +371,7 @@ struct IPAddressBlock: View {
                     // Keep each site's warmed connection for its three samples, then release it.
                     let probe = URLSession(configuration: session.configuration)
                     defer { probe.invalidateAndCancel() }
-                    return .response(site.id, await NetworkDiagnostics.responseTime(site.url, using: probe))
+                    return .response(site.id, await NetworkDiagnostics.siteReport(site.url, using: probe))
                 }
             }
             // Keep the Mac's own request queue out of the timing as much as possible.
@@ -364,14 +390,19 @@ struct IPAddressBlock: View {
                         pendingResults?.addresses = []
                     }
                 case let .response(id, reading):
-                    pendingResults?.sites[id] = SiteCheck(reading: reading)
+                    pendingResults?.sites[id] = reading
                     scheduleNextSite()
                 }
             }
         }
         // Finish the latency samples before fetching threat feeds on the same connection.
         guard !Task.isCancelled, measurementGeneration == generation, var completed = pendingResults else { return }
-        completed.sitesCheckedAt = Date()
+        let checkedAt = Date()
+        completed.sitesCheckedAt = checkedAt
+        journal.record(completed.sites, at: checkedAt)
+        if lastResults.addresses?.map(\.ip) != completed.addresses?.map(\.ip) || completed.addressCheckFailed {
+            responsiveness = nil
+        }
         lastResults = completed
         pendingResults = nil
         guard !verifiedExits.isEmpty else { return }
@@ -470,7 +501,7 @@ struct NetworkIPView: View {
                     .frame(maxWidth: .infinity, alignment: .top)
 
                     SectionCard {
-                        responseTimesCard(twoColumns: false, showBars: true)
+                        ResponseBoard(sites: measurements.sites, checkedAt: measurements.sitesCheckedAt, twoColumns: false)
                     }
                     .frame(width: min(max(340, availableWidth * 0.44), 560), alignment: .top)
                 }
@@ -480,13 +511,27 @@ struct NetworkIPView: View {
                                    selectedIP: $selectedIP, equalColumns: equalColumns, lastAddressCheck: measurements.addressStatus(in: lang))
                 }
                 SectionCard {
-                    responseTimesCard(twoColumns: equalColumns, showBars: !equalColumns)
+                    ResponseBoard(sites: measurements.sites, checkedAt: measurements.sitesCheckedAt, twoColumns: equalColumns)
+                }
+            }
+            SectionCard {
+                ResponsivenessCard(report: measurements.responsiveness, running: measurements.loadTest != nil,
+                                   checking: measurements.checking) {
+                    if measurements.loadTest != nil { measurements.cancelLoad() }
+                    else { measurements.testLoad() }
                 }
             }
         }
+        .onDisappear { measurements.cancelLoad() }
+        .onChange(of: visible) { _, visible in if !visible { measurements.cancelLoad() } }
         .task(id: visible ? revision : -1) {
             guard visible else { return }
             while !Task.isCancelled {
+                // A scheduled refresh must not abort a measurement the user just started.
+                while let transfer = measurements.loadTest {
+                    await transfer.value
+                    guard !Task.isCancelled else { return }
+                }
                 if measurements.needsMeasurement(revision: revision) {
                     await measurements.measure(language: lang, revision: revision)
                     guard !Task.isCancelled else { return }
@@ -498,43 +543,5 @@ struct NetworkIPView: View {
             guard visible, !measurements.checking, measurements.needsPlaceLocalization(for: lang) else { return }
             await measurements.localizePlaces(for: lang)
         }
-    }
-
-    private func responseTimesCard(twoColumns: Bool, showBars: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(lang.text("HTTPS response time")).font(AppTypography.sectionTitle)
-                    .help(lang.text("Warms up once, then shows the median of three HTTPS HEAD response times."))
-                Spacer(minLength: 6)
-                if let summary = measurements.latencySummary {
-                    Text(lang.text("Median %@ ms · %@/%@ fast", String(summary.median), String(summary.fast), String(summary.total)))
-                        .font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
-                }
-            }
-            .frame(minHeight: DetailLayout.networkControlSize)
-            if twoColumns {
-                let all = NetworkDiagnostics.sites
-                let split = (all.count + 1) / 2
-                HStack(alignment: .top, spacing: 24) {
-                    siteGrid(Array(all.prefix(split)), showBars: showBars)
-                    siteGrid(Array(all.dropFirst(split)), showBars: showBars)
-                }
-            } else {
-                siteGrid(NetworkDiagnostics.sites, showBars: showBars)
-            }
-            if let checked = measurements.sitesCheckedAt {
-                Text(lang.text("Last checked %@", lang.timestamp(checked))).font(.subheadline).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func siteGrid(_ sites: [NetworkSite], showBars: Bool) -> some View {
-        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
-            ForEach(sites) { site in
-                let check = measurements.sites[site.id]
-                WebsiteResponseRow(site: site, reading: check?.reading, finished: check != nil, showBar: showBars)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

@@ -48,8 +48,19 @@ struct ReplyReference {
 
     var token: String { "v1/\(sessionID)/\(step.map(String.init) ?? "-")/\(length)/\(fingerprint)" }
 
+    private static let hex = Array("0123456789abcdef".utf8)
+
     static func hash(_ content: String) -> String {
-        SHA256.hash(data: Data(content.utf8)).map { String(format: "%02x", $0) }.joined()
+        let digest = SHA256.hash(data: Data(content.utf8))
+        return String(unsafeUninitializedCapacity: SHA256.Digest.byteCount * 2) { bytes in
+            var index = 0
+            for byte in digest {
+                bytes[index] = hex[Int(byte >> 4)]
+                bytes[index + 1] = hex[Int(byte & 15)]
+                index += 2
+            }
+            return index
+        }
     }
 
     func index(in messages: [Message]) -> Int? {

@@ -42,6 +42,7 @@ test-workflow: app
 	python3 -B Tests/WorkflowChecks.py "$(APP)"
 
 test-app-state: $(APP_CHECK_DIR)/ConcertinoAppChecks
+	cp -R Sources/Concertino/Localization/*.lproj $(APP_CHECK_DIR)/
 	$(APP_CHECK_DIR)/ConcertinoAppChecks
 
 $(APP_CHECK_DIR)/libConcertinoCore.a: $(wildcard Sources/ConcertinoCore/*.swift) $(wildcard Sources/CTOML/include/*) Makefile

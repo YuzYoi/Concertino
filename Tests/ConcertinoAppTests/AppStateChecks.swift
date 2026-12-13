@@ -52,6 +52,12 @@ func expect(_ condition: Bool, _ message: String) throws {
             print("Passed: missing or stalled VPS samples stop motion and reset both baselines")
             try await VPSTrafficChecks.changedAlias()
             print("Passed: SSH alias changes invalidate previously matched VPS application routes")
+            try InsightChecks.run()
+            print("Passed: session timeline, path grouping, DST, source isolation, partial weeks and drill-down")
+            try await RouteChecks.run()
+            print("Passed: read-only comparisons, opt-in switching, verification, rollback and transfer advice")
+            try await IPMeasurementChecks.timing()
+            print("Passed: first response, jitter, classified failures and cancelled load tests")
             try await IPMeasurementChecks.exitFreshness()
             print("Passed: exit verification, website probes and recovery")
         } catch {
@@ -64,6 +70,9 @@ func expect(_ condition: Bool, _ message: String) throws {
 import XCTest
 
 final class AppStateTests: XCTestCase {
+    @MainActor func testInsights() throws { try InsightChecks.run() }
+    @MainActor func testRouteAdvisor() async throws { try await RouteChecks.run() }
+    @MainActor func testSiteTiming() async throws { try await IPMeasurementChecks.timing() }
     func testUpdates() throws { try checkUpdates() }
     @MainActor func testWorkspace() async throws { try await WorkspaceChecks.run() }
     @MainActor func testMenuReopen() throws { try UsageChecks.menuReopen() }

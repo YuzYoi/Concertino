@@ -274,7 +274,7 @@ struct ProfileView: View {
                         ForEach(projects, id: \.key) { bucket, tokens in
                             let project = bucket.path.flatMap { store.projectsByPath[$0] }
                             let name = bucket.path.map(store.projectLabel(for:))
-                                ?? lang.text(bucket == .chats ? "Chats" : "Unidentified")
+                                ?? lang.text(bucket == .chats ? "Standalone" : "Unidentified")
                             Button {
                                 if bucket == .chats { store.select(.chats, recordHistory: true) }
                                 else if let project { store.select(.project(project.path), recordHistory: true) }
@@ -295,7 +295,7 @@ struct ProfileView: View {
 
     private func sessionUsageRow(_ session: Session, summary: SessionUsageSummary?, total: Int) -> some View {
         let title = session.title == "Untitled session" ? lang.text("Untitled session") : session.title
-        let project = session.roots.first.map(store.projectLabel(for:)) ?? lang.text(session.isProjectless ? "Chats" : "Unidentified")
+        let project = session.roots.first.map(store.projectLabel(for:)) ?? lang.text(session.isProjectless ? "Standalone" : "Unidentified")
         let linked = summary == nil && !store.linked(to: session).isEmpty
         let turns = summary.map { lang.text($0.turns == 1 ? "%@ turn" : "%@ turns", lang.number($0.turns)) }
         let detail = [project, turns, linked ? lang.text("Linked") : nil].compactMap { $0 }.joined(separator: " · ")
@@ -592,7 +592,7 @@ struct ProfileView: View {
             Text(lang.text(label)).font(.subheadline).foregroundStyle(.secondary)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(verbatim: reading.compact(in: lang, includeUnit: reading.lowerBound))
-                    .font(.system(size: reading.lowerBound ? 20 : 26, weight: .semibold, design: .rounded))
+                    .font(AppTypography.total(reading.lowerBound ? 20 : 26))
                     .monospacedDigit().lineLimit(1).allowsTightening(true)
                     .minimumScaleFactor(reading.lowerBound ? 0.55 : 0.65)
                 if !reading.lowerBound {

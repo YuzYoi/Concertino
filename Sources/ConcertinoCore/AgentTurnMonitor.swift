@@ -79,10 +79,11 @@ public enum AgentTurnMonitor {
         let uuid: String?
     }
 
-    public static func snapshot(supportDirectory: URL? = nil, now: Date = Date(), limit: Int = 8) -> [AgentLoopRecord] {
+    public static func snapshot(supportDirectory: URL? = nil, now: Date = Date(), limit: Int = 8,
+                                since: Date? = nil) -> [AgentLoopRecord] {
         let base = supportDirectory ?? SessionLinks.supportDirectory
         let fm = FileManager.default
-        let cutoff = now.addingTimeInterval(-24 * 3600)
+        let cutoff = since ?? now.addingTimeInterval(-24 * 3600)
 
         typealias Candidate = (direction: AgentLoopRecord.Direction, owner: String, request: String, job: URL, started: Date, modified: Date, running: Bool)
         var activeCandidates: [Candidate] = []
@@ -99,6 +100,7 @@ public enum AgentTurnMonitor {
                 guard UUID(uuidString: owner) != nil,
                       let jobs = try? fm.contentsOfDirectory(at: ownerURL, includingPropertiesForKeys: [.contentModificationDateKey, .isDirectoryKey], options: .skipsHiddenFiles) else { continue }
                 for job in jobs {
+                    if Task.isCancelled { return [] }
                     let request = job.lastPathComponent
                     guard UUID(uuidString: request) != nil else { continue }
                     let values = try? job.resourceValues(forKeys: [.contentModificationDateKey, .isDirectoryKey])
@@ -135,6 +137,7 @@ public enum AgentTurnMonitor {
         // Bound reads separately so a burst of completed turns cannot hide a pending retry.
         let budget = max(limit * 3, 24)
         for item in pendingCandidates.prefix(budget) + finishedCandidates.prefix(budget) {
+            if Task.isCancelled { return [] }
             if let record = readRecord(direction: item.direction, owner: item.owner, request: item.request,
                                        job: item.job, startedAt: item.started, updatedAt: item.modified, running: item.running) {
                 if record.phase.isActive { activeRecords.append(record) }

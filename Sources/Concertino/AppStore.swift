@@ -3,7 +3,7 @@ import SwiftUI
 import ConcertinoCore
 
 enum Route: Hashable {
-    case overview, appActivity
+    case overview, appActivity, insights
     case profile(Agent)
     case project(String)
     case chats
@@ -13,9 +13,10 @@ enum Route: Hashable {
         switch self {
         case .overview: "Overview"
         case .appActivity: "Time"
+        case .insights: "Insights"
         case .profile: "Usage"
         case .project: "Projects"
-        case .chats: "Sessions"
+        case .chats: "Standalone"
         case .ip, .vpn, .vps: "Network"
         }
     }
@@ -57,7 +58,27 @@ final class AppStore: ObservableObject {
     private(set) var duplicateProjectNames: Set<String> = []
     private(set) var linkedSessionsByID: [String: [IndexedSessionPair]] = [:]
     private(set) var resolvedPairs: [IndexedSessionPair] = []
+    private struct ListKey: Hashable {
+        let route: Route
+        let overview: Bool
+    }
+    private struct CachedList {
+        let criteria: SessionFilter
+        let query: String
+        let locale: Locale
+        let list: SessionList
+    }
+    private var lists: [ListKey: CachedList] = [:]
+    private var lastSearch: (query: String, locale: Locale, rows: [Session])?
     @Published var route: Route? = .overview
+    @Published var insightTab: InsightTab = .timeline
+    @Published var insightDay: Date?
+    @Published var insightProject: UsageProject?
+    @Published var insightFilter: TimelineFilter = .all
+    private(set) var libraryRevision = 0
+    private(set) var historyReader = SessionHistory()
+    var recentInsights: Insights?
+    var pendingInsightReply: SessionReply?
     @Published var sessionFilters: [Route: SessionFilter] = [:]
     @Published var sessionSearches: [Route: String] = [:]
     @Published var selectedSessions: [Route: String] = [:]
@@ -108,7 +129,7 @@ final class AppStore: ObservableObject {
             if workspace.disabledAgents != oldValue.disabledAgents { changeSources() }
         }
     }
-    private var sourceGeneration = 0
+    private(set) var sourceGeneration = 0
     @Published var language: AppLanguage
     @Published private(set) var pairs: Set<SessionPair> = []
     private let savedAntigravityQuotas: [Quota]
@@ -204,6 +225,11 @@ final class AppStore: ObservableObject {
 
     private func changeSources() {
         sourceGeneration += 1
+        insightProject = nil
+        insightFilter = .all
+        insightDay = nil
+        pendingInsightReply = nil
+        historyReader = SessionHistory()
         quotaTrends = QuotaTrends()
         activityTasks.values.forEach { $0.cancel() }
         activityTasks.removeAll()
@@ -224,7 +250,7 @@ final class AppStore: ObservableObject {
             lastQuotaAttempt = nil
             lastQuotaSuccess = nil
         }
-        if !trail.isEmpty || route == .chats { setRoute(.overview) }
+        if !trail.isEmpty || route == .chats || route == .insights { setRoute(.overview) }
         if case .profile(let agent) = route, workspace.disabledAgents.contains(agent) { setRoute(.overview) }
         if case .project = route { setRoute(.overview) }
         routeHistory.removeAll()
@@ -234,11 +260,17 @@ final class AppStore: ObservableObject {
     }
 
     private func rebuildLibraryCaches() {
+        // A rescan can replace transcripts without changing session IDs or timestamps.
+        libraryRevision &+= 1
+        recentInsights = nil
+        lists.removeAll(keepingCapacity: true)
+        lastSearch = nil
         if let profile = library.profiles[.codex], !workspace.disabledAgents.contains(.codex) {
             quotaTrends.record(profile.quotas, for: .codex)
         }
         combinedUsage = CombinedUsage(library, agents: detectedAgents)
         sessionsByID = Dictionary(library.sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        SessionTranscriptState.retain(sessions: sessionsByID)
         projectsByPath = Dictionary(library.projects.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         var byAgent: [Agent: [Project]] = [:]
         var recent: [Agent: [Session]] = [:]
@@ -506,6 +538,7 @@ final class AppStore: ObservableObject {
     }
 
     private func setRoute(_ new: Route?, recordHistory: Bool = false) {
+        pendingInsightReply = nil
         pendingID = nil
         navigationDirection = .lateral
         if recordHistory, let current = route, current != new {
@@ -589,6 +622,7 @@ final class AppStore: ObservableObject {
     }
 
     func show(_ session: Session, fromProfile: Bool = false) {
+        pendingInsightReply = nil
         pendingID = nil
         if trail.isEmpty {
             profileSessionID = fromProfile ? session.id : nil
@@ -681,6 +715,15 @@ final class AppStore: ObservableObject {
         }
     }
 
+    func searchSessions(_ query: String) -> [Session] {
+        guard !query.isEmpty else { return [] }
+        let locale = Locale.current
+        if let lastSearch, lastSearch.query == query, lastSearch.locale == locale { return lastSearch.rows }
+        let rows = library.searchSessions(query)
+        lastSearch = (query, locale, rows)
+        return rows
+    }
+
     func sessionList(for route: Route, overview: Bool = false) -> SessionList {
         var list = SessionList()
         let project: Project?
@@ -696,6 +739,9 @@ final class AppStore: ObservableObject {
         // Searches and filters belong to the list, not the project's Overview tile.
         let criteria = overview ? SessionFilter() : sessionFilter(for: route)
         let query = overview ? "" : listQuery(for: route)
+        let key = ListKey(route: route, overview: overview)
+        let locale = Locale.current
+        if let hit = lists[key], hit.query == query, hit.criteria == criteria, hit.locale == locale { return hit.list }
         for s in project?.sessions ?? library.sessions where project != nil || s.isProjectless {
             list.total += 1
             guard query.isEmpty || s.title.localizedCaseInsensitiveContains(query)
@@ -703,6 +749,9 @@ final class AppStore: ObservableObject {
             list.matching += 1
             if criteria.matches(s) { list.rows.append(s) }
         }
+        // One result per list and mode, replaced on edits and invalidated on every library refresh.
+        if lists.count >= 32, lists[key] == nil, let evicted = lists.keys.first { lists.removeValue(forKey: evicted) }
+        lists[key] = CachedList(criteria: criteria, query: query, locale: locale, list: list)
         return list
     }
 
@@ -769,7 +818,7 @@ final class AppStore: ObservableObject {
         let origin: String
         switch location(of: session) {
         case .project(let path): origin = projectLabel(for: path)
-        case .chats: origin = language.text("Chats")
+        case .chats: origin = language.text("Standalone")
         default: origin = session.agent.name
         }
         return [origin, session.isAntigravityCLI || session.isCodexCLI ? "CLI" : nil,
@@ -799,7 +848,7 @@ final class AppStore: ObservableObject {
         }
     }
 
-    func openInLibrary(_ id: String, rememberRoute: Bool = false) {
+    func openInLibrary(_ id: String, rememberRoute: Bool = false, reply: SessionReply? = nil) {
         guard let session = sessionsByID[id] else {
             alert = Self.missingSession
             return
@@ -810,6 +859,7 @@ final class AppStore: ObservableObject {
         if owner != route || !rememberRoute { select(owner, recordHistory: remember) }
         returnToRouteAfterTrail = remember
         show(session)
+        pendingInsightReply = reply?.sessionID == session.id ? reply : nil
     }
     func copy(_ text: String, feedback: String) {
         NSPasteboard.general.clearContents()
@@ -854,8 +904,11 @@ final class AppStore: ObservableObject {
     }
 
     func forecast(_ quota: Quota, for agent: Agent, at date: Date) -> QuotaForecast {
-        QuotaForecast(quota, at: date, cached: usesCachedQuota(for: agent),
-                      baseline: quotaTrends.baseline(for: quota, agent: agent))
+        guard workspace.enabledAgents.contains(agent) else { return .refresh }
+        let pattern = library.profiles[agent]?.usageSchedule
+        return QuotaForecast(quota, at: date, cached: usesCachedQuota(for: agent),
+                             baseline: quotaTrends.baseline(for: quota, agent: agent),
+                             schedule: pattern?.timeZone == TimeZone.current ? pattern : nil)
     }
 
     func readings(for agent: Agent, at date: Date, in snapshot: Library? = nil) -> [Quota] {

@@ -62,9 +62,14 @@ public struct TokenActivity: Sendable {
 
     mutating func add(_ events: [UsageEvent], seen: inout Set<String>) {
         var earliest = dates[0]
+        var previousDay: DateInterval?
         for event in events where event.date.timeIntervalSince1970 > 0 && event.date <= asOf {
             if let id = event.requestID, !seen.insert(id).inserted { continue }
-            let day = calendar.startOfDay(for: event.date)
+            // Half-open local days preserve exact midnights and DST boundaries.
+            if previousDay.map({ event.date < $0.start || event.date >= $0.end }) != false {
+                previousDay = calendar.dateInterval(of: .day, for: event.date)
+            }
+            let day = previousDay?.start ?? calendar.startOfDay(for: event.date)
             guard day >= earliestVisibleDay else { continue }
             tokens[day, default: 0] += event.tokens
             earliest = min(earliest, day)

@@ -90,6 +90,7 @@ enum QuotaForecast: Equatable {
         let depletion: Date?
         let remainingAtReset: Double
         let provisional: Bool
+        let usesSchedule: Bool
 
         var pace: String {
             if provisional { return "Early estimate" }
@@ -99,7 +100,7 @@ enum QuotaForecast: Equatable {
         }
     }
 
-    init(_ quota: Quota, at now: Date, cached: Bool, baseline: Quota? = nil) {
+    init(_ quota: Quota, at now: Date, cached: Bool, baseline: Quota? = nil, schedule: UsageSchedule? = nil) {
         let weekly = quota.minutes == 10_080
         guard !quota.isLastKnown(at: now, cached: cached),
               weekly || quota.minutes == 300, (0...100).contains(quota.usedPercent),
@@ -122,10 +123,22 @@ enum QuotaForecast: Equatable {
             return
         }
 
-        // Smooth the first few readings toward an even pace. One percentage
-        // point of prior weight fades continuously to zero over the first 5%.
-        let prior = max(0, 1 - elapsedPercent / 5)
-        let longRate = (used + prior) / (elapsed + prior * duration / 100)
+        // Percentages come exclusively from the provider. Reweight the time
+        // axis by this agent's observed hours, never by the size of a request.
+        let windowStart = reset.addingTimeInterval(-duration)
+        let axis = schedule.flatMap { $0.exposure(from: windowStart, to: reset) == nil ? nil : $0 }
+        func exposure(_ from: Date, _ to: Date) -> Double {
+            axis?.exposure(from: from, to: to) ?? to.timeIntervalSince(from)
+        }
+        let work = exposure(windowStart, reset)
+        let past = exposure(windowStart, quota.observed)
+        let future = exposure(quota.observed, reset)
+        // An unexpected burst during a normally quiet night isn't evidence
+        // that every future active hour will burn quota at that inflated rate.
+        let basis = max(past, min(elapsed, work * used / 100))
+        let evidence = min(elapsedPercent, 100 * past / work)
+        let prior = max(0, 1 - evidence / 5)
+        let longRate = (used + prior) / (basis + prior * work / 100)
         var recentRate = longRate
         let lookback = QuotaTrends.span(quota.minutes)
         if let start = baseline, start.minutes == quota.minutes, quota.group == start.group,
@@ -133,7 +146,8 @@ enum QuotaForecast: Equatable {
            abs(previousReset.timeIntervalSince(reset)) <= 5, start.usedPercent <= used,
            start.usedPercent >= 0, (lookback...2 * lookback).contains(quota.observed.timeIntervalSince(start.observed)),
            reset.timeIntervalSince(start.observed) <= duration + 5 {
-            let span = quota.observed.timeIntervalSince(start.observed)
+            let startDate = max(windowStart, start.observed)
+            let span = max(exposure(startDate, quota.observed), quota.observed.timeIntervalSince(startDate) * 0.25)
             let change = used - start.usedPercent
             // A rounded 0 / 1 step on a quiet account should barely move a long forecast.
             let weight = 0.6 * min(1, max(change, longRate * span) / 2)
@@ -141,23 +155,27 @@ enum QuotaForecast: Equatable {
         }
         // A burst can affect the next hour (five-hour window) or three hours
         // (weekly). Beyond that, use the whole-window pace again.
-        let horizon = min(remaining, 6 * lookback)
+        let horizonEnd = min(reset, quota.observed.addingTimeInterval(6 * lookback))
+        let horizon = exposure(quota.observed, horizonEnd)
         let nearUse = recentRate * horizon
-        let projectedUse = nearUse + longRate * (remaining - horizon)
+        let projectedUse = nearUse + longRate * max(0, future - horizon)
         var depletion: Date?
         var effectiveRate = projectedUse / remaining
         if projectedUse > quota.remainingPercent + 0.000_001 {
-            let seconds = quota.remainingPercent <= nearUse
+            let untilEmpty = quota.remainingPercent <= nearUse
                 ? quota.remainingPercent / recentRate
                 : horizon + (quota.remainingPercent - nearUse) / longRate
-            depletion = quota.observed.addingTimeInterval(seconds)
-            effectiveRate = quota.remainingPercent / seconds
+            let end = axis?.date(after: quota.observed, exposure: untilEmpty)
+                ?? quota.observed.addingTimeInterval(untilEmpty)
+            guard end > quota.observed, end < reset else { self = .budget(sustainable: sustainable); return }
+            depletion = end
+            effectiveRate = quota.remainingPercent / end.timeIntervalSince(quota.observed)
         }
         if let depletion, depletion <= now { self = .refresh; return }
         // Use the same horizon for the visible pace and the projected outcome.
         self = .projection(Projection(average: effectiveRate * unit, nearTerm: recentRate * unit, sustainable: sustainable,
                                       depletion: depletion, remainingAtReset: max(0, quota.remainingPercent - projectedUse),
-                                      provisional: prior > 0))
+                                      provisional: prior > 0, usesSchedule: axis != nil))
     }
 }
 
@@ -177,19 +195,26 @@ struct QuotaOutlook: View {
                     .font(.callout).foregroundStyle(.primary)
             case .exhausted:
                 Text(lang.text("Quota used up")).foregroundStyle(AppPalette.coral)
-                Text(lang.text("Wait for the reset"))
             case .unused:
                 Text(lang.text("No usage yet"))
+            case .projection(let forecast) where quota.minutes == 10_080 && forecast.provisional && !forecast.usesSchedule:
+                Text(verbatim: rate(forecast.sustainable, limit: true))
+                    .font(.callout).foregroundStyle(.primary)
             case .projection(let forecast):
-                Text(verbatim: lang.text(forecast.pace) + " · " + rate(forecast.average))
-                    .foregroundStyle(forecast.provisional || forecast.depletion == nil ? Color.primary : AppPalette.coral)
+                if forecast.usesSchedule {
+                    Text(lang.text("Based on recent work hours"))
+                } else {
+                    Text(verbatim: lang.text(forecast.pace) + " · " + rate(forecast.average))
+                        .foregroundStyle(forecast.provisional || forecast.depletion == nil ? Color.primary : AppPalette.coral)
+                }
                 if let end = forecast.depletion {
-                    if forecast.provisional {
+                    if forecast.provisional && !forecast.usesSchedule {
                         let left = Duration.seconds(max(60, end.timeIntervalSince(now))).formatted(
                             .units(allowed: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 1).locale(lang.locale))
                         Text(lang.text("About %@ remaining", left))
                     } else {
                         Text(lang.text("May run out %@", timestamp(end))).minimumScaleFactor(0.93)
+                            .foregroundStyle(forecast.provisional ? Color.primary : AppPalette.coral)
                     }
                     Text(verbatim: rate(forecast.sustainable, limit: true))
                 } else if forecast.remainingAtReset < 0.5 {
