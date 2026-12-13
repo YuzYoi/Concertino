@@ -438,8 +438,8 @@
 "App traffic" = "アプリの通信";
 "Automatic" = "自動";
 "System only" = "システムのみ";
-"Use Clash Verge when available. Otherwise show macOS network status." = "Clash Verge が利用可能なときにアプリの通信を表示します。それ以外は macOS のネットワーク状態のみ表示します。";
-"Show macOS network status without querying a proxy for app traffic." = "アプリの通信をプロキシに問い合わせず、macOS のネットワーク状態を表示します。";
+"Use Clash Verge when available. Otherwise show macOS network status." = "Clash Verge が使えない場合は、macOS のネットワーク状態のみ表示します。";
+"Show macOS network status without querying a proxy for app traffic." = "プロキシに問い合わせず、macOS のネットワーク状態のみ表示します。";
 "Local socket path" = "ローカルソケットのパス";
 "Enter a local Mihomo Unix socket path. URLs and access tokens are not supported." = "ローカルの Mihomo の Unix ソケットパスを入力してください。URL とアクセストークンには対応していません。";
 "System VPN" = "システム VPN";
