@@ -50,6 +50,7 @@ enum IPMeasurementChecks {
                        TimingDetail.summary(for: measured([60, 50, 49, 51]), in: lang).isEmpty,
                        "Explain each amber signal without adding clutter to healthy results")
         }
+        try assessSites()
         let commonDNS = SiteReport(samples: [], failure: .lookup)
         var reports = ["a": commonDNS, "b": commonDNS, "c": rejected, "d": rejected, "e": rejected]
         try expect(SiteDiagnosis.shared(in: reports) == nil, "HTTP rejections are not evidence of a shared network fault")
@@ -92,6 +93,66 @@ enum IPMeasurementChecks {
         await pending?.value
         try expect(pending != nil && model.loadTest == nil && model.responsiveness == nil,
                    "A cancelled transfer published an invalid result")
+    }
+
+    @MainActor private static func assessSites() throws {
+        func report(_ ms: Int, noise: Int = 0, proxied: Bool = false) -> SiteReport {
+            SiteReport(samples: [ms, ms - noise, ms, ms + noise].map { HTTPReading(milliseconds: $0, status: 200) },
+                       firstPhases: .init(proxied: proxied))
+        }
+        let denied = SiteReport(samples: [HTTPReading(milliseconds: 72, status: 403)])
+        let offline = SiteReport(samples: [], failure: .offline)
+        let dns = SiteReport(samples: [], failure: .lookup)
+        let cold = SiteReport(samples: [570, 92, 95, 97].map { HTTPReading(milliseconds: $0, status: 200) },
+                              firstPhases: .init(tls: 367))
+        let partial = SiteReport(samples: [HTTPReading(milliseconds: 90, status: 200)])
+        let mixed = SiteCheck(["a": denied, "b": report(60), "c": cold, "d": partial])
+        try expect(mixed.issues == ["a": .http, "c": .setup(.tls)] && mixed.focus?.symptom == .http,
+                   "Do not call an HTTP error a connection failure or diagnose a partial sample")
+        let colors = SiteCheck(["a": report(300), "b": report(299), "c": denied, "d": cold])
+        try expect(colors.attention == ["a", "c", "d"] && SiteCheck(["a": report(360)]).focus == nil,
+                   "Every amber or red light should filter, without storing a moderate latency as a failure")
+        try expect(SiteCheck(["a": dns, "b": dns, "c": dns, "d": offline, "e": denied]).focus ==
+                   .init(symptom: .dns, affected: 3, total: 5), "Shared evidence must outrank an isolated failure")
+        try expect(SiteCheck(["a": report(245)]).focus == nil && SiteCheck([:]).focus == nil,
+                   "The healthy and loading states do not need a warning")
+        for lang in AppLanguage.allCases {
+            let timeout = SiteCheck(["a": SiteReport(samples: [], failure: .timeout), "b": report(80)])
+            try expect(timeout.focus?.label(in: lang, site: "Example", failure: .timeout) ==
+                       "Example · " + lang.text("Timed out"), "Preserve the site's specific failure in the diagnosis")
+            guard let focus = mixed.focus else { throw AppCheckFailure("Missing HTTP diagnosis") }
+            try expect(focus.label(in: lang, site: "Example", status: 403).contains("HTTP 403") &&
+                       focus.label(in: lang).contains("1/4") &&
+                       Set([403, 429, 503].map { focus.guidance(in: lang, status: $0) }).count == 3,
+                       "Avoid treating access controls, rate limiting and service errors as a broken network")
+        }
+
+        func reports(_ items: [SiteReport]) -> [String: SiteReport] {
+            Dictionary(uniqueKeysWithValues: items.enumerated().map { (String($0.offset), $0.element) })
+        }
+        let start = Date()
+        let baseline = Array(repeating: report(150), count: 11)
+        func compare(_ from: [SiteReport], _ to: [SiteReport], age: TimeInterval = 60) -> SiteTrend? {
+            SiteTrend(from: reports(from), at: start, to: reports(to), at: start.addingTimeInterval(age))
+        }
+        let slower = Array(repeating: report(300), count: 8) + [report(160), report(147), report(150)]
+        let up = compare(baseline, slower)
+        try expect(up?.delta == 150 && up?.compared == 11 && up?.agreeing == 8 &&
+                   compare(slower, baseline)?.delta == -150, "Use each common site's median, preserving direction")
+        try expect(compare(slower, Array(baseline.dropLast()) + [offline]) == nil,
+                   "Do not headline a speedup while a previously responding site is failing")
+        let dropped = Array(repeating: report(1300), count: 6) + baseline.suffix(5)
+        let current = Array(repeating: offline, count: 6) + baseline.suffix(5)
+        try expect(compare(Array(dropped), Array(current)) == nil && compare(baseline, slower, age: 901) == nil &&
+                   compare(baseline, slower, age: -2) == nil && compare(baseline, Array(slower.prefix(4))) == nil,
+                   "Stale, incomplete or disappearing slow sites must not manufacture a gain")
+        for unconvincing in [report(249), report(350, proxied: true), report(270, noise: 80)] {
+            try expect(compare(baseline, Array(repeating: unconvincing, count: 11)) == nil,
+                       "Require a substantial change above the observed noise on the same kind of connection")
+        }
+        try expect(compare(Array(repeating: report(1000), count: 11), Array(repeating: report(1240), count: 11)) == nil &&
+                   compare(baseline, Array(repeating: report(300), count: 7) + Array(baseline.prefix(4))) == nil,
+                   "Proportional change and two-thirds agreement are both required")
     }
 
     @MainActor static func exitFreshness() async throws {
@@ -140,10 +201,11 @@ enum IPMeasurementChecks {
                    && WebsiteResponseRow.resultText(times[0], finished: true, language: .english) == "90 ms",
                    "A rejected HTTP request, no response and a pending check must look different")
         let measurements = IPMeasurements()
+        let journal = NetworkJournal()
         func refresh(_ fixture: URLProtocol.Type, revision: Int = 0) async {
             let config = URLSessionConfiguration.ephemeral
             config.protocolClasses = [fixture]
-            await measurements.measure(using: URLSession(configuration: config), revision: revision)
+            await measurements.measure(using: URLSession(configuration: config), revision: revision, journal: journal)
         }
         try expect(measurements.needsMeasurement(revision: 0), "The first visit needs a network reading")
         try expect(measurements.addressStatus(in: .english) == nil, "An untested exit must not show a failure")
@@ -172,6 +234,7 @@ enum IPMeasurementChecks {
         try expect(!measurements.addressCheckFailed && measurements.isFresh(within: 60), "New verified exit remains stale")
 
         let lastCompleted = measurements.sitesCheckedAt
+        let entriesBeforeCancel = journal.entries.map(\.id)
         let pending = Task { await refresh(PartialSites.self) }
         for _ in 0..<200 {
             if measurements.sites.values.contains(where: { $0.reading?.status == 403 }) { break }
@@ -181,6 +244,7 @@ enum IPMeasurementChecks {
         let mixed = measurements.sites.values.contains { $0.reading?.status == 200 }
         pending.cancel()
         await pending.value
+        try expect(journal.entries.map(\.id) == entriesBeforeCancel, "Cancelling a partial check created a false incident")
         try expect(partial && !mixed, "The in-progress network grid mixed new measurements with the previous run")
         try expect(measurements.sitesCheckedAt == lastCompleted && measurements.addresses?.first?.ip == "203.0.113.8"
                    && measurements.sites.count == NetworkDiagnostics.sites.count
@@ -201,18 +265,26 @@ enum IPMeasurementChecks {
         await refresh(FirstExit.self)
         try expect(measurements.quality["203.0.113.7"] != nil && measurements.isFresh(within: 60),
                    "Exit evidence did not recover after returning to the page")
+        await refresh(RejectedSites.self)
+        guard case .check(.sites(let focus, 1)) = journal.entries.last?.kind else {
+            throw AppCheckFailure("No incident recorded for completed HTTP failures")
+        }
+        try expect(focus.symptom == .http && focus.affected == NetworkDiagnostics.sites.count &&
+                   journal.entries.last?.date == measurements.sitesCheckedAt,
+                   "The retained report must match the published check")
     }
 }
 
 private class ExitFixture: URLProtocol, @unchecked Sendable {
     class var address: String? { nil }
+    class var headStatus: Int { 200 }
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         let url = request.url!
         var code = 503, body = Data()
         if request.httpMethod == "HEAD" {
-            code = 200
+            code = Self.headStatus
         } else if url.host == "api-ipv4.ip.sb", let address = Self.address {
             code = 200
             body = Data(#"{"ip":"\#(address)","city":"Tokyo","country_code":"JP"}"#.utf8)
@@ -224,6 +296,7 @@ private class ExitFixture: URLProtocol, @unchecked Sendable {
     }
     override func stopLoading() {}
 }
+private final class RejectedSites: ExitFixture, @unchecked Sendable { override class var headStatus: Int { 429 } }
 private final class FirstExit: ExitFixture, @unchecked Sendable { override class var address: String? { "203.0.113.7" } }
 private final class PendingOverview: ExitFixture, @unchecked Sendable {
     static let started = OSAllocatedUnfairLock(initialState: false)

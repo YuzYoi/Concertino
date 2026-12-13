@@ -40,11 +40,14 @@ enum WorkSummaryChecks {
         try rejects("Wrong agent host") { try save(codex, summary, client: .antigravity) }
         try rejects("Generic topic") { try save(codex, summary, topic: "Update") }
         try rejects("File name as a topic") { try save(codex, summary, topic: "Settings.swift") }
-        let notDone = ["我已确认登录页将在周一更新。", "已確認要修復下載頁的排版。", "测试通过后才会部署。",
+        let notDone = ["请确认是否已完成更新。", "已完成页面设计，但测试未通过。", "已修复侧栏，上传失败。",
+                       "Please confirm whether the bug was fixed.", "Fixed the sidebar but deployment failed.",
+                       "The report is still pending.", "既に修正しましたが、まだ確認できません。", "我已确认登录页将在周一更新。", "已確認要修復下載頁的排版。", "测试通过后才会部署。",
                        "无法确认已完成发布。", "The upload bug is not fixed.", "I did not complete the deployment.",
-                       "テストが成功したら公開します。"]
+                       "テストが成功したら公開します。", "The deployment failed.", "Failed to refresh the index.",
+                       "本次安装失败。", "テストに失敗しました。", "升级仍未通过。"]
         for sentence in notDone + ["Fixed one. Added another.", "Updated a file.\n", "Fixed /tmp/test placement.",
-                         "Updated a file at https://example.org", "I will fix it later.", "稍后我会更新菜单。",
+                         "Updated a file at https://example.org", "已更新/workspace/team/file中的记录。", "I will fix it later.", "稍后我会更新菜单。",
                          "未完成这次检修。", "The migration is not finished.", "Updated the API key.", "Added a note for test@example.org.", "刚才两个安装包是因为临时上传。",
                          "另外几处也已调整。", "已完成并同步至 GitHub，提交为 abc1234。", "Tests passed.",
                          "Changed " + String(repeating: "X", count: 36), "Updated " + String(repeating: "界", count: 200)] {
@@ -85,6 +88,28 @@ enum WorkSummaryChecks {
 
         func excerpt(_ text: String) -> SessionReply? {
             SessionReply(sessionID: id, date: now, text: text)
+        }
+        let noise = ["已修复这个问题。", "我已经更新了。", "完成了这次调整。", "已完成本轮修改。",
+                     "Updated the app.", "Updated the settings.", "已建立一份提交。", "Fixed the issue.", "I fixed everything as requested.", "こちらも修正しました。",
+                     "すべての修正が完了しました。", "已更新相關內容。", "已通过全部 38 项回归测试。", "通过了 17 项测试。",
+                     "All 43 tests passed in 0.32 seconds.", "I verified the build.", "Merged pull request #47.",
+                     "Updated Concertino to Build 15.", "Tests passed on my Mac."]
+        for text in noise {
+            try check(excerpt(text)?.isWeeklyResult != true, "Routine or anonymous outcome: " + text)
+        }
+        let actual = "已修复导出失败时进度条未消失的问题。"
+        try check(excerpt("已更新说明。\n" + actual)?.preview == actual, "Select the specific change, not the preamble")
+        for text in [actual, "已修復側欄收合時訊息位置不一致的問題。", "Fixed missing thumbnails for failed uploads.",
+                     "Fixed a crash when copying a weekly review.", "Fixed lost selection when no projects matched.",
+                     "已修复侧栏收起时，聊天区位置不一致的问题。", "已为项目增加筛选。", "已添加回顾中重复会话的过滤。",
+                     "已整理下个月的复习计划。", "缩短了上传时的等待时间。", "已增加模拟数据。",
+                     "公開ページの表記を修正しました。"] {
+            try check(excerpt(text)?.isWeeklyResult == true, "Lost a fix that describes its symptom: " + text)
+        }
+        for text in ["Example:\n- Fixed the export menu.", "### Next steps\n- Fixed the export menu.",
+                     "计划在周报里写入已完成的任务。", "## 计划\n1. 已修复丢失的数据。", "示例：\n已补齐项目筛选。", "例：\n公開画面を修正しました。",
+                     "- [ ] Fixed the sidebar.", "已修复导出的问题，但仍需核对。", "请验证是否已经完成导出。"] {
+            try check(excerpt(text)?.isWeeklyResult != true, "Promoted an example or open task: " + text)
         }
         let finding = "切换弹窗省略了判定规则。"
         let review = "已直接查看 build/Previews/ 下的全部 8 张离屏截图。\n1. **【高】" + finding + "**"

@@ -100,6 +100,17 @@ struct SourceSettings: View {
             }
             sectionDivider
             VPNSourcePicker()
+            HStack {
+                Text(lang.text("Keep network events for 7 days"))
+                Spacer(minLength: 8)
+                Toggle("", isOn: Binding(
+                    get: { store.networkJournal.saving },
+                    set: { store.networkJournal.setSaving($0) }
+                ))
+                .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                .accessibilityLabel(lang.text("Keep network events for 7 days"))
+            }.frame(minHeight: 30).padding(.top, compact ? 6 : 12)
+            .help(lang.text("Saves up to 48 issues and route changes on this Mac. Turning this off clears the saved history."))
         }
     }
 

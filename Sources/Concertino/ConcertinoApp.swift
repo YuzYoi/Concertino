@@ -6,7 +6,7 @@ import ConcertinoCore
 @main @MainActor
 final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let store = AppStore()
-    private lazy var vps = VPSStore()
+    private lazy var vps = VPSStore(journal: store.networkJournal)
     private var status: NSStatusItem?
     private var usageMenu: UsageMenu?
     private var libraryWindow: NSWindow?
@@ -78,6 +78,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .merge(with: center.publisher(for: .NSSystemTimeZoneDidChange))
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
+                self?.store.networkJournal.prune()
                 self?.store.appActivity.checkpoint()
                 self?.store.refreshLocalRecords()
             }

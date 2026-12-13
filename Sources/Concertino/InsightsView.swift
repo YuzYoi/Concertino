@@ -4,7 +4,6 @@ import ConcertinoCore
 struct InsightsView: View {
     static let symbol = "chart.xyaxis.line"
     @EnvironmentObject private var store: AppStore
-    let measurements: IPMeasurements
     @ObservedObject var vps: VPSStore
     @ViewState private var report: Insights?
     @ViewState private var readingReplies = false
@@ -17,11 +16,11 @@ struct InsightsView: View {
     }
 
     private var network: [NetworkMoment] {
-        var result = measurements.journal.entries + vps.advisor.journal.entries
+        var result = store.networkJournal.entries
         for (index, server) in vps.servers.enumerated() {
             for sample in vps.history[server.id] ?? [] {
                 let label = server.name == server.host ? "VPS" : server.name
-                result.append(NetworkMoment(.server(name: label, loss: sample.measuredPingLoss),
+                result.append(NetworkMoment(server: label, loss: sample.measuredPingLoss,
                                             at: sample.id, id: "vps-\(index)-\(sample.id.timeIntervalSince1970)"))
             }
         }
@@ -237,6 +236,8 @@ struct InsightsPage: View {
                         }
                     }.pickerStyle(.inline)
                 } label: { Text(lang.text(store.insightFilter.rawValue)) }.fixedSize()
+            } else {
+                WeeklyCopy(data: data, loading: readingReplies)
             }
         }.menuStyle(.borderlessButton).font(.callout).foregroundStyle(.secondary)
     }
@@ -256,17 +257,17 @@ extension AppStore {
 private extension NetworkMoment.Kind {
     var destination: Route {
         switch self {
-        case .sites, .load: .ip
-        case .switched, .restored: .vpn
+        case .check(.sites), .check(.load): .ip
+        case .check: .vpn
         case .server: .vps
         }
     }
 
     var issue: Bool {
         switch self {
-        case .sites, .load: true
+        case .check(.sites), .check(.load), .check(.rolledBack): true
         case .server(_, let loss): (loss ?? 0) > 0
-        case .switched, .restored: false
+        case .check: false
         }
     }
 }
@@ -373,16 +374,15 @@ private struct InsightEventRow: View {
             return (lang.text("Handoffs") + " · " + phase.label(in: lang), name ?? "\(from.name) → \(to.name)")
         case .network(let kind):
             switch kind {
-            case let .sites(failed, slow):
-                let issues = [
-                    failed == 0 ? nil : failed == 1 ? lang.text("One site did not respond.") : lang.text("%@ sites did not respond.", lang.number(failed)),
-                    slow == 0 ? nil : slow == 1 ? lang.text("One site responded slowly.") : lang.text("%@ sites responded slowly.", lang.number(slow))
-                ]
-                return (lang.text("HTTPS response time"), issues.compactMap { $0 }.joined(separator: " "))
-            case let .load(down, up):
+            case .check(.sites(let focus, let checks)):
+                let count = checks > 1 ? " · " + lang.text("%@ consecutive checks", lang.number(checks)) : ""
+                return (lang.text("HTTPS response time"), focus.label(in: lang) + count)
+            case .check(.load(let down, let up)):
                 return (lang.text("Slower under load"), lang.text(down && up ? "Both directions" : down ? "Download" : "Upload"))
-            case .switched: return (lang.text("VPN route"), lang.text("Switched"))
-            case .restored: return (lang.text("VPN route"), lang.text("Restored"))
+            case .check(.switched): return (lang.text("VPN route"), lang.text("Switched and verified"))
+            case .check(.restored): return (lang.text("VPN route"), lang.text("Restored"))
+            case .check(.rolledBack):
+                return (lang.text("VPN route"), lang.text("Could not confirm the gain. Original route is active."))
             case let .server(name, loss):
                 return (name, loss.map { lang.text("Ping loss") + " " + lang.percent($0) } ?? lang.text("VPS test"))
             }

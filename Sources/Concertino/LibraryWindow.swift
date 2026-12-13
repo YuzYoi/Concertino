@@ -898,13 +898,14 @@ struct LibraryView: View {
     @ViewBuilder private func rootPage(_ route: Route?, sizes: LibraryColumns) -> some View {
         let width = sizes.detailWidth
         switch route {
-        case .ip: NetworkIPView(measurements: ipMeasurements, revision: ipRevision, visible: store.contentVisible,
+        case .ip: NetworkIPView(measurements: ipMeasurements, journal: store.networkJournal,
+                                revision: ipRevision, visible: store.contentVisible,
                                 servers: vps.servers, availableWidth: width)
         case .vpn: NetworkVPNView(advisor: vps.advisor, preferences: store.workspace.vpn, visible: store.contentVisible)
         case .vps: NetworkVPSView(store: vps, traffic: vps.traffic, visible: store.contentVisible, availableWidth: width)
         case .overview: UsageOverview(availableWidth: width, overviewIP: overviewIP, revision: overviewRevision, vps: vps)
         case .appActivity: AppActivityView(monitor: store.appActivity)
-        case .insights: InsightsView(measurements: ipMeasurements, vps: vps)
+        case .insights: InsightsView(vps: vps)
         case .profile(let agent): ProfileView(agent: agent, availableWidth: width)
         case .chats: SessionListView(project: nil, chatWidth: sizes.chatWidth)
         case .project(let path):

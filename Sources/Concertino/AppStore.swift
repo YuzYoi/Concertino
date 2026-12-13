@@ -48,6 +48,7 @@ private final class SessionLinkPreferences: @unchecked Sendable {
 
 @MainActor
 final class AppStore: ObservableObject {
+    let networkJournal: NetworkJournal
     @Published var library = Library() {
         didSet { rebuildLibraryCaches() }
     }
@@ -167,6 +168,7 @@ final class AppStore: ObservableObject {
 
     init(defaults: UserDefaults = SessionLinks.preferences, localIndex: LocalIndex? = nil) {
         self.defaults = defaults
+        networkJournal = NetworkJournal(defaults: defaults)
         workspace = WorkspacePreferences.load(from: defaults)
         appActivity = AppActivityMonitor(defaults: defaults)
         linkPreferences = SessionLinkPreferences(defaults: defaults)

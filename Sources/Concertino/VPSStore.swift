@@ -115,7 +115,7 @@ struct VPSRouteSource: Equatable {
 
 @MainActor final class VPSStore: ObservableObject {
     let traffic = VPSLiveTraffic()
-    let advisor = RouteAdvisor()
+    let advisor: RouteAdvisor
     var vpn = VPNPreferences() {
         didSet {
             advisor.updateSource(vpn)
@@ -171,7 +171,8 @@ struct VPSRouteSource: Equatable {
         return servers.max { (history[$0.id]?.first?.id ?? .distantPast) < (history[$1.id]?.first?.id ?? .distantPast) }
     }
 
-    init(defaults: UserDefaults = .standard, logURL: URL? = nil) {
+    init(defaults: UserDefaults = .standard, logURL: URL? = nil, journal: NetworkJournal? = nil) {
+        advisor = RouteAdvisor(journal: journal)
         self.defaults = defaults
         self.logURL = logURL ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/Concertino/VPS-tests.json")

@@ -272,6 +272,7 @@ struct IPAddressBlock: View {
         var language: AppLanguage?
         var sites: [String: SiteReport] = [:]
         var sitesCheckedAt: Date?
+        var trend: SiteTrend?
     }
     private var lastResults = Results()
     private var pendingResults: Results?
@@ -281,9 +282,9 @@ struct IPAddressBlock: View {
     var addressCheckFailed: Bool { results.addressCheckFailed }
     var sites: [String: SiteReport] { results.sites }
     var sitesCheckedAt: Date? { results.sitesCheckedAt }
+    var trend: SiteTrend? { results.trend }
     private let intelligence = IPQualityService()
     private(set) var quality: [String: IPQuality] = [:]
-    private(set) var journal = NetworkJournal()
     private(set) var responsiveness: Responsiveness?
     private(set) var loadTest: Task<Void, Never>?
     private var loadGeneration = 0
@@ -294,7 +295,8 @@ struct IPAddressBlock: View {
         loadTest = nil
     }
 
-    func testLoad(configuration: URLSessionConfiguration = NetworkDiagnostics.probeConfiguration()) {
+    func testLoad(configuration: URLSessionConfiguration = NetworkDiagnostics.probeConfiguration(),
+                  journal: NetworkJournal? = nil) {
         guard loadTest == nil, !checking else { return }
         let generation = loadGeneration
         loadTest = Task {
@@ -304,7 +306,7 @@ struct IPAddressBlock: View {
             if let result {
                 let down = result.download.impact == .elevated
                 let up = result.upload.impact == .elevated
-                if down || up { journal.add(.load(down: down, up: up), at: result.measuredAt) }
+                if down || up { journal?.add(.load(down: down, up: up), at: result.measuredAt) }
             }
             self.loadTest = nil
         }
@@ -346,7 +348,7 @@ struct IPAddressBlock: View {
     }
 
     func measure(using session: URLSession = NetworkDiagnostics.session(), language: AppLanguage = .english,
-                 revision: Int = 0) async {
+                 revision: Int = 0, journal: NetworkJournal? = nil) async {
         cancelLoad()
         lastRevision = revision
         measurementGeneration &+= 1
@@ -399,8 +401,12 @@ struct IPAddressBlock: View {
         guard !Task.isCancelled, measurementGeneration == generation, var completed = pendingResults else { return }
         let checkedAt = Date()
         completed.sitesCheckedAt = checkedAt
-        journal.record(completed.sites, at: checkedAt)
-        if lastResults.addresses?.map(\.ip) != completed.addresses?.map(\.ip) || completed.addressCheckFailed {
+        let sameExit = !lastResults.addressCheckFailed && !completed.addressCheckFailed &&
+            !verifiedExits.isEmpty && lastResults.addresses?.map(\.ip) == verifiedExits.map(\.ip)
+        journal?.record(completed.sites, at: checkedAt, sameExit: sameExit)
+        if let lastCheck = lastResults.sitesCheckedAt, sameExit {
+            completed.trend = SiteTrend(from: lastResults.sites, at: lastCheck, to: completed.sites, at: checkedAt)
+        } else {
             responsiveness = nil
         }
         lastResults = completed
@@ -443,7 +449,7 @@ struct IPAddressBlock: View {
     static func latencySummary(for reports: [String: SiteReport]) -> (median: Int, fast: Int, total: Int)? {
         let visible = NetworkDiagnostics.sites.compactMap { reports[$0.id] }
         guard let median = medianLatency(visible.compactMap(\.reading)) else { return nil }
-        let fast = visible.filter { $0.finding == .normal && $0.reading?.signal == .fast }.count
+        let fast = visible.filter(\.fast).count
         return (median, fast, NetworkDiagnostics.sites.count)
     }
 
@@ -462,6 +468,7 @@ struct IPAddressBlock: View {
 struct NetworkIPView: View {
     @Environment(\.appLanguage) private var lang
     let measurements: IPMeasurements
+    let journal: NetworkJournal
     let revision: Int
     let visible: Bool
     var servers: [VPSEndpoint] = []
@@ -506,7 +513,8 @@ struct NetworkIPView: View {
                     .frame(maxWidth: .infinity, alignment: .top)
 
                     SectionCard {
-                        ResponseBoard(sites: measurements.sites, checkedAt: measurements.sitesCheckedAt, twoColumns: false)
+                        ResponseBoard(sites: measurements.sites, checkedAt: measurements.sitesCheckedAt,
+                                      twoColumns: false, trend: measurements.trend)
                     }
                     .frame(width: min(max(340, availableWidth * 0.44), 560), alignment: .top)
                 }
@@ -516,14 +524,15 @@ struct NetworkIPView: View {
                                    selectedIP: $selectedIP, equalColumns: equalColumns, lastAddressCheck: measurements.addressStatus(in: lang))
                 }
                 SectionCard {
-                    ResponseBoard(sites: measurements.sites, checkedAt: measurements.sitesCheckedAt, twoColumns: equalColumns)
+                    ResponseBoard(sites: measurements.sites, checkedAt: measurements.sitesCheckedAt,
+                                  twoColumns: equalColumns, trend: measurements.trend)
                 }
             }
             SectionCard {
                 ResponsivenessCard(report: measurements.responsiveness, running: measurements.loadTest != nil,
                                    checking: measurements.checking) {
                     if measurements.loadTest != nil { measurements.cancelLoad() }
-                    else { measurements.testLoad() }
+                    else { measurements.testLoad(journal: journal) }
                 }
             }
         }
@@ -538,7 +547,7 @@ struct NetworkIPView: View {
                     guard !Task.isCancelled else { return }
                 }
                 if measurements.needsMeasurement(revision: revision) {
-                    await measurements.measure(language: lang, revision: revision)
+                    await measurements.measure(language: lang, revision: revision, journal: journal)
                     guard !Task.isCancelled else { return }
                 }
                 do { try await Task.sleep(for: .seconds(300)) } catch { return }

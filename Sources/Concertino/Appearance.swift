@@ -58,7 +58,7 @@ struct SettingsView: View {
             )
             GeometryReader { space in
                 ScrollView {
-                    form(compact: space.size.height < 430)
+                    form(compact: space.size.height < 434)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.trailing, 14).padding(.vertical, 3)
                 }

@@ -78,21 +78,26 @@ enum Excerpt {
     }
 
     static let result = matchesAny([
-        #"^(?:(?:i|we)\s+(?:have\s+)?|(?:i|we)['’]ve\s+)?(?:fixed|added|implemented|updated|removed|merged|released|resolved|published|verified|completed|created|restored|replaced|built|repaired|deployed|installed|tested|refactored|exported|generated|wrote|reduced|improved|redesigned)\s+\S{2,}"#,
+        #"^(?:(?:i|we)\s+(?:have\s+)?|(?:i|we)['’]ve\s+)?(?:fixed|added|implemented|updated|removed|merged|released|resolved|published|verified|completed|created|restored|replaced|built|repaired|deployed|installed|tested|refactored|exported|generated|wrote|reduced|improved|redesigned)\s+(?:a\s+)?\S{2,}"#,
         #"\b(?:tests?|checks?|builds?)\s+(?:passed|succeeded)\b"#,
-        #"(?:已[经經]?|[我已]把|已將|已将).{0,28}(?:修[复復正]|解决|解決|完成|更新|实现|實現|合[并併]|移除|删除|刪除|新增|加入|加上|改[为為成]|调[整好]|調[整好]|恢复|恢復|發布|发布|整理|重[构構]|生成|导出|匯出|部署|安装|安裝|通过|通過|验证|驗證|同步|提交|替换|替換|补[充齐]|補[充齊]|統一|统一|對齊|对齐|整合)"#,
-        #"(?:修[复復正]|实现|實現|完成|移除|解决|解決|更新|新增|添加|整理|生成|通过|通過|統一|统一|對齊|对齐|整合)了"#,
+        #"(?:已[经經]?|[我已]把|已將|已将).{0,28}(?:修[复復正]|解决|解決|完成|更新|实现|實現|合[并併]|移除|删除|刪除|新增|添加|增加|加入|加上|减少|減少|缩短|縮短|改[为為成]|调[整好]|調[整好]|恢复|恢復|發布|发布|整理|重[构構]|生成|导出|匯出|部署|安装|安裝|通过|通過|验证|驗證|同步|提交|替换|替換|补[充齐]|補[充齊]|統一|统一|對齊|对齐|整合)"#,
+        #"(?:修[复復正]|实现|實現|完成|移除|解决|解決|更新|新增|添加|整理|生成|通过|通過|縮短|缩短|减少|減少|統一|统一|對齊|对齐|整合)了"#,
         #"(?:测试|測試|检查|檢查).{0,6}(?:通过|通過)"#,
         #"(?:実装|修正|追加|変更|削除|確認|更新|作成|完了|解決|公開|改善|復元|合格)(?:済み|しました|されました|した)"#,
         #"テスト.{0,8}(?:通過|成功)"#
     ])
     private static let uncertain = matchesAny([
         #"[?？]"#,
-        #"\b(?:not|no|never|cannot|\w+n['’]t|failed|fails?|failing|unable|could|would|should|will|might|if|pending|partially|planning|plan to|still|but|however|unless|example|todo)\b"#
+        #"\b(?:not|no|never|cannot|\w+n['’]t|failed|fails?|failing|unable|could|would|should|will|might|if|whether|please confirm|pending|partially|planning|plan to|still|but|however|unless|example|todo)\b"#
     ])
     // A decision to do something or a condition for release is not an outcome.
     // Apply the same rule to older conversations and authored summaries.
     static let deferredAction = [
+        #"(?:是否|能否|请确认|請確認|待確認|待确认|仍需|尚需|尚未|还需|還需|仍未|有待|需再)|[，,。](?:但|不过|不過)"#,
+        #"\b(?:whether|please (?:check|confirm)|but (?:the )?.{0,32}(?:failed|pending))\b|[，,、][^，,、。]{0,20}(?:失败|失敗)[。.!！]?$"#,
+        #"(?:失败|失敗|未通过|未通過|未成功|失敗しました|できませんでした)[。！.!]?$"#,
+        #"\b(?:has |have |had )?(?:failed|aborted|timed out|is blocked|was cancelled|was canceled)[.!]?$|^failed to\b"#,
+        #"ましたが[、,]|まだ確認|要確認|かどうか"#,
         #"[将將](?:在|于|於|要|会|會)|(?:确认|確認|决定|決定)(?:要|先|将|將)"#,
         #"(?:通过|通過|完成|修复|修復)[后後](?:再|才|会|會|将|將)"#,
         #"(?:无法|無法|无从|無從|不能)(?:确认|確認|验证|驗證)"#,
@@ -100,7 +105,9 @@ enum Excerpt {
     ].joined(separator: "|")
     private static let uncertainCJK = matchesAny([
         deferredAction,
-        #"计划|計劃|計畫|准备|準備|建议|建議|接下来|接下來|拟|預計|预计|需要|可能|待|尚|未|没|沒"#,
+                // “整理了复习计划” names a finished artifact. “计划整理资料” describes intent.
+        #"(?:计划|計劃|計畫)(?![。！.!]?$)|(?<!模)拟|(?<!等)待"#,
+        #"？|准备|準備|建议|建議|接下来|接下來|預計|预计|需要|可能|尚|未|没|沒"#,
         #"不(?:能|会|會|打算|确定|確定|成功|通过|通過|算|建议|建議|一致|统一|統一|对齐|對齊)|失败|失敗|还要|還要|如果|可以|我会|我會|将会|將會"#,
         #"但是|但还|但還|^例如|^示例|正在|尝试|嘗試|打算|即将|即將|才算|才能|假设|假設"#,
         #"予定|ません|ない|これから|場合|まだ|つもり|例えば"#
@@ -121,6 +128,9 @@ enum Excerpt {
         #"^(?:update[s]?|work|new (?:chat|session|conversation)|untitled|session|chat|continue|progress|更新|进度|進度|继续|繼續|未命名|新会话|新對話|新しいチャット|アップデート)[。.!！ ]*$"#
     ])
     static let filler = matchesAny([
+        #"^(?:(?:i|we)(?:['’]ve| have)? )?(?:fixed|updated|completed|implemented|verified|improved|resolved|changed) (?:(?:the|this|that|a|all) )?(?:app|application|settings|change[s]?|issue[s]?|bug[s]?|problem[s]?|task[s]?|remaining items|everything)(?: as requested)?[.! ]*$"#,
+        #"^(?:我|我们|我們)?(?:已经|已經|已|都|现已|現已)?(?:完成|修复|修復|解决|解決|修改|优化|優化|调整|調整|更新|处理|處理)(?:了)?(?:本次|这次|這次|本轮|这轮|本輪|這輪|这个|這個|该|該|相关|相關|所有|上述)?(?:的)?(?:问题|問題|需求|内容|內容|调整|調整|修改|改动|改動|更新|修复|修復|工作|任务|任務|应用|應用)?(?:了|完毕|完畢)?[。！ ]*$"#,
+        #"^(?:(?:こちら|これ|それ|すべて|全て)(?:の修正)?[もはをが]?)?(?:修正|対応|更新|完了)(?:しました|済み|されました)[。！ ]*$"#,
         #"^(?:(?:i|we)(?:['’]ve| have)? )?(?:fixed|updated|completed|verified|resolved|changed|implemented) (?:it|this|that|the rest|the above|everything|a few (?:more )?(?:things|changes|items))[\s.!]*$"#,
         #"^(?:已|已经|已經)?(?:帮你|幫你)?(?:把|将|將)?(?:这些|這些|以上|上述|所有|剩余|其他|其余|其餘)(?:问题|問題|改动|改動|修改|细节|細節)?(?:也|都|全部|一并|一併|已|已经|已經)?(?:改好|更新|处理|處理|修复|修復|完成|改完|解决|解決)(?:了|完毕|完畢|好|完成|[。！ ])*$"#,
         #"^(?:刚才|剛才|这次|這次|刚刚|剛剛).{0,32}(?:因为|因為|原因是|是我)"#,
@@ -135,7 +145,7 @@ enum Excerpt {
         #"^(?:task|scope|summary|status|result|checks?|[一二三四]、|结论|結果|说明|注意|当前进展|下一步)[：:]?$"#
     ])
     private static let unsafeFormat = matchesAny([
-        #"(?:^|\s)(?:/{1,2}|[a-z]:\\)|(?:^|[\s"'`])(?:build|tmp|dist|src)/|\b(?:\d{1,3}\.){3}\d{1,3}\b"#,
+        #"(?:^|[\s"'（(，：])(?:/{1,2}|[a-z]:\\)|(?<![a-z0-9])/[\w.-]+/[\w.-]+|(?:^|[\s"'`])(?:build|tmp|dist|src)/|\b(?:\d{1,3}\.){3}\d{1,3}\b"#,
         #"[\u202A-\u202E\u2066-\u2069]|\b(?:caller_context|reply_ref|request_id|private[_ -]?key|session[_ -]?id)\b"#
     ])
     private static let opaqueToken = matchesAny([#"[a-z0-9+/=_-]{36,}"#])
@@ -148,14 +158,45 @@ enum Excerpt {
         #"\b(?:missing|overlap|truncat\w+|inconsistent|duplicates?|cause|found|identified)\b"#
     ])
     private static let receipt = matchesAny([
+        #"^(?:(?:i|we)(?:['’]ve| have)? )?(?:verified|tested|built|installed) (?:the )?(?:app|build|package|installer|dmg|archive)[.! ]*$"#,
+        #"^(?:(?:i|we)(?:['’]ve| have)? )?(?:merged|opened|created) (?:a |the )?(?:pull request|pr)\s*#?\d+[.! ]*$"#,
+        #"^(?:(?:i|we)(?:['’]ve| have)? )?(?:updated|installed|switched|upgraded) (?:concertino )?(?:to )?(?:build\s*#?\d+|v?\d+(?:\.\d+){1,3})[.! ]*$"#,
+        #"^(?:all )?(?:\d+ )?(?:(?:unit|integration|regression) )?(?:tests?|checks?|builds?) (?:all )?(?:passed|succeeded)(?:\s+(?:in|on|locally)\b.*)?[.! ]*$"#,
+        #"^(?:已|已经|已經)?(?:(?:全部|所有|共)?\s*\d*\s*[项項]?(?:回归|回歸|单元|單元|集成)?(?:测试|測試|检查|檢查)(?:均|全部|都|已)?(?:通过|通過)|(?:通过|通過)了?(?:全部|所有)?\s*\d*\s*[项項]?(?:回归|回歸|单元|單元|集成)?(?:测试|測試|检查|檢查))[。！ ]*$"#,
         #"^(?:全ての|すべての)?テスト(?:が|は)?(?:成功|通過)しました[。！ ]*$"#,
+        #"^(?:已|已经|已經)?(?:新增|建立|生成|创建|創建|完成)(?:一份|一个|一次|一個)?(?:提交|合并请求|合併請求)[。！ ]*$"#,
         #"^(?:github|gitlab).{0,40}(?:源码压缩包|源码归档|源碼歸檔|校验和|校驗和)"#,
         #"^(?:已|已经|已經)?(?:完成|同步|发布|安装|部署)[，。！ ]+(?:本地|本機|本机|github|版本|提交|云端|遠端|远端|更新|构建|校验)"#,
         #"^(?:已|已经|已經)?(?:全部)?(?:测试|測試|检查|檢查|编译|編譯|验证|驗證|构建|建置)(?:全部|均|都|已经|已)?(?:通过|通過|成功)[。！ ]*$"#,
-        #"^(?:all )?(?:\d+ )?(?:tests|checks|builds?) (?:passed|succeeded)[.! ]*$"#,
         #"^(?:已|已经|已經|又|刚刚|剛剛|本机|本機|这轮|這輪|本次|目前|现在|現在| ){0,5}(?:更新|同步|切换|切換|升級|升级|安装|安裝|打包).{0,18}\bbuild\s*#?\d+\b"#,
         #"^(?:已|已经|已經)?(?:完成|验证|驗證|检查|檢查|核对|核對).{0,10}(?:源码归档|安装包校验|校验和|dmg 校验)"#
     ])
+
+    // A fixed symptom can itself contain negative language. Only disregard
+    // symptom words inside an explicit, single-clause fix with a named object.
+    private static let repairedSymptom = matchesAny([
+        #"^(?:我|我們|我们)?(?:已经|已經|已)?(?:修[复復正]|解决|解決)了?(?:[^，,。！？?!；;]{2,}时，|[^，,。！？?!；;]{2,}時，)?[^，,。！？?!；;]{3,}(?:问题|問題|错误|錯誤|故障|异常|異常)[。！]?$"#,
+        #"^(?:(?:i|we) (?:have )?)?fixed [^.,!?;]{3,} when no \w+ (?:matched|were selected|were available)[.!]?$"#,
+        #"^(?:(?:i|we) (?:have )?)?(?:fixed|resolved|repaired) [^.,!?;]{3,}\bfailed (?:uploads?|downloads?|requests?|connections?|imports?|exports?|logins?|jobs?|payments?)[.！!]?$"#
+    ])
+    private static let repairTerms = matchesAny([#"失败|失敗|未|不一致|不[对對][齐齊]|不[统統]一|\bfailed\b|\bwhen no\b"#])
+    private static let nonResultSection = matchesAny([
+        #"^(?:examples?|sample (?:output|summary)|next steps?|plans?|to[- ]?do|示例|范例|範例|举例|舉例|计划|計畫|計劃|下一步|接下来|接下來|待办|待辦|例|例文|予定|次の手順)[：: ]*$"#
+    ])
+
+    private static func isUncertain(_ sentence: String) -> Bool {
+        let span = NSRange(sentence.startIndex..., in: sentence)
+        let mixed = sentence.utf8.contains { $0 >= 128 }
+        let latin = !mixed || sentence.utf8.contains { $0 < 128 }
+        func uncertainAction(_ text: String, range: NSRange) -> Bool {
+            (mixed && uncertainCJK.firstMatch(in: text, range: range) != nil) ||
+                (latin && uncertain.firstMatch(in: text, range: range) != nil)
+        }
+        guard uncertainAction(sentence, range: span) else { return false }
+        guard repairedSymptom.firstMatch(in: sentence, range: span) != nil else { return true }
+        let action = repairTerms.stringByReplacingMatches(in: sentence, range: span, withTemplate: "")
+        return uncertainAction(action, range: NSRange(action.startIndex..., in: action))
+    }
 
     static func isGenericTitle(_ value: String) -> Bool {
         genericTitle.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)) != nil
@@ -187,9 +228,13 @@ enum Excerpt {
         guard !source.isEmpty, source.utf8.count <= 262_144 else { return nil }
         var best: (text: String, score: Int)?
         var receipt: String?
-        var code = false
-        let lines = source.prefix(6_144).split(maxSplits: 36, whereSeparator: \.isNewline)
+        var outcome: String?
+        var code = false, skipSection = false
+        let prefix = source.prefix(6_144)
+        let lines = prefix.split(maxSplits: 36, whereSeparator: \.isNewline)
         for raw in lines.prefix(36) {
+            // Never turn an incomplete sentence at the scan limit into a completed action.
+            if raw.endIndex == prefix.endIndex && prefix.endIndex != source.endIndex { break }
             var line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("~~~") || line.hasPrefix("'''") || line.hasPrefix("```") { code.toggle(); continue }
             guard !code, !line.isEmpty, line.utf8.count < 4_096, !line.hasPrefix(">"), !line.hasPrefix("|"),
@@ -203,6 +248,12 @@ enum Excerpt {
             if heading || line.hasPrefix("-") || line.hasPrefix("•") || line.hasPrefix("*") {
                 line = line.trimmingCharacters(in: CharacterSet(charactersIn: "#-*• \t"))
             }
+            if heading { skipSection = false }
+            if nonResultSection.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil {
+                skipSection = true
+                continue
+            }
+            guard !skipSection, !line.hasPrefix("[ ]") else { continue }
             if line.first?.isNumber == true {
                 line = listPrefix.stringByReplacingMatches(in: line, range: NSRange(line.startIndex..., in: line), withTemplate: "")
             }
@@ -224,19 +275,24 @@ enum Excerpt {
                     sentence = clean
                 }
                 let span = NSRange(sentence.startIndex..., in: sentence)
-                let uncertain = uncertain.firstMatch(in: sentence, range: span) != nil ||
-                    (sentence.utf8.contains { $0 >= 128 } && uncertainCJK.firstMatch(in: sentence, range: span) != nil)
+                let uncertain = isUncertain(sentence)
                 if !ranked, result.firstMatch(in: sentence, range: span) != nil, !uncertain {
                     if isReceipt(sentence) { receipt = sentence; continue }
-                    return (sentence, .outcome)
+                    // Keep a terse result if nothing more specific follows.
+                    // Prefer the first complete, descriptive sentence over a short lead-in.
+                    if sentence.count >= 12 && (sentence.contains(where: { !$0.isASCII }) || sentence.split(separator: " ").count >= 5) {
+                        return (sentence, .outcome)
+                    }
+                    if outcome == nil { outcome = sentence }
+                    continue
                 }
                 // A ranked review finding is context for a task, not an action taken.
-                if ranked { return (sentence, .context) }
+                if ranked { return outcome.map { ($0, .outcome) } ?? (sentence, .context) }
                 let score = finding.firstMatch(in: sentence, range: span) != nil ? 3 : uncertain ? 1 : 2
                 if score > (best?.score ?? 0) { best = (sentence, score) }
             }
         }
-        return best.map { ($0.text, .context) } ?? receipt.map { ($0, .receipt) }
+        return outcome.map { ($0, .outcome) } ?? best.map { ($0.text, .context) } ?? receipt.map { ($0, .receipt) }
     }
 }
 

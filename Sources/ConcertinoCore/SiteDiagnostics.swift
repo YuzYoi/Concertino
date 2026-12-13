@@ -87,7 +87,7 @@ public struct SiteReport: Sendable {
         return (abs(x[1] - x[0]) + abs(x[2] - x[1]) + 1) / 2
     }
 
-    public enum Stage: String, Sendable { case dns = "DNS", connect = "Connect", tls = "TLS", wait = "First byte" }
+    public enum Stage: String, Sendable, Codable { case dns = "DNS", connect = "Connect", tls = "TLS", wait = "First byte" }
 
     /// Only highlight a stage when it actually explains most of a slow sample.
     public var dominantStage: Stage? {
@@ -101,6 +101,7 @@ public struct SiteReport: Sendable {
     }
 
     public enum Finding: Sendable { case failed, slow, variable, firstRequest, normal }
+    public var fast: Bool { finding == .normal && reading?.signal == .fast }
     public var finding: Finding {
         guard let first, let follow = reading?.successfulMilliseconds else { return .failed }
         if follow >= 1000 { return .slow }
@@ -110,29 +111,112 @@ public struct SiteReport: Sendable {
     }
 }
 
-/// A shared symptom across distinct test sites in one completed round.
+/// A shared symptom is evidence across distinct sites in the same completed round.
 /// A fast HTTP rejection is a site response, not a transport failure.
-public enum SiteDiagnosis: Equatable, Sendable {
+public enum SiteDiagnosis: Hashable, Sendable, Codable {
     case dns, tls, offline, interrupted, variable, slow
     case setup(SiteReport.Stage)
+    case http, firstRequest
+
+    static func symptom(_ report: SiteReport) -> Self? {
+        switch report.failure {
+        case .offline: return .offline
+        case .lookup: return .dns
+        case .tls: return .tls
+        case .lost, .connection, .timeout, .other: return .interrupted
+        case nil: break
+        }
+        switch report.finding {
+        case .failed: return report.reading?.signal == .httpError ? .http : nil
+        case .variable: return .variable
+        case .slow: return .slow
+        case .firstRequest: return report.dominantStage.map(Self.setup) ?? .firstRequest
+        case .normal: return nil
+        }
+    }
 
     public static func shared(in reports: [String: SiteReport]) -> Self? {
-        let minimum = max(3, (reports.count + 1) / 2)
-        guard reports.count >= minimum else { return nil }
-        let sites = reports.values
-        func frequent(_ test: (SiteReport) -> Bool) -> Bool {
-            sites.filter(test).count >= minimum
+        let groups = Dictionary(grouping: reports.values.compactMap(symptom), by: { $0 })
+        return shared(count: reports.count) { groups[$0]?.count ?? 0 }
+    }
+
+    fileprivate static let priority: [Self] = [
+        .offline, .dns, .tls, .interrupted, .http, .slow, .variable,
+        .setup(.dns), .setup(.connect), .setup(.tls), .setup(.wait), .firstRequest
+    ]
+
+    fileprivate static func shared(count: Int, occurrences: (Self) -> Int) -> Self? {
+        let minimum = max(3, (count + 1) / 2)
+        return priority.first { $0 != .http && $0 != .firstRequest && occurrences($0) >= minimum }
+    }
+}
+
+/// The live view can name sites. Only the category and counts are needed in history.
+public struct SiteCheck: Sendable {
+    public struct Focus: Equatable, Sendable, Codable {
+        public let symptom: SiteDiagnosis
+        public let affected, total: Int
+        public var widespread: Bool { affected >= max(3, (total + 1) / 2) }
+    }
+
+    public let focus: Focus?
+    public let issues: [String: SiteDiagnosis]
+    public let attention: Set<String>
+
+    public init(_ reports: [String: SiteReport]) {
+        let issues = reports.compactMapValues(SiteDiagnosis.symptom)
+        self.issues = issues
+        // Include every amber or red row in the filter. A moderate response
+        // by itself doesn't establish an incident worth keeping in history.
+        attention = Set(reports.compactMap { id, report in
+            issues[id] != nil || report.reading?.signal == .moderate ? id : nil
+        })
+        let groups = Dictionary(grouping: issues.values, by: { $0 })
+        func occurrences(_ symptom: SiteDiagnosis) -> Int { groups[symptom]?.count ?? 0 }
+        // Prefer a shared symptom. Otherwise choose a specific local problem,
+        // prioritising unreachable sites over timing differences.
+        let shared = SiteDiagnosis.shared(count: reports.count, occurrences: occurrences)
+        let top = shared ?? SiteDiagnosis.priority.first { occurrences($0) > 0 }
+        focus = top.map { Focus(symptom: $0, affected: occurrences($0), total: reports.count) }
+    }
+}
+
+/// Compare each site's warmed median to itself. Comparing the medians of two
+/// entire grids can "improve" when the slowest sites merely time out.
+public struct SiteTrend: Equatable, Sendable {
+    public let delta: Int
+    public let agreeing, compared: Int
+    public let since: Date
+
+    public init?(from previous: [String: SiteReport], at start: Date,
+                 to current: [String: SiteReport], at end: Date) {
+        guard end > start, end.timeIntervalSince(start) <= 15 * 60 else { return nil }
+        var changes = [Int]()
+        var slower = 0, faster = 0
+        for (id, reading) in current {
+            guard let old = previous[id], old.finding != .variable, reading.finding != .variable,
+                  let a = old.reading?.successfulMilliseconds, let b = reading.reading?.successfulMilliseconds,
+                  let x = old.variation, let y = reading.variation,
+                  old.firstPhases.proxied == reading.firstPhases.proxied else { continue }
+            let change = b - a
+            changes.append(change)
+            // Require an absolute and proportional difference above the measured noise.
+            let threshold = max(100, (a * 3 + 9) / 10, 2 * max(x, y))
+            if change >= threshold { slower += 1 }
+            if -change >= threshold { faster += 1 }
         }
-        if frequent({ $0.failure == .offline }) { return .offline }
-        if frequent({ $0.failure == .lookup }) { return .dns }
-        if frequent({ $0.failure == .tls }) { return .tls }
-        if frequent({ $0.failure == .lost || $0.failure == .connection || $0.failure == .timeout }) { return .interrupted }
-        if frequent({ $0.finding == .variable }) { return .variable }
-        if frequent({ $0.finding == .slow }) { return .slow }
-        for stage in [SiteReport.Stage.dns, .connect, .tls, .wait] {
-            if frequent({ $0.finding == .firstRequest && $0.dominantStage == stage }) { return .setup(stage) }
-        }
-        return nil
+        let agreement = max(slower, faster)
+        guard changes.count >= 5, agreement * 3 >= changes.count * 2,
+              agreement * 2 > max(previous.count, current.count),
+              let middle = LatencySeries.middle(changes.sorted()) else { return nil }
+        // A newly unreachable site takes precedence over an apparent gain.
+        if middle < 0, previous.contains(where: { id, old in
+            old.reading?.successfulMilliseconds != nil && current[id]?.reading?.successfulMilliseconds == nil
+        }) { return nil }
+        delta = middle
+        agreeing = agreement
+        compared = changes.count
+        since = start
     }
 }
 
