@@ -106,10 +106,10 @@ private struct ProductInfoView: View {
             VStack(alignment: .leading, spacing: 14) {
                 versionLabel
                 Hairline()
-                change("Overview", "Choose which cards to show and view 30 days of estimated API costs.")
-                change("Time", "Compare foreground time across apps over 5 hours, 7 days or 30 days.")
-                change("Remaining quota", "Forecasts can start earlier when there’s enough recent usage.")
-                change("Network", "View VPN status separately and compare download and upload speeds by route.")
+                change("Insights", "Trace sessions and handoffs by day, compare projects and review your week.")
+                change("IP", "Inspect first requests and follow-ups. Check responsiveness while downloading or uploading.")
+                change("VPN", "Compare two routes, verify a switch and undo it later.")
+                change("VPS", "Compare reliable routes for downloads, uploads or both.")
             }
             .fixedSize(horizontal: false, vertical: true)
         case .updates: UpdateDialog(version: version, build: build)

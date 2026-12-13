@@ -138,7 +138,7 @@ public actor LocalIndex {
         for agent in Agent.allCases where agents.contains(agent) {
             guard let index = indexes[agent] else { continue }
             for path in index.registered { registered[path, default: []].insert(agent) }
-            var profile = Profile(), seen: Set<String> = [], priced: Set<String> = []
+            var profile = Profile(), seen: Set<String> = [], priced: [String: Int] = [:]
             profile.available = index.available
             profile.usageIndexIncomplete = index.usageIndexIncomplete
             profile.issues = index.issues
@@ -182,9 +182,19 @@ public actor LocalIndex {
                     }
                     if inPriceWindow, let meter = entry.meter {
                         var sessionTotal = 0, sessionTurns = 0
+                        let sessionID = session.id
                         for event in meter.events where priceWindow.contains(event.date) {
                             // Copies can straddle the weekly cutoff. Deduplicate each window independently.
-                            if event.requestID.map({ priced.insert($0).inserted }) ?? true {
+                            let reading = SessionTokenReading(sessionID: sessionID, date: event.date, tokens: event.tokens)
+                            if let key = event.requestID, let slot = priced[key] {
+                                // If a duplicate spans the seven-day boundary, show the same
+                                // session as the weekly usage view without counting both copies.
+                                if event.date >= since && profile.readings[slot].date < since {
+                                    profile.readings[slot] = reading
+                                }
+                            } else {
+                                if let key = event.requestID { priced[key] = profile.readings.count }
+                                profile.readings.append(reading)
                                 profile.apiEstimate.add(event)
                             }
                             guard event.date >= since else { continue }

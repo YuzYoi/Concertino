@@ -34,6 +34,23 @@ import SystemConfiguration
         try expect(DetailLayout.titleBarHeight(controlsCenterY: 0, fullScreen: false) == 40 &&
                    DetailLayout.titleBarHeight(controlsCenterY: 24, fullScreen: true) == 40,
                    "Hidden native controls must leave a usable title bar")
+        let backStart = DetailLayout.titleLeading(back: true, toggleLeading: nil)
+        try expect(backStart + DesignTokens.iconButtonSize / 2 == DetailLayout.pageInset &&
+                   backStart + DesignTokens.iconButtonSize == DetailLayout.pageInset + DesignTokens.cardPadding &&
+                   DetailLayout.titleLeading(back: false, toggleLeading: nil) == DetailLayout.pageInset,
+                   "Back arrow, breadcrumb and single title should align with the content grid")
+        for offset: CGFloat in [14, 84] {
+            let start = DetailLayout.titleLeading(back: true, toggleLeading: offset)
+            try expect(DesignTokens.railCompactWidth + Hairline.thickness + start >= offset + DesignTokens.iconButtonSize + 4,
+                       "Compact sidebar toggle and back button must not overlap")
+        }
+        let outside: [AppLanguage: String] = [.english: "Outside Projects", .simplifiedChinese: "项目外会话",
+                                              .traditionalChinese: "專案外對話", .japanese: "プロジェクト外"]
+        for language in AppLanguage.allCases {
+            try expect(WorkspaceItem.chats.title(in: language) == outside[language] &&
+                       language.text(Route.chats.sectionTitle) == outside[language] && WorkspaceItem.chats.key == "chats",
+                       "Make projectless sessions explicit while preserving saved visibility preferences")
+        }
         var prefs = WorkspacePreferences.load(from: defaults)
         func presentation(_ agents: [Agent], servers: Bool = false) -> WorkspaceLayout {
             WorkspaceLayout(preferences: prefs, agents: agents, hasProjects: !agents.isEmpty, hasServers: servers)

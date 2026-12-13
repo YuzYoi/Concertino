@@ -93,6 +93,10 @@ public enum NetworkDiagnostics {
     ]
 
     public static func session() -> URLSession {
+        URLSession(configuration: probeConfiguration())
+    }
+
+    public static func probeConfiguration() -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 5
         configuration.timeoutIntervalForResource = 7
@@ -100,7 +104,7 @@ public enum NetworkDiagnostics {
         configuration.httpShouldSetCookies = false
         configuration.urlCredentialStorage = nil
         configuration.httpAdditionalHeaders = ["User-Agent": "Concertino/1.0"]
-        return URLSession(configuration: configuration)
+        return configuration
     }
 
     public static func address(_ family: IPFamily, using session: URLSession) async -> (ExitAddress, String)? {
@@ -125,34 +129,8 @@ public enum NetworkDiagnostics {
         return Ping0Exit(data: data, family: family)
     }
 
-    private final class FirstResponse: NSObject, URLSessionTaskDelegate {
-        func urlSession(_ session: URLSession, task: URLSessionTask,
-                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-                        completionHandler: @escaping (URLRequest?) -> Void) {
-            completionHandler(nil)
-        }
-    }
-
     public static func responseTime(_ url: URL, using session: URLSession) async -> HTTPReading? {
-        var request = URLRequest(url: url)
-        request.httpMethod = "HEAD"
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        let delegate = FirstResponse()
-        let clock = ContinuousClock()
-        var samples: [HTTPReading] = []
-        for attempt in 0...3 {
-            guard !Task.isCancelled else { return nil }
-            let start = clock.now
-            guard let (_, response) = try? await session.data(for: request, delegate: delegate),
-                  let http = response as? HTTPURLResponse, !Task.isCancelled else { return nil }
-            let duration = (clock.now - start).components
-            let ms = Double(duration.seconds) * 1000 + Double(duration.attoseconds) / 1e15
-            let reading = HTTPReading(milliseconds: Int(ms.rounded()), status: http.statusCode)
-            guard reading.successfulMilliseconds != nil else { return reading }
-            // The first request warms the connection. Only the next three count towards the median.
-            if attempt > 0 { samples.append(reading) }
-        }
-        return samples.sorted { $0.milliseconds < $1.milliseconds }[1]
+        await siteReport(url, using: session).reading
     }
 }
 

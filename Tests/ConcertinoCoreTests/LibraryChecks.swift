@@ -1074,6 +1074,9 @@ private enum LibraryChecks {
         try check(allFilter.matches(execRun), "headless codex exec runs remain visible in All sessions")
         guard let cp = library.profiles[.codex], let ap = library.profiles[.antigravity] else { throw CheckFailed("two profiles") }
         try check(cp.tokens(since: now.addingTimeInterval(-18000), through: now) == 25, "duplicate counters and exact boundary")
+        try check(cp.readings.reduce(0) { $0 + $1.tokens } == 195 && ap.readings.map(\.tokens) == [155] &&
+                  Set(cp.readings.map(\.sessionID)) == ["codex/" + one],
+                  "the 30-day attribution excludes future, repeated, and out-of-window requests")
         try check(cp.tokens(since: weekStart, through: now, includingStart: true) == 105 &&
                   cp.recordedWeekTokens == 105 && cp.apiEstimate.unpricedTokens == 195 && cp.hourlyTokens.reduce(0, +) == 105,
                   "pricing includes 30 local dates, weekly charts include seven, neither includes the prior second or future")
@@ -2245,6 +2248,9 @@ private enum LibraryChecks {
         let tomorrow = Date().addingTimeInterval(25 * 3600)
         try check(!AgentTurnMonitor.snapshot(supportDirectory: support, now: tomorrow).contains { $0.requestID == pausedReq },
                   "an orphaned syncing marker must expire from history")
+        try check(AgentTurnMonitor.snapshot(supportDirectory: support, now: tomorrow, limit: 64, since: Date().addingTimeInterval(-7200))
+                    .contains { $0.requestID == pausedReq },
+                  "Insights can include older activity without changing the 24-hour handoff preview")
 
         let snapshot = AgentTurnMonitor.snapshot(supportDirectory: support)
         try check(snapshot.count == 8 &&

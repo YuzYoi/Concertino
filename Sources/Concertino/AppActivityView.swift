@@ -23,7 +23,7 @@ private extension PersonalApp {
     }
 }
 
-private extension AppPalette {
+extension AppPalette {
     static let timeViolet = dynamic(light: (139, 92, 246), dark: (170, 131, 255))
     static let timeCloud = dynamic(light: (67, 185, 250), dark: (87, 196, 255))
     static let timeBerry = dynamic(light: (246, 96, 151), dark: (255, 119, 170))
@@ -214,7 +214,7 @@ private struct TimeDetails: View {
         return VStack(alignment: .leading, spacing: 5) {
             Text(lang.text(title)).font(.callout).foregroundStyle(.secondary)
             Text(label)
-                .font(.system(size: 23, design: .rounded))
+                .font(AppTypography.total(23))
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.78)
                 .accessibilityLabel(lang.duration(seconds))
         }

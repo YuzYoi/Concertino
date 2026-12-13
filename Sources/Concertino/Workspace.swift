@@ -9,7 +9,7 @@ enum WorkspaceSurface: String { case sidebar, overview }
 
 /// Preferences contain explicit choices only. Unchanged rows follow the local setup.
 enum WorkspaceItem: Hashable {
-    case agent(Agent), projects, chats, handoffs, linked, activity, appActivity
+    case agent(Agent), projects, chats, handoffs, linked, activity, appActivity, insights
     case network(NetworkDestination)
 
     var key: String {
@@ -20,6 +20,7 @@ enum WorkspaceItem: Hashable {
         case .chats: "chats"
         case .activity: "activity"
         case .appActivity: "appActivity"
+        case .insights: "insights"
         case .handoffs: "handoffs"
         case .linked: "linked"
         }
@@ -30,9 +31,10 @@ enum WorkspaceItem: Hashable {
         case .agent(let agent): agent.name
         case .network(let area): area.rawValue
         case .projects: lang.text("Projects")
-        case .chats: lang.text("Chats")
+        case .chats: lang.text("Outside Projects")
         case .activity: lang.text("Token activity")
         case .appActivity: lang.text("Time")
+        case .insights: lang.text("Insights")
         case .handoffs: lang.text("Handoffs")
         case .linked: lang.text("Linked sessions")
         }
@@ -129,7 +131,7 @@ struct WorkspaceLayout {
     var items: [WorkspaceItem] {
         var result = agents.map(WorkspaceItem.agent)
         if !preferences.recordedApps.isEmpty { result.append(.appActivity) }
-        if !agents.isEmpty { result += [.projects, .chats, .activity] }
+        if !agents.isEmpty { result += [.insights, .projects, .chats, .activity] }
         if agents.count > 1 { result += [.handoffs, .linked] }
         return result + NetworkDestination.allCases.map(WorkspaceItem.network)
     }
@@ -139,12 +141,13 @@ struct WorkspaceLayout {
         switch item {
         case .agent(let agent): guard agents.contains(agent) else { return false }
         case .appActivity: guard !preferences.recordedApps.isEmpty else { return false }
-        case .projects, .chats, .activity: guard !agents.isEmpty else { return false }
+        case .projects, .chats, .activity, .insights: guard !agents.isEmpty else { return false }
         case .handoffs, .linked: guard agents.count > 1 else { return false }
         case .network: break
         }
         if let explicit = preferences.choice(item, on: surface) { return explicit }
         switch item {
+        case .insights: return surface == .sidebar
         case .projects: return hasProjects
         case .network(.vps): return hasServers
         case .network(.vpn): return surface == .sidebar || (agents.isEmpty && !hasServers)
@@ -163,6 +166,7 @@ struct WorkspaceLayout {
         case .overview, nil: return true
         case .profile(let agent): item = .agent(agent)
         case .appActivity: item = .appActivity
+        case .insights: item = .insights
         case .project: item = .projects
         case .chats: item = .chats
         case .ip: item = .network(.ip)

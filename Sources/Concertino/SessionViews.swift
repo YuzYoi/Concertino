@@ -121,12 +121,12 @@ struct SessionListView: View {
                             source: .symbol(project == nil ? "bubble.left.and.bubble.right" : "folder"),
                             symbolSize: 15.5, agentSize: 16, weight: .medium, boxSize: 20
                         ).foregroundStyle(.secondary)
-                        Text(verbatim: project?.name ?? lang.text("Chats"))
+                        Text(verbatim: project?.name ?? lang.text("Outside Projects"))
                             .font(.system(size: 18, weight: .medium)).lineLimit(1)
                     }
                 } else {
                     DetailPageTitle(
-                        title: project?.name ?? lang.text("Chats"),
+                        title: project?.name ?? lang.text("Outside Projects"),
                         symbol: project == nil ? "bubble.left.and.bubble.right" : "folder"
                     ).frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -136,7 +136,7 @@ struct SessionListView: View {
                         .lineLimit(1).truncationMode(.middle)
                         .help(displayPath(project.path))
                 } else if project == nil {
-                    Text(lang.text("Conversations outside projects"))
+                    Text(verbatim: lang.sessionCount(list.rows.count))
                         .font(compact ? .caption : .callout).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
@@ -147,7 +147,7 @@ struct SessionListView: View {
             }
             HStack(spacing: 8) {
                 LibrarySearchField(
-                    label: project == nil ? "Search Chats by title or ID" : "Search this project by session title or ID",
+                    label: project == nil ? "Search sessions outside projects by title or ID" : "Search this project by session title or ID",
                     symbol: "magnifyingglass", prompt: "Search this list", text: search, focused: $searchFocused
                 )
                 filterMenu(list)

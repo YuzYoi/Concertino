@@ -386,6 +386,10 @@ struct VPSResults: View {
                         transferTable(summary)
                     }
                 }
+                if !historical, let run, case .proxy(let routes, false) = run.routePlan, routes.count > 1 {
+                    Hairline()
+                    TransferAdviceRow(sample: run)
+                }
                 if case .proxy(_, true) = plan {
                     Text(lang.text("Some routes could not be identified.")).font(.caption).foregroundStyle(.secondary)
                 }

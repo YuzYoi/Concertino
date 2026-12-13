@@ -3,7 +3,7 @@ import SwiftUI
 import ConcertinoCore
 
 enum Route: Hashable {
-    case overview, appActivity
+    case overview, appActivity, insights
     case profile(Agent)
     case project(String)
     case chats
@@ -13,9 +13,10 @@ enum Route: Hashable {
         switch self {
         case .overview: "Overview"
         case .appActivity: "Time"
+        case .insights: "Insights"
         case .profile: "Usage"
         case .project: "Projects"
-        case .chats: "Sessions"
+        case .chats: "Outside Projects"
         case .ip, .vpn, .vps: "Network"
         }
     }
@@ -58,6 +59,9 @@ final class AppStore: ObservableObject {
     private(set) var linkedSessionsByID: [String: [IndexedSessionPair]] = [:]
     private(set) var resolvedPairs: [IndexedSessionPair] = []
     @Published var route: Route? = .overview
+    @Published var insightTab: InsightTab = .timeline
+    @Published var insightDay: Date?
+    @Published var insightMonth = false
     @Published var sessionFilters: [Route: SessionFilter] = [:]
     @Published var sessionSearches: [Route: String] = [:]
     @Published var selectedSessions: [Route: String] = [:]
@@ -224,7 +228,7 @@ final class AppStore: ObservableObject {
             lastQuotaAttempt = nil
             lastQuotaSuccess = nil
         }
-        if !trail.isEmpty || route == .chats { setRoute(.overview) }
+        if !trail.isEmpty || route == .chats || route == .insights { setRoute(.overview) }
         if case .profile(let agent) = route, workspace.disabledAgents.contains(agent) { setRoute(.overview) }
         if case .project = route { setRoute(.overview) }
         routeHistory.removeAll()
@@ -769,7 +773,7 @@ final class AppStore: ObservableObject {
         let origin: String
         switch location(of: session) {
         case .project(let path): origin = projectLabel(for: path)
-        case .chats: origin = language.text("Chats")
+        case .chats: origin = language.text("Outside Projects")
         default: origin = session.agent.name
         }
         return [origin, session.isAntigravityCLI || session.isCodexCLI ? "CLI" : nil,

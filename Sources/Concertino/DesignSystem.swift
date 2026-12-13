@@ -33,6 +33,7 @@ enum AppTypography {
     static let pageTitle = Font.system(size: 25, weight: .medium)
     static let sectionTitle = Font.body.weight(.medium)
     static let dialogTitle = Font.title2.weight(.medium)
+    static func total(_ size: CGFloat) -> Font { .system(size: size, weight: .regular, design: .rounded) }
 }
 
 enum AppMotion {

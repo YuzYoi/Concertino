@@ -286,6 +286,20 @@ struct HandoffProjectRow: View {
     }
 }
 
+extension AgentLoopRecord.Phase {
+    func label(in lang: AppLanguage) -> String {
+        switch self {
+        case .running: lang.text("Running")
+        case .syncing: lang.text("Syncing")
+        case .awaitingRetry: lang.text("Awaiting retry")
+        case .endedWithoutReply: lang.text("Ended without reply")
+        case .completed: lang.text("Completed")
+        case .failed: lang.text("Failed")
+        case .deliveryUnconfirmed: lang.text("Unconfirmed")
+        }
+    }
+}
+
 private struct HandoffRow: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.colorScheme) private var scheme
@@ -310,22 +324,7 @@ private struct HandoffRow: View {
     }
 
     private var statusLabel: String {
-        switch record.phase {
-        case .running:
-            return compact ? lang.text("Running · %@", elapsed) : lang.text("Running")
-        case .syncing:
-            return lang.text("Syncing")
-        case .awaitingRetry:
-            return lang.text("Awaiting retry")
-        case .endedWithoutReply:
-            return lang.text("Ended without reply")
-        case .completed:
-            return lang.text("Completed")
-        case .failed:
-            return lang.text("Failed")
-        case .deliveryUnconfirmed:
-            return lang.text("Unconfirmed")
-        }
+        record.phase == .running && compact ? lang.text("Running · %@", elapsed) : record.phase.label(in: lang)
     }
 
     private var projectLabel: String? {

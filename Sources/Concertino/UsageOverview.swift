@@ -72,6 +72,7 @@ struct UsageOverview: View {
                                 for agent in request.agents { store.loadActivity(for: agent) }
                             }
                     }
+                    if shows(.insights) { InsightsPreview() }
                     if shows(.linked) { pairedSessionsBento }
                 }
             }
@@ -171,7 +172,7 @@ struct UsageOverview: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(alignment: .firstTextBaseline, spacing: 5) {
                             Text(verbatim: today.overviewCount(in: lang))
-                                .font(.system(size: 24, design: .rounded)).monospacedDigit()
+                                .font(AppTypography.total(24)).monospacedDigit()
                                 .lineLimit(1).minimumScaleFactor(0.75)
                             Text(lang.text("Today")).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                         }

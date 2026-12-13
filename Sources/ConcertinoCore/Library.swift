@@ -179,7 +179,7 @@ struct Metering: Codable, Sendable {
 public enum UsageProject: Hashable, Sendable {
     case project(String), chats, unidentified
 
-    init(_ session: Session) {
+    public init(_ session: Session) {
         if session.isProjectless { self = .chats }
         else if let path = session.roots.first { self = .project(path) }
         else { self = .unidentified }
@@ -191,7 +191,16 @@ public enum UsageProject: Hashable, Sendable {
     }
 }
 
+/// In-memory attribution for the same 30 calendar days already read for pricing.
+/// Contains neither request identifiers nor message bodies. Never saved in the startup cache.
+public struct SessionTokenReading: Sendable {
+    public let sessionID: String
+    public let date: Date
+    public let tokens: Int
+}
+
 public struct Profile: Sendable {
+    public internal(set) var readings: [SessionTokenReading] = []
     public var events: [UsageEvent] = []
     public var quotas: [Quota] = []
     var quotaReportDate: Date?
