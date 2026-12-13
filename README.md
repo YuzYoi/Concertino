@@ -10,11 +10,11 @@ Choose what appears in the sidebar and on Overview separately in **Settings → 
 
 See token usage for today and the last seven days. Switch between daily, weekly, and cumulative views. Expand Projects or Handoffs to see the full list.
 
-Select the dollar amount to see what that usage would cost at API rates, broken down by agent and model. The estimate covers today and the previous six local calendar days, excludes unpriced records, and is separate from your subscription bill.
+Select the dollar amount to see the last 30 calendar days at API rates, including today, broken down by agent and model. Unpriced records are excluded. This estimate is separate from your subscription bill.
 
 ### Usage
 
-Check five-hour and weekly quotas in the menu bar. Early in each window, Concertino suggests an hourly or daily budget. Later, it estimates when you might run out or how much will remain at reset.
+Check five-hour and weekly quotas in the menu bar. Usage shows a budget and estimates when you might run out or how much will remain at reset. Early estimates are approximate. As fresh readings arrive, Concertino blends recent usage with the pace for the current window.
 
 Compare projects, sessions, and models to find where your tokens went. Each agent’s breakdown separates input, cached input, and output.
 
@@ -36,16 +36,26 @@ The IPv4 card checks your public address while Overview is open, using IP.SB wit
 
 **VPS** shows the last measured ping loss on Overview. Open a server to compare upload and download speeds across routes. With Clash Verge, the diagram shows one branch per app using the server and excludes direct connections. **History** keeps up to five tests per server.
 
-### App activity
+### Time
 
-If you have Muse or Gemini for Mac, you can enable each app in **Settings → Data sources**. While running, Concertino saves daily foreground time and switch counts on this Mac for seven days. Both are off by default. No chat content is collected, and these counts stay separate from token totals.
+Compare foreground time for ChatGPT (including Codex), Antigravity, Muse and Gemini on this Mac. Choose 5 hours, 7 days or 30 days. Select a bar to see each app’s time, share and switches.
+
+Tracking is off by default. Choose apps under **Settings → Data sources → Time**, independently of **Sessions**. While Concertino runs, Time stores local totals by minute for the last five hours and by day for 30 calendar days. It never reads chat content or infers account quotas from time spent.
+
+### Personal app limits
+
+**Settings → Data sources → Account limits** links to the official Muse and Gemini sites. Muse usage stays on the Muse site.
+
+An optional Gemini reader can show five-hour and weekly balances on Overview. It is off by default and requires macOS Accessibility permission. Open **Settings → Usage limits** in the Gemini Mac app. Concertino checks that panel only while Gemini is in front. It keeps recognized values in memory for up to 15 minutes or until reset. If the layout is unfamiliar or the data is stale, check the panel directly.
 
 ### Appearance and language
 
 Choose light or dark mode, or follow macOS. Set chart colors for each agent and their combined activity. Concertino supports English, Simplified Chinese, Traditional Chinese, and Japanese.
 
+### Updates
+
+Choose **About Concertino → Check for Updates** to compare your version and build with the latest public GitHub release. Checks run only on request. If an update is available, open the release page to download the DMG.
+
 ## License
 
-The **macOS app**, including its interface, artwork, and logo, is covered by [Starry License 1.0](LICENSE). Personal use, study, and private modifications are allowed. Commercial use and redistribution require prior written permission.
-
-**ConcertinoCore** is available separately under [GNU GPLv3](Sources/ConcertinoCore/LICENSE) (version 3 only). You can use it commercially, modify it, and redistribute it under the GPL.
+Concertino is licensed under the [GNU General Public License v3.0 only](LICENSE). This covers the macOS app, interface, core library, scripts, documentation and original artwork. See [NOTICE](NOTICE) for third-party materials.

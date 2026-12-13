@@ -1,0 +1,24 @@
+Concertino
+Copyright (c) 2026 idealstarry
+SPDX-License-Identifier: GPL-3.0-only
+
+Concertino is free software. You may redistribute it and modify it under
+version 3 of the GNU General Public License as published by the Free
+Software Foundation. This applies to all original project materials,
+including the macOS app, interface, core library, build and support scripts,
+tests, documentation and artwork.
+
+Concertino is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY, including the implied warranties of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. The accompanying LICENSE contains the full terms.
+
+Third-party materials
+
+* tomlc17 is distributed under the MIT License. See Sources/CTOML/LICENSE
+  in the repository or tomlc17-LICENSE.txt in the app resources.
+* Bravura is distributed under the SIL Open Font License 1.1. See
+  Sources/Concertino/Marks/Bravura/LICENSE.txt in the repository or
+  Marks/Bravura/LICENSE.txt in the app resources.
+* Third-party names, logos and site icons belong to their respective owners.
+  Their use identifies the relevant products and services. This notice
+  does not grant trademark rights or imply endorsement.
