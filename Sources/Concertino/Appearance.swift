@@ -48,35 +48,16 @@ struct SettingsView: View {
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var scheme
     @ViewState private var editingPalette: ProfileAccent.Target?
     var hasServers = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(lang.text("Settings")).font(.title2.weight(.semibold))
-            HStack(spacing: 4) {
-                ForEach(SettingsTab.allCases, id: \.self) { tab in
-                    let active = tab == store.settingsTab
-                    Button { store.settingsTab = tab } label: {
-                        Text(lang.text(tab.rawValue))
-                            .font(.body.weight(active ? .semibold : .regular))
-                            .foregroundStyle(active ? .primary : .secondary)
-                            .frame(maxWidth: .infinity, minHeight: 28)
-                            .background {
-                                if active {
-                                    RoundedRectangle(cornerRadius: 7)
-                                        .fill(scheme == .dark ? Color.white.opacity(0.14) : .white)
-                                }
-                            }
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(active ? .isSelected : [])
-                }
-            }
-            .padding(3)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.055)))
+            SettingsModePicker(
+                selection: $store.settingsTab, modes: SettingsTab.allCases,
+                label: lang.text("Settings"), symbol: nil, title: { lang.text($0.rawValue) }
+            )
             ScrollView {
                 Group {
                     switch store.settingsTab {
@@ -201,13 +182,14 @@ private struct SettingsInitialFocus: NSViewControllerRepresentable {
     }
 }
 
-private struct SettingsModePicker<Mode: Hashable>: View {
+struct SettingsModePicker<Mode: Hashable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var direction
+    @Environment(\.displayScale) private var scale
     @Binding var selection: Mode
     let modes: [Mode]
     let label: String
-    let symbol: (Mode) -> String
+    let symbol: ((Mode) -> String)?
     let title: (Mode) -> String
     @FocusState private var focused: Mode?
 
@@ -215,7 +197,7 @@ private struct SettingsModePicker<Mode: Hashable>: View {
         options
             .background { selectionTrack }
             .padding(3)
-            .frame(width: 106, height: 32)
+            .frame(width: symbol == nil ? nil : 106, height: 32)
             .background(Color.primary.opacity(0.08), in: Capsule())
             .accessibilityElement(children: .contain)
             .accessibilityLabel(label)
@@ -229,11 +211,17 @@ private struct SettingsModePicker<Mode: Hashable>: View {
                 Button {
                     selection = mode
                 } label: {
-                    Image(systemName: symbol(mode))
-                        .font(.system(size: 14, weight: .regular))
-                        .foregroundStyle(selection == mode ? Color.primary : .secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .contentShape(Capsule())
+                    Group {
+                        if let symbol {
+                            Image(systemName: symbol(mode)).font(.system(size: 14))
+                        } else {
+                            Text(name).font(.body.weight(selection == mode ? .semibold : .regular))
+                                .lineLimit(1)
+                        }
+                    }
+                    .foregroundStyle(selection == mode ? Color.primary : .secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .focused($focused, equals: mode)
@@ -262,9 +250,11 @@ private struct SettingsModePicker<Mode: Hashable>: View {
             let width = bounds.size.width / CGFloat(modes.count)
             let index = modes.firstIndex(of: selection) ?? 0
             let slot = direction == .rightToLeft ? modes.count - 1 - index : index
+            let start = (width * CGFloat(slot) * scale).rounded() / scale
+            let end = (width * CGFloat(slot + 1) * scale).rounded() / scale
             SelectionThumb()
-                .frame(width: width, height: bounds.size.height)
-                .position(x: width * (CGFloat(slot) + 0.5), y: bounds.size.height / 2)
+                .frame(width: end - start, height: bounds.size.height)
+                .position(x: (start + end) / 2, y: bounds.size.height / 2)
                 .animation(reduceMotion ? nil : .smooth(duration: 0.34), value: slot)
         }
         .allowsHitTesting(false).accessibilityHidden(true)

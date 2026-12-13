@@ -11,6 +11,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var usageMenu: UsageMenu?
     private var libraryWindow: NSWindow?
     private var aboutWindow: NSWindow?
+    private var infoWindows: [ProductInfo: NSWindow] = [:]
     private var languageObserver: AnyCancellable?
     private var appearanceObserver: AnyCancellable?
     private var calendarObserver: AnyCancellable?
@@ -58,7 +59,6 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         store.appActivity.configure(store.workspace.recordedApps)
-        store.geminiPanel.configure(store.workspace.readGeminiLimits == true)
         appearanceObserver = store.$appearance.removeDuplicates().sink { NSApp.appearance = $0.native }
         let item = NSStatusBar.system.statusItem(withLength: 20)
         status = item
@@ -74,6 +74,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         languageObserver = store.$language.removeDuplicates().sink { [weak self] language in
             self?.installMenus(language)
             self?.aboutWindow?.title = language.text("About Concertino")
+            self?.infoWindows.forEach { page, window in window.title = language.text(page.rawValue) }
         }
         let center = NotificationCenter.default
         calendarObserver = center.publisher(for: .NSCalendarDayChanged)
@@ -234,20 +235,21 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         let closing = notification.object as? NSWindow
         if closing === libraryWindow { store.libraryVisible = false }
-        if ![libraryWindow, aboutWindow].compactMap({ $0 }).contains(where: { $0 !== closing && ($0.isVisible || $0.isMiniaturized) }) {
+        infoWindows = infoWindows.filter { $0.value !== closing }
+        let windows = [libraryWindow, aboutWindow].compactMap { $0 } + infoWindows.values
+        if !windows.contains(where: { $0 !== closing && ($0.isVisible || $0.isMiniaturized) }) {
             NSApp.setActivationPolicy(.accessory)
         }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationWillTerminate(_ notification: Notification) {
         store.appActivity.configure([])
-        store.geminiPanel.configure(false)
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
     }
     func applicationDidBecomeActive(_ notification: Notification) { store.refreshLocalRecords(ifOlderThan: 45) }
     @objc private func openAbout() {
         if aboutWindow == nil {
-            let host = NSHostingController(rootView: AboutView().modifier(AppEnvironment(store: store)))
+            let host = NSHostingController(rootView: AboutView())
             let window = NSWindow(contentViewController: host)
             window.styleMask = [.titled, .closable]
             window.title = store.language.text("About Concertino")
@@ -263,6 +265,22 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         bringToFront(aboutWindow)
     }
+    @objc private func showInfo(_ sender: NSMenuItem) {
+        guard let page = sender.representedObject as? ProductInfo else { return }
+        if let window = infoWindows[page] {
+            bringToFront(window)
+            return
+        }
+        let host = NSHostingController(rootView: ProductInfoView(page: page).modifier(AppEnvironment(store: store)))
+        let window = NSWindow(contentViewController: host)
+        window.styleMask = [.titled, .closable]
+        window.title = store.language.text(page.rawValue)
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.center()
+        infoWindows[page] = window
+        bringToFront(window)
+    }
     @objc private func openSettings() {
         openLibrary()
         store.settingsPresented = true
@@ -272,6 +290,11 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         bar.addItem(appItem); bar.addItem(editItem); bar.addItem(windowItem)
         let app = NSMenu(title: "Concertino")
         app.addItem(withTitle: lang.text("About Concertino"), action: #selector(openAbout), keyEquivalent: "").target = self
+        for page in ProductInfo.allCases {
+            let item = app.addItem(withTitle: lang.text(page.rawValue), action: #selector(showInfo(_:)), keyEquivalent: "")
+            item.representedObject = page
+            item.target = self
+        }
         app.addItem(.separator())
         app.addItem(withTitle: lang.text("Settings") + "…", action: #selector(openSettings), keyEquivalent: ",").target = self
         app.addItem(.separator())

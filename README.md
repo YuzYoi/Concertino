@@ -42,11 +42,7 @@ Compare foreground time for ChatGPT (including Codex), Antigravity, Muse and Gem
 
 Tracking is off by default. Choose apps under **Settings → Data sources → Time**, independently of **Sessions**. While Concertino runs, Time stores local totals by minute for the last five hours and by day for 30 calendar days. It never reads chat content or infers account quotas from time spent.
 
-### Personal app limits
-
-**Settings → Data sources → Account limits** links to the official Muse and Gemini sites. Muse usage stays on the Muse site.
-
-An optional Gemini reader can show five-hour and weekly balances on Overview. It is off by default and requires macOS Accessibility permission. Open **Settings → Usage limits** in the Gemini Mac app. Concertino checks that panel only while Gemini is in front. It keeps recognized values in memory for up to 15 minutes or until reset. If the layout is unfamiliar or the data is stale, check the panel directly.
+Muse and Gemini contribute foreground time only. Concertino does not open their windows or read their chats.
 
 ### Appearance and language
 
@@ -54,7 +50,7 @@ Choose light or dark mode, or follow macOS. Set chart colors for each agent and 
 
 ### Updates
 
-Choose **About Concertino → Check for Updates** to compare your version and build with the latest public GitHub release. Checks run only on request. If an update is available, open the release page to download the DMG.
+Choose **Concertino → Check for Updates** to compare your version and build with the latest public GitHub release. Checks run only on request. If an update is available, open the release page to download the DMG. **What’s New** and **Open Source Licenses** work offline.
 
 ## License
 

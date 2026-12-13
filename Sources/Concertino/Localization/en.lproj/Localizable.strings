@@ -485,10 +485,6 @@
 
 "Last 5 Hours" = "Last 5 Hours";
 "5 hours" = "5 hours";
-"Account limits" = "Account limits";
-"View usage in %@" = "View usage in %@";
-"Settings → Usage Limits" = "Settings → Usage Limits";
-"Menu → Settings" = "Menu → Settings";
 
 "Routes with measurements" = "Routes with measurements";
 
@@ -498,6 +494,12 @@
 "App" = "App";
 
 "Version %@ (Build %@)" = "Version %@ (Build %@)";
+"What’s New" = "What’s New";
+"Open Source Licenses" = "Open Source Licenses";
+"Choose which cards to show and view 30 days of estimated API costs." = "Choose which cards to show and view 30 days of estimated API costs.";
+"Compare foreground time across apps over 5 hours, 7 days or 30 days." = "Compare foreground time across apps over 5 hours, 7 days or 30 days.";
+"Forecasts can start earlier when there’s enough recent usage." = "Forecasts can start earlier when there’s enough recent usage.";
+"View VPN status separately and compare download and upload speeds by route." = "View VPN status separately and compare download and upload speeds by route.";
 "Check for Updates" = "Check for Updates";
 "Checking…" = "Checking…";
 "View release" = "View release";
@@ -507,10 +509,3 @@
 "The release has no build number." = "The release has no build number.";
 "GitHub rate limit reached. Try again later." = "GitHub rate limit reached. Try again later.";
 "Couldn’t check for updates. Try again." = "Couldn’t check for updates. Try again.";
-
-"Read the open Gemini usage panel" = "Read the open Gemini usage panel";
-"Requires macOS Accessibility access. Only reads the open usage panel in Gemini." = "Requires macOS Accessibility access. Only reads the open usage panel in Gemini.";
-"Open Accessibility settings" = "Open Accessibility settings";
-"Open Usage limits in Gemini settings." = "Open Usage limits in Gemini settings.";
-"Couldn’t verify both limits in Gemini." = "Couldn’t verify both limits in Gemini.";
-"Refresh the usage panel in Gemini." = "Refresh the usage panel in Gemini.";

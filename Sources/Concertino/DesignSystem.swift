@@ -109,7 +109,8 @@ struct SelectionThumb: View {
     var body: some View {
         Capsule().fill(scheme == .dark ? Color(white: 0.31) : .white)
             .overlay {
-                Capsule().strokeBorder(contrast == .increased ? Color.secondary : Surface.cardBorder, lineWidth: 0.75)
+                Capsule().strokeBorder(contrast == .increased ? Color.secondary : Surface.cardBorder,
+                                       lineWidth: contrast == .increased ? 1 : 0.5)
             }
             .allowsHitTesting(false)
     }

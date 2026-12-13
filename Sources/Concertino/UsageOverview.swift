@@ -43,9 +43,7 @@ struct UsageOverview: View {
                     .font(.callout).foregroundStyle(.secondary)
                 } else {
                     if shows(.appActivity) { AppActivityView(monitor: store.appActivity, compact: true) }
-                    if shows(.accountLimits) { GeminiLimitsCard(reader: store.geminiPanel) }
                     if layout.agents.isEmpty && !layout.hasServers && store.workspace.recordedApps.isEmpty
-                        && !shows(.accountLimits)
                         && !store.workspace.enabledAgents.isEmpty
                         && store.workspace.isAutomaticLayout {
                         setup(title: "Local sessions appear here when detected.", tab: .sources)

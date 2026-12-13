@@ -35,14 +35,8 @@ import SystemConfiguration
             WorkspaceLayout(preferences: prefs, agents: agents, hasProjects: !agents.isEmpty, hasServers: servers)
         }
         let empty = presentation([])
-        try expect(!empty.items.contains(.accountLimits) && !empty.shows(.accountLimits, on: .overview),
-                   "An old or new workspace must not assume consent to read account limits")
-        var limitsOnly = prefs
-        limitsOnly.readGeminiLimits = true
-        let separate = WorkspaceLayout(preferences: limitsOnly, agents: [], hasProjects: false, hasServers: false)
-        try expect(separate.shows(.accountLimits, on: .overview) && !separate.shows(.accountLimits, on: .sidebar)
-                   && !separate.shows(.appActivity, on: .overview),
-                   "An account limits setting must not opt in to Time or Sessions")
+        try expect(prefs.recordedApps.isEmpty && !empty.items.contains(.appActivity),
+                   "A fresh workspace must not start personal app tracking")
         var timeOnly = WorkspacePreferences()
         timeOnly.disabledAgents = Set(Agent.allCases)
         timeOnly.recordedApps = [.antigravity]

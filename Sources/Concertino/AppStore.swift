@@ -81,14 +81,10 @@ final class AppStore: ObservableObject {
     @Published var settingsPresented = false
     @Published var settingsTab: SettingsTab = .general
     let appActivity: AppActivityMonitor
-    let geminiPanel = GeminiPanelReader()
     @Published var workspace: WorkspacePreferences {
         didSet {
             guard workspace != oldValue else { return }
             workspace.save(in: defaults)
-            if workspace.readGeminiLimits != oldValue.readGeminiLimits {
-                geminiPanel.configure(workspace.readGeminiLimits == true)
-            }
             if workspace.recordedApps != oldValue.recordedApps {
                 appActivity.configure(workspace.recordedApps)
                 if workspace.recordedApps.isEmpty {

@@ -14,8 +14,6 @@ func expect(_ condition: Bool, _ message: String) throws {
     @MainActor static func main() async {
         do {
             try checkUpdates()
-            try checkGeminiLimits()
-            print("Passed: Gemini panel labels, time zones, rollover, stale and ambiguous data, opt-in only")
             print("Passed: public release versions, same-tag builds, private repositories and invalid responses")
             try await WorkspaceChecks.run()
             print("Passed: adaptive layout, source isolation, VPN and opt-in foreground time, switches and active days")
@@ -64,6 +62,7 @@ func expect(_ condition: Bool, _ message: String) throws {
 import XCTest
 
 final class AppStateTests: XCTestCase {
+    func testUpdates() throws { try checkUpdates() }
     @MainActor func testWorkspace() async throws { try await WorkspaceChecks.run() }
     @MainActor func testMenuReopen() throws { try UsageChecks.menuReopen() }
     @MainActor func testTranscriptRefresh() throws { try UsageChecks.transcriptRefresh() }

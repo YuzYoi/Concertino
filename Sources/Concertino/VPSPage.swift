@@ -362,41 +362,74 @@ struct VPSResults: View {
     var body: some View {
         let summary = VPSTestSummary(run)
         VStack(alignment: .leading, spacing: 10) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 14) {
-                    readingTitle.fixedSize()
-                    Spacer(minLength: 0)
-                    pingResult.fixedSize()
-                    historyAction
-                }
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack { readingTitle; Spacer(); historyAction }
-                    pingResult
-                }
-            }
             if case .unavailable = plan {
+                header
                 Text(lang.text("The route configuration was unavailable during this test."))
                     .font(.callout).foregroundStyle(.secondary)
             } else if case .pingLoss = summary {
-                // Old ping-only logs don't have a route or transfer speeds.
+                header
             } else if plan != nil {
-                transferTable(summary)
+                ViewThatFits(in: .horizontal) {
+                    if !historical, let run {
+                        HStack(alignment: .top, spacing: 20) {
+                            VStack(alignment: .leading, spacing: 7) {
+                                HStack {
+                                    Text(lang.text("Last test")).font(.callout.weight(.semibold))
+                                    Spacer(minLength: 8)
+                                    historyAction
+                                }
+                                Text(lang.timestamp(run.id)).font(.subheadline).foregroundStyle(.secondary)
+                                pingResult
+                            }
+                            .frame(minWidth: 178, maxWidth: 204, alignment: .leading)
+                            Hairline(axis: .vertical).padding(.vertical, 2)
+                            transferTable(summary).frame(minWidth: 344, maxWidth: 408)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                    VStack(alignment: .leading, spacing: historical ? 10 : 14) {
+                        header
+                        transferTable(summary)
+                    }
+                }
                 if case .proxy(_, true) = plan {
                     Text(lang.text("Some routes could not be identified.")).font(.caption).foregroundStyle(.secondary)
                 }
+            } else {
+                header
             }
             if !historical, let issue = run?.transferIssue {
                 Text(lang.text(issue)).font(.caption).foregroundStyle(.secondary)
             }
         }
+        .frame(maxWidth: historical ? .infinity : 654, alignment: .leading)
+        .frame(maxWidth: .infinity)
         .onChange(of: run?.id) { _, _ in showingHistory = false }
+    }
+
+    private var header: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) {
+                readingTitle.fixedSize()
+                Spacer(minLength: 0)
+                pingResult.fixedSize()
+                historyAction
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                HStack { readingTitle; Spacer(); historyAction }
+                pingResult
+            }
+        }
     }
 
     @ViewBuilder private var historyAction: some View {
         if !historical, let server, run != nil {
-            VPSAction(title: lang.text("History")) {
+            Button(lang.text("History")) {
                 showingHistory.toggle()
             }
+            .font(.callout)
+            .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: 24))
+            .fixedSize()
             .popover(isPresented: $showingHistory) {
                 VPSTestHistory(server: server, runs: history)
             }
@@ -447,7 +480,7 @@ struct VPSResults: View {
     private func transferTable(_ summary: VPSTestSummary?) -> some View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: historical ? 7 : 10) {
             GridRow {
-                Text(lang.text("Route")).frame(minWidth: 88, alignment: .leading)
+                Text(lang.text("Route")).frame(minWidth: 88, minHeight: historical ? nil : 24, alignment: .leading)
                 column(.download, summary: summary)
                 column(.upload, summary: summary)
             }.font(.subheadline).foregroundStyle(.secondary).lineLimit(1)

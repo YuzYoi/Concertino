@@ -94,10 +94,6 @@ struct SourceSettings: View {
                     .disabled(!installed && !enabled.wrappedValue)
                 }
             }
-            if apps.contains(.muse) || apps.contains(.gemini) || store.workspace.readGeminiLimits == true {
-                Divider()
-                AccountSources(reader: store.geminiPanel, apps: apps)
-            }
             Divider()
             VPNSourcePicker()
         }

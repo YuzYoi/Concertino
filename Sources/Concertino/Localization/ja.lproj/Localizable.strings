@@ -485,10 +485,6 @@
 
 "Last 5 Hours" = "過去5時間";
 "5 hours" = "5時間";
-"Account limits" = "アカウントの上限";
-"View usage in %@" = "%@ で使用量を確認";
-"Settings → Usage Limits" = "設定 → 使用量上限";
-"Menu → Settings" = "メニュー → 設定";
 
 "Routes with measurements" = "測定できた経路数";
 
@@ -498,6 +494,12 @@
 "App" = "アプリ";
 
 "Version %@ (Build %@)" = "バージョン %@（ビルド %@）";
+"What’s New" = "アップデート履歴";
+"Open Source Licenses" = "オープンソースライセンス";
+"Choose which cards to show and view 30 days of estimated API costs." = "表示するカードを選び、過去 30 日間の API 料金の目安を確認できます。";
+"Compare foreground time across apps over 5 hours, 7 days or 30 days." = "5 時間、7 日間、30 日間でアプリごとの使用時間を比較できます。";
+"Forecasts can start earlier when there’s enough recent usage." = "直近の使用状況に応じて、より早く予測を表示します。";
+"View VPN status separately and compare download and upload speeds by route." = "VPN の状態を個別に確認し、経路ごとのダウンロード速度とアップロード速度を比較できます。";
 "Check for Updates" = "アップデートを確認";
 "Checking…" = "確認中…";
 "View release" = "リリースを表示";
@@ -507,10 +509,3 @@
 "The release has no build number." = "ビルド番号を確認できません。";
 "GitHub rate limit reached. Try again later." = "GitHub の制限に達しました。しばらくしてからお試しください。";
 "Couldn’t check for updates. Try again." = "更新を確認できませんでした。もう一度お試しください。";
-
-"Read the open Gemini usage panel" = "開いている Gemini の使用量を読み取る";
-"Requires macOS Accessibility access. Only reads the open usage panel in Gemini." = "macOS のアクセシビリティ権限が必要です。開いている Gemini の使用量画面のみを読み取ります。";
-"Open Accessibility settings" = "アクセシビリティ設定を開く";
-"Open Usage limits in Gemini settings." = "Gemini の設定で「使用量上限」を開いてください。";
-"Couldn’t verify both limits in Gemini." = "Gemini の両方の上限を確認できませんでした。";
-"Refresh the usage panel in Gemini." = "Gemini の使用量画面を更新してください。";
