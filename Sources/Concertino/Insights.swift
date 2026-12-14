@@ -3,27 +3,35 @@ import ConcertinoCore
 
 enum InsightTab: String, CaseIterable { case timeline = "Timeline", weekly = "Weekly review" }
 
-/// The optional Overview card needs only today's session counts. It never reads a transcript or the handoff log.
-struct SessionRhythm: Sendable {
-    let day: Date
-    let hours: [Int]
-    let count: Int
+/// This preview uses the session index and short, assistant-written notes.
+/// It never opens transcripts or looks up handoffs.
+struct RecentWork: Identifiable, Sendable {
+    let id: String
+    let project: UsageProject
+    let agent: Agent
+    let date: Date
+    let text: String
 
-    init(_ library: Library, agents: Set<Agent>, calendar: Calendar = .current) {
-        let now = library.refreshed
-        let start = calendar.startOfDay(for: now)
-        day = start
-        var buckets = Array(repeating: Set<String>(), count: 24)
-        var sessions = Set<String>()
-        for agent in agents {
-            guard let profile = library.profiles[agent] else { continue }
-            for entry in profile.readings where entry.tokens > 0 && entry.date >= start && entry.date <= now {
-                buckets[calendar.component(.hour, from: entry.date)].insert(entry.sessionID)
-                sessions.insert(entry.sessionID)
-            }
+    static func latest(in sessions: [Session], agents: Set<Agent>, notes: [WorkSummary],
+                       during period: ClosedRange<Date>) -> [Self] {
+        let latestNotes = Dictionary(notes.lazy.filter { period.contains($0.date) }.map { ($0.sessionID, $0) },
+                                     uniquingKeysWith: { $0.date >= $1.date ? $0 : $1 })
+        let filter = SessionFilter()
+        let candidates = sessions.compactMap { session -> (session: Session, date: Date)? in
+            guard agents.contains(session.agent), filter.matches(session) else { return nil }
+            let date = latestNotes[session.id]?.date ?? session.updated
+            return period.contains(date) ? (session, date) : nil
+        }.sorted { $0.date == $1.date ? $0.session.id < $1.session.id : $0.date > $1.date }
+        // Check titles only until the two visible rows are filled.
+        var rows: [Self] = []
+        for (session, date) in candidates {
+            guard let text = latestNotes[session.id]?.summary ?? SessionReply.meaningfulTitle(session.title) else { continue }
+            let project = UsageProject(session)
+            if let first = rows.first, first.id == session.id || (first.project == project && first.text == text) { continue }
+            rows.append(Self(id: session.id, project: project, agent: session.agent, date: date, text: text))
+            if rows.count == 2 { break }
         }
-        hours = buckets.map(\.count)
-        count = sessions.count
+        return rows
     }
 }
 
@@ -34,14 +42,6 @@ struct InsightEvent: Identifiable, Sendable {
         let start: Date
         var reply: SessionReply?
         var handedOffBy: Agent?
-        var tokens = 0
-        var dollars: Double?
-        var unpriced = false
-        mutating func add(_ reading: SessionTokenReading) {
-            tokens += reading.tokens
-            if let cost = reading.dollars { dollars = (dollars ?? 0) + cost }
-            else { unpriced = true }
-        }
     }
 
     enum Detail: Sendable {
@@ -80,8 +80,8 @@ enum TimelineFilter: String, CaseIterable {
     }
 }
 
-/// A continuous stretch of work is one entry. The amounts belong to all
-/// readings in the stretch, independently of which message is shown.
+/// A continuous stretch of work is one entry. Only the timestamps of activity
+/// samples are needed to reconstruct stretches when there is no written reply.
 struct Insights: Sendable {
     static let historyLimit = 500
     static let activityGap: TimeInterval = 20 * 60
@@ -116,11 +116,7 @@ struct Insights: Sendable {
         struct SessionDay: Hashable { let id: String, day: Date }
         struct Moment {
             let date: Date
-            enum Source {
-                case reading(SessionTokenReading)
-                case reply(Int)
-                case updated
-            }
+            enum Source { case activity, reply(Int) }
             let source: Source
         }
         var groups = [SessionDay: [Moment]]()
@@ -133,7 +129,7 @@ struct Insights: Sendable {
             for reading in profile.readings where reading.tokens > 0 && period.contains(reading.date) {
                 guard sessions[reading.sessionID]?.agent == agent else { continue }
                 groups[key(reading.sessionID, reading.date), default: []].append(
-                    Moment(date: reading.date, source: .reading(reading)))
+                    Moment(date: reading.date, source: .activity))
             }
         }
         for (index, reply) in replies.enumerated() {
@@ -144,7 +140,7 @@ struct Insights: Sendable {
         for session in sessions.values where period.contains(session.updated) {
             let bucket = key(session.id, session.updated)
             if groups[bucket] == nil {
-                groups[bucket] = [Moment(date: session.updated, source: .updated)]
+                groups[bucket] = [Moment(date: session.updated, source: .activity)]
             }
         }
 
@@ -175,7 +171,6 @@ struct Insights: Sendable {
                            replies[slot].topic != last.topic || !last.isProgress { break }
                     }
                     switch moment.source {
-                    case .reading(let reading): activity.add(reading)
                     case .reply(let slot):
                         let reply = replies[slot]
                         if reply.isWeeklyResult { results.append(slot) }
@@ -186,7 +181,7 @@ struct Insights: Sendable {
                                 (!replies[old].isSummary &&
                                 (reply.date != replies[old].date || !reply.isProgress)) { chosen = slot }
                         } else { chosen = slot }
-                    case .updated: break
+                    case .activity: break
                     }
                     latest = moment.date
                     index += 1

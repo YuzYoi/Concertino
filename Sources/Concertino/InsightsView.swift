@@ -1,19 +1,28 @@
 import SwiftUI
 import ConcertinoCore
 
+private struct InsightsRequest: Equatable {
+    let revision: Int
+    let date: Date
+    let agents: Set<Agent>
+    let visible: Bool
+
+    @MainActor init(_ store: AppStore) {
+        revision = store.libraryRevision
+        date = store.insightsAsOf
+        agents = Set(store.detectedAgents)
+        visible = store.contentVisible
+    }
+
+    var period: ClosedRange<Date> { TokenActivity.lastSevenDays(through: date)[0]...date }
+}
+
 struct InsightsView: View {
-    static let symbol = "chart.xyaxis.line"
+    static let symbol = "clock.arrow.circlepath"
     @EnvironmentObject private var store: AppStore
     @ObservedObject var vps: VPSStore
     @ViewState private var report: Insights?
     @ViewState private var readingReplies = false
-
-    private struct Request: Equatable {
-        let revision: Int
-        let date: Date
-        let agents: Set<Agent>
-        let visible: Bool
-    }
 
     private var network: [NetworkMoment] {
         var result = store.networkJournal.entries
@@ -28,8 +37,7 @@ struct InsightsView: View {
     }
 
     var body: some View {
-        let request = Request(revision: store.libraryRevision, date: store.insightsAsOf,
-                              agents: Set(store.detectedAgents), visible: store.contentVisible)
+        let request = InsightsRequest(store)
         Group {
             if let report = report ?? store.recentInsights, report.agents == request.agents {
                 InsightsPage(data: report, network: store.insightTab == .timeline ? network : [],
@@ -47,28 +55,25 @@ struct InsightsView: View {
                 readingReplies = false
                 return
             }
-            let start = TokenActivity.lastSevenDays(through: request.date)[0]
+            let period = request.period
             let preview = report == nil || report?.agents != request.agents
             let (history, written, summary) = await Task.detached(priority: .userInitiated) {
                 let loops = request.agents.count > 1
-                    ? AgentTurnMonitor.snapshot(now: request.date, limit: Insights.historyLimit + 1, since: start) : []
+                    ? AgentTurnMonitor.snapshot(now: request.date, limit: Insights.historyLimit + 1, since: period.lowerBound) : []
                 // Show the indexed timeline immediately while older replies are decoded.
-                let written = WorkSummary.read(agents: request.agents, during: start...request.date).map(SessionReply.init)
+                let written = WorkSummary.read(agents: request.agents, during: period).map(SessionReply.init)
                 return (loops, written, preview ? Insights(library: library, agents: request.agents, loops: loops,
                                                           replies: written, asOf: request.date) : nil)
             }.value
-            guard !Task.isCancelled, reader === store.historyReader, store.libraryRevision == request.revision,
-                  store.insightsAsOf == request.date else { return }
+            guard !Task.isCancelled, reader === store.historyReader, request == InsightsRequest(store) else { return }
             if let summary { readingReplies = true; report = summary }
-            let replies = await reader.read(library.sessions, agents: request.agents, during: start...request.date,
+            let replies = await reader.read(library.sessions, agents: request.agents, during: period,
                                             includeProgress: true)
-            guard !Task.isCancelled, reader === store.historyReader, store.libraryRevision == request.revision,
-                  store.insightsAsOf == request.date else { return }
+            guard !Task.isCancelled, reader === store.historyReader, request == InsightsRequest(store) else { return }
             let result = await Task.detached(priority: .utility) {
                 Insights(library: library, agents: request.agents, loops: history, replies: replies + written, asOf: request.date)
             }.value
-            guard !Task.isCancelled, reader === store.historyReader, store.libraryRevision == request.revision,
-                  store.insightsAsOf == request.date else { return }
+            guard !Task.isCancelled, reader === store.historyReader, request == InsightsRequest(store) else { return }
             readingReplies = false
             store.recentInsights = result
             report = result
@@ -78,60 +83,100 @@ struct InsightsView: View {
 
 struct InsightsPreview: View {
     @EnvironmentObject private var store: AppStore
-    @Environment(\.appLanguage) private var lang
-    @ViewState private var rhythm: SessionRhythm?
+    @ViewState private var rows: [RecentWork]?
 
     var body: some View {
-        let library = store.library
-        let agents = Set(store.detectedAgents)
-        return Button {
-            store.insightDay = nil
-            store.insightProject = nil
-            store.insightFilter = .all
-            store.insightTab = .timeline
-            store.select(.insights, recordHistory: true)
-        } label: {
-            SectionCard(castsShadow: false) {
-                HStack(spacing: 14) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 7) {
-                            Image(systemName: InsightsView.symbol).foregroundStyle(store.combinedActivityColor)
-                            Text(lang.text("Today’s activity")).font(AppTypography.sectionTitle)
-                        }
-                        HStack(spacing: 6) {
-                            if let rhythm {
-                                Text(lang.sessionCount(rhythm.count))
-                                if let peak = rhythm.hours.max(), peak > 0, let hour = rhythm.hours.firstIndex(of: peak),
-                                   rhythm.hours.lastIndex(of: peak) == hour {
-                                    Text("·")
-                                    Text(lang.text("Peak at %@", String(format: "%02d:00", hour)))
-                                }
-                            }
-                        }.font(.callout).foregroundStyle(.secondary)
-                    }.fixedSize()
-                    Spacer(minLength: 0)
-                    if let rhythm, let peak = rhythm.hours.max(), peak > 0 {
-                        HStack(alignment: .bottom, spacing: 4) {
-                            ForEach(rhythm.hours.indices, id: \.self) { hour in
-                                let count = rhythm.hours[hour]
-                                Capsule().fill(count == 0 ? Color.secondary.opacity(0.18) : store.combinedActivityColor.opacity(count == peak ? 1 : 0.52))
-                                    .frame(maxWidth: 8)
-                                    .frame(height: count == 0 ? 3 : max(5, 32 * CGFloat(count) / CGFloat(peak)))
-                                    .help(String(format: "%02d:00", hour) + " · " + lang.sessionCount(count))
-                            }
-                        }.frame(maxWidth: 284, minHeight: 32, alignment: .bottomTrailing)
-                    }
+        let request = InsightsRequest(store)
+        // A source can disappear while a background read is still in flight.
+        let current = rows?.filter { item in
+            guard request.agents.contains(item.agent), let session = store.sessionsByID[item.id] else { return false }
+            return SessionFilter().matches(session)
+        }
+        RecentWorkCard(rows: current, asOf: request.date)
+            .task(id: request) {
+                guard request.visible else { return }
+                let sessions = store.library.sessions
+                let latest = await Task.detached(priority: .utility) {
+                    let period = request.period
+                    let notes = WorkSummary.read(agents: request.agents, during: period)
+                    return RecentWork.latest(in: sessions, agents: request.agents, notes: notes, during: period)
+                }.value
+                guard !Task.isCancelled, request == InsightsRequest(store) else { return }
+                rows = latest
+            }
+    }
+}
+
+struct RecentWorkCard: View {
+    @EnvironmentObject private var store: AppStore
+    @Environment(\.appLanguage) private var lang
+    let rows: [RecentWork]?
+    let asOf: Date
+
+    var body: some View {
+        SectionCard(castsShadow: false) {
+            Button(action: store.openWorkTimeline) {
+                HStack(spacing: 7) {
+                    Image(systemName: InsightsView.symbol).foregroundStyle(store.combinedActivityColor)
+                    Text(lang.text("Recent work")).font(AppTypography.sectionTitle)
+                    Spacer(minLength: 8)
+                    Text(lang.text("Timeline")).font(.callout).foregroundStyle(.secondary)
                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                 }
+                .padding(.vertical, 5).contentShape(Rectangle())
+            }.buttonStyle(.plain).padding(.vertical, -5)
+            if let rows {
+                if rows.isEmpty {
+                    Text(lang.text("No recent work to show")).font(.callout)
+                        .foregroundStyle(.secondary).padding(.top, 8)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        records(rows, stacked: false)
+                        records(rows, stacked: true)
+                    }
+                    .padding(.horizontal, -8).padding(.top, 7).padding(.bottom, -5)
+                }
             }
-        }.buttonStyle(.plain)
-        .task(id: Refresh(date: library.refreshed, agents: agents)) {
-            let summary = await Task.detached(priority: .utility) { SessionRhythm(library, agents: agents) }.value
-            if !Task.isCancelled { rhythm = summary }
         }
     }
 
-    private struct Refresh: Equatable { let date: Date, agents: Set<Agent> }
+    private func records(_ rows: [RecentWork], stacked: Bool) -> some View {
+        VStack(spacing: 1) {
+            ForEach(rows) { item in
+                Button { store.openInLibrary(item.id, rememberRoute: true) } label: {
+                    row(item, stacked: stacked).padding(.horizontal, 8).padding(.vertical, 7)
+                }.buttonStyle(DetailRowStyle())
+            }
+        }
+    }
+
+    @ViewBuilder private func row(_ item: RecentWork, stacked: Bool) -> some View {
+        let project = store.insightTitle(item.project, in: lang)
+        let stamp = Calendar.current.isDate(item.date, inSameDayAs: asOf)
+            ? item.date.formatted(.dateTime.hour().minute().locale(lang.locale))
+            : item.date.formatted(.dateTime.month(.abbreviated).day().locale(lang.locale))
+        let source = HStack(spacing: 7) {
+            AgentIcon(agent: item.agent, size: 15).accessibilityLabel(item.agent.name).help(item.agent.name)
+            Text(verbatim: project).lineLimit(1).truncationMode(.middle).help(project)
+        }.font(.callout).foregroundStyle(.secondary)
+        let description = Text(verbatim: item.text).lineSpacing(2).lineLimit(stacked ? 3 : 1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true).help(item.text)
+        let time = Text(verbatim: stamp).font(.callout).monospacedDigit().foregroundStyle(.secondary)
+            .fixedSize().help(lang.timestamp(item.date))
+        if stacked {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack { source; Spacer(minLength: 10); time }
+                description
+            }
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                source.frame(width: 112, alignment: .leading)
+                description
+                time
+            }
+        }
+    }
 }
 
 struct InsightsPage: View {
@@ -244,6 +289,14 @@ struct InsightsPage: View {
 }
 
 extension AppStore {
+    func openWorkTimeline() {
+        insightDay = nil
+        insightProject = nil
+        insightFilter = .all
+        insightTab = .timeline
+        select(.insights, recordHistory: true)
+    }
+
     func insightTitle(_ project: UsageProject, in lang: AppLanguage) -> String {
         switch project {
         case .project(let path): projectLabel(for: path)
@@ -420,20 +473,6 @@ private struct InsightEventRow: View {
         }.font(.subheadline).foregroundStyle(.secondary)
     }
 
-    private func amount(_ activity: InsightEvent.Activity) -> some View {
-        let tokens = WindowUsage(count: activity.tokens, incomplete: false)
-        return VStack(alignment: .trailing, spacing: 5) {
-            Text(verbatim: tokens.compact(in: lang, includeUnit: true)).foregroundStyle(.secondary)
-            HStack(spacing: 4) {
-                if activity.unpriced && activity.dollars != nil { Text(lang.text("Partial")).font(.caption) }
-                Text(verbatim: CombinedUsage.approximateUSD(activity.dollars))
-            }.foregroundStyle(.secondary)
-        }
-        .font(.callout).monospacedDigit().fixedSize()
-        .help(lang.text(activity.dollars == nil ? "No API price for this interval." :
-                        "Tokens and estimated API cost in USD for this activity."))
-    }
-
     private let rowSpacing: CGFloat = 22
 
     private var row: some View {
@@ -464,9 +503,6 @@ private struct InsightEventRow: View {
                 origin(title: title)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if case .session(let entry) = event.detail, entry.tokens > 0 {
-                amount(entry)
-            }
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 8).padding(.vertical, 5)

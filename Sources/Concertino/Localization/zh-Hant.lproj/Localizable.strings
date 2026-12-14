@@ -20,7 +20,7 @@
 "Saturation" = "飽和度";
 "Brightness" = "明度";
 "Done" = "完成";
-"Open Concertino" = "開啟 Concertino";
+"Quit" = "結束";
 "Quit Concertino" = "結束 Concertino";
 "Refresh" = "重新整理";
 "Edit" = "編輯";
@@ -594,15 +594,14 @@
 "Previous 7 days" = "先前 7 天";
 "Sessions per day" = "每日對話";
 "%@/%@ days" = "%@/%@ 天";
-"Today’s activity" = "今日活動";
+"Recent work" = "最近工作";
 "All events" = "全部動態";
 "All" = "全部";
 "No events match this filter." = "這一天沒有符合條件的動態。";
-"Peak at %@" = "%@ 最活躍";
+"No recent work to show" = "暫無近期工作紀錄";
 "All projects" = "所有專案";
 "Collapse" = "收合";
 "Expand" = "展開";
-"No API price for this interval." = "這段時間的 API 等值暫無定價。";
 "%@ ms faster · %@ wins" = "縮短 %@ ms · %@ 次更快";
 "Keep this route. %@ slowed down." = "%@ 的回應變慢，建議保留目前線路。";
 "Neither route reached one of the sites." = "有一個網站兩條線路都無法連線。";
@@ -636,7 +635,6 @@
 "Forecasts account for your usual work hours." = "依照平時的工作時段預測剩餘額度。";
 "%@ activity from %@ to %@" = "%@ 活動時段 %@ – %@";
 "Session updated in %@" = "%@ 工作階段有更新";
-"Tokens and estimated API cost in USD for this activity." = "這段活動的 token 用量與 API 美元估值。";
 "Auto-switch to a faster route" = "自動切換到更快的線路";
 "Reload routes" = "重新載入線路";
 "Loading routes…" = "正在載入線路…";

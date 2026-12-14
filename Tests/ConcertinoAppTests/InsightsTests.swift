@@ -55,9 +55,7 @@ enum InsightChecks {
         try milestones(first, other, now: now, calendar: calendar)
         try weeklyCopy(first, other, chat, now: now, calendar: calendar)
         let report = view()
-        let rhythm = SessionRhythm(library, agents: [.codex], calendar: calendar)
-        try expect(rhythm.count == 1 && rhythm.hours[15] == 1 && rhythm.hours.reduce(0, +) == 1,
-                   "Overview should only count each session once per hour and respect agent settings")
+        try recentWork(first, other, chat, now: now, calendar: calendar)
         try expect(InsightTab.allCases == [.timeline, .weekly], "Projects is a filter, not a third report")
         try expect(report.dates.first == offset(-6) && report.dates.last == today && report.byDay[lastWeek] == nil,
                    "The week must end today and respect local calendar days")
@@ -72,8 +70,8 @@ enum InsightChecks {
         guard filtered.count == 1, case .session(let activity) = filtered.first?.detail else {
             throw AppCheckFailure("Project filter must limit sessions and exclude unrelated network checks")
         }
-        try expect(activity.tokens == 25 && activity.dollars == 0.01 && activity.unpriced,
-                   "Merge the same interval once and disclose incomplete pricing")
+        try expect(activity.start == now.addingTimeInterval(-10) && filtered.first?.time == now,
+                   "Merge activity samples into a single interval with both endpoints")
         let result = SessionReply(sessionID: first.id, date: now, text: "已修复登录后窗口错位的问题。")!
         let duplicate = SessionReply(sessionID: first.id, date: fallback, text: result.preview)!
         let plan = SessionReply(sessionID: other.id, date: now, text: "I will update the settings tomorrow.")!
@@ -130,6 +128,21 @@ enum InsightChecks {
         let layout = store.layout(hasServers: false)
         try expect(layout.shows(.insights, on: .sidebar) && !layout.shows(.insights, on: .overview),
                    "Insights should leave Overview unchanged by default")
+        store.select(.overview)
+        store.insightDay = fallback
+        store.insightProject = .chats
+        store.insightTab = .weekly
+        store.insightFilter = .handoffs
+        store.openWorkTimeline()
+        try expect(store.route == .insights && store.insightTab == .timeline && store.insightFilter == .all &&
+                   store.insightProject == nil && store.insightDay == nil,
+                   "Recent work opens the complete timeline even after viewing a filtered review")
+        store.back()
+        try expect(store.route == .overview, "Return to Overview from the timeline header")
+        store.openInLibrary(first.id, rememberRoute: true)
+        try expect(store.trail.last == first.id, "A work row opens the matching conversation")
+        store.back()
+        try expect(store.trail.isEmpty && store.route == .overview, "A conversation opened from Recent work returns to Overview")
         store.select(.insights)
         store.insightDay = fallback
         store.insightProject = UsageProject(first)
@@ -218,6 +231,50 @@ enum InsightChecks {
         }
     }
 
+    private static func recentWork(_ first: Session, _ other: Session, _ chat: Session,
+                                   now: Date, calendar: Calendar) throws {
+        let start = TokenActivity.lastSevenDays(through: now, calendar: calendar)[0]
+        func sample(_ title: String, at date: Date) -> Session {
+            Session(agent: .codex, uuid: UUID().uuidString.lowercased(), title: title, roots: first.roots, updated: date,
+                    archived: false, isChild: false, isSideChat: false, projectID: nil, sourceFile: first.sourceFile)
+        }
+        let placeholder = sample("Update", at: now)
+        let untitled = sample("Update", at: now)
+        let named = sample("Design the export preview", at: now.addingTimeInterval(-60))
+        let earlier = sample("Review navigation", at: start)
+        let old = sample("Draft an outline", at: start.addingTimeInterval(-1))
+        let future = sample("New import", at: now.addingTimeInterval(1))
+        var archived = first
+        archived.archived = true
+        func note(_ session: Session, _ date: Date, _ text: String) -> WorkSummary {
+            WorkSummary(sessionID: session.id, date: date, topic: "Preview", summary: text, status: .completed)
+        }
+        let result = note(placeholder, now.addingTimeInterval(-5), "Fixed line wrapping in the export preview.")
+        let notes = [result, note(placeholder, start, "Revised the export preview."),
+                     note(placeholder, future.updated, "Future entry."), note(untitled, old.updated, "Old result."),
+                     note(archived, now, "Private archive."), note(other, now, "Reviewed contrast in dark mode.")]
+        let sessions = [old, other, named, earlier, future, untitled, archived, placeholder]
+        func rows(_ sessions: [Session], _ agents: Set<Agent> = [.codex]) -> [RecentWork] {
+            RecentWork.latest(in: sessions, agents: agents, notes: notes, during: start...now)
+        }
+        let work = rows(sessions)
+        let repeated = sample(named.title, at: named.updated.addingTimeInterval(-1))
+        let privateTitle = sample("Follow up with reader@example.org", at: now)
+        try expect(rows([privateTitle, repeated, named, earlier, named]).map(\.id) == [named.id, earlier.id],
+                   "Skip private titles and repeated subjects while looking for a second record")
+        try expect(work.map(\.id) == [placeholder.id, named.id] && work.first?.text == result.summary &&
+                   work.first?.date == result.date && work.last?.text == named.title,
+                   "Prefer the latest in-range note, then a descriptive session title. Show two distinct sessions")
+        try expect(rows(sessions, Set(Agent.allCases)).map(\.id) == [other.id, placeholder.id] &&
+                   rows(sessions, []).isEmpty && rows([untitled, old, future, archived]).isEmpty,
+                   "Never expose disabled, missing, archived, undated or generic activity on Overview")
+        var standalone = sample("Review a chapter", at: now)
+        standalone.isProjectless = true
+        try expect(rows([earlier]).first?.date == start && rows([standalone]).first?.project == .chats &&
+                   rows([chat]).isEmpty,
+                   "Use the timeline’s seven calendar days and retain standalone sessions")
+    }
+
     private static func milestones(_ caller: Session, _ recipient: Session, now: Date, calendar: Calendar) throws {
         let day = calendar.startOfDay(for: now)
         func before(_ seconds: TimeInterval) -> Date { now.addingTimeInterval(-seconds) }
@@ -260,9 +317,9 @@ enum InsightChecks {
             return activity
         }
         try expect(stretches.count == sessions.count && stretches.count > 1 &&
-                   stretches.reduce(0) { $0 + $1.tokens } == 5500 &&
-                   stretches.reduce(0) { $0 + ($1.dollars ?? 0) } == 27.5,
-                   "Long sessions must split without losing or doubling costs")
+                   stretches.last?.start == before(540 * 60) && sessions.first?.time == now &&
+                   Set(sessions.map(\.id)).count == sessions.count,
+                   "Long sessions must split into distinct stretches covering the whole day")
         try expect(data.week.count == 2 && Set(data.outcomes.map(\.id)) == [result.id, localized.id],
                    "One result per revised topic. Exclude progress, receipts and duplicate final text")
         try expect(report([]).events(on: day, network: [], filter: .handoffs).isEmpty, "No synthetic handoffs")
@@ -323,11 +380,11 @@ enum InsightChecks {
               case .session(let second) = parallel.detail else {
             throw AppCheckFailure("Split only on a new date, another session, or a gap longer than 20 minutes")
         }
-        try expect(latest.start == ago(64) && latest.tokens == 63 && latest.dollars == 1.5 && latest.unpriced &&
-                   latest.reply?.preview == "已修复图标错位。" && old.tokens == 8 && midnight.tokens == 6,
-                   "Use the latest reply and count each reading once, respecting midnight and partial pricing")
-        try expect(second.tokens == 12 && second.reply?.id == progress.id && second.dollars == nil,
-                   "A concurrent session retains its own usage and progress")
+        try expect(latest.start == ago(64) && sameProject[0].time == now && latest.reply?.preview == "已修复图标错位。" &&
+                   old.start == ago(84).addingTimeInterval(-1) && midnight.start == day,
+                   "Respect gaps and midnight, and use the latest reply for each activity")
+        try expect(second.start == ago(44) && second.reply?.id == progress.id && parallel.time == now,
+                   "A concurrent session retains its own timeline and progress")
         let recent = SessionReply(sessionID: first.id, date: ago(1), text: "Checking the filters.", isProgress: true)!
         let active = Insights(library: library, agents: [.codex], loops: [], replies: [recent, completed], calendar: calendar)
         guard case .session(let resumed) = active.events(on: day, network: [], project: UsageProject(first)).first?.detail else {
