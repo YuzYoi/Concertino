@@ -65,10 +65,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         item.button?.imagePosition = .imageOnly
         item.button?.toolTip = "Concertino"
         item.button?.setAccessibilityLabel("Concertino")
-        usageMenu = UsageMenu(store: store) { [weak self] agent in
-            self?.store.select(agent.map { .profile($0) } ?? .overview)
-            self?.openLibrary()
-        }
+        usageMenu = UsageMenu(store: store) { [weak self] in self?.openLibrary() }
         item.button?.target = usageMenu
         item.button?.action = #selector(UsageMenu.present(_:))
         item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
