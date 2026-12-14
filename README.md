@@ -29,7 +29,9 @@ Select the dollar amount to see the last 30 calendar days at API rates, includin
 
 ### Usage
 
-The menu bar shows remaining quota and time to reset for each available window. A plan name appears when the agent reports a recognized tier. Select an agent to open its usage details. **Refresh** updates only the displayed agents’ quotas.
+Click the menu bar note to see remaining quota, reset times and available plan names. Select an agent to open its usage details, or use **Open Concertino** (⌘1) for Overview. **Refresh** (⌘R) checks only the agents shown in the menu. To quit, open Concertino and press ⌘Q.
+
+If Antigravity omits the plan from its usage report, Concertino checks the signed-in CLI’s startup banner in the background. It sends no prompt and keeps only a recognized plan name in memory.
 
 Concertino uses recent work patterns and quota readings to estimate when a quota might run out or how much will remain at reset. With little history, the weekly card shows a daily budget.
 

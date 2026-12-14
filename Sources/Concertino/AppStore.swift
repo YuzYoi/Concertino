@@ -139,6 +139,9 @@ final class AppStore: ObservableObject {
     private static let geminiReportKey = "antigravityGeminiCLIQuota"
     @Published private var geminiReport: [Quota]?
     @Published private(set) var geminiReportIsLive = false
+    @Published private(set) var antigravityMenuPlan: String?
+    private var planLookup: Task<String?, Never>?
+    private var lastPlanLookup: ContinuousClock.Instant?
     @Published private(set) var refreshingGeminiQuota = false
     @Published private(set) var refreshingCodexQuota = false
     @Published private(set) var codexQuotaRefreshFailed = false
@@ -257,6 +260,7 @@ final class AppStore: ObservableObject {
             lastCodexAttempt = nil
         }
         if workspace.disabledAgents.contains(.antigravity) {
+            clearMenuPlan()
             geminiReportIsLive = false
             lastQuotaAttempt = nil
             lastQuotaSuccess = nil
@@ -498,8 +502,8 @@ final class AppStore: ObservableObject {
 
     // The status item shares live quota readings with the window. It never
     // invalidates the session index, navigation state or the history cache.
-    func refreshMenuQuotas() {
-        refreshQuotas(Set(detectedAgents))
+    func refreshMenuQuotas(_ visible: [Agent]) {
+        refreshQuotas(Set(visible).intersection(detectedAgents))
     }
 
     func refreshMenuIfNeeded() {
@@ -518,7 +522,7 @@ final class AppStore: ObservableObject {
 
     private func refreshQuotas(_ agents: Set<Agent>) {
         let quotas = agents.intersection(workspace.enabledAgents)
-        if quotas.contains(.antigravity) { refreshGeminiQuota() }
+        if quotas.contains(.antigravity) { refreshGeminiQuota(manual: true) }
         guard quotas.contains(.codex), !refreshingCodexQuota else { return }
         lastCodexAttempt = .now
         refreshingCodexQuota = true
@@ -544,7 +548,7 @@ final class AppStore: ObservableObject {
         quotaTrends.record(readings, for: .codex)
     }
 
-    private func refreshGeminiQuota() {
+    private func refreshGeminiQuota(manual: Bool = false) {
         guard !workspace.disabledAgents.contains(.antigravity), !refreshingGeminiQuota else { return }
         let generation = sourceGeneration
         refreshingGeminiQuota = true
@@ -553,18 +557,56 @@ final class AppStore: ObservableObject {
             defer { refreshingGeminiQuota = false }
             let report = await Task.detached(priority: .utility) { AntigravityCLI.fetch() }.value
             guard generation == sourceGeneration else { return }
-            if let report {
-                geminiReport = report
-                quotaTrends.record(report, for: .antigravity)
-                lastQuotaSuccess = .now
-                if let data = try? JSONEncoder().encode(report) { defaults.set(data, forKey: Self.geminiReportKey) }
-            }
-            geminiReportIsLive = report != nil
-            if combinedUsage.entries.map(\.id) != detectedAgents {
-                combinedUsage = CombinedUsage(library, agents: detectedAgents)
-            }
+            acceptGeminiReport(report, manual: manual)
         }
     }
+
+    private func clearMenuPlan() {
+        planLookup?.cancel()
+        planLookup = nil
+        lastPlanLookup = nil
+        antigravityMenuPlan = nil
+    }
+
+    func acceptGeminiReport(_ report: [Quota]?, manual: Bool,
+                            lookup: @escaping @Sendable () -> String? = { AntigravityCLI.fetchPlan() }) {
+        guard workspace.enabledAgents.contains(.antigravity) else { return }
+        let previous = geminiReport
+        geminiReportIsLive = report != nil
+        if let report {
+            geminiReport = report
+            quotaTrends.record(report, for: .antigravity)
+            lastQuotaSuccess = .now
+            if let data = try? JSONEncoder().encode(report) { defaults.set(data, forKey: Self.geminiReportKey) }
+        }
+        if combinedUsage.entries.map(\.id) != detectedAgents {
+            combinedUsage = CombinedUsage(library, agents: detectedAgents)
+        }
+        // The startup header is only a fallback for a live Gemini reading.
+        // Keep it out of history and never hold up quota updates to read it.
+        guard let report, report.contains(where: { Quota.isGeminiGroup($0.group) && !$0.hasEnded(at: Date()) }),
+              report.allSatisfy({ $0.planName == nil }) else {
+            clearMenuPlan()
+            return
+        }
+        // Reuse only an unchanged live snapshot for a short time. A manual
+        // refresh always checks the currently signed-in CLI again.
+        if !manual, let previous, let lastPlanLookup, lastPlanLookup.duration(to: .now) < .seconds(900),
+           previous.elementsEqual(report, by: { lhs, rhs in
+               lhs.minutes == rhs.minutes && lhs.resets != nil && lhs.resets == rhs.resets && lhs.usedPercent == rhs.usedPercent
+           }) { return }
+        clearMenuPlan()
+        lastPlanLookup = .now
+        let task = Task.detached(priority: .utility, operation: lookup)
+        planLookup = task
+        Task { [weak self] in
+            let plan = await task.value
+            guard let self, planLookup == task, !task.isCancelled else { return }
+            antigravityMenuPlan = plan
+            planLookup = nil
+        }
+    }
+
     func applyLayout(_ layout: WorkspaceLayout) {
         let visibleHistory = routeHistory.filter { layout.hasEntry(for: $0) }
         if visibleHistory != routeHistory { routeHistory = visibleHistory }

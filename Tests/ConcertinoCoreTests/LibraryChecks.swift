@@ -2083,6 +2083,25 @@ private enum LibraryChecks {
         try check(AntigravityCLI.readings(from: explicit, observed: observed)?.first?.planName == "AI Pro" &&
                   AntigravityCLI.readings(from: report.replacingOccurrences(of: "0.85", with: "85"), observed: observed) == nil,
                   "an explicit plan is distinct from a model and invalid fractions never replace the saved data")
+        let tier = explicit.replacingOccurrences(of: "plan_name", with: "plan_tier")
+        try check(AntigravityCLI.readings(from: tier, observed: observed)?.first?.planName == "AI Pro",
+                  "accept a tier when reported by the CLI")
+        let unknown = tier.replacingOccurrences(of: #""Google AI Pro""#, with: #"{"type":"other"}"#)
+        try check(AntigravityCLI.readings(from: unknown, observed: observed) == structured,
+                  "an unexpected subscription shape must not drop the live quota")
+        let header = "\u{1b}[1mAntigravity CLI 1.5.30\u{1b}[0m\r\n"
+        let account = header + "    demo@example.invalid"
+        func startup(_ text: String) -> String? { AntigravityCLI.startupPlan(in: Data(text.utf8)) }
+        try check(startup(account + " (Google AI Pro)\r\nGemini 4 Neon (High)") == "AI Pro" &&
+                  startup(account + "\r\nGemini Pro (High)\u{1B}[3A\r\u{1B}[24C (Google AI Ultra)") == "AI Ultra" &&
+                  startup(account + " (\u{1B}[1mGoogle AI Plus\u{1B}[0m)") == "AI Plus" &&
+                  startup(account + " (Free)") == "Free",
+                  "read both the initial and late-painted account tier without retaining the account line")
+        try check(startup(account + "\nGemini (Pro)\nUpgrade (Google AI Ultra)\n(Google AI Ultra)") == nil &&
+                  startup(account + " upgrade now (Google AI Ultra)") == nil &&
+                  startup(header + "(Google AI Pro)") == nil && startup("demo@example.invalid (Google AI Pro)") == nil &&
+                  startup(account + " (Google AI Pro") == nil && startup(account + " (Private account)") == nil,
+                  "do not label models, upsell text, partial screen updates or unknown plans")
         let legacy = #"{"response":"Gemini\tWeekly Limit Remaining\t72%"}"#
         try check(AntigravityCLI.readings(from: legacy, observed: observed)?.first?.remainingPercent == 72,
                   "use the tabular response when a CLI envelope lacks structured groups")
@@ -2532,6 +2551,20 @@ private enum LibraryChecks {
 
     static func main() async {
         do {
+            if Array(CommandLine.arguments.dropFirst()) == ["--log-file", "/dev/null"] {
+                guard isatty(STDIN_FILENO) == 1, isatty(STDOUT_FILENO) == 1,
+                      !FileManager.default.createFile(atPath: "forbidden-history", contents: Data()) else { return }
+                let output = FileHandle.standardOutput
+                if FileManager.default.fileExists(atPath: "needs-input") {
+                    output.write(Data("Confirm this folder is trusted?".utf8))
+                    try await Task.sleep(for: .seconds(6))
+                    return
+                }
+                output.write(Data("Antigravity CLI 1.5.30\r\ndemo@example.invalid".utf8))
+                try await Task.sleep(for: .milliseconds(20))
+                output.write(Data("\r\u{1b}[24C (Google AI Pro)\r\n".utf8))
+                return
+            }
             if CommandLine.arguments.last == "/usage" {
                 try quotaFixture()
                 return
@@ -2546,6 +2579,13 @@ private enum LibraryChecks {
                 defer { try? fm.removeItem(at: directory) }
                 let cli = directory.appendingPathComponent("agy")
                 try fm.copyItem(at: runner, to: cli)
+                let plan = AntigravityCLI.fetchPlan(using: cli, home: directory)
+                try check(plan == "AI Pro" && !fm.fileExists(atPath: directory.appendingPathComponent("forbidden-history").path),
+                          "a read-only account lookup should see a private terminal and receive no prompt")
+                try Data().write(to: directory.appendingPathComponent("needs-input"))
+                let start = ContinuousClock.now
+                try check(AntigravityCLI.fetchPlan(using: cli, home: directory, timeout: 0.25) == nil &&
+                          start.duration(to: .now) < .seconds(3), "stop instead of answering an interactive question")
                 let report = AntigravityCLI.fetch(using: cli)
                 try check(report?.map(\.remainingPercent) == [61], "read quota through the /tmp alias without allowing URL launches")
             }
