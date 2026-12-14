@@ -147,6 +147,10 @@ public struct Quota: Codable, Hashable, Sendable {
     public let observed: Date
     public let group: String
     public let source: String
+    // Only a provider-supplied tier may label the current reading. Don't write
+    // it to usage history or restore an old account's plan on the next launch.
+    public internal(set) var planName: String? = nil
+    private enum CodingKeys: CodingKey { case minutes, usedPercent, resets, observed, group, source }
 
     public init(minutes: Int, usedPercent: Double, resets: Date?, observed: Date, group: String = "", source: String = "Codex") {
         self.minutes = minutes
@@ -159,6 +163,10 @@ public struct Quota: Codable, Hashable, Sendable {
 }
 
 struct Metering: Codable, Sendable {
+    // Reject damaged counters before they enter sums used across sessions.
+    // This is a per-record limit, not a cap on an account's usage.
+    static let counterRange = 0..<(1 << 40)
+    var invalidUsage: Bool?
     var cursor: CodexSource.Cursor?
     var events: [UsageEvent] = []
     var quotas: [Int: Quota] = [:]

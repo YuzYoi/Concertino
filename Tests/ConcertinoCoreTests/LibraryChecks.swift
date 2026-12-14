@@ -984,7 +984,112 @@ private enum LibraryChecks {
                   "mark today's coverage incomplete when a recently written rollout fails to load despite a stale index")
     }
 
+    static func portableHistory() async throws {
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent("Fixture 用户 " + UUID().uuidString)
+        defer { try? fm.removeItem(at: home) }
+        try fm.createDirectory(at: home, withIntermediateDirectories: true)
+        let now = ISO8601DateFormatter().date(from: "2025-05-14T01:05:00Z")!
+        let first = await LocalIndex(home: home).scan(now: now)
+        try check(first.sessions.isEmpty && first.profiles.values.allSatisfy { !$0.available && $0.issues.isEmpty },
+                  "a clean account without either agent should not look broken")
+        try check(LocalIndex.codexDirectory(home: home, override: "").path == home.appendingPathComponent(".codex").path,
+                  "an empty override must not select the process working directory")
+        let codex = LocalIndex.codexDirectory(home: home, override: "~/Local data")
+        try check(codex.path == home.appendingPathComponent("Local data").path, "expand CODEX_HOME against the selected home")
+        let explicit = "/private/tmp/Fixture user/.codex"
+        try check(LocalIndex.codexDirectory(home: home, override: explicit).path == explicit,
+                  "preserve an explicit CODEX_HOME when handing off to another process")
+        let sessions = codex.appendingPathComponent("sessions")
+        try fm.createDirectory(at: sessions, withIntermediateDirectories: true)
+        let cache = home.appendingPathComponent("cache")
+        let reader = LocalIndex(home: home, codexHome: codex, activityCacheDirectory: cache)
+        let file = sessions.appendingPathComponent("示例.jsonl.zst")
+        // Two independent Zstandard frames. The model record spans three output
+        // buffers, and a final token_count has no newline. No compressor required.
+        let bytes = Data(base64Encoded: """
+            KLUv/QRYHQMAMscXGnA3buivoRF4w6MpyADTDzkZjCgde0o/1hQBgMPhgszNXM2AUTyJp2T5vjF+rtl6J2
+            7YQOhwapUJC21GQikMGicpMrNSU9D3aj3ZKz4KCLcT59dsYDiWc+2+74a8JwEAXdKpxyi1L/0EWDwCALQD
+            eyJ0eXBlIjoidHVybl9jb250ZXh0IiwicGF5bG9hZCI6eyJtb2RlbCI6ImZpeHR1cmVkZGluZyI6ImECAL
+            3/uHwECAoKVQMAosUTGYA5bdqw0cReBrNdJHeekVG/XayjwMFK9ATd3XbcUyaYlmNAXn7ivgRVbs667OBo
+            FlZQdVZnVOAwCqQKxMp+PyDklEjhmycJHdZEJKD7GAYAOLv+5xj9D5GwzP4QZcn9ELV0/R6wAdXklmY=
+            """, options: .ignoreUnknownCharacters)!
+        try bytes.write(to: file)
+        let id = "7241daaa-185f-462b-ae16-80de8a577fa4"
+        let before = await reader.scan(now: now)
+        try check(before.sessions.map(\.uuid) == [id] && before.profiles[.codex]?.events.first?.tokens == 42
+                  && before.profiles[.codex]?.events.first?.model == "fixture", "offline compressed CLI-only import")
+        let damaged = sessions.appendingPathComponent("broken.jsonl.zst")
+        try Data([1, 2, 3]).write(to: damaged)
+        let partial = await reader.scan(now: now)
+        try check(partial.profiles[.codex]?.usageIndexIncomplete == true && partial.profiles[.codex]?.events.map(\.tokens) == [42],
+                  "an unreadable archive must flag coverage without hiding valid siblings")
+        try fm.removeItem(at: damaged)
+        let state = codex.appendingPathComponent("state_12.sqlite")
+        let millis = Int(now.timeIntervalSince1970) * 1000
+        try database(state, """
+            CREATE TABLE projects (id TEXT);
+            INSERT INTO projects VALUES ('one');
+            CREATE TABLE project_roots (project_id TEXT, path TEXT);
+            INSERT INTO project_roots VALUES ('one', \(sqlString(home.path)));
+            CREATE TABLE threads (id TEXT, name TEXT, cwd TEXT, created_at_ms INTEGER, updated_at_ms INTEGER, rollout_path TEXT, source TEXT, project_id TEXT);
+            INSERT INTO threads VALUES ('\(id)', 'From the index', \(sqlString(home.path)), \(millis - 300000), \(millis), 'sessions/示例.jsonl', 'cli', 'one');
+            """)
+        let migrated = await reader.scan(now: now)
+        let linked = CodexSource.session(uuid: id, at: codex)
+        try check(migrated.sessions.count == 1 && migrated.sessions.first?.title == "From the index" &&
+                  migrated.sessions.first?.updated == now && migrated.projects.count == 1 &&
+                  linked?.sourceFile.path == file.path && linked?.title == "From the index" &&
+                  migrated.profiles[.codex]?.usageIndexIncomplete == false, "relative archives and migrated SQL schemas must agree for scans and links")
+        if geteuid() != 0 {
+            try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+            let revoked = await reader.scan(now: now)
+            let cold = await LocalIndex(home: home, codexHome: codex, activityCacheDirectory: cache).scan(now: now)
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            try check([revoked, cold].allSatisfy { $0.profiles[.codex]?.events.isEmpty == true &&
+                      $0.profiles[.codex]?.issues.isEmpty == false }, "both memory and disk caches must respect revoked file access")
+        }
+        try Data(bytes.dropLast()).write(to: file)
+        let truncated = await reader.scan(now: now)
+        try check(truncated.profiles[.codex]?.events.isEmpty == true && truncated.profiles[.codex]?.issues.isEmpty == false,
+                  "never cache a valid-looking prefix when the last frame is truncated")
+        try bytes.write(to: file)
+        if geteuid() != 0 {
+            try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: codex.path)
+            let denied = await reader.scan(now: now)
+            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: codex.path)
+            try check(denied.profiles[.codex]?.usageIndexIncomplete == true && denied.sessions.isEmpty,
+                      "a denied source is distinct from an uninstalled one")
+        }
+        let recovered = await reader.scan(now: now)
+        try check(recovered.profiles[.codex]?.issues.isEmpty == true && recovered.profiles[.codex]?.events.map(\.tokens) == [42],
+                  "restore the history after access returns without restarting")
+        let invalid = sessions.appendingPathComponent("bad-counter.jsonl")
+        let stamp = "2025-05-14T01:00:00Z"
+        let records = ["{\"type\":\"session_meta\",\"timestamp\":\"\(stamp)\",\"payload\":{\"id\":\"\(UUID().uuidString.lowercased())\"}}"] +
+            [Int.max, -1, 12].map { count in
+                #"{"type":"event_msg","timestamp":"\#(stamp)","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":\#(count)}}}}"#
+            }
+        try Data(records.joined(separator: "\n").utf8).write(to: invalid)
+        let cleaned = await reader.scan(now: now)
+        try check(cleaned.profiles[.codex]?.events.map(\.tokens).sorted() == [12, 42] &&
+                  cleaned.profiles[.codex]?.issues.isEmpty == false,
+                  "invalid counters must not overflow or displace a valid event or session")
+        let pipe = home.appendingPathComponent("pipe.db")
+        try check(mkfifo(pipe.path, 0o600) == 0 && (try? ReadDatabase(pipe)) == nil, "reject a non-regular database before opening it")
+        let ag = home.appendingPathComponent(".gemini/antigravity-cli")
+        try fm.createDirectory(at: ag, withIntermediateDirectories: true)
+        try database(ag.appendingPathComponent("conversation_summaries.db"), """
+            CREATE TABLE conversation_summaries (conversation_id TEXT, last_modified_time INTEGER);
+            INSERT INTO conversation_summaries VALUES ('\(id)', \(millis));
+            """)
+        let other = AntigravitySource.index(at: home.appendingPathComponent(".gemini/antigravity"))
+        try check(other.sessions.first?.updated == now && other.sessions.first?.roots.isEmpty == true,
+                  "an index without workspace metadata must retain the original timestamp")
+    }
+
     static func adapters() async throws {
+        try await portableHistory()
         try await restoredCodexRecords()
         try await codexUsageAfterIndexChanges()
         let fm = FileManager.default
@@ -1727,6 +1832,17 @@ private enum LibraryChecks {
         guard let live = read(["rateLimits": other, "rateLimitsByLimitId": ["codex": codex]]) else {
             throw CheckFailed("missing account quota")
         }
+        var paid = codex
+        paid["planType"] = "plus"
+        let paidReport = read(["rateLimitsByLimitId": ["codex": paid]])
+        try check(paidReport?.windows.first?.planName == "Plus" && CodexQuotaReport.planName("promax") == "Pro (Max)",
+                  "display only recognized Codex plans from the matching account bucket")
+        let cached = try JSONEncoder().encode(paidReport?.windows ?? [])
+        let restored = try JSONDecoder().decode([Quota].self, from: cached)
+        try check(restored == live.windows && !String(decoding: cached, as: UTF8.self).contains("Plus"),
+                  "a saved quota must not carry the previous account's plan")
+        paid["planType"] = "private-user-info"
+        try check(read(["rateLimits": paid])?.windows.first?.planName == nil, "do not leak an unfamiliar plan string")
         try check(live.windows.count == 1 && live.windows.first?.remainingPercent == 100 &&
                   live.windows.first?.resets == time.addingTimeInterval(604800), "select the Codex account bucket and convert used to remaining")
         try check(read(["rateLimits": codex]) != nil && read(["rateLimits": other]) == nil &&
@@ -1951,6 +2067,25 @@ private enum LibraryChecks {
                   "a valid report with no Gemini window replaces the previous report")
         try check(AntigravityCLI.readings(from: "gemini\tWeekly Limit Remaining\t0%", observed: observed)?.map(\.remainingPercent) == [0],
                   "a partial Gemini report preserves a real zero")
+        let report = """
+        {"command":{"data":{"description":"Your individual tier","groups":[
+          {"name":"Other models","buckets":[{"window":"5h","remaining_fraction":0.40}]},
+          {"name":"Gemini Models","buckets":[
+            {"window":"weekly","remaining_fraction":0,"reset_time":"2026-12-15T18:40:00.627Z"},
+            {"window":"5h","remaining_fraction":0.85,"reset_time":"2026-12-15T14:00:00Z"}]}
+        ]}}}
+        """
+        let structured = AntigravityCLI.readings(from: report, observed: observed)
+        try check(structured?.map(\.remainingPercent) == [85, 0] &&
+                  structured?.allSatisfy { $0.planName == nil && $0.resets != nil && $0.group == "Gemini" } == true,
+                  "structured readings use fractions and machine window names without inferring a tier")
+        let explicit = report.replacingOccurrences(of: #""description":"Your individual tier""#, with: #""plan_name":"Google AI Pro""#)
+        try check(AntigravityCLI.readings(from: explicit, observed: observed)?.first?.planName == "AI Pro" &&
+                  AntigravityCLI.readings(from: report.replacingOccurrences(of: "0.85", with: "85"), observed: observed) == nil,
+                  "an explicit plan is distinct from a model and invalid fractions never replace the saved data")
+        let legacy = #"{"response":"Gemini\tWeekly Limit Remaining\t72%"}"#
+        try check(AntigravityCLI.readings(from: legacy, observed: observed)?.first?.remainingPercent == 72,
+                  "use the tabular response when a CLI envelope lacks structured groups")
         let reset = observed.addingTimeInterval(60)
         let weekly = Quota(minutes: 10080, usedPercent: 70, resets: reset, observed: observed, group: "Gemini", source: "Antigravity CLI")
         let short = Quota(minutes: 300, usedPercent: 10, resets: nil, observed: observed, group: "Gemini", source: "Antigravity.app")

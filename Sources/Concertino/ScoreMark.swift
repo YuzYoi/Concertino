@@ -126,6 +126,10 @@ struct ScoreMark {
     func draw(in rect: CGRect, context: CGContext, ink: CGColor, placement: Placement = .sidebar, time: TimeInterval = 0) {
         context.saveGState()
         defer { context.restoreGState() }
+        if placement == .menuBar {
+            drawStatusGlyph(in: rect, context: context, ink: ink)
+            return
+        }
         var canvas = rect
         if placement == .appIcon {
             let side = min(rect.width, rect.height)
@@ -175,9 +179,28 @@ struct ScoreMark {
         }
     }
 
-    // Use the resting artwork for both templates, including after an upgrade.
-    // VPS traffic draws individual note outlines independently.
-    @MainActor static let menuBarImage = shared.image(size: NSSize(width: 19, height: 21), placement: .menuBar)
+    // The small monochrome template needs stronger stems and no orbital trails.
+    // Fit the ink, not the animated canvas, to the system status item.
+    private func drawStatusGlyph(in rect: CGRect, context: CGContext, ink: CGColor) {
+        let front = voice(0, time: 0).path
+        let back = voice(1, time: 0).path
+        let bounds = front.boundingBoxOfPath.union(back.boundingBoxOfPath)
+        let fit = min((rect.width - 2) / bounds.width, (rect.height - 2) / bounds.height)
+        guard fit > 0 else { return }
+        context.translateBy(x: rect.midX, y: rect.midY)
+        context.scaleBy(x: fit, y: -fit)
+        context.translateBy(x: -bounds.midX, y: -bounds.midY)
+        context.setLineJoin(.round)
+        context.setLineWidth(0.55 / fit)
+        context.setFillColor(ink)
+        context.setStrokeColor(ink)
+        context.addPath(back)
+        context.drawPath(using: .fillStroke)
+        context.addPath(front)
+        context.drawPath(using: .fillStroke)
+    }
+
+    @MainActor static let menuBarImage = shared.image(size: NSSize(width: 18, height: 18), placement: .menuBar)
     @MainActor static let sidebarImage = shared.image(size: NSSize(width: 26, height: 26), placement: .sidebar)
 
     private func image(size: NSSize, placement: Placement) -> NSImage {

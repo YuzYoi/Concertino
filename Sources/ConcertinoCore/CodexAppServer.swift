@@ -42,11 +42,14 @@ final class CodexAppServer {
             paths.append(base + "/Codex.app/Contents/Resources/codex")
             paths.append(base + "/ChatGPT.app/Contents/Resources/codex-cli/bin/codex")
         }
-        paths += ["/opt/homebrew/bin/codex", "/usr/local/bin/codex"]
+        paths += [home.appendingPathComponent(".local/bin/codex").path, "/opt/homebrew/bin/codex", "/usr/local/bin/codex"]
         for directory in (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":") where directory.hasPrefix("/") {
             paths.append(String(directory) + "/codex")
         }
-        let installed = paths.first { FileManager.default.isExecutableFile(atPath: $0) }
+        let installed = paths.first { path in
+            var info = stat()
+            return stat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && FileManager.default.isExecutableFile(atPath: path)
+        }
         return installed.map { URL(fileURLWithPath: $0) }
     }
 

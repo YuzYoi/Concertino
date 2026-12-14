@@ -52,7 +52,7 @@ public enum AntigravityWorkflow {
     }
 
     private static func codexSession(_ uuid: String) throws -> Session {
-        let home = ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) } ?? fm.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
+        let home = LocalIndex.codexDirectory()
         let direct = CodexSource.session(uuid: uuid, at: home)
         let session = (direct?.canLink == true ? direct : nil)
             ?? CodexSource.index(at: home).sessions.first(where: { $0.uuid == uuid })

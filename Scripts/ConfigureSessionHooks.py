@@ -126,7 +126,8 @@ def main():
     executable = args.app.resolve() / "Contents/MacOS/Concertino"
     if not args.remove and (args.app.name != "Concertino.app" or not os.access(executable, os.X_OK)):
         parser.error("Choose a built Concertino.app.")
-    codex = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    override = os.environ.get("CODEX_HOME") or "~/.codex"
+    codex = Path(override).expanduser() if override.startswith("~/") else Path(override)
     for path, agent in [(codex / "hooks.json", "codex"), (Path.home() / ".gemini/config/hooks.json", "antigravity")]:
         try:
             update(path, agent, executable, args.remove)

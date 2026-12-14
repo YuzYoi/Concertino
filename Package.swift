@@ -12,7 +12,8 @@ let package = Package(
     targets: [
         // tomlc17 R261116 (bfc5b9cd953daa07d095dc7e893954b2115ee8e0).
         .target(name: "CTOML", exclude: ["LICENSE"]),
-        .target(name: "ConcertinoCore", dependencies: ["CTOML"],
+        .target(name: "CZstd", exclude: ["LICENSE", "zstddeclib.inc"]),
+        .target(name: "ConcertinoCore", dependencies: ["CTOML", "CZstd"],
                 linkerSettings: [.linkedLibrary("sqlite3")]),
         .executableTarget(name: "Concertino", dependencies: ["ConcertinoCore"], resources: [.copy("Marks"), .copy("Probe"), .process("Localization")]),
         .testTarget(name: "ConcertinoCoreTests", dependencies: ["ConcertinoCore"]),

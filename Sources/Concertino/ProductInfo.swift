@@ -233,13 +233,14 @@ private struct UpdateDialog: View {
 }
 
 enum BundledLicense: String, CaseIterable {
-    case notice = "Concertino", gpl = "GPLv3", toml = "tomlc17", font = "Bravura"
+    case notice = "Concertino", gpl = "GPLv3", toml = "tomlc17", zstd = "Zstd", font = "Bravura"
 
     func text(in bundle: Bundle = .main) -> String? {
         let path = switch self {
         case .notice: "NOTICE.txt"
         case .gpl: "LICENSE.txt"
         case .toml: "tomlc17-LICENSE.txt"
+        case .zstd: "zstd-LICENSE.txt"
         case .font: "Marks/Bravura/LICENSE.txt"
         }
         guard let url = bundle.resourceURL?.appendingPathComponent(path) else { return nil }

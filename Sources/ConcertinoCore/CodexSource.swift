@@ -1,3 +1,4 @@
+import CZstd
 import Darwin
 import Foundation
 import zlib
@@ -41,40 +42,21 @@ private func readLines(_ url: URL, prepare: ((Int32) -> Void)? = nil, _ visit: (
     guard fstat(file, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
         throw SourceError.unavailable("The session file is not a regular file.")
     }
-    if url.pathExtension != "zst" {
+    if url.pathExtension == "zst" {
+        guard let reader = CZstdOpen(file) else { throw SourceError.unavailable("Cannot decode the compressed session.") }
+        defer { CZstdClose(reader) }
+        try readJSONLines({ CZstdRead(reader, $0, $1) }, visit)
+    } else {
         prepare?(file)
-        _ = try readJSONLines(file, waitsForOutput: false, visit)
-        return
-    }
-    let candidates = ["/usr/bin/zstd", "/opt/homebrew/bin/zstd", "/usr/local/bin/zstd"]
-    guard let binary = candidates.first(where: FileManager.default.isExecutableFile(atPath:)) else {
-        throw SourceError.unavailable("Some sessions are compressed. Install zstd to read them.")
-    }
-    let process = Process(), pipe = Pipe()
-    let output = pipe.fileHandleForReading
-    process.executableURL = URL(fileURLWithPath: binary)
-    process.arguments = ["-q", "-d", "-c"]
-    process.standardInput = FileHandle(fileDescriptor: file, closeOnDealloc: false)
-    process.standardOutput = pipe
-    process.standardError = FileHandle.nullDevice
-    let exited = DispatchSemaphore(value: 0)
-    process.terminationHandler = { _ in exited.signal() }
-    try process.run()
-    defer {
-        try? output.close()
-        if process.isRunning {
-            process.terminate()
-            if exited.wait(timeout: .now() + 0.25) == .timedOut, process.isRunning { kill(process.processIdentifier, SIGKILL) }
-        }
-    }
-    if try readJSONLines(output.fileDescriptor, waitsForOutput: true, visit) {
-        guard exited.wait(timeout: .now() + 2) == .success, process.terminationStatus == 0 else {
-            throw SourceError.unavailable("The compressed session could not be read.")
-        }
+        try readJSONLines({ buffer, capacity in
+            var count: Int
+            repeat { count = Darwin.read(file, buffer, capacity) } while count < 0 && errno == EINTR
+            return count
+        }, visit)
     }
 }
 
-private func readJSONLines(_ fd: Int32, waitsForOutput: Bool, _ visit: (Data) -> Bool) throws -> Bool {
+private func readJSONLines(_ read: (UnsafeMutableRawPointer, Int) -> Int, _ visit: (Data) -> Bool) throws {
     let maximum = 64 * 1024 * 1024
     let chunkSize = 64 * 1024
     var buffer = Data(count: chunkSize)
@@ -82,19 +64,15 @@ private func readJSONLines(_ fd: Int32, waitsForOutput: Bool, _ visit: (Data) ->
     // search its previous chunks again. The buffer always has at least 64 KiB.
     var filled = 0
     while true {
-        if waitsForOutput {
-            var input = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-            let ready = poll(&input, 1, 10_000)
-            if ready < 0, errno == EINTR { continue }
-            guard ready > 0 else { throw SourceError.unavailable("The compressed session stopped producing output.") }
-        }
         if filled == buffer.count { buffer.count = min(buffer.count * 2, maximum + 1) }
         let count = buffer.withUnsafeMutableBytes {
-            Darwin.read(fd, $0.baseAddress! + filled, min(chunkSize, $0.count - filled))
+            read($0.baseAddress! + filled, min(chunkSize, $0.count - filled))
         }
-        if count < 0, errno == EINTR { continue }
         guard count >= 0 else { throw SourceError.unavailable("Reading the session file was interrupted.") }
-        if count == 0 { return filled == 0 || visit(buffer.prefix(filled)) }
+        if count == 0 {
+            if filled > 0 { _ = visit(buffer.prefix(filled)) }
+            return
+        }
         let end = filled + count
         guard end <= maximum else { throw SourceError.unavailable("A session record is too large to read.") }
         var start = 0, search = filled
@@ -102,7 +80,7 @@ private func readJSONLines(_ fd: Int32, waitsForOutput: Bool, _ visit: (Data) ->
             guard let base = bytes.baseAddress, let match = memchr(base + search, 10, end - search) else { return nil }
             return base.distance(to: UnsafeRawPointer(match))
         }) {
-            if !visit(buffer[start...newline]) { return false }
+            if !visit(buffer[start...newline]) { return }
             start = newline + 1
             search = start
         }
@@ -121,35 +99,76 @@ struct SourceIndex {
     var issues: [String] = []
     var available = false
     var usageIndexIncomplete = false
+
+    mutating func reportUnreadableRecords() {
+        usageIndexIncomplete = true
+        let issue = "Some session files could not be read."
+        if !issues.contains(issue) { issues.append(issue) }
+    }
 }
 
 enum CodexSource {
+    // Both direct session links and full scans must agree across schema migrations.
+    // All SQL identifiers below are constants, never names supplied by the index.
+    private struct Threads {
+        let query: String
+        let hasParent: Bool
+        init(_ db: ReadDatabase) throws {
+            let columns = try db.columns("threads")
+            func field(_ name: String, or fallback: String = "''") -> String {
+                columns.contains(name) ? name : fallback
+            }
+            func seconds(_ name: String) -> String {
+                columns.contains(name) ? name : name + "_ms / 1000"
+            }
+            let title = field("title")
+            let name = columns.contains("name") ? "COALESCE(NULLIF(name, ''), \(title))" : title
+            hasParent = columns.contains("attached_thread_parent_id")
+            let projection = ["id", name, field("cwd"), seconds("created_at"), seconds("updated_at"),
+                              "rollout_path", field("archived", or: "0"), "source", field("thread_source"),
+                              field("project_id"), field("attached_thread_parent_id")]
+            query = "SELECT " + projection.joined(separator: ", ") + " FROM threads"
+        }
+    }
+
+    private static func stateDatabase(in files: [URL]) -> URL? {
+        files.compactMap { url -> (Int, URL)? in
+            let name = url.lastPathComponent
+            guard name.hasPrefix("state_"), name.hasSuffix(".sqlite"),
+                  let n = Int(name.dropFirst(6).dropLast(7)), n >= 0 else { return nil }
+            return (n, url)
+        }.max { $0.0 < $1.0 }?.1
+    }
+
+    // A relative rollout path belongs to the data directory, never to the
+    // current working directory of the GUI or the MCP client.
+    private static func rollout(_ path: String, at root: URL) -> (file: URL, exists: Bool)? {
+        guard !path.isEmpty, !path.utf8.contains(0) else { return nil }
+        let file: URL
+        if path.hasPrefix("/") {
+            file = URL(fileURLWithPath: path, isDirectory: false)
+        } else {
+            guard !path.split(separator: "/").contains("..") else { return nil }
+            file = root.appendingPathComponent(path, isDirectory: false).standardizedFileURL
+        }
+        let fm = FileManager.default
+        let exists = fm.fileExists(atPath: file.path)
+        if !exists, file.pathExtension == "jsonl", fm.fileExists(atPath: file.path + ".zst") {
+            return (file.appendingPathExtension("zst"), true)
+        }
+        return (file, exists)
+    }
+
     static func session(uuid rawUUID: String, at root: URL) -> Session? {
         guard let uuid = UUID(uuidString: rawUUID)?.uuidString.lowercased() else { return nil }
         let fm = FileManager.default
-        let state = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil))?
-            .compactMap { url -> (Int, URL)? in
-                let name = url.lastPathComponent
-                guard name.hasPrefix("state_"), name.hasSuffix(".sqlite"),
-                      let n = Int(name.dropFirst(6).dropLast(7)) else { return nil }
-                return (n, url)
-            }
-            .max { $0.0 < $1.0 }?.1
-        if let state, let db = try? ReadDatabase(state), let columns = try? db.columns("threads") {
-            let title = columns.contains("name") ? "COALESCE(NULLIF(name, ''), title)" : "title"
-            let kind = columns.contains("thread_source") ? "COALESCE(thread_source, '')" : "''"
-            let archived = columns.contains("archived") ? "archived" : "0"
-            let hasAttachmentColumn = columns.contains("attached_thread_parent_id")
-            let parent = hasAttachmentColumn ? "attached_thread_parent_id" : "NULL"
+        if let files = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil),
+           let state = stateDatabase(in: files), let db = try? ReadDatabase(state), let threads = try? Threads(db) {
             var found: Session?
-            try? db.rows("SELECT id, \(title), cwd, created_at, updated_at, rollout_path, \(archived), source, \(kind), \(parent) FROM threads WHERE lower(id) = '\(uuid)' LIMIT 1") { r in
-                guard r.string(8) != "guardian_review" else { return }
-                var file = URL(fileURLWithPath: r.string(5))
-                if file.pathExtension == "jsonl", !fm.fileExists(atPath: file.path),
-                   fm.fileExists(atPath: file.path + ".zst") { file = file.appendingPathExtension("zst") }
-                guard fm.fileExists(atPath: file.path) else { return }
+            try? db.rows(threads.query + " WHERE lower(id) = '\(uuid)' LIMIT 1") { r in
+                guard r.string(8) != "guardian_review", let (file, exists) = rollout(r.string(5), at: root), exists else { return }
                 let cwd = canonicalRoot(r.string(2))
-                let isSideChat = hasAttachmentColumn ? !r.string(9).isEmpty
+                let isSideChat = threads.hasParent ? !r.string(10).isEmpty
                     : (try? metadata(in: file)?["attached_thread"] as? Bool) == true
                 found = Session(agent: .codex, uuid: uuid, title: titleOrFallback(r.string(1)),
                     roots: cwd.map { [$0] } ?? [], created: date(r.number(3)), updated: date(r.number(4)),
@@ -169,9 +188,17 @@ enum CodexSource {
         let stateData = try? Data(contentsOf: root.appendingPathComponent(".codex-global-state.json"))
         let desktopState = stateData.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
         let projectless = Set((desktopState["projectless-thread-ids"] as? [String] ?? []).map { $0.lowercased() })
-        let dbs = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-        let state = dbs.filter { $0.lastPathComponent.range(of: #"^state_\d+\.sqlite$"#, options: .regularExpression) != nil }
-            .sorted { $0.lastPathComponent.compare($1.lastPathComponent, options: .numeric) == .orderedDescending }.first
+        let dbs: [URL]
+        do {
+            dbs = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        } catch {
+            let failure = error as NSError
+            if failure.domain != NSCocoaErrorDomain || ![NSFileReadNoSuchFileError, NSFileNoSuchFileError].contains(failure.code) {
+                index.reportUnreadableRecords()
+            }
+            return index
+        }
+        let state = stateDatabase(in: dbs)
         var indexed: Set<String> = []
         var indexedFiles: Set<String> = []
         var resolvedRoots: [String: String] = [:]
@@ -233,39 +260,32 @@ enum CodexSource {
         }
         if let state {
             do {
-                let db = try ReadDatabase(state), columns = try db.columns("threads")
-                let title = columns.contains("name") ? "COALESCE(NULLIF(name, ''), title)" : "title"
-                let kind = columns.contains("thread_source") ? "COALESCE(thread_source, '')" : "''"
-                let archived = columns.contains("archived") ? "archived" : "0"
-                let hasAttachmentColumn = columns.contains("attached_thread_parent_id")
-                let parent = hasAttachmentColumn ? "attached_thread_parent_id" : "NULL"
-                if (try? db.columns("project_roots").contains("path")) == true {
-                    hasProjectRegistry = true
-                    projectPaths.removeAll()
-                    index.registered.removeAll()
-                    try db.rows("SELECT r.project_id, r.path FROM project_roots AS r JOIN projects AS p ON p.id = r.project_id ORDER BY r.position") { row in
+                let db = try ReadDatabase(state), threads = try Threads(db)
+                let rootColumns = try db.columns("project_roots")
+                if rootColumns.isSuperset(of: ["project_id", "path"]), try db.columns("projects").contains("id") {
+                    var paths: [String: [String]] = [:]
+                    let order = rootColumns.contains("position") ? " ORDER BY r.position" : ""
+                    try db.rows("SELECT r.project_id, r.path FROM project_roots AS r JOIN projects AS p ON p.id = r.project_id" + order) { row in
                         if let path = canonicalRoot(row.string(1)) {
-                            projectPaths[row.string(0), default: []].append(path)
-                            index.registered.insert(path)
+                            paths[row.string(0), default: []].append(path)
                         }
                     }
+                    hasProjectRegistry = true
+                    projectPaths = paths
+                    index.registered = Set(paths.values.joined())
                 }
-                let project = columns.contains("project_id") ? "COALESCE(project_id, '')" : "''"
-                try db.rows("SELECT id, \(title), cwd, created_at, updated_at, rollout_path, \(archived), source, \(kind), \(project), \(parent) FROM threads") { r in
+                try db.rows(threads.query) { r in
                     guard let uuid = UUID(uuidString: r.string(0))?.uuidString.lowercased() else { return }
+                    // An index-only thread may not have a rollout path yet. Keep
+                    // its metadata and let the directory walk match a body by ID.
+                    let (file, exists) = rollout(r.string(5), at: root)
+                        ?? (root.appendingPathComponent("sessions/\(uuid).jsonl"), false)
                     indexed.insert(uuid)
-                    var path = r.string(5)
-                    var exists = fm.fileExists(atPath: path)
-                    if !exists, path.hasSuffix(".jsonl"), fm.fileExists(atPath: path + ".zst") {
-                        path += ".zst"
-                        exists = true
-                    }
-                    indexedFiles.insert(path)
+                    if exists { indexedFiles.insert(file.path) }
                     // Automated approval reviews are internal system threads, separate from Agent conversations.
                     guard r.string(8) != "guardian_review" else { return }
-                    let file = URL(fileURLWithPath: path, isDirectory: false)
-                    let isSideChat = hasAttachmentColumn ? !r.string(10).isEmpty
-                        : (try? metadata(in: file)?["attached_thread"] as? Bool) == true
+                    let isSideChat = threads.hasParent ? !r.string(10).isEmpty
+                        : exists && (try? metadata(in: file)?["attached_thread"] as? Bool) == true
                     let cwd = resolve(r.string(2))
                     let isProjectless = isChat(uuid, cwd: cwd, project: r.string(9), kind: r.string(8)) {
                         try? metadata(in: file)
@@ -288,7 +308,13 @@ enum CodexSource {
         lazy var titles = readTitles(root.appendingPathComponent("session_index.jsonl"))
         for dir in ["sessions", "archived_sessions"] {
             let folder = root.appendingPathComponent(dir)
-            guard fm.fileExists(atPath: folder.path), let files = fm.enumerator(at: folder, includingPropertiesForKeys: [], options: .skipsHiddenFiles) else { continue }
+            guard dbs.contains(where: { $0.lastPathComponent == dir }) else { continue }
+            var traversalFailed = false
+            guard let files = fm.enumerator(at: folder, includingPropertiesForKeys: [], options: .skipsHiddenFiles,
+                                            errorHandler: { _, _ in traversalFailed = true; return true }) else {
+                index.reportUnreadableRecords()
+                continue
+            }
             index.available = true
             for case let file as URL in files {
                 guard !indexedFiles.contains(file.path) else { continue }
@@ -296,7 +322,11 @@ enum CodexSource {
                 if stem.pathExtension == "zst" { stem.deletePathExtension() }
                 guard stem.pathExtension == "jsonl" else { continue }
                 do {
-                    guard let meta = try metadata(in: file), meta["thread_source"] as? String != "guardian_review" else { continue }
+                    guard let meta = try metadata(in: file) else {
+                        if UsageFileStamp(file)?.size != 0 { index.reportUnreadableRecords() }
+                        continue
+                    }
+                    guard meta["thread_source"] as? String != "guardian_review" else { continue }
                     // Desktop rollout names can append another UUID after the thread ID.
                     let basename = stem.deletingPathExtension().lastPathComponent.prefix { $0 != "_" }
                     let rawID = meta["id"] as? String ?? String(basename.suffix(36))
@@ -324,8 +354,9 @@ enum CodexSource {
                         isSideChat: meta["attached_thread"] as? Bool == true, projectID: nil, sourceFile: file,
                         isProjectless: isProjectless, isHeadlessExec: meta["source"] as? String == "exec",
                         isCodexCLI: meta["source"] as? String == "cli"))
-                } catch { continue }
+                } catch { index.reportUnreadableRecords() }
             }
+            if traversalFailed { index.reportUnreadableRecords() }
         }
         return index
     }
@@ -406,8 +437,13 @@ enum CodexSource {
             let info = payload["info"] as? [String: Any]
             let totalUsage = info?["total_token_usage"] as? [String: Any]
             let lastUsage = info?["last_token_usage"] as? [String: Any]
-            let total = (totalUsage?["total_tokens"] as? Int).flatMap { $0 >= 0 ? $0 : nil }
-            let last = (lastUsage?["total_tokens"] as? Int).flatMap { $0 >= 0 ? $0 : nil }
+            let total = totalUsage?["total_tokens"] as? Int
+            let last = lastUsage?["total_tokens"] as? Int
+            let range = Metering.counterRange
+            guard range.contains(total ?? 0), range.contains(last ?? 0) else {
+                meter.invalidUsage = true
+                return true
+            }
             var delta = last ?? total ?? 0
             if let total {
                 // Only a drop below the last reported total is a reset. An
@@ -436,9 +472,9 @@ enum CodexSource {
                 let key = "\(stamp)/\(total ?? -1)/\(delta)"
                 var newInput: Int?, cached: Int?, output: Int?
                 if let lastUsage, last == delta,
-                   let rawIn = lastUsage["input_tokens"] as? Int, rawIn >= 0,
+                   let rawIn = lastUsage["input_tokens"] as? Int, range.contains(rawIn),
                    let cachedIn = lastUsage["cached_input_tokens"] as? Int, (0...rawIn).contains(cachedIn),
-                   let out = lastUsage["output_tokens"] as? Int, out >= 0 {
+                   let out = lastUsage["output_tokens"] as? Int, range.contains(out) {
                     newInput = rawIn - cachedIn
                     cached = cachedIn
                     output = out
@@ -451,10 +487,12 @@ enum CodexSource {
             if let limits = payload["rate_limits"] as? [String: Any],
                (limits["limit_id"] as? String ?? "codex") == "codex" {
                 let windows = ["primary", "secondary"].compactMap { field -> Quota? in
-                    guard let window = limits[field] as? [String: Any], let minutes = window["window_minutes"] as? Int,
+                    guard let window = limits[field] as? [String: Any], let minutes = window["window_minutes"] as? Int, minutes > 0,
                           let used = window["used_percent"] as? Double, (0...100).contains(used) else { return nil }
                     let resets = (window["resets_at"] as? Double).map(Date.init(timeIntervalSince1970:))
-                    return Quota(minutes: minutes, usedPercent: used, resets: resets, observed: at)
+                    var quota = Quota(minutes: minutes, usedPercent: used, resets: resets, observed: at)
+                    quota.planName = CodexQuotaReport.planName(limits["plan_type"])
+                    return quota
                 }
                 if !windows.isEmpty || (limits["primary"] is NSNull && limits["secondary"] is NSNull) {
                     meter.recordQuotas(windows, observed: at)

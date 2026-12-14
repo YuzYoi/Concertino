@@ -11,7 +11,10 @@ struct UsageFileStamp: Codable, Equatable, Sendable {
     init?(_ url: URL) {
         func stamp(_ path: String) -> (date: Date, size: Int)? {
             var info = stat()
-            guard stat(path, &info) == 0 else { return nil }
+            // A cache hit must still respect a later change in read access.
+            guard stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, access(path, R_OK) == 0 else {
+                return nil
+            }
             // Match URLResourceValues' precision so existing caches stay valid.
             let t = info.st_mtimespec
             let seconds = Double(t.tv_sec) - Date.timeIntervalBetween1970AndReferenceDate
@@ -23,6 +26,7 @@ struct UsageFileStamp: Codable, Equatable, Sendable {
         guard let main = stamp(path) else { return nil }
         (file, size) = main
         let sidecar = database ? stamp(path + "-wal") : nil
+        if database, sidecar == nil, access(path + "-wal", F_OK) == 0 { return nil }
         wal = sidecar?.date
         walSize = sidecar?.size
     }
@@ -60,7 +64,18 @@ public actor LocalIndex {
         var read = false
     }
 
-    // Limit simultaneous decoders (and zstd processes). Fold the results back in
+    /// Use the same process-level override for the app, MCP and handoffs.
+    /// An explicit test home must never expand '~' to the signed-in user.
+    public static func codexDirectory(home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                                      override: String? = ProcessInfo.processInfo.environment["CODEX_HOME"]) -> URL {
+        guard let override, !override.isEmpty else { return home.appendingPathComponent(".codex") }
+        if override.hasPrefix("~/") { return home.appendingPathComponent(String(override.dropFirst(2))) }
+        // Preserve the caller's explicit spelling, including symlink aliases.
+        // This path also becomes CODEX_HOME in the spawned app server.
+        return URL(fileURLWithPath: override, isDirectory: true)
+    }
+
+    // Limit simultaneous decoders. Fold the results back in
     // source order so duplicate requests always belong to the same session.
     private func readings(_ sessions: ArraySlice<Session>, detail: (Session, Date) -> Detail?) async -> [Reading] {
         var results = Array(repeating: Reading(), count: sessions.count)
@@ -182,6 +197,10 @@ public actor LocalIndex {
                         combined.recordQuotas(meter.quotas.values.filter { $0.observed == observed }, observed: observed)
                     }
                     if inPriceWindow, let meter = entry.meter {
+                        if meter.invalidUsage == true {
+                            profile.markIncompleteUsage(from: session.created, through: lastEvidence)
+                            profile.issues.append("Some session files could not be read.")
+                        }
                         var sessionTotal = 0, sessionTurns = 0
                         let sessionID = session.id
                         for event in meter.events where priceWindow.contains(event.date) {
@@ -278,7 +297,9 @@ public actor LocalIndex {
                 let lastEvidence = min(library.refreshed, lastWrite)
                 if let meter = record.entry?.meter {
                     result.add(meter.events, seen: &seen)
-                    if meter.unattributed > 0 { result.markIncomplete(from: session.created, through: lastEvidence) }
+                    if meter.unattributed > 0 || meter.invalidUsage == true {
+                        result.markIncomplete(from: session.created, through: lastEvidence)
+                    }
                 } else {
                     result.markIncomplete(from: session.created ?? session.updated, through: lastEvidence)
                 }

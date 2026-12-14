@@ -148,6 +148,7 @@ final class AppStore: ObservableObject {
     private let codexHome: URL
     private var lastQuotaAttempt: ContinuousClock.Instant?
     private var lastQuotaSuccess: ContinuousClock.Instant?
+    private var lastCodexAttempt: ContinuousClock.Instant?
     @Published private var profileAccents: [ProfileAccent.Target: ProfileAccent]
     @Published private(set) var activity: [Agent: TokenActivity] = [:]
     private(set) var combinedActivity: TokenActivity?
@@ -175,10 +176,9 @@ final class AppStore: ObservableObject {
         autoHandoffs = AutoHandoffs(in: defaults)
         appearance = defaults.string(forKey: "interfaceAppearance").flatMap(AppAppearance.init(rawValue:)) ?? .system
         language = defaults.string(forKey: "interfaceLanguage").flatMap(AppLanguage.init(rawValue:)) ?? .english
-        let home = ProcessInfo.processInfo.environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
         let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
             .appendingPathComponent("io.github.idealstarry.concertino/activity-v1", isDirectory: true)
-        let root = home ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
+        let root = LocalIndex.codexDirectory()
         codexHome = root
         overviewCache = localIndex == nil ? cache.map { CombinedUsage.cacheURL(in: $0, codexHome: root) } : nil
         index = localIndex ?? LocalIndex(codexHome: codexHome, activityCacheDirectory: cache)
@@ -254,6 +254,7 @@ final class AppStore: ObservableObject {
             codexReport = nil
             codexQuotaRefreshFailed = false
             codexQuotaFailedAt = nil
+            lastCodexAttempt = nil
         }
         if workspace.disabledAgents.contains(.antigravity) {
             geminiReportIsLive = false
@@ -501,10 +502,25 @@ final class AppStore: ObservableObject {
         refreshQuotas(Set(detectedAgents))
     }
 
+    func refreshMenuIfNeeded() {
+        let agents = detectedAgents
+        if agents.contains(.antigravity) { refreshGeminiQuotaIfStale(maxAge: 60) }
+        guard agents.contains(.codex) else { return }
+        // Don't launch an app server for each open or each countdown tick.
+        if let lastCodexAttempt, lastCodexAttempt.duration(to: .now) < .seconds(60) { return }
+        let now = Date()
+        let current = readings(for: .codex, at: now).filter { !$0.hasEnded(at: now) }
+        if current.isEmpty || !current.contains(where: { $0.planName != nil }) ||
+            current.contains(where: { $0.isLastKnown(at: now, cached: usesCachedQuota(for: .codex)) }) {
+            refreshQuotas([.codex])
+        }
+    }
+
     private func refreshQuotas(_ agents: Set<Agent>) {
         let quotas = agents.intersection(workspace.enabledAgents)
         if quotas.contains(.antigravity) { refreshGeminiQuota() }
         guard quotas.contains(.codex), !refreshingCodexQuota else { return }
+        lastCodexAttempt = .now
         refreshingCodexQuota = true
         let generation = sourceGeneration
         Task {

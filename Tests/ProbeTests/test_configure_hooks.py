@@ -1,6 +1,8 @@
 import importlib.util
+import os
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 
 path = Path(__file__).resolve().parents[2] / "Scripts/ConfigureSessionHooks.py"
@@ -11,6 +13,17 @@ app = Path("/tmp/With Space/Concertino.app/Contents/MacOS/Concertino")
 
 
 class ConfigureHooksTests(unittest.TestCase):
+    def test_codex_home_matches_the_app_and_mcp(self):
+        home = Path("/tmp/Fixture 用户")
+        for override, expected in [("", home / ".codex"), ("~/Local data", home / "Local data"),
+                                   ("/private/tmp/Custom", Path("/private/tmp/Custom"))]:
+            with self.subTest(override=override), patch.dict(os.environ, HOME=str(home), CODEX_HOME=override), \
+                    patch("sys.argv", ["configure", "/tmp/Concertino.app", "--remove"]), \
+                    patch("builtins.print"), patch.object(hooks, "update") as update:
+                hooks.main()
+                self.assertEqual(update.call_args_list[0].args[0], expected / "hooks.json")
+                self.assertEqual(update.call_args_list[1].args[0], home / ".gemini/config/hooks.json")
+
     def test_null_optional_groups_can_be_installed_and_removed(self):
         for value in ({"hooks": None}, {"hooks": {"UserPromptSubmit": None}}):
             hooks.configure(value, "codex", app, False)

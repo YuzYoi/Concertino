@@ -396,31 +396,26 @@ private struct TimePlot: View {
             hovered = nil
         } label: {
             VStack(spacing: 0) {
-                ZStack(alignment: .bottom) {
-                    if active {
-                        RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.055))
-                            .frame(width: min(width + 8, stride), height: height + 3)
+                VStack(spacing: 0) {
+                    if isWeek && day.seconds > 0 {
+                        Text(verbatim: compact(day.seconds))
+                            .lineLimit(1).minimumScaleFactor(0.76)
+                            .frame(width: max(0, stride - 8))
+                            .padding(.bottom, 5)
                     }
                     VStack(spacing: 0) {
-                        if isWeek && day.seconds > 0 {
-                            Text(verbatim: compact(day.seconds))
-                                .lineLimit(1).minimumScaleFactor(0.76)
-                                .frame(width: max(0, stride - 8))
-                                .padding(.bottom, 5)
-                        }
-                        VStack(spacing: 0) {
-                            if day.seconds == 0 {
-                                Color.primary.opacity(0.12).frame(height: 2)
-                            } else {
-                                ForEach(period.apps.reversed(), id: \.self) { app in
-                                    app.tint.frame(height: barHeight * period.total(app, on: date).seconds / day.seconds)
-                                }
+                        if day.seconds == 0 {
+                            // A focused empty bin is still zero, never a full-height bar.
+                            Color.primary.opacity(active ? 0.55 : 0.12).frame(height: 2)
+                        } else {
+                            ForEach(period.apps.reversed(), id: \.self) { app in
+                                app.tint.frame(height: barHeight * period.total(app, on: date).seconds / day.seconds)
                             }
                         }
-                        .frame(width: width)
-                        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 2, topTrailingRadius: 2))
-                        .opacity(focus == nil || active ? 1 : 0.76)
                     }
+                    .frame(width: width)
+                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: 2, topTrailingRadius: 2))
+                    .opacity(focus == nil || active ? 1 : 0.68)
                 }
                 .frame(width: stride, height: height, alignment: .bottom)
                 if isWeek {
