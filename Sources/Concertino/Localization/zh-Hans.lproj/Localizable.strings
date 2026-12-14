@@ -419,6 +419,9 @@
 "Data sources" = "数据来源";
 "Customize" = "自定义";
 "Reset layout" = "恢复默认布局";
+"Menu bar shortcuts" = "菜单栏快捷入口";
+"Shortcut %@" = "快捷入口 %@";
+"None" = "无";
 "Show in" = "显示位置";
 "Sidebar" = "侧边栏";
 "Not detected" = "未检测到";

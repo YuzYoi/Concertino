@@ -29,7 +29,9 @@ Select the dollar amount to see the last 30 calendar days at API rates, includin
 
 ### Usage
 
-Click the menu bar note to see each quota window (such as 5h or 7d), the percentage left, time until reset and available plan names. Select an agent for usage details, or jump to **Timeline**, **Time** or **Settings** (⌘,). If app time tracking is off, **Time** opens Data sources so you can choose which apps to track.
+Click the menu bar note to see each quota window (such as 5h or 7d), the percentage left, time until reset and available plan names. Select an agent for usage details.
+
+In **Settings → Layout**, choose up to three menu bar shortcuts from **Timeline**, **Time**, **Weekly review**, **IP**, **VPN**, **VPS** and **Settings**. Select **None** for all three to hide the row. **⌘,** still opens Settings. If time tracking is off, **Time** opens Data sources.
 
 **Open** (⌘1) shows Overview. **Refresh** (⌘R) checks only the agents in the menu. **Quit** (⌘Q) exits Concertino.
 

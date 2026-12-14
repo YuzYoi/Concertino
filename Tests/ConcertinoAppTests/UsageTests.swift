@@ -19,6 +19,82 @@ enum UsageChecks {
         event.setParam(NSAppleEventDescriptor(boolean: false), forKeyword: AEKeyword(kAEApplicationActivationExpected))
         try expect(!presents(active: true), "An explicitly nonactivating reopen popped the menu")
         try quotaMenu()
+        try customShortcuts()
+    }
+
+    @MainActor private static func customShortcuts() throws {
+        let suite = "io.github.idealstarry.concertino.shortcuts." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex())
+        let menu = UsageMenu(store: store, quit: {}) {}
+        func footer(_ popup: NSMenu) throws -> MenuFooter {
+            guard let view = popup.items.compactMap({ $0.view as? NSHostingView<MenuFooter> }).first else {
+                throw AppCheckFailure("Missing menu footer")
+            }
+            let controls = view.rootView
+            try expect(controls.shortcuts == store.workspace.menuShortcuts.compactMap { $0 } &&
+                       view.frame.height == (controls.shortcuts.isEmpty ? 30 : 69),
+                       "The hosting view should fit exactly the configured rows")
+            return controls
+        }
+        let original = menu.makeMenu()
+        let preset = try footer(original)
+        try expect(preset.shortcuts == [.timeline, .time, .settings], "Preserve the original shortcuts")
+        for index in [1, 0, 2] {
+            store.workspace.setMenuShortcut(nil, at: index)
+            let popup = menu.makeMenu()
+            let controls = try footer(popup)
+            let hidden = controls.shortcuts.isEmpty
+            try expect(original.size.height - popup.size.height == (hidden ? 39 : 0) &&
+                       popup.items.filter { !$0.isHidden }.count == 1, "No empty row or orphan separator")
+            if hidden {
+                guard let settings = popup.items.firstIndex(where: { $0.keyEquivalent == "," }) else {
+                    throw AppCheckFailure("Missing Settings key equivalent")
+                }
+                popup.performActionForItem(at: settings)
+                try expect(store.productPage == .settings, "Settings remains reachable with all shortcuts hidden")
+            }
+        }
+        store.workspace.setMenuShortcut(.weekly, at: 1)
+        let weekly = try footer(menu.makeMenu())
+        weekly.open(.weekly)
+        try expect(store.productPage == .settings && store.settingsTab == .sources,
+                   "Offer data sources when there is no weekly review")
+        var profile = Profile()
+        profile.available = true
+        store.library.profiles[.codex] = profile
+        store.insightProject = .chats
+        store.workspace.set(.insights, on: .sidebar, visible: false)
+        weekly.open(.weekly)
+        store.applyLayout(store.layout(hasServers: false))
+        try expect(store.productPage == nil && store.route == .insights && store.insightTab == .weekly &&
+                   store.insightProject == nil, "The shortcut opens the whole week even when the sidebar link is hidden")
+        store.back()
+        for (index, pair) in [(MenuShortcut.ip, NetworkDestination.ip), (.vpn, .vpn), (.vps, .vps)].enumerated() {
+            store.workspace.setMenuShortcut(pair.0, at: index)
+            store.workspace.set(.network(pair.1), on: .sidebar, visible: false)
+            store.workspace.set(.network(pair.1), on: .overview, visible: false)
+            let controls = try footer(menu.makeMenu())
+            store.openSettings(.layout)
+            controls.open(pair.0)
+            store.applyLayout(store.layout(hasServers: false))
+            controls.open(pair.0)
+            try expect(store.productPage == nil && store.route == pair.1.route && store.routeHistory == [.overview],
+                       "Reopening a menu-only network destination must keep Back working")
+            store.back()
+        }
+        let choices: [[MenuShortcut]] = [[.timeline, .weekly, .settings], [.weekly, .time, .timeline]]
+        for lang in AppLanguage.allCases {
+            store.language = lang
+            for items in choices {
+                for (index, item) in items.enumerated() { store.workspace.setMenuShortcut(item, at: index) }
+                let controls = try footer(menu.makeMenu())
+                let size = NSHostingView(rootView: controls).fittingSize
+                try expect(size.width <= MenuQuotaGroup.width && size.height == controls.height,
+                           "Long shortcut labels must fit in \(lang)")
+            }
+        }
     }
 
     @MainActor private static func quotaMenu() throws {
@@ -51,7 +127,7 @@ enum UsageChecks {
         let refresh = popup.items.first(where: { $0.keyEquivalent == "r" })
         try expect(visible.count == 3 && visible[1].isSeparatorItem &&
                    visible[2].view is NSHostingView<MenuFooter> && visible[2].keyEquivalent == "1" &&
-                   visible[2].view?.frame.height == MenuFooter.height &&
+                   visible[2].view?.frame.height == 69 &&
                    visible[0].view?.frame.width == MenuQuotaGroup.width &&
                    refresh?.allowsKeyEquivalentWhenHidden == true && refresh?.isEnabled == true &&
                    popup.items.first(where: { $0.keyEquivalent == "q" })?.allowsKeyEquivalentWhenHidden == true,
@@ -99,7 +175,7 @@ enum UsageChecks {
         controls.open(.time)
         try expect(store.productPage == .settings && store.settingsTab == .sources && store.workspace.recordedApps.isEmpty,
                    "Time offers data sources without opting into recording")
-        controls.open(.overview)
+        controls.openWindow()
         try expect(store.productPage == nil && store.route == .overview && opened.count == 10 && quits == 2,
                    "each shortcut should present the main window once, independently from Quit")
         // Seed an opt-in before creating the store so the test never starts the foreground monitor.
@@ -168,9 +244,10 @@ enum UsageChecks {
         }
         for lang in AppLanguage.allCases {
             store.language = lang
-            let footer = MenuFooter(store: store, agents: [.codex, .antigravity], open: { _ in }, quit: {})
+            let footer = MenuFooter(store: store, agents: [.codex, .antigravity],
+                                    shortcuts: [.timeline, .time, .settings], open: { _ in }, openWindow: {}, quit: {})
             let size = NSHostingView(rootView: footer).fittingSize
-            try expect(size.height == MenuFooter.height && size.width <= MenuQuotaGroup.width &&
+            try expect(size.height == footer.height && size.width <= MenuQuotaGroup.width &&
                        !lang.text("Open").contains("Concertino") && !lang.text("Quit").contains("Concertino"),
                        "Commands and shortcuts fit the menu footer in \(lang)")
             let data = MenuQuotaGroup(agent: .codex, quotas: [monthly, weekly, recent], now: now, cached: false, language: lang)

@@ -77,15 +77,20 @@ final class UsageMenu: NSObject {
         if !agents.isEmpty { menu.addItem(.separator()) }
         let footer = NSMenuItem(title: lang.text("Open"), action: #selector(openWindow), keyEquivalent: "1")
         footer.target = self
-        let view = NSHostingView(rootView: MenuFooter(store: store, agents: agents, open: { [weak self, weak menu] destination in
+        let controls = MenuFooter(store: store, agents: agents, shortcuts: store.workspace.menuShortcuts.compactMap { $0 },
+                                  open: { [weak self, weak menu] destination in
             menu?.cancelTracking()
             self?.open(destination)
+        }, openWindow: { [weak self, weak menu] in
+            menu?.cancelTracking()
+            self?.openWindow()
         }, quit: { [weak self, weak menu] in
             menu?.cancelTracking()
             self?.quit()
-        }))
+        })
+        let view = NSHostingView(rootView: controls)
         view.sizingOptions = []
-        view.frame = NSRect(x: 0, y: 0, width: MenuQuotaGroup.width, height: MenuFooter.height)
+        view.frame = NSRect(x: 0, y: 0, width: MenuQuotaGroup.width, height: controls.height)
         view.autoresizingMask = [.width]
         footer.view = view
         menu.addItem(footer)
@@ -113,11 +118,14 @@ final class UsageMenu: NSObject {
         showWindow()
     }
 
-    private func open(_ destination: MenuFooter.Destination) {
+    private func open(_ destination: MenuShortcut) {
         switch destination {
-        case .overview: store.select(.overview)
         case .timeline: store.openWorkTimeline()
         case .time: store.openAppTime()
+        case .weekly: store.openWeeklyReview()
+        case .ip: store.openDetail(.ip)
+        case .vpn: store.openDetail(.vpn)
+        case .vps: store.openDetail(.vps)
         case .settings: store.openProductPage(.settings)
         }
         showWindow()
@@ -126,7 +134,10 @@ final class UsageMenu: NSObject {
     @objc private func openAgent(_ item: NSMenuItem) {
         if let name = item.representedObject as? String, let agent = Agent(rawValue: name) { openProfile(agent) }
     }
-    @objc private func openWindow() { open(.overview) }
+    @objc private func openWindow() {
+        store.select(.overview)
+        showWindow()
+    }
     @objc private func openSettings() { open(.settings) }
     @objc private func quitApplication() { quit() }
     @objc private func refresh(_ item: NSMenuItem) {
@@ -134,24 +145,39 @@ final class UsageMenu: NSObject {
     }
 }
 
-struct MenuFooter: View {
-    enum Destination { case overview, timeline, time, settings }
+extension MenuShortcut {
+    @MainActor var symbol: String {
+        switch self {
+        case .timeline: InsightsView.symbol
+        case .time: "clock"
+        case .weekly: "calendar"
+        case .ip: NetworkDestination.ip.symbol
+        case .vpn: NetworkDestination.vpn.symbol
+        case .vps: NetworkDestination.vps.symbol
+        case .settings: "gearshape"
+        }
+    }
+}
 
-    static let height: CGFloat = 69
+struct MenuFooter: View {
     @ObservedObject var store: AppStore
     let agents: [Agent]
-    let open: (Destination) -> Void
+    let shortcuts: [MenuShortcut]
+    let open: (MenuShortcut) -> Void
+    let openWindow: () -> Void
     let quit: () -> Void
 
-    private func command(_ key: String, icon: String, shortcut: String? = nil, inset: CGFloat = 10,
+    var height: CGFloat { shortcuts.isEmpty ? 30 : 69 }
+
+    private func command(_ key: String, icon: String, shortcut: String? = nil, compact: Bool = false,
                          action: @escaping () -> Void) -> some View {
         let title = store.language.text(key)
         return Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: compact ? 4 : 6) {
                 Image(systemName: icon).frame(width: 16).foregroundStyle(.secondary).accessibilityHidden(true)
                 Text(title).lineLimit(1).minimumScaleFactor(0.9)
             }
-            .padding(.horizontal, inset)
+            .padding(.horizontal, compact ? 4 : 10)
             .frame(minHeight: 30)
         }
         .help(title + (shortcut.map { " (" + $0 + ")" } ?? ""))
@@ -159,19 +185,21 @@ struct MenuFooter: View {
 
     var body: some View {
         VStack(spacing: 4) {
-            HStack(spacing: 0) {
-                // Equal side columns keep Time centred. Only the button itself highlights.
-                command("Timeline", icon: InsightsView.symbol, inset: 4) { open(.timeline) }
-                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                command("Time", icon: "clock", inset: 4) { open(.time) }
-                command("Settings", icon: "gearshape", shortcut: "⌘,", inset: 4) { open(.settings) }
-                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+            if !shortcuts.isEmpty {
+                HStack(spacing: 0) {
+                    ForEach(shortcuts, id: \.self) { item in
+                        if item != shortcuts.first { Spacer(minLength: 0) }
+                        command(item.title, icon: item.symbol, shortcut: item == .settings ? "⌘," : nil,
+                                compact: true) { open(item) }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 6)
+                .font(.system(size: store.language == .japanese ? 12 : 12.5))
+                Divider().frame(height: 1).padding(.horizontal, 10)
             }
-            .padding(.horizontal, 6)
-            .font(.system(size: store.language == .japanese ? 12 : 12.5))
-            Divider().frame(height: 1).padding(.horizontal, 10)
             HStack(spacing: 7) {
-                command("Open", icon: "macwindow", shortcut: "⌘1") { open(.overview) }
+                command("Open", icon: "macwindow", shortcut: "⌘1", action: openWindow)
                 Spacer(minLength: 8)
                 refreshButton
                 Divider().frame(height: 13)
@@ -181,7 +209,7 @@ struct MenuFooter: View {
         .buttonStyle(DetailRowStyle())
         .font(.system(size: 12.5))
         .padding(.horizontal, 6)
-        .frame(height: Self.height)
+        .frame(height: height)
     }
 
     private var refreshButton: some View {

@@ -650,8 +650,16 @@ final class AppStore: ObservableObject {
         if let first = trail.first {
             // Let the reader finish the current conversation before leaving its hidden origin.
             if !layout.hasEntry(for: trailOwners[first] ?? route) { returnToRouteAfterTrail = true }
-        } else if !layout.hasEntry(for: route) {
+        } else if !layout.hasEntry(for: route, insightTab: insightTab) {
             setRoute(.overview)
+        }
+    }
+
+    func openDetail(_ destination: Route) {
+        if route == destination, trail.isEmpty {
+            closeProductPage()
+        } else {
+            select(destination, recordHistory: true)
         }
     }
 

@@ -75,6 +75,8 @@ struct SettingsView: View {
         case .general: general
         case .layout:
             VStack(alignment: .leading, spacing: 12) {
+                MenuShortcutSettings()
+                Divider()
                 LayoutSettings(layout: store.layout(hasServers: hasServers))
                 Button(lang.text("Reset layout")) { store.workspace.resetLayout() }
                     .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
@@ -137,7 +139,7 @@ struct SettingsView: View {
 
 struct SettingsMenuLabel: View {
     let title: String
-    let width: CGFloat
+    let width: CGFloat?
     let height: CGFloat
     static let languageWidth = max(106, controlWidth(fitting: AppLanguage.allCases.map(\.name),
                                                      font: .preferredFont(forTextStyle: .body)))

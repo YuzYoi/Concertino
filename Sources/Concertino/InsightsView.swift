@@ -219,6 +219,15 @@ extension AppStore {
         openInsightTab(.timeline)
     }
 
+    func openWeeklyReview() {
+        guard insightTabs.contains(.weekly) else {
+            openSettings(.sources)
+            return
+        }
+        insightProject = nil
+        openInsightTab(.weekly)
+    }
+
     func openAppTime() {
         guard !workspace.recordedApps.isEmpty else {
             openSettings(.sources)
@@ -229,11 +238,7 @@ extension AppStore {
 
     private func openInsightTab(_ tab: InsightTab) {
         insightTab = tab
-        if route == .insights, trail.isEmpty {
-            closeProductPage()
-        } else {
-            select(.insights, recordHistory: true)
-        }
+        openDetail(.insights)
     }
 
     func insightTitle(_ project: UsageProject, in lang: AppLanguage) -> String {
