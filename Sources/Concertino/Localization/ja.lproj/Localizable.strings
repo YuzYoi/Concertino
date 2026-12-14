@@ -419,6 +419,9 @@
 "Data sources" = "データソース";
 "Customize" = "カスタマイズ";
 "Reset layout" = "配置をリセット";
+"Menu bar shortcuts" = "メニューバーのショートカット";
+"Shortcut %@" = "ショートカット %@";
+"None" = "なし";
 "Show in" = "表示する場所";
 "Sidebar" = "サイドバー";
 "Not detected" = "未検出";

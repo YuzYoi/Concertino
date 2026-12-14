@@ -135,15 +135,37 @@ import SystemConfiguration
             return WorkspacePreferences.load(from: defaults)
         }
         let legacy = try loading {
+            $0["menuShortcuts"] = nil
             $0["visibility"] = ["sidebar.appActivity": true, "overview.insights": true,
                                 "sidebar.insights": false, "overview.appActivity": true]
         }
         let upgraded = WorkspaceLayout(preferences: legacy, agents: [.codex], hasProjects: true, hasServers: false)
-        try expect(legacy.recordedApps == prefs.recordedApps && legacy.disabledAgents == prefs.disabledAgents
+        try expect(legacy.menuShortcuts == [.timeline, .time, .settings] &&
+                   legacy.recordedApps == prefs.recordedApps && legacy.disabledAgents == prefs.disabledAgents
                    && legacy.choice(.appActivity, on: .sidebar) == nil && legacy.choice(.insights, on: .overview) == nil
                    && !upgraded.shows(.insights, on: .sidebar) && upgraded.shows(.appActivity, on: .overview)
                    && upgraded.hasEntry(for: .insights),
                    "Keep the Time card usable without restoring either discarded layout option")
+        let shortened = try loading { $0["menuShortcuts"] = ["weekly", "vpn"] }
+        let unexpected = try loading { $0["menuShortcuts"] = ["vps", "future", "vps", "ip"] }
+        let malformed = try loading { $0["menuShortcuts"] = false }
+        try expect(shortened.menuShortcuts == [.weekly, .vpn, nil] &&
+                   unexpected.menuShortcuts == [.vps, nil, nil] && malformed == prefs,
+                   "Unknown, duplicate or surplus menu shortcuts must not break the layout")
+        var edited = prefs
+        edited.setMenuShortcut(.settings, at: 0)
+        edited.setMenuShortcut(nil, at: 1)
+        edited.save(in: defaults)
+        try expect(edited.menuShortcuts == [.settings, nil, .timeline] &&
+                   WorkspacePreferences.load(from: defaults) == edited, "Swap existing shortcuts and preserve empty slots")
+        for index in edited.menuShortcuts.indices { edited.setMenuShortcut(nil, at: index) }
+        edited.save(in: defaults)
+        var restored = WorkspacePreferences.load(from: defaults)
+        try expect(restored.menuShortcuts == [nil, nil, nil] && restored == edited,
+                   "Relaunch must not restore a hidden shortcut row")
+        restored.resetLayout()
+        try expect(restored.menuShortcuts == [.timeline, .time, .settings] && restored.disabledAgents == prefs.disabledAgents &&
+                   restored.recordedApps == prefs.recordedApps, "Reset layout restores shortcuts without changing sources")
         let newer = try loading {
             $0["recordedApps"] = [PersonalApp.chatGPT.rawValue, "future.app"]
             $0["disabledAgents"] = ["antigravity", "future-agent"]

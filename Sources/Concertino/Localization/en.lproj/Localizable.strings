@@ -419,6 +419,9 @@
 "Data sources" = "Data sources";
 "Customize" = "Customize";
 "Reset layout" = "Reset layout";
+"Menu bar shortcuts" = "Menu bar shortcuts";
+"Shortcut %@" = "Shortcut %@";
+"None" = "None";
 "Show in" = "Show in";
 "Sidebar" = "Sidebar";
 "Not detected" = "Not detected";

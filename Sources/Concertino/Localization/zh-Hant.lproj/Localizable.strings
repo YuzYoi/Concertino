@@ -419,6 +419,9 @@
 "Data sources" = "資料來源";
 "Customize" = "自訂";
 "Reset layout" = "還原預設佈局";
+"Menu bar shortcuts" = "選單列捷徑";
+"Shortcut %@" = "捷徑 %@";
+"None" = "無";
 "Show in" = "顯示位置";
 "Sidebar" = "側邊欄";
 "Not detected" = "未偵測到";
