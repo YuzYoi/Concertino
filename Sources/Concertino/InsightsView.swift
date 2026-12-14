@@ -7,11 +7,11 @@ private struct InsightsRequest: Equatable {
     let agents: Set<Agent>
     let visible: Bool
 
-    @MainActor init(_ store: AppStore, on page: Route = .insights) {
+    @MainActor init(_ store: AppStore) {
         revision = store.libraryRevision
         date = store.insightsAsOf
         agents = Set(store.detectedAgents)
-        visible = store.isShowing(page)
+        visible = store.isShowing(.insights) && store.insightTab != .time
     }
 
     var period: ClosedRange<Date> { TokenActivity.lastSevenDays(through: date)[0]...date }
@@ -20,6 +20,7 @@ private struct InsightsRequest: Equatable {
 struct InsightsView: View {
     static let symbol = "clock.arrow.circlepath"
     @EnvironmentObject private var store: AppStore
+    @Environment(\.appLanguage) private var lang
     @ObservedObject var vps: VPSStore
     @ViewState private var report: Insights?
     @ViewState private var readingReplies = false
@@ -40,9 +41,23 @@ struct InsightsView: View {
         let request = InsightsRequest(store)
         let latest = report ?? store.recentInsights
         let current = latest?.agents == request.agents ? latest : nil
-        InsightsPage(data: current ?? Insights(loadingAt: request.date, agents: request.agents),
-                     network: current != nil && store.insightTab == .timeline ? network : [],
-                     hasServers: !vps.servers.isEmpty, readingReplies: current == nil || readingReplies)
+        DetailScrollView {
+            VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
+                header(loading: current == nil || readingReplies)
+                if store.insightTab == .time {
+                    AppActivityView(monitor: store.appActivity)
+                } else {
+                    WorkHistory(data: current ?? Insights(loadingAt: request.date, agents: request.agents),
+                                network: current != nil && store.insightTab == .timeline ? network : [],
+                                hasServers: !vps.servers.isEmpty, readingReplies: current == nil || readingReplies)
+                }
+            }
+            .frame(maxWidth: DesignTokens.contentMaxWidth, alignment: .leading)
+            .padding(.horizontal, DetailLayout.pageInset)
+            .padding(.top, DetailLayout.pageTopInset).padding(.bottom, 28)
+            .frame(maxWidth: .infinity)
+        }
+        .id(store.insightTab)
         .task(id: request) {
             guard request.visible else { return }
             let library = store.library
@@ -76,158 +91,54 @@ struct InsightsView: View {
             report = result
         }
     }
-}
 
-struct InsightsPreview: View {
-    @EnvironmentObject private var store: AppStore
-    @ViewState private var rows: [RecentWork]?
-
-    var body: some View {
-        let request = InsightsRequest(store, on: .overview)
-        // A source can disappear while a background read is still in flight.
-        let current = rows?.filter { item in
-            guard request.agents.contains(item.agent), let session = store.sessionsByID[item.id] else { return false }
-            return SessionFilter().matches(session)
-        }
-        RecentWorkCard(rows: current, asOf: request.date)
-            .task(id: request) {
-                guard request.visible else { return }
-                let sessions = store.library.sessions
-                let latest = await Task.detached(priority: .utility) {
-                    let period = request.period
-                    let notes = WorkSummary.read(agents: request.agents, during: period)
-                    return RecentWork.latest(in: sessions, agents: request.agents, notes: notes, during: period)
-                }.value
-                guard !Task.isCancelled, request == InsightsRequest(store, on: .overview) else { return }
-                rows = latest
+    private func header(loading: Bool) -> some View {
+        let tabs = store.insightTabs
+        let segment: CGFloat = lang == .english ? 105 : lang == .japanese ? 97 : 76
+        return HStack {
+            DetailPageTitle(title: lang.text("Insights"), symbol: Self.symbol)
+            if loading, store.insightTab == .timeline { DetailLoadingIndicator() }
+            Spacer(minLength: 4)
+            if tabs.count > 1 {
+                SettingsModePicker(selection: $store.insightTab, modes: tabs,
+                                   label: lang.text("Insights"), symbol: nil) { lang.text($0.rawValue) }
+                    .frame(width: segment * CGFloat(tabs.count) + 6)
             }
+        }.frame(height: DetailLayout.pageTitleHeight)
     }
 }
 
-struct RecentWorkCard: View {
-    @EnvironmentObject private var store: AppStore
-    @Environment(\.appLanguage) private var lang
-    let rows: [RecentWork]?
-    let asOf: Date
-
-    var body: some View {
-        SectionCard(castsShadow: false) {
-            Button(action: store.openWorkTimeline) {
-                HStack(spacing: 7) {
-                    Image(systemName: InsightsView.symbol).foregroundStyle(store.combinedActivityColor)
-                    Text(lang.text("Recent work")).font(AppTypography.sectionTitle)
-                    Spacer(minLength: 8)
-                    Text(lang.text("Timeline")).font(.callout).foregroundStyle(.secondary)
-                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 5).contentShape(Rectangle())
-            }.buttonStyle(.plain).padding(.vertical, -5)
-            if let rows {
-                if rows.isEmpty {
-                    Text(lang.text("No recent work to show")).font(.callout)
-                        .foregroundStyle(.secondary).padding(.top, 8)
-                } else {
-                    ViewThatFits(in: .horizontal) {
-                        records(rows, stacked: false)
-                        records(rows, stacked: true)
-                    }
-                    .padding(.horizontal, -8).padding(.top, 7).padding(.bottom, -5)
-                }
-            }
-        }
-    }
-
-    private func records(_ rows: [RecentWork], stacked: Bool) -> some View {
-        VStack(spacing: 1) {
-            ForEach(rows) { item in
-                Button { store.openInLibrary(item.id, rememberRoute: true) } label: {
-                    row(item, stacked: stacked).padding(.horizontal, 8).padding(.vertical, 7)
-                }.buttonStyle(DetailRowStyle())
-            }
-        }
-    }
-
-    @ViewBuilder private func row(_ item: RecentWork, stacked: Bool) -> some View {
-        let project = store.insightTitle(item.project, in: lang)
-        let stamp = Calendar.current.isDate(item.date, inSameDayAs: asOf)
-            ? item.date.formatted(.dateTime.hour().minute().locale(lang.locale))
-            : item.date.formatted(.dateTime.month(.abbreviated).day().locale(lang.locale))
-        let source = HStack(spacing: 7) {
-            AgentIcon(agent: item.agent, size: 15).accessibilityLabel(item.agent.name).help(item.agent.name)
-            Text(verbatim: project).lineLimit(1).truncationMode(.middle).help(project)
-        }.font(.callout).foregroundStyle(.secondary)
-        let description = Text(verbatim: item.text).lineSpacing(2).lineLimit(stacked ? 3 : 1)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true).help(item.text)
-        let time = Text(verbatim: stamp).font(.callout).monospacedDigit().foregroundStyle(.secondary)
-            .fixedSize().help(lang.timestamp(item.date))
-        if stacked {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack { source; Spacer(minLength: 10); time }
-                description
-            }
-        } else {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                source.frame(width: 112, alignment: .leading)
-                description
-                time
-            }
-        }
-    }
-}
-
-struct InsightsPage: View {
+private struct WorkHistory: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
     let data: Insights
     let network: [NetworkMoment]
-    var hasServers = false
-    var readingReplies = false
+    let hasServers: Bool
+    let readingReplies: Bool
 
     var body: some View {
-        DetailScrollView {
-            VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
-                HStack {
-                    DetailPageTitle(title: lang.text("Insights"), symbol: InsightsView.symbol)
-                    if readingReplies, store.insightTab == .timeline { DetailLoadingIndicator() }
-                    Spacer(minLength: 4)
-                    SettingsModePicker(selection: $store.insightTab, modes: InsightTab.allCases,
-                                       label: lang.text("Insights"), symbol: nil) { lang.text($0.rawValue) }
-                        .frame(width: lang == .japanese ? 226 : lang == .english ? 218 : 156)
-                }.frame(height: DetailLayout.pageTitleHeight)
-
-                SectionCard(padding: 20, castsShadow: false) {
-                    filters.padding(.bottom, 12)
-                    Hairline()
-                    switch store.insightTab {
-                    case .timeline:
-                        InsightTimeline(data: data, network: network, hasServers: hasServers, readingReplies: readingReplies)
-                    case .weekly:
-                        if readingReplies {
-                            HStack(spacing: 8) {
-                                ProgressView().controlSize(.small)
-                                Text(lang.text("Loading completed work…")).font(.callout).foregroundStyle(.secondary)
-                            }.padding(.top, 18)
-                        } else {
-                            WeeklyReview(data: data)
-                        }
-                    }
-                }
-                if data.limitedHistory, store.insightTab == .timeline {
-                    Text(lang.text("Showing up to %@ handoffs.", lang.number(Insights.historyLimit)))
-                        .font(.callout).foregroundStyle(.secondary)
-                }
+        SectionCard(padding: 20, castsShadow: false) {
+            filters.padding(.bottom, 12)
+            Hairline()
+            if store.insightTab == .timeline {
+                InsightTimeline(data: data, network: network, hasServers: hasServers, readingReplies: readingReplies)
+            } else if readingReplies {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(lang.text("Loading completed work…")).font(.callout).foregroundStyle(.secondary)
+                }.padding(.top, 18)
+            } else {
+                WeeklyReview(data: data)
             }
-            .frame(maxWidth: DesignTokens.contentMaxWidth, alignment: .leading)
-            .padding(.horizontal, DetailLayout.pageInset)
-            .padding(.top, DetailLayout.pageTopInset).padding(.bottom, 28)
-            .frame(maxWidth: .infinity)
         }
-        .id(store.insightTab)
         .onChange(of: readingReplies ? nil : data.asOf, initial: true) { _, stamp in
             guard stamp != nil else { return }
             if let day = store.insightDay, !data.dates.contains(day) { store.insightDay = nil }
             if let selected = store.insightProject, !data.projects.contains(selected) { store.insightProject = nil }
+        }
+        if data.limitedHistory, store.insightTab == .timeline {
+            Text(lang.text("Showing up to %@ handoffs.", lang.number(Insights.historyLimit)))
+                .font(.callout).foregroundStyle(.secondary)
         }
     }
 
@@ -290,8 +201,24 @@ extension AppStore {
         insightDay = nil
         insightProject = nil
         insightFilter = .all
-        insightTab = .timeline
-        select(.insights, recordHistory: true)
+        openInsightTab(.timeline)
+    }
+
+    func openAppTime() {
+        guard !workspace.recordedApps.isEmpty else {
+            openSettings(.sources)
+            return
+        }
+        openInsightTab(.time)
+    }
+
+    private func openInsightTab(_ tab: InsightTab) {
+        insightTab = tab
+        if route == .insights, trail.isEmpty {
+            closeProductPage()
+        } else {
+            select(.insights, recordHistory: true)
+        }
     }
 
     func insightTitle(_ project: UsageProject, in lang: AppLanguage) -> String {

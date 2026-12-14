@@ -2,7 +2,7 @@
 
 Concertino is an AI workspace manager for macOS. From the menu bar, you can pick up past work, coordinate agents, track AI usage and app activity, and diagnose network issues.
 
-![Concertino Overview with agent quotas, project handoffs, a year of activity and recent work](docs/screenshots/overview.webp)
+![Concertino Overview with agent quotas, today’s app time, handoffs, projects and token activity](docs/screenshots/overview.webp)
 
 *Screenshots use sample data. [View the full gallery](docs/screenshots).*
 
@@ -45,17 +45,21 @@ Browse both agents’ chats by folder or open **Standalone** for sessions outsid
 
 ### Insights
 
-Enable **Insights** on Overview in **Settings → Layout**. The **Recent work** card shows up to two conversations from the last seven days, each with a short work summary or a descriptive title. Select a row to reopen the conversation.
-
 **Timeline** shows the last seven days of work. Filter by project or event type to find a conversation, handoff or network check. Each entry shows a work summary or an excerpt when available. Completed handoffs appear alongside the receiving session. Entries split at milestones, at midnight, after a gap of more than 20 minutes or when a stretch would exceed 90 minutes.
 
 ![A day on the timeline with work summaries and handoffs](docs/screenshots/timeline.webp)
+
+**Time** compares foreground time for ChatGPT (including Codex), Antigravity, Muse and Gemini on this Mac. Choose 5 hours, 7 days or 30 days. Select a bar to see each app’s time, share and switches. The **Time** card on Overview shows today’s totals and opens this tab.
+
+Choose apps under **Settings → Data sources → Time**. Tracking is off by default and independent of **Sessions**. While Concertino runs, it keeps local totals by minute for five hours and by day for 30 calendar days. Recent patterns can suggest a short break below the chart.
+
+For Muse and Gemini, Concertino only counts foreground time and switches. It never opens either app or reads chats, tokens or account quotas from them.
 
 **Weekly review** groups completed work by project. Select an outcome to open its source conversation. Concertino prefers the assistant’s own summary, removes repeated results and filters out plans, progress messages and routine test receipts.
 
 Use **Copy weekly review** to copy the filtered results as Markdown, including collapsed items. Only the project name appears in each heading. Choose **Copy with session links** from the adjacent menu to include links back to Concertino.
 
-With Concertino MCP and its prompt hook configured, either assistant can use `record_work_summary` to save a topic and one sentence of progress or completed work for its own session. Concertino keeps these records on this Mac and trims each agent’s history to the most recent seven calendar days and 1,024 entries on its next write. It extracts other excerpts locally from enabled sources when you visit Insights.
+With Concertino MCP and its prompt hook configured, either assistant can use `record_work_summary` to save a topic and one sentence of progress or completed work for its own session. Concertino keeps these records on this Mac and trims each agent’s history to the most recent seven calendar days and 1,024 entries on its next write. It extracts other excerpts locally from enabled sources when you open Timeline or Weekly review.
 
 ### Handoffs
 
@@ -84,14 +88,6 @@ Network issues and verified route changes appear on the Timeline. Repeated check
 **Auto-switch to a faster route** starts a check immediately, then runs in the background about every five minutes until you turn it off or quit. Switching affects every app in the selected group. Concertino requires two consistent checks at least 30 seconds apart, a median gain of at least 20% and 50 ms, and a stable reference site. It verifies each switch, tries to restore the original route if the gain disappears, and waits 15 minutes before another automatic switch. A change to the controller or selected group stops monitoring.
 
 **VPS** shows the last measured ping loss on Overview. Open a server to compare upload and download speeds across routes. Recommendations account for timeouts and variation across samples. With Clash Verge, the diagram shows one branch per app using the server and excludes direct connections. **History** keeps up to five tests per server.
-
-### Time
-
-Compare foreground time for ChatGPT (including Codex), Antigravity, Muse and Gemini on this Mac. Choose 5 hours, 7 days or 30 days. Select a bar to see each app’s time, share and switches.
-
-Choose apps under **Settings → Data sources → Time**. Tracking is off by default and independent of **Sessions**. While Concertino runs, it keeps local totals by minute for five hours and by day for 30 calendar days. Recent patterns can suggest a short break below the chart.
-
-For Muse and Gemini, Concertino only counts foreground time and switches. It never opens either app or reads chats, tokens or account quotas from them.
 
 ### Appearance and language
 

@@ -117,12 +117,7 @@ final class UsageMenu: NSObject {
         switch destination {
         case .overview: store.select(.overview)
         case .timeline: store.openWorkTimeline()
-        case .time:
-            if store.workspace.recordedApps.isEmpty {
-                store.openSettings(.sources)
-            } else {
-                store.select(.appActivity, recordHistory: true)
-            }
+        case .time: store.openAppTime()
         case .settings: store.openProductPage(.settings)
         }
         showWindow()
@@ -148,7 +143,7 @@ struct MenuFooter: View {
     let open: (Destination) -> Void
     let quit: () -> Void
 
-    private func command(_ key: String, icon: String, shortcut: String? = nil,
+    private func command(_ key: String, icon: String, shortcut: String? = nil, inset: CGFloat = 10,
                          action: @escaping () -> Void) -> some View {
         let title = store.language.text(key)
         return Button(action: action) {
@@ -156,7 +151,7 @@ struct MenuFooter: View {
                 Image(systemName: icon).frame(width: 16).foregroundStyle(.secondary).accessibilityHidden(true)
                 Text(title).lineLimit(1).minimumScaleFactor(0.9)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, inset)
             .frame(minHeight: 30)
         }
         .help(title + (shortcut.map { " (" + $0 + ")" } ?? ""))
@@ -164,14 +159,16 @@ struct MenuFooter: View {
 
     var body: some View {
         VStack(spacing: 4) {
-            HStack(spacing: 4) {
+            HStack(spacing: 0) {
                 // Equal side columns keep Time centred. Only the button itself highlights.
-                command("Timeline", icon: InsightsView.symbol) { open(.timeline) }
+                command("Timeline", icon: InsightsView.symbol, inset: 4) { open(.timeline) }
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                command("Time", icon: "clock") { open(.time) }
-                command("Settings", icon: "gearshape", shortcut: "⌘,") { open(.settings) }
+                command("Time", icon: "clock", inset: 4) { open(.time) }
+                command("Settings", icon: "gearshape", shortcut: "⌘,", inset: 4) { open(.settings) }
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
             }
+            .padding(.horizontal, 6)
+            .font(.system(size: store.language == .japanese ? 12 : 12.5))
             Divider().frame(height: 1).padding(.horizontal, 10)
             HStack(spacing: 7) {
                 command("Open", icon: "macwindow", shortcut: "⌘1") { open(.overview) }
@@ -222,7 +219,7 @@ struct MenuQuotaGroup: Equatable {
         let details: String
     }
 
-    static let width: CGFloat = 332
+    static let width: CGFloat = 296
     static let inset: CGFloat = 16
     static let padding: CGFloat = 7
     static let headerHeight: CGFloat = 20
@@ -271,7 +268,7 @@ struct MenuQuotaGroup: Equatable {
             let percentage = q.remainingPercent > 0 && q.remainingPercent < 1
                 ? "<" + language.percent(1) : language.percent(q.remainingPercent)
             let stale = q.isLastKnown(at: now, cached: cached)
-            let countdown = Self.countdown(to: q.resets, now: now, language: language)
+            let countdown = Self.countdown(to: q.resets, now: now)
             let fullLabel = model.isEmpty ? period : q.displayGroup + " · " + period
             var details = [fullLabel, language.text("%@ left", percentage)]
             if let reset = q.resets, !countdown.isEmpty { details.append(language.text("Resets %@", language.timestamp(reset))) }
@@ -290,14 +287,18 @@ struct MenuQuotaGroup: Equatable {
         models = groups.filter { !$0.readings.isEmpty }.map(\.model)
     }
 
-    static func countdown(to reset: Date?, now: Date, language: AppLanguage) -> String {
+    static func countdown(to reset: Date?, now: Date) -> String {
         guard let interval = reset?.timeIntervalSince(now), interval > 0, interval <= 366 * 86400 else { return "" }
-        // No seconds or premature "0m" in a small, minute-resolution display.
+        // The menu uses the same compact units in every language. Keep the
+        // localized reset timestamp in the tooltip and accessibility label.
         let minutes = Int(ceil(interval / 60))
-        let seconds = minutes >= 1440 ? minutes / 60 * 3600 : minutes * 60
-        let units: Set<Duration.UnitsFormatStyle.Unit> = minutes >= 1440 ? [.days, .hours] : [.hours, .minutes]
-        let style = Duration.UnitsFormatStyle(allowedUnits: units, width: .narrow, maximumUnitCount: 2)
-        return Duration.seconds(seconds).formatted(style.locale(language.locale))
+        let hours = minutes / 60
+        if hours >= 24 {
+            let days = "\(hours / 24)d"
+            return hours % 24 == 0 ? days : "\(days) \(hours % 24)h"
+        }
+        if hours == 0 { return "\(minutes)m" }
+        return minutes % 60 == 0 ? "\(hours)h" : "\(hours)h \(minutes % 60)m"
     }
 }
 
@@ -367,15 +368,14 @@ struct MenuQuotaCard: View {
     private func quotaRow(_ row: MenuQuotaGroup.Row, showModel: Bool) -> some View {
         let low = row.fraction <= 0.1
         let ink = row.lastKnown ? Color.secondary : low ? .red : tint.chartTint(in: environment)
-        let english = data.language == .english
         return HStack(spacing: 0) {
             HStack(spacing: 0) {
                 if !row.id.model.isEmpty {
-                    Text(verbatim: showModel ? row.id.model : "").frame(width: 55, alignment: .leading)
+                    Text(verbatim: showModel ? row.id.model : "").frame(width: 50, alignment: .leading)
                 }
                 Text(verbatim: row.period).foregroundStyle(row.id.model.isEmpty ? Color.primary : .secondary)
             }
-            .frame(width: english ? 88 : 102, alignment: .leading)
+            .frame(width: 92, alignment: .leading)
             GeometryReader { geometry in
                 Capsule().fill(Color.primary.opacity(0.08))
                     .overlay(alignment: .leading) {
@@ -389,14 +389,14 @@ struct MenuQuotaCard: View {
             Text(verbatim: row.percentage)
                 .font(.system(size: 13, weight: .medium, design: .rounded))
                 .foregroundStyle(row.lastKnown ? Color.secondary : low ? .red : .primary)
-                .frame(width: 46, alignment: .trailing)
+                .frame(width: 44, alignment: .trailing)
             HStack(spacing: 3) {
                 if row.lastKnown { Image(systemName: "clock").font(.system(size: 10)) }
                 Text(verbatim: row.countdown).minimumScaleFactor(0.85)
             }
             .font(.system(size: 11.5)).foregroundStyle(.secondary)
-            .frame(width: english ? 70 : 88, alignment: .trailing)
-            .padding(.leading, 8)
+            .frame(width: 70, alignment: .trailing)
+            .padding(.leading, 6)
         }
         .monospacedDigit().frame(height: MenuQuotaGroup.rowHeight)
         .help(row.details)

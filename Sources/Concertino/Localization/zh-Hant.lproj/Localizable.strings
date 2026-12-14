@@ -594,11 +594,9 @@
 "Previous 7 days" = "先前 7 天";
 "Sessions per day" = "每日對話";
 "%@/%@ days" = "%@/%@ 天";
-"Recent work" = "最近工作";
 "All events" = "全部動態";
 "All" = "全部";
 "No events match this filter." = "這一天沒有符合條件的動態。";
-"No recent work to show" = "暫無近期工作紀錄";
 "All projects" = "所有專案";
 "Collapse" = "收合";
 "Expand" = "展開";

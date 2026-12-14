@@ -42,8 +42,8 @@ enum WorkspaceItem: Hashable {
 
     func supports(_ surface: WorkspaceSurface) -> Bool {
         switch self {
-        case .chats: surface == .sidebar
-        case .handoffs, .activity, .linked: surface == .overview
+        case .chats, .insights: surface == .sidebar
+        case .handoffs, .activity, .appActivity, .linked: surface == .overview
         default: true
         }
     }
@@ -82,6 +82,9 @@ struct WorkspacePreferences: Equatable, Codable {
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         visibility = (try? fields.decode([String: Bool].self, forKey: .visibility)) ?? [:]
+        // Retired placements must not override the surviving sidebar and card choices.
+        visibility.removeValue(forKey: "overview.insights")
+        visibility.removeValue(forKey: "sidebar.appActivity")
         if let disabled = try? fields.decode([String].self, forKey: .disabledAgents) {
             disabledAgents = Set(disabled.compactMap(Agent.init(rawValue:)))
         } else {
@@ -109,6 +112,7 @@ struct WorkspacePreferences: Equatable, Codable {
     }
 
     mutating func set(_ item: WorkspaceItem, on surface: WorkspaceSurface, visible: Bool) {
+        guard item.supports(surface) else { return }
         visibility[surface.rawValue + "." + item.key] = visible
     }
 
@@ -130,8 +134,9 @@ struct WorkspaceLayout {
 
     var items: [WorkspaceItem] {
         var result = agents.map(WorkspaceItem.agent)
+        if !agents.isEmpty || !preferences.recordedApps.isEmpty { result.append(.insights) }
         if !preferences.recordedApps.isEmpty { result.append(.appActivity) }
-        if !agents.isEmpty { result += [.insights, .projects, .chats, .activity] }
+        if !agents.isEmpty { result += [.projects, .chats, .activity] }
         if agents.count > 1 { result += [.handoffs, .linked] }
         return result + NetworkDestination.allCases.map(WorkspaceItem.network)
     }
@@ -141,13 +146,13 @@ struct WorkspaceLayout {
         switch item {
         case .agent(let agent): guard agents.contains(agent) else { return false }
         case .appActivity: guard !preferences.recordedApps.isEmpty else { return false }
-        case .projects, .chats, .activity, .insights: guard !agents.isEmpty else { return false }
+        case .insights: guard !agents.isEmpty || !preferences.recordedApps.isEmpty else { return false }
+        case .projects, .chats, .activity: guard !agents.isEmpty else { return false }
         case .handoffs, .linked: guard agents.count > 1 else { return false }
         case .network: break
         }
         if let explicit = preferences.choice(item, on: surface) { return explicit }
         switch item {
-        case .insights: return surface == .sidebar
         case .projects: return hasProjects
         case .network(.vps): return hasServers
         case .network(.vpn): return surface == .sidebar || (agents.isEmpty && !hasServers)
@@ -165,8 +170,7 @@ struct WorkspaceLayout {
         switch route {
         case .overview, nil: return true
         case .profile(let agent): item = .agent(agent)
-        case .appActivity: item = .appActivity
-        case .insights: item = .insights
+        case .insights: return shows(.insights, on: .sidebar) || shows(.appActivity, on: .overview)
         case .project: item = .projects
         case .chats: item = .chats
         case .ip: item = .network(.ip)

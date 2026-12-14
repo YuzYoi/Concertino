@@ -421,7 +421,7 @@ struct LibraryView: View {
         case .root(.overview):
             overviewRevision += 1
             store.refreshFromUserAction(quotas: page.quotaAgents)
-        case .root(.appActivity): store.appActivity.checkpoint()
+        case .root(.insights) where store.insightTab == .time: store.appActivity.checkpoint()
         case .root(.vpn), .root(.vps): return // Each card owns its network actions.
         default: store.refreshFromUserAction(quotas: page.quotaAgents)
         }
@@ -430,6 +430,7 @@ struct LibraryView: View {
     private var refreshDisabled: Bool {
         switch page {
         case .root(.ip): return ipMeasurements.checking || ipMeasurements.loadTest != nil
+        case .root(.insights) where store.insightTab == .time: return false
         case .root(.overview) where overviewIP.checking && layout.shows(.network(.ip), on: .overview): return true
         case .root(.vpn), .root(.vps): return true
         default:
@@ -516,12 +517,6 @@ struct LibraryView: View {
                             }
                         }
                         .padding(.top, 2)
-                        if layout.shows(.appActivity, on: .sidebar) {
-                            RailButton(icon: .symbol("clock"), selected: store.route == .appActivity,
-                                       action: { store.select(.appActivity) }) {
-                                Text(lang.text("Time"))
-                            }
-                        }
                         if layout.shows(.insights, on: .sidebar) {
                             RailButton(icon: .symbol(InsightsView.symbol), selected: store.route == .insights,
                                        action: { store.select(.insights) }) { Text(lang.text("Insights")) }
@@ -614,12 +609,6 @@ struct LibraryView: View {
                                    badgeColor: showActiveHandoff ? .green : nil,
                                    selected: store.route == .overview && store.trail.isEmpty) {
                         store.select(.overview)
-                    }
-                    if layout.shows(.appActivity, on: .sidebar) {
-                        RailIconButton(icon: .symbol("clock"), label: lang.text("Time"),
-                                       selected: store.route == .appActivity) {
-                            store.select(.appActivity)
-                        }
                     }
                     if layout.shows(.insights, on: .sidebar) {
                         RailIconButton(icon: .symbol(InsightsView.symbol), label: lang.text("Insights"),
@@ -922,7 +911,8 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private func detail(for layer: Page, sizes: LibraryColumns) -> some View {
-        if !store.ready && layer != .root(.ip) && layer != .root(.vpn) && layer != .root(.vps) && layer != .root(.appActivity)
+        if !store.ready && layer != .root(.ip) && layer != .root(.vpn) && layer != .root(.vps)
+            && !(layer == .root(.insights) && store.insightTab == .time)
             && !(layer == .root(.overview) && store.startupUsage != nil) {
             ProgressView(lang.text("Reading local records…")).controlSize(.small)
         } else {
@@ -945,7 +935,6 @@ struct LibraryView: View {
         case .vpn: NetworkVPNView(advisor: vps.advisor, preferences: store.workspace.vpn, visible: store.contentVisible)
         case .vps: NetworkVPSView(store: vps, traffic: vps.traffic, visible: store.contentVisible, availableWidth: width)
         case .overview: UsageOverview(availableWidth: width, overviewIP: overviewIP, revision: overviewRevision, vps: vps)
-        case .appActivity: AppActivityView(monitor: store.appActivity)
         case .insights: InsightsView(vps: vps)
         case .profile(let agent): ProfileView(agent: agent, availableWidth: width)
         case .chats: SessionListView(project: nil, chatWidth: sizes.chatWidth)

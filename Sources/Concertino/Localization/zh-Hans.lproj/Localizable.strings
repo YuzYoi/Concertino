@@ -594,11 +594,9 @@
 "Previous 7 days" = "此前 7 天";
 "Sessions per day" = "每日会话";
 "%@/%@ days" = "%@/%@ 天";
-"Recent work" = "最近工作";
 "All events" = "全部动态";
 "All" = "全部";
 "No events match this filter." = "这一天没有符合条件的动态。";
-"No recent work to show" = "暂无近期工作记录";
 "All projects" = "所有项目";
 "Collapse" = "收起";
 "Expand" = "展开";

@@ -1,38 +1,8 @@
 import Foundation
 import ConcertinoCore
 
-enum InsightTab: String, CaseIterable { case timeline = "Timeline", weekly = "Weekly review" }
-
-/// This preview uses the session index and short, assistant-written notes.
-/// It never opens transcripts or looks up handoffs.
-struct RecentWork: Identifiable, Sendable {
-    let id: String
-    let project: UsageProject
-    let agent: Agent
-    let date: Date
-    let text: String
-
-    static func latest(in sessions: [Session], agents: Set<Agent>, notes: [WorkSummary],
-                       during period: ClosedRange<Date>) -> [Self] {
-        let latestNotes = Dictionary(notes.lazy.filter { period.contains($0.date) }.map { ($0.sessionID, $0) },
-                                     uniquingKeysWith: { $0.date >= $1.date ? $0 : $1 })
-        let filter = SessionFilter()
-        let candidates = sessions.compactMap { session -> (session: Session, date: Date)? in
-            guard agents.contains(session.agent), filter.matches(session) else { return nil }
-            let date = latestNotes[session.id]?.date ?? session.updated
-            return period.contains(date) ? (session, date) : nil
-        }.sorted { $0.date == $1.date ? $0.session.id < $1.session.id : $0.date > $1.date }
-        // Check titles only until the two visible rows are filled.
-        var rows: [Self] = []
-        for (session, date) in candidates {
-            guard let text = latestNotes[session.id]?.summary ?? SessionReply.meaningfulTitle(session.title) else { continue }
-            let project = UsageProject(session)
-            if let first = rows.first, first.id == session.id || (first.project == project && first.text == text) { continue }
-            rows.append(Self(id: session.id, project: project, agent: session.agent, date: date, text: text))
-            if rows.count == 2 { break }
-        }
-        return rows
-    }
+enum InsightTab: String {
+    case timeline = "Timeline", time = "Time", weekly = "Weekly review"
 }
 
 struct InsightEvent: Identifiable, Sendable {

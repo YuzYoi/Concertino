@@ -44,34 +44,19 @@ struct AppActivityView: View {
         if compact {
             overview(days)
         } else {
-            DetailScrollView {
-                VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
-                    HStack {
-                        DetailPageTitle(title: lang.text("Time"), symbol: "clock")
-                        Spacer()
-                        Button(lang.text("Data sources")) { store.openSettings(.sources) }
-                            .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
-                    }
-                    .frame(height: DetailLayout.pageTitleHeight)
-                    let period = range == .hours
-                        ? AppActivityPeriod(monitor.recent, enabled: enabled, range: .hours, now: monitor.now)
-                        : days
-                    TimeDetails(period: period, today: days.total(on: monitor.today), range: $range)
-                    if let tip = TimeSuggestion.suggestion(for: period, recent: monitor.recent, now: monitor.now) {
-                        TimeSuggestionView(tip: tip, range: range)
-                    }
-                }
-                .frame(maxWidth: DesignTokens.contentMaxWidth, alignment: .leading)
-                .padding(.horizontal, DetailLayout.pageInset)
-                .padding(.top, DetailLayout.pageTopInset).padding(.bottom, 28)
-                .frame(maxWidth: .infinity)
+            let period = range == .hours
+                ? AppActivityPeriod(monitor.recent, enabled: enabled, range: .hours, now: monitor.now)
+                : days
+            TimeDetails(period: period, today: days.total(on: monitor.today), range: $range)
+            if let tip = TimeSuggestion.suggestion(for: period, recent: monitor.recent, now: monitor.now) {
+                TimeSuggestionView(tip: tip, range: range)
             }
         }
     }
 
     private func overview(_ period: AppActivityPeriod) -> some View {
         let today = period.total(on: monitor.today)
-        return Button { store.select(.appActivity, recordHistory: true) } label: {
+        return Button(action: store.openAppTime) {
             SectionCard {
                 HStack(spacing: 10) {
                     CardIcon(kind: .recent, color: AppPalette.iris)
@@ -140,6 +125,7 @@ struct AppTimeDuration: View {
 }
 
 private struct TimeDetails: View {
+    @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
     let period: AppActivityPeriod
     let today: AppActivityDay
@@ -242,6 +228,8 @@ private struct TimeDetails: View {
                     if activeDay != nil {
                         Text(verbatim: lang.duration(total.seconds, compact: true)).monospacedDigit()
                     }
+                    Button(lang.text("Data sources")) { store.openSettings(.sources) }
+                        .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: 26))
                 }
                 .font(.callout).foregroundStyle(.secondary)
                 Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 10) {

@@ -73,9 +73,13 @@ import SystemConfiguration
         timeOnly.recordedApps = [.antigravity, .muse, .gemini]
         let timeLayout = WorkspaceLayout(preferences: timeOnly, agents: [], hasProjects: false, hasServers: false)
         try expect(timeOnly.enabledAgents.isEmpty && timeLayout.agents(on: .sidebar).isEmpty
-                   && timeLayout.hasEntry(for: .appActivity) && !timeLayout.shows(.activity, on: .overview)
-                   && !timeLayout.hasEntry(for: .profile(.antigravity)) && !empty.hasEntry(for: .appActivity),
+                   && timeLayout.hasEntry(for: .insights) && !timeLayout.shows(.activity, on: .overview)
+                   && !timeLayout.hasEntry(for: .profile(.antigravity)) && !empty.hasEntry(for: .insights),
                    "Time and Sessions must be independent, even for the same app")
+        try expect(timeLayout.shows(.insights, on: .sidebar) && timeLayout.shows(.appActivity, on: .overview)
+                   && !timeLayout.shows(.insights, on: .overview) && !timeLayout.shows(.appActivity, on: .sidebar)
+                   && timeLayout.items.contains(.insights) && timeLayout.items.contains(.appActivity),
+                   "Time-only workspaces need one sidebar entry and a separate Overview card")
         try expect(empty.agents(on: .sidebar).isEmpty && empty.networks(on: .sidebar) == [.ip, .vpn] &&
                    !empty.shows(.activity, on: .overview) && !empty.shows(.chats, on: .sidebar),
                    "A new Mac should show network tools without dummy agents or a server")
@@ -130,6 +134,16 @@ import SystemConfiguration
             defaults.set(try JSONSerialization.data(withJSONObject: fields), forKey: "workspace.v1")
             return WorkspacePreferences.load(from: defaults)
         }
+        let legacy = try loading {
+            $0["visibility"] = ["sidebar.appActivity": true, "overview.insights": true,
+                                "sidebar.insights": false, "overview.appActivity": true]
+        }
+        let upgraded = WorkspaceLayout(preferences: legacy, agents: [.codex], hasProjects: true, hasServers: false)
+        try expect(legacy.recordedApps == prefs.recordedApps && legacy.disabledAgents == prefs.disabledAgents
+                   && legacy.choice(.appActivity, on: .sidebar) == nil && legacy.choice(.insights, on: .overview) == nil
+                   && !upgraded.shows(.insights, on: .sidebar) && upgraded.shows(.appActivity, on: .overview)
+                   && upgraded.hasEntry(for: .insights),
+                   "Keep the Time card usable without restoring either discarded layout option")
         let newer = try loading {
             $0["recordedApps"] = [PersonalApp.chatGPT.rawValue, "future.app"]
             $0["disabledAgents"] = ["antigravity", "future-agent"]
