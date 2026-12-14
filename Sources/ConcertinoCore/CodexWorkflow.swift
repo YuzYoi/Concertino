@@ -5,10 +5,7 @@ public enum CodexWorkflow {
     private typealias Object = [String: Any]
     private static let fm = FileManager.default
     private static var storage: URL { SessionLinks.supportDirectory.appendingPathComponent("CodexTurns") }
-    private static var codexHome: URL {
-        ProcessInfo.processInfo.environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
-            ?? fm.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
-    }
+    private static var codexHome: URL { LocalIndex.codexDirectory() }
 
     private struct Ticket: Codable {
         let prompt: String

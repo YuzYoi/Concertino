@@ -37,6 +37,7 @@ import Darwin
         }
         try fm.copyItem(at: URL(fileURLWithPath: "Scripts/ConfigureSessionHooks.py"), to: resources.appendingPathComponent("ConfigureSessionHooks.py"))
         try fm.copyItem(at: URL(fileURLWithPath: "Sources/CTOML/LICENSE"), to: resources.appendingPathComponent("tomlc17-LICENSE.txt"))
+        try fm.copyItem(at: URL(fileURLWithPath: "Sources/CZstd/LICENSE"), to: resources.appendingPathComponent("zstd-LICENSE.txt"))
         let probe = URL(fileURLWithPath: "Sources/Concertino/Probe")
         let packagedProbe = resources.appendingPathComponent("Probe")
         try fm.createDirectory(at: packagedProbe, withIntermediateDirectories: true)

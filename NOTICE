@@ -16,6 +16,8 @@ Third-party materials
 
 * tomlc17 is distributed under the MIT License. See Sources/CTOML/LICENSE
   in the repository or tomlc17-LICENSE.txt in the app resources.
+* The Zstandard decoder is distributed under the BSD License. See
+  Sources/CZstd/LICENSE in the repository or zstd-LICENSE.txt in the app.
 * Bravura is distributed under the SIL Open Font License 1.1. See
   Sources/Concertino/Marks/Bravura/LICENSE.txt in the repository or
   Marks/Bravura/LICENSE.txt in the app resources.

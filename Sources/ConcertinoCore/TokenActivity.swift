@@ -123,6 +123,14 @@ struct ActivityFileCache: Sendable {
         let codexMeteringVersion: Int?
 
         func canReuse(version: Int, activityOnly: Bool) -> Bool {
+            // A cache written by an older decoder may contain invalid counters.
+            let range = Metering.counterRange
+            guard range.contains(metering.unattributed),
+                  range.contains(metering.cursor?.previous ?? 0),
+                  range.contains(metering.cursor?.pendingTokens ?? 0),
+                  metering.events.allSatisfy({ range.contains($0.tokens) && range.contains($0.inputTokens ?? 0) &&
+                      range.contains($0.cachedTokens ?? 0) && range.contains($0.outputTokens ?? 0) &&
+                      range.contains($0.cacheWriteTokens ?? 0) }) else { return false }
             if codexMeteringVersion == version { return true }
             // In v2 and v3, a fork's inherited increments could affect the
             // baseline without leaving an event in the cache. Only trust the

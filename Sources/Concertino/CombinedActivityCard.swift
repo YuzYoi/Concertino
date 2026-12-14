@@ -86,7 +86,13 @@ struct CombinedUsage: Codable, Sendable {
               value.pricePeriod == APIEstimate.period(through: value.period.upperBound),
               !value.entries.isEmpty, value.entries.allSatisfy({ allowed.contains($0.id) }),
               value.entries.map(\.id) == Agent.allCases.filter({ id in value.entries.contains { $0.id == id } }),
-              value.entries.allSatisfy({ $0.intervals.map(\.day) == days && $0.sessions != nil }) else { return nil }
+              value.entries.allSatisfy({ $0.intervals.map(\.day) == days && ($0.sessions ?? -1) >= 0 }) else { return nil }
+        // Do not let a corrupted preview crash the sums before a fresh scan.
+        // Check each count against the number of addends, then verify the totals.
+        let limit = Int.max / (days.count * value.entries.count)
+        guard value.entries.allSatisfy({ $0.intervals.allSatisfy { (0...limit).contains($0.usage.count) } }),
+              value.today.count == value.entries.reduce(0, { $0 + $1.today.count }),
+              value.week.count == value.entries.reduce(0, { $0 + $1.week.count }) else { return nil }
         return value
     }
 

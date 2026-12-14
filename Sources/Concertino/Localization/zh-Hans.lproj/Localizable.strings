@@ -700,3 +700,8 @@
 "Check the connection and retry." = "请检查连接后重试。";
 "Retry and check the site’s proxy rule if needed." = "复测仍失败时，检查对应的代理规则。";
 "%@ consecutive checks" = "连续 %@ 次";
+"Some session files could not be read." = "部分会话文件无法读取。";
+"5h" = "5 小时";
+"7d" = "7 天";
+"30d" = "30 天";
+"Remaining" = "剩余额度";

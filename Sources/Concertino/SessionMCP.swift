@@ -236,7 +236,7 @@ enum SessionMCP {
                           let offset = integer(arguments["offset"], default: 0),
                           let limit = integer(arguments["limit"], default: 10_000)
                     else { return rpcError(id, -32602, "Invalid read_session call") }
-                    let home = ProcessInfo.processInfo.environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+                    let home = LocalIndex.codexDirectory()
                     data = try encoder.encode(SessionLinkReader.read(uri, offset: offset, limit: limit, replyRef: replyRef, codexHome: home))
                 case "linked_sessions":
                     guard let uri = arguments["uri"] as? String, arguments.count == 1 else { return rpcError(id, -32602, "Expected only a session URI") }

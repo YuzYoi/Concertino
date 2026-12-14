@@ -700,3 +700,8 @@
 "Check the connection and retry." = "接続を確認して再試行してください。";
 "Retry and check the site’s proxy rule if needed." = "再試行しても失敗する場合は、サイトのプロキシルールを確認してください。";
 "%@ consecutive checks" = "%@ 回連続";
+"Some session files could not be read." = "一部のセッションファイルを読み込めませんでした。";
+"5h" = "5時間";
+"7d" = "7日";
+"30d" = "30日";
+"Remaining" = "残り";

@@ -38,8 +38,7 @@ public struct MCPRegistration: Sendable {
                 executable: URL, codexHome: URL? = nil, codexCommand: URL? = nil) {
         self.home = home
         self.executable = executable.resolvingSymlinksInPath()
-        self.codexHome = codexHome ?? ProcessInfo.processInfo.environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
-            ?? home.appendingPathComponent(".codex")
+        self.codexHome = codexHome ?? LocalIndex.codexDirectory(home: home)
         self.codexCommand = codexCommand
     }
 

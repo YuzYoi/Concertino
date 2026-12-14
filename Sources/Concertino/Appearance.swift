@@ -139,22 +139,22 @@ struct SettingsMenuLabel: View {
     let title: String
     let width: CGFloat
     let height: CGFloat
-    static let languageWidth = max(106, leadingWidth(fitting: AppLanguage.allCases.map(\.name),
+    static let languageWidth = max(106, controlWidth(fitting: AppLanguage.allCases.map(\.name),
                                                      font: .preferredFont(forTextStyle: .body)))
 
     private static let chevronWidth: CGFloat = 11
-    private static let titleInset = chevronWidth + 6
     private static let edgeInset: CGFloat = 9
 
-    static func leadingWidth(fitting titles: [String], font: NSFont) -> CGFloat {
+    static func controlWidth(fitting titles: [String], font: NSFont) -> CGFloat {
         let widest = titles.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
-        return ceil(widest) + titleInset + 2 * edgeInset + 3
+        return ceil(widest) + chevronWidth + 2 * (edgeInset + 5)
     }
 
     var body: some View {
         Text(verbatim: title).lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.trailing, Self.titleInset)
+            // Center in the space before the fixed disclosure indicator.
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.trailing, Self.chevronWidth)
             .overlay(alignment: .trailing) {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)
                     .frame(width: Self.chevronWidth).accessibilityHidden(true)

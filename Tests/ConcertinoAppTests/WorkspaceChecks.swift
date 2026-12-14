@@ -215,6 +215,16 @@ import SystemConfiguration
         try expect(CombinedUsage.saved(at: cache, allowed: [.codex])?.week.count == 17 &&
                    CombinedUsage.saved(at: cache, allowed: [.antigravity]) == nil,
                    "A cached preview leaked a disabled source")
+        let saved = try Data(contentsOf: cache)
+        var edited = try PropertyListSerialization.propertyList(from: saved, options: [], format: nil) as! [String: Any]
+        var agents = edited["entries"] as! [[String: Any]]
+        var days = agents[0]["intervals"] as! [[String: Any]]
+        days[0]["usage"] = ["count": Int.max, "incomplete": false]
+        agents[0]["intervals"] = days
+        edited["entries"] = agents
+        try PropertyListSerialization.data(fromPropertyList: edited, format: .binary, options: 0).write(to: cache)
+        try expect(CombinedUsage.saved(at: cache) == nil, "A corrupt day must invalidate the preview before weekly addition")
+        try saved.write(to: cache)
         try FileManager.default.createDirectory(at: home.appendingPathComponent(".codex/sessions"), withIntermediateDirectories: true)
         store.select(.profile(.codex))
         store.workspace.disabledAgents.insert(.codex)

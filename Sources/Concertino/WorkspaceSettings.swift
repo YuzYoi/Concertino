@@ -62,7 +62,7 @@ struct SourceSettings: View {
                 .frame(minHeight: 22)
                 .padding(.bottom, 4)
             ForEach(Agent.allCases, id: \.self) { agent in
-                row(agent.name, status: store.detectedAgents.contains(agent) ? lang.text("Detected") : nil,
+                row(agent.name, status: sourceStatus(agent),
                     enabled: enabled(agent)) {
                     AgentIcon(agent: agent, size: 16)
                 }
@@ -112,6 +112,13 @@ struct SourceSettings: View {
             }.frame(minHeight: 30).padding(.top, compact ? 6 : 12)
             .help(lang.text("Saves up to 48 issues and route changes on this Mac. Turning this off clears the saved history."))
         }
+    }
+
+    private func sourceStatus(_ agent: Agent) -> String? {
+        if let profile = store.library.profiles[agent], !profile.issues.isEmpty {
+            return lang.text(profile.sessions > 0 ? "Partial coverage" : "Unavailable")
+        }
+        return store.detectedAgents.contains(agent) ? lang.text("Detected") : nil
     }
 
     private func enabled(_ agent: Agent) -> Binding<Bool> {

@@ -59,7 +59,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         store.appActivity.configure(store.workspace.recordedApps)
         appearanceObserver = store.$appearance.removeDuplicates().sink { NSApp.appearance = $0.native }
-        let item = NSStatusBar.system.statusItem(withLength: 20)
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status = item
         item.button?.image = ScoreMark.menuBarImage
         item.button?.imagePosition = .imageOnly

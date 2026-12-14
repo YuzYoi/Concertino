@@ -10,6 +10,28 @@ public struct CodexQuotaReport: Sendable {
         let resetsAt: Double?
     }
 
+    // The same account type is named planType in the app server and
+    // plan_type in local token events. Never surface arbitrary server text.
+    static func planName(_ value: Any?) -> String? {
+        switch (value as? String)?.lowercased() {
+        case "free": "Free"
+        case "go": "Go"
+        case "plus": "Plus"
+        case "prolite": "Pro"
+        case "pro": "Pro (More)"
+        case "promax": "Pro (Max)"
+        case "team": "Team"
+        case "business", "self_serve_business_prolite", "self_serve_business_usage_based": "Business"
+        case "enterprise", "ent26", "enterprise_cbp_automation", "enterprise_cbp_usage_based", "hc_consumption", "law", "finserv": "Enterprise"
+        case "edu": "Edu"
+        case "edu_plus": "Edu Plus"
+        case "edu_pro": "Edu Pro"
+        case "sci": "Academic Researchers"
+        case "sci_plus": "Academic Researchers Plus"
+        default: nil
+        }
+    }
+
     public static func fetch(codexHome: URL) -> Self? {
         let home = FileManager.default.homeDirectoryForCurrentUser
         guard let command = CodexAppServer.executable(home: home),
@@ -26,6 +48,9 @@ public struct CodexQuotaReport: Sendable {
         let buckets = reply["rateLimitsByLimitId"] as? [String: Any]
         guard let raw = (buckets?["codex"] ?? reply["rateLimits"]) as? [String: Any],
               raw["limitId"] == nil || raw["limitId"] is NSNull || raw["limitId"] as? String == "codex" else { return nil }
+        let legacy = reply["rateLimits"] as? [String: Any]
+        let plan = Self.planName(raw["planType"]) ??
+            (legacy?["limitId"] as? String == "codex" ? Self.planName(legacy?["planType"]) : nil)
         let decoder = JSONDecoder()
         let windows = ["primary", "secondary"].compactMap { key -> Quota? in
             guard let fields = raw[key] as? [String: Any],
@@ -33,8 +58,10 @@ public struct CodexQuotaReport: Sendable {
                   let window = try? decoder.decode(Window.self, from: data),
                   let minutes = window.windowDurationMins, minutes > 0,
                   (0...100).contains(window.usedPercent) else { return nil }
-            return Quota(minutes: minutes, usedPercent: window.usedPercent,
-                         resets: window.resetsAt.map(Date.init(timeIntervalSince1970:)), observed: observed)
+            var quota = Quota(minutes: minutes, usedPercent: window.usedPercent,
+                              resets: window.resetsAt.map(Date.init(timeIntervalSince1970:)), observed: observed)
+            quota.planName = plan
+            return quota
         }
         guard !windows.isEmpty || (raw["primary"] is NSNull && raw["secondary"] is NSNull) else { return nil }
         self.observed = observed

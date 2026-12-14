@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 // A bounds-checked reader for the few scalar fields used in Antigravity's local
@@ -245,8 +246,10 @@ enum AntigravitySource {
         var index = SourceIndex()
         let fm = FileManager.default
         let database = root.appendingPathComponent("conversation_summaries.db")
-        guard fm.fileExists(atPath: database.path) else {
-            if fm.fileExists(atPath: root.appendingPathComponent("conversations").path) {
+        guard access(database.path, F_OK) == 0 else {
+            if errno != ENOENT {
+                index.reportUnreadableRecords()
+            } else if fm.fileExists(atPath: root.appendingPathComponent("conversations").path) {
                 index.issues.append("This version does not contain a conversation_summaries.db index.")
                 index.usageIndexIncomplete = true
             }
@@ -271,7 +274,17 @@ enum AntigravitySource {
                     }
                 } catch { index.issues.append("The Antigravity archive index could not be read.") }
             }
-            try db.rows("SELECT conversation_id, title, workspace_uris, strftime('%s', last_modified_time), \(project), \(parent), \(archiveFlag), \(source), \(directory) FROM conversation_summaries" + filter) { row in
+            let workspace = columns.contains("workspace_uris") ? "workspace_uris" : "''"
+            let title = columns.contains("title") ? "title" : "''"
+            // Some local databases use epoch seconds or milliseconds instead of ISO 8601.
+            let modified = """
+                CASE WHEN typeof(last_modified_time) IN ('integer', 'real') OR
+                          (length(last_modified_time) IN (10, 13) AND last_modified_time NOT GLOB '*[^0-9]*')
+                     THEN CASE WHEN CAST(last_modified_time AS INTEGER) >= 100000000000
+                               THEN CAST(last_modified_time AS INTEGER) / 1000 ELSE last_modified_time END
+                     ELSE strftime('%s', last_modified_time) END
+                """
+            try db.rows("SELECT conversation_id, \(title), \(workspace), \(modified), \(project), \(parent), \(archiveFlag), \(source), \(directory) FROM conversation_summaries" + filter) { row in
                 guard let uuid = UUID(uuidString: row.string(0))?.uuidString.lowercased() else { return }
                 let raw = row.string(2)
                 let uris = (try? JSONDecoder().decode([String].self, from: Data(raw.utf8))) ?? [raw]

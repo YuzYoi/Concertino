@@ -9,7 +9,8 @@ export SWIFTPM_MODULECACHE_OVERRIDE := $(CURDIR)/.build/clang
 APP = build/Concertino.app
 APP_CHECK_DIR = .build/app-checks
 APP_CHECK_SOURCES = $(filter-out Sources/Concertino/ConcertinoApp.swift,$(wildcard Sources/Concertino/*.swift))
-APP_CHECK_FLAGS = -module-cache-path "$(CURDIR)/$(APP_CHECK_DIR)/clang" -I Sources/CTOML/include
+C_MODULES = -I Sources/CTOML/include -I Sources/CZstd/include
+APP_CHECK_FLAGS = -module-cache-path "$(CURDIR)/$(APP_CHECK_DIR)/clang" $(C_MODULES)
 
 .PHONY: app dmg test test-workflow test-app-state
 app:
@@ -33,7 +34,7 @@ dmg: app
 test: test-app-state
 	mkdir -p .build/checks
 	$(CC) -O2 -std=c17 -I Sources/CTOML/include -c Sources/CTOML/tomlc17.c -o .build/checks/tomlc17.o
-	swiftc -O -parse-as-library -DCONCERTINO_PORTABLE_TEST -module-cache-path "$(CLANG_MODULE_CACHE_PATH)" -I Sources/CTOML/include Sources/ConcertinoCore/*.swift Tests/ConcertinoCoreTests/*.swift .build/checks/tomlc17.o -o .build/checks/ConcertinoChecks
+	swiftc -O -parse-as-library -DCONCERTINO_PORTABLE_TEST -module-cache-path "$(CLANG_MODULE_CACHE_PATH)" $(C_MODULES) Sources/ConcertinoCore/*.swift Tests/ConcertinoCoreTests/*.swift .build/checks/tomlc17.o $(APP_CHECK_DIR)/zstd.o -o .build/checks/ConcertinoChecks
 	.build/checks/ConcertinoChecks
 	python3 -B -m unittest discover -s Tests/ProbeTests
 
@@ -45,10 +46,14 @@ test-app-state: $(APP_CHECK_DIR)/ConcertinoAppChecks
 	cp -R Sources/Concertino/Localization/*.lproj $(APP_CHECK_DIR)/
 	$(APP_CHECK_DIR)/ConcertinoAppChecks
 
-$(APP_CHECK_DIR)/libConcertinoCore.a: $(wildcard Sources/ConcertinoCore/*.swift) $(wildcard Sources/CTOML/include/*) Makefile
+$(APP_CHECK_DIR)/libConcertinoCore.a: $(wildcard Sources/ConcertinoCore/*.swift) $(wildcard Sources/CTOML/include/* Sources/CZstd/include/*) Makefile
 	mkdir -p $(APP_CHECK_DIR)
 	swiftc -parse-as-library -enable-testing $(APP_CHECK_FLAGS) -emit-library -static -emit-module -module-name ConcertinoCore -emit-module-path $(APP_CHECK_DIR)/ConcertinoCore.swiftmodule Sources/ConcertinoCore/*.swift -o $@
 
-$(APP_CHECK_DIR)/ConcertinoAppChecks: $(APP_CHECK_DIR)/libConcertinoCore.a $(APP_CHECK_SOURCES) $(wildcard Tests/ConcertinoAppTests/*.swift) Sources/CTOML/tomlc17.c
+$(APP_CHECK_DIR)/zstd.o: Sources/CZstd/Decoder.c Sources/CZstd/zstddeclib.inc Sources/CZstd/include/CZstd.h
+	mkdir -p $(APP_CHECK_DIR)
+	$(CC) -O2 -std=c17 -I Sources/CZstd/include -c Sources/CZstd/Decoder.c -o $@
+
+$(APP_CHECK_DIR)/ConcertinoAppChecks: $(APP_CHECK_DIR)/libConcertinoCore.a $(APP_CHECK_DIR)/zstd.o $(APP_CHECK_SOURCES) $(wildcard Tests/ConcertinoAppTests/*.swift) Sources/CTOML/tomlc17.c
 	$(CC) -O2 -std=c17 -I Sources/CTOML/include -c Sources/CTOML/tomlc17.c -o $(APP_CHECK_DIR)/tomlc17.o
-	swiftc -parse-as-library -DCONCERTINO_PORTABLE_TEST $(APP_CHECK_FLAGS) -I $(APP_CHECK_DIR) $(APP_CHECK_SOURCES) Tests/ConcertinoAppTests/*.swift $(APP_CHECK_DIR)/libConcertinoCore.a $(APP_CHECK_DIR)/tomlc17.o -lsqlite3 -o $@
+	swiftc -parse-as-library -DCONCERTINO_PORTABLE_TEST $(APP_CHECK_FLAGS) -I $(APP_CHECK_DIR) $(APP_CHECK_SOURCES) Tests/ConcertinoAppTests/*.swift $(APP_CHECK_DIR)/libConcertinoCore.a $(APP_CHECK_DIR)/tomlc17.o $(APP_CHECK_DIR)/zstd.o -lsqlite3 -o $@

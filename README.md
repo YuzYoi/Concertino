@@ -6,6 +6,17 @@ Concertino is an AI workspace manager for macOS. From the menu bar, you can pick
 
 *Screenshots use sample data. [View the full gallery](docs/screenshots).*
 
+## On a new Mac
+
+The DMG is for Apple silicon Macs running macOS 14 or later. Copy Concertino to Applications. The current private build uses an ad hoc signature and has not been notarized.
+
+Concertino reads the current macOS user's local history. Open **Settings → Data sources** to choose which agents to scan.
+
+- **Codex** reads `~/.codex` or the `CODEX_HOME` directory inherited when Concertino starts. Both plain and Zstandard-compressed sessions work without Homebrew.
+- **Antigravity** reads Desktop and CLI records in `~/.gemini/antigravity` and `~/.gemini/antigravity-cli`. Live Gemini quotas use the signed-in `agy` CLI.
+
+You can browse local history offline. For live quotas, sign in to the corresponding agent on this Mac. Project handoffs to Antigravity Desktop also require `/usr/bin/python3` from Xcode or its Command Line Tools.
+
 ## Features
 
 ### Overview
@@ -18,7 +29,9 @@ Select the dollar amount to see the last 30 calendar days at API rates, includin
 
 ### Usage
 
-Check five-hour and weekly quotas in the menu bar. **Refresh** there updates only the displayed agents’ quotas. When enough local history is available, Concertino estimates when the quota might run out or how much will remain at reset. It learns each agent’s working hours and quieter days from recent activity. Quota readings determine how much has been used. With little history, the weekly card shows a daily budget.
+The menu bar shows remaining quota and time to reset for each available window. A plan name appears when the agent reports a recognized tier. Select an agent to open its usage details. **Refresh** updates only the displayed agents’ quotas.
+
+Concertino uses recent work patterns and quota readings to estimate when a quota might run out or how much will remain at reset. With little history, the weekly card shows a daily budget.
 
 Compare projects, sessions, and models to find where your tokens went. Each agent’s breakdown separates input, cached input, and output.
 

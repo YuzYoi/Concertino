@@ -27,7 +27,7 @@ struct ProfileAccentRow: View {
     // Size for every choice in this language so switching colors never moves the menu.
     private static let presetWidths = Dictionary(uniqueKeysWithValues: AppLanguage.allCases.map { language in
         let titles = ProfileAccent.Preset.allCases.map { language.text($0.rawValue) }
-        return (language, SettingsMenuLabel.leadingWidth(fitting: titles, font: .preferredFont(forTextStyle: .callout)))
+        return (language, SettingsMenuLabel.controlWidth(fitting: titles, font: .preferredFont(forTextStyle: .callout)))
     })
     private var presetWidth: CGFloat { Self.presetWidths[lang] ?? 82 }
 

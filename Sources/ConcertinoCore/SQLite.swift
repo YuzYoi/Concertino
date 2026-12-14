@@ -13,6 +13,11 @@ final class ReadDatabase {
 
     init(_ file: URL) throws {
         let file = file.resolvingSymlinksInPath()
+        // In particular, never let SQLite block a refresh opening a named pipe.
+        var info = stat()
+        guard stat(file.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+            throw SourceError.unavailable("Could not read \(file.lastPathComponent).")
+        }
         var handle: OpaquePointer?
         // WAL databases need their live sidecars. A closed WAL-mode database with no
         // sidecars can still be read on a read-only volume using an immutable handle.

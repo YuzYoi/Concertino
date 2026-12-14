@@ -18,6 +18,60 @@ enum UsageChecks {
         try expect(presents() && !presents(visible: true), "An intentional reopen should present the menu only without a window")
         event.setParam(NSAppleEventDescriptor(boolean: false), forKeyword: AEKeyword(kAEApplicationActivationExpected))
         try expect(!presents(active: true), "An explicitly nonactivating reopen popped the menu")
+        try quotaMenu()
+    }
+
+    @MainActor private static func quotaMenu() throws {
+        let now = Date()
+        func sample(_ minutes: Int, _ used: Double, _ reset: TimeInterval?, group: String = "") -> Quota {
+            Quota(minutes: minutes, usedPercent: used, resets: reset.map { now.addingTimeInterval($0) },
+                  observed: now.addingTimeInterval(-10), group: group)
+        }
+        let suite = "io.github.idealstarry.concertino.menu." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex())
+        let weekly = sample(10080, 7, 216000)
+        let recent = sample(300, 0, 1)
+        let expired = sample(300, 5, 0)
+        let monthly = sample(43200, 100, nil)
+        let menu = UsageMenu(store: store) { _ in }
+        menu.menuNeedsUpdate(menu.menu)
+        try expect(!menu.menu.items.contains { $0.view != nil } &&
+                   menu.menu.items.first(where: { $0.keyEquivalent == "r" })?.isEnabled == false,
+                   "a clean installation must not imply that a provider is connected")
+        var profile = Profile()
+        profile.quotas = [expired, weekly]
+        store.library.profiles[.codex] = profile
+        menu.menuNeedsUpdate(menu.menu)
+        let actions = menu.menu.items.map(\.keyEquivalent).filter { !$0.isEmpty }
+        try expect(actions == ["1", "r", "q"] && menu.menu.items.compactMap(\.view).count == 1 &&
+                   menu.menu.items.first?.view?.frame.width == MenuQuotaGroup.width,
+                   "native commands and a single detected provider must coexist")
+        menu.menuDidClose(menu.menu)
+        try expect(menu.menu.items.allSatisfy { $0.view == nil }, "a closed menu must stop observing the clock and store")
+        for lang in AppLanguage.allCases {
+            let data = MenuQuotaGroup(agent: .codex, quotas: [monthly, weekly, recent], now: now, cached: false, language: lang)
+            let short = MenuQuotaGroup(agent: .codex, quotas: [weekly, expired], now: now, cached: true, language: lang)
+            let almost = MenuQuotaGroup(agent: .codex, quotas: [sample(10080, 99.9, 300)], now: now, cached: false, language: lang)
+            try expect(almost.rows.first?.percentage == "<" + lang.percent(1) && data.rows.last?.percentage == lang.percent(0),
+                       "distinguish a fraction of remaining quota from exhaustion")
+            try expect(data.rows.map(\.id) == [300, 10080, 43200] && data.rows.map(\.fraction) == [1, 0.93, 0] &&
+                       data.rows.last?.countdown == "" && data.rows.first?.countdown == lang.duration(60, compact: true),
+                       "keep a real zero, omit unknown resets, and round a final second up to a minute")
+            try expect(short.rows.map(\.id) == [10080] && short.rows[0].lastKnown && short.height < data.height &&
+                       short.accessibleSummary.contains(lang.percent(93)), "skip expired windows and describe cached readings")
+            let ag = MenuQuotaGroup(agent: .antigravity, quotas: [sample(10080, 80, 280_000, group: "Gemini"),
+                sample(300, 20, 70, group: "Other models")], now: now, cached: false, language: lang)
+            try expect(ag.rows.count == 1 && ag.rows[0].label.hasPrefix("Gemini") && ag.plan == nil, "only show Gemini on Antigravity")
+            let empty = MenuQuotaGroup(agent: .codex, quotas: [expired], now: now, cached: false, language: lang)
+            try expect(empty.rows.isEmpty && empty.accessibleSummary.contains(lang.text("Usage unavailable")),
+                       "absent quota is different from 0% remaining")
+            for group in [empty, short, data, ag] {
+                let view = MenuQuotaCard(data: group, tint: .blue, action: {}).frame(width: MenuQuotaGroup.width)
+                try expect(NSHostingView(rootView: view).fittingSize.height == group.height, "menu group clipped in \(lang)")
+            }
+        }
     }
 
     @MainActor

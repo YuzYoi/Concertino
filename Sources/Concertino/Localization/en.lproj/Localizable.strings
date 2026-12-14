@@ -700,3 +700,8 @@
 "Check the connection and retry." = "Check the connection and retry.";
 "Retry and check the site’s proxy rule if needed." = "Retry and check the site’s proxy rule if needed.";
 "%@ consecutive checks" = "%@ consecutive checks";
+"Some session files could not be read." = "Some session files could not be read.";
+"5h" = "5h";
+"7d" = "7d";
+"30d" = "30d";
+"Remaining" = "Remaining";
