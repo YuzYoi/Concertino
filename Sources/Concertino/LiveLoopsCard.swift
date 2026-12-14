@@ -166,7 +166,7 @@ struct LiveLoopsCard: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if !available.isEmpty && !items.isEmpty { Hairline() }
-                    if activeCount > 0 {
+                    if activeCount > 0 && store.isShowing(.overview) {
                         TimelineView(.periodic(from: .now, by: 1)) { clock in
                             rows(items, singleProject: singleProject, at: clock.date)
                         }

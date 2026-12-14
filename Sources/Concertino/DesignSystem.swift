@@ -38,6 +38,9 @@ enum AppTypography {
 
 enum AppMotion {
     static let page = Animation.easeOut(duration: 0.17)
+    // Let the outgoing text clear before the incoming page becomes legible.
+    static let pageOut = Animation.easeOut(duration: 0.045)
+    static let pageIn = Animation.easeOut(duration: 0.12).delay(0.025)
     static let branch = Animation.smooth(duration: 0.22)
     static let sidebar = Animation.spring(response: 0.28, dampingFraction: 0.88)
     static let interactive = Animation.spring(response: 0.22, dampingFraction: 0.84)

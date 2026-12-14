@@ -55,6 +55,11 @@ enum InsightChecks {
         try milestones(first, other, now: now, calendar: calendar)
         try weeklyCopy(first, other, chat, now: now, calendar: calendar)
         let report = view()
+        let pending = Insights(loadingAt: now, agents: [.codex])
+        let ready = Insights(library: library, agents: [.codex], loops: [])
+        try expect(pending.dates == ready.dates && pending.agents == ready.agents &&
+                   pending.byDay.isEmpty && pending.outcomes.isEmpty,
+                   "The first frame must use the same week as the results without inventing entries")
         try recentWork(first, other, chat, now: now, calendar: calendar)
         try expect(InsightTab.allCases == [.timeline, .weekly], "Projects is a filter, not a third report")
         try expect(report.dates.first == offset(-6) && report.dates.last == today && report.byDay[lastWeek] == nil,
@@ -129,6 +134,11 @@ enum InsightChecks {
         try expect(layout.shows(.insights, on: .sidebar) && !layout.shows(.insights, on: .overview),
                    "Insights should leave Overview unchanged by default")
         store.select(.overview)
+        store.libraryVisible = true
+        try expect(store.isShowing(.overview) && !store.keepsWorkOverview, "Overview must be active at the root")
+        store.openProductPage(.licenses)
+        try expect(!store.isShowing(.overview), "A modal must suspend the underlying Overview")
+        store.closeProductPage()
         store.insightDay = fallback
         store.insightProject = .chats
         store.insightTab = .weekly
@@ -137,13 +147,32 @@ enum InsightChecks {
         try expect(store.route == .insights && store.insightTab == .timeline && store.insightFilter == .all &&
                    store.insightProject == nil && store.insightDay == nil,
                    "Recent work opens the complete timeline even after viewing a filtered review")
-        store.back()
-        try expect(store.route == .overview, "Return to Overview from the timeline header")
+        try expect(store.keepsWorkOverview && store.backLeadsToOverview && store.isShowing(.insights) && !store.isShowing(.overview),
+                   "Pause Overview without discarding it under the timeline")
         store.openInLibrary(first.id, rememberRoute: true)
-        try expect(store.trail.last == first.id, "A work row opens the matching conversation")
+        try expect(store.keepsWorkOverview && !store.backLeadsToOverview && !store.isShowing(.insights),
+                   "A conversation under Timeline must return through Timeline")
+        store.back()
+        try expect(store.route == .insights && store.keepsWorkOverview && store.backLeadsToOverview,
+                   "Keep the original Overview across nested navigation")
+        store.back()
+        try expect(store.isShowing(.overview) && !store.keepsWorkOverview, "Resume Overview from the timeline header")
+        store.openInLibrary(first.id, rememberRoute: true)
+        try expect(store.trail.last == first.id && store.keepsWorkOverview && store.backLeadsToOverview && !store.isShowing(.overview),
+                   "A work row opens the matching conversation directly over Overview")
+        store.showLinked(other, from: first)
+        try expect(store.keepsWorkOverview && !store.backLeadsToOverview,
+                   "A linked conversation must lead back to the original conversation first")
+        store.back()
+        try expect(store.trail.last == first.id && store.backLeadsToOverview, "Restore the direct work route")
         store.back()
         try expect(store.trail.isEmpty && store.route == .overview, "A conversation opened from Recent work returns to Overview")
+        store.openWorkTimeline()
         store.select(.insights)
+        try expect(!store.keepsWorkOverview && !store.canGoBack && !store.isShowing(.overview),
+                   "A sidebar selection should release the old Overview, even for the current route")
+        store.libraryVisible = false
+        try expect(!store.isShowing(.insights), "A hidden library must pause the timeline")
         store.insightDay = fallback
         store.insightProject = UsageProject(first)
         store.openInLibrary(first.id, rememberRoute: true, reply: result)

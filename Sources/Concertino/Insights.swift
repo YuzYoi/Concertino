@@ -101,6 +101,14 @@ struct Insights: Sendable {
         return week.filter { $0.project == selection }
     }
 
+    // The page title, date range and filters don't depend on disk reads.
+    init(loadingAt date: Date, agents: Set<Agent>) {
+        self.agents = agents
+        asOf = date
+        dates = TokenActivity.lastSevenDays(through: date)
+        limitedHistory = false
+    }
+
     init(library: Library, agents: Set<Agent>, loops: [AgentLoopRecord],
          replies: [SessionReply] = [], asOf snapshot: Date? = nil, calendar: Calendar = .current) {
         let now = snapshot ?? library.refreshed

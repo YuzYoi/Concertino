@@ -68,7 +68,8 @@ struct UsageOverview: View {
                     if shows(.activity) {
                         let request = ActivityRequest(refreshed: store.library.refreshed, agents: layout.agents)
                         CombinedActivityCard(availableWidth: availableWidth)
-                            .task(id: request) {
+                            .task(id: store.isShowing(.overview) ? request : nil) {
+                                guard store.isShowing(.overview) else { return }
                                 for agent in request.agents { store.loadActivity(for: agent) }
                             }
                     }
@@ -194,8 +195,8 @@ struct UsageOverview: View {
             .frame(maxHeight: .infinity, alignment: .top)
         }
         .frame(maxHeight: .infinity, alignment: .top)
-        .task(id: agent) {
-            if agent == .antigravity { store.refreshGeminiQuotaIfStale(maxAge: 90) }
+        .task(id: store.isShowing(.overview) ? agent : nil) {
+            if store.isShowing(.overview), agent == .antigravity { store.refreshGeminiQuotaIfStale(maxAge: 90) }
         }
     }
 
@@ -349,15 +350,15 @@ struct UsageOverview: View {
                 networkReading(for: destination, stacked: stacked)
             }
         }
-        .task(id: store.contentVisible && network.contains(.ip) ? revision : nil) {
-            guard store.contentVisible, network.contains(.ip) else { return }
+        .task(id: store.isShowing(.overview) && network.contains(.ip) ? revision : nil) {
+            guard store.isShowing(.overview), network.contains(.ip) else { return }
             while !Task.isCancelled {
                 await overviewIP.refresh(revision: revision)
                 do { try await Task.sleep(for: .seconds(overviewIP.failed ? 60 : 300)) } catch { return }
             }
         }
-        .task(id: store.contentVisible && network.contains(.vpn)) {
-            guard store.contentVisible && network.contains(.vpn) else { return }
+        .task(id: store.isShowing(.overview) && network.contains(.vpn)) {
+            guard store.isShowing(.overview) && network.contains(.vpn) else { return }
             while !Task.isCancelled {
                 let reading = await Task.detached(priority: .utility) { VPNStatus.read() }.value
                 guard !Task.isCancelled else { return }

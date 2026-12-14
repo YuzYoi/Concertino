@@ -90,6 +90,17 @@ final class AppStore: ObservableObject {
     @Published private(set) var routeHistory: [Route] = []
     private var returnToRouteAfterTrail = false
     var canGoBack: Bool { !trail.isEmpty || !routeHistory.isEmpty }
+    var backLeadsToOverview: Bool {
+        routeHistory.last == .overview && (trail.isEmpty || (trail.count == 1 && returnToRouteAfterTrail))
+    }
+    // A work drill-down can include Timeline, a conversation and its linked
+    // sessions. Keep just the originating Overview, never a stack of readers.
+    var keepsWorkOverview: Bool {
+        guard routeHistory.first == .overview else { return false }
+        if let firstDestination = routeHistory.dropFirst().first { return firstDestination == .insights }
+        return route == .insights || (returnToRouteAfterTrail && !trail.isEmpty)
+    }
+    func isShowing(_ page: Route) -> Bool { contentVisible && route == page && trail.isEmpty }
     @Published private(set) var agentLoops: [AgentLoopRecord] = []
     var hasActiveAgentLoop: Bool { agentLoops.contains(where: \.phase.isActive) }
     private var profileSessionID: String?
