@@ -7,11 +7,11 @@ private struct InsightsRequest: Equatable {
     let agents: Set<Agent>
     let visible: Bool
 
-    @MainActor init(_ store: AppStore) {
+    @MainActor init(_ store: AppStore, on page: Route = .insights) {
         revision = store.libraryRevision
         date = store.insightsAsOf
         agents = Set(store.detectedAgents)
-        visible = store.contentVisible
+        visible = store.isShowing(page)
     }
 
     var period: ClosedRange<Date> { TokenActivity.lastSevenDays(through: date)[0]...date }
@@ -38,14 +38,11 @@ struct InsightsView: View {
 
     var body: some View {
         let request = InsightsRequest(store)
-        Group {
-            if let report = report ?? store.recentInsights, report.agents == request.agents {
-                InsightsPage(data: report, network: store.insightTab == .timeline ? network : [],
-                             hasServers: !vps.servers.isEmpty, readingReplies: readingReplies)
-            } else {
-                ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
+        let latest = report ?? store.recentInsights
+        let current = latest?.agents == request.agents ? latest : nil
+        InsightsPage(data: current ?? Insights(loadingAt: request.date, agents: request.agents),
+                     network: current != nil && store.insightTab == .timeline ? network : [],
+                     hasServers: !vps.servers.isEmpty, readingReplies: current == nil || readingReplies)
         .task(id: request) {
             guard request.visible else { return }
             let library = store.library
@@ -86,7 +83,7 @@ struct InsightsPreview: View {
     @ViewState private var rows: [RecentWork]?
 
     var body: some View {
-        let request = InsightsRequest(store)
+        let request = InsightsRequest(store, on: .overview)
         // A source can disappear while a background read is still in flight.
         let current = rows?.filter { item in
             guard request.agents.contains(item.agent), let session = store.sessionsByID[item.id] else { return false }
@@ -101,7 +98,7 @@ struct InsightsPreview: View {
                     let notes = WorkSummary.read(agents: request.agents, during: period)
                     return RecentWork.latest(in: sessions, agents: request.agents, notes: notes, during: period)
                 }.value
-                guard !Task.isCancelled, request == InsightsRequest(store) else { return }
+                guard !Task.isCancelled, request == InsightsRequest(store, on: .overview) else { return }
                 rows = latest
             }
     }
@@ -192,7 +189,7 @@ struct InsightsPage: View {
             VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
                 HStack {
                     DetailPageTitle(title: lang.text("Insights"), symbol: InsightsView.symbol)
-                    if readingReplies, store.insightTab == .timeline { ProgressView().controlSize(.small) }
+                    if readingReplies, store.insightTab == .timeline { DetailLoadingIndicator() }
                     Spacer(minLength: 4)
                     SettingsModePicker(selection: $store.insightTab, modes: InsightTab.allCases,
                                        label: lang.text("Insights"), symbol: nil) { lang.text($0.rawValue) }

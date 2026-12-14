@@ -728,9 +728,8 @@ struct LibraryView: View {
                 }
                 .keyboardShortcut("[", modifiers: .command)
                 .help(lang.text("Back") + " ⌘[").accessibilityLabel(lang.text("Back"))
-                .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(x: -4)))
             }
-            if store.trail.isEmpty && store.routeHistory.last == .overview && store.route != .overview {
+            if store.backLeadsToOverview {
                 Button(action: store.back) {
                     Text(lang.text("Overview"))
                         .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
@@ -742,8 +741,6 @@ struct LibraryView: View {
                     .accessibilityHidden(true)
             }
             Text(lang.text(crumb)).font(.body).foregroundStyle(.secondary)
-                .contentTransition(.opacity)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: crumb)
             Spacer()
             if page != .root(.vpn), page != .root(.vps) {
                 HeaderIconButton(action: refresh) { refreshGlyph }
@@ -751,7 +748,6 @@ struct LibraryView: View {
                     .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
             }
         }
-        .animation(reduceMotion ? nil : AppMotion.interactive, value: store.canGoBack)
         .padding(.leading, leadingInset)
         .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2)
         .frame(height: headerHeight)
@@ -890,19 +886,34 @@ struct LibraryView: View {
         guard !reduceMotion else { return .identity }
         let delta: CGFloat
         switch store.navigationDirection {
-        case .forward: delta = 9
-        case .back: delta = -9
+        case .forward: delta = 6
+        case .back: delta = -6
         case .lateral: return .opacity
         }
-        return .asymmetric(insertion: .opacity.combined(with: .offset(x: delta)), removal: .opacity)
+        return .asymmetric(insertion: .opacity.combined(with: .offset(x: delta)).animation(AppMotion.pageIn),
+                           removal: .opacity.animation(AppMotion.pageOut))
     }
 
     private func detailPane(_ sizes: LibraryColumns) -> some View {
-        ZStack {
-            detail(for: page, sizes: sizes)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .id(page)
-                .transition(pageTransition)
+        let overview = page == .root(.overview)
+        return ZStack {
+            // Keep the native scroll view and its expanded cards at their
+            // original positions until Back or a new sidebar selection.
+            if overview || store.keepsWorkOverview {
+                detail(for: .root(.overview), sizes: sizes)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .allowsHitTesting(overview)
+                    .accessibilityHidden(!overview)
+                    .opacity(overview ? 1 : 0)
+                    .animation(reduceMotion ? nil : (overview ? AppMotion.pageIn : AppMotion.pageOut), value: overview)
+                    .transition(pageTransition)
+            }
+            if !overview {
+                detail(for: page, sizes: sizes)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .id(page)
+                    .transition(pageTransition)
+            }
         }
         .animation(reduceMotion ? nil : AppMotion.page, value: page)
         .onChange(of: sizes.chatWidth != nil, initial: true) { _, isSplit in

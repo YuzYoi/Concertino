@@ -564,7 +564,7 @@ struct SessionDetail: View {
                         }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).font(.callout)
                     }
                     rows(showingAll ? messages[...] : messages.suffix(count))
-                } else if transcript.readError == nil { ProgressView().controlSize(.small) }
+                } else if transcript.readError == nil { DetailLoadingIndicator() }
             }
             .frame(maxWidth: 960, alignment: .leading)
             .padding(.horizontal, DetailLayout.pageInset).padding(.vertical, 18)
