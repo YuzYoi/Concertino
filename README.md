@@ -13,7 +13,7 @@ The DMG is for Apple silicon Macs running macOS 14 or later. Copy Concertino to 
 Concertino reads the current macOS user's local history. Open **Settings → Data sources** to choose which agents to scan.
 
 - **Codex** reads `~/.codex` or the `CODEX_HOME` directory inherited when Concertino starts. Both plain and Zstandard-compressed sessions work without Homebrew.
-- **Antigravity** reads Desktop and CLI records in `~/.gemini/antigravity` and `~/.gemini/antigravity-cli`. Live Gemini quotas use the signed-in `agy` CLI.
+- **Antigravity** reads Desktop and CLI records in `~/.gemini/antigravity` and `~/.gemini/antigravity-cli`. The signed-in `agy` CLI provides Gemini quotas and, when available, Claude quotas. Claude appears only in the menu bar. Hover over a Claude row to see if the quota is shared with GPT.
 
 You can browse local history offline. For live quotas, sign in to the corresponding agent on this Mac. Project handoffs to Antigravity Desktop also require `/usr/bin/python3` from Xcode or its Command Line Tools.
 
