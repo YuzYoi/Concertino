@@ -22,7 +22,7 @@ public enum AntigravityCLI {
 
     // Print mode can still invoke /usr/bin/open when an account needs sign-in.
     // Allow agy and its Keychain helper, but no URL launches or GUI helpers.
-    private static let quotaSandbox = """
+    static let quotaSandbox = """
         (version 1)
         (allow default)
         (deny process-exec*)
@@ -41,11 +41,14 @@ public enum AntigravityCLI {
         "AWS_CA_BUNDLE", "npm_config_cafile"
     ]
 
-    static func fetch(using executable: URL, timeout: TimeInterval = 20) -> [Quota]? {
-        // The sandbox matches the physical path. Foundation can shorten /private/tmp to /tmp.
-        guard let resolved = realpath(executable.path, nil) else { return nil }
+    // The sandbox matches the physical path. Foundation can shorten /private/tmp to /tmp.
+    static func physicalPath(_ url: URL) -> String? {
+        guard let resolved = realpath(url.path, nil) else { return nil }
         defer { free(resolved) }
-        let cli = String(cString: resolved)
+        return String(cString: resolved)
+    }
+
+    static var quotaEnvironment: [String: String] {
         var base = ProcessInfo.processInfo.environment.filter { key, _ in
             !key.hasPrefix("ANTIGRAVITY_") && !key.hasPrefix("JETSKI_") && !key.hasPrefix("AGY_")
         }
@@ -53,7 +56,12 @@ public enum AntigravityCLI {
         base["NO_COLOR"] = "1"
         base.removeValue(forKey: "FORCE_COLOR")
         base.removeValue(forKey: "CLICOLOR_FORCE")
+        return base
+    }
 
+    static func fetch(using executable: URL, timeout: TimeInterval = 20) -> [Quota]? {
+        guard let cli = physicalPath(executable) else { return nil }
+        let base = quotaEnvironment
         if let report = runUsage(cli: cli, timeout: timeout, environment: base) {
             return report
         }
@@ -123,18 +131,27 @@ public enum AntigravityCLI {
                 }
                 let groups: [Group]
                 let planName: String?
+                private enum CodingKeys: String, CodingKey { case groups, planName, planTier }
+
+                init(from decoder: Decoder) throws {
+                    let fields = try decoder.container(keyedBy: CodingKeys.self)
+                    groups = try fields.decode([Group].self, forKey: .groups)
+                    // An unfamiliar subscription value must not invalidate the quota windows.
+                    planName = AntigravityCLI.planName(try? fields.decode(String.self, forKey: .planName))
+                        ?? AntigravityCLI.planName(try? fields.decode(String.self, forKey: .planTier))
+                }
             }
             let data: Report?
         }
         let command: Command?
     }
 
-    private static func planName(_ value: String?) -> String? {
-        switch value?.lowercased() {
+    static func planName(_ value: String?) -> String? {
+        switch value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "google ai ultra", "ai ultra": "AI Ultra"
         case "google ai pro", "ai pro": "AI Pro"
         case "google ai plus", "ai plus": "AI Plus"
-        case "free": "Free"
+        case "google ai free", "free": "Free"
         default: nil
         }
     }
@@ -167,7 +184,7 @@ public enum AntigravityCLI {
                         var quota = Quota(minutes: minutes, usedPercent: 100 - left * 100,
                                           resets: bucket.resetTime.flatMap(reset), observed: observed,
                                           group: "Gemini", source: "Antigravity CLI")
-                        quota.planName = planName(data.planName)
+                        quota.planName = data.planName
                         windows[minutes] = quota
                     }
                 }

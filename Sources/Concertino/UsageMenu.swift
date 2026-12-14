@@ -3,17 +3,13 @@ import SwiftUI
 import ConcertinoCore
 
 @MainActor
-final class UsageMenu: NSObject, NSMenuDelegate {
-    let menu = NSMenu(title: "Concertino")
+final class UsageMenu: NSObject {
     private let store: AppStore
     private let open: (Agent?) -> Void
 
     init(store: AppStore, open: @escaping (Agent?) -> Void) {
         self.store = store
         self.open = open
-        super.init()
-        menu.delegate = self
-        menu.autoenablesItems = false
     }
 
     static func shouldOpenOnReopen(hasVisibleWindows: Bool, active: Bool, event: NSAppleEventDescriptor?) -> Bool {
@@ -23,9 +19,32 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         return event?.paramDescriptor(forKeyword: AEKeyword(kAEApplicationActivationExpected))?.booleanValue ?? active
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
+    static func anchor(button: NSRect, menuWidth: CGFloat, screen: NSRect, rightToLeft: Bool) -> NSPoint {
+        // AppKit anchors the leading corner of a popup, not its centre.
+        let inset = min(6, max(0, (screen.width - menuWidth) / 2))
+        let left = max(screen.minX + inset, min(button.midX - menuWidth / 2, screen.maxX - inset - menuWidth))
+        return NSPoint(x: rightToLeft ? left + menuWidth : left, y: button.minY - 1)
+    }
+
+    @objc func present(_ button: NSStatusBarButton) {
+        guard let window = button.window, let screen = window.screen else { return }
+        let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
+        let menu = makeMenu()
+        let point = Self.anchor(button: frame, menuWidth: menu.size.width, screen: screen.visibleFrame,
+                                rightToLeft: NSApp.userInterfaceLayoutDirection == .rightToLeft)
+        button.highlight(true)
+        defer {
+            button.highlight(false)
+            menu.removeAllItems()
+        }
+        store.refreshMenuIfNeeded()
+        menu.popUp(positioning: nil, at: point, in: nil)
+    }
+
+    func makeMenu() -> NSMenu {
+        let menu = NSMenu(title: "Concertino")
+        menu.autoenablesItems = false
         let lang = store.language
-        menu.removeAllItems()
         let agents = store.detectedAgents
         for agent in agents {
             let item = NSMenuItem(title: agent.name, action: #selector(openAgent(_:)), keyEquivalent: "")
@@ -52,26 +71,78 @@ final class UsageMenu: NSObject, NSMenuDelegate {
             menu.addItem(item)
         }
         if !agents.isEmpty { menu.addItem(.separator()) }
-        // AppKit keeps native keyboard handling, focus, shortcuts and VoiceOver
-        // for the commands below the live quota groups.
-        menu.addItem(withTitle: lang.text("Open Concertino"), action: #selector(openWindow), keyEquivalent: "1").target = self
-        let refresh = menu.addItem(withTitle: lang.text("Refresh"), action: #selector(self.refresh), keyEquivalent: "r")
-        refresh.target = self
-        refresh.isEnabled = !agents.isEmpty
-        menu.addItem(.separator())
-        menu.addItem(withTitle: lang.text("Quit Concertino"), action: #selector(quit), keyEquivalent: "q").target = self
-    }
-
-    func menuWillOpen(_ menu: NSMenu) { store.refreshMenuIfNeeded() }
-
-    func menuDidClose(_ menu: NSMenu) {
-        for item in menu.items where item.view != nil { item.view = nil }
+        let footer = NSMenuItem(title: lang.text("Open Concertino"), action: #selector(openWindow), keyEquivalent: "1")
+        footer.target = self
+        let view = NSHostingView(rootView: MenuFooter(store: store, agents: agents) { [weak self, weak menu] in
+            menu?.cancelTracking()
+            self?.open(nil)
+        })
+        view.sizingOptions = []
+        view.frame = NSRect(x: 0, y: 0, width: MenuQuotaGroup.width, height: MenuFooter.height)
+        view.autoresizingMask = [.width]
+        footer.view = view
+        menu.addItem(footer)
+        // Keep ⌘R in AppKit's menu tracking loop without drawing another row.
+        let shortcut = menu.addItem(withTitle: lang.text("Refresh"), action: #selector(refresh(_:)), keyEquivalent: "r")
+        shortcut.target = self
+        shortcut.representedObject = agents
+        shortcut.isHidden = true
+        shortcut.allowsKeyEquivalentWhenHidden = true
+        shortcut.isEnabled = !agents.isEmpty
+        return menu
     }
 
     @objc private func openAgent(_ item: NSMenuItem) { open((item.representedObject as? String).flatMap(Agent.init(rawValue:))) }
     @objc private func openWindow() { open(nil) }
-    @objc private func refresh() { store.refreshMenuQuotas() }
-    @objc private func quit() { NSApp.terminate(nil) }
+    @objc private func refresh(_ item: NSMenuItem) {
+        if let agents = item.representedObject as? [Agent] { store.refreshMenuQuotas(agents) }
+    }
+}
+
+struct MenuFooter: View {
+    static let height: CGFloat = 36
+    @ObservedObject var store: AppStore
+    let agents: [Agent]
+    let open: () -> Void
+    @ViewState private var hoverOpen = false
+    @ViewState private var hoverRefresh = false
+
+    var body: some View {
+        let refreshing = (agents.contains(.codex) && store.refreshingCodexQuota) ||
+            (agents.contains(.antigravity) && store.refreshingGeminiQuota)
+        let title = store.language.text("Open Concertino")
+        let refresh = store.language.text("Refresh")
+        HStack(spacing: 4) {
+            Button(action: open) {
+                Text(title).lineLimit(1).padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                    .background(Color.primary.opacity(hoverOpen ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 8))
+                    .contentShape(Rectangle())
+            }
+            .onHover { hoverOpen = $0 }
+            .help(title + " (⌘1)")
+            Button { store.refreshMenuQuotas(agents) } label: {
+                Group {
+                    if refreshing {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.clockwise").foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: 30, height: 30)
+                .background(Color.primary.opacity(hoverRefresh && !refreshing ? 0.07 : 0), in: Circle())
+                .contentShape(Rectangle())
+            }
+            .disabled(agents.isEmpty || refreshing)
+            .onHover { hoverRefresh = $0 }
+            .accessibilityLabel(Text(refresh))
+            .help(refresh + " (⌘R)")
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 13))
+        .padding(.horizontal, 6)
+        .frame(height: Self.height)
+    }
 }
 
 struct MenuQuotaGroup: Equatable {
@@ -97,7 +168,7 @@ struct MenuQuotaGroup: Equatable {
             .filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
-    init(agent: Agent, quotas: [Quota], now: Date, cached: Bool, language: AppLanguage) {
+    init(agent: Agent, quotas: [Quota], now: Date, cached: Bool, language: AppLanguage, antigravityPlan: String? = nil) {
         self.agent = agent
         self.language = language
         let periods = agent == .codex ? [300, 10080, 43200] : [300, 10080]
@@ -105,7 +176,12 @@ struct MenuQuotaGroup: Equatable {
             periods.contains(quota.minutes) && quota.observed <= now && !quota.hasEnded(at: now) && (0...100).contains(quota.usedPercent) &&
                 (agent == .codex || Quota.isGeminiGroup(quota.group))
         }
-        plan = current.max(by: { $0.observed < $1.observed })?.planName
+        let latest = current.max(by: { $0.observed < $1.observed })
+        if agent == .antigravity {
+            plan = cached || latest == nil ? nil : latest?.planName ?? antigravityPlan
+        } else {
+            plan = latest?.planName
+        }
         rows = periods.compactMap { minutes -> Row? in
             guard let q = current.filter({ $0.minutes == minutes }).max(by: { $0.observed < $1.observed }) else { return nil }
             let period = language.text(minutes == 300 ? "5h" : minutes == 10080 ? "7d" : "30d")
@@ -142,7 +218,7 @@ private struct LiveMenuGroup: View {
 
     func snapshot(at now: Date) -> MenuQuotaGroup {
         MenuQuotaGroup(agent: agent, quotas: store.readings(for: agent, at: now), now: now,
-                       cached: store.usesCachedQuota(for: agent), language: store.language)
+                       cached: store.usesCachedQuota(for: agent), language: store.language, antigravityPlan: store.antigravityMenuPlan)
     }
 
     var body: some View {
@@ -200,13 +276,13 @@ struct MenuQuotaCard: View {
     private func quotaRow(_ row: MenuQuotaGroup.Row) -> some View {
         let low = row.fraction <= 0.1
         let ink = row.lastKnown ? Color.secondary : low ? .red : tint
-        return HStack(spacing: 8) {
+        return HStack(spacing: 6) {
             Text(verbatim: row.label).layoutPriority(1)
-            Spacer(minLength: 0)
             HStack(spacing: 3) {
                 if row.lastKnown { Image(systemName: "clock").font(.system(size: 10)) }
-                Text(verbatim: row.countdown)
+                Text(verbatim: row.countdown).minimumScaleFactor(0.86)
             }
+            .frame(maxWidth: .infinity, alignment: .trailing)
             .foregroundStyle(.secondary).font(.system(size: 11.5))
             GeometryReader { geometry in
                 Capsule().fill(Color.primary.opacity(0.09))
@@ -215,10 +291,10 @@ struct MenuQuotaCard: View {
                             Capsule().fill(ink).frame(width: max(2, geometry.size.width * row.fraction))
                         }
                     }
-            }.frame(width: 60, height: 4)
+            }.frame(width: 56, height: 4)
             Text(verbatim: row.percentage)
                 .foregroundStyle(row.lastKnown ? Color.secondary : low ? .red : .primary)
-                .frame(width: 39, alignment: .trailing)
+                .frame(width: 36, alignment: .trailing)
         }
         .lineLimit(1).monospacedDigit().frame(height: 28)
         .help(row.details)

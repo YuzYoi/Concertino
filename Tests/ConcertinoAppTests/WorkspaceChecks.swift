@@ -185,7 +185,7 @@ import SystemConfiguration
         store.applyScannedLibrary(await index.scan())
         try expect(store.detectedAgents.isEmpty, "Missing data was treated as an installed agent")
         let emptyRevision = store.libraryRevision
-        store.refreshMenuQuotas()
+        store.refreshMenuQuotas(store.detectedAgents)
         try expect(!store.loading && store.libraryRevision == emptyRevision && !store.refreshingCodexQuota &&
                    !store.refreshingGeminiQuota, "An empty menu started a scan or queried an absent provider")
         var library = Library()

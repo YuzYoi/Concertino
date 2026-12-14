@@ -18,7 +18,8 @@ func expect(_ condition: Bool, _ message: String) throws {
             try await WorkspaceChecks.run()
             print("Passed: adaptive layout, source isolation, VPN and opt-in foreground time, switches and active days")
             try UsageChecks.menuReopen()
-            print("Passed: background and foreground menu reopen events")
+            try await UsageChecks.menuPlans()
+            print("Passed: menu positioning, commands, active plan and changes of account")
             try UsageChecks.transcriptRefresh()
             print("Passed: transcript refresh failure and recovery")
             try SessionNavigationChecks.run()
@@ -76,6 +77,7 @@ final class AppStateTests: XCTestCase {
     func testUpdates() throws { try checkUpdates() }
     @MainActor func testWorkspace() async throws { try await WorkspaceChecks.run() }
     @MainActor func testMenuReopen() throws { try UsageChecks.menuReopen() }
+    @MainActor func testMenuPlans() async throws { try await UsageChecks.menuPlans() }
     @MainActor func testTranscriptRefresh() throws { try UsageChecks.transcriptRefresh() }
     @MainActor func testSessionNavigation() throws { try SessionNavigationChecks.run() }
     func testReviewElicitation() throws { try ReviewElicitationChecks.run() }

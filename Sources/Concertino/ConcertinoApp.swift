@@ -69,7 +69,9 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.store.select(agent.map { .profile($0) } ?? .overview)
             self?.openLibrary()
         }
-        item.menu = usageMenu?.menu
+        item.button?.target = usageMenu
+        item.button?.action = #selector(UsageMenu.present(_:))
+        item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
         languageObserver = store.$language.removeDuplicates().sink { [weak self] language in
             self?.installMenus(language)
         }

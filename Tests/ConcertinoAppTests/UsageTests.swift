@@ -35,22 +35,61 @@ enum UsageChecks {
         let recent = sample(300, 0, 1)
         let expired = sample(300, 5, 0)
         let monthly = sample(43200, 100, nil)
-        let menu = UsageMenu(store: store) { _ in }
-        menu.menuNeedsUpdate(menu.menu)
-        try expect(!menu.menu.items.contains { $0.view != nil } &&
-                   menu.menu.items.first(where: { $0.keyEquivalent == "r" })?.isEnabled == false,
+        var opened: [Agent?] = []
+        let menu = UsageMenu(store: store) { opened.append($0) }
+        let clean = menu.makeMenu()
+        try expect(clean.items.filter({ !$0.isHidden }).count == 1 &&
+                   clean.items.first?.view is NSHostingView<MenuFooter> &&
+                   clean.items.first(where: { $0.keyEquivalent == "r" })?.isEnabled == false,
                    "a clean installation must not imply that a provider is connected")
         var profile = Profile()
         profile.quotas = [expired, weekly]
         store.library.profiles[.codex] = profile
-        menu.menuNeedsUpdate(menu.menu)
-        let actions = menu.menu.items.map(\.keyEquivalent).filter { !$0.isEmpty }
-        try expect(actions == ["1", "r", "q"] && menu.menu.items.compactMap(\.view).count == 1 &&
-                   menu.menu.items.first?.view?.frame.width == MenuQuotaGroup.width,
-                   "native commands and a single detected provider must coexist")
-        menu.menuDidClose(menu.menu)
-        try expect(menu.menu.items.allSatisfy { $0.view == nil }, "a closed menu must stop observing the clock and store")
+        let popup = menu.makeMenu()
+        let visible = popup.items.filter { !$0.isHidden }
+        let refresh = popup.items.first(where: { $0.keyEquivalent == "r" })
+        try expect(visible.count == 3 && visible[1].isSeparatorItem &&
+                   visible[2].view is NSHostingView<MenuFooter> && visible[2].keyEquivalent == "1" &&
+                   visible[2].view?.frame.height == MenuFooter.height &&
+                   visible[0].view?.frame.width == MenuQuotaGroup.width &&
+                   refresh?.allowsKeyEquivalentWhenHidden == true && refresh?.isEnabled == true &&
+                   !popup.items.contains(where: { $0.keyEquivalent == "q" }),
+                   "one footer holds Open and Refresh, leaving Quit to the application menu")
+        popup.performActionForItem(at: 0)
+        popup.performActionForItem(at: 2)
+        try expect(opened == [.codex, nil], "the provider opens Usage, the footer opens Overview")
+        func command(_ key: String, _ code: UInt16) -> Bool {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                timestamp: 0, windowNumber: 0, context: nil, characters: key,
+                charactersIgnoringModifiers: key, isARepeat: false, keyCode: code) else { return false }
+            return popup.performKeyEquivalent(with: event)
+        }
+        store.library.profiles = [.antigravity: profile]
+        try expect(command("1", 18) && opened == [.codex, nil, nil] && command("r", 15) && !command("q", 12),
+                   "AppKit must dispatch Open and Refresh only")
+        try expect(!store.refreshingCodexQuota && !store.refreshingGeminiQuota && !store.loading,
+                   "refresh must skip removed agents and agents that appeared after opening the menu")
+        let width = popup.size.width
+        try expect(width >= MenuQuotaGroup.width, "measure the entire native menu before placing it")
+        for x in [0.0, -1920.0, 1440.0] {
+            let screen = NSRect(x: x, y: -200, width: 1440, height: 840)
+            for relative in [0.0, 250.5, 1074.0, 1412.0] {
+                let button = NSRect(x: x + relative, y: 640, width: 28, height: 28)
+                for rtl in [false, true] {
+                    let point = UsageMenu.anchor(button: button, menuWidth: width, screen: screen, rightToLeft: rtl)
+                    let left = rtl ? point.x - width : point.x
+                    try expect(left >= screen.minX && left + width <= screen.maxX && point.y < button.minY,
+                               "stay on the status item's display at either edge")
+                    if relative > 0 && relative < 1200 {
+                        try expect(left + width / 2 == button.midX, "centre the menu below the note, including on a second monitor")
+                    }
+                }
+            }
+        }
         for lang in AppLanguage.allCases {
+            store.language = lang
+            let footer = MenuFooter(store: store, agents: [.codex, .antigravity], open: {}).frame(width: MenuQuotaGroup.width)
+            try expect(NSHostingView(rootView: footer).fittingSize.height == MenuFooter.height, "single-line footer in \(lang)")
             let data = MenuQuotaGroup(agent: .codex, quotas: [monthly, weekly, recent], now: now, cached: false, language: lang)
             let short = MenuQuotaGroup(agent: .codex, quotas: [weekly, expired], now: now, cached: true, language: lang)
             let almost = MenuQuotaGroup(agent: .codex, quotas: [sample(10080, 99.9, 300)], now: now, cached: false, language: lang)
@@ -72,6 +111,56 @@ enum UsageChecks {
                 try expect(NSHostingView(rootView: view).fittingSize.height == group.height, "menu group clipped in \(lang)")
             }
         }
+    }
+
+    @MainActor static func menuPlans() async throws {
+        let suite = "io.github.idealstarry.concertino.plans." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home))
+        let now = Date()
+        let week = Quota(minutes: 10080, usedPercent: 25, resets: now.addingTimeInterval(3600),
+                         observed: now, group: "Gemini", source: "Antigravity CLI")
+        func menuPlan() -> String? {
+            MenuQuotaGroup(agent: .antigravity, quotas: store.readings(for: .antigravity, at: Date()), now: Date(),
+                           cached: store.usesCachedQuota(for: .antigravity), language: .english,
+                           antigravityPlan: store.antigravityMenuPlan).plan
+        }
+        func waitForPlan(_ expected: String) async throws {
+            for _ in 0..<100 where menuPlan() != expected { try await Task.sleep(for: .milliseconds(10)) }
+            try expect(menuPlan() == expected, "menu did not pick up \(expected)")
+        }
+        store.acceptGeminiReport([week], manual: false) { "AI Pro" }
+        try await waitForPlan("AI Pro")
+        let saved = defaults.data(forKey: "antigravityGeminiCLIQuota") ?? Data()
+        try expect(!saved.isEmpty && !String(decoding: saved, as: UTF8.self).contains("AI Pro"),
+                   "do not save plan labels with the quota")
+        store.acceptGeminiReport([week], manual: false) { fatalError("unnecessary lookup for unchanged quota") }
+        try expect(menuPlan() == "AI Pro", "unchanged live readings should keep the label")
+        store.acceptGeminiReport([week], manual: true) { "AI Ultra" }
+        try await waitForPlan("AI Ultra")
+        store.acceptGeminiReport(nil, manual: false) { fatalError("failed quota lookup cannot start the CLI again") }
+        try expect(menuPlan() == nil && !store.readings(for: .antigravity, at: Date()).isEmpty,
+                   "a failed refresh hides the account label but retains the last reading")
+        let blocked = DispatchSemaphore(value: 0)
+        defer { blocked.signal() }
+        store.acceptGeminiReport([week], manual: true) {
+            _ = blocked.wait(timeout: .now() + 2)
+            return "AI Pro"
+        }
+        var explicit = week
+        explicit.planName = "AI Plus"
+        store.acceptGeminiReport([explicit], manual: false) { fatalError("explicit tier is sufficient") }
+        blocked.signal()
+        try await Task.sleep(for: .milliseconds(30))
+        try expect(menuPlan() == "AI Plus" && store.antigravityMenuPlan == nil, "a late result replaced a newer account")
+        store.acceptGeminiReport([], manual: false) { fatalError("no Gemini quota to label") }
+        try expect(menuPlan() == nil, "an empty report displayed a plan")
+        store.acceptGeminiReport([week], manual: false) { "Free" }
+        try await waitForPlan("Free")
+        store.workspace.disabledAgents = Set(Agent.allCases)
+        try expect(store.antigravityMenuPlan == nil && menuPlan() == nil, "disabling an agent retained a plan")
     }
 
     @MainActor
