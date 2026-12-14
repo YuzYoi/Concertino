@@ -6,9 +6,12 @@ import ConcertinoCore
 final class UsageMenu: NSObject {
     private let store: AppStore
     private let open: (Agent?) -> Void
+    private let quit: @MainActor () -> Void
 
-    init(store: AppStore, open: @escaping (Agent?) -> Void) {
+    init(store: AppStore, quit: @escaping @MainActor () -> Void = { NSApp.terminate(nil) },
+         open: @escaping (Agent?) -> Void) {
         self.store = store
+        self.quit = quit
         self.open = open
     }
 
@@ -71,24 +74,31 @@ final class UsageMenu: NSObject {
             menu.addItem(item)
         }
         if !agents.isEmpty { menu.addItem(.separator()) }
-        let footer = NSMenuItem(title: lang.text("Open Concertino"), action: #selector(openWindow), keyEquivalent: "1")
+        let footer = NSMenuItem(title: lang.text("Open"), action: #selector(openWindow), keyEquivalent: "1")
         footer.target = self
-        let view = NSHostingView(rootView: MenuFooter(store: store, agents: agents) { [weak self, weak menu] in
+        let view = NSHostingView(rootView: MenuFooter(store: store, agents: agents, open: { [weak self, weak menu] in
             menu?.cancelTracking()
             self?.open(nil)
-        })
+        }, quit: { [weak self, weak menu] in
+            menu?.cancelTracking()
+            self?.quit()
+        }))
         view.sizingOptions = []
         view.frame = NSRect(x: 0, y: 0, width: MenuQuotaGroup.width, height: MenuFooter.height)
         view.autoresizingMask = [.width]
         footer.view = view
         menu.addItem(footer)
-        // Keep ⌘R in AppKit's menu tracking loop without drawing another row.
+        // Keep both shortcuts in AppKit's tracking loop without drawing extra rows.
         let shortcut = menu.addItem(withTitle: lang.text("Refresh"), action: #selector(refresh(_:)), keyEquivalent: "r")
         shortcut.target = self
         shortcut.representedObject = agents
         shortcut.isHidden = true
         shortcut.allowsKeyEquivalentWhenHidden = true
         shortcut.isEnabled = !agents.isEmpty
+        let quitKey = menu.addItem(withTitle: lang.text("Quit"), action: #selector(quitApplication), keyEquivalent: "q")
+        quitKey.target = self
+        quitKey.isHidden = true
+        quitKey.allowsKeyEquivalentWhenHidden = true
         return menu
     }
 
@@ -101,6 +111,7 @@ final class UsageMenu: NSObject {
         if let name = item.representedObject as? String, let agent = Agent(rawValue: name) { openProfile(agent) }
     }
     @objc private func openWindow() { open(nil) }
+    @objc private func quitApplication() { quit() }
     @objc private func refresh(_ item: NSMenuItem) {
         if let agents = item.representedObject as? [Agent] { store.refreshMenuQuotas(agents) }
     }
@@ -111,24 +122,26 @@ struct MenuFooter: View {
     @ObservedObject var store: AppStore
     let agents: [Agent]
     let open: () -> Void
-    @ViewState private var hoverOpen = false
+    let quit: () -> Void
     @ViewState private var hoverRefresh = false
+
+    private func command(_ title: String, shortcut: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).lineLimit(1).padding(.horizontal, 10).frame(minWidth: 46, minHeight: 30)
+        }
+        .buttonStyle(DetailRowStyle())
+        .help(title + " (" + shortcut + ")")
+    }
 
     var body: some View {
         let refreshing = (agents.contains(.codex) && store.refreshingCodexQuota) ||
             (agents.contains(.antigravity) && store.refreshingGeminiQuota)
-        let title = store.language.text("Open Concertino")
         let refresh = store.language.text("Refresh")
         HStack(spacing: 4) {
-            Button(action: open) {
-                Text(title).lineLimit(1).padding(.horizontal, 10)
-                    .frame(minHeight: 30)
-                    .background(Color.primary.opacity(hoverOpen ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 8))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .onHover { hoverOpen = $0 }
-            .help(title + " (⌘1)")
+            command(store.language.text("Open"), shortcut: "⌘1", action: open)
+            Hairline(axis: .vertical).frame(height: 13).accessibilityHidden(true)
+            command(store.language.text("Quit"), shortcut: "⌘Q", action: quit)
+            Spacer(minLength: 8)
             Button { store.refreshMenuQuotas(agents) } label: {
                 Group {
                     if refreshing {

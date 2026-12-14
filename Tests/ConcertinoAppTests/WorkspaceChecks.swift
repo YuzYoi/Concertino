@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import SystemConfiguration
 @testable import ConcertinoCore
 #if !CONCERTINO_PORTABLE_TEST
@@ -49,6 +50,13 @@ import SystemConfiguration
             .traditionalChinese: "獨立對話", .japanese: "独立セッション"
         ]
         for language in AppLanguage.allCases {
+            let expanded = NSHostingView(rootView: SidebarFooter(compact: false) {}
+                .environment(\.appLanguage, language)).fittingSize
+            let compact = NSHostingView(rootView: SidebarFooter(compact: true) {}
+                .environment(\.appLanguage, language)).fittingSize
+            try expect(expanded.width <= DesignTokens.railExpandedWidth && expanded.height <= 50 &&
+                       compact.width <= DesignTokens.railCompactWidth && compact.height >= 2 * DesignTokens.iconButtonSize,
+                       "Settings and Quit must fit side by side or stack as separate controls in \(language)")
             try expect(WorkspaceItem.chats.title(in: language) == standalone[language] &&
                        language.text(Route.chats.sectionTitle) == standalone[language] && WorkspaceItem.chats.key == "chats",
                        "Make projectless sessions explicit while preserving saved visibility preferences")

@@ -293,6 +293,42 @@ private struct RailButton<Content: View>: View {
     }
 }
 
+struct SidebarFooter: View {
+    let compact: Bool
+    let openSettings: () -> Void
+    @Environment(\.appLanguage) private var lang
+
+    private var quit: some View {
+        let title = lang.text("Quit Concertino")
+        return HeaderIconButton { NSApp.terminate(nil) } label: {
+            Image(systemName: "power")
+        }
+        .help(title + " ⌘Q")
+        .accessibilityLabel(title)
+    }
+
+    var body: some View {
+        if compact {
+            // Keep Settings at its familiar bottom position when the rail collapses.
+            VStack(spacing: 8) {
+                quit
+                RailIconButton(icon: .symbol("gearshape"), label: lang.text("Settings"), action: openSettings)
+            }
+            .padding(.bottom, 10)
+        } else {
+            HStack(spacing: 12) {
+                RailButton(icon: .symbol("gearshape"), action: openSettings) {
+                    Text(lang.text("Settings"))
+                }
+                quit
+            }
+            .padding(.leading, 8)
+            .padding(.trailing, DetailLayout.trailingControlCenter - DesignTokens.iconButtonSize / 2)
+            .padding(.top, 6).padding(.bottom, 11)
+        }
+    }
+}
+
 struct LibraryColumns {
     let railWidth: CGFloat
     let detailWidth: CGFloat
@@ -554,10 +590,7 @@ struct LibraryView: View {
                     .frame(height: 14).allowsHitTesting(false).accessibilityHidden(true)
             }
             Hairline().padding(.horizontal, 14)
-            RailButton(icon: .symbol("gearshape"), action: { store.openProductPage(.settings) }) {
-                Text(lang.text("Settings"))
-            }
-            .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 11)
+            SidebarFooter(compact: false) { store.openProductPage(.settings) }
         }.frame(width: railWidth)
     }
 
@@ -639,10 +672,7 @@ struct LibraryView: View {
                 .padding(.horizontal, 6)
             }
             .scrollIndicators(.never)
-            RailIconButton(icon: .symbol("gearshape"), label: lang.text("Settings")) {
-                store.openProductPage(.settings)
-            }
-            .padding(.bottom, 10)
+            SidebarFooter(compact: true) { store.openProductPage(.settings) }
         }
         .frame(width: compactRailWidth)
     }

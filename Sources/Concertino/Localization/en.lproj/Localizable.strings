@@ -20,7 +20,7 @@
 "Saturation" = "Saturation";
 "Brightness" = "Brightness";
 "Done" = "Done";
-"Open Concertino" = "Open Concertino";
+"Quit" = "Quit";
 "Quit Concertino" = "Quit Concertino";
 "Refresh" = "Refresh";
 "Edit" = "Edit";
@@ -594,15 +594,14 @@
 "Previous 7 days" = "Previous 7 days";
 "Sessions per day" = "Sessions per day";
 "%@/%@ days" = "%@/%@ days";
-"Today’s activity" = "Today’s activity";
+"Recent work" = "Recent work";
 "All events" = "All events";
 "All" = "All";
 "No events match this filter." = "No events match this filter.";
-"Peak at %@" = "Peak at %@";
+"No recent work to show" = "No recent work to show";
 "All projects" = "All projects";
 "Collapse" = "Collapse";
 "Expand" = "Expand";
-"No API price for this interval." = "No API price for this interval.";
 "%@ ms faster · %@ wins" = "%@ ms faster · %@ wins";
 "Keep this route. %@ slowed down." = "Keep this route. %@ slowed down.";
 "Neither route reached one of the sites." = "Neither route reached one of the sites.";
@@ -636,7 +635,6 @@
 "Forecasts account for your usual work hours." = "Forecasts account for your usual work hours.";
 "%@ activity from %@ to %@" = "%@ activity from %@ to %@";
 "Session updated in %@" = "Session updated in %@";
-"Tokens and estimated API cost in USD for this activity." = "Tokens and estimated API cost in USD for this activity.";
 "Auto-switch to a faster route" = "Auto-switch to a faster route";
 "Reload routes" = "Reload routes";
 "Loading routes…" = "Loading routes…";

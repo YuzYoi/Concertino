@@ -36,7 +36,8 @@ enum UsageChecks {
         let expired = sample(300, 5, 0)
         let monthly = sample(43200, 100, nil)
         var opened: [Agent?] = []
-        let menu = UsageMenu(store: store) { opened.append($0) }
+        var quits = 0
+        let menu = UsageMenu(store: store, quit: { quits += 1 }) { opened.append($0) }
         let clean = menu.makeMenu()
         try expect(clean.items.filter({ !$0.isHidden }).count == 1 &&
                    clean.items.first?.view is NSHostingView<MenuFooter> &&
@@ -53,8 +54,13 @@ enum UsageChecks {
                    visible[2].view?.frame.height == MenuFooter.height &&
                    visible[0].view?.frame.width == MenuQuotaGroup.width &&
                    refresh?.allowsKeyEquivalentWhenHidden == true && refresh?.isEnabled == true &&
-                   !popup.items.contains(where: { $0.keyEquivalent == "q" }),
-                   "one footer holds Open and Refresh, leaving Quit to the application menu")
+                   popup.items.first(where: { $0.keyEquivalent == "q" })?.allowsKeyEquivalentWhenHidden == true,
+                   "one footer holds Open, Quit and Refresh, with no additional rows")
+        guard let controls = (visible[2].view as? NSHostingView<MenuFooter>)?.rootView else {
+            throw AppCheckFailure("The menu must expose the footer controls")
+        }
+        controls.quit()
+        try expect(quits == 1 && opened.isEmpty, "Quit must request termination without opening Overview")
         popup.performActionForItem(at: 0)
         popup.performActionForItem(at: 2)
         try expect(opened == [.codex, nil], "the provider opens Usage, the footer opens Overview")
@@ -65,8 +71,9 @@ enum UsageChecks {
             return popup.performKeyEquivalent(with: event)
         }
         store.library.profiles = [.antigravity: profile]
-        try expect(command("1", 18) && opened == [.codex, nil, nil] && command("r", 15) && !command("q", 12),
-                   "AppKit must dispatch Open and Refresh only")
+        try expect(command("1", 18) && opened == [.codex, nil, nil] && command("r", 15) &&
+                   command("q", 12) && quits == 2 && opened.count == 3,
+                   "AppKit must dispatch Open, Refresh and Quit independently")
         try expect(!store.refreshingCodexQuota && !store.refreshingGeminiQuota && !store.loading,
                    "refresh must skip removed agents and agents that appeared after opening the menu")
         let width = popup.size.width
@@ -88,8 +95,11 @@ enum UsageChecks {
         }
         for lang in AppLanguage.allCases {
             store.language = lang
-            let footer = MenuFooter(store: store, agents: [.codex, .antigravity], open: {}).frame(width: MenuQuotaGroup.width)
-            try expect(NSHostingView(rootView: footer).fittingSize.height == MenuFooter.height, "single-line footer in \(lang)")
+            let footer = MenuFooter(store: store, agents: [.codex, .antigravity], open: {}, quit: {})
+            let size = NSHostingView(rootView: footer).fittingSize
+            try expect(size.height == MenuFooter.height && size.width <= MenuQuotaGroup.width &&
+                       !lang.text("Open").contains("Concertino") && !lang.text("Quit").contains("Concertino"),
+                       "Short commands fit a single menu footer in \(lang)")
             let data = MenuQuotaGroup(agent: .codex, quotas: [monthly, weekly, recent], now: now, cached: false, language: lang)
             let short = MenuQuotaGroup(agent: .codex, quotas: [weekly, expired], now: now, cached: true, language: lang)
             let almost = MenuQuotaGroup(agent: .codex, quotas: [sample(10080, 99.9, 300)], now: now, cached: false, language: lang)

@@ -20,7 +20,7 @@
 "Saturation" = "彩度";
 "Brightness" = "明度";
 "Done" = "完了";
-"Open Concertino" = "Concertino を開く";
+"Quit" = "終了";
 "Quit Concertino" = "Concertino を終了";
 "Refresh" = "更新";
 "Edit" = "編集";
@@ -594,15 +594,14 @@
 "Previous 7 days" = "前の7日間";
 "Sessions per day" = "日ごとのセッション";
 "%@/%@ days" = "%@/%@ 日";
-"Today’s activity" = "今日のアクティビティ";
+"Recent work" = "最近の作業";
 "All events" = "すべてのイベント";
 "All" = "すべて";
 "No events match this filter." = "該当するイベントはありません。";
-"Peak at %@" = "ピーク %@";
+"No recent work to show" = "最近の作業記録はありません";
 "All projects" = "すべてのプロジェクト";
 "Collapse" = "折りたたむ";
 "Expand" = "展開";
-"No API price for this interval." = "この時間帯の API 料金は不明です。";
 "%@ ms faster · %@ wins" = "%@ ms 短縮 · %@ 回優位";
 "Keep this route. %@ slowed down." = "%@ で遅くなったため、現在の経路を推奨します。";
 "Neither route reached one of the sites." = "どちらの経路でも接続できないサイトがあります。";
@@ -636,7 +635,6 @@
 "Forecasts account for your usual work hours." = "普段の作業時間帯を考慮して残りの利用枠を予測します。";
 "%@ activity from %@ to %@" = "%@ の記録　%@ 〜 %@";
 "Session updated in %@" = "%@ のセッションが更新されました";
-"Tokens and estimated API cost in USD for this activity." = "この間のトークン数と API 料金の概算（米ドル）。";
 "Auto-switch to a faster route" = "より速い経路に自動で切り替える";
 "Reload routes" = "経路を再読み込み";
 "Loading routes…" = "経路を読み込み中…";

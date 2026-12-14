@@ -2,7 +2,7 @@
 
 Concertino is an AI workspace manager for macOS. From the menu bar, you can pick up past work, coordinate agents, track AI usage and app activity, and diagnose network issues.
 
-![Concertino Overview with agent quotas, project handoffs and a year of activity](docs/screenshots/overview.webp)
+![Concertino Overview with agent quotas, project handoffs, a year of activity and recent work](docs/screenshots/overview.webp)
 
 *Screenshots use sample data. [View the full gallery](docs/screenshots).*
 
@@ -29,7 +29,7 @@ Select the dollar amount to see the last 30 calendar days at API rates, includin
 
 ### Usage
 
-Click the menu bar note to see remaining quota, reset times and available plan names. Select an agent to open its usage details, or use **Open Concertino** (⌘1) for Overview. **Refresh** (⌘R) checks only the agents shown in the menu. To quit, open Concertino and press ⌘Q.
+Click the menu bar note to see remaining quota, reset times and available plan names. Select an agent to open its usage details, or choose **Open** (⌘1) for Overview. **Refresh** (⌘R) checks only the agents shown in the menu. Choose **Quit** (⌘Q) to exit, or use the power button next to **Settings** in the sidebar.
 
 If Antigravity omits the plan from its usage report, Concertino checks the signed-in CLI’s startup banner in the background. It sends no prompt and keeps only a recognized plan name in memory.
 
@@ -43,9 +43,11 @@ Browse both agents’ chats by folder or open **Standalone** for sessions outsid
 
 ### Insights
 
-**Timeline** shows the last seven days of work. Filter by project or event type to find a conversation, handoff or network check. Each entry shows a work summary or an excerpt when available, with token usage and estimated API cost in USD. Completed handoffs appear alongside the receiving session. Entries split at milestones, at midnight, after a gap of more than 20 minutes or when a stretch would exceed 90 minutes.
+Enable **Insights** on Overview in **Settings → Layout**. The **Recent work** card shows up to two conversations from the last seven days, each with a short work summary or a descriptive title. Select a row to reopen the conversation.
 
-![A day on the timeline with work summaries, token counts and estimated costs](docs/screenshots/timeline.webp)
+**Timeline** shows the last seven days of work. Filter by project or event type to find a conversation, handoff or network check. Each entry shows a work summary or an excerpt when available. Completed handoffs appear alongside the receiving session. Entries split at milestones, at midnight, after a gap of more than 20 minutes or when a stretch would exceed 90 minutes.
+
+![A day on the timeline with work summaries and handoffs](docs/screenshots/timeline.webp)
 
 **Weekly review** groups completed work by project. Select an outcome to open its source conversation. Concertino prefers the assistant’s own summary, removes repeated results and filters out plans, progress messages and routine test receipts.
 
