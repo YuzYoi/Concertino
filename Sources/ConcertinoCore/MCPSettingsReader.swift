@@ -108,6 +108,15 @@ public actor MCPSettingsReader {
     public static let shared = MCPSettingsReader()
     private let registration = MCPRegistration(executable: Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]))
     private var cached: [Agent: CachedRead<Result<MCPRegistrationState, Error>>] = [:]
+    private var cachedHook: CachedRead<AntigravityHookStatus>?
+
+    public func antigravityHook(recheck: Bool) -> AntigravityHookStatus {
+        let files = [FileStamp(registration.antigravityHookFile)]
+        if !recheck, let cachedHook, cachedHook.isCurrent(for: files, at: .now) { return cachedHook.value }
+        let result = registration.antigravityHookStatus()
+        cachedHook = CachedRead(files: files, value: result, failed: result != .ready, at: .now)
+        return result
+    }
 
     public init() {}
 

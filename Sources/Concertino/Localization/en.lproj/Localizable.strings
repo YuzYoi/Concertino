@@ -364,7 +364,8 @@
 "Independent review" = "Independent review";
 "Auto" = "Auto";
 "Suggest reviews for %@" = "Suggest reviews for %@";
-"Ask before sending a review to the other agent." = "Ask before sending a review to the other agent.";
+"Suggest a review for regressions or conflicting tests. Send only after approval." = "Suggest a review for regressions or conflicting tests. Send only after approval.";
+"Check the Concertino PreInvocation hook in Antigravity. Use the README to reinstall it for this copy of the app." = "Check the Concertino PreInvocation hook in Antigravity. Use the README to reinstall it for this copy of the app.";
 "Could not save the handoff setting." = "Could not save the handoff setting.";
 "Ask %@ to review this task?" = "Ask %@ to review this task?";
 "This sends the scope below and uses %@’s quota." = "This sends the scope below and uses %@’s quota.";
@@ -575,6 +576,7 @@
 "The first request took longer." = "The first request took longer.";
 "The group changed or is unavailable. Reload the routes." = "The group changed or is unavailable. Reload the routes.";
 "The site returned HTTP %@." = "The site returned HTTP %@.";
+"Statistics" = "Statistics";
 "Timeline" = "Timeline";
 "Uploading" = "Uploading";
 "VPN" = "VPN";

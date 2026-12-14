@@ -87,6 +87,10 @@ public enum AntigravityWorkflow {
 
         let job = storage.appendingPathComponent("Requests/\(source.uuid)/\(request)")
         let receipt = job.appendingPathComponent("receipt.json")
+        // The first request also waits for the user's decision. Follow-up polls
+        // can use the full wait budget once the approved input exists.
+        let waitSeconds = approval != nil && !fm.fileExists(atPath: job.appendingPathComponent("input").path)
+            ? min(5, waitSeconds) : waitSeconds
         if let surface, !["cli", "desktop"].contains(surface) { throw SourceError.unavailable("Unknown Antigravity surface.") }
         let surfaceFile = job.appendingPathComponent("surface")
         let dispatchSurface = job.appendingPathComponent("dispatch-surface")
@@ -135,7 +139,7 @@ public enum AntigravityWorkflow {
             }
             if stored != mode { try Data(mode.utf8).write(to: surfaceFile, options: .atomic) }
             let prior = try? JSONDecoder().decode(AntigravityTurn.self, from: Data(contentsOf: unconfirmed))
-            try AgentTurnWorker.start(ticket: ticket, job: job, owner: source.uuid, request: request, command: "--antigravity-turn-worker") {
+            try AgentTurnWorker.start(ticket: ticket, job: job, owner: source.uuid, request: request, command: "--antigravity-turn-worker", review: independentReview) {
                 if mode == "desktop" { _ = try desktopProject(for: ticket, job: job, owner: source.uuid, request: request) }
                 if fm.fileExists(atPath: unconfirmed.path) { try fm.removeItem(at: unconfirmed) }
             }
@@ -164,8 +168,8 @@ public enum AntigravityWorkflow {
                 return try unconfirmedStatus(JSONDecoder().decode(AntigravityTurn.self, from: data))
             }
             let now = ProcessInfo.processInfo.systemUptime
-            if now >= deadline || AgentTurnWorker.readyToPoll(in: job) { break }
-            if now - started >= 0.5, !AgentTurnWorker.isRunning(in: job) {
+            if now >= deadline { break }
+            if AgentTurnWorker.readyToPoll(in: job, elapsed: now - started) {
                 if fm.fileExists(atPath: receipt.path) || fm.fileExists(atPath: unconfirmed.path) { continue }
                 try AgentTurnWorker.checkFailure(in: job)
                 break
@@ -182,6 +186,7 @@ public enum AntigravityWorkflow {
         let desktopID = try? String(contentsOf: job.appendingPathComponent("desktop-id"), encoding: .utf8)
         let id = target ?? desktopID ?? recordedID ?? (try? parse(job.appendingPathComponent("pending.ndjson"), initialOnly: true))?.uuid
         let syncing = fm.fileExists(atPath: job.appendingPathComponent("syncing").path)
+            && AgentTurnWorker.observedPhase(in: job) != .running
         return AntigravityTurnStatus(surface: selected, status: syncing ? "syncing" : "running", requestID: request, callerURI: source.link.absoluteString,
                                      projectPath: root, uri: id.map { "concertino://session/antigravity/" + $0 }, projectID: nil)
     }
@@ -364,11 +369,14 @@ public enum AntigravityWorkflow {
                     stamps = current
                     deadline = ProcessInfo.processInfo.systemUptime + inactivityLimit
                 }
-                if current[0] != nil,
-                   try DesktopAgentTurn.idle(uuid, project: project) == true,
+                let activity = current[0] == nil ? nil : try DesktopAgentTurn.activity(uuid, project: project)
+                if activity == .idle,
                    try finishDesktop(source: source, request: request, job: job, ticket: ticket, observationSeconds: 0) {
                     try? fm.removeItem(at: job.appendingPathComponent("syncing"))
                     return
+                }
+                if activity != .idle {
+                    try AgentTurnWorker.markObservation(in: job, running: activity == .running)
                 }
                 interval = min(interval * 2, 10)
             }
@@ -485,7 +493,9 @@ public enum AntigravityWorkflow {
             // request reuses its dispatch receipt, including after an MCP disconnect.
             let observationDeadline = ProcessInfo.processInfo.systemUptime + observationSeconds
             while true {
-                if fm.fileExists(atPath: DesktopAgentTurn.desktopBody(uuid).path), try DesktopAgentTurn.idle(uuid, project: project) == true {
+                let activity = fm.fileExists(atPath: DesktopAgentTurn.desktopBody(uuid).path)
+                    ? try DesktopAgentTurn.activity(uuid, project: project) : nil
+                if activity == .idle {
                     let agent = try indexed(uuid, root: ticket.root)
                     guard agent.projectID == project else { throw SourceError.unavailable("Unexpected desktop project.") }
                     var native = agent
@@ -548,8 +558,7 @@ public enum AntigravityWorkflow {
                 if ProcessInfo.processInfo.systemUptime >= observationDeadline {
                     // Leave the pending owner and cursor intact. The native turn can keep
                     // running while an explicit same-ID poll resumes this observation.
-                    let marker = job.appendingPathComponent("syncing")
-                    if !fm.fileExists(atPath: marker.path) { try Data().write(to: marker, options: .atomic) }
+                    try AgentTurnWorker.markObservation(in: job, running: activity == .running)
                     return false
                 }
                 Thread.sleep(forTimeInterval: 1)
@@ -578,10 +587,10 @@ public enum AntigravityWorkflow {
             guard SessionLinks.pairs(in: SessionLinks.preferences).contains(SessionPair(caller, "antigravity/" + target)) else {
                 throw SourceError.unavailable("The conversation is no longer linked to this caller.")
             }
-            guard let idle = try DesktopAgentTurn.idle(target, project: project) else {
+            guard let activity = try DesktopAgentTurn.activity(target, project: project) else {
                 throw SourceError.unavailable("The desktop project index has not synced this conversation. Retry this same request after it appears.")
             }
-            if idle { return }
+            if activity == .idle { return }
             guard ProcessInfo.processInfo.systemUptime < deadline else {
                 throw SourceError.unavailable("The desktop conversation is still busy. Retry this same request after its current turn finishes.")
             }

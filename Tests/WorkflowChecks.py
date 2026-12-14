@@ -158,7 +158,7 @@ def fake_agentapi():
             db.execute("UPDATE conversation_summaries SET status='CASCADE_RUN_STATUS_RUNNING' WHERE conversation_id=?", (target,))
     if prompt == "Wait for a slow desktop reply":
         with sqlite3.connect(root / "conversation_summaries.db") as db:
-            db.execute("UPDATE conversation_summaries SET not_fully_idle=1 WHERE conversation_id=?", (target,))
+            db.execute("UPDATE conversation_summaries SET status='CASCADE_RUN_STATUS_RUNNING', not_fully_idle=1 WHERE conversation_id=?", (target,))
     if prompt == "Stall before acknowledgement":
         hold_sender(home)
     if prompt in {"Exit before acknowledgement", "Origin changes before acknowledgement"}:
@@ -174,7 +174,7 @@ def check_mcp_connections(exe, env, directory):
     image_id = next(line.split()[1] for line in images if "(" + os.uname().machine + ")" in line)
     # This is the public Concertino compatibility identifier, independent of a
     # particular Mach-O. Update the contract assertion for a breaking MCP change.
-    protocol_version = b"concertino-mcp-protocol-2026-12-10-v2"
+    protocol_version = b"concertino-mcp-protocol-2026-12-14-v3"
     protocol_id = str(uuid.UUID(bytes=hashlib.sha256(protocol_version).digest()[:16], version=5)).upper()
 
     def canonical_path(binary):
@@ -765,11 +765,10 @@ def check(bundle, home):
         assert page["messages"][0]["text"] == "answer", page
         assert (home / "desktop-launches").read_text() == launches + "send-message\n"
 
-        # Acknowledgement transfers ownership to the native chat. Free the observation lock
-        # after a bounded wait while keeping a different request from dispatching on this chat.
+        # A long native turn keeps running after the dispatch lock is released.
         slow = dict(second, request_id=str(uuid.uuid4()), prompt="Wait for a slow desktop reply")
         slow_job = support / slow["request_id"]
-        status(follow, slow, "syncing", wait_seconds=17)
+        status(follow, slow, "running", wait_seconds=17)
         def worker_released():
             with (slow_job / "worker.lock").open("rb") as lock:
                 try:
@@ -780,6 +779,14 @@ def check(bundle, home):
         wait_for(worker_released, "the observer kept the dispatch lock")
         assert (slow_job / "desktop-id").read_text() == native_id
         launches = (home / "desktop-launches").read_text()
+        status(follow, slow, "running", wait_seconds=0)
+        before_poll = time.monotonic()
+        status(follow, slow, "running", wait_seconds=2)
+        assert time.monotonic() - before_poll >= 1.8, "an active observer caused an immediate polling loop"
+        with sqlite3.connect(desktop_index) as db:
+            db.execute("UPDATE conversation_summaries SET status='CASCADE_RUN_STATUS_IDLE' WHERE conversation_id=?", (native_id,))
+        wait_for(lambda: (slow_job / "syncing").read_bytes() == b"", "native status did not switch to syncing", timeout=16)
+        status(follow, slow, "syncing", wait_seconds=0)
         dispatch = queue / (owner + "_" + slow["request_id"])
         dispatch.with_suffix(".result").unlink()
         dispatch.with_suffix(".output").unlink()

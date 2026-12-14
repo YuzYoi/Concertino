@@ -13,8 +13,8 @@ public final class MCPConnection {
 
     /// Bump only when MCP tool schemas, stdio framing, or worker contracts change incompatibly.
     /// Avoids invalidating running Codex/Antigravity MCP transports on UI-only app rebuilds.
-    // Older transports interpret an ended_without_reply worker receipt as a successful reply.
-    public static let protocolVersion = "concertino-mcp-protocol-2026-12-10-v2"
+    // Older transports cannot guarantee proposal approval, prompt revalidation or work summaries.
+    public static let protocolVersion = "concertino-mcp-protocol-2026-12-14-v3"
 
     private static let currentBuild: String? = {
         let hash = Array(SHA256.hash(data: Data(protocolVersion.utf8)))

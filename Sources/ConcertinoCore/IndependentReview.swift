@@ -13,10 +13,11 @@ enum IndependentReview {
         guard let proposal else { return manual + "\nManual mode. Disregard any earlier automatic review proposals." }
         let target = agent == .codex ? "Antigravity" : "Codex"
         let selector = agent == .antigravity ? "ask_question" : "the native question picker"
-        return manual + "\n" + """
-        Auto is on for this project. This replaces previous mode instructions. For risky changes or conflicting tests, you may propose one read-only \(target) review. Skip routine work, opt-outs, incoming reviews and tasks already reviewed. Use propose_review with request_id \(proposal), current caller_context and a brief scope without secrets. It asks here before sending. On decline, cancellation, timeout or error, stop. Never bypass the decision.
+        return """
+        Auto is on for this project. This replaces previous mode instructions. If the user requested a review, follow the manual flow below. Otherwise, propose one read-only \(target) review for a regression, conflicting test results, or changes to permissions, data integrity or cross-client sync. Skip routine work, opt-outs, incoming reviews and tasks already reviewed.
+        Use propose_review with request_id \(proposal), current caller_context and a brief scope without secrets. It asks here before sending. On decline, cancellation, timeout or error, stop. Never bypass the decision.
         Only if propose_review is absent, ask here via \(selector) if available, otherwise in chat. Show the scope, destination and quota use. Offer Approve once or Skip. Wait for an explicit user request before using the manual review flow with a fresh ID.
-        """
+        """ + "\n" + manual
     }
 
     // Keep this deterministic. The workflow binds the exact prompt to the request ID.
@@ -35,8 +36,7 @@ enum IndependentReview {
     // Block new sends from the reviewing chat, including ordinary continuations.
     // Polls for an existing request do not pass this gate a second time.
     static func checkCaller(_ uri: String, directory: URL? = nil) throws {
-        let active = AgentTurnMonitor.snapshot(supportDirectory: directory, limit: 0)
-        guard !active.contains(where: { $0.targetURI == uri && $0.isIndependentReview }) else {
+        guard !AgentTurnMonitor.isReviewing(uri, in: directory) else {
             throw SourceError.unavailable("Return this review to the requesting agent before sending another turn.")
         }
     }

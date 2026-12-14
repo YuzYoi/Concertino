@@ -11,7 +11,7 @@ private struct InsightsRequest: Equatable {
         revision = store.libraryRevision
         date = store.insightsAsOf
         agents = Set(store.detectedAgents)
-        visible = store.isShowing(.insights) && store.insightTab != .time
+        visible = store.ready && store.isShowing(.insights) && store.insightTab != .statistics
     }
 
     var period: ClosedRange<Date> { TokenActivity.lastSevenDays(through: date)[0]...date }
@@ -21,6 +21,7 @@ struct InsightsView: View {
     static let symbol = "clock.arrow.circlepath"
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var vps: VPSStore
     @ViewState private var report: Insights?
     @ViewState private var readingReplies = false
@@ -41,23 +42,36 @@ struct InsightsView: View {
         let request = InsightsRequest(store)
         let latest = report ?? store.recentInsights
         let current = latest?.agents == request.agents ? latest : nil
-        DetailScrollView {
-            VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
-                header(loading: current == nil || readingReplies)
-                if store.insightTab == .time {
-                    AppActivityView(monitor: store.appActivity)
-                } else {
-                    WorkHistory(data: current ?? Insights(loadingAt: request.date, agents: request.agents),
-                                network: current != nil && store.insightTab == .timeline ? network : [],
-                                hasServers: !vps.servers.isEmpty, readingReplies: current == nil || readingReplies)
+        let tab = store.insightTab
+        VStack(spacing: 0) {
+            // Keep the picker and keyboard focus alive when resetting the page scroll position.
+            header(loading: current == nil || readingReplies)
+                .frame(maxWidth: DesignTokens.contentMaxWidth)
+                .padding(.horizontal, DetailLayout.pageInset)
+                .padding(.top, DetailLayout.pageTopInset)
+            ZStack(alignment: .top) {
+                DetailScrollView {
+                    VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
+                        if tab == .statistics {
+                            AppActivityView(monitor: store.appActivity)
+                        } else {
+                            WorkHistory(tab: tab, data: current ?? Insights(loadingAt: request.date, agents: request.agents),
+                                        network: current != nil && tab == .timeline ? network : [],
+                                        hasServers: !vps.servers.isEmpty, readingReplies: current == nil || readingReplies)
+                        }
+                    }
+                    .frame(maxWidth: DesignTokens.contentMaxWidth, alignment: .leading)
+                    .padding(.horizontal, DetailLayout.pageInset)
+                    .padding(.top, DetailLayout.pageSpacing).padding(.bottom, 28)
+                    .frame(maxWidth: .infinity)
                 }
+                .id(tab)
+                .transition(reduceMotion ? .identity : .asymmetric(
+                    insertion: .opacity.animation(AppMotion.pageIn), removal: .opacity.animation(AppMotion.pageOut)
+                ))
             }
-            .frame(maxWidth: DesignTokens.contentMaxWidth, alignment: .leading)
-            .padding(.horizontal, DetailLayout.pageInset)
-            .padding(.top, DetailLayout.pageTopInset).padding(.bottom, 28)
-            .frame(maxWidth: .infinity)
+            .animation(reduceMotion ? nil : AppMotion.page, value: tab)
         }
-        .id(store.insightTab)
         .task(id: request) {
             guard request.visible else { return }
             let library = store.library
@@ -111,6 +125,7 @@ struct InsightsView: View {
 private struct WorkHistory: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
+    let tab: InsightTab
     let data: Insights
     let network: [NetworkMoment]
     let hasServers: Bool
@@ -120,7 +135,7 @@ private struct WorkHistory: View {
         SectionCard(padding: 20, castsShadow: false) {
             filters.padding(.bottom, 12)
             Hairline()
-            if store.insightTab == .timeline {
+            if tab == .timeline {
                 InsightTimeline(data: data, network: network, hasServers: hasServers, readingReplies: readingReplies)
             } else if readingReplies {
                 HStack(spacing: 8) {
@@ -136,7 +151,7 @@ private struct WorkHistory: View {
             if let day = store.insightDay, !data.dates.contains(day) { store.insightDay = nil }
             if let selected = store.insightProject, !data.projects.contains(selected) { store.insightProject = nil }
         }
-        if data.limitedHistory, store.insightTab == .timeline {
+        if data.limitedHistory, tab == .timeline {
             Text(lang.text("Showing up to %@ handoffs.", lang.number(Insights.historyLimit)))
                 .font(.callout).foregroundStyle(.secondary)
         }
@@ -145,7 +160,7 @@ private struct WorkHistory: View {
     private var filters: some View {
         let period = lang.usageDates(data.dates[0]...data.asOf)
         return HStack(spacing: 16) {
-            if store.insightTab == .timeline {
+            if tab == .timeline {
                 Menu {
                     Picker(lang.text("Timeline"), selection: $store.insightDay) {
                         Text(lang.text("Last 7 Days")).tag(nil as Date?)
@@ -179,7 +194,7 @@ private struct WorkHistory: View {
             }.onChange(of: store.insightProject) { _, project in
                 if project != nil, store.insightFilter == .network { store.insightFilter = .all }
             }
-            if store.insightTab == .timeline {
+            if tab == .timeline {
                 Menu {
                     Picker(lang.text("All events"), selection: $store.insightFilter) {
                         ForEach(TimelineFilter.allCases, id: \.self) { filter in
@@ -209,7 +224,7 @@ extension AppStore {
             openSettings(.sources)
             return
         }
-        openInsightTab(.time)
+        openInsightTab(.statistics)
     }
 
     private func openInsightTab(_ tab: InsightTab) {

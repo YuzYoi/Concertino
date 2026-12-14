@@ -84,6 +84,10 @@ public enum CodexWorkflow {
                             independentReview: independentReview ? true : nil)
         let job = storage.appendingPathComponent("Requests/\(chat.uuid)/\(key)")
         let receipt = job.appendingPathComponent("receipt.json")
+        // The first request also waits for the user's decision. Follow-up polls
+        // can use the full wait budget once the approved input exists.
+        let waitSeconds = approval != nil && !fm.fileExists(atPath: job.appendingPathComponent("input").path)
+            ? min(5, waitSeconds) : waitSeconds
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         var fingerprint = try encoder.encode(ticket)
@@ -98,7 +102,7 @@ public enum CodexWorkflow {
                 try AutoHandoffs.authorize(approval, caller: chat, path: root, request: key, job: job)
                 try hash.write(to: input, options: .atomic)
             }
-            try AgentTurnWorker.start(ticket: ticket, job: job, owner: chat.uuid, request: key, command: "--codex-turn-worker")
+            try AgentTurnWorker.start(ticket: ticket, job: job, owner: chat.uuid, request: key, command: "--codex-turn-worker", review: independentReview)
         }
         let started = ProcessInfo.processInfo.systemUptime
         let deadline = started + Double(waitSeconds)
@@ -114,8 +118,8 @@ public enum CodexWorkflow {
             }
             try AgentTurnWorker.checkFailure(in: job)
             let now = ProcessInfo.processInfo.systemUptime
-            if now >= deadline || AgentTurnWorker.readyToPoll(in: job) { break }
-            if now - started >= 0.5, !AgentTurnWorker.isRunning(in: job) {
+            if now >= deadline { break }
+            if AgentTurnWorker.readyToPoll(in: job, elapsed: now - started) {
                 if fm.fileExists(atPath: receipt.path) { continue }
                 try AgentTurnWorker.checkFailure(in: job)
                 break

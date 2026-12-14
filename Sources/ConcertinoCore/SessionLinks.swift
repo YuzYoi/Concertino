@@ -133,7 +133,7 @@ public enum SessionLinks {
 public enum SessionLinkHook {
     public static func response(agent: Agent, input: Data, preferences: UserDefaults,
                                 deliveryDirectory: URL, callerDirectory: URL? = nil,
-                                recordWork: Bool = false) throws -> [String: Any] {
+                                recordWork: Bool = false, allowProposals: Bool = true) throws -> [String: Any] {
         guard let event = try JSONSerialization.jsonObject(with: input) as? [String: Any],
               let raw = event[agent == .codex ? "session_id" : "conversationId"] as? String,
               let uuid = UUID(uuidString: raw)?.uuidString.lowercased() else { return [:] }
@@ -152,7 +152,7 @@ public enum SessionLinkHook {
             let key = try AntigravityWorkflow.hookContext(uuid: uuid, in: directory)
             let target = agent == .codex ? "Antigravity" : "Codex"
             let proposal = AutoHandoffs(in: preferences).opportunity(agent: agent, owner: uuid, event: event,
-                                                                     contexts: callerDirectory)
+                                                                     contexts: callerDirectory, enabled: allowProposals)
             identity = "Your Concertino session is \(uri). For user-requested \(target) turns, use caller_context \(key)."
                 + "\n" + IndependentReview.guidance(for: agent, proposal: proposal)
             if recordWork {

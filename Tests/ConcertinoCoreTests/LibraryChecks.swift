@@ -2248,6 +2248,27 @@ private enum LibraryChecks {
         let quotedCommand = "'" + actual.path + "' --session-hook codex"
         try check(viaAlias.codexHookStatus(inventory([hook(["command": quotedCommand])])) == .trusted,
                   "recognize the same installation behind a filesystem alias")
+        let peer = MCPRegistration(home: dir, executable: alias)
+        let clients: [Agent: MCPConnection.Activity] = [.codex: .current, .antigravity: .current]
+        func verifyPeer(_ expected: AntigravityHookStatus) throws {
+            let status = peer.antigravityHookStatus()
+            let link = ProjectLinkStatus(hook: .trusted, registeredClients: clients, antigravityHook: status)
+            try check(status == expected && link == (expected == .ready ? .connected : .antigravityHookIssue(expected)),
+                      "an active MCP transport cannot conceal a broken Antigravity hook")
+        }
+        try verifyPeer(.missing)
+        try fm.createDirectory(at: peer.antigravityHookFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let valid: [String: Any] = ["type": "command", "command": "'" + actual.path + "' --session-hook antigravity"]
+        let old: [String: Any] = ["type": "command", "command": "/obsolete/Concertino --session-hook antigravity"]
+        for (handlers, expected) in [([valid], AntigravityHookStatus.ready), ([old], .unavailable),
+                                     ([valid, old], .unavailable), ([valid.merging(["enabled": false]) { $1 }], .disabled),
+                                     ([valid.merging(["async": true]) { $1 }], .unavailable)] {
+            try JSONSerialization.data(withJSONObject: ["concertino-linked-sessions": ["PreInvocation": handlers]])
+                .write(to: peer.antigravityHookFile, options: .atomic)
+            try verifyPeer(expected)
+        }
+        try Data("{".utf8).write(to: peer.antigravityHookFile)
+        try verifyPeer(.unavailable)
         let unsupported = MCPRegistration(executable: app, codexCommand: URL(fileURLWithPath: "/usr/bin/false"))
         let folders = ["/tmp/one", "/tmp/two"]
         try check(unsupported.codexHookStatuses(in: folders) == [folders[0]: .unavailable, folders[1]: .unavailable],
@@ -2494,11 +2515,28 @@ private enum LibraryChecks {
                 .write(to: filler.appendingPathComponent("receipt.json"))
         }
 
+        // Keep the approval source after clearing prompt text. A finished review may be continued.
+        try Data().write(to: doneJob.appendingPathComponent("input"))
+        try Data().write(to: doneJob.appendingPathComponent("approval-requested"))
+        try Data().write(to: doneJob.appendingPathComponent("independent-review"))
+        let approved = AgentTurnMonitor.snapshot(supportDirectory: support, limit: 64).first { $0.requestID == doneReq }
+        try check(approved?.isIndependentReview == true && approved?.isSuggestedReview == true && approved?.promptPreview == nil,
+                  "retain the source of a completed review without keeping its prompt")
+        try IndependentReview.checkCaller("concertino://session/antigravity/" + thread, directory: support)
+
         // Stopped job with leftover progress/desktop-id and no worker.lock or syncing marker must not appear active.
         let stoppedReq = UUID().uuidString.lowercased()
         let stoppedJob = support.appendingPathComponent("CodexTurns/Requests/\(owner)/\(stoppedReq)", isDirectory: true)
         try fm.createDirectory(at: stoppedJob, withIntermediateDirectories: true)
         try Data(#"{"thread":"\#(thread)"}"#.utf8).write(to: stoppedJob.appendingPathComponent("progress.json"))
+
+        try Data().write(to: stoppedJob.appendingPathComponent("independent-review"))
+        let pending = stoppedJob.appendingPathComponent("syncing")
+        try Data().write(to: pending)
+        try check(AgentTurnMonitor.isReviewing("concertino://session/codex/" + thread, in: support),
+                  "a review cannot be forwarded while its native turn is still in progress between polls")
+        try fm.removeItem(at: pending)
+        try IndependentReview.checkCaller("concertino://session/codex/" + thread, directory: support)
 
         let pausedReq = UUID().uuidString.lowercased()
         let pausedJob = support.appendingPathComponent("AgentTurns/Requests/\(owner)/\(pausedReq)", isDirectory: true)
@@ -2511,7 +2549,16 @@ private enum LibraryChecks {
         guard flock(observerFD, LOCK_EX | LOCK_NB) == 0 else { throw CheckFailed("acquire mock observer lock") }
         try check(AgentTurnMonitor.snapshot(supportDirectory: support).first { $0.requestID == pausedReq }?.phase == .syncing,
                   "an observer still following Desktop should be active")
+        try AgentTurnWorker.markObservation(in: pausedJob, running: true)
+        try check(AgentTurnMonitor.snapshot(supportDirectory: support).first { $0.requestID == pausedReq }?.phase == .running,
+                  "a long native turn must remain running after releasing its dispatch lock")
+        try AgentTurnWorker.markObservation(in: pausedJob, running: false)
+        try check(!AgentTurnWorker.readyToPoll(in: pausedJob), "a live observer should not trigger immediate repeat polls")
+        try check(AgentTurnWorker.observedPhase(in: pausedJob) == .syncing,
+                  "an active observer with no native activity should report syncing")
+        try AgentTurnWorker.markObservation(in: pausedJob, running: true)
         flock(observerFD, LOCK_UN)
+        try check(AgentTurnWorker.readyToPoll(in: pausedJob), "resume observation when its worker has exited")
         let paused = AgentTurnMonitor.snapshot(supportDirectory: support, limit: 64).first { $0.requestID == pausedReq }
         try check(paused?.phase == .awaitingRetry && paused?.phase.isActive == false,
                   "an unfinished turn with no observer should wait for a retry")

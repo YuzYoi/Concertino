@@ -1,8 +1,11 @@
 """Drive both MCP directions in a disposable home with local, deterministic desktops."""
+import fcntl
+import hashlib
 import json
 import os
 import plistlib
 import select
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -33,6 +36,10 @@ def check(bundle, home):
     (rollouts / ("rollout-" + owner + ".jsonl")).write_text(json.dumps(record) + "\n")
     config = home / ".gemini/config"
     (config / "projects").mkdir(parents=True)
+    hook_file = config / "hooks.json"
+    hook_file.write_text(json.dumps({"concertino-linked-sessions": {"PreInvocation": [
+        {"type": "command", "command": shlex.quote(str(exe)) + " --session-hook antigravity"}]}}))
+    ready = home / ".gemini/antigravity/sidecar_data" / ("concertino-" + group) / "data/concertino-turns/ready.json"
     name = "concertino-" + group
     (config / "projects" / (group + ".json")).write_text(json.dumps({
         "id": group, "sidecar": {"sidecarId": name}, "projectResources": {"resources": [{"folderUri": project.as_uri()}]}}))
@@ -62,6 +69,11 @@ def check(bundle, home):
         subprocess.run(["/usr/bin/defaults", "write", domain, "autoHandoffs.v1", "-data",
                         json.dumps(preferences).encode().hex()], env=env, check=True)
 
+    def sources(disabled):
+        preferences = {"disabledAgents": disabled}
+        subprocess.run(["/usr/bin/defaults", "write", domain, "workspace.v1", "-data",
+                        json.dumps(preferences).encode().hex()], env=env, check=True)
+
     def hook(agent, event):
         result = subprocess.run([exe, "--session-hook", agent], input=json.dumps(event), cwd=project,
                                 capture_output=True, text=True, env=env, timeout=6, check=True)
@@ -81,8 +93,11 @@ def check(bundle, home):
             assert select.select([server.stdout], [], [], 15)[0], "MCP timeout"
             return json.loads(server.stdout.readline())
 
-        def call(args, tool="propose_review"):
-            write(method="tools/call", id=5, params={"name": tool, "arguments": args})
+        def call(args, tool="propose_review", heartbeat=False):
+            params = {"name": tool, "arguments": args}
+            if heartbeat:
+                params["_meta"] = {"progressToken": "auto-review"}
+            write(method="tools/call", id=5, params=params)
             return read()
 
         def event():
@@ -111,14 +126,61 @@ def check(bundle, home):
             return len(json.loads(state.read_text())["turns"]) if state.exists() else 0
 
         try:
-            write(id=1, method="initialize", params={"protocolVersion": "2025-11-25", "clientInfo": {"name": agent},
-                                                    "capabilities": {"elicitation": {"form": {}}}})
-            assert "result" in read()
+            write(id=1, method="initialize", params={"protocolVersion": "2026-01-01" if forward else "2025-11-25",
+                                                    "clientInfo": {"name": agent}, "capabilities": {"elicitation": {"form": {}}}})
+            assert read()["result"]["protocolVersion"] == "2025-11-25"
             write(method="notifications/initialized")
             write(method="tools/list", id=2)
             assert "propose_review" in [t["name"] for t in read()["result"]["tools"]]
             assert "propose_review" not in str(hook(agent, event()))
             enable(True)
+            for unavailable in [ready, config / "projects" / (group + ".json"), hook_file]:
+                args = proposal()
+                hidden = unavailable.with_suffix(".hidden")
+                unavailable.rename(hidden)
+                try:
+                    assert call(args)["result"]["isError"], "asked for approval with an unavailable project"
+                    assert not (requests / args["request_id"] / "approval-requested").exists()
+                    assert "Auto is on" not in str(hook(agent, event())), "offered an unavailable project"
+                finally:
+                    hidden.rename(unavailable)
+            # A connected server with a pre-approval protocol must not be treated
+            # as capable just because the current server also holds a lease.
+            previous = hashlib.sha256(b"concertino-mcp-protocol-2026-12-10-v2").digest()
+            version = str(uuid.UUID(bytes=previous[:16], version=5)).upper()
+            leases, = (store / "MCPConnections/v2").glob("*/" + agent)
+            args = proposal()
+            with (leases / (version + "." + uid())).open("wb") as stale:
+                fcntl.flock(stale, fcntl.LOCK_EX)
+                assert call(args)["result"]["isError"]
+                assert "Auto is on" not in str(hook(agent, event()))
+            # Reusing the same folder for a different project cannot inherit the opt-in.
+            alternate = uid()
+            alternate_name = "concertino-" + alternate
+            path = config / "projects" / (alternate + ".json")
+            path.write_text((config / "projects" / (group + ".json")).read_text().replace(group, alternate))
+            settings = config / "config.json"
+            original = settings.read_bytes()
+            try:
+                args = proposal()
+                ambiguous = json.loads(original)
+                ambiguous["sidecars"][alternate_name] = {"enabled": True, "projectId": alternate}
+                settings.write_text(json.dumps(ambiguous))
+                assert call(args)["result"]["isError"]
+                assert "Auto is on" not in str(hook(agent, event()))
+                del ambiguous["sidecars"][name]
+                settings.write_text(json.dumps(ambiguous))
+                assert "Auto is on" not in str(hook(agent, event()))
+            finally:
+                settings.write_bytes(original)
+                path.unlink()
+            for disabled in ["codex", "antigravity"]:
+                args = proposal()
+                sources([disabled])
+                assert call(args)["result"]["isError"], "asked for approval after disabling an agent"
+                assert "Auto is on" not in str(hook(agent, event()))
+                sources([])
+                assert call(args)["result"]["isError"], "revived a proposal from a disabled source"
             args = proposal()
             incoming = event()
             incoming["prompt" if forward else "lastUserInput"] = "Independent review · Do not delegate."
@@ -131,9 +193,10 @@ def check(bundle, home):
             assert call(dict(args, request_id=uid()))["result"]["isError"]
             assert call(dict(args, caller_context=caller + "." + uid()))["result"]["isError"]
             assert call(dict(args, approved=True))["error"]["code"] == -32602
-            for action in ["decline", "cancel", "skip", "revoke", "supersede", "parent", "approve"]:
+            for action in ["decline", "cancel", "skip", "revoke", "supersede", "disabled", "offline", "parent", "approve"]:
                 args = proposal()
-                form = call(args)
+                heartbeat = action == "decline" and forward
+                form = call(args, heartbeat=heartbeat)
                 assert form.get("method") == "elicitation/create", form
                 message = form["params"]["message"]
                 assert agent.capitalize() + " → " + target in message and args["prompt"] in message
@@ -141,11 +204,20 @@ def check(bundle, home):
                 assert not sends()
                 write(id=6, method="ping")
                 assert read()["id"] == 6, "a pending review blocked other MCP requests"
+                if heartbeat:
+                    notification = read()
+                    assert notification["method"] == "notifications/progress"
+                    assert notification["params"]["progressToken"] == "auto-review"
+                    assert notification["params"]["progress"] > 0 and not sends()
                 if action == "revoke":
                     enable(False)
                     enable(True)
                 elif action == "supersede":
                     proposal()
+                elif action == "disabled":
+                    sources([agent])
+                elif action == "offline":
+                    ready.rename(ready.with_suffix(".offline"))
                 choice = "Skip" if action == "skip" else "Approve once"
                 if action == "parent":
                     write(method="notifications/cancelled", params={"requestId": 5})
@@ -153,7 +225,11 @@ def check(bundle, home):
                 write(id=form["id"], result={"action": action if action in ("cancel", "decline") else "accept",
                                              "content": {"decision": choice}})
                 result = read()["result"]
-                if action == "approve":
+                if action == "disabled":
+                    sources([])
+                elif action == "offline":
+                    ready.with_suffix(".offline").rename(ready)
+                elif action == "approve":
                     break
                 assert result["isError"] and call(args)["result"]["isError"] and not sends(), result
                 manual = "create_" + target.lower() + "_session"
@@ -173,6 +249,8 @@ def check(bundle, home):
             page = call({"uri": receipt["uri"], "reply_ref": receipt["reply_ref"]}, "read_session")
             assert json.loads(page["result"]["content"][0]["text"])["messages"][0]["text"] == ("answer" if forward else "path")
             assert sends() == 1
+            job = requests / args["request_id"]
+            assert all((job / name).exists() for name in ("independent-review", "approval-requested", "input", "receipt.json"))
             print(agent, "→", target, "originating form, cancel, revoke, replay, scoped reply and single dispatch passed")
         finally:
             server.stdin.close()
@@ -187,7 +265,20 @@ def check(bundle, home):
                 break
             time.sleep(0.05)
         assert worker.poll() is None
-        exercise("codex", owner, "Antigravity")
+        # Mirror the connected Antigravity host during a Codex-initiated review.
+        with subprocess.Popen([exe, "--mcp", "antigravity"], text=True, env=env, cwd=project,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as other:
+            try:
+                for method, params in [("initialize", {"protocolVersion": "2025-11-25",
+                                                      "clientInfo": {"name": "antigravity"}}), ("tools/list", {})]:
+                    other.stdin.write(json.dumps(dict(jsonrpc="2.0", method=method, id=1, params=params)) + "\n")
+                    other.stdin.flush()
+                    assert select.select([other.stdout], [], [], 5)[0]
+                    assert "result" in json.loads(other.stdout.readline())
+                exercise("codex", owner, "Antigravity")
+            finally:
+                other.stdin.close()
+                other.wait(timeout=5)
         exercise("antigravity", peer, "Codex")
     finally:
         worker.terminate()

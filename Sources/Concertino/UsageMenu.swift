@@ -54,7 +54,7 @@ final class UsageMenu: NSObject {
             let item = NSMenuItem(title: agent.name, action: #selector(openAgent(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = agent.rawValue
-            let content = LiveMenuGroup(store: store, agent: agent, update: { [weak item] data in
+            let content = LiveMenuGroup(store: store, agent: agent, modelColumn: agents.contains(.antigravity), update: { [weak item] data in
                 guard let item, let view = item.view else { return }
                 item.setAccessibilityLabel(data.accessibleSummary)
                 if view.frame.height != data.height {
@@ -262,14 +262,12 @@ struct MenuQuotaGroup: Equatable {
             plan = codex.max(by: { $0.observed < $1.observed })?.planName
         }
         func row(_ q: Quota, model: String) -> Row {
-            let period = model.isEmpty
-                ? language.text(q.minutes == 300 ? "5-hour" : q.minutes == 10080 ? "Weekly" : "30 days")
-                : language.text(q.minutes == 300 ? "5h" : "7d")
+            let period = Self.compactTime(minutes: q.minutes)
             let percentage = q.remainingPercent > 0 && q.remainingPercent < 1
                 ? "<" + language.percent(1) : language.percent(q.remainingPercent)
             let stale = q.isLastKnown(at: now, cached: cached)
             let countdown = Self.countdown(to: q.resets, now: now)
-            let fullLabel = model.isEmpty ? period : q.displayGroup + " · " + period
+            let fullLabel = (model.isEmpty ? "" : q.displayGroup + " · ") + language.text(period)
             var details = [fullLabel, language.text("%@ left", percentage)]
             if let reset = q.resets, !countdown.isEmpty { details.append(language.text("Resets %@", language.timestamp(reset))) }
             if stale { details.append(language.text("Last recorded %@", language.timestamp(q.observed))) }
@@ -289,9 +287,11 @@ struct MenuQuotaGroup: Equatable {
 
     static func countdown(to reset: Date?, now: Date) -> String {
         guard let interval = reset?.timeIntervalSince(now), interval > 0, interval <= 366 * 86400 else { return "" }
-        // The menu uses the same compact units in every language. Keep the
-        // localized reset timestamp in the tooltip and accessibility label.
-        let minutes = Int(ceil(interval / 60))
+        return compactTime(minutes: Int(ceil(interval / 60)))
+    }
+
+    // Periods and countdowns share the same units in every menu language.
+    private static func compactTime(minutes: Int) -> String {
         let hours = minutes / 60
         if hours >= 24 {
             let days = "\(hours / 24)d"
@@ -305,6 +305,7 @@ struct MenuQuotaGroup: Equatable {
 private struct LiveMenuGroup: View {
     @ObservedObject var store: AppStore
     let agent: Agent
+    let modelColumn: Bool
     let update: (MenuQuotaGroup) -> Void
     let action: () -> Void
 
@@ -317,7 +318,7 @@ private struct LiveMenuGroup: View {
     var body: some View {
         TimelineView(.everyMinute) { _ in
             let data = snapshot(at: Date())
-            MenuQuotaCard(data: data, tint: store.profileColor(for: agent), action: action)
+            MenuQuotaCard(data: data, tint: store.profileColor(for: agent), modelColumn: modelColumn, action: action)
                 .onChange(of: data, initial: true) { _, value in update(value) }
         }
     }
@@ -326,6 +327,7 @@ private struct LiveMenuGroup: View {
 struct MenuQuotaCard: View {
     let data: MenuQuotaGroup
     let tint: Color
+    var modelColumn = true
     let action: () -> Void
     @Environment(\.self) private var environment
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -369,13 +371,12 @@ struct MenuQuotaCard: View {
         let low = row.fraction <= 0.1
         let ink = row.lastKnown ? Color.secondary : low ? .red : tint.chartTint(in: environment)
         return HStack(spacing: 0) {
-            HStack(spacing: 0) {
-                if !row.id.model.isEmpty {
-                    Text(verbatim: showModel ? row.id.model : "").frame(width: 50, alignment: .leading)
-                }
-                Text(verbatim: row.period).foregroundStyle(row.id.model.isEmpty ? Color.primary : .secondary)
+            if modelColumn {
+                Text(verbatim: showModel ? row.id.model : "")
+                    .frame(width: 50, alignment: .leading)
             }
-            .frame(width: 92, alignment: .leading)
+            Text(verbatim: row.period).foregroundStyle(modelColumn ? Color.secondary : .primary)
+                .frame(width: modelColumn ? 42 : 92, alignment: .leading)
             GeometryReader { geometry in
                 Capsule().fill(Color.primary.opacity(0.08))
                     .overlay(alignment: .leading) {
@@ -390,13 +391,11 @@ struct MenuQuotaCard: View {
                 .font(.system(size: 13, weight: .medium, design: .rounded))
                 .foregroundStyle(row.lastKnown ? Color.secondary : low ? .red : .primary)
                 .frame(width: 44, alignment: .trailing)
-            HStack(spacing: 3) {
-                if row.lastKnown { Image(systemName: "clock").font(.system(size: 10)) }
-                Text(verbatim: row.countdown).minimumScaleFactor(0.85)
-            }
-            .font(.system(size: 11.5)).foregroundStyle(.secondary)
-            .frame(width: 70, alignment: .trailing)
-            .padding(.leading, 6)
+            Image(systemName: "clock").font(.system(size: 10)).foregroundStyle(.secondary)
+                .frame(width: 22).opacity(row.lastKnown ? 1 : 0)
+                .accessibilityHidden(true)
+            Text(verbatim: row.countdown).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                .minimumScaleFactor(0.85).frame(width: 54, alignment: .leading)
         }
         .monospacedDigit().frame(height: MenuQuotaGroup.rowHeight)
         .help(row.details)

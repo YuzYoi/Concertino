@@ -40,10 +40,11 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
                 let domain = Bundle.main.bundleIdentifier ?? "io.github.idealstarry.concertino"
                 let directory = support.appendingPathComponent(domain).appendingPathComponent("DeliveredLinks", isDirectory: true)
+                let enabled = WorkspacePreferences.load(from: SessionLinks.preferences).enabledAgents
                 result = (try? SessionLinkHook.response(agent: agent, input: FileHandle.standardInput.readDataToEndOfFile(),
                     preferences: SessionLinks.preferences, deliveryDirectory: directory,
                     callerDirectory: directory.deletingLastPathComponent().appendingPathComponent("CallerContexts"),
-                    recordWork: WorkspacePreferences.load(from: SessionLinks.preferences).enabledAgents.contains(agent))) ?? [:]
+                    recordWork: enabled.contains(agent), allowProposals: enabled.count == Agent.allCases.count)) ?? [:]
             }
             let data = (try? JSONSerialization.data(withJSONObject: result)) ?? Data("{}".utf8)
             FileHandle.standardOutput.write(data + Data([10]))

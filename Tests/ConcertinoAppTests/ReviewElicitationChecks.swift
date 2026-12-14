@@ -49,11 +49,11 @@ enum ReviewElicitationChecks {
 
         typealias Frame = ReviewElicitation.Object
         func supported(_ mode: Frame, version: String = "2025-11-25") -> Bool {
-            ReviewElicitation.supportsForms(["protocolVersion": version, "capabilities": ["elicitation": mode]])
+            ReviewElicitation.supportsForms(["capabilities": ["elicitation": mode]], negotiated: version)
         }
         try expect(supported([:]) && supported(["form": Frame()]) && supported([:], version: "2025-06-18")
                    && !supported(["url": Frame()]) && !supported([:], version: "2025-03-26")
-                   && !ReviewElicitation.supportsForms([:]), "The client did not negotiate form support.")
+                   && !ReviewElicitation.supportsForms([:], negotiated: nil), "The client did not negotiate form support.")
 
         for answer in ["approve", "decline", "skip", "empty", "cancel", "error", "close", "parent", "timeout"] {
             let forms = ReviewElicitation()

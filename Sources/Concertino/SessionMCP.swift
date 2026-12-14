@@ -171,7 +171,8 @@ enum SessionMCP {
                         let info = params?["clientInfo"] as? Object
                         if info?["name"] is String, params?["protocolVersion"] is String {
                             host = host ?? MCPConnection.client(named: info?["name"] as? String)
-                            offersForms = host != nil && ReviewElicitation.supportsForms(params ?? [:])
+                            let negotiated = (reply?["result"] as? Object)?["protocolVersion"] as? String
+                            offersForms = host != nil && ReviewElicitation.supportsForms(params ?? [:], negotiated: negotiated)
                             pending = host
                         }
                     case "notifications/initialized" where request["id"] == nil || request["id"] is NSNull,
@@ -248,6 +249,18 @@ enum SessionMCP {
                     let resume = name.hasPrefix("continue_")
                     var inputs = arguments
                     var review = proposal
+                    let meta = params["_meta"] as? Object
+                    let token = meta?["progressToken"].flatMap { ($0 is String || $0 is NSNumber) ? $0 : nil }
+                    let started = ProcessInfo.processInfo.systemUptime
+                    let progress: ((Int, Int) -> Void)? = token.map { token in
+                        { elapsed, total in
+                            // A proposal shares one clock across the approval and the worker.
+                            var fields: Object = ["progressToken": token]
+                            if proposal { fields["progress"] = ProcessInfo.processInfo.systemUptime - started }
+                            else { fields["progress"] = elapsed; fields["total"] = total }
+                            writer.write(["jsonrpc": "2.0", "method": "notifications/progress", "params": fields])
+                        }
+                    }
                     var approval: AutoHandoffs.Approval?
                     if proposal {
                         guard let question, let client else { throw ReviewElicitation.Failure.unavailable }
@@ -255,7 +268,17 @@ enum SessionMCP {
                               inputs["caller_context"] is String, let scope = inputs["prompt"] as? String,
                               scope.utf16.count <= 1000 else { return rpcError(id, -32602, "Invalid review proposal.") }
                         approval = { path in
-                            try question.ask(source: client, path: path, scope: scope, write: writer.write)
+                            func requireSources() throws {
+                                let preferences = SessionLinks.preferences
+                                preferences.synchronize()
+                                guard WorkspacePreferences.load(from: preferences).disabledAgents.isEmpty else {
+                                    throw ReviewElicitation.Failure.closed
+                                }
+                            }
+                            try requireSources()
+                            try question.ask(source: client, path: path, scope: scope, write: writer.write,
+                                             heartbeat: { progress?(0, 0) })
+                            try requireSources()
                         }
                     }
                     if let value = inputs.removeValue(forKey: "independent_review") {
@@ -264,22 +287,11 @@ enum SessionMCP {
                         }
                         review = flag.boolValue
                     }
-                    guard let wait = integer(inputs.removeValue(forKey: "wait_seconds"), default: proposal ? 5 : 20), (0...60).contains(wait),
+                    guard let wait = integer(inputs.removeValue(forKey: "wait_seconds"), default: 20), (0...60).contains(wait),
                           Set(inputs.keys).isSubset(of: ["prompt", "request_id", "caller_context", "project_path", "uri", "surface", "model", "effort"]),
                           let fields = inputs.filter({ !($0.value is NSNull) }) as? [String: String],
                           let prompt = fields["prompt"], let key = fields["request_id"],
                           resume == (fields["uri"] != nil) else { return rpcError(id, -32602, "Invalid agent turn arguments") }
-                    let meta = params["_meta"] as? Object
-                    let token = meta?["progressToken"].flatMap { ($0 is String || $0 is NSNumber) ? $0 : nil }
-                    let progress: ((Int, Int) -> Void)? = token.map { token in
-                        { elapsed, total in
-                            writer.write([
-                                "jsonrpc": "2.0",
-                                "method": "notifications/progress",
-                                "params": ["progressToken": token, "progress": elapsed, "total": total] as Object
-                            ])
-                        }
-                    }
                     if reverse {
                         guard fields["caller_context"] != nil, fields["surface"] == nil else { return rpcError(id, -32602, "Expected the Antigravity caller_context and a desktop project turn.") }
                         data = try encoder.encode(CodexWorkflow.run(prompt: prompt, requestID: key, callerContext: fields["caller_context"],

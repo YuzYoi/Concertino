@@ -73,16 +73,16 @@ final class AppStore: ObservableObject {
     @Published var route: Route? = .overview
     @Published private var selectedInsightTab: InsightTab?
     var insightTabs: [InsightTab] {
-        var tabs: [InsightTab] = [.timeline]
-        if !workspace.recordedApps.isEmpty { tabs.append(.time) }
+        var tabs: [InsightTab] = []
+        if !workspace.recordedApps.isEmpty { tabs.append(.statistics) }
+        tabs.append(.timeline)
         if !detectedAgents.isEmpty { tabs.append(.weekly) }
         return tabs
     }
     var insightTab: InsightTab {
         get {
             if let selectedInsightTab, insightTabs.contains(selectedInsightTab) { return selectedInsightTab }
-            // A Mac with app tracking alone should open its chart, not an empty work history.
-            return detectedAgents.isEmpty && !workspace.recordedApps.isEmpty ? .time : .timeline
+            return workspace.recordedApps.isEmpty ? .timeline : .statistics
         }
         set { selectedInsightTab = newValue }
     }
@@ -148,7 +148,7 @@ final class AppStore: ObservableObject {
             workspace.save(in: defaults)
             if workspace.recordedApps != oldValue.recordedApps {
                 appActivity.configure(workspace.recordedApps)
-                if workspace.recordedApps.isEmpty, selectedInsightTab == .time {
+                if workspace.recordedApps.isEmpty, selectedInsightTab == .statistics {
                     selectedInsightTab = nil
                 }
             }
@@ -290,7 +290,7 @@ final class AppStore: ObservableObject {
             lastQuotaAttempt = nil
             lastQuotaSuccess = nil
         }
-        if !trail.isEmpty || route == .chats || (route == .insights && insightTab != .time) { setRoute(.overview) }
+        if !trail.isEmpty || route == .chats || (route == .insights && insightTab != .statistics) { setRoute(.overview) }
         if case .profile(let agent) = route, workspace.disabledAgents.contains(agent) { setRoute(.overview) }
         if case .project = route { setRoute(.overview) }
         routeHistory.removeAll()
@@ -700,7 +700,10 @@ final class AppStore: ObservableObject {
         guard !Task.isCancelled, generation == connectionRead else { return }
         let enabled = snapshot.compactMap { $0.value.isConnected ? $0.key : nil }
         let hooks = await CodexHookReader.shared.statuses(for: enabled, recheck: recheckHooks)
-        let links = hooks.mapValues { ProjectLinkStatus(hook: $0, registeredClients: registeredClients) }
+        let antigravityHook = enabled.isEmpty ? .unavailable : await MCPSettingsReader.shared.antigravityHook(recheck: recheckHooks)
+        let links = hooks.mapValues {
+            ProjectLinkStatus(hook: $0, registeredClients: registeredClients, antigravityHook: antigravityHook)
+        }
         guard !Task.isCancelled, generation == connectionRead else { return }
         let errors = connectionErrors.filter { path, _ in snapshot[path] != nil && snapshot[path] == desktopConnections[path] }
         if projectLinks != links { projectLinks = links }

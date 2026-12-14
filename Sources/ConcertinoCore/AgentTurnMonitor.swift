@@ -36,6 +36,7 @@ public struct AgentLoopRecord: Identifiable, Equatable, Sendable {
     public let startedAt: Date
     public let updatedAt: Date
     public internal(set) var isIndependentReview = false
+    public internal(set) var isSuggestedReview = false
 }
 
 public enum AgentTurnMonitor {
@@ -81,6 +82,16 @@ public enum AgentTurnMonitor {
 
     public static func snapshot(supportDirectory: URL? = nil, now: Date = Date(), limit: Int = 8,
                                 since: Date? = nil) -> [AgentLoopRecord] {
+        records(supportDirectory: supportDirectory, now: now, limit: limit, since: since, reviewGuard: false)
+    }
+
+    static func isReviewing(_ uri: String, in supportDirectory: URL?) -> Bool {
+        records(supportDirectory: supportDirectory, now: Date(), limit: 0, since: nil, reviewGuard: true)
+            .contains { $0.targetURI == uri && $0.isIndependentReview }
+    }
+
+    private static func records(supportDirectory: URL?, now: Date, limit: Int, since: Date?,
+                                reviewGuard: Bool) -> [AgentLoopRecord] {
         let base = supportDirectory ?? SessionLinks.supportDirectory
         let fm = FileManager.default
         let cutoff = since ?? now.addingTimeInterval(-24 * 3600)
@@ -106,7 +117,9 @@ public enum AgentTurnMonitor {
                     let values = try? job.resourceValues(forKeys: [.contentModificationDateKey, .isDirectoryKey])
                     guard values?.isDirectory == true else { continue }
                     let running = AgentTurnWorker.isRunning(in: job)
+                    // Native reviews can continue between two same-ID polls.
                     let active = running || AgentTurnWorker.isObserving(in: job)
+                        || (reviewGuard && fm.fileExists(atPath: job.appendingPathComponent("syncing").path))
                     if limit == 0 && !active { continue }
                     let fallback = values?.contentModificationDate ?? .distantPast
                     let range = dateRange(in: job, fallback: fallback)
@@ -130,7 +143,7 @@ public enum AgentTurnMonitor {
         for item in activeCandidates {
             if let record = readRecord(direction: item.direction, owner: item.owner, request: item.request,
                                        job: item.job, startedAt: item.started, updatedAt: item.modified, running: item.running) {
-                if record.phase.isActive { activeRecords.append(record) }
+                if record.phase.isActive || (reviewGuard && record.phase == .awaitingRetry) { activeRecords.append(record) }
                 else if item.modified >= cutoff { historyRecords.append(record) }
             }
         }
@@ -207,6 +220,9 @@ public enum AgentTurnMonitor {
         let errorURL = job.appendingPathComponent("error")
         let syncingURL = job.appendingPathComponent("syncing")
         let ticketURL = job.appendingPathComponent("ticket.json")
+        let suggested = fm.fileExists(atPath: job.appendingPathComponent("approval-requested").path)
+            && fm.fileExists(atPath: job.appendingPathComponent("input").path)
+        let review = suggested || fm.fileExists(atPath: job.appendingPathComponent("independent-review").path)
 
         switch direction {
         case .antigravityToCodex:
@@ -234,7 +250,8 @@ public enum AgentTurnMonitor {
                 promptPreview: summarizePrompt(ticket?.prompt, review: ticket?.independentReview),
                 model: model,
                 error: phase == .failed ? failureText?.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
-                startedAt: startedAt, updatedAt: updatedAt, isIndependentReview: ticket?.independentReview == true
+                startedAt: startedAt, updatedAt: updatedAt,
+                isIndependentReview: review || ticket?.independentReview == true, isSuggestedReview: suggested
             )
 
         case .codexToAntigravity:
@@ -250,7 +267,7 @@ public enum AgentTurnMonitor {
             if let receipt { phase = receipt.status == "ended_without_reply" ? .endedWithoutReply : .completed }
             else if unconfirmed != nil { phase = .deliveryUnconfirmed }
             else if running { phase = .running }
-            else if AgentTurnWorker.isObserving(in: job) { phase = .syncing }
+            else if let observed = AgentTurnWorker.observedPhase(in: job) { phase = observed }
             else if fm.fileExists(atPath: syncingURL.path) { phase = .awaitingRetry }
             else if failureText != nil || desktopID != nil || outcome != nil || ticket != nil { phase = .failed }
             else { return nil }
@@ -267,7 +284,8 @@ public enum AgentTurnMonitor {
                 promptPreview: summarizePrompt(ticket?.prompt, review: ticket?.independentReview),
                 model: model,
                 error: phase == .failed ? failureText?.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
-                startedAt: startedAt, updatedAt: updatedAt, isIndependentReview: ticket?.independentReview == true
+                startedAt: startedAt, updatedAt: updatedAt,
+                isIndependentReview: review || ticket?.independentReview == true, isSuggestedReview: suggested
             )
         }
     }

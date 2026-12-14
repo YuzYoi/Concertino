@@ -29,7 +29,7 @@ Select the dollar amount to see the last 30 calendar days at API rates, includin
 
 ### Usage
 
-Click the menu bar note to see remaining quota, reset times and available plan names. Select an agent for usage details, or jump to **Timeline**, **Time** or **Settings** (⌘,). If app time tracking is off, **Time** opens Data sources so you can choose which apps to track.
+Click the menu bar note to see each quota window (such as 5h or 7d), the percentage left, time until reset and available plan names. Select an agent for usage details, or jump to **Timeline**, **Time** or **Settings** (⌘,). If app time tracking is off, **Time** opens Data sources so you can choose which apps to track.
 
 **Open** (⌘1) shows Overview. **Refresh** (⌘R) checks only the agents in the menu. **Quit** (⌘Q) exits Concertino.
 
@@ -45,15 +45,15 @@ Browse both agents’ chats by folder or open **Standalone** for sessions outsid
 
 ### Insights
 
-**Timeline** shows the last seven days of work. Filter by project or event type to find a conversation, handoff or network check. Each entry shows a work summary or an excerpt when available. Completed handoffs appear alongside the receiving session. Entries split at milestones, at midnight, after a gap of more than 20 minutes or when a stretch would exceed 90 minutes.
-
-![A day on the timeline with work summaries and handoffs](docs/screenshots/timeline.webp)
-
-**Time** compares foreground time for ChatGPT (including Codex), Antigravity, Muse and Gemini on this Mac. Choose 5 hours, 7 days or 30 days. Select a bar to see each app’s time, share and switches. The **Time** card on Overview shows today’s totals and opens this tab.
+**Statistics** compares foreground time for ChatGPT (including Codex), Antigravity, Muse and Gemini on this Mac. Choose 5 hours, 7 days or 30 days. Select a bar to see each app’s time, share and switches. The **Time** card on Overview and the **Time** shortcut in the menu bar both open Statistics.
 
 Choose apps under **Settings → Data sources → Time**. Tracking is off by default and independent of **Sessions**. While Concertino runs, it keeps local totals by minute for five hours and by day for 30 calendar days. Recent patterns can suggest a short break below the chart.
 
 For Muse and Gemini, Concertino only counts foreground time and switches. It never opens either app or reads chats, tokens or account quotas from them.
+
+**Timeline** shows the last seven days of work. Filter by project or event type to find a conversation, handoff or network check. Each entry shows a work summary or an excerpt when available. Completed handoffs appear alongside the receiving session. Entries split at milestones, at midnight, after a gap of more than 20 minutes or when a stretch would exceed 90 minutes.
+
+![A day on the timeline with work summaries and handoffs](docs/screenshots/timeline.webp)
 
 **Weekly review** groups completed work by project. Select an outcome to open its source conversation. Concertino prefers the assistant’s own summary, removes repeated results and filters out plans, progress messages and routine test receipts.
 
@@ -65,7 +65,16 @@ With Concertino MCP and its prompt hook configured, either assistant can use `re
 
 In a connected project, either agent can ask the other to review a change or run tests. The reviewer can start a new chat or continue a linked one. The original agent can read the reply and compare findings.
 
-Reviews start at your request by default. Enable **Auto** per project to let either agent suggest a review. You approve or skip each suggestion in the original chat before it uses the other agent’s quota.
+Enable **Auto** for a connected project to let either agent suggest a review for regressions, conflicting tests or changes to permissions, data integrity or sync. Approve or skip each suggestion in the original chat. Approved proposals appear as **Auto** in the expanded handoff list. You can also request a review directly.
+
+To set up handoffs, open the same folder in both desktop clients and choose **Set up** for both agents under **Settings → General → Concertino MCP**. To install or repair the two prompt hooks for a copy in Applications, run
+
+```sh
+app="/Applications/Concertino.app"
+/usr/bin/python3 "$app/Contents/Resources/ConfigureSessionHooks.py" "$app"
+```
+
+Use your installation path if it differs. Trust **Check Concertino session links** under **UserPromptSubmit** in Codex Settings → Hooks. Restart each client’s Concertino MCP server after configuration, then select **Connect** in the shared project. If Settings shows **Other build**, restart the indicated server after its tasks finish.
 
 ![A Codex session linked to an Antigravity review of the same project](docs/screenshots/linked-session.webp)
 
