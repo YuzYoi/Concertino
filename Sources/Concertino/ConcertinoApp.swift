@@ -10,6 +10,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var status: NSStatusItem?
     private var usageMenu: UsageMenu?
     private var libraryWindow: NSWindow?
+    private lazy var lifecycle = LibraryWindowLifecycle(app: NSApp)
     private var languageObserver: AnyCancellable?
     private var appearanceObserver: AnyCancellable?
     private var calendarObserver: AnyCancellable?
@@ -53,7 +54,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let application = NSApplication.shared
         let delegate = ConcertinoApp()
         application.delegate = delegate
-        application.setActivationPolicy(.accessory)
+        if application.activationPolicy() != .accessory { application.setActivationPolicy(.accessory) }
         withExtendedLifetime(delegate) { application.run() }
     }
 
@@ -66,7 +67,9 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         item.button?.imagePosition = .imageOnly
         item.button?.toolTip = "Concertino"
         item.button?.setAccessibilityLabel("Concertino")
-        usageMenu = UsageMenu(store: store) { [weak self] in self?.openLibrary() }
+        usageMenu = UsageMenu(store: store, canNavigate: { [weak self] in
+            self?.libraryWindow?.attachedSheet == nil
+        }) { [weak self] in self?.openLibrary() }
         item.button?.target = usageMenu
         item.button?.action = #selector(UsageMenu.present(_:))
         item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
@@ -100,10 +103,13 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func togglePanel() {
+        guard !lifecycle.isTerminating else { return }
         status?.button?.performClick(nil)
     }
 
     @objc private func openLibrary() {
+        guard !lifecycle.isTerminating else { return }
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(togglePanel), object: nil)
         if libraryWindow == nil {
             let size = DesignTokens.defaultWindowSize
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
@@ -112,11 +118,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.title = "Concertino"
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
-            window.toolbarStyle = .unifiedCompact
-            window.toolbar = NSToolbar(identifier: "LibraryToolbar")
-            window.titlebarSeparatorStyle = .none
-            window.isOpaque = false
-            window.backgroundColor = .clear
+            applyWindowStyle(window, fullScreen: false)
             window.acceptsMouseMovedEvents = true
             window.isReleasedWhenClosed = false
             window.delegate = self
@@ -145,27 +147,15 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             window.setFrameAutosaveName("ConcertinoMainWindow")
             libraryWindow = window
-            store.isFullScreen = window.styleMask.contains(.fullScreen)
             mouseMonitor = window.monitorOutsideFieldClicks()
+        } else if let window = libraryWindow, !lifecycle.isOpen {
+            // Closing from full screen can skip the final exit notification.
+            applyWindowStyle(window, fullScreen: window.styleMask.contains(.fullScreen))
         }
-        bringToFront(libraryWindow)
-        if let window = libraryWindow, window.attachedSheet == nil {
-            window.makeFirstResponder(nil)
-        }
+        guard let window = libraryWindow else { return }
+        lifecycle.show(window)
+        if window.attachedSheet == nil { window.makeFirstResponder(nil) }
         store.refreshLocalRecords(ifOlderThan: 20)
-    }
-
-    private func bringToFront(_ window: NSWindow?) {
-        NSApp.setActivationPolicy(.regular)
-        window?.deminiaturize(nil)
-        window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        window?.orderFrontRegardless()
-        DispatchQueue.main.async { [weak window] in
-            guard let window, window.isVisible else { return }
-            NSApp.activate(ignoringOtherApps: true)
-            window.makeKeyAndOrderFront(nil)
-        }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -182,11 +172,14 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         openLibrary()
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        // Leave an existing window (including Hide or Minimize) to AppKit.
+        guard !lifecycle.isTerminating else { return false }
+        if lifecycle.isOpen || hasVisibleWindows { return true }
         if UsageMenu.shouldOpenOnReopen(hasVisibleWindows: hasVisibleWindows, active: sender.isActive,
                                         event: NSAppleEventManager.shared().currentAppleEvent) {
             scheduleMenu()
         }
-        return true
+        return false
     }
     func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
         guard sender === libraryWindow else { return frameSize }
@@ -199,20 +192,23 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowDidChangeOcclusionState(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === libraryWindow else { return }
-        store.libraryVisible = window.occlusionState.contains(.visible)
+        let visible = lifecycle.isOpen && window.occlusionState.contains(.visible)
+        guard visible != store.libraryVisible else { return }
+        store.libraryVisible = visible
+        if visible && NSApp.isActive { store.refreshLocalRecords(ifOlderThan: 45) }
     }
 
     func windowWillEnterFullScreen(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === libraryWindow else { return }
-        window.toolbar = nil
-        window.isOpaque = true
-        window.backgroundColor = .windowBackgroundColor
-        store.isFullScreen = true
+        applyWindowStyle(window, fullScreen: true)
     }
 
-    func windowDidEnterFullScreen(_ notification: Notification) {
-        guard let window = notification.object as? NSWindow, window === libraryWindow else { return }
-        store.isFullScreen = true
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+        if window === libraryWindow { applyWindowStyle(window, fullScreen: false) }
+    }
+
+    func windowDidFailToExitFullScreen(_ window: NSWindow) {
+        if window === libraryWindow { applyWindowStyle(window, fullScreen: true) }
     }
 
     func windowWillExitFullScreen(_ notification: Notification) {
@@ -222,12 +218,20 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowDidExitFullScreen(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === libraryWindow else { return }
-        window.toolbarStyle = .unifiedCompact
-        window.toolbar = NSToolbar(identifier: "LibraryToolbar")
-        window.titlebarSeparatorStyle = .none
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        store.isFullScreen = false
+        applyWindowStyle(window, fullScreen: false)
+    }
+
+    private func applyWindowStyle(_ window: NSWindow, fullScreen: Bool) {
+        if fullScreen {
+            window.toolbar = nil
+        } else if window.toolbar == nil {
+            window.toolbarStyle = .unifiedCompact
+            window.toolbar = NSToolbar(identifier: "LibraryToolbar")
+            window.titlebarSeparatorStyle = .none
+        }
+        window.isOpaque = fullScreen
+        window.backgroundColor = fullScreen ? .windowBackgroundColor : .clear
+        if store.isFullScreen != fullScreen { store.isFullScreen = fullScreen }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -237,15 +241,14 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        let closing = notification.object as? NSWindow
-        if closing === libraryWindow {
-            store.libraryVisible = false
-            store.closeProductPage()
-            NSApp.setActivationPolicy(.accessory)
-        }
+        guard let window = notification.object as? NSWindow, window === libraryWindow else { return }
+        lifecycle.willClose(window)
+        if store.libraryVisible { store.libraryVisible = false }
+        store.closeProductPage()
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        lifecycle.terminate()
         guard let cleanup = vps.advisor.shutdown() else { return .terminateNow }
         Task {
             await cleanup.value
@@ -262,7 +265,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if store.libraryVisible { store.refreshLocalRecords(ifOlderThan: 45) }
     }
     @objc private func showInfo(_ sender: NSMenuItem) {
-        guard let page = sender.representedObject as? ProductInfo else { return }
+        guard libraryWindow?.attachedSheet == nil, let page = sender.representedObject as? ProductInfo else { return }
         store.openProductPage(page)
         if libraryWindow?.isKeyWindow == true {
             libraryWindow?.makeFirstResponder(nil)

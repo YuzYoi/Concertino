@@ -18,8 +18,47 @@ enum UsageChecks {
         try expect(presents() && !presents(visible: true), "An intentional reopen should present the menu only without a window")
         event.setParam(NSAppleEventDescriptor(boolean: false), forKeyword: AEKeyword(kAEApplicationActivationExpected))
         try expect(!presents(active: true), "An explicitly nonactivating reopen popped the menu")
+        try trackingCommands()
         try quotaMenu()
         try customShortcuts()
+    }
+
+    @MainActor private static func trackingCommands() throws {
+        let suite = "io.github.idealstarry.concertino.tracking." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex())
+        var sheet = false
+        var events: [String] = []
+        let menu = UsageMenu(store: store, canNavigate: { !sheet }, quit: { events.append("quit") }) {
+            events.append("window")
+        }
+        let popup = menu.makeMenu()
+        guard let controls = popup.items.compactMap({ $0.view as? NSHostingView<MenuFooter> }).first?.rootView,
+              let settings = popup.items.firstIndex(where: { $0.keyEquivalent == "," }),
+              let quit = popup.items.firstIndex(where: { $0.keyEquivalent == "q" }) else {
+            throw AppCheckFailure("Missing menu commands")
+        }
+        menu.track(popup) {
+            controls.open(.settings)
+            menu.track(popup) { events.append("nested") }
+            controls.openWindow()
+            if store.productPage != nil { events.append("early navigation") }
+            events.append("dismiss")
+        }
+        try expect(events == ["dismiss", "window"] && store.productPage == .settings,
+                   "Open exactly once after menu tracking finishes")
+        events.removeAll()
+        store.closeProductPage()
+        sheet = true
+        menu.track(popup) { popup.performActionForItem(at: settings) }
+        try expect(events == ["window"] && store.productPage == nil, "Keep the attached sheet and its page in place")
+        menu.track(popup) {
+            popup.performActionForItem(at: quit)
+            events.append("dismiss")
+        }
+        menu.track(popup) {}
+        try expect(events == ["window", "dismiss", "quit"], "Quit must wait for tracking and never replay on cancel")
     }
 
     @MainActor private static func customShortcuts() throws {
