@@ -76,6 +76,14 @@ enum UsageChecks {
                    "AppKit must dispatch Open, Refresh and Quit independently")
         try expect(!store.refreshingCodexQuota && !store.refreshingGeminiQuota && !store.loading,
                    "refresh must skip removed agents and agents that appeared after opening the menu")
+        store.library.profiles[.codex] = profile
+        let combined = menu.makeMenu()
+        let entries = combined.items.filter { !$0.isHidden }
+        try expect(entries.count == 5 && entries[1].isSeparatorItem && entries[3].isSeparatorItem &&
+                   entries[4].view is NSHostingView<MenuFooter>, "one action per provider and one footer")
+        combined.performActionForItem(at: 0)
+        combined.performActionForItem(at: 2)
+        try expect(Array(opened.suffix(2)) == [.codex, .antigravity], "each provider opens its own usage page")
         let width = popup.size.width
         try expect(width >= MenuQuotaGroup.width, "measure the entire native menu before placing it")
         for x in [0.0, -1920.0, 1440.0] {
@@ -112,7 +120,8 @@ enum UsageChecks {
                        short.accessibleSummary.contains(lang.percent(93)), "skip expired windows and describe cached readings")
             let ag = MenuQuotaGroup(agent: .antigravity, quotas: [sample(10080, 80, 280_000, group: "Gemini"),
                 sample(300, 20, 70, group: "Other models")], now: now, cached: false, language: lang)
-            try expect(ag.rows.count == 1 && ag.rows[0].label.hasPrefix("Gemini") && ag.plan == nil, "skip unrelated models")
+            try expect(ag.rows.count == 1 && ag.models == ["Gemini"] && ag.periods == [10080] && ag.plan == nil,
+                       "skip unrelated models and keep only reported periods")
             let claude = [sample(10080, 100, 200_000, group: "Claude + GPT"),
                           sample(300, 0, nil, group: "Claude + GPT")]
             let both = MenuQuotaGroup(agent: .antigravity, quotas: [sample(10080, 22, 300_000, group: "Gemini"),
@@ -122,9 +131,18 @@ enum UsageChecks {
                        both.rows.map(\.id.minutes) == [300, 10080, 300, 10080] && Set(both.rows.map(\.id)).count == 4 &&
                        both.rows.map(\.fraction) == [0.92, 0.78, 1, 0] && both.plan == "AI Pro",
                        "each model needs its own identity and value even when periods match")
-            try expect(both.rows[2].label == "Claude · " + lang.text("5h") && both.rows[2].countdown.isEmpty &&
-                       both.rows[3].label == "Claude · " + lang.text("7d") && !both.rows[3].countdown.isEmpty &&
+            try expect(both.models == ["Gemini", "Claude"] && both.periods == [300, 10080] &&
+                       both.rows[2].period == lang.text("5h") && both.rows[2].countdown.isEmpty &&
+                       both.rows[3].period == lang.text("7d") && !both.rows[3].countdown.isEmpty &&
                        both.accessibleSummary.contains("Claude + GPT"), "keep the shared pool name and only reported countdowns")
+            let sparse = MenuQuotaGroup(agent: .antigravity, quotas: [sample(300, 0, 18_000, group: "Gemini")],
+                now: now, cached: false, language: lang, claudeQuotas: [claude[0]])
+            try expect(sparse.models == both.models && sparse.periods == both.periods && sparse.height == both.height &&
+                       sparse.reading(model: "Gemini", minutes: 300)?.fraction == 1 &&
+                       sparse.reading(model: "Gemini", minutes: 10080) == nil &&
+                       sparse.reading(model: "Claude", minutes: 300) == nil &&
+                       sparse.reading(model: "Claude", minutes: 10080)?.fraction == 0,
+                       "missing quota windows keep their place and never become a zero or another model's reading")
             let partial = MenuQuotaGroup(agent: .antigravity, quotas: [], now: now, cached: true, language: lang,
                 claudeQuotas: [sample(300, 92, 0, group: "Claude"), claude[0]])
             try expect(partial.rows.count == 1 && partial.rows[0].id.minutes == 10080 && partial.rows[0].lastKnown,
@@ -135,7 +153,16 @@ enum UsageChecks {
             let empty = MenuQuotaGroup(agent: .codex, quotas: [expired], now: now, cached: false, language: lang)
             try expect(empty.rows.isEmpty && empty.accessibleSummary.contains(lang.text("Usage unavailable")),
                        "absent quota is different from 0% remaining")
-            for group in [empty, short, data, ag, both, partial] {
+            var longName = weekly
+            longName.planName = "Academic Researchers Plus"
+            let single = MenuQuotaGroup(agent: .codex, quotas: [longName], now: now, cached: false, language: lang)
+            let pair = MenuQuotaGroup(agent: .codex, quotas: [recent, weekly], now: now, cached: false, language: lang)
+            try expect(single.inline && single.height == empty.height && single.height < pair.height &&
+                       !pair.inline && pair.periods == [300, 10080] && data.periods == [300, 10080, 43200] &&
+                       single.columnWidth == both.columnWidth && pair.columnWidth == both.columnWidth &&
+                       data.stacked && data.height > pair.height && !both.stacked,
+                       "one Codex limit fits alongside the provider and multiple limits keep chronological order")
+            for group in [empty, short, single, pair, data, ag, both, partial, sparse] {
                 let view = MenuQuotaCard(data: group, tint: .blue, action: {}).frame(width: MenuQuotaGroup.width)
                 try expect(NSHostingView(rootView: view).fittingSize.height == group.height, "menu group clipped in \(lang)")
             }
