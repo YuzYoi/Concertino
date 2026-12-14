@@ -148,26 +148,29 @@ struct MenuFooter: View {
     let open: (Destination) -> Void
     let quit: () -> Void
 
-    private func command(_ key: String, icon: String, shortcut: String? = nil, fill: Bool = false,
+    private func command(_ key: String, icon: String, shortcut: String? = nil,
                          action: @escaping () -> Void) -> some View {
         let title = store.language.text(key)
         return Button(action: action) {
             HStack(spacing: 6) {
-                Image(systemName: icon).foregroundStyle(.secondary).accessibilityHidden(true)
+                Image(systemName: icon).frame(width: 16).foregroundStyle(.secondary).accessibilityHidden(true)
                 Text(title).lineLimit(1).minimumScaleFactor(0.9)
             }
-            .padding(.horizontal, fill ? 4 : 10)
-            .frame(maxWidth: fill ? .infinity : nil, minHeight: 30)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 30)
         }
         .help(title + (shortcut.map { " (" + $0 + ")" } ?? ""))
     }
 
     var body: some View {
         VStack(spacing: 4) {
-            HStack(spacing: 0) {
-                command("Timeline", icon: InsightsView.symbol, fill: true) { open(.timeline) }
-                command("Time", icon: "clock", fill: true) { open(.time) }
-                command("Settings", icon: "gearshape", shortcut: "⌘,", fill: true) { open(.settings) }
+            HStack(spacing: 4) {
+                // Equal side columns keep Time centred. Only the button itself highlights.
+                command("Timeline", icon: InsightsView.symbol) { open(.timeline) }
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                command("Time", icon: "clock") { open(.time) }
+                command("Settings", icon: "gearshape", shortcut: "⌘,") { open(.settings) }
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
             }
             Divider().frame(height: 1).padding(.horizontal, 10)
             HStack(spacing: 7) {
