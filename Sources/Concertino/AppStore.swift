@@ -139,6 +139,7 @@ final class AppStore: ObservableObject {
     private static let geminiReportKey = "antigravityGeminiCLIQuota"
     @Published private var geminiReport: [Quota]?
     @Published private(set) var geminiReportIsLive = false
+    @Published private(set) var claudeMenuQuotas: [Quota] = []
     @Published private(set) var antigravityMenuPlan: String?
     private var planLookup: Task<String?, Never>?
     private var lastPlanLookup: ContinuousClock.Instant?
@@ -261,6 +262,7 @@ final class AppStore: ObservableObject {
         }
         if workspace.disabledAgents.contains(.antigravity) {
             clearMenuPlan()
+            claudeMenuQuotas = []
             geminiReportIsLive = false
             lastQuotaAttempt = nil
             lastQuotaSuccess = nil
@@ -502,12 +504,21 @@ final class AppStore: ObservableObject {
 
     // The status item shares live quota readings with the window. It never
     // invalidates the session index, navigation state or the history cache.
+    var menuAgents: [Agent] {
+        var agents = detectedAgents
+        if !agents.contains(.antigravity), workspace.enabledAgents.contains(.antigravity),
+           claudeMenuQuotas.contains(where: { !$0.hasEnded(at: Date()) }) {
+            agents.append(.antigravity)
+        }
+        return agents
+    }
+
     func refreshMenuQuotas(_ visible: [Agent]) {
-        refreshQuotas(Set(visible).intersection(detectedAgents))
+        refreshQuotas(Set(visible).intersection(menuAgents))
     }
 
     func refreshMenuIfNeeded() {
-        let agents = detectedAgents
+        let agents = menuAgents
         if agents.contains(.antigravity) { refreshGeminiQuotaIfStale(maxAge: 60) }
         guard agents.contains(.codex) else { return }
         // Don't launch an app server for each open or each countdown tick.
@@ -555,9 +566,9 @@ final class AppStore: ObservableObject {
         lastQuotaAttempt = .now
         Task {
             defer { refreshingGeminiQuota = false }
-            let report = await Task.detached(priority: .utility) { AntigravityCLI.fetch() }.value
+            let report = await Task.detached(priority: .utility) { AntigravityCLI.fetchReport() }.value
             guard generation == sourceGeneration else { return }
-            acceptGeminiReport(report, manual: manual)
+            acceptAntigravityReport(report, manual: manual)
         }
     }
 
@@ -568,32 +579,35 @@ final class AppStore: ObservableObject {
         antigravityMenuPlan = nil
     }
 
-    func acceptGeminiReport(_ report: [Quota]?, manual: Bool,
-                            lookup: @escaping @Sendable () -> String? = { AntigravityCLI.fetchPlan() }) {
+    func acceptAntigravityReport(_ report: AntigravityCLI.QuotaReport?, manual: Bool,
+                                 lookup: @escaping @Sendable () -> String? = { AntigravityCLI.fetchPlan() }) {
         guard workspace.enabledAgents.contains(.antigravity) else { return }
-        let previous = geminiReport
+        let previous = (geminiReport ?? []) + claudeMenuQuotas
         geminiReportIsLive = report != nil
         if let report {
-            geminiReport = report
-            quotaTrends.record(report, for: .antigravity)
+            // The extra pool lives only in the menu for this app session.
+            claudeMenuQuotas = report.claude
+            geminiReport = report.gemini
+            quotaTrends.record(report.gemini, for: .antigravity)
             lastQuotaSuccess = .now
-            if let data = try? JSONEncoder().encode(report) { defaults.set(data, forKey: Self.geminiReportKey) }
+            if let data = try? JSONEncoder().encode(report.gemini) { defaults.set(data, forKey: Self.geminiReportKey) }
         }
         if combinedUsage.entries.map(\.id) != detectedAgents {
             combinedUsage = CombinedUsage(library, agents: detectedAgents)
         }
-        // The startup header is only a fallback for a live Gemini reading.
+        // The startup header is only a fallback for a live Antigravity reading.
         // Keep it out of history and never hold up quota updates to read it.
-        guard let report, report.contains(where: { Quota.isGeminiGroup($0.group) && !$0.hasEnded(at: Date()) }),
-              report.allSatisfy({ $0.planName == nil }) else {
+        let live = report.map { $0.gemini + $0.claude } ?? []
+        guard live.contains(where: { !$0.hasEnded(at: Date()) }), live.allSatisfy({ $0.planName == nil }) else {
             clearMenuPlan()
             return
         }
         // Reuse only an unchanged live snapshot for a short time. A manual
         // refresh always checks the currently signed-in CLI again.
-        if !manual, let previous, let lastPlanLookup, lastPlanLookup.duration(to: .now) < .seconds(900),
-           previous.elementsEqual(report, by: { lhs, rhs in
-               lhs.minutes == rhs.minutes && lhs.resets != nil && lhs.resets == rhs.resets && lhs.usedPercent == rhs.usedPercent
+        if !manual, let lastPlanLookup, lastPlanLookup.duration(to: .now) < .seconds(900),
+           live.contains(where: { $0.resets != nil }),
+           previous.elementsEqual(live, by: { lhs, rhs in
+               lhs.group == rhs.group && lhs.minutes == rhs.minutes && lhs.resets == rhs.resets && lhs.usedPercent == rhs.usedPercent
            }) { return }
         clearMenuPlan()
         lastPlanLookup = .now

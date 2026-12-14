@@ -15,7 +15,14 @@ public enum AntigravityCLI {
             })
     }
 
-    public static func fetch() -> [Quota]? {
+    public struct QuotaReport: Equatable, Sendable {
+        public let gemini: [Quota]
+        public let claude: [Quota]
+    }
+
+    public static func fetch() -> [Quota]? { fetchReport()?.gemini }
+
+    public static func fetchReport() -> QuotaReport? {
         guard let executable else { return nil }
         return fetch(using: executable)
     }
@@ -59,7 +66,7 @@ public enum AntigravityCLI {
         return base
     }
 
-    static func fetch(using executable: URL, timeout: TimeInterval = 20) -> [Quota]? {
+    static func fetch(using executable: URL, timeout: TimeInterval = 20) -> QuotaReport? {
         guard let cli = physicalPath(executable) else { return nil }
         let base = quotaEnvironment
         if let report = runUsage(cli: cli, timeout: timeout, environment: base) {
@@ -76,7 +83,7 @@ public enum AntigravityCLI {
     }
 
     private static func runUsage(cli: String, timeout: TimeInterval, environment: [String: String],
-                                 structured: Bool = true) -> [Quota]? {
+                                 structured: Bool = true) -> QuotaReport? {
         // An anonymous file avoids pipe backpressure while waiting for a bounded CLI run.
         guard let file = tmpfile() else { return nil }
         defer { fclose(file) }
@@ -128,6 +135,25 @@ public enum AntigravityCLI {
                     }
                     let name: String
                     let buckets: [Bucket]
+                    private enum CodingKeys: String, CodingKey { case name, buckets }
+
+                    init(from decoder: Decoder) throws {
+                        let fields = try decoder.container(keyedBy: CodingKeys.self)
+                        name = try fields.decode(String.self, forKey: .name)
+                        if Quota.isGeminiGroup(name) {
+                            buckets = try fields.decode([Bucket].self, forKey: .buckets)
+                        } else {
+                            // A malformed optional window must not discard the main quota.
+                            var valid: [Bucket] = []
+                            if var list = try? fields.nestedUnkeyedContainer(forKey: .buckets) {
+                                while !list.isAtEnd {
+                                    let item = try list.superDecoder()
+                                    if let bucket = try? Bucket(from: item) { valid.append(bucket) }
+                                }
+                            }
+                            buckets = valid
+                        }
+                    }
                 }
                 let groups: [Group]
                 let planName: String?
@@ -156,13 +182,39 @@ public enum AntigravityCLI {
         }
     }
 
-    static func readings(from report: String, observed: Date) -> [Quota]? {
+    private enum Pool: String {
+        case gemini = "Gemini", claude = "Claude", shared = "Claude + GPT"
+
+        init?(_ name: String) {
+            if Quota.isGeminiGroup(name) { self = .gemini; return }
+            switch name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "claude", "claude models": self = .claude
+            case "claude and gpt models", "claude and gpt", "claude & gpt models": self = .shared
+            default: return nil
+            }
+        }
+    }
+
+    static func readings(from report: String, observed: Date) -> QuotaReport? {
         let whole = ISO8601DateFormatter(), fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         func reset(_ value: String) -> Date? { whole.date(from: value) ?? fractional.date(from: value) }
         var text = report
         var recognizedReport = false
-        var windows: [Int: Quota] = [:]
+        var windows: [Pool: [Int: Quota]] = [:]
+        func record(_ pool: Pool, minutes: Int, left: Double, resets: Date?, plan: String? = nil) {
+            var quota = Quota(minutes: minutes, usedPercent: 100 - left, resets: resets, observed: observed,
+                              group: pool.rawValue, source: "Antigravity CLI")
+            quota.planName = plan
+            windows[pool, default: [:]][minutes] = quota
+        }
+        func result() -> QuotaReport {
+            func sorted(_ pool: Pool) -> [Quota] {
+                windows[pool]?.values.sorted { $0.minutes < $1.minutes } ?? []
+            }
+            // Never combine periods from two different pools.
+            return QuotaReport(gemini: sorted(.gemini), claude: sorted(windows[.claude] == nil ? .shared : .claude))
+        }
         if report.first(where: { !$0.isWhitespace }) == "{" {
             let decoder = JSONDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -178,17 +230,18 @@ public enum AntigravityCLI {
                         case "weekly": minutes = 10080
                         default: continue
                         }
+                        let pool = Pool(group.name)
+                        guard let left = bucket.remainingFraction, (0...1).contains(left) else {
+                            if pool == .gemini { return nil }
+                            continue
+                        }
                         recognizedReport = true
-                        guard Quota.isGeminiGroup(group.name) else { continue }
-                        guard let left = bucket.remainingFraction, (0...1).contains(left) else { return nil }
-                        var quota = Quota(minutes: minutes, usedPercent: 100 - left * 100,
-                                          resets: bucket.resetTime.flatMap(reset), observed: observed,
-                                          group: "Gemini", source: "Antigravity CLI")
-                        quota.planName = data.planName
-                        windows[minutes] = quota
+                        guard let pool else { continue }
+                        record(pool, minutes: minutes, left: left * 100,
+                               resets: bucket.resetTime.flatMap(reset), plan: data.planName)
                     }
                 }
-                if recognizedReport { return windows.values.sorted { $0.minutes < $1.minutes } }
+                if recognizedReport { return result() }
             }
             // Earlier CLI builds only expose a tab-separated response string.
             guard let envelope = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
@@ -205,19 +258,18 @@ public enum AntigravityCLI {
             case "weekly limit remaining": minutes = 10080
             default: continue
             }
-            let isGemini = Quota.isGeminiGroup(fields[0])
+            let pool = Pool(fields[0])
             guard fields[2].hasSuffix("%"),
                   let remaining = Double(fields[2].dropLast().trimmingCharacters(in: .whitespaces)),
                   (0...100).contains(remaining) else {
-                if isGemini { return nil }
+                if pool == .gemini { return nil }
                 continue
             }
             recognizedReport = true
-            guard isGemini else { continue }
+            guard let pool else { continue }
             let resets = fields.count == 4 ? reset(fields[3]) : nil
-            windows[minutes] = Quota(minutes: minutes, usedPercent: 100 - remaining, resets: resets, observed: observed,
-                                    group: "Gemini", source: "Antigravity CLI")
+            record(pool, minutes: minutes, left: remaining, resets: resets)
         }
-        return recognizedReport ? windows.values.sorted { $0.minutes < $1.minutes } : nil
+        return recognizedReport ? result() : nil
     }
 }

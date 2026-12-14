@@ -95,18 +95,37 @@ enum UsageChecks {
             let almost = MenuQuotaGroup(agent: .codex, quotas: [sample(10080, 99.9, 300)], now: now, cached: false, language: lang)
             try expect(almost.rows.first?.percentage == "<" + lang.percent(1) && data.rows.last?.percentage == lang.percent(0),
                        "distinguish a fraction of remaining quota from exhaustion")
-            try expect(data.rows.map(\.id) == [300, 10080, 43200] && data.rows.map(\.fraction) == [1, 0.93, 0] &&
+            try expect(data.rows.map(\.id.minutes) == [300, 10080, 43200] && data.rows.map(\.fraction) == [1, 0.93, 0] &&
                        data.rows.last?.countdown == "" && data.rows.first?.countdown == lang.duration(60, compact: true),
                        "keep a real zero, omit unknown resets, and round a final second up to a minute")
-            try expect(short.rows.map(\.id) == [10080] && short.rows[0].lastKnown && short.height < data.height &&
+            try expect(short.rows.map(\.id.minutes) == [10080] && short.rows[0].lastKnown && short.height < data.height &&
                        short.accessibleSummary.contains(lang.percent(93)), "skip expired windows and describe cached readings")
             let ag = MenuQuotaGroup(agent: .antigravity, quotas: [sample(10080, 80, 280_000, group: "Gemini"),
                 sample(300, 20, 70, group: "Other models")], now: now, cached: false, language: lang)
-            try expect(ag.rows.count == 1 && ag.rows[0].label.hasPrefix("Gemini") && ag.plan == nil, "only show Gemini on Antigravity")
+            try expect(ag.rows.count == 1 && ag.rows[0].label.hasPrefix("Gemini") && ag.plan == nil, "skip unrelated models")
+            let claude = [sample(10080, 100, 200_000, group: "Claude + GPT"),
+                          sample(300, 0, nil, group: "Claude + GPT")]
+            let both = MenuQuotaGroup(agent: .antigravity, quotas: [sample(10080, 22, 300_000, group: "Gemini"),
+                sample(300, 8, 5580, group: "Gemini")], now: now, cached: false, language: lang,
+                antigravityPlan: "AI Pro", claudeQuotas: claude)
+            try expect(both.rows.map(\.id.model) == ["Gemini", "Gemini", "Claude", "Claude"] &&
+                       both.rows.map(\.id.minutes) == [300, 10080, 300, 10080] && Set(both.rows.map(\.id)).count == 4 &&
+                       both.rows.map(\.fraction) == [0.92, 0.78, 1, 0] && both.plan == "AI Pro",
+                       "each model needs its own identity and value even when periods match")
+            try expect(both.rows[2].label == "Claude · " + lang.text("5h") && both.rows[2].countdown.isEmpty &&
+                       both.rows[3].label == "Claude · " + lang.text("7d") && !both.rows[3].countdown.isEmpty &&
+                       both.accessibleSummary.contains("Claude + GPT"), "keep the shared pool name and only reported countdowns")
+            let partial = MenuQuotaGroup(agent: .antigravity, quotas: [], now: now, cached: true, language: lang,
+                claudeQuotas: [sample(300, 92, 0, group: "Claude"), claude[0]])
+            try expect(partial.rows.count == 1 && partial.rows[0].id.minutes == 10080 && partial.rows[0].lastKnown,
+                       "an expired Claude window must not hide another active period")
+            let isolated = MenuQuotaGroup(agent: .codex, quotas: [weekly], now: now, cached: false, language: lang,
+                                          claudeQuotas: claude)
+            try expect(isolated.rows.count == 1 && isolated.rows[0].fraction == 0.93, "keep Antigravity out of Codex")
             let empty = MenuQuotaGroup(agent: .codex, quotas: [expired], now: now, cached: false, language: lang)
             try expect(empty.rows.isEmpty && empty.accessibleSummary.contains(lang.text("Usage unavailable")),
                        "absent quota is different from 0% remaining")
-            for group in [empty, short, data, ag] {
+            for group in [empty, short, data, ag, both, partial] {
                 let view = MenuQuotaCard(data: group, tint: .blue, action: {}).frame(width: MenuQuotaGroup.width)
                 try expect(NSHostingView(rootView: view).fittingSize.height == group.height, "menu group clipped in \(lang)")
             }
@@ -122,45 +141,63 @@ enum UsageChecks {
         let now = Date()
         let week = Quota(minutes: 10080, usedPercent: 25, resets: now.addingTimeInterval(3600),
                          observed: now, group: "Gemini", source: "Antigravity CLI")
-        func menuPlan() -> String? {
+        func menuData() -> MenuQuotaGroup {
             MenuQuotaGroup(agent: .antigravity, quotas: store.readings(for: .antigravity, at: Date()), now: Date(),
                            cached: store.usesCachedQuota(for: .antigravity), language: .english,
-                           antigravityPlan: store.antigravityMenuPlan).plan
+                           antigravityPlan: store.antigravityMenuPlan, claudeQuotas: store.claudeMenuQuotas)
         }
+        func menuPlan() -> String? { menuData().plan }
         func waitForPlan(_ expected: String) async throws {
             for _ in 0..<100 where menuPlan() != expected { try await Task.sleep(for: .milliseconds(10)) }
             try expect(menuPlan() == expected, "menu did not pick up \(expected)")
         }
-        store.acceptGeminiReport([week], manual: false) { "AI Pro" }
+        let claude = Quota(minutes: 10080, usedPercent: 97, resets: now.addingTimeInterval(7200),
+                           observed: now, group: "Claude + GPT", source: "Antigravity CLI")
+        let report = AntigravityCLI.QuotaReport(gemini: [week], claude: [claude])
+        store.acceptAntigravityReport(.init(gemini: [], claude: [claude]), manual: false) { "AI Pro" }
+        try expect(store.menuAgents == [.antigravity] && store.detectedAgents.isEmpty &&
+                   store.readings(for: .antigravity, at: now).isEmpty && menuData().rows.count == 1,
+                   "Claude-only availability must not create a main window profile")
+        var opened: [Agent?] = []
+        let menu = UsageMenu(store: store) { opened.append($0) }
+        menu.makeMenu().performActionForItem(at: 0)
+        store.acceptAntigravityReport(report, manual: false) { "AI Pro" }
         try await waitForPlan("AI Pro")
+        menu.makeMenu().performActionForItem(at: 0)
+        try expect(opened == [nil, .antigravity], "open Overview when there is no Antigravity profile")
         let saved = defaults.data(forKey: "antigravityGeminiCLIQuota") ?? Data()
-        try expect(!saved.isEmpty && !String(decoding: saved, as: UTF8.self).contains("AI Pro"),
-                   "do not save plan labels with the quota")
-        store.acceptGeminiReport([week], manual: false) { fatalError("unnecessary lookup for unchanged quota") }
+        let restored = try JSONDecoder().decode([Quota].self, from: saved)
+        try expect(restored == [week] && !String(decoding: saved, as: UTF8.self).contains("AI Pro") &&
+                   store.readings(for: .antigravity, at: now) == [week] && menuData().rows.count == 2,
+                   "only the menu can see Claude, the Gemini cache must be unchanged")
+        store.acceptAntigravityReport(report, manual: false) { fatalError("unnecessary lookup for unchanged quota") }
         try expect(menuPlan() == "AI Pro", "unchanged live readings should keep the label")
-        store.acceptGeminiReport([week], manual: true) { "AI Ultra" }
+        store.acceptAntigravityReport(report, manual: true) { "AI Ultra" }
         try await waitForPlan("AI Ultra")
-        store.acceptGeminiReport(nil, manual: false) { fatalError("failed quota lookup cannot start the CLI again") }
-        try expect(menuPlan() == nil && !store.readings(for: .antigravity, at: Date()).isEmpty,
+        store.acceptAntigravityReport(nil, manual: false) { fatalError("failed quota lookup cannot start the CLI again") }
+        try expect(menuPlan() == nil && menuData().rows.count == 2 && menuData().rows.allSatisfy(\.lastKnown) &&
+                   store.readings(for: .antigravity, at: Date()) == [week],
                    "a failed refresh hides the account label but retains the last reading")
         let blocked = DispatchSemaphore(value: 0)
         defer { blocked.signal() }
-        store.acceptGeminiReport([week], manual: true) {
+        store.acceptAntigravityReport(report, manual: true) {
             _ = blocked.wait(timeout: .now() + 2)
             return "AI Pro"
         }
         var explicit = week
         explicit.planName = "AI Plus"
-        store.acceptGeminiReport([explicit], manual: false) { fatalError("explicit tier is sufficient") }
+        store.acceptAntigravityReport(.init(gemini: [explicit], claude: []), manual: false) { fatalError("explicit tier is sufficient") }
         blocked.signal()
         try await Task.sleep(for: .milliseconds(30))
-        try expect(menuPlan() == "AI Plus" && store.antigravityMenuPlan == nil, "a late result replaced a newer account")
-        store.acceptGeminiReport([], manual: false) { fatalError("no Gemini quota to label") }
+        try expect(menuPlan() == "AI Plus" && store.antigravityMenuPlan == nil && store.claudeMenuQuotas.isEmpty,
+                   "a new account should replace all previous windows and ignore late results")
+        store.acceptAntigravityReport(.init(gemini: [], claude: []), manual: false) { fatalError("no quota to label") }
         try expect(menuPlan() == nil, "an empty report displayed a plan")
-        store.acceptGeminiReport([week], manual: false) { "Free" }
+        store.acceptAntigravityReport(report, manual: false) { "Free" }
         try await waitForPlan("Free")
         store.workspace.disabledAgents = Set(Agent.allCases)
-        try expect(store.antigravityMenuPlan == nil && menuPlan() == nil, "disabling an agent retained a plan")
+        try expect(store.antigravityMenuPlan == nil && menuPlan() == nil && store.claudeMenuQuotas.isEmpty &&
+                   store.menuAgents.isEmpty, "disabling an agent retained menu data")
     }
 
     @MainActor

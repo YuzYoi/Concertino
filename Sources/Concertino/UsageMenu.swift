@@ -45,7 +45,7 @@ final class UsageMenu: NSObject {
         let menu = NSMenu(title: "Concertino")
         menu.autoenablesItems = false
         let lang = store.language
-        let agents = store.detectedAgents
+        let agents = store.menuAgents
         for agent in agents {
             let item = NSMenuItem(title: agent.name, action: #selector(openAgent(_:)), keyEquivalent: "")
             item.target = self
@@ -59,7 +59,7 @@ final class UsageMenu: NSObject {
                 }
             }) { [weak self, weak menu] in
                 menu?.cancelTracking()
-                self?.open(agent)
+                self?.openProfile(agent)
             }
             let data = content.snapshot(at: Date())
             let view = NSHostingView(rootView: content)
@@ -92,7 +92,14 @@ final class UsageMenu: NSObject {
         return menu
     }
 
-    @objc private func openAgent(_ item: NSMenuItem) { open((item.representedObject as? String).flatMap(Agent.init(rawValue:))) }
+    private func openProfile(_ agent: Agent) {
+        // A Claude quota alone does not create an Antigravity profile.
+        open(store.detectedAgents.contains(agent) ? agent : nil)
+    }
+
+    @objc private func openAgent(_ item: NSMenuItem) {
+        if let name = item.representedObject as? String, let agent = Agent(rawValue: name) { openProfile(agent) }
+    }
     @objc private func openWindow() { open(nil) }
     @objc private func refresh(_ item: NSMenuItem) {
         if let agents = item.representedObject as? [Agent] { store.refreshMenuQuotas(agents) }
@@ -115,8 +122,9 @@ struct MenuFooter: View {
         HStack(spacing: 4) {
             Button(action: open) {
                 Text(title).lineLimit(1).padding(.horizontal, 10)
-                    .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                    .frame(minHeight: 30)
                     .background(Color.primary.opacity(hoverOpen ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 8))
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }
             .onHover { hoverOpen = $0 }
@@ -147,7 +155,11 @@ struct MenuFooter: View {
 
 struct MenuQuotaGroup: Equatable {
     struct Row: Equatable, Identifiable {
-        let id: Int
+        struct ID: Hashable {
+            let model: String
+            let minutes: Int
+        }
+        let id: ID
         let label: String
         let countdown: String
         let fraction: Double
@@ -168,34 +180,46 @@ struct MenuQuotaGroup: Equatable {
             .filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
-    init(agent: Agent, quotas: [Quota], now: Date, cached: Bool, language: AppLanguage, antigravityPlan: String? = nil) {
+    init(agent: Agent, quotas: [Quota], now: Date, cached: Bool, language: AppLanguage,
+         antigravityPlan: String? = nil, claudeQuotas: [Quota] = []) {
         self.agent = agent
         self.language = language
         let periods = agent == .codex ? [300, 10080, 43200] : [300, 10080]
-        let current = quotas.filter { quota in
-            periods.contains(quota.minutes) && quota.observed <= now && !quota.hasEnded(at: now) && (0...100).contains(quota.usedPercent) &&
-                (agent == .codex || Quota.isGeminiGroup(quota.group))
+        func current(_ quota: Quota) -> Bool {
+            periods.contains(quota.minutes) && quota.observed <= now && !quota.hasEnded(at: now) && (0...100).contains(quota.usedPercent)
         }
-        let latest = current.max(by: { $0.observed < $1.observed })
+        let groups: [(model: String, readings: [Quota])]
         if agent == .antigravity {
+            let gemini = quotas.filter { Quota.isGeminiGroup($0.group) && current($0) }
+            let claude = claudeQuotas.filter(current)
+            groups = [("Gemini", gemini), ("Claude", claude)]
+            let latest = (gemini + claude).max(by: { $0.observed < $1.observed })
             plan = cached || latest == nil ? nil : latest?.planName ?? antigravityPlan
         } else {
-            plan = latest?.planName
+            let codex = quotas.filter(current)
+            groups = [("", codex)]
+            plan = codex.max(by: { $0.observed < $1.observed })?.planName
         }
-        rows = periods.compactMap { minutes -> Row? in
-            guard let q = current.filter({ $0.minutes == minutes }).max(by: { $0.observed < $1.observed }) else { return nil }
-            let period = language.text(minutes == 300 ? "5h" : minutes == 10080 ? "7d" : "30d")
-            let label = agent == .antigravity ? "Gemini · " + period : period
+        func row(_ q: Quota, model: String) -> Row {
+            let period = language.text(q.minutes == 300 ? "5h" : q.minutes == 10080 ? "7d" : "30d")
+            let label = model.isEmpty ? period : model + " · " + period
             let percentage = q.remainingPercent > 0 && q.remainingPercent < 1
                 ? "<" + language.percent(1) : language.percent(q.remainingPercent)
             let stale = q.isLastKnown(at: now, cached: cached)
             let countdown = Self.countdown(to: q.resets, now: now, language: language)
-            var details = [label, language.text("%@ left", percentage)]
+            let fullLabel = model.isEmpty ? period : q.displayGroup + " · " + period
+            var details = [fullLabel, language.text("%@ left", percentage)]
             if let reset = q.resets, !countdown.isEmpty { details.append(language.text("Resets %@", language.timestamp(reset))) }
             if stale { details.append(language.text("Last recorded %@", language.timestamp(q.observed))) }
-            return Row(id: minutes, label: label, countdown: countdown,
+            return Row(id: .init(model: model, minutes: q.minutes), label: label, countdown: countdown,
                        fraction: q.remainingPercent / 100, percentage: percentage,
                        lastKnown: stale, details: details.joined(separator: ", "))
+        }
+        rows = groups.flatMap { group in
+            periods.compactMap { minutes in
+                group.readings.filter { $0.minutes == minutes }.max { $0.observed < $1.observed }
+                    .map { row($0, model: group.model) }
+            }
         }
     }
 
@@ -218,7 +242,8 @@ private struct LiveMenuGroup: View {
 
     func snapshot(at now: Date) -> MenuQuotaGroup {
         MenuQuotaGroup(agent: agent, quotas: store.readings(for: agent, at: now), now: now,
-                       cached: store.usesCachedQuota(for: agent), language: store.language, antigravityPlan: store.antigravityMenuPlan)
+                       cached: store.usesCachedQuota(for: agent), language: store.language,
+                       antigravityPlan: store.antigravityMenuPlan, claudeQuotas: store.claudeMenuQuotas)
     }
 
     var body: some View {

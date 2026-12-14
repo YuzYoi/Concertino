@@ -1794,7 +1794,7 @@ private enum LibraryChecks {
         let references = try SessionLinks.references(for: cliSession.link.absoluteString, in: defaults)
         try check(references.isEmpty && SessionLinks.pairs(in: defaults) == [keptPair], "unlinking an offline partner clears its reference only")
         let spacedUsage = AntigravityCLI.readings(from: "Gemini Models\tFive Hour Limit Remaining\t75 %\t2026-12-06T08:50:49Z\n", observed: Date())
-        try check(spacedUsage?.first?.usedPercent == 25, "Antigravity CLI percentage parser trims spaces before percent")
+        try check(spacedUsage?.gemini.first?.usedPercent == 25, "Antigravity CLI percentage parser trims spaces before percent")
     }
 
     static func codexTranscriptKeyOrder() throws {
@@ -2057,34 +2057,55 @@ private enum LibraryChecks {
         Gemini Models\tFive Hour Limit Remaining\t100%\t2026-11-29T11:34:23.123Z
         """
         let cli = AntigravityCLI.readings(from: mixed, observed: observed)
-        try check(cli?.map(\.remainingPercent) == [100, 73] && cli?.map(\.minutes) == [300, 10080] &&
-                  cli?.allSatisfy { $0.group == "Gemini" && $0.resets != nil && $0.observed == observed } == true,
+        try check(cli?.gemini.map(\.remainingPercent) == [100, 73] && cli?.gemini.map(\.minutes) == [300, 10080] &&
+                  cli?.gemini.allSatisfy { $0.group == "Gemini" && $0.resets != nil && $0.observed == observed } == true,
                   "read the Gemini CLI windows with their remaining percentages and reset times")
+        try check(cli?.claude.map(\.remainingPercent) == [3] && cli?.claude.first?.resets == nil &&
+                  cli?.claude.first?.group == "Claude + GPT", "a shared pool has its own weekly quota and reset")
         try check(AntigravityCLI.readings(from: "Sign in to continue", observed: observed) == nil &&
                   AntigravityCLI.readings(from: "Gemini\tWeekly Limit Remaining\t101%", observed: observed) == nil,
                   "an unsuccessful quota query leaves the saved reading intact")
-        try check(AntigravityCLI.readings(from: "Claude and GPT models\tWeekly Limit Remaining\t12%", observed: observed) == [],
+        try check(AntigravityCLI.readings(from: "Claude and GPT models\tWeekly Limit Remaining\t12%", observed: observed)?.gemini == [],
                   "a valid report with no Gemini window replaces the previous report")
-        try check(AntigravityCLI.readings(from: "gemini\tWeekly Limit Remaining\t0%", observed: observed)?.map(\.remainingPercent) == [0],
+        try check(AntigravityCLI.readings(from: "gemini\tWeekly Limit Remaining\t0%", observed: observed)?.gemini.map(\.remainingPercent) == [0],
                   "a partial Gemini report preserves a real zero")
         let report = """
         {"command":{"data":{"description":"Your individual tier","groups":[
           {"name":"Other models","buckets":[{"window":"5h","remaining_fraction":0.40}]},
+          {"name":"Claude and GPT models","buckets":[
+            {"window":"weekly","remaining_fraction":0.34,"reset_time":"2026-12-18T17:12:03Z"},
+            {"window":"5h","remaining_fraction":1}]},
           {"name":"Gemini Models","buckets":[
             {"window":"weekly","remaining_fraction":0,"reset_time":"2026-12-15T18:40:00.627Z"},
             {"window":"5h","remaining_fraction":0.85,"reset_time":"2026-12-15T14:00:00Z"}]}
         ]}}}
         """
         let structured = AntigravityCLI.readings(from: report, observed: observed)
-        try check(structured?.map(\.remainingPercent) == [85, 0] &&
-                  structured?.allSatisfy { $0.planName == nil && $0.resets != nil && $0.group == "Gemini" } == true,
+        try check(structured?.gemini.map(\.remainingPercent) == [85, 0] &&
+                  structured?.gemini.allSatisfy { $0.planName == nil && $0.resets != nil && $0.group == "Gemini" } == true,
                   "structured readings use fractions and machine window names without inferring a tier")
+        try check(structured?.claude.map(\.minutes) == [300, 10080] && structured?.claude.map(\.remainingPercent) == [100, 34] &&
+                  structured?.claude.first?.resets == nil && structured?.claude.last?.resets != nil &&
+                  structured?.claude.last?.resets != structured?.gemini.last?.resets, "independent Claude periods and reset dates")
+        for value in ["1.2", "-1", "null", #""invalid""#] {
+            let damaged = report.replacingOccurrences(of: "0.34", with: value)
+            let parsed = AntigravityCLI.readings(from: damaged, observed: observed)
+            try check(parsed?.gemini == structured?.gemini && parsed?.claude.map(\.minutes) == [300],
+                      "a bad optional quota must not erase valid readings")
+        }
+        let invalid = #"{"command":{"data":{"groups":[{"name":"Claude","buckets":[{"window":"5h","remaining_fraction":8}]}]}}}"#
+        try check(AntigravityCLI.readings(from: invalid, observed: observed) == nil,
+                  "an invalid report must not replace the last good readings")
+        let separate = mixed + "\nClaude Models\tFive Hour Limit Remaining\t0%\nGPT Models\tWeekly Limit Remaining\t75%"
+        let dedicated = AntigravityCLI.readings(from: separate, observed: observed)
+        try check(dedicated?.claude.map(\.remainingPercent) == [0] && dedicated?.claude.first?.group == "Claude",
+                  "do not fill gaps in dedicated Claude quota with another pool")
         let explicit = report.replacingOccurrences(of: #""description":"Your individual tier""#, with: #""plan_name":"Google AI Pro""#)
-        try check(AntigravityCLI.readings(from: explicit, observed: observed)?.first?.planName == "AI Pro" &&
+        try check(AntigravityCLI.readings(from: explicit, observed: observed)?.gemini.first?.planName == "AI Pro" &&
                   AntigravityCLI.readings(from: report.replacingOccurrences(of: "0.85", with: "85"), observed: observed) == nil,
                   "an explicit plan is distinct from a model and invalid fractions never replace the saved data")
         let tier = explicit.replacingOccurrences(of: "plan_name", with: "plan_tier")
-        try check(AntigravityCLI.readings(from: tier, observed: observed)?.first?.planName == "AI Pro",
+        try check(AntigravityCLI.readings(from: tier, observed: observed)?.gemini.first?.planName == "AI Pro",
                   "accept a tier when reported by the CLI")
         let unknown = tier.replacingOccurrences(of: #""Google AI Pro""#, with: #"{"type":"other"}"#)
         try check(AntigravityCLI.readings(from: unknown, observed: observed) == structured,
@@ -2103,7 +2124,7 @@ private enum LibraryChecks {
                   startup(account + " (Google AI Pro") == nil && startup(account + " (Private account)") == nil,
                   "do not label models, upsell text, partial screen updates or unknown plans")
         let legacy = #"{"response":"Gemini\tWeekly Limit Remaining\t72%"}"#
-        try check(AntigravityCLI.readings(from: legacy, observed: observed)?.first?.remainingPercent == 72,
+        try check(AntigravityCLI.readings(from: legacy, observed: observed)?.gemini.first?.remainingPercent == 72,
                   "use the tabular response when a CLI envelope lacks structured groups")
         let reset = observed.addingTimeInterval(60)
         let weekly = Quota(minutes: 10080, usedPercent: 70, resets: reset, observed: observed, group: "Gemini", source: "Antigravity CLI")
@@ -2543,6 +2564,7 @@ private enum LibraryChecks {
             try opener.run()
         } catch {
             print("Gemini Models\tWeekly Limit Remaining\t61%")
+            print("Claude and GPT models\tWeekly Limit Remaining\t45%")
             return
         }
         opener.waitUntilExit()
@@ -2571,7 +2593,8 @@ private enum LibraryChecks {
             }
             let runner = URL(fileURLWithPath: CommandLine.arguments[0])
             let quotas = AntigravityCLI.fetch(using: runner)
-            try check(quotas?.map(\.remainingPercent) == [61], "read quota while blocking the browser launcher")
+            try check(quotas?.gemini.map(\.remainingPercent) == [61] && quotas?.claude.map(\.remainingPercent) == [45],
+                      "read both quotas in the same call while blocking the browser launcher")
             do {
                 let fm = FileManager.default
                 let directory = URL(fileURLWithPath: "/tmp").appendingPathComponent(UUID().uuidString)
@@ -2587,7 +2610,7 @@ private enum LibraryChecks {
                 try check(AntigravityCLI.fetchPlan(using: cli, home: directory, timeout: 0.25) == nil &&
                           start.duration(to: .now) < .seconds(3), "stop instead of answering an interactive question")
                 let report = AntigravityCLI.fetch(using: cli)
-                try check(report?.map(\.remainingPercent) == [61], "read quota through the /tmp alias without allowing URL launches")
+                try check(report?.gemini.map(\.remainingPercent) == [61], "read quota through the /tmp alias without allowing URL launches")
             }
             try await LibraryChecks.network()
             try await LibraryChecks.networkRecovery()
