@@ -3,7 +3,7 @@ import SwiftUI
 import ConcertinoCore
 
 enum Route: Hashable {
-    case overview, appActivity, insights
+    case overview, insights
     case profile(Agent)
     case project(String)
     case chats
@@ -12,7 +12,6 @@ enum Route: Hashable {
     var sectionTitle: String {
         switch self {
         case .overview: "Overview"
-        case .appActivity: "Time"
         case .insights: "Insights"
         case .profile: "Usage"
         case .project: "Projects"
@@ -72,7 +71,21 @@ final class AppStore: ObservableObject {
     private var lists: [ListKey: CachedList] = [:]
     private var lastSearch: (query: String, locale: Locale, rows: [Session])?
     @Published var route: Route? = .overview
-    @Published var insightTab: InsightTab = .timeline
+    @Published private var selectedInsightTab: InsightTab?
+    var insightTabs: [InsightTab] {
+        var tabs: [InsightTab] = [.timeline]
+        if !workspace.recordedApps.isEmpty { tabs.append(.time) }
+        if !detectedAgents.isEmpty { tabs.append(.weekly) }
+        return tabs
+    }
+    var insightTab: InsightTab {
+        get {
+            if let selectedInsightTab, insightTabs.contains(selectedInsightTab) { return selectedInsightTab }
+            // A Mac with app tracking alone should open its chart, not an empty work history.
+            return detectedAgents.isEmpty && !workspace.recordedApps.isEmpty ? .time : .timeline
+        }
+        set { selectedInsightTab = newValue }
+    }
     @Published var insightDay: Date?
     @Published var insightProject: UsageProject?
     @Published var insightFilter: TimelineFilter = .all
@@ -135,9 +148,8 @@ final class AppStore: ObservableObject {
             workspace.save(in: defaults)
             if workspace.recordedApps != oldValue.recordedApps {
                 appActivity.configure(workspace.recordedApps)
-                if workspace.recordedApps.isEmpty {
-                    routeHistory.removeAll { $0 == .appActivity }
-                    if route == .appActivity { setRoute(.overview) }
+                if workspace.recordedApps.isEmpty, selectedInsightTab == .time {
+                    selectedInsightTab = nil
                 }
             }
             if workspace.disabledAgents != oldValue.disabledAgents { changeSources() }
@@ -278,7 +290,7 @@ final class AppStore: ObservableObject {
             lastQuotaAttempt = nil
             lastQuotaSuccess = nil
         }
-        if !trail.isEmpty || route == .chats || route == .insights { setRoute(.overview) }
+        if !trail.isEmpty || route == .chats || (route == .insights && insightTab != .time) { setRoute(.overview) }
         if case .profile(let agent) = route, workspace.disabledAgents.contains(agent) { setRoute(.overview) }
         if case .project = route { setRoute(.overview) }
         routeHistory.removeAll()

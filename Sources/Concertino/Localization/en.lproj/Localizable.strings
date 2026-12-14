@@ -594,11 +594,9 @@
 "Previous 7 days" = "Previous 7 days";
 "Sessions per day" = "Sessions per day";
 "%@/%@ days" = "%@/%@ days";
-"Recent work" = "Recent work";
 "All events" = "All events";
 "All" = "All";
 "No events match this filter." = "No events match this filter.";
-"No recent work to show" = "No recent work to show";
 "All projects" = "All projects";
 "Collapse" = "Collapse";
 "Expand" = "Expand";

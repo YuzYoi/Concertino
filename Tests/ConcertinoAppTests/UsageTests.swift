@@ -107,14 +107,46 @@ enum UsageChecks {
         preferences.recordedApps = [.chatGPT]
         preferences.save(in: defaults)
         let tracked = AppStore(defaults: defaults, localIndex: LocalIndex())
+        try expect(tracked.insightTabs == [.timeline, .time] && tracked.insightTab == .time,
+                   "A time-only workspace opens the chart first and keeps the network timeline available")
         tracked.openProductPage(.settings)
         var timeOpened = 0
         let timeMenu = UsageMenu(store: tracked) { timeOpened += 1 }
         let timePopup = timeMenu.makeMenu()
         let timeFooter = timePopup.items.compactMap { $0.view as? NSHostingView<MenuFooter> }.first
         timeFooter?.rootView.open(.time)
-        try expect(timeOpened == 1 && tracked.productPage == nil && tracked.route == .appActivity,
-                   "Time opens the activity page directly for opted-in users")
+        try expect(timeOpened == 1 && tracked.productPage == nil && tracked.route == .insights &&
+                   tracked.insightTab == .time && tracked.backLeadsToOverview && tracked.keepsWorkOverview,
+                   "Time opens its Insights tab while preserving Overview for Back")
+        timeFooter?.rootView.open(.timeline)
+        try expect(tracked.insightTab == .timeline && tracked.routeHistory == [.overview],
+                   "A menu shortcut within Insights must not erase the return path")
+        tracked.back()
+        try expect(tracked.route == .overview && !tracked.canGoBack, "Switching tabs must not add a navigation step")
+        tracked.library.profiles[.codex] = profile
+        tracked.insightDay = now
+        tracked.insightProject = .chats
+        tracked.insightFilter = .handoffs
+        tracked.insightTab = .weekly
+        tracked.openAppTime()
+        try expect(tracked.insightTabs == [.timeline, .time, .weekly] && tracked.insightTab == .time &&
+                   tracked.route == .insights && tracked.backLeadsToOverview && tracked.insightDay == now &&
+                   tracked.insightProject == .chats && tracked.insightFilter == .handoffs,
+                   "The Time card must preserve the work filters and open Time even after a weekly review")
+        tracked.workspace.recordedApps = []
+        tracked.applyLayout(tracked.layout(hasServers: false))
+        try expect(tracked.insightTabs == [.timeline, .weekly] && tracked.insightTab == .timeline &&
+                   tracked.route == .insights && tracked.routeHistory == [.overview] && !tracked.appActivity.observing,
+                   "Disabling the last time source must leave the working timeline and Back intact")
+        let boundaries: [(TimeInterval, String)] = [
+            (-1, ""), (0, ""), (1, "1m"), (59 * 60, "59m"), (3600, "1h"),
+            (3601, "1h 1m"), (86_340, "23h 59m"), (86_400, "1d"), (2 * 86_400 + 3599, "2d 1h"),
+            (367 * 86_400, "")
+        ]
+        for (seconds, expected) in boundaries {
+            try expect(MenuQuotaGroup.countdown(to: now.addingTimeInterval(seconds), now: now) == expected,
+                       "Unexpected compact quota countdown at \(seconds) seconds")
+        }
         let width = popup.size.width
         try expect(width >= MenuQuotaGroup.width, "measure the entire native menu before placing it")
         for x in [0.0, -1920.0, 1440.0] {
@@ -145,8 +177,16 @@ enum UsageChecks {
             try expect(almost.rows.first?.percentage == "<" + lang.percent(1) && data.rows.last?.percentage == lang.percent(0),
                        "distinguish a fraction of remaining quota from exhaustion")
             try expect(data.rows.map(\.id.minutes) == [300, 10080, 43200] && data.rows.map(\.fraction) == [1, 0.93, 0] &&
-                       data.rows.last?.countdown == "" && data.rows.first?.countdown == lang.duration(60, compact: true),
+                       data.rows.map(\.countdown) == ["1m", "2d 12h", ""],
                        "keep a real zero, omit unknown resets, and round a final second up to a minute")
+            let resets = MenuQuotaGroup(agent: .antigravity, quotas: [
+                sample(300, 0, 17_940, group: "Gemini"), sample(10080, 10, 486_000, group: "Gemini")
+            ], now: now, cached: true, language: lang, claudeQuotas: [
+                sample(300, 0, 18_000, group: "Claude"), sample(10080, 10, 86_400, group: "Claude")
+            ])
+            try expect(resets.rows.map(\.countdown) == ["4h 59m", "5d 15h", "5h", "1d"] &&
+                       resets.rows[0].details.contains(lang.text("Resets %@", lang.timestamp(now.addingTimeInterval(17_940)))),
+                       "Compact menu countdowns and localized reset times must coexist in \(lang)")
             try expect(short.rows.map(\.id.minutes) == [10080] && short.rows[0].lastKnown && short.height < data.height &&
                        short.accessibleSummary.contains(lang.percent(93)), "skip expired windows and describe cached readings")
             let ag = MenuQuotaGroup(agent: .antigravity, quotas: [sample(10080, 80, 280_000, group: "Gemini"),

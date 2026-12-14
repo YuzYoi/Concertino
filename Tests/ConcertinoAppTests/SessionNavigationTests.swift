@@ -59,12 +59,12 @@ import AppKit
                    && LibraryView.Page.root(.profile(.antigravity)).quotaAgents == [.antigravity]
                    && LibraryView.Page.root(route).quotaAgents.isEmpty
                    && LibraryView.Page.root(.chats).quotaAgents.isEmpty
-                   && LibraryView.Page.root(.appActivity).quotaAgents.isEmpty
+                   && LibraryView.Page.root(.insights).quotaAgents.isEmpty
                    && LibraryView.Page.session(other.id, depth: 1).quotaAgents.isEmpty,
                    "Refreshing the current page would trigger an unrelated quota query")
 
-        try expect(Route.appActivity.sectionTitle == "Time" && Route.profile(.codex).sectionTitle == "Usage"
-                   && Route.overview.sectionTitle == "Overview", "Time inherited the usage heading")
+        try expect(Route.insights.sectionTitle == "Insights" && Route.profile(.codex).sectionTitle == "Usage"
+                   && Route.overview.sectionTitle == "Overview", "Insights inherited the usage heading")
         try expect(ProductInfo.allCases == [.about, .updates, .changes, .licenses, .settings],
                    "The application menu changed order")
         try expect(ProductInfo.about.panelTitle == "About" && ProductInfo.about.rawValue == "About Concertino",

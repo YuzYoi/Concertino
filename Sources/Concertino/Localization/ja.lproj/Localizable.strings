@@ -594,11 +594,9 @@
 "Previous 7 days" = "前の7日間";
 "Sessions per day" = "日ごとのセッション";
 "%@/%@ days" = "%@/%@ 日";
-"Recent work" = "最近の作業";
 "All events" = "すべてのイベント";
 "All" = "すべて";
 "No events match this filter." = "該当するイベントはありません。";
-"No recent work to show" = "最近の作業記録はありません";
 "All projects" = "すべてのプロジェクト";
 "Collapse" = "折りたたむ";
 "Expand" = "展開";

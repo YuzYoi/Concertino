@@ -73,7 +73,6 @@ struct UsageOverview: View {
                                 for agent in request.agents { store.loadActivity(for: agent) }
                             }
                     }
-                    if shows(.insights) { InsightsPreview() }
                     if shows(.linked) { pairedSessionsBento }
                 }
             }

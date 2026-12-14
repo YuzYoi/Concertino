@@ -60,8 +60,6 @@ enum InsightChecks {
         try expect(pending.dates == ready.dates && pending.agents == ready.agents &&
                    pending.byDay.isEmpty && pending.outcomes.isEmpty,
                    "The first frame must use the same week as the results without inventing entries")
-        try recentWork(first, other, chat, now: now, calendar: calendar)
-        try expect(InsightTab.allCases == [.timeline, .weekly], "Projects is a filter, not a third report")
         try expect(report.dates.first == offset(-6) && report.dates.last == today && report.byDay[lastWeek] == nil,
                    "The week must end today and respect local calendar days")
         try expect(report.byDay[fallback]?.count == 2, "Repeated local hours must not merge")
@@ -131,8 +129,9 @@ enum InsightChecks {
         try expect(store.recentInsights == nil && store.libraryRevision != revision,
                    "A rescan must invalidate old excerpts even at the same timestamp")
         let layout = store.layout(hasServers: false)
-        try expect(layout.shows(.insights, on: .sidebar) && !layout.shows(.insights, on: .overview),
-                   "Insights should leave Overview unchanged by default")
+        try expect(layout.shows(.insights, on: .sidebar) && !layout.shows(.insights, on: .overview)
+                   && store.insightTabs == [.timeline, .weekly],
+                   "An untracked workspace keeps the timeline and review with projects as a filter")
         store.select(.overview)
         store.libraryVisible = true
         try expect(store.isShowing(.overview) && !store.keepsWorkOverview, "Overview must be active at the root")
@@ -146,7 +145,7 @@ enum InsightChecks {
         store.openWorkTimeline()
         try expect(store.route == .insights && store.insightTab == .timeline && store.insightFilter == .all &&
                    store.insightProject == nil && store.insightDay == nil,
-                   "Recent work opens the complete timeline even after viewing a filtered review")
+                   "The menu opens the complete timeline even after viewing a filtered review")
         try expect(store.keepsWorkOverview && store.backLeadsToOverview && store.isShowing(.insights) && !store.isShowing(.overview),
                    "Pause Overview without discarding it under the timeline")
         store.openInLibrary(first.id, rememberRoute: true)
@@ -166,7 +165,7 @@ enum InsightChecks {
         store.back()
         try expect(store.trail.last == first.id && store.backLeadsToOverview, "Restore the direct work route")
         store.back()
-        try expect(store.trail.isEmpty && store.route == .overview, "A conversation opened from Recent work returns to Overview")
+        try expect(store.trail.isEmpty && store.route == .overview, "An Overview conversation returns to Overview")
         store.openWorkTimeline()
         store.select(.insights)
         try expect(!store.keepsWorkOverview && !store.canGoBack && !store.isShowing(.overview),
@@ -182,7 +181,8 @@ enum InsightChecks {
         store.applyLayout(store.layout(hasServers: false))
         try expect(!store.routeHistory.contains(.insights), "A hidden route must not strand the back button")
         store.workspace.set(.insights, on: .overview, visible: true)
-        try expect(store.layout(hasServers: false).hasEntry(for: .insights), "Overview should be an independent entry")
+        try expect(!store.layout(hasServers: false).hasEntry(for: .insights),
+                   "The retired work preview must not provide a hidden route")
     }
 
     @MainActor private static func networkPrivacy(_ defaults: UserDefaults, now: Date) throws {
@@ -258,50 +258,6 @@ enum InsightChecks {
                        "Linked Markdown must include all four results of only the chosen project and escape markup")
             try expect(report.weeklyMarkdown(matching: .chats, in: lang) == nil, "Empty filters must not copy unrelated content")
         }
-    }
-
-    private static func recentWork(_ first: Session, _ other: Session, _ chat: Session,
-                                   now: Date, calendar: Calendar) throws {
-        let start = TokenActivity.lastSevenDays(through: now, calendar: calendar)[0]
-        func sample(_ title: String, at date: Date) -> Session {
-            Session(agent: .codex, uuid: UUID().uuidString.lowercased(), title: title, roots: first.roots, updated: date,
-                    archived: false, isChild: false, isSideChat: false, projectID: nil, sourceFile: first.sourceFile)
-        }
-        let placeholder = sample("Update", at: now)
-        let untitled = sample("Update", at: now)
-        let named = sample("Design the export preview", at: now.addingTimeInterval(-60))
-        let earlier = sample("Review navigation", at: start)
-        let old = sample("Draft an outline", at: start.addingTimeInterval(-1))
-        let future = sample("New import", at: now.addingTimeInterval(1))
-        var archived = first
-        archived.archived = true
-        func note(_ session: Session, _ date: Date, _ text: String) -> WorkSummary {
-            WorkSummary(sessionID: session.id, date: date, topic: "Preview", summary: text, status: .completed)
-        }
-        let result = note(placeholder, now.addingTimeInterval(-5), "Fixed line wrapping in the export preview.")
-        let notes = [result, note(placeholder, start, "Revised the export preview."),
-                     note(placeholder, future.updated, "Future entry."), note(untitled, old.updated, "Old result."),
-                     note(archived, now, "Private archive."), note(other, now, "Reviewed contrast in dark mode.")]
-        let sessions = [old, other, named, earlier, future, untitled, archived, placeholder]
-        func rows(_ sessions: [Session], _ agents: Set<Agent> = [.codex]) -> [RecentWork] {
-            RecentWork.latest(in: sessions, agents: agents, notes: notes, during: start...now)
-        }
-        let work = rows(sessions)
-        let repeated = sample(named.title, at: named.updated.addingTimeInterval(-1))
-        let privateTitle = sample("Follow up with reader@example.org", at: now)
-        try expect(rows([privateTitle, repeated, named, earlier, named]).map(\.id) == [named.id, earlier.id],
-                   "Skip private titles and repeated subjects while looking for a second record")
-        try expect(work.map(\.id) == [placeholder.id, named.id] && work.first?.text == result.summary &&
-                   work.first?.date == result.date && work.last?.text == named.title,
-                   "Prefer the latest in-range note, then a descriptive session title. Show two distinct sessions")
-        try expect(rows(sessions, Set(Agent.allCases)).map(\.id) == [other.id, placeholder.id] &&
-                   rows(sessions, []).isEmpty && rows([untitled, old, future, archived]).isEmpty,
-                   "Never expose disabled, missing, archived, undated or generic activity on Overview")
-        var standalone = sample("Review a chapter", at: now)
-        standalone.isProjectless = true
-        try expect(rows([earlier]).first?.date == start && rows([standalone]).first?.project == .chats &&
-                   rows([chat]).isEmpty,
-                   "Use the timeline’s seven calendar days and retain standalone sessions")
     }
 
     private static func milestones(_ caller: Session, _ recipient: Session, now: Date, calendar: Calendar) throws {
