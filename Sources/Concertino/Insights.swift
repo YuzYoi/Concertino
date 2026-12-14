@@ -2,7 +2,7 @@ import Foundation
 import ConcertinoCore
 
 enum InsightTab: String {
-    case timeline = "Timeline", time = "Time", weekly = "Weekly review"
+    case statistics = "Statistics", timeline = "Timeline", weekly = "Weekly review"
 }
 
 struct InsightEvent: Identifiable, Sendable {

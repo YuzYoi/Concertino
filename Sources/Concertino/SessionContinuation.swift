@@ -76,6 +76,7 @@ enum SessionContinuation: Equatable {
         case .differentProject: "Check Antigravity project"
         case .project(_, let title): title
         case .client(_, .hookIssue(let hook)): hook.issue?.title ?? "Unverified"
+        case .client(_, .antigravityHookIssue(let hook)): hook.issue?.title ?? "Unverified"
         case .client(_, .otherBuild): "Other build"
         case .client: "Check MCP connections"
         }
@@ -96,6 +97,7 @@ enum SessionContinuation: Equatable {
         case .sourceUnknown: "Refresh after Antigravity syncs the session source."
         case .differentProject: "Check that both chats belong to the same Antigravity project."
         case .client(_, .hookIssue(let hook)): hook.issue?.detail
+        case .client(_, .antigravityHookIssue(let hook)): hook.issue?.detail
         case .client: "This project is enabled. Check the connection for each client in Settings → Concertino MCP."
         case .project: "Check the Antigravity connection for this folder."
         default: nil

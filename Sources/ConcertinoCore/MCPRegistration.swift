@@ -10,11 +10,18 @@ public enum CodexHookStatus: Equatable, Sendable {
     case trusted, needsTrust, disabled, missing, unavailable
 }
 
+public enum AntigravityHookStatus: Equatable, Sendable {
+    case ready, missing, disabled, unavailable
+}
+
 public enum ProjectLinkStatus: Equatable, Sendable {
     case connected, waitingForClients, otherBuild(Agent), hookIssue(CodexHookStatus)
+    case antigravityHookIssue(AntigravityHookStatus)
 
-    public init(hook: CodexHookStatus, registeredClients: [Agent: MCPConnection.Activity]) {
+    public init(hook: CodexHookStatus, registeredClients: [Agent: MCPConnection.Activity],
+                antigravityHook: AntigravityHookStatus = .ready) {
         guard hook == .trusted else { self = .hookIssue(hook); return }
+        guard antigravityHook == .ready else { self = .antigravityHookIssue(antigravityHook); return }
         for agent in Agent.allCases {
             if let status = registeredClients[agent], status == .otherBuild || status == .mixed {
                 self = .otherBuild(agent)
@@ -94,7 +101,7 @@ public struct MCPRegistration: Sendable {
         var result = CodexHookStatus.missing
         for hook in hooks {
             guard hook["eventName"] as? String == "userPromptSubmit", hook["handlerType"] as? String == "command",
-                  let command = hook["command"] as? String, matchesCodexHook(command) else { continue }
+                  let command = hook["command"] as? String, matchesHook(command, agent: .codex) else { continue }
             let matcher = hook["matcher"]
             guard let enabled = hook["enabled"] as? Bool, let trust = hook["trustStatus"] as? String,
                   hook["async"] as? Bool == false,
@@ -115,10 +122,33 @@ public struct MCPRegistration: Sendable {
         return result
     }
 
+    var antigravityHookFile: URL { home.appendingPathComponent(".gemini/config/hooks.json") }
+
+    /// Verify the synchronous prompt handler installed by ConfigureSessionHooks.py.
+    /// Neither a project bridge nor a running MCP server proves that this hook exists.
+    public func antigravityHookStatus() -> AntigravityHookStatus {
+        do {
+            let data = try Data(contentsOf: antigravityHookFile)
+            guard let document = try JSONSerialization.jsonObject(with: data) as? Object else { return .unavailable }
+            guard let entry = document["concertino-linked-sessions"] else { return .missing }
+            guard let group = entry as? Object else { return .unavailable }
+            guard let invocation = group["PreInvocation"] else { return .missing }
+            guard let handlers = invocation as? [Object], handlers.count == 1, let handler = handlers.first,
+                  handler["type"] == nil || handler["type"] as? String == "command",
+                  handler["async"] as? Bool != true, let command = handler["command"] as? String,
+                  matchesHook(command, agent: .antigravity) else { return .unavailable }
+            for item in [group, handler] where item["disabled"] as? Bool == true || item["enabled"] as? Bool == false {
+                return .disabled
+            }
+            return .ready
+        } catch CocoaError.fileReadNoSuchFile { return .missing }
+        catch { return .unavailable }
+    }
+
     /// Accept literal shell paths only. Resolve after unquoting because Darwin may
     /// report the same executable as either /var/... or /private/var/....
-    private func matchesCodexHook(_ command: String) -> Bool {
-        let suffix = " --session-hook codex"
+    private func matchesHook(_ command: String, agent: Agent) -> Bool {
+        let suffix = " --session-hook \(agent.rawValue)"
         guard command.hasSuffix(suffix) else { return false }
         let token = String(command.dropLast(suffix.count))
         let path: String

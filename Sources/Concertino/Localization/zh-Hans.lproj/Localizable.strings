@@ -364,7 +364,8 @@
 "Independent review" = "独立复核";
 "Auto" = "自动";
 "Suggest reviews for %@" = "为「%@」主动建议复核";
-"Ask before sending a review to the other agent." = "主动建议复核，确认后再发送。";
+"Suggest a review for regressions or conflicting tests. Send only after approval." = "遇到功能回退或测试结果不一致时建议复核，确认后再发送。";
+"Check the Concertino PreInvocation hook in Antigravity. Use the README to reinstall it for this copy of the app." = "检查 Antigravity 的 Concertino PreInvocation 钩子。可按 README 为当前应用重新安装。";
 "Could not save the handoff setting." = "无法保存协作设置。";
 "Ask %@ to review this task?" = "请 %@ 复核这项任务吗？";
 "This sends the scope below and uses %@’s quota." = "将发送以下内容并使用 %@ 的额度。";
@@ -575,7 +576,8 @@
 "The first request took longer." = "首次请求耗时较长。";
 "The group changed or is unavailable. Reload the routes." = "策略组已变更或不可用，请重新载入线路。";
 "The site returned HTTP %@." = "站点返回 HTTP %@。";
-"Timeline" = "时间轴";
+"Statistics" = "统计数据";
+"Timeline" = "时间线";
 "Uploading" = "上传时";
 "VPN" = "VPN";
 "VPN route" = "VPN 线路";

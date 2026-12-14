@@ -25,6 +25,18 @@ extension CodexHookStatus {
     }
 }
 
+extension AntigravityHookStatus {
+    var issue: (title: String, detail: String)? {
+        let detail = "Check the Concertino PreInvocation hook in Antigravity. Use the README to reinstall it for this copy of the app."
+        switch self {
+        case .ready: return nil
+        case .missing: return ("Hook missing", detail)
+        case .disabled: return ("Hook disabled", detail)
+        case .unavailable: return ("Unverified", detail)
+        }
+    }
+}
+
 private struct MCPClientRow: View {
     let agent: Agent
     @Environment(\.appLanguage) private var lang
@@ -35,6 +47,7 @@ private struct MCPClientRow: View {
     }
     @ViewState private var verifiedFolder: String?
     @ViewState private var hook: CodexHookStatus?
+    @ViewState private var antigravityHook: AntigravityHookStatus?
     @ViewState private var state: MCPRegistrationState?
     @ViewState private var activity = MCPConnection.Activity.inactive
     @ViewState private var configuring = false
@@ -84,6 +97,10 @@ private struct MCPClientRow: View {
             guard verifiedFolder == hookFolder, let hook else { return nil }
             if let issue = hook.issue { return (issue.title, hook == .unavailable ? .secondary : .orange) }
         }
+        if agent == .antigravity, state == .ready {
+            guard let antigravityHook else { return nil }
+            if let issue = antigravityHook.issue { return (issue.title, .orange) }
+        }
         return (transportStatus.title, transportStatus.color)
     }
 
@@ -112,7 +129,8 @@ private struct MCPClientRow: View {
             if let status = connectionStatus {
                 let guide = reconnectGuide
                 let scope = agent == .codex && state == .ready ? lang.text("Hook checked for %@", displayPath(hookFolder)) : nil
-                let hookDetail = scope == nil ? nil : hook.map { lang.text($0.issue?.detail ?? "The Codex prompt hook is enabled and trusted.") }
+                let hookDetail = agent == .antigravity ? antigravityHook?.issue.map { lang.text($0.detail) }
+                    : hook.map { lang.text($0.issue?.detail ?? "The Codex prompt hook is enabled and trusted.") }
                 let transportDetail = transportStatus.map { lang.text($0.detail, agent.name) }
                 let detail = [transportDetail, hookDetail, scope, guide].compactMap { $0 }.joined(separator: "\n\n")
                 let title = lang.text(status.title)
@@ -157,6 +175,9 @@ private struct MCPClientRow: View {
                     state = nil
                     error = reason
                 }
+                if agent == .antigravity, state == .ready {
+                    antigravityHook = await MCPSettingsReader.shared.antigravityHook(recheck: recheck)
+                } else { antigravityHook = nil }
                 if agent == .codex, state == .ready {
                     let folder = hookFolder
                     let result = await CodexHookReader.shared.statuses(for: [folder], recheck: recheck)

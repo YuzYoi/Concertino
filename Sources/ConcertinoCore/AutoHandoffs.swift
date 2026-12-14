@@ -46,7 +46,24 @@ public struct AutoHandoffs: Equatable, Sendable {
         contexts.appendingPathComponent("ReviewOpportunities/\(agent.rawValue)-\(owner).json")
     }
 
-    func opportunity(agent: Agent, owner: String, event: [String: Any], contexts: URL) -> String? {
+    // Resolve the current project and bridge again on both sides of the approval.
+    // Only the Codex transport may be started on demand.
+    private static func available(path: String, setting: Setting) -> Bool {
+        guard let executable = Bundle.main.executableURL,
+              (try? AntigravityWorkflow.connectedDesktopProject(for: path)) == setting.project,
+              MCPRegistration(executable: executable).antigravityHookStatus() == .ready,
+              MCPConnection.activity(.antigravity) == .current else { return false }
+        switch MCPConnection.activity(.codex) {
+        case .otherBuild, .mixed: return false
+        case .inactive, .current: break
+        }
+        do {
+            try DesktopAgentTurn.checkWorker(project: setting.project)
+            return true
+        } catch { return false }
+    }
+
+    func opportunity(agent: Agent, owner: String, event: [String: Any], contexts: URL, enabled: Bool) -> String? {
         let file = Self.file(in: contexts, agent: agent, owner: owner)
         // A change of workspace or a new manual turn supersedes an open question,
         // even if the old folder is still opted in.
@@ -58,12 +75,13 @@ public struct AutoHandoffs: Equatable, Sendable {
             }
             return nil
         }
-        guard !settings.isEmpty else { return clear() }
+        guard enabled, !settings.isEmpty else { return clear() }
         let paths = (agent == .antigravity ? event["workspacePaths"] as? [String] : nil)
             ?? (event["cwd"] as? String).map { [$0] } ?? []
         guard paths.count == 1, let path = canonicalRoot(paths[0]), let setting = settings[path] else { return clear() }
         let prompt = event[agent == .codex ? "prompt" : "lastUserInput"] as? String
-        guard prompt?.hasPrefix(IndependentReview.prefix) != true else { return clear() }
+        guard prompt?.hasPrefix(IndependentReview.prefix) != true,
+              Self.available(path: path, setting: setting) else { return clear() }
         let turn: String
         switch agent {
         case .codex:
@@ -118,7 +136,7 @@ public struct AutoHandoffs: Equatable, Sendable {
             guard let proposal = current(), proposal.request == request, proposal.path == path,
                   AutoHandoffs(in: defaults).settings[path] == proposal.setting,
                   caller.agent == .codex || caller.projectID == proposal.setting.project,
-                  try AntigravityWorkflow.connectedDesktopProject(for: path) == proposal.setting.project else {
+                  Self.available(path: path, setting: proposal.setting) else {
                 throw SourceError.unavailable("This review proposal is no longer active for this project. Do not send it.")
             }
         }

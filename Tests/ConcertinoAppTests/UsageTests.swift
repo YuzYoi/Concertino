@@ -107,8 +107,11 @@ enum UsageChecks {
         preferences.recordedApps = [.chatGPT]
         preferences.save(in: defaults)
         let tracked = AppStore(defaults: defaults, localIndex: LocalIndex())
-        try expect(tracked.insightTabs == [.timeline, .time] && tracked.insightTab == .time,
+        try expect(tracked.insightTabs == [.statistics, .timeline] && tracked.insightTab == .statistics,
                    "A time-only workspace opens the chart first and keeps the network timeline available")
+        tracked.library.profiles[.codex] = profile
+        try expect(tracked.insightTabs.map(\.rawValue) == ["Statistics", "Timeline", "Weekly review"] &&
+                   tracked.insightTab == .statistics, "Statistics stays first when session history becomes available")
         tracked.openProductPage(.settings)
         var timeOpened = 0
         let timeMenu = UsageMenu(store: tracked) { timeOpened += 1 }
@@ -116,23 +119,22 @@ enum UsageChecks {
         let timeFooter = timePopup.items.compactMap { $0.view as? NSHostingView<MenuFooter> }.first
         timeFooter?.rootView.open(.time)
         try expect(timeOpened == 1 && tracked.productPage == nil && tracked.route == .insights &&
-                   tracked.insightTab == .time && tracked.backLeadsToOverview && tracked.keepsWorkOverview,
+                   tracked.insightTab == .statistics && tracked.backLeadsToOverview && tracked.keepsWorkOverview,
                    "Time opens its Insights tab while preserving Overview for Back")
         timeFooter?.rootView.open(.timeline)
         try expect(tracked.insightTab == .timeline && tracked.routeHistory == [.overview],
                    "A menu shortcut within Insights must not erase the return path")
         tracked.back()
         try expect(tracked.route == .overview && !tracked.canGoBack, "Switching tabs must not add a navigation step")
-        tracked.library.profiles[.codex] = profile
         tracked.insightDay = now
         tracked.insightProject = .chats
         tracked.insightFilter = .handoffs
         tracked.insightTab = .weekly
         tracked.openAppTime()
-        try expect(tracked.insightTabs == [.timeline, .time, .weekly] && tracked.insightTab == .time &&
+        try expect(tracked.insightTabs == [.statistics, .timeline, .weekly] && tracked.insightTab == .statistics &&
                    tracked.route == .insights && tracked.backLeadsToOverview && tracked.insightDay == now &&
                    tracked.insightProject == .chats && tracked.insightFilter == .handoffs,
-                   "The Time card must preserve the work filters and open Time even after a weekly review")
+                   "The Time card must preserve the work filters and open Statistics even after a weekly review")
         tracked.workspace.recordedApps = []
         tracked.applyLayout(tracked.layout(hasServers: false))
         try expect(tracked.insightTabs == [.timeline, .weekly] && tracked.insightTab == .timeline &&
@@ -202,9 +204,8 @@ enum UsageChecks {
                        both.rows.map(\.id.minutes) == [300, 10080, 300, 10080] && Set(both.rows.map(\.id)).count == 4 &&
                        both.rows.map(\.fraction) == [0.92, 0.78, 1, 0] && both.plan == "AI Pro",
                        "each model needs its own identity and value even when periods match")
-            try expect(both.models == ["Gemini", "Claude"] &&
-                       both.rows[2].period == lang.text("5h") && both.rows[2].countdown.isEmpty &&
-                       both.rows[3].period == lang.text("7d") && !both.rows[3].countdown.isEmpty &&
+            try expect(both.models == ["Gemini", "Claude"] && both.rows.map(\.period) == ["5h", "7d", "5h", "7d"] &&
+                       both.rows[2].countdown.isEmpty && !both.rows[3].countdown.isEmpty &&
                        both.accessibleSummary.contains("Claude + GPT"), "keep the shared pool name and only reported countdowns")
             let sparse = MenuQuotaGroup(agent: .antigravity, quotas: [sample(300, 0, 18_000, group: "Gemini")],
                 now: now, cached: false, language: lang, claudeQuotas: [claude[0]])
@@ -226,10 +227,17 @@ enum UsageChecks {
             longName.planName = "Academic Researchers Plus"
             let single = MenuQuotaGroup(agent: .codex, quotas: [longName], now: now, cached: false, language: lang)
             let pair = MenuQuotaGroup(agent: .codex, quotas: [recent, weekly], now: now, cached: false, language: lang)
+            try expect(single.rows.map(\.period) == ["7d"] && short.rows.map(\.period) == ["7d"] &&
+                       data.rows.map(\.period) == ["5h", "7d", "30d"] &&
+                       single.rows.map(\.period) == ag.rows.map(\.period) &&
+                       pair.rows.map(\.period) == both.rows.prefix(2).map(\.period) &&
+                       single.accessibleSummary.contains(lang.text("7d")),
+                       "Keep Codex and Antigravity periods compact and their descriptions localized in \(lang)")
             try expect(single.height == empty.height && single.height + MenuQuotaGroup.rowHeight == pair.height &&
-                       pair.height + MenuQuotaGroup.rowHeight == data.height &&
-                       data.rows.map(\.period) == ["5-hour", "Weekly", "30 days"].map { lang.text($0) },
+                       pair.height + MenuQuotaGroup.rowHeight == data.height,
                        "one line per active window including the monthly Codex window")
+            let codexOnly = MenuQuotaCard(data: single, tint: .blue, modelColumn: false, action: {}).frame(width: MenuQuotaGroup.width)
+            try expect(NSHostingView(rootView: codexOnly).fittingSize.height == single.height, "Codex-only menu clipped in \(lang)")
             for group in [empty, short, single, pair, data, ag, both, partial, sparse] {
                 let view = MenuQuotaCard(data: group, tint: .blue, action: {}).frame(width: MenuQuotaGroup.width)
                 try expect(NSHostingView(rootView: view).fittingSize.height == group.height, "menu group clipped in \(lang)")

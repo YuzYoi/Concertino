@@ -61,6 +61,8 @@ enum HandoffSetup: Equatable {
             switch links[path] {
             case .hookIssue(let hook):
                 self = .project(path: path, reason: hook.issue?.title ?? "Unverified", agent: .codex)
+            case .antigravityHookIssue(let hook):
+                self = .project(path: path, reason: hook.issue?.title ?? "Unverified", agent: .antigravity)
             case .otherBuild(let agent):
                 self = .project(path: path, reason: "Other build", agent: agent)
             case .waitingForClients:
@@ -253,7 +255,7 @@ struct HandoffProjectRow: View {
                 .frame(minHeight: controlHeight)
                 .disabled(!ready && !automatic.wrappedValue)
                 .accessibilityLabel(lang.text("Suggest reviews for %@", label))
-                .help(lang.text("Ask before sending a review to the other agent."))
+                .help(lang.text("Suggest a review for regressions or conflicting tests. Send only after approval."))
             }
         }
     }
@@ -390,7 +392,7 @@ private struct HandoffRow: View {
     }
 
     private var summary: some View {
-        let review = record.isIndependentReview ? lang.text("Independent review") : nil
+        let review = record.isSuggestedReview ? lang.text("Auto") : record.isIndependentReview ? lang.text("Independent review") : nil
         let title = compact ? projectLabel ?? review ?? summaryText : summaryText ?? review ?? projectLabel
         return HStack(alignment: .top, spacing: 10) {
             direction.frame(width: 44, height: 16)
@@ -401,7 +403,8 @@ private struct HandoffRow: View {
                         .help([projectLabel, review, summaryText].compactMap { $0 }.joined(separator: "\n"))
                 }
                 if !compact {
-                    let detail = [projectLabel == title ? nil : projectLabel, record.phase.isActive ? record.model : nil]
+                    let detail = [projectLabel == title ? nil : projectLabel, record.isSuggestedReview && review != title ? review : nil,
+                                  record.phase.isActive ? record.model : nil]
                         .compactMap { $0 }.joined(separator: " · ")
                     if !detail.isEmpty {
                         Text(verbatim: detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).help(detail)

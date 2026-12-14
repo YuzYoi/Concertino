@@ -421,7 +421,7 @@ struct LibraryView: View {
         case .root(.overview):
             overviewRevision += 1
             store.refreshFromUserAction(quotas: page.quotaAgents)
-        case .root(.insights) where store.insightTab == .time: store.appActivity.checkpoint()
+        case .root(.insights) where store.insightTab == .statistics: store.appActivity.checkpoint()
         case .root(.vpn), .root(.vps): return // Each card owns its network actions.
         default: store.refreshFromUserAction(quotas: page.quotaAgents)
         }
@@ -430,7 +430,7 @@ struct LibraryView: View {
     private var refreshDisabled: Bool {
         switch page {
         case .root(.ip): return ipMeasurements.checking || ipMeasurements.loadTest != nil
-        case .root(.insights) where store.insightTab == .time: return false
+        case .root(.insights) where store.insightTab == .statistics: return false
         case .root(.overview) where overviewIP.checking && layout.shows(.network(.ip), on: .overview): return true
         case .root(.vpn), .root(.vps): return true
         default:
@@ -912,7 +912,7 @@ struct LibraryView: View {
 
     @ViewBuilder private func detail(for layer: Page, sizes: LibraryColumns) -> some View {
         if !store.ready && layer != .root(.ip) && layer != .root(.vpn) && layer != .root(.vps)
-            && !(layer == .root(.insights) && store.insightTab == .time)
+            && layer != .root(.insights)
             && !(layer == .root(.overview) && store.startupUsage != nil) {
             ProgressView(lang.text("Reading local records…")).controlSize(.small)
         } else {

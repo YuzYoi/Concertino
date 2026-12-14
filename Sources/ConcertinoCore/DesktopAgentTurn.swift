@@ -210,7 +210,9 @@ enum DesktopAgentTurn {
         return observed
     }
 
-    static func idle(_ uuid: String, project: String) throws -> Bool? {
+    enum Activity { case running, syncing, idle }
+
+    static func activity(_ uuid: String, project: String) throws -> Activity? {
         guard UUID(uuidString: uuid) != nil, UUID(uuidString: project) != nil else { return nil }
         let file = root.appendingPathComponent("conversation_summaries.db")
         guard fm.fileExists(atPath: file.path) else { return nil }
@@ -219,13 +221,17 @@ enum DesktopAgentTurn {
         guard columns.isSuperset(of: ["status", "project_id", "conversation_id"]) else { return nil }
         let parent = columns.contains("parent_conversation_id") ? "parent_conversation_id" : "''"
         let busy = columns.contains("not_fully_idle") ? "not_fully_idle" : "0"
-        var idle: Bool?
+        var activity: Activity?
         try db.rows("SELECT status, \(busy), \(parent), project_id FROM conversation_summaries WHERE conversation_id='\(uuid)' COLLATE NOCASE") { row in
             guard row.string(2).isEmpty, row.string(3) == project, try surface(of: uuid) == "desktop" else {
                 throw SourceError.unavailable("Antigravity recorded this conversation outside the requested desktop project: concertino://session/antigravity/" + uuid)
             }
-            idle = row.string(0) == "CASCADE_RUN_STATUS_IDLE" && row.number(1) == 0
+            switch row.string(0) {
+            case "CASCADE_RUN_STATUS_RUNNING": activity = .running
+            case "CASCADE_RUN_STATUS_IDLE" where row.number(1) == 0: activity = .idle
+            default: activity = .syncing
+            }
         }
-        return idle
+        return activity
     }
 }

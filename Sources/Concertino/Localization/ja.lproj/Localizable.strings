@@ -364,7 +364,8 @@
 "Independent review" = "独立レビュー";
 "Auto" = "自動";
 "Suggest reviews for %@" = "%@ でレビューを提案";
-"Ask before sending a review to the other agent." = "レビューを提案し、確認後に依頼します。";
+"Suggest a review for regressions or conflicting tests. Send only after approval." = "不具合の再発やテスト結果の矛盾があればレビューを提案し、承認後に依頼します。";
+"Check the Concertino PreInvocation hook in Antigravity. Use the README to reinstall it for this copy of the app." = "Antigravity の Concertino PreInvocation フックを確認してください。README の手順でこのアプリ用に再設定できます。";
 "Could not save the handoff setting." = "連携の設定を保存できませんでした。";
 "Ask %@ to review this task?" = "%@ にこのタスクのレビューを依頼しますか？";
 "This sends the scope below and uses %@’s quota." = "以下の内容を送信し、%@ の利用枠を使います。";
@@ -575,6 +576,7 @@
 "The first request took longer." = "初回の応答に時間がかかりました。";
 "The group changed or is unavailable. Reload the routes." = "グループが変更されたか利用できません。経路を再読み込みしてください。";
 "The site returned HTTP %@." = "サイトから HTTP %@ が返されました。";
+"Statistics" = "統計";
 "Timeline" = "タイムライン";
 "Uploading" = "アップロード中";
 "VPN" = "VPN";

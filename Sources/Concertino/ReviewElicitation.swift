@@ -6,8 +6,8 @@ import Foundation
 final class ReviewElicitation: @unchecked Sendable {
     typealias Object = [String: Any]
 
-    static func supportsForms(_ parameters: Object) -> Bool {
-        guard let version = parameters["protocolVersion"] as? String,
+    static func supportsForms(_ parameters: Object, negotiated: String?) -> Bool {
+        guard let version = negotiated,
               ["2025-06-18", "2025-11-25"].contains(version),
               let capabilities = parameters["capabilities"] as? Object,
               let modes = capabilities["elicitation"] as? Object else { return false }
@@ -46,7 +46,8 @@ final class ReviewElicitation: @unchecked Sendable {
             }
         }
 
-        func ask(source: Agent, path: String, scope: String, write: (Object) -> Void, timeout: TimeInterval = 45) throws {
+        func ask(source: Agent, path: String, scope: String, write: (Object) -> Void,
+                 timeout: TimeInterval = 45, heartbeat: (() -> Void)? = nil) throws {
             let defaults = SessionLinks.preferences
             let lang = defaults.string(forKey: "interfaceLanguage").flatMap(AppLanguage.init(rawValue:)) ?? .english
             let target: Agent = source == .codex ? .antigravity : .codex
@@ -67,10 +68,14 @@ final class ReviewElicitation: @unchecked Sendable {
             // Omitted mode means form in both MCP 2025-06-18 and 2025-11-25.
             write(["jsonrpc": "2.0", "method": "elicitation/create", "id": id,
                    "params": ["message": message, "requestedSchema": schema] as Object])
-            guard signal.wait(timeout: .now() + timeout) == .success else {
-                finish(nil)
-                write(["jsonrpc": "2.0", "method": "notifications/cancelled", "params": ["requestId": id]])
-                throw Failure.timedOut
+            let deadline = DispatchTime.now() + timeout
+            while signal.wait(timeout: min(deadline, .now() + 3)) == .timedOut {
+                if .now() >= deadline {
+                    finish(nil)
+                    write(["jsonrpc": "2.0", "method": "notifications/cancelled", "params": ["requestId": id]])
+                    throw Failure.timedOut
+                }
+                heartbeat?()
             }
             guard lock.withLock({ result == true }) else { throw Failure.closed }
         }

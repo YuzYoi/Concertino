@@ -50,7 +50,7 @@ public struct AgentTurnStatus: Codable {
 
 enum AgentTurnWorker {
     static func start<T: Encodable>(ticket: T, job: URL, owner: String, request: String, command: String,
-                                    preflight: () throws -> Void = {}) throws {
+                                    review: Bool, preflight: () throws -> Void = {}) throws {
         // Pass the locked file description as stdin. The worker owns it even if the MCP
         // host exits immediately. Another host polling this request cannot launch it twice.
         let fd = open(job.appendingPathComponent("worker.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
@@ -66,6 +66,10 @@ enum AgentTurnWorker {
         guard !isObserving(in: job),
               !["receipt.json", "failed", "error"].contains(where: { fm.fileExists(atPath: job.appendingPathComponent($0).path) }) else { return }
         try preflight()
+        // Ticket text is temporary. Keep only the review flag for the handoff history
+        // and for the no-forwarding guard between two same-ID polls.
+        let reviewFlag = job.appendingPathComponent("independent-review")
+        if review, !fm.fileExists(atPath: reviewFlag.path) { try Data().write(to: reviewFlag, options: .atomic) }
         try JSONEncoder().encode(ticket).write(to: job.appendingPathComponent("ticket.json"), options: .atomic)
         let syncing = job.appendingPathComponent("syncing")
         if fm.fileExists(atPath: syncing.path) { try fm.removeItem(at: syncing) }
@@ -84,12 +88,31 @@ enum AgentTurnWorker {
 
     // A same-ID retry needs to take worker.lock. Do not invite it while the
     // previous worker is still winding down and owns the old ticket.
-    static func readyToPoll(in job: URL) -> Bool {
-        FileManager.default.fileExists(atPath: job.appendingPathComponent("syncing").path) && !isRunning(in: job)
+    static func readyToPoll(in job: URL, elapsed: TimeInterval = 0) -> Bool {
+        // A child may need a moment to publish its first file. A live observer
+        // owns the turn even after releasing the submission lock.
+        (elapsed >= 0.5 || FileManager.default.fileExists(atPath: job.appendingPathComponent("syncing").path))
+            && !isRunning(in: job) && !isObserving(in: job)
     }
 
     static func isObserving(in job: URL) -> Bool {
         isLocked(job.appendingPathComponent("observer.lock"))
+    }
+
+    // The existing marker indicates a released dispatch lock, not that Desktop
+    // finished generating. Empty markers from older observers still mean syncing.
+    static func markObservation(in job: URL, running: Bool) throws {
+        let file = job.appendingPathComponent("syncing")
+        let value = running ? Data("running".utf8) : Data()
+        if (try? Data(contentsOf: file)) != value {
+            try value.write(to: file, options: .atomic)
+        }
+    }
+
+    static func observedPhase(in job: URL) -> AgentLoopRecord.Phase? {
+        guard isObserving(in: job) else { return nil }
+        let marker = try? String(contentsOf: job.appendingPathComponent("syncing"), encoding: .utf8)
+        return marker == "running" ? .running : .syncing
     }
 
     // A signed-for native turn can outlive the polling client. Keep a single observer
