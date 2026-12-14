@@ -2,6 +2,10 @@
 
 Concertino is an AI workspace manager for macOS. From the menu bar, you can pick up past work, coordinate agents, track AI usage and app activity, and diagnose network issues.
 
+![Concertino Overview with agent quotas, project handoffs and a year of activity](docs/screenshots/overview.webp)
+
+*Screenshots use sample data. [View the full gallery](docs/screenshots).*
+
 ## Features
 
 ### Overview
@@ -26,6 +30,8 @@ Browse both agents’ chats by folder or open **Standalone** for sessions outsid
 
 **Timeline** shows the last seven days of work. Filter by project or event type to find a conversation, handoff or network check. Each entry shows a work summary or an excerpt when available, with token usage and estimated API cost in USD. Completed handoffs appear alongside the receiving session. Entries split at milestones, at midnight, after a gap of more than 20 minutes or when a stretch would exceed 90 minutes.
 
+![A day on the timeline with work summaries, token counts and estimated costs](docs/screenshots/timeline.webp)
+
 **Weekly review** groups completed work by project. Select an outcome to open its source conversation. Concertino prefers the assistant’s own summary, removes repeated results and filters out plans, progress messages and routine test receipts.
 
 Use **Copy weekly review** to copy the filtered results as Markdown, including collapsed items. Only the project name appears in each heading. Choose **Copy with session links** from the adjacent menu to include links back to Concertino.
@@ -37,6 +43,8 @@ With Concertino MCP and its prompt hook configured, either assistant can use `re
 In a connected project, either agent can ask the other to review a change or run tests. The reviewer can start a new chat or continue a linked one. The original agent can read the reply and compare findings.
 
 Reviews start at your request by default. Enable **Auto** per project to let either agent suggest a review. You approve or skip each suggestion in the original chat before it uses the other agent’s quota.
+
+![A Codex session linked to an Antigravity review of the same project](docs/screenshots/linked-session.webp)
 
 ### Network
 
@@ -51,6 +59,8 @@ Network issues and verified route changes appear on the Timeline. Repeated check
 **VPN** shows VPN services and system proxies reported by macOS. For app traffic, use automatic Clash Verge detection or a local Mihomo Unix socket. **System only** skips app traffic queries.
 
 **Run diagnostics** compares routes on the selected site and a reference site. With automatic switching off, applying a faster route requires confirmation.
+
+![VPN diagnostics comparing two routes to GitHub and Cloudflare, with app traffic by route](docs/screenshots/vpn.webp)
 
 **Auto-switch to a faster route** starts a check immediately, then runs in the background about every five minutes until you turn it off or quit. Switching affects every app in the selected group. Concertino requires two consistent checks at least 30 seconds apart, a median gain of at least 20% and 50 ms, and a stable reference site. It verifies each switch, tries to restore the original route if the gain disappears, and waits 15 minutes before another automatic switch. A change to the controller or selected group stops monitoring.
 
