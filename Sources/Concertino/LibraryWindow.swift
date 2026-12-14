@@ -821,6 +821,9 @@ struct LibraryView: View {
             }
         }
         .ignoresSafeArea(.container, edges: .top)
+        .onChange(of: store.libraryVisible) { _, visible in
+            if !visible { showProjectsPopover = false }
+        }
         .onChange(of: store.productPage) { previous, current in
             if current != nil {
                 searchFocus = false

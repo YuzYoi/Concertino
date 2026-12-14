@@ -61,6 +61,8 @@ func expect(_ condition: Bool, _ message: String) throws {
             print("Passed: first response, jitter, classified failures and cancelled load tests")
             try await IPMeasurementChecks.exitFreshness()
             print("Passed: exit verification, website probes and recovery")
+            try await LibraryWindowChecks.run()
+            print("Passed: menu handoff, inactive close, quick reopen, minimized and hidden windows, quit")
         } catch {
             FileHandle.standardError.write(Data("App state check failed: \(error)\n".utf8))
             exit(1)
@@ -77,6 +79,7 @@ final class AppStateTests: XCTestCase {
     func testUpdates() throws { try checkUpdates() }
     @MainActor func testWorkspace() async throws { try await WorkspaceChecks.run() }
     @MainActor func testMenuReopen() throws { try UsageChecks.menuReopen() }
+    @MainActor func testLibraryWindow() async throws { try await LibraryWindowChecks.run() }
     @MainActor func testMenuPlans() async throws { try await UsageChecks.menuPlans() }
     @MainActor func testTranscriptRefresh() throws { try UsageChecks.transcriptRefresh() }
     @MainActor func testSessionNavigation() throws { try SessionNavigationChecks.run() }

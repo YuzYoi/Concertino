@@ -4,13 +4,22 @@ import ConcertinoCore
 
 @MainActor
 final class UsageMenu: NSObject {
+    private enum Command {
+        case profile(Agent), shortcut(MenuShortcut), overview, quit
+    }
+
     private let store: AppStore
+    private let canNavigate: () -> Bool
     private let showWindow: () -> Void
     private let quit: @MainActor () -> Void
+    private var trackingMenu: NSMenu?
+    private var pendingCommand: Command?
 
-    init(store: AppStore, quit: @escaping @MainActor () -> Void = { NSApp.terminate(nil) },
+    init(store: AppStore, canNavigate: @escaping () -> Bool = { true },
+         quit: @escaping @MainActor () -> Void = { NSApp.terminate(nil) },
          showWindow: @escaping () -> Void) {
         self.store = store
+        self.canNavigate = canNavigate
         self.quit = quit
         self.showWindow = showWindow
     }
@@ -30,18 +39,50 @@ final class UsageMenu: NSObject {
     }
 
     @objc func present(_ button: NSStatusBarButton) {
-        guard let window = button.window, let screen = window.screen else { return }
+        guard trackingMenu == nil, let window = button.window, let screen = window.screen else { return }
         let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
         let menu = makeMenu()
         let point = Self.anchor(button: frame, menuWidth: menu.size.width, screen: screen.visibleFrame,
                                 rightToLeft: NSApp.userInterfaceLayoutDirection == .rightToLeft)
-        button.highlight(true)
-        defer {
+        track(menu) {
+            button.highlight(true)
+            store.refreshMenuIfNeeded()
+            menu.popUp(positioning: nil, at: point, in: nil)
             button.highlight(false)
             menu.removeAllItems()
         }
-        store.refreshMenuIfNeeded()
-        menu.popUp(positioning: nil, at: point, in: nil)
+    }
+
+    // cancelTracking() requests dismissal. Only change the frontmost app or
+    // terminate after popUp has actually returned and the button is unlit.
+    func track(_ menu: NSMenu, _ body: () -> Void) {
+        guard trackingMenu == nil else { return }
+        trackingMenu = menu
+        body()
+        trackingMenu = nil
+        if let command = pendingCommand {
+            pendingCommand = nil
+            perform(command)
+        }
+    }
+
+    private func perform(_ command: Command) {
+        if let trackingMenu {
+            guard pendingCommand == nil else { return }
+            pendingCommand = command
+            trackingMenu.cancelTracking()
+            return
+        }
+        switch command {
+        case .quit: quit(); return
+        case _ where !canNavigate(): break // Bring the attached sheet forward without changing its page.
+        case .profile(let agent):
+            // A Claude quota alone does not create an Antigravity profile.
+            store.select(store.detectedAgents.contains(agent) ? .profile(agent) : .overview)
+        case .shortcut(let destination): open(destination)
+        case .overview: store.select(.overview)
+        }
+        showWindow()
     }
 
     func makeMenu() -> NSMenu {
@@ -61,9 +102,8 @@ final class UsageMenu: NSObject {
                     view.setFrameSize(NSSize(width: view.frame.width, height: data.height))
                     item.menu?.itemChanged(item)
                 }
-            }) { [weak self, weak menu] in
-                menu?.cancelTracking()
-                self?.openProfile(agent)
+            }) { [weak self] in
+                self?.perform(.profile(agent))
             }
             let data = content.snapshot(at: Date())
             let view = NSHostingView(rootView: content)
@@ -78,16 +118,9 @@ final class UsageMenu: NSObject {
         let footer = NSMenuItem(title: lang.text("Open"), action: #selector(openWindow), keyEquivalent: "1")
         footer.target = self
         let controls = MenuFooter(store: store, agents: agents, shortcuts: store.workspace.menuShortcuts.compactMap { $0 },
-                                  open: { [weak self, weak menu] destination in
-            menu?.cancelTracking()
-            self?.open(destination)
-        }, openWindow: { [weak self, weak menu] in
-            menu?.cancelTracking()
-            self?.openWindow()
-        }, quit: { [weak self, weak menu] in
-            menu?.cancelTracking()
-            self?.quit()
-        })
+                                  open: { [weak self] in self?.perform(.shortcut($0)) },
+                                  openWindow: { [weak self] in self?.openWindow() },
+                                  quit: { [weak self] in self?.quitApplication() })
         let view = NSHostingView(rootView: controls)
         view.sizingOptions = []
         view.frame = NSRect(x: 0, y: 0, width: MenuQuotaGroup.width, height: controls.height)
@@ -112,12 +145,6 @@ final class UsageMenu: NSObject {
         return menu
     }
 
-    private func openProfile(_ agent: Agent) {
-        // A Claude quota alone does not create an Antigravity profile.
-        store.select(store.detectedAgents.contains(agent) ? .profile(agent) : .overview)
-        showWindow()
-    }
-
     private func open(_ destination: MenuShortcut) {
         switch destination {
         case .timeline: store.openWorkTimeline()
@@ -128,18 +155,14 @@ final class UsageMenu: NSObject {
         case .vps: store.openDetail(.vps)
         case .settings: store.openProductPage(.settings)
         }
-        showWindow()
     }
 
     @objc private func openAgent(_ item: NSMenuItem) {
-        if let name = item.representedObject as? String, let agent = Agent(rawValue: name) { openProfile(agent) }
+        if let name = item.representedObject as? String, let agent = Agent(rawValue: name) { perform(.profile(agent)) }
     }
-    @objc private func openWindow() {
-        store.select(.overview)
-        showWindow()
-    }
-    @objc private func openSettings() { open(.settings) }
-    @objc private func quitApplication() { quit() }
+    @objc private func openWindow() { perform(.overview) }
+    @objc private func openSettings() { perform(.shortcut(.settings)) }
+    @objc private func quitApplication() { perform(.quit) }
     @objc private func refresh(_ item: NSMenuItem) {
         if let agents = item.representedObject as? [Agent] { store.refreshMenuQuotas(agents) }
     }
