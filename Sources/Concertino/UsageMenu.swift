@@ -5,14 +5,14 @@ import ConcertinoCore
 @MainActor
 final class UsageMenu: NSObject {
     private let store: AppStore
-    private let open: (Agent?) -> Void
+    private let showWindow: () -> Void
     private let quit: @MainActor () -> Void
 
     init(store: AppStore, quit: @escaping @MainActor () -> Void = { NSApp.terminate(nil) },
-         open: @escaping (Agent?) -> Void) {
+         showWindow: @escaping () -> Void) {
         self.store = store
         self.quit = quit
-        self.open = open
+        self.showWindow = showWindow
     }
 
     static func shouldOpenOnReopen(hasVisibleWindows: Bool, active: Bool, event: NSAppleEventDescriptor?) -> Bool {
@@ -77,9 +77,9 @@ final class UsageMenu: NSObject {
         if !agents.isEmpty { menu.addItem(.separator()) }
         let footer = NSMenuItem(title: lang.text("Open"), action: #selector(openWindow), keyEquivalent: "1")
         footer.target = self
-        let view = NSHostingView(rootView: MenuFooter(store: store, agents: agents, open: { [weak self, weak menu] in
+        let view = NSHostingView(rootView: MenuFooter(store: store, agents: agents, open: { [weak self, weak menu] destination in
             menu?.cancelTracking()
-            self?.open(nil)
+            self?.open(destination)
         }, quit: { [weak self, weak menu] in
             menu?.cancelTracking()
             self?.quit()
@@ -89,7 +89,7 @@ final class UsageMenu: NSObject {
         view.autoresizingMask = [.width]
         footer.view = view
         menu.addItem(footer)
-        // Keep both shortcuts in AppKit's tracking loop without drawing extra rows.
+        // AppKit handles key equivalents while the status menu is tracking.
         let shortcut = menu.addItem(withTitle: lang.text("Refresh"), action: #selector(refresh(_:)), keyEquivalent: "r")
         shortcut.target = self
         shortcut.representedObject = agents
@@ -100,18 +100,39 @@ final class UsageMenu: NSObject {
         quitKey.target = self
         quitKey.isHidden = true
         quitKey.allowsKeyEquivalentWhenHidden = true
+        let settings = menu.addItem(withTitle: lang.text("Settings"), action: #selector(openSettings), keyEquivalent: ",")
+        settings.target = self
+        settings.isHidden = true
+        settings.allowsKeyEquivalentWhenHidden = true
         return menu
     }
 
     private func openProfile(_ agent: Agent) {
         // A Claude quota alone does not create an Antigravity profile.
-        open(store.detectedAgents.contains(agent) ? agent : nil)
+        store.select(store.detectedAgents.contains(agent) ? .profile(agent) : .overview)
+        showWindow()
+    }
+
+    private func open(_ destination: MenuFooter.Destination) {
+        switch destination {
+        case .overview: store.select(.overview)
+        case .timeline: store.openWorkTimeline()
+        case .time:
+            if store.workspace.recordedApps.isEmpty {
+                store.openSettings(.sources)
+            } else {
+                store.select(.appActivity, recordHistory: true)
+            }
+        case .settings: store.openProductPage(.settings)
+        }
+        showWindow()
     }
 
     @objc private func openAgent(_ item: NSMenuItem) {
         if let name = item.representedObject as? String, let agent = Agent(rawValue: name) { openProfile(agent) }
     }
-    @objc private func openWindow() { open(nil) }
+    @objc private func openWindow() { open(.overview) }
+    @objc private func openSettings() { open(.settings) }
     @objc private func quitApplication() { quit() }
     @objc private func refresh(_ item: NSMenuItem) {
         if let agents = item.representedObject as? [Agent] { store.refreshMenuQuotas(agents) }
@@ -119,51 +140,67 @@ final class UsageMenu: NSObject {
 }
 
 struct MenuFooter: View {
-    static let height: CGFloat = 36
+    enum Destination { case overview, timeline, time, settings }
+
+    static let height: CGFloat = 69
     @ObservedObject var store: AppStore
     let agents: [Agent]
-    let open: () -> Void
+    let open: (Destination) -> Void
     let quit: () -> Void
-    @ViewState private var hoverRefresh = false
 
-    private func command(_ title: String, shortcut: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).lineLimit(1).padding(.horizontal, 10).frame(minWidth: 46, minHeight: 30)
+    private func command(_ key: String, icon: String, shortcut: String? = nil, fill: Bool = false,
+                         action: @escaping () -> Void) -> some View {
+        let title = store.language.text(key)
+        return Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: icon).foregroundStyle(.secondary).accessibilityHidden(true)
+                Text(title).lineLimit(1).minimumScaleFactor(0.9)
+            }
+            .padding(.horizontal, fill ? 4 : 10)
+            .frame(maxWidth: fill ? .infinity : nil, minHeight: 30)
         }
-        .buttonStyle(DetailRowStyle())
-        .help(title + " (" + shortcut + ")")
+        .help(title + (shortcut.map { " (" + $0 + ")" } ?? ""))
     }
 
     var body: some View {
-        let refreshing = (agents.contains(.codex) && store.refreshingCodexQuota) ||
-            (agents.contains(.antigravity) && store.refreshingGeminiQuota)
-        let refresh = store.language.text("Refresh")
-        HStack(spacing: 8) {
-            command(store.language.text("Open"), shortcut: "⌘1", action: open)
-            Spacer(minLength: 8)
-            command(store.language.text("Quit"), shortcut: "⌘Q", action: quit)
-                .foregroundStyle(.secondary)
-            Button { store.refreshMenuQuotas(agents) } label: {
-                Group {
-                    if refreshing {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Image(systemName: "arrow.clockwise").foregroundStyle(.secondary)
-                    }
-                }
-                .frame(width: 30, height: 30)
-                .background(Color.primary.opacity(hoverRefresh && !refreshing ? 0.07 : 0), in: Circle())
-                .contentShape(Rectangle())
+        VStack(spacing: 4) {
+            HStack(spacing: 0) {
+                command("Timeline", icon: InsightsView.symbol, fill: true) { open(.timeline) }
+                command("Time", icon: "clock", fill: true) { open(.time) }
+                command("Settings", icon: "gearshape", shortcut: "⌘,", fill: true) { open(.settings) }
             }
-            .disabled(agents.isEmpty || refreshing)
-            .onHover { hoverRefresh = $0 }
-            .accessibilityLabel(Text(refresh))
-            .help(refresh + " (⌘R)")
+            Divider().frame(height: 1).padding(.horizontal, 10)
+            HStack(spacing: 7) {
+                command("Open", icon: "macwindow", shortcut: "⌘1") { open(.overview) }
+                Spacer(minLength: 8)
+                refreshButton
+                Divider().frame(height: 13)
+                command("Quit", icon: "power", shortcut: "⌘Q", action: quit).foregroundStyle(.secondary)
+            }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DetailRowStyle())
         .font(.system(size: 12.5))
         .padding(.horizontal, 6)
         .frame(height: Self.height)
+    }
+
+    private var refreshButton: some View {
+        let refreshing = (agents.contains(.codex) && store.refreshingCodexQuota) ||
+            (agents.contains(.antigravity) && store.refreshingGeminiQuota)
+        let refresh = store.language.text("Refresh")
+        return Button { store.refreshMenuQuotas(agents) } label: {
+            Group {
+                if refreshing {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "arrow.clockwise").foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 30, height: 30)
+        }
+        .disabled(agents.isEmpty || refreshing)
+        .accessibilityLabel(Text(refresh))
+        .help(refresh + " (⌘R)")
     }
 }
 
@@ -184,34 +221,20 @@ struct MenuQuotaGroup: Equatable {
 
     static let width: CGFloat = 332
     static let inset: CGFloat = 16
-    static let padding: CGFloat = 9
-    static let headerHeight: CGFloat = 18
-    static let spacing: CGFloat = 11
-    private static let modelWidth: CGFloat = 62
+    static let padding: CGFloat = 7
+    static let headerHeight: CGFloat = 20
+    static let spacing: CGFloat = 5
+    static let rowHeight: CGFloat = 26
     let agent: Agent
     let plan: String?
     let rows: [Row]
     let models: [String]
-    let periods: [Int]
     let language: AppLanguage
 
-    // Keep each model's windows in the same columns, even if one is missing.
-    func reading(model: String, minutes: Int) -> Row? {
-        rows.first { $0.id.model == model && $0.id.minutes == minutes }
-    }
-
-    var inline: Bool { rows.isEmpty || (agent == .codex && rows.count == 1) }
-    // Codex can also report a monthly window. In that case the countdown
-    // spans the full cell below the dial and percentage.
-    var stacked: Bool { periods.count == 3 }
-    var columnWidth: CGFloat {
-        let available = Self.width - Self.inset * 2
-        return stacked ? available / 3 : (available - Self.modelWidth) / 2
-    }
-    var rowHeight: CGFloat { stacked ? 54 : 38 }
     var height: CGFloat {
-        let content = inline ? rowHeight : Self.headerHeight + CGFloat(models.count) * (Self.spacing + rowHeight)
-        return 2 * Self.padding + content
+        let lines = CGFloat(max(1, rows.count)) * Self.rowHeight
+        let gaps = CGFloat(max(1, models.count)) * Self.spacing
+        return 2 * Self.padding + Self.headerHeight + gaps + lines
     }
     var accessibleSummary: String {
         ([agent.name, plan ?? ""] + (rows.isEmpty ? [language.text("Usage unavailable")] : rows.map(\.details)))
@@ -239,7 +262,9 @@ struct MenuQuotaGroup: Equatable {
             plan = codex.max(by: { $0.observed < $1.observed })?.planName
         }
         func row(_ q: Quota, model: String) -> Row {
-            let period = language.text(q.minutes == 300 ? "5h" : q.minutes == 10080 ? "7d" : "30d")
+            let period = model.isEmpty
+                ? language.text(q.minutes == 300 ? "5-hour" : q.minutes == 10080 ? "Weekly" : "30 days")
+                : language.text(q.minutes == 300 ? "5h" : "7d")
             let percentage = q.remainingPercent > 0 && q.remainingPercent < 1
                 ? "<" + language.percent(1) : language.percent(q.remainingPercent)
             let stale = q.isLastKnown(at: now, cached: cached)
@@ -260,7 +285,6 @@ struct MenuQuotaGroup: Equatable {
         }
         rows = readings
         models = groups.filter { !$0.readings.isEmpty }.map(\.model)
-        self.periods = periods.filter { minutes in readings.contains { $0.id.minutes == minutes } }
     }
 
     static func countdown(to reset: Date?, now: Date, language: AppLanguage) -> String {
@@ -299,28 +323,36 @@ struct MenuQuotaCard: View {
     let data: MenuQuotaGroup
     let tint: Color
     let action: () -> Void
+    @Environment(\.self) private var environment
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: MenuQuotaGroup.spacing) {
-                if data.inline {
-                    HStack(spacing: 6) {
-                        provider
-                        Spacer(minLength: 0)
-                        if let row = data.rows.first {
-                            dial(row).frame(width: data.columnWidth, alignment: .leading)
-                        } else {
-                            Text(data.language.text("Usage unavailable")).foregroundStyle(.secondary)
-                        }
-                    }.frame(height: data.rowHeight)
+                HStack(spacing: 7) {
+                    AgentIcon(agent: data.agent, size: 16)
+                    Text(verbatim: data.agent.name).font(.system(size: 13.5, weight: .medium)).fixedSize()
+                    if let plan = data.plan {
+                        Text(verbatim: plan).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(height: MenuQuotaGroup.headerHeight)
+                if data.rows.isEmpty {
+                    Text(data.language.text("Usage unavailable")).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: MenuQuotaGroup.rowHeight, alignment: .leading)
                 } else {
-                    provider.frame(height: MenuQuotaGroup.headerHeight)
                     ForEach(data.models, id: \.self) { model in
-                        windows(for: model).frame(height: data.rowHeight)
+                        let readings = data.rows.filter { $0.id.model == model }
+                        VStack(spacing: 0) {
+                            ForEach(readings) { row in
+                                quotaRow(row, showModel: row.id == readings.first?.id)
+                            }
+                        }
                     }
                 }
             }
             .font(.system(size: 12.5))
+            .lineLimit(1)
             .padding(.horizontal, MenuQuotaGroup.inset - 6)
             .padding(.vertical, MenuQuotaGroup.padding - 2)
         }
@@ -329,111 +361,41 @@ struct MenuQuotaCard: View {
         .accessibilityLabel(Text(verbatim: data.accessibleSummary))
     }
 
-    private var provider: some View {
-        HStack(spacing: 7) {
-            AgentIcon(agent: data.agent, size: 16)
-            let name = Text(verbatim: data.agent.name).font(.system(size: 13.5, weight: .medium))
-            if let plan = data.plan {
-                let tier = Text(verbatim: plan).font(.system(size: 11.5)).foregroundStyle(.secondary)
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 7) { name; tier }.fixedSize()
-                    VStack(alignment: .leading, spacing: 1) { name; tier.minimumScaleFactor(0.85) }
+    private func quotaRow(_ row: MenuQuotaGroup.Row, showModel: Bool) -> some View {
+        let low = row.fraction <= 0.1
+        let ink = row.lastKnown ? Color.secondary : low ? .red : tint.chartTint(in: environment)
+        let english = data.language == .english
+        return HStack(spacing: 0) {
+            HStack(spacing: 0) {
+                if !row.id.model.isEmpty {
+                    Text(verbatim: showModel ? row.id.model : "").frame(width: 55, alignment: .leading)
                 }
-            } else {
-                name
+                Text(verbatim: row.period).foregroundStyle(row.id.model.isEmpty ? Color.primary : .secondary)
             }
-        }.lineLimit(1)
-    }
-
-    private func windows(for model: String) -> some View {
-        HStack(spacing: 0) {
-            if !data.stacked {
-                Text(verbatim: model).frame(maxWidth: .infinity, alignment: .leading)
-            }
-            ForEach(data.periods, id: \.self) { period in
-                Group {
-                    if let row = data.reading(model: model, minutes: period) {
-                        dial(row)
-                    } else {
-                        Color.clear.accessibilityHidden(true)
+            .frame(width: english ? 88 : 102, alignment: .leading)
+            GeometryReader { geometry in
+                Capsule().fill(Color.primary.opacity(0.08))
+                    .overlay(alignment: .leading) {
+                        if row.fraction > 0 {
+                            Capsule().fill(ink).frame(width: max(2, geometry.size.width * row.fraction))
+                        }
                     }
-                }
-                .frame(width: data.columnWidth, alignment: data.stacked ? .center : .leading)
-            }
-        }
-    }
-
-    private func dial(_ row: MenuQuotaGroup.Row) -> some View {
-        MenuQuotaDial(row: row, tint: tint, stacked: data.stacked)
-    }
-}
-
-private struct MenuQuotaDial: View {
-    let row: MenuQuotaGroup.Row
-    let tint: Color
-    let stacked: Bool
-    @Environment(\.self) private var environment
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Group {
-            if stacked {
-                VStack(spacing: 3) {
-                    HStack(spacing: 7) { ring; value }
-                    countdown
-                }
-            } else {
-                HStack(spacing: 8) {
-                    ring
-                    VStack(alignment: .leading, spacing: 2) {
-                        value
-                        if !row.countdown.isEmpty { countdown }
-                    }
-                }
-            }
-        }
-        .lineLimit(1)
-        .monospacedDigit()
-        .help(row.details)
-    }
-
-    private var ring: some View {
-        let color: Color = row.lastKnown ? .secondary : row.fraction <= 0.1 ? .red : tint.chartTint(in: environment)
-        let diameter: CGFloat = 34
-        let stroke: CGFloat = 3
-        // Round caps can close a narrow gap and make a 99% reading look full.
-        let gap = (1 - CGFloat(row.fraction)) * .pi * diameter
-        return ZStack {
-            Circle().stroke(Color.primary.opacity(0.08), lineWidth: stroke)
-            if row.fraction > 0 {
-                Circle().trim(from: 0, to: row.fraction)
-                    .stroke(LinearGradient(colors: [color.opacity(0.78), color],
-                                           startPoint: .topTrailing, endPoint: .bottomLeading),
-                            style: StrokeStyle(lineWidth: stroke, lineCap: gap <= stroke ? .butt : .round))
-                    .rotationEffect(.degrees(-90))
                     .animation(reduceMotion ? nil : AppMotion.gauge, value: row.fraction)
             }
-            Text(verbatim: row.period.filter { !$0.isWhitespace }).font(.system(size: 10.5))
-                .minimumScaleFactor(0.85).padding(.horizontal, 3)
-        }
-        .frame(width: diameter, height: diameter)
-    }
-
-    private var value: some View {
-        HStack(spacing: 3) {
+            .frame(height: 5)
             Text(verbatim: row.percentage)
-                .font(.system(size: 14, weight: .medium, design: .rounded))
-                .foregroundStyle(row.lastKnown ? Color.secondary : row.fraction <= 0.1 ? .red : .primary)
-            if row.lastKnown {
-                Image(systemName: "clock").font(.system(size: 10)).foregroundStyle(.secondary)
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .foregroundStyle(row.lastKnown ? Color.secondary : low ? .red : .primary)
+                .frame(width: 46, alignment: .trailing)
+            HStack(spacing: 3) {
+                if row.lastKnown { Image(systemName: "clock").font(.system(size: 10)) }
+                Text(verbatim: row.countdown).minimumScaleFactor(0.85)
             }
+            .font(.system(size: 11.5)).foregroundStyle(.secondary)
+            .frame(width: english ? 70 : 88, alignment: .trailing)
+            .padding(.leading, 8)
         }
-    }
-
-    private var countdown: some View {
-        Text(verbatim: row.countdown)
-            .font(.system(size: 11)).foregroundStyle(.secondary)
-            .minimumScaleFactor(0.86)
-            .frame(height: 14)
+        .monospacedDigit().frame(height: MenuQuotaGroup.rowHeight)
+        .help(row.details)
     }
 }

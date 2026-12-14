@@ -35,9 +35,9 @@ enum UsageChecks {
         let recent = sample(300, 0, 1)
         let expired = sample(300, 5, 0)
         let monthly = sample(43200, 100, nil)
-        var opened: [Agent?] = []
+        var opened: [Route?] = []
         var quits = 0
-        let menu = UsageMenu(store: store, quit: { quits += 1 }) { opened.append($0) }
+        let menu = UsageMenu(store: store, quit: { quits += 1 }) { opened.append(store.route) }
         let clean = menu.makeMenu()
         try expect(clean.items.filter({ !$0.isHidden }).count == 1 &&
                    clean.items.first?.view is NSHostingView<MenuFooter> &&
@@ -55,7 +55,7 @@ enum UsageChecks {
                    visible[0].view?.frame.width == MenuQuotaGroup.width &&
                    refresh?.allowsKeyEquivalentWhenHidden == true && refresh?.isEnabled == true &&
                    popup.items.first(where: { $0.keyEquivalent == "q" })?.allowsKeyEquivalentWhenHidden == true,
-                   "one footer holds Open, Quit and Refresh, with no additional rows")
+                   "one footer hosts the shortcuts and commands")
         guard let controls = (visible[2].view as? NSHostingView<MenuFooter>)?.rootView else {
             throw AppCheckFailure("The menu must expose the footer controls")
         }
@@ -63,7 +63,7 @@ enum UsageChecks {
         try expect(quits == 1 && opened.isEmpty, "Quit must request termination without opening Overview")
         popup.performActionForItem(at: 0)
         popup.performActionForItem(at: 2)
-        try expect(opened == [.codex, nil], "the provider opens Usage, the footer opens Overview")
+        try expect(opened == [.profile(.codex), .overview], "the provider opens Usage, the footer opens Overview")
         func command(_ key: String, _ code: UInt16) -> Bool {
             guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
                 timestamp: 0, windowNumber: 0, context: nil, characters: key,
@@ -71,7 +71,7 @@ enum UsageChecks {
             return popup.performKeyEquivalent(with: event)
         }
         store.library.profiles = [.antigravity: profile]
-        try expect(command("1", 18) && opened == [.codex, nil, nil] && command("r", 15) &&
+        try expect(command("1", 18) && opened == [.profile(.codex), .overview, .overview] && command("r", 15) &&
                    command("q", 12) && quits == 2 && opened.count == 3,
                    "AppKit must dispatch Open, Refresh and Quit independently")
         try expect(!store.refreshingCodexQuota && !store.refreshingGeminiQuota && !store.loading,
@@ -83,7 +83,38 @@ enum UsageChecks {
                    entries[4].view is NSHostingView<MenuFooter>, "one action per provider and one footer")
         combined.performActionForItem(at: 0)
         combined.performActionForItem(at: 2)
-        try expect(Array(opened.suffix(2)) == [.codex, .antigravity], "each provider opens its own usage page")
+        try expect(Array(opened.suffix(2)) == [.profile(.codex), .profile(.antigravity)], "each provider opens its own usage page")
+        store.insightTab = .weekly
+        store.insightProject = .chats
+        store.insightFilter = .handoffs
+        store.insightDay = now
+        try expect(command(",", 43) && store.productPage == .settings && store.route == .profile(.antigravity),
+                   "the Settings shortcut preserves the current page")
+        controls.open(.timeline)
+        try expect(store.productPage == nil && store.route == .insights && store.insightTab == .timeline &&
+                   store.insightFilter == .all && store.insightProject == nil && store.insightDay == nil,
+                   "Timeline opens all work even after a filtered weekly review or a settings sheet")
+        controls.open(.settings)
+        try expect(store.productPage == .settings && store.route == .insights, "Settings uses the existing sheet")
+        controls.open(.time)
+        try expect(store.productPage == .settings && store.settingsTab == .sources && store.workspace.recordedApps.isEmpty,
+                   "Time offers data sources without opting into recording")
+        controls.open(.overview)
+        try expect(store.productPage == nil && store.route == .overview && opened.count == 10 && quits == 2,
+                   "each shortcut should present the main window once, independently from Quit")
+        // Seed an opt-in before creating the store so the test never starts the foreground monitor.
+        var preferences = WorkspacePreferences()
+        preferences.recordedApps = [.chatGPT]
+        preferences.save(in: defaults)
+        let tracked = AppStore(defaults: defaults, localIndex: LocalIndex())
+        tracked.openProductPage(.settings)
+        var timeOpened = 0
+        let timeMenu = UsageMenu(store: tracked) { timeOpened += 1 }
+        let timePopup = timeMenu.makeMenu()
+        let timeFooter = timePopup.items.compactMap { $0.view as? NSHostingView<MenuFooter> }.first
+        timeFooter?.rootView.open(.time)
+        try expect(timeOpened == 1 && tracked.productPage == nil && tracked.route == .appActivity,
+                   "Time opens the activity page directly for opted-in users")
         let width = popup.size.width
         try expect(width >= MenuQuotaGroup.width, "measure the entire native menu before placing it")
         for x in [0.0, -1920.0, 1440.0] {
@@ -103,11 +134,11 @@ enum UsageChecks {
         }
         for lang in AppLanguage.allCases {
             store.language = lang
-            let footer = MenuFooter(store: store, agents: [.codex, .antigravity], open: {}, quit: {})
+            let footer = MenuFooter(store: store, agents: [.codex, .antigravity], open: { _ in }, quit: {})
             let size = NSHostingView(rootView: footer).fittingSize
             try expect(size.height == MenuFooter.height && size.width <= MenuQuotaGroup.width &&
                        !lang.text("Open").contains("Concertino") && !lang.text("Quit").contains("Concertino"),
-                       "Short commands fit a single menu footer in \(lang)")
+                       "Commands and shortcuts fit the menu footer in \(lang)")
             let data = MenuQuotaGroup(agent: .codex, quotas: [monthly, weekly, recent], now: now, cached: false, language: lang)
             let short = MenuQuotaGroup(agent: .codex, quotas: [weekly, expired], now: now, cached: true, language: lang)
             let almost = MenuQuotaGroup(agent: .codex, quotas: [sample(10080, 99.9, 300)], now: now, cached: false, language: lang)
@@ -120,7 +151,7 @@ enum UsageChecks {
                        short.accessibleSummary.contains(lang.percent(93)), "skip expired windows and describe cached readings")
             let ag = MenuQuotaGroup(agent: .antigravity, quotas: [sample(10080, 80, 280_000, group: "Gemini"),
                 sample(300, 20, 70, group: "Other models")], now: now, cached: false, language: lang)
-            try expect(ag.rows.count == 1 && ag.models == ["Gemini"] && ag.periods == [10080] && ag.plan == nil,
+            try expect(ag.rows.count == 1 && ag.models == ["Gemini"] && ag.rows[0].id.minutes == 10080 && ag.plan == nil,
                        "skip unrelated models and keep only reported periods")
             let claude = [sample(10080, 100, 200_000, group: "Claude + GPT"),
                           sample(300, 0, nil, group: "Claude + GPT")]
@@ -131,18 +162,16 @@ enum UsageChecks {
                        both.rows.map(\.id.minutes) == [300, 10080, 300, 10080] && Set(both.rows.map(\.id)).count == 4 &&
                        both.rows.map(\.fraction) == [0.92, 0.78, 1, 0] && both.plan == "AI Pro",
                        "each model needs its own identity and value even when periods match")
-            try expect(both.models == ["Gemini", "Claude"] && both.periods == [300, 10080] &&
+            try expect(both.models == ["Gemini", "Claude"] &&
                        both.rows[2].period == lang.text("5h") && both.rows[2].countdown.isEmpty &&
                        both.rows[3].period == lang.text("7d") && !both.rows[3].countdown.isEmpty &&
                        both.accessibleSummary.contains("Claude + GPT"), "keep the shared pool name and only reported countdowns")
             let sparse = MenuQuotaGroup(agent: .antigravity, quotas: [sample(300, 0, 18_000, group: "Gemini")],
                 now: now, cached: false, language: lang, claudeQuotas: [claude[0]])
-            try expect(sparse.models == both.models && sparse.periods == both.periods && sparse.height == both.height &&
-                       sparse.reading(model: "Gemini", minutes: 300)?.fraction == 1 &&
-                       sparse.reading(model: "Gemini", minutes: 10080) == nil &&
-                       sparse.reading(model: "Claude", minutes: 300) == nil &&
-                       sparse.reading(model: "Claude", minutes: 10080)?.fraction == 0,
-                       "missing quota windows keep their place and never become a zero or another model's reading")
+            try expect(sparse.models == both.models && sparse.rows.map(\.id.minutes) == [300, 10080] &&
+                       sparse.rows.map(\.id.model) == ["Gemini", "Claude"] && sparse.rows.map(\.fraction) == [1, 0] &&
+                       sparse.height == both.height - 2 * MenuQuotaGroup.rowHeight,
+                       "omit missing periods without shifting a reading to another model")
             let partial = MenuQuotaGroup(agent: .antigravity, quotas: [], now: now, cached: true, language: lang,
                 claudeQuotas: [sample(300, 92, 0, group: "Claude"), claude[0]])
             try expect(partial.rows.count == 1 && partial.rows[0].id.minutes == 10080 && partial.rows[0].lastKnown,
@@ -157,11 +186,10 @@ enum UsageChecks {
             longName.planName = "Academic Researchers Plus"
             let single = MenuQuotaGroup(agent: .codex, quotas: [longName], now: now, cached: false, language: lang)
             let pair = MenuQuotaGroup(agent: .codex, quotas: [recent, weekly], now: now, cached: false, language: lang)
-            try expect(single.inline && single.height == empty.height && single.height < pair.height &&
-                       !pair.inline && pair.periods == [300, 10080] && data.periods == [300, 10080, 43200] &&
-                       single.columnWidth == both.columnWidth && pair.columnWidth == both.columnWidth &&
-                       data.stacked && data.height > pair.height && !both.stacked,
-                       "one Codex limit fits alongside the provider and multiple limits keep chronological order")
+            try expect(single.height == empty.height && single.height + MenuQuotaGroup.rowHeight == pair.height &&
+                       pair.height + MenuQuotaGroup.rowHeight == data.height &&
+                       data.rows.map(\.period) == ["5-hour", "Weekly", "30 days"].map { lang.text($0) },
+                       "one line per active window including the monthly Codex window")
             for group in [empty, short, single, pair, data, ag, both, partial, sparse] {
                 let view = MenuQuotaCard(data: group, tint: .blue, action: {}).frame(width: MenuQuotaGroup.width)
                 try expect(NSHostingView(rootView: view).fittingSize.height == group.height, "menu group clipped in \(lang)")
@@ -195,13 +223,13 @@ enum UsageChecks {
         try expect(store.menuAgents == [.antigravity] && store.detectedAgents.isEmpty &&
                    store.readings(for: .antigravity, at: now).isEmpty && menuData().rows.count == 1,
                    "Claude-only availability must not create a main window profile")
-        var opened: [Agent?] = []
-        let menu = UsageMenu(store: store) { opened.append($0) }
+        var opened: [Route?] = []
+        let menu = UsageMenu(store: store) { opened.append(store.route) }
         menu.makeMenu().performActionForItem(at: 0)
         store.acceptAntigravityReport(report, manual: false) { "AI Pro" }
         try await waitForPlan("AI Pro")
         menu.makeMenu().performActionForItem(at: 0)
-        try expect(opened == [nil, .antigravity], "open Overview when there is no Antigravity profile")
+        try expect(opened == [.overview, .profile(.antigravity)], "open Overview when there is no Antigravity profile")
         let saved = defaults.data(forKey: "antigravityGeminiCLIQuota") ?? Data()
         let restored = try JSONDecoder().decode([Quota].self, from: saved)
         try expect(restored == [week] && !String(decoding: saved, as: UTF8.self).contains("AI Pro") &&
