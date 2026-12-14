@@ -29,7 +29,9 @@ Select the dollar amount to see the last 30 calendar days at API rates, includin
 
 ### Usage
 
-Click the menu bar note to see remaining quota, reset times and available plan names. Select an agent to open its usage details, or choose **Open** (⌘1) for Overview. **Refresh** (⌘R) checks only the agents shown in the menu. Choose **Quit** (⌘Q) to exit, or use the power button next to **Settings** in the sidebar.
+Click the menu bar note to see remaining quota, reset times and available plan names. Select an agent for usage details, or jump to **Timeline**, **Time** or **Settings** (⌘,). If app time tracking is off, **Time** opens Data sources so you can choose which apps to track.
+
+**Open** (⌘1) shows Overview. **Refresh** (⌘R) checks only the agents in the menu. **Quit** (⌘Q) exits Concertino.
 
 If Antigravity omits the plan from its usage report, Concertino checks the signed-in CLI’s startup banner in the background. It sends no prompt and keeps only a recognized plan name in memory.
 
