@@ -39,7 +39,7 @@ struct NetworkVPNView: View {
                 }
             }
             if app.networkTab == .profiles {
-                ProxyProfilesView(proxy: proxy)
+                ProxyProfilesView(proxy: proxy, availableWidth: availableWidth)
             } else if app.networkTab == .rules {
                 ProxyRulesView(proxy: proxy)
             } else {

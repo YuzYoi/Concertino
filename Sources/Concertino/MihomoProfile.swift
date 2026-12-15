@@ -301,7 +301,7 @@ struct ProxyLibrary: Codable, Equatable, Sendable {
     var profiles: [ProxyProfile] = []
     var currentID: UUID?
     var port = 17897
-    var startOnLaunch = false
+    var startOnLaunch = true
     var current: ProxyProfile? { profiles.first { $0.id == currentID } }
 
     mutating func update(_ profile: ProxyProfile) {

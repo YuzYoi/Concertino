@@ -35,6 +35,7 @@ struct AddProfileMenu: View {
 struct ProxyProfilesView: View {
     @Environment(\.appLanguage) private var lang
     let proxy: NetworkProxy
+    let availableWidth: CGFloat
     @ViewState private var editing: ProxyProfile?
     @ViewState private var removing: ProxyProfile?
 
@@ -48,17 +49,27 @@ struct ProxyProfilesView: View {
             }
             ForEach(proxy.library.profiles) { profile in
                 SectionCard {
-                    VStack(alignment: .leading, spacing: 10) {
-                        header(profile)
-                        HStack(spacing: 10) {
-                            Text(lang.text("%@ nodes", lang.number(profile.nodes.count)))
-                            Text(lang.text("%@ rules", lang.number(profile.effectiveRules.count)))
-                            Spacer()
-                            Text(lang.text("Updated %@", lang.timestamp(profile.updated)))
+                    if availableWidth >= DesignTokens.twoColumnBreakpoint {
+                        HStack(spacing: 20) {
+                            identity(profile).frame(maxWidth: .infinity, alignment: .leading)
+                            usage(profile).frame(width: 226, alignment: .leading)
+                            VStack(alignment: .trailing, spacing: 4) {
+                                actions(profile)
+                                timestamp(profile)
+                            }.frame(width: 182, alignment: .trailing)
                         }
-                        .font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                        if let quota = profile.quota, quota.reported {
-                            SubscriptionUsage(quota: quota, previous: profile.quotaUpdated)
+                    } else {
+                        VStack(alignment: .leading, spacing: 14) {
+                            HStack {
+                                identity(profile)
+                                Spacer(minLength: 6)
+                                actions(profile)
+                            }
+                            HStack(alignment: .bottom) {
+                                usage(profile)
+                                Spacer(minLength: 6)
+                                timestamp(profile)
+                            }
                         }
                     }
                 }
@@ -73,13 +84,36 @@ struct ProxyProfilesView: View {
         } message: { profile in Text(verbatim: profile.name) }
     }
 
-    private func header(_ profile: ProxyProfile) -> some View {
+    private func identity(_ profile: ProxyProfile) -> some View {
         let current = proxy.library.currentID == profile.id
         return HStack(spacing: 10) {
             Image(systemName: current ? "checkmark.circle.fill" : "circle")
                 .foregroundStyle(current ? Color.accentColor : .secondary)
-            Text(verbatim: profile.name).font(AppTypography.sectionTitle).lineLimit(1).truncationMode(.middle)
-            Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(verbatim: profile.name).font(AppTypography.sectionTitle).lineLimit(1).truncationMode(.middle)
+                    .help(profile.name)
+                HStack(spacing: 9) {
+                    Text(lang.text("%@ nodes", lang.number(profile.nodes.count)))
+                    Text(lang.text("%@ rules", lang.number(profile.effectiveRules.count)))
+                }.font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+    }
+
+    @ViewBuilder private func usage(_ profile: ProxyProfile) -> some View {
+        if let quota = profile.quota, quota.reported {
+            SubscriptionUsage(quota: quota, previous: profile.quotaUpdated)
+        }
+    }
+
+    private func timestamp(_ profile: ProxyProfile) -> some View {
+        Text(lang.text("Updated %@", lang.timestamp(profile.updated)))
+            .font(.callout).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.88)
+    }
+
+    private func actions(_ profile: ProxyProfile) -> some View {
+        let current = proxy.library.currentID == profile.id
+        return HStack(spacing: 10) {
             if current {
                 Text(lang.text("Selected")).foregroundStyle(.secondary).font(.callout)
             } else {
@@ -101,6 +135,20 @@ struct ProxyProfilesView: View {
 
 }
 
+struct SubscriptionRing: View {
+    let quota: ProxyQuota
+    let previous: Date?
+    let diameter: CGFloat
+
+    var body: some View {
+        if let left = quota.fractionLeft {
+            QuotaRing(percent: left * 100,
+                      tint: previous != nil ? Color.secondary : left < 0.1 ? AppPalette.amber : AppPalette.cobalt,
+                      diameter: diameter, lineWidth: 4, muted: previous != nil)
+        }
+    }
+}
+
 struct SubscriptionUsage: View {
     @Environment(\.appLanguage) private var lang
     let quota: ProxyQuota
@@ -111,13 +159,13 @@ struct SubscriptionUsage: View {
         value.formatted(.byteCount(style: .binary, spellsOutZero: false).locale(lang.locale))
     }
 
-    private var detail: String {
+    private var detail: String? {
         if let used = quota.usedBytes, let total = quota.total, total > 0 {
             return lang.text("%@ of %@ used", bytes(used), bytes(total))
         }
         if let used = quota.usedBytes { return lang.text("%@ used", bytes(used)) }
         if let total = quota.total, total > 0 { return lang.text("%@ total", bytes(total)) }
-        return ""
+        return nil
     }
 
     private var expiry: String? {
@@ -127,38 +175,26 @@ struct SubscriptionUsage: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            if let fraction = quota.fractionLeft, let remaining = quota.remainingBytes {
-                HStack(spacing: 10) {
-                    Text(lang.text("%@ left", bytes(remaining))).fontWeight(.medium).lineLimit(1)
-                    GeometryReader { area in
-                        Capsule().fill(Color.primary.opacity(0.08))
-                            .overlay(alignment: .leading) {
-                                Capsule()
-                                    .fill(fraction < 0.1 ? AppPalette.amber : AppPalette.cobalt)
-                                    .frame(width: area.size.width * fraction)
-                            }
-                    }
-                    .frame(minWidth: 38, maxWidth: .infinity).frame(height: 6)
-                    .accessibilityHidden(true)
-                    Text(lang.percent(fraction * 100)).foregroundStyle(.secondary)
+        let left = quota.remainingBytes.map { lang.text("%@ left", bytes($0)) }
+        let reported = previous.map { lang.text("Last reported %@", lang.timestamp($0)) }
+        let tooltip = [left, detail, expiry, reported].compactMap { $0 }.joined(separator: "\n")
+        HStack(spacing: 12) {
+            if !compact { SubscriptionRing(quota: quota, previous: previous, diameter: 42) }
+            VStack(alignment: .leading, spacing: 4) {
+                if let left {
+                    Text(verbatim: left).font(.body.weight(.medium))
                 }
-                .accessibilityElement(children: .combine)
+                if !compact || left == nil {
+                    if let detail { Text(verbatim: detail).foregroundStyle(.secondary) }
+                    if let expiry, !compact || detail == nil { Text(verbatim: expiry).foregroundStyle(.secondary) }
+                }
+                if let reported, !compact { Text(verbatim: reported).foregroundStyle(.secondary) }
             }
-            if !compact || quota.fractionLeft == nil {
-                HStack {
-                    if !detail.isEmpty { Text(verbatim: detail) }
-                    Spacer(minLength: 4)
-                    if let expiry { Text(verbatim: expiry) }
-                }.foregroundStyle(.secondary)
-            }
-            if let previous, !compact {
-                Text(lang.text("Last reported %@", lang.timestamp(previous))).foregroundStyle(.secondary)
-            }
+            .lineLimit(1).minimumScaleFactor(0.86)
         }
         .font(.callout).monospacedDigit()
-        .help([detail, expiry, previous.map { lang.text("Last reported %@", lang.timestamp($0)) }]
-            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+        .help(tooltip)
+        .accessibilityElement(children: .combine)
     }
 }
 

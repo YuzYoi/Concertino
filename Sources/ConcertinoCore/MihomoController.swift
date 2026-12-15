@@ -62,7 +62,7 @@ public struct MihomoController: RouteController, Equatable {
         }.sorted { $0.name < $1.name }
     }
 
-    private enum Failure: Error { case invalid, unavailable }
+    private enum Failure: Error { case invalid, unavailable, timeout }
     private static func encoded(_ value: String) -> String {
         value.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_.~"))) ?? ""
     }
@@ -76,23 +76,46 @@ public struct MihomoController: RouteController, Equatable {
         }
         args += ["--url", "http://localhost" + endpoint]
         guard let (status, response) = await VPSDiagnostics.run("/usr/bin/curl", args, timeout: 6),
-              status == 0, Identity(path) == socket, let split = response.lastIndex(of: "\n"),
-              response[response.index(after: split)...] == (body == nil ? "200" : "204") else { throw Failure.unavailable }
-        return Data(response[..<split].utf8)
+              Identity(path) == socket else { throw Failure.unavailable }
+        return try Self.response(status: status, output: response, writing: body != nil)
+    }
+
+    static func response(status: Int32, output: String, writing: Bool) throws -> Data {
+        if status == 28 { throw Failure.timeout }
+        guard status == 0, let split = output.lastIndex(of: "\n") else { throw Failure.unavailable }
+        let code = output[output.index(after: split)...]
+        if code == "504" || code == "408" { throw Failure.timeout }
+        guard code == (writing ? "204" : "200") else { throw Failure.unavailable }
+        return Data(output[..<split].utf8)
     }
 
     public func selectors() async throws -> [RouteSelector] {
         try Self.catalog(await request("/proxies"))
     }
 
-    public func delay(route: String, target: RouteTarget) async -> Int? {
+    public enum Delay: Equatable, Sendable {
+        case milliseconds(Int), timeout, error
+    }
+
+    static func reading(_ response: () async throws -> Data) async -> Delay {
         struct Reading: Decodable { let delay: Int }
-        guard Self.valid(route) else { return nil }
+        do {
+            let result = try await JSONDecoder().decode(Reading.self, from: response())
+            return (1...3500).contains(result.delay) ? .milliseconds(result.delay) : .error
+        } catch Failure.timeout { return .timeout }
+        catch { return .error }
+    }
+
+    public func measure(route: String, target: RouteTarget) async -> Delay {
+        guard Self.valid(route) else { return .error }
         let test = target.probe
         let endpoint = "/proxies/" + Self.encoded(route) + "/delay?timeout=3500&expected=\(test.expected)&url=" + Self.encoded(test.url)
-        guard let data = try? await request(endpoint),
-              let value = try? JSONDecoder().decode(Reading.self, from: data), (1...3500).contains(value.delay) else { return nil }
-        return value.delay
+        return await Self.reading { try await request(endpoint) }
+    }
+
+    public func delay(route: String, target: RouteTarget) async -> Int? {
+        guard case .milliseconds(let delay) = await measure(route: route, target: target) else { return nil }
+        return delay
     }
 
     public func select(_ route: String, in group: String) async throws {

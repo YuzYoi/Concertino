@@ -735,10 +735,10 @@
 "System proxy and TUN stay off until you enable them." = "系统代理和 TUN 需手动开启。";
 "Use Concertino as the system proxy?" = "让 Concertino 接管系统代理？";
 "Enable TUN?" = "启用 TUN？";
-"Stop Mihomo?" = "停止 Mihomo？";
-"This changes HTTP, HTTPS and SOCKS on this network. Quit other proxy clients first. Turning it off restores the previous settings." = "请先退出其他代理客户端。此操作会更改当前网络的 HTTP、HTTPS 和 SOCKS 代理，关闭后恢复原设置。";
+"Restart Mihomo?" = "重启 Mihomo？";
+"Concertino will handle HTTP, HTTPS and SOCKS on this network. Turning it off restores the previous settings." = "Concertino 将接管当前网络的 HTTP、HTTPS 和 SOCKS 代理，关闭后恢复原设置。";
 "macOS will request administrator access. TUN routes traffic from apps that ignore the system proxy. Turn off other tunnels first." = "请先关闭其他隧道。TUN 也会接管不使用系统代理的应用流量。macOS 将请求管理员授权。";
-"TUN will stop and Concertino will restore its system proxy changes." = "TUN 将停止，Concertino 会恢复之前的系统代理设置。";
+"Connections may pause briefly. Your profile, mode and node selection will stay the same." = "网络连接可能短暂中断，当前配置、模式和节点会保留。";
 "Add subscription" = "添加订阅";
 "Import YAML file" = "导入 YAML 文件";
 "Import active Clash Verge profile" = "导入 Clash Verge 当前配置";
@@ -807,3 +807,10 @@
 "%@ total" = "共 %@";
 "Expired %@" = "已于 %@ 到期";
 "Last reported %@" = "上次获取流量信息的时间为 %@";
+"Start core" = "启动内核";
+"Stop core" = "停止内核";
+"Restart core" = "重启内核";
+"Turn off TUN before restarting Mihomo." = "请先关闭 TUN，再重启内核。";
+"Turn off system proxy and TUN before stopping Mihomo." = "请先关闭系统代理和 TUN，再停止内核。";
+"Timeout" = "超时";
+"Error" = "错误";

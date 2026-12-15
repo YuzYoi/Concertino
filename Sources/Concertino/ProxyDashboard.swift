@@ -2,13 +2,13 @@ import SwiftUI
 import ConcertinoCore
 
 enum NetworkAccess: String, Identifiable {
-    case system, tun, stop
+    case system, tun, restart
     var id: String { rawValue }
     @MainActor func apply(to proxy: NetworkProxy) {
         switch self {
         case .system: proxy.system(true)
         case .tun: proxy.tunnel(true)
-        case .stop: proxy.stop()
+        case .restart: proxy.restart()
         }
     }
 
@@ -16,14 +16,14 @@ enum NetworkAccess: String, Identifiable {
         switch self {
         case .system: "Use Concertino as the system proxy?"
         case .tun: "Enable TUN?"
-        case .stop: "Stop Mihomo?"
+        case .restart: "Restart Mihomo?"
         }
     }
     var detail: String {
         switch self {
-        case .system: "This changes HTTP, HTTPS and SOCKS on this network. Quit other proxy clients first. Turning it off restores the previous settings."
+        case .system: "Concertino will handle HTTP, HTTPS and SOCKS on this network. Turning it off restores the previous settings."
         case .tun: "macOS will request administrator access. TUN routes traffic from apps that ignore the system proxy. Turn off other tunnels first."
-        case .stop: "TUN will stop and Concertino will restore its system proxy changes."
+        case .restart: "Connections may pause briefly. Your profile, mode and node selection will stay the same."
         }
     }
 }
@@ -68,7 +68,7 @@ struct ProxyDashboard: View {
         .confirmationDialog(Text(lang.text(confirm?.title ?? "Network")),
                             isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
                             titleVisibility: .visible, presenting: confirm) { operation in
-            Button(lang.text(operation == .stop ? "Stop" : "Enable")) { operation.apply(to: proxy) }
+            Button(lang.text(operation == .restart ? "Restart core" : "Enable")) { operation.apply(to: proxy) }
             Button(lang.text("Cancel"), role: .cancel) {}
         } message: { operation in Text(lang.text(operation.detail)) }
     }
@@ -77,8 +77,12 @@ struct ProxyDashboard: View {
         SectionCard(padding: wide ? DesignTokens.cardPadding : 12,
                     accentTint: proxy.running ? AppPalette.cobalt : nil) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 14) {
+                    if let quota = profile.quota, quota.fractionLeft != nil {
+                        SubscriptionRing(quota: quota, previous: profile.quotaUpdated, diameter: 46)
+                            .padding(.leading, 3)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
                         Menu {
                             Picker(lang.text("Profiles"), selection: Binding(get: { profile.id }, set: { proxy.use($0) })) {
                                 ForEach(proxy.library.profiles) { item in Text(verbatim: item.name).tag(item.id) }
@@ -87,7 +91,9 @@ struct ProxyDashboard: View {
                             Button(lang.text("Manage profiles")) { app.networkTab = .profiles }
                         } label: {
                             HStack(spacing: 7) {
-                                CardIcon(kind: .connection, color: proxy.running ? AppPalette.cobalt : .secondary)
+                                if profile.quota?.fractionLeft == nil {
+                                    CardIcon(kind: .connection, color: proxy.running ? AppPalette.cobalt : .secondary)
+                                }
                                 Text(verbatim: profile.name).font(.system(size: 16, weight: .medium))
                                     .lineLimit(1).truncationMode(.middle)
                                 Image(systemName: "chevron.down").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
@@ -96,28 +102,29 @@ struct ProxyDashboard: View {
                         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
                         .accessibilityLabel(lang.text("Profiles")).accessibilityValue(profile.name)
                         .help(profile.name).disabled(proxy.locked)
+                        if let quota = profile.quota, quota.reported {
+                            SubscriptionUsage(quota: quota, previous: profile.quotaUpdated, compact: true)
+                        }
                         SummaryLabel(text: "Mihomo · " + lang.text(proxy.running ? "Running" : "Stopped"),
                                      dot: proxy.running ? AppPalette.emerald : .secondary)
-                            .padding(.leading, 6)
                     }
                     Spacer(minLength: 0)
                     Button {
-                        if proxy.running && (proxy.ownsSystemProxy || proxy.tunEnabled) { confirm = .stop }
-                        else if proxy.running { proxy.stop() } else { proxy.start() }
+                        if proxy.ownsSystemProxy { confirm = .restart }
+                        else { proxy.restart() }
                     } label: {
-                        Text(lang.text(proxy.running ? "Stop" : "Start")).font(AppTypography.sectionTitle)
+                        Label(lang.text(proxy.running ? "Restart core" : "Start core"),
+                              systemImage: proxy.running ? "arrow.clockwise" : "play.fill")
+                            .font(.callout.weight(.medium)).lineLimit(1)
                     }
-                    .buttonStyle(InlineActionStyle(appearance: proxy.running ? .tinted : .primary, inset: 18))
-                    .fixedSize().disabled(proxy.locked)
-                    .help(lang.text(proxy.running ? "Stop Mihomo" : "Start Mihomo without changing system settings."))
+                    .buttonStyle(InlineActionStyle(inset: 12))
+                    .fixedSize()
+                    .disabled(proxy.locked || proxy.tunEnabled || (proxy.ownsSystemProxy && !proxy.systemMatches))
+                    .help(lang.text(proxy.tunEnabled ? "Turn off TUN before restarting Mihomo." :
+                        proxy.running ? "Restart core" : "Start Mihomo without changing system settings."))
                 }
-                .frame(height: wide ? 46 : 40)
-                if let quota = profile.quota, quota.reported {
-                    SubscriptionUsage(quota: quota, previous: profile.quotaUpdated, compact: true)
-                        .frame(height: wide ? 34 : 29)
-                } else {
-                    Spacer(minLength: 8)
-                }
+                .frame(minHeight: wide ? 74 : 58)
+                .padding(.bottom, wide ? 6 : 8)
                 Hairline()
                 HStack(spacing: 14) {
                     destination(.profiles, proxy.library.profiles.count)
@@ -378,12 +385,7 @@ private struct ProxyNodes: View {
             .accessibilityAddTraits(selected ? [.isSelected] : [])
             Button { proxy.testNodes(only: name) } label: {
                 if let delay = proxy.delays[name] {
-                    HStack(spacing: 5) {
-                        Circle().fill(delay < 0 ? AppPalette.coral : delay > 300 ? AppPalette.amber : AppPalette.emerald)
-                            .frame(width: 6, height: 6)
-                        Text(verbatim: delay > 0 ? lang.number(delay) + " ms" : lang.text("No response"))
-                            .font(.callout.monospacedDigit())
-                    }
+                    NodeLatency(result: delay, lang: lang)
                 } else {
                     Image(systemName: proxy.pendingTests.contains(name) ? "ellipsis" : "waveform.path.ecg")
                         .font(.system(size: 13)).foregroundStyle(.secondary)
@@ -393,6 +395,35 @@ private struct ProxyNodes: View {
             .disabled(proxy.locked || proxy.testing || (proxy.ownsSystemProxy && !proxy.running))
             .help(lang.text("Test latency")).accessibilityLabel(lang.text("Test latency") + " · " + name)
         }
+    }
+}
+
+struct NodeLatency: View {
+    let result: MihomoController.Delay
+    let lang: AppLanguage
+    var compact = false
+
+    var body: some View {
+        Group {
+            switch result {
+            case .milliseconds(let ms):
+                if compact {
+                    Text(verbatim: "\(ms)ms")
+                        .foregroundStyle(ms > 300 ? AppPalette.amber : Color.secondary)
+                } else {
+                    HStack(spacing: 5) {
+                        Circle().fill(ms > 300 ? AppPalette.amber : AppPalette.emerald).frame(width: 6, height: 6)
+                        Text(verbatim: lang.number(ms) + " ms")
+                    }
+                }
+            case .timeout:
+                Text(lang.text("Timeout")).foregroundStyle(AppPalette.amber)
+            case .error:
+                Text(lang.text("Error")).foregroundStyle(AppPalette.coral)
+            }
+        }
+        .font((compact ? Font.system(size: 11.5) : .callout).monospacedDigit())
+        .lineLimit(1).fixedSize()
     }
 }
 
@@ -434,6 +465,15 @@ struct ProxySettingsButton: View {
                 Text(lang.text("System proxy and TUN stay off until you enable them."))
                     .foregroundStyle(.secondary).font(.caption).fixedSize(horizontal: false, vertical: true)
                 HStack {
+                    if proxy.running {
+                        Button(lang.text("Stop core")) {
+                            dismiss()
+                            proxy.stop()
+                        }
+                        .disabled(proxy.locked || proxy.ownsSystemProxy || proxy.tunEnabled)
+                        .help(lang.text(proxy.ownsSystemProxy || proxy.tunEnabled ?
+                            "Turn off system proxy and TUN before stopping Mihomo." : "Stop Mihomo"))
+                    }
                     Spacer()
                     Button(lang.text("Save")) {
                         guard let value = Int(port) else { return }

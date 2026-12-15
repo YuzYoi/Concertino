@@ -17,6 +17,8 @@ import Darwin
         try usage()
         try hiddenGroups(files)
         try system()
+        try handoff()
+        try await latency()
         try tunnel(files)
         try socketRecovery(files)
         try await menu(files)
@@ -177,6 +179,62 @@ import Darwin
         try expect(try SystemProxy.restored(original, receipt: record) == nil, "Do not touch an unrelated setup")
     }
 
+    private static func latency() async throws {
+        for (exit, output, result) in [
+            (Int32(0), "{\"delay\":42}\n200", MihomoController.Delay.milliseconds(42)),
+            (0, "{}\n504", .timeout), (28, "", .timeout), (0, "{}\n503", .error),
+            (7, "", .error), (0, "{\"delay\":0}\n200", .error), (0, "bad json\n200", .error)
+        ] {
+            let value = await MihomoController.reading {
+                try MihomoController.response(status: exit, output: output, writing: false)
+            }
+            try expect(value == result, "Separate real delays, timeouts and test errors")
+        }
+    }
+
+    private static func handoff() throws {
+        let old = SystemProxy.applying(to: ["ExceptionsList": ["localhost"]], port: 7897)
+        var receipt = try SystemProxy.capture(old, service: "example", enabled: true, port: 17897)
+        receipt.localPort = 7897
+        var current = old
+        var breakAt: String?
+        var listener = true
+        var service = receipt.service
+        let local = LocalProxyHandoff(read: { _ in .init(name: "Test service", settings: current) },
+            change: { kind, name, from, to in
+                guard name == "Test service", current[kind + "Port"] as? Int == from else { throw ProxyFailure.changed }
+                if breakAt == kind { throw ProxyFailure.authorization }
+                current[kind + "Port"] = to
+            }, primary: { service }, listening: { $0 == 7897 || listener })
+        func mustFail() throws {
+            do { try local.transfer(receipt, restoring: false) }
+            catch is ProxyFailure { return }
+            throw AppCheckFailure("Handoff didn't stop on failure")
+        }
+        for name in SystemProxy.protocols {
+            breakAt = name
+            try mustFail()
+            breakAt = nil
+            try local.transfer(receipt, restoring: true)
+            try expect(NSDictionary(dictionary: current).isEqual(to: old), "Roll back a partial switch at \(name)")
+        }
+        listener = false
+        try mustFail()
+        listener = true
+        service = "another"
+        try mustFail()
+        service = receipt.service
+        current["ProxyAutoConfigEnable"] = 1
+        try mustFail()
+        current = old
+        try local.transfer(receipt, restoring: false)
+        try expect(SystemProxy.matches(current, port: receipt.port), "Local handoff changes all three ports")
+        current["SOCKSPort"] = 9999
+        try local.transfer(receipt, restoring: true)
+        try expect(current["SOCKSPort"] as? Int == 9999 && current["HTTPPort"] as? Int == 7897 &&
+            current["HTTPSPort"] as? Int == 7897, "Local restore preserves other clients' edits")
+    }
+
     private static func tunnel(_ files: MihomoFiles) throws {
         let bridge = TunnelBridge(interface: "en0", device: "utun82", port: 17897,
                                   dnsPort: 17899, lease: files.root.appendingPathComponent("lease"))
@@ -233,7 +291,7 @@ import Darwin
             NetworkProxy(files: files, script: files.root, advisor: advisor, changed: { _ in })
         }
         let empty = makeProxy()
-        try expect(!empty.active && empty.current == nil &&
+        try expect(empty.library.startOnLaunch && empty.launchIfRequested() == nil && !empty.active && empty.current == nil &&
             MenuNetworkCard(proxy: empty, lang: .english, command: { _ in }).height == 65, "Compact first-run menu")
         var first = try profile("One")
         first.quota = ProxyQuota(header: "upload=2; download=4; total=100")
@@ -243,14 +301,23 @@ import Darwin
         lib.update(try profile("Two", imported: false))
         try files.save(lib)
         let proxy = makeProxy()
-        proxy.launchIfRequested()
-        try expect(!proxy.active && !proxy.tunEnabled && !proxy.ownsSystemProxy && !proxy.library.startOnLaunch,
-                   "Migration must not acquire system settings or start a core")
+        try expect(proxy.shouldLaunch && !proxy.active && !proxy.tunEnabled && !proxy.ownsSystemProxy,
+                   "A valid profile starts a local listener at app launch only")
+        lib.startOnLaunch = false
+        try files.save(lib)
+        try expect(makeProxy().launchIfRequested() == nil, "Respect an explicit auto-start opt-out")
+        lib.startOnLaunch = true
+        try files.save(lib)
+        try files.write(Data(), to: files.receipt)
+        try expect(makeProxy().launchIfRequested() == nil, "Never launch over a pending restoration")
+        try FileManager.default.removeItem(at: files.receipt)
         let attributes = try FileManager.default.attributesOfItem(atPath: files.library.path)
         try expect(attributes[.posixPermissions] as? Int == 0o600 && proxy.library == lib, "Private profile round-trip")
         guard let group = proxy.selector(named: "") else { throw AppCheckFailure("Missing primary selector") }
         try expect(group.name == "Routes" && proxy.choice(group) == "Beta" && proxy.selector(named: "Linked") != nil,
                    "Skip a fixed forwarding group until the user chooses it")
+        try expect(proxy.measuredNode(for: "Linked") == "Beta" && proxy.measuredNode(for: "DIRECT") == nil,
+                   "Report latency only for an actual node, following the selected group")
         await proxy.choose("Alpha", in: group)?.value
         try expect(try files.load().current?.selected["Routes"] == "Alpha" && !proxy.active,
                    "A menu selection while stopped is a local edit")
@@ -293,12 +360,15 @@ import Darwin
                            "Keep the proxy controls and two nodes compact at width \(width) in \(language)")
             }
             let screens: [MenuNetworkCard.Screen] = [.controls, .profiles, .groups, .nodes,
-                                                     .confirm(.system), .confirm(.tun), .confirm(.stop)]
+                                                     .confirm(.system), .confirm(.tun)]
             for screen in screens {
                 let body = MenuNetworkCard(proxy: proxy, lang: language, command: { _ in }, screen: screen)
                 let size = NSHostingView(rootView: body.frame(width: MenuQuotaGroup.width)).fittingSize
-                try expect(size.width == MenuQuotaGroup.width && size.height == card.frame.height,
-                           "Menu and footer must stay put for all inline screens in \(language)")
+                let expanded = screen == .nodes || screen == .groups
+                try expect(size.width == MenuQuotaGroup.width && size.height == body.height &&
+                           (expanded ? size.height > card.frame.height && size.height <= card.frame.height + 186 :
+                                       size.height == card.frame.height),
+                           "Only the node drop-down can expand the inline controls in \(language)")
             }
         }
         await proxy.edit(first.id, name: "Renamed", subscription: first.subscription, interval: 360, keepRules: true)?.value

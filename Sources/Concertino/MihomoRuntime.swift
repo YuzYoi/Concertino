@@ -119,6 +119,13 @@ actor MihomoRuntime {
         if kevent(queue, &childExit, 1, nil, 0, nil) == 0 {
             var event = kevent()
             while kevent(queue, nil, 0, &event, 1, nil) < 0 && errno == EINTR {}
+            // If the app itself crashed, hand an active loopback proxy back
+            // before closing the listener. Never prompt or change other setups.
+            if event.filter == Int16(EVFILT_PROC), event.ident == UInt(owner),
+               files.root.standardizedFileURL == MihomoFiles.shared.root.standardizedFileURL,
+               let record = try? SystemProxy.receipt(files), record.localPort != nil {
+                try? SystemProxy.restore(files)
+            }
         }
         func alive() -> Bool {
             var result: pid_t

@@ -160,7 +160,11 @@ final class UsageMenu: NSObject {
 
     private func networkItem(_ proxy: NetworkProxy) -> NSMenuItem {
         let item = NSMenuItem(title: store.language.text("Network"), action: nil, keyEquivalent: "")
-        let card = MenuNetworkCard(proxy: proxy, lang: store.language) { [weak self] command in
+        let card = MenuNetworkCard(proxy: proxy, lang: store.language, resize: { [weak item] height in
+            guard let item, let view = item.view, view.frame.height != height else { return }
+            view.setFrameSize(NSSize(width: view.frame.width, height: height))
+            item.menu?.itemChanged(item)
+        }) { [weak self] command in
             self?.perform(.network(command))
         }
         let view = NSHostingView(rootView: card)

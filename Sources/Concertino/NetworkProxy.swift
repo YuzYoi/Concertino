@@ -11,7 +11,7 @@ import ConcertinoCore
     private(set) var bridge: TunnelBridge?
     private(set) var api: MihomoController?
     private(set) var liveGroups: [MihomoController.Group] = []
-    private(set) var delays: [String: Int] = [:]
+    private(set) var delays: [String: MihomoController.Delay] = [:]
     private(set) var testing = false
     private(set) var failure: ProxyFailure?
     private(set) var damaged = false
@@ -58,8 +58,14 @@ import ConcertinoCore
         } catch { damaged = true; failure = .damaged }
     }
 
-    func launchIfRequested() {
-        if library.startOnLaunch && !ownsSystemProxy && !damaged { start() }
+    var shouldLaunch: Bool {
+        library.startOnLaunch && current != nil && !ownsSystemProxy && !damaged
+    }
+
+    @discardableResult
+    func launchIfRequested() -> Task<Void, Never>? {
+        guard shouldLaunch, !running else { return nil }
+        return start()
     }
 
     func clearFailure() { if !damaged { failure = nil } }
@@ -88,6 +94,16 @@ import ConcertinoCore
 
     private func updateSystemStatus() {
         let current = SCDynamicStoreCopyProxies(nil) as? [String: Any] ?? [:]
+        if running, FileManager.default.fileExists(atPath: files.receipt.path) != ownsSystemProxy {
+            // The independent handoff/restore task may complete between
+            // monitor ticks. Only adopt a receipt for this live listener.
+            if let receipt = try? SystemProxy.receipt(files), receipt.port == library.port,
+               receipt.service == SystemProxy.primary()?.id {
+                ownsSystemProxy = true
+            } else if !FileManager.default.fileExists(atPath: files.receipt.path) {
+                ownsSystemProxy = false
+            }
+        }
         systemMatches = ownsSystemProxy && running && SystemProxy.matches(current, port: library.port)
     }
 
@@ -151,8 +167,29 @@ import ConcertinoCore
         guard !running else { return }
         interruptDiagnostics()
         try await files.install()
-        try await engine.apply(library, previous: library)
+        try await engine.apply(library, previous: library, persist: false)
         await publish()
+    }
+
+    /// The relay watches the worker PID. Replacing it would disconnect TUN.
+    /// Validate while the old listener still serves traffic, and keep the
+    /// system proxy receipt through the restart so a failed start rolls back.
+    @discardableResult
+    func restart() -> Task<Void, Never>? {
+        perform {
+            guard self.bridge == nil else { throw ProxyFailure.tunnel }
+            guard !self.ownsSystemProxy || self.systemMatches else { throw ProxyFailure.restore }
+            guard self.running, let profile = self.current else { return try await self.startIfNeeded() }
+            try await self.validate(profile, port: self.library.port)
+            guard !self.quitting, self.api?.isCurrent == true, await self.engine.running else {
+                throw ProxyFailure.changed
+            }
+            self.interruptDiagnostics()
+            await self.engine.stop()
+            do { try await self.engine.apply(self.library, previous: self.library, persist: false) }
+            catch { await self.publish(); throw error }
+            await self.publish()
+        }
     }
 
     @discardableResult
@@ -307,8 +344,10 @@ import ConcertinoCore
             var next = self.library
             guard !next.profiles.contains(where: { $0.name == profile.name ||
                 ($0.subscription != nil && $0.subscription == profile.subscription) }) else { throw ProxyFailure.duplicate }
+            let first = next.profiles.isEmpty
             next.update(profile)
             try await self.commit(next, validate: profile)
+            if first, self.shouldLaunch { try await self.startIfNeeded() }
         }
     }
 
@@ -349,7 +388,6 @@ import ConcertinoCore
             guard !self.running || next.currentID != id else { throw ProxyFailure.changed }
             next.profiles.removeAll { $0.id == id }
             if id == next.currentID { next.currentID = next.profiles.first?.id }
-            if next.profiles.isEmpty { next.startOnLaunch = false }
             try await self.commit(next)
         }
     }
@@ -363,8 +401,10 @@ import ConcertinoCore
             self.retry[id] = Date().addingTimeInterval(900)
             let incoming = try await self.files.fetch(url, name: profile.name, script: self.script)
             try profile.refresh(from: incoming)
+            let first = next.profiles.isEmpty
             next.update(profile)
             try await self.commit(next, validate: profile)
+            if first, self.shouldLaunch { try await self.startIfNeeded() }
             self.retry[id] = nil
         }
     }
@@ -422,6 +462,24 @@ import ConcertinoCore
             ?? group.proxies.first ?? ""
     }
 
+    // Policy names aren't necessarily nodes. Only show a result for a
+    // concrete route that can be resolved without guessing an automatic group.
+    func measuredNode(for route: String) -> String? {
+        guard let current else { return nil }
+        var name = route
+        var seen = Set<String>()
+        while let group = current.groups.first(where: { $0.name == name }) {
+            guard group.type == "select", seen.insert(name).inserted else { return nil }
+            name = choice(group)
+        }
+        return current.nodes.contains(name) ? name : nil
+    }
+
+    func measureIfNeeded(_ route: String) {
+        guard running, !testing, let node = measuredNode(for: route), delays[node] == nil else { return }
+        testNodes(only: node)
+    }
+
     private(set) var testCount = 0
     private(set) var pendingTests = Set<String>()
 
@@ -473,18 +531,18 @@ import ConcertinoCore
     }
 
     private func measure(_ names: [String], via controller: MihomoController) async {
-        await withTaskGroup(of: (String, Int?).self) { tests in
+        await withTaskGroup(of: (String, MihomoController.Delay).self) { tests in
             var iterator = names.makeIterator()
             for _ in 0..<4 {
                 guard let name = iterator.next(), !Task.isCancelled else { break }
-                tests.addTask { (name, await controller.delay(route: name, target: .cloudflare)) }
+                tests.addTask { (name, await controller.measure(route: name, target: .cloudflare)) }
             }
             for await (key, delay) in tests {
                 guard !Task.isCancelled else { tests.cancelAll(); return }
-                delays[key] = delay ?? -1
+                delays[key] = delay
                 pendingTests.remove(key)
                 if let name = iterator.next() {
-                    tests.addTask { (name, await controller.delay(route: name, target: .cloudflare)) }
+                    tests.addTask { (name, await controller.measure(route: name, target: .cloudflare)) }
                 }
             }
         }

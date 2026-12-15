@@ -15,6 +15,7 @@ struct SystemProxy {
         let port: Int
         let previous: Data
         let enabled: Bool
+        var localPort: Int?
     }
 
     static func primary() -> Service? {
@@ -101,8 +102,33 @@ struct SystemProxy {
         }
     }
 
+    private static func confirm(_ service: Service, port: Int) throws {
+        for _ in 0..<30 {
+            if primary() == service, let live = SCDynamicStoreCopyProxies(nil) as? [String: Any],
+               matches(live, port: port) { return }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        throw ProxyFailure.authorization
+    }
+
     static func enable(_ files: MihomoFiles, port: Int) throws {
         guard let service = primary(), try receipt(files) == nil else { throw ProxyFailure.restore }
+        let local = LocalProxyHandoff()
+        if let current = try? local.read(service.id), let old = current.commonPort, old != port,
+           let live = SCDynamicStoreCopyProxies(nil) as? [String: Any], matches(live, port: old) {
+            guard local.listening(old), local.listening(port) else { throw ProxyFailure.changed }
+            var record = try capture(current.settings, service: service.id, enabled: true, port: port)
+            record.localPort = old
+            try files.write(PropertyListEncoder().encode(record), to: files.receipt)
+            do {
+                try local.transfer(record, restoring: false)
+                try confirm(service, port: port)
+                return
+            } catch {
+                try restore(files)
+                throw error
+            }
+        }
         var saved = false
         var committed = false
         do {
@@ -116,12 +142,7 @@ struct SystemProxy {
                       SCNetworkProtocolSetEnabled(proto, true) else { throw ProxyFailure.authorization }
                 return true
             }
-            for _ in 0..<30 {
-                if primary() == service, let live = SCDynamicStoreCopyProxies(nil) as? [String: Any],
-                   matches(live, port: port) { return }
-                Thread.sleep(forTimeInterval: 0.1)
-            }
-            throw ProxyFailure.authorization
+            try confirm(service, port: port)
         } catch {
             // Cancelling before commit did not change the network. Do not
             // ask for authorization a second time to undo an unapplied edit.
@@ -134,6 +155,15 @@ struct SystemProxy {
     static func restore(_ files: MihomoFiles) throws {
         guard let record = try receipt(files) else { return }
         do {
+            if let port = record.localPort {
+                let original = try PropertyListSerialization.propertyList(from: record.previous, format: nil)
+                guard let settings = original as? [String: Any], matches(settings, port: port) else {
+                    throw ProxyFailure.restore
+                }
+                try LocalProxyHandoff().transfer(record, restoring: true)
+                try FileManager.default.removeItem(at: files.receipt)
+                return
+            }
             try transaction(record.service) { proto, config in
                 guard let previous = try restored(config, receipt: record) else { return false }
                 guard SCNetworkProtocolSetConfiguration(proto, previous as CFDictionary),

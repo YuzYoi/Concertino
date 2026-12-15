@@ -1,4 +1,5 @@
 import SwiftUI
+import ConcertinoCore
 
 /// Only navigation and changes that can trigger a macOS permission dialog
 /// are deferred until AppKit has left the menu tracking loop.
@@ -9,6 +10,7 @@ enum NetworkCommand: Equatable {
 struct MenuNetworkCard: View {
     let proxy: NetworkProxy
     let lang: AppLanguage
+    var resize: ((CGFloat) -> Void)? = nil
     let command: (NetworkCommand) -> Void
     @Environment(\.colorScheme) private var scheme
 
@@ -18,42 +20,34 @@ struct MenuNetworkCard: View {
 
     @ViewState var screen: Screen = .controls
     @ViewState private var groupName = ""
-    @ViewState private var page = 0
 
     private var group: ProxyGroup? {
         proxy.selector(named: groupName)
     }
 
+    private var pickerOpen: Bool { screen == .nodes || screen == .groups }
+
+    private var pickerRows: Int {
+        guard pickerOpen, let group else { return 0 }
+        let count = screen == .groups ? proxy.selectors.count : group.proxies.count
+        return min(5, count)
+    }
+
+    private var pickerHeight: CGFloat {
+        pickerRows == 0 ? 0 : CGFloat(pickerRows) * 24 + 46
+    }
+
     var height: CGFloat {
         2 * MenuQuotaGroup.padding + MenuQuotaGroup.headerHeight + MenuQuotaGroup.spacing +
-            (proxy.current == nil ? 1 : 4) * MenuQuotaGroup.rowHeight
+            (proxy.current == nil ? 1 : 4) * MenuQuotaGroup.rowHeight + pickerHeight
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: MenuQuotaGroup.spacing) {
             if let profile = proxy.current {
                 switch screen {
-                case .controls: controls(profile)
-                case .profiles:
-                    let profiles = proxy.library.profiles
-                    choices(lang.text("Profiles"), names: profiles.map(\.name), selected: profile.name) { name in
-                        if let target = profiles.first(where: { $0.name == name }), target.id != profile.id {
-                            proxy.use(target.id)
-                        }
-                        show(.controls)
-                    }
-                case .groups:
-                    choices(lang.text("Policy group"), names: proxy.selectors.map(\.name), selected: group?.name) { name in
-                        groupName = name
-                        show(.nodes)
-                    }
-                case .nodes:
-                    if let group {
-                        choices(proxy.selectors.count == 1 ? lang.text("Nodes") : group.name, names: group.proxies, selected: proxy.choice(group)) { name in
-                            if name != proxy.choice(group) { proxy.choose(name, in: group) }
-                            show(.controls)
-                        }
-                    } else { controls(profile) }
+                case .controls, .nodes, .groups: controls(profile)
+                case .profiles: profiles(profile)
                 case .confirm(let operation): confirmation(operation)
                 }
             } else {
@@ -74,16 +68,12 @@ struct MenuNetworkCard: View {
         .padding(.horizontal, MenuQuotaGroup.inset)
         .padding(.vertical, MenuQuotaGroup.padding)
         .frame(height: height, alignment: .top)
+        .onChange(of: height) { _, value in resize?(value) }
         .onChange(of: proxy.current?.mode) { _, _ in groupName = ""; show(.controls) }
         .onChange(of: proxy.library.currentID) { _, _ in groupName = ""; show(.controls) }
     }
 
-    private func show(_ next: Screen) {
-        screen = next
-        if next == .nodes, let group, let index = group.proxies.firstIndex(of: proxy.choice(group)) {
-            page = index / 4
-        } else { page = 0 }
-    }
+    private func show(_ next: Screen) { screen = next }
 
     private var chevron: some View {
         Image(systemName: "chevron.right").font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
@@ -118,23 +108,6 @@ struct MenuNetworkCard: View {
             }
             if proxy.busy {
                 ProgressView().controlSize(.small).frame(width: 24, height: MenuQuotaGroup.headerHeight)
-            } else {
-                Button {
-                    if proxy.running && (proxy.ownsSystemProxy || proxy.tunEnabled) { show(.confirm(.stop)) }
-                    else if proxy.running { proxy.stop() } else { proxy.start() }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: proxy.running ? "stop.fill" : "play.fill")
-                            .font(.system(size: 9)).foregroundStyle(proxy.running ? AppPalette.emerald : Color.secondary)
-                            .accessibilityHidden(true)
-                        Text(lang.text(proxy.running ? "Stop" : "Start")).font(.system(size: 12, weight: .medium))
-                    }.frame(height: MenuQuotaGroup.headerHeight)
-                }
-                .fixedSize()
-                .foregroundStyle(.secondary)
-                .help("Mihomo · " + lang.text(proxy.running ? "Running" : "Stopped") + " · 127.0.0.1:\(proxy.library.port)")
-                .accessibilityValue("Mihomo · " + lang.text(proxy.running ? "Running" : "Stopped"))
-                .disabled(proxy.locked)
             }
         }.frame(height: MenuQuotaGroup.headerHeight)
 
@@ -142,24 +115,19 @@ struct MenuNetworkCard: View {
             HStack(spacing: 0) {
                 label("Mode")
                 modes(profile)
+            }.frame(height: MenuQuotaGroup.rowHeight).disabled(proxy.locked)
+
+            HStack(spacing: 0) {
+                label("Node")
+                if let group {
+                    nodeField(group)
+                } else {
+                    Text(lang.text(profile.mode == .direct ? "Direct" : "Automatic"))
+                        .foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                }
             }.frame(height: MenuQuotaGroup.rowHeight)
 
-            Button { show(.nodes) } label: {
-                HStack(spacing: 0) {
-                    label("Node")
-                    if let group {
-                        Text(verbatim: lang.proxyLabel(proxy.choice(group))).truncationMode(.middle)
-                        Spacer(minLength: 4)
-                        delay(proxy.choice(group))
-                        chevron.padding(.leading, 6)
-                    } else {
-                        Text(lang.text(profile.mode == .direct ? "Direct" : "Automatic")).foregroundStyle(.secondary)
-                        Spacer(minLength: 0)
-                    }
-                }.frame(height: MenuQuotaGroup.rowHeight)
-            }
-            .help(group.map { $0.name + " · " + proxy.choice($0) } ?? lang.text("Routing mode"))
-            .disabled(group == nil)
+            if pickerOpen, let group { nodePicker(group) }
 
             HStack(spacing: 0) {
                 Text(lang.text("System proxy"))
@@ -172,15 +140,15 @@ struct MenuNetworkCard: View {
                         if on { show(.confirm(.system)) } else { command(.restore) }
                     }
                 }
-            }.frame(height: MenuQuotaGroup.rowHeight)
+            }.frame(height: MenuQuotaGroup.rowHeight).disabled(proxy.locked)
             HStack(spacing: 0) {
                 Text(lang.text("TUN"))
                 Spacer(minLength: 4)
                 access("TUN", active: proxy.tunEnabled) { on in
                     if on { show(.confirm(.tun)) } else { proxy.tunnel(false) }
                 }
-            }.frame(height: MenuQuotaGroup.rowHeight)
-        }.disabled(proxy.locked)
+            }.frame(height: MenuQuotaGroup.rowHeight).disabled(proxy.locked)
+        }
     }
 
     private func label(_ key: String) -> some View {
@@ -228,57 +196,137 @@ struct MenuNetworkCard: View {
     }
 
     @ViewBuilder private func delay(_ name: String) -> some View {
-        if let value = proxy.delays[name] {
-            Text(verbatim: value > 0 ? "\(value) ms" : "—").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        if let node = proxy.measuredNode(for: name) {
+            if let result = proxy.delays[node] {
+                NodeLatency(result: result, lang: lang, compact: true)
+            } else if proxy.pendingTests.contains(node) {
+                Text("…").foregroundStyle(.secondary).accessibilityLabel(lang.text("Testing…"))
+            }
         }
     }
 
-    // Avoid nested pop-up menus while NSMenu is tracking. Keep the enclosing
-    // menu a constant size so the footer never moves under the pointer.
-    private func choices(_ title: String, names: [String], selected: String?,
-                         choose: @escaping (String) -> Void) -> some View {
-        let pages = max(1, (names.count + 3) / 4)
-        let index = min(page, pages - 1)
-        let range = (index * 4)..<min(names.count, index * 4 + 4)
-        return VStack(spacing: 1) {
+    private func nodeField(_ group: ProxyGroup) -> some View {
+        let choice = proxy.choice(group)
+        let name = lang.proxyLabel(choice)
+        return Button { show(pickerOpen ? .controls : .nodes) } label: {
+            HStack(spacing: 4) {
+                Text(verbatim: name).font(.system(size: 12.5)).truncationMode(.middle)
+                Image(systemName: pickerOpen ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)
+                    .fixedSize()
+                Spacer(minLength: 0)
+                delay(choice).fixedSize()
+            }
+            .frame(height: MenuQuotaGroup.rowHeight)
+            .contentShape(Rectangle())
+        }
+        .disabled(proxy.locked && !pickerOpen)
+        .help(group.name + " · " + name)
+        .accessibilityLabel(lang.text("Node"))
+        .accessibilityHint(lang.text(pickerOpen ? "Expanded" : "Collapsed"))
+        .onChange(of: choice, initial: true) { _, route in proxy.measureIfNeeded(route) }
+    }
+
+    // An inline drop-down keeps the owning NSMenu in its one tracking loop.
+    // Only the list of options scrolls, so mode and connection switches remain reachable.
+    private func nodePicker(_ group: ProxyGroup) -> some View {
+        let groups = screen == .groups
+        let selectors = proxy.selectors
+        let names = groups ? selectors.map(\.name) : group.proxies
+        let selected = groups ? group.name : proxy.choice(group)
+        return VStack(spacing: 0) {
             HStack(spacing: 5) {
-                icon("chevron.backward", "Back") { show(.controls) }
-                if screen == .nodes, proxy.selectors.count > 1 {
+                if groups {
+                    icon("chevron.backward", "Back") { show(.nodes) }
+                    Text(lang.text("Policy group"))
+                } else if selectors.count > 1 {
                     Button { show(.groups) } label: {
-                        HStack(spacing: 4) {
-                            Text(verbatim: title).truncationMode(.middle)
+                        HStack(spacing: 5) {
+                            Text(verbatim: group.name).truncationMode(.middle)
                             Image(systemName: "chevron.down").font(.caption2)
                         }.frame(height: 24)
                     }.help(lang.text("Policy group"))
-                } else { Text(verbatim: title).truncationMode(.middle) }
-                Spacer(minLength: 0)
-                if screen == .nodes, proxy.current != nil {
+                } else {
+                    Text(lang.text("%@ nodes", lang.number(proxy.current?.nodes.count ?? 0)))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 2)
+                if !groups {
                     if proxy.testing {
-                        icon("xmark.circle", "Cancel") { proxy.cancelTests() }.foregroundStyle(.secondary)
+                        Text(verbatim: "\(proxy.testCount - proxy.pendingTests.count)/\(proxy.testCount)")
+                            .monospacedDigit().foregroundStyle(.secondary)
+                        icon("xmark.circle", "Cancel") { proxy.cancelTests() }
                     } else {
-                        icon("gauge.with.dots.needle.67percent", "Test all nodes") { proxy.testNodes() }
-                            .disabled(proxy.locked || (proxy.ownsSystemProxy && !proxy.running)).foregroundStyle(.secondary)
+                        Button { proxy.testNodes() } label: {
+                            Label(lang.text("Test all"), systemImage: "gauge.with.dots.needle.67percent")
+                        }
+                        .help(lang.text("Test all nodes")).accessibilityLabel(lang.text("Test all nodes"))
+                        .fixedSize().foregroundStyle(.secondary)
+                        .disabled(proxy.locked || (proxy.ownsSystemProxy && !proxy.running))
                     }
                 }
-                if pages > 1 {
-                    icon("chevron.left", "Previous page") { page = (index + pages - 1) % pages }
-                    Text(verbatim: "\(index + 1)/\(pages)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    icon("chevron.right", "Next page") { page = (index + 1) % pages }
+            }
+            .font(.system(size: 11.5, weight: .medium)).frame(height: 26)
+            Hairline()
+            options(names, selected: selected, showDelays: !groups) { name in
+                if groups {
+                    groupName = name
+                    show(.nodes)
+                } else {
+                    if name != selected { proxy.choose(name, in: group) }
+                    show(.controls)
                 }
+            }
+            .id(groups ? "groups" : "nodes/" + group.name)
+            .frame(height: CGFloat(pickerRows) * 24)
+            Hairline()
+        }
+        .frame(height: pickerHeight)
+    }
+
+    private func profiles(_ current: ProxyProfile) -> some View {
+        let items = proxy.library.profiles
+        return VStack(spacing: 1) {
+            HStack(spacing: 5) {
+                icon("chevron.backward", "Back") { show(.controls) }
+                Text(lang.text("Profiles"))
+                Spacer()
             }.fontWeight(.medium).frame(height: 26)
-            ForEach(range, id: \.self) { position in
-                let name = names[position]
-                Button { choose(name) } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
-                            .frame(width: 16).opacity(selected == name ? 1 : 0)
-                        Text(verbatim: screen == .nodes ? lang.proxyLabel(name) : name).truncationMode(.middle)
-                        Spacer(minLength: 0)
-                        if screen == .nodes { delay(name) }
-                    }.frame(height: 24)
+            options(items.map(\.name), selected: current.name) { name in
+                if let profile = items.first(where: { $0.name == name }), profile.id != current.id {
+                    proxy.use(profile.id)
                 }
-                .help(name).disabled(proxy.locked)
-                .accessibilityAddTraits(selected == name ? [.isSelected] : [])
+                show(.controls)
+            }.frame(height: 96)
+        }
+    }
+
+    private func options(_ names: [String], selected: String, showDelays: Bool = false,
+                         choose: @escaping (String) -> Void) -> some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(names.indices, id: \.self) { index in
+                        let name = names[index]
+                        let label = showDelays ? lang.proxyLabel(name) : name
+                        Button { choose(name) } label: {
+                            HStack(spacing: 7) {
+                                Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
+                                    .frame(width: 14).opacity(selected == name ? 1 : 0)
+                                Text(verbatim: label).truncationMode(.middle)
+                                Spacer(minLength: 0)
+                                if showDelays { delay(name).fixedSize() }
+                            }
+                            .frame(height: 24).contentShape(Rectangle())
+                        }
+                        .help(label).disabled(proxy.locked)
+                        .accessibilityAddTraits(selected == name ? [.isSelected] : [])
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
+            .onAppear {
+                if let index = names.firstIndex(of: selected) { scroll.scrollTo(index, anchor: .center) }
             }
         }
     }
@@ -291,7 +339,7 @@ struct MenuNetworkCard: View {
         HStack {
             Spacer()
             Button(lang.text("Cancel")) { show(.controls) }.buttonStyle(.bordered)
-            Button(lang.text(operation == .stop ? "Stop" : "Enable")) {
+            Button(lang.text("Enable")) {
                 command(.access(operation))
             }.buttonStyle(.borderedProminent).disabled(proxy.locked)
         }.controlSize(.small)

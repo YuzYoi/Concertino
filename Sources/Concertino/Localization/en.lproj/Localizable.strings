@@ -735,10 +735,10 @@
 "System proxy and TUN stay off until you enable them." = "System proxy and TUN stay off until you enable them.";
 "Use Concertino as the system proxy?" = "Use Concertino as the system proxy?";
 "Enable TUN?" = "Enable TUN?";
-"Stop Mihomo?" = "Stop Mihomo?";
-"This changes HTTP, HTTPS and SOCKS on this network. Quit other proxy clients first. Turning it off restores the previous settings." = "This changes HTTP, HTTPS and SOCKS on this network. Quit other proxy clients first. Turning it off restores the previous settings.";
+"Restart Mihomo?" = "Restart Mihomo?";
+"Concertino will handle HTTP, HTTPS and SOCKS on this network. Turning it off restores the previous settings." = "Concertino will handle HTTP, HTTPS and SOCKS on this network. Turning it off restores the previous settings.";
 "macOS will request administrator access. TUN routes traffic from apps that ignore the system proxy. Turn off other tunnels first." = "macOS will request administrator access. TUN routes traffic from apps that ignore the system proxy. Turn off other tunnels first.";
-"TUN will stop and Concertino will restore its system proxy changes." = "TUN will stop and Concertino will restore its system proxy changes.";
+"Connections may pause briefly. Your profile, mode and node selection will stay the same." = "Connections may pause briefly. Your profile, mode and node selection will stay the same.";
 "Add subscription" = "Add subscription";
 "Import YAML file" = "Import YAML file";
 "Import active Clash Verge profile" = "Import active Clash Verge profile";
@@ -807,3 +807,10 @@
 "%@ total" = "%@ total";
 "Expired %@" = "Expired %@";
 "Last reported %@" = "Last reported %@";
+"Start core" = "Start core";
+"Stop core" = "Stop core";
+"Restart core" = "Restart core";
+"Turn off TUN before restarting Mihomo." = "Turn off TUN before restarting Mihomo.";
+"Turn off system proxy and TUN before stopping Mihomo." = "Turn off system proxy and TUN before stopping Mihomo.";
+"Timeout" = "Timeout";
+"Error" = "Error";
