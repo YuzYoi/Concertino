@@ -170,10 +170,7 @@ private struct ProxyNodes: View {
                     if expanded && group.proxies.count > 8 {
                         TextField(lang.text("Filter nodes"), text: $filter).textFieldStyle(.roundedBorder)
                     }
-                    let columns = options.count == 2
-                        ? Array(repeating: GridItem(.flexible(), spacing: 8), count: 2)
-                        : [GridItem(.adaptive(minimum: 183), spacing: 8)]
-                    LazyVGrid(columns: columns, spacing: 8) {
+                    LazyVGrid(columns: columns(for: options.count), spacing: 8) {
                         ForEach(options, id: \.self) { name in
                             node(name, group, selected: name == selected)
                         }
@@ -191,10 +188,21 @@ private struct ProxyNodes: View {
         }
     }
 
+    private func columns(for count: Int) -> [GridItem] {
+        switch count {
+        case 1...3: Array(repeating: GridItem(.flexible(), spacing: 8), count: count)
+        case 6: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
+        default: [GridItem(.adaptive(minimum: 183), spacing: 8)]
+        }
+    }
+
     private func header(_ group: ProxyGroup) -> some View {
         HStack(spacing: 10) {
             Text(lang.text("Nodes")).font(AppTypography.sectionTitle)
-            Text(verbatim: lang.number(group.proxies.count)).foregroundStyle(.secondary).font(.callout)
+            if let profile = proxy.current {
+                let count = group.nodeCount(in: profile)
+                if count > 0 { Text(verbatim: lang.number(count)).foregroundStyle(.secondary).font(.callout) }
+            }
             Spacer(minLength: 0)
             if groups.count > 1 {
                 Picker(lang.text("Policy group"), selection: Binding(get: { group.name }, set: { picked = $0 })) {

@@ -61,6 +61,10 @@ struct ProxyGroup: Codable, Equatable, Identifiable, Sendable {
     let type: String
     let proxies: [String]
     var id: String { name }
+
+    func nodeCount(in profile: ProxyProfile) -> Int {
+        Set(proxies).intersection(profile.nodes).count
+    }
 }
 
 struct ProxyProfile: Codable, Equatable, Identifiable, Sendable {

@@ -46,6 +46,9 @@ import Darwin
     private static func profiles() throws {
         var item = try profile("A")
         let oldID = item.id
+        let mixed = ProxyGroup(name: "All", type: "select", proxies: ["Linked", "DIRECT", "Alpha", "Beta", "Routes"])
+        try expect(mixed.nodeCount(in: item) == 2 && item.groups.first?.nodeCount(in: item) == 0,
+                   "Policy groups and direct routes must not inflate the node count")
         try expect(item.keepRules && item.selected == ["Routes": "Beta"], "Only restore a real option in its original group")
         let data = try item.render(port: 17897, socket: "/private/tmp/example.sock")
         let body = try JSONSerialization.jsonObject(with: data) as? [String: Any]
