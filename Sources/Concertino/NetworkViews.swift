@@ -37,7 +37,7 @@ struct NetworkPage<Actions: View, Content: View>: View {
                         }
                     }
                     .labelsHidden().pickerStyle(.segmented).controlSize(.large)
-                    .frame(maxWidth: 430).accessibilityLabel(lang.text("Network"))
+                    .frame(maxWidth: 430, alignment: .leading).accessibilityLabel(lang.text("Network"))
                 } actions: {
                     actions()
                 }

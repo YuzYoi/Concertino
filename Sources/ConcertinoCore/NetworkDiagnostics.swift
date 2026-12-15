@@ -323,7 +323,7 @@ public enum VPSDiagnostics {
     private static let maxProbeOutputBytes = 16 * 1024 * 1024
 
     // Ignore stdout on background SSH masters so their lifetime cannot hold our read pipe open.
-    static func run(_ path: String, _ arguments: [String], timeout: TimeInterval, capture: Bool = true,
+    public static func run(_ path: String, _ arguments: [String], timeout: TimeInterval, capture: Bool = true,
                     timeoutSignal: Int32 = SIGTERM,
                     onLine: (@Sendable (Data) -> Bool)? = nil) async -> (Int32, String)? {
         let cancellation = ProbeCancellation()

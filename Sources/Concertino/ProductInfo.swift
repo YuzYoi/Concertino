@@ -113,9 +113,7 @@ private struct ProductInfoView: View {
                 Hairline()
                 change("Insights", "See work summaries on the timeline and completed work by project.")
                 change("Remaining quota", "Forecasts account for your usual work hours.")
-                change("IP", "Inspect first requests and follow-ups. Check responsiveness while downloading or uploading.")
-                change("VPN", "Compare routes or switch automatically after two consistent checks.")
-                change("VPS", "Compare reliable routes for downloads, uploads or both.")
+                change("Network", "Manage Mihomo, profiles, rules, IP and VPS together. Switch modes and nodes from the menu bar.")
             }
             .fixedSize(horizontal: false, vertical: true)
         case .updates: UpdateDialog(version: version)

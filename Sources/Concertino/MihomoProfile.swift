@@ -1,0 +1,269 @@
+import Foundation
+import ConcertinoCore
+
+enum ProxyMode: String, Codable, CaseIterable {
+    case rule, global, direct
+    var title: String {
+        switch self { case .rule: "Rule"; case .global: "Global"; case .direct: "Direct" }
+    }
+}
+
+enum ProxyFailure: Error, Equatable {
+    case damaged, invalid, unsupported, source, download, binary, port, test, start, changed, save, authorization
+    case otherTunnel, tunnel, restore, missingProfile, duplicate
+
+    var message: String {
+        switch self {
+        case .damaged: "Cannot read the saved profiles. The original file is unchanged."
+        case .invalid: "Check the profile, group names and rules."
+        case .unsupported: "Use a Clash YAML file with inline nodes and rules. External providers are unsupported."
+        case .source: "Enter a valid HTTPS subscription address."
+        case .download: "Could not update the subscription. The saved copy is unchanged."
+        case .binary: "Could not install or verify Mihomo. Check your connection and try again."
+        case .port: "This port is in use. Choose another port."
+        case .test: "Mihomo rejected this configuration. Check rules and node names."
+        case .start: "Mihomo did not start. Check the port and configuration."
+        case .changed: "The current selection changed. Refresh and try again."
+        case .save: "Could not save network preferences."
+        case .authorization: "macOS did not apply the proxy settings. Check permissions."
+        case .otherTunnel: "Turn off the other TUN connection first."
+        case .tunnel: "TUN did not start or lost its network interface. Check authorization and reconnect."
+        case .restore: "Could not restore proxy settings. Keep Concertino open and retry."
+        case .duplicate: "Choose a unique profile name and subscription."
+        case .missingProfile: "Choose a profile first."
+        }
+    }
+}
+
+struct ProxyQuota: Codable, Equatable, Sendable {
+    var upload: Int64?
+    var download: Int64?
+    var total: Int64?
+    var expire: Int64?
+
+    init(header: String) {
+        for part in header.split(separator: ";") {
+            let field = part.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard field.count == 2, let n = Int64(field[1]), n >= 0 else { continue }
+            switch field[0].lowercased() {
+            case "upload": upload = n
+            case "download": download = n
+            case "total": total = n
+            case "expire": expire = n
+            default: break
+            }
+        }
+    }
+}
+
+struct ProxyGroup: Codable, Equatable, Identifiable, Sendable {
+    let name: String
+    let type: String
+    let proxies: [String]
+    var id: String { name }
+}
+
+struct ProxyProfile: Codable, Equatable, Identifiable, Sendable {
+    let id: UUID
+    var name: String
+    var subscription: URL?
+    var interval: Int?
+    var updated: Date
+    var quota: ProxyQuota?
+    var mode: ProxyMode
+    var selected: [String: String]
+    var keepRules: Bool
+    var overrides: [String] = []
+    private(set) var rules: [String]
+    private(set) var groups: [ProxyGroup]
+    private(set) var nodes: [String]
+    private var extraGroups: Set<String>
+    // Protocol-specific credentials never enter UserDefaults, the journal or the UI.
+    private var payload: Data
+    var effectiveRules: [String] { overrides + rules }
+    var manual: [ProxyGroup] { groups.filter { $0.type == "select" } }
+
+    static func subscriptionURL(_ text: String) throws -> URL {
+        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.contains(where: \.isWhitespace), let url = URL(string: raw),
+              url.scheme?.lowercased() == "https", url.host?.isEmpty == false,
+              url.user == nil, url.password == nil, url.fragment == nil else { throw ProxyFailure.source }
+        return url
+    }
+
+    private struct Metadata: Decodable {
+        struct Selection: Decodable { let name, now: String }
+        let name, url: String?
+        let updated: Double?
+        let selected: [Selection]?
+        let extra: ProxyQuota?
+        let interval: Int?
+        let baseGroups: [String]?
+    }
+
+    private static func label(_ value: String) -> Bool {
+        !value.isEmpty && value.utf8.count <= 600 && !value.contains("://") &&
+            value.rangeOfCharacter(from: .controlCharacters) == nil
+    }
+
+    private static func filter(_ raw: [String: Any]) throws -> [String: Any] {
+        for key in ["proxy-providers", "rule-providers", "sub-rules"] {
+            if let item = raw[key], (item as? NSDictionary)?.count != 0 { throw ProxyFailure.unsupported }
+        }
+        // Never adopt subscription-supplied listeners, UI paths, controllers, TUN
+        // settings, scripts, files, geodata download locations or LAN access.
+        guard let proxies = raw["proxies"] as? [[String: Any]], !proxies.isEmpty,
+              proxies.count <= 4096 else { throw ProxyFailure.unsupported }
+        var body: [String: Any] = ["proxies": proxies]
+        for key in ["proxy-groups", "ipv6", "hosts", "geodata-mode", "unified-delay", "tcp-concurrent",
+                    "sniffer", "find-process-mode", "global-client-fingerprint"] {
+            body[key] = raw[key]
+        }
+        if var dns = raw["dns"] as? [String: Any] {
+            dns.removeValue(forKey: "listen")
+            body["dns"] = dns
+        }
+        return body
+    }
+
+    init(imported data: Data, name: String? = nil, url: URL? = nil, now: Date = Date()) throws {
+        guard let response = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let raw = response["profile"] as? [String: Any] else { throw ProxyFailure.invalid }
+        let metadata = try response["metadata"].map {
+            try JSONDecoder().decode(Metadata.self, from: JSONSerialization.data(withJSONObject: $0))
+        }
+        id = UUID()
+        self.name = (name ?? metadata?.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.label(self.name), self.name.count <= 100 else { throw ProxyFailure.invalid }
+        subscription = try (url?.absoluteString ?? metadata?.url).map(Self.subscriptionURL)
+        updated = metadata?.updated.map(Date.init(timeIntervalSince1970:)) ?? now
+        quota = metadata?.extra
+        interval = metadata?.interval.flatMap { (15...43200).contains($0) ? $0 : nil }
+        mode = ProxyMode(rawValue: raw["mode"] as? String ?? "") ?? .rule
+        selected = [:]
+        for entry in metadata?.selected ?? [] { selected[entry.name] = entry.now }
+        keepRules = metadata != nil
+        var body = try Self.filter(raw)
+        let proxies = body["proxies"] as? [[String: Any]] ?? []
+        nodes = proxies.compactMap { $0["name"] as? String }
+        guard !nodes.isEmpty, nodes.count == proxies.count, nodes.allSatisfy(Self.label),
+              Set(nodes).count == nodes.count else { throw ProxyFailure.invalid }
+        if body["proxy-groups"] == nil {
+            body["proxy-groups"] = [["name": "PROXY", "type": "select", "proxies": nodes]]
+        }
+        groups = try Self.decodeGroups(body)
+        extraGroups = Set(groups.map(\.name)).subtracting(metadata?.baseGroups ?? groups.map(\.name))
+        guard raw["rules"] == nil || raw["rules"] is [String] else { throw ProxyFailure.invalid }
+        rules = raw["rules"] as? [String] ?? []
+        if rules.isEmpty, let first = groups.first { rules = ["MATCH," + first.name] }
+        guard !rules.isEmpty, rules.count <= 100_000 else { throw ProxyFailure.invalid }
+        payload = try JSONSerialization.data(withJSONObject: body, options: .sortedKeys)
+        trimSelection()
+    }
+
+    private static func decodeGroups(_ body: [String: Any]) throws -> [ProxyGroup] {
+        guard let raw = body["proxy-groups"] as? [[String: Any]], raw.count <= 256,
+              !raw.contains(where: { $0["use"] != nil }) else { throw ProxyFailure.unsupported }
+        let groups = try JSONDecoder().decode([ProxyGroup].self, from: JSONSerialization.data(withJSONObject: raw))
+        guard Set(groups.map(\.name)).count == groups.count,
+              groups.allSatisfy({ label($0.name) && !$0.proxies.isEmpty && !$0.name.contains("/") &&
+                  !$0.name.contains("\\") && $0.name != "." && $0.name != ".." }) else { throw ProxyFailure.invalid }
+        return groups
+    }
+
+    private mutating func trimSelection() {
+        let global = Set(nodes + groups.map(\.name) + ["DIRECT", "REJECT"])
+        let choices = manual
+        selected = selected.filter { key, value in
+            key == "GLOBAL" ? global.contains(value) : choices.contains { $0.name == key && $0.proxies.contains(value) }
+        }
+    }
+
+    func sameRouting(as other: Self) -> Bool {
+        id == other.id && mode == other.mode && selected == other.selected &&
+            overrides == other.overrides && rules == other.rules && payload == other.payload
+    }
+
+    private func body() throws -> [String: Any] {
+        guard let object = try JSONSerialization.jsonObject(with: payload) as? [String: Any] else { throw ProxyFailure.invalid }
+        return try Self.filter(object)
+    }
+
+    /// Keep local rule edits and merged policy groups across node refreshes.
+    /// Missing targets fail Mihomo preflight instead of dropping a routing policy.
+    mutating func refresh(from fresh: Self) throws {
+        var incoming = try fresh.body()
+        let current = try body()
+        if keepRules {
+            let extra = (current["proxy-groups"] as? [[String: Any]] ?? []).filter {
+                extraGroups.contains($0["name"] as? String ?? "")
+            }
+            let base = (incoming["proxy-groups"] as? [[String: Any]] ?? []).filter {
+                !extraGroups.contains($0["name"] as? String ?? "")
+            }
+            incoming["proxy-groups"] = extra + base
+            for key in ["dns", "hosts", "ipv6", "unified-delay", "tcp-concurrent", "geodata-mode"] {
+                incoming[key] = current[key]
+            }
+        } else {
+            rules = fresh.rules
+            extraGroups = []
+        }
+        groups = try Self.decodeGroups(incoming)
+        nodes = fresh.nodes
+        quota = fresh.quota ?? quota
+        updated = fresh.updated
+        payload = try JSONSerialization.data(withJSONObject: incoming, options: .sortedKeys)
+        trimSelection()
+    }
+
+    func render(port: Int, socket: String, bridge: TunnelBridge? = nil) throws -> Data {
+        guard (1024...65535).contains(port), socket.hasPrefix("/"), socket.utf8.count < 104 else { throw ProxyFailure.invalid }
+        var document = try body()
+        document["mode"] = mode.rawValue
+        document["mixed-port"] = port
+        document["allow-lan"] = false
+        document["bind-address"] = "127.0.0.1"
+        document["external-controller-unix"] = socket
+        document["log-level"] = "silent"
+        document["profile"] = ["store-selected": false]
+        document["rules"] = effectiveRules
+        if let bridge {
+            // Bind all real egress to the physical interface so that the
+            // tunnel cannot capture its own outbound connections.
+            document["interface-name"] = bridge.interface
+            var dns = document["dns"] as? [String: Any] ?? [:]
+            dns["enable"] = true
+            dns["listen"] = "127.0.0.1:\(bridge.dnsPort)"
+            dns["enhanced-mode"] = "redir-host"
+            if dns["nameserver"] == nil { dns["nameserver"] = ["https://1.1.1.1/dns-query"] }
+            document["dns"] = dns
+        }
+        document["tun"] = ["enable": false]
+        // Preselect before opening any listener. Also restore GLOBAL over the local socket.
+        if var groups = document["proxy-groups"] as? [[String: Any]] {
+            for i in groups.indices {
+                guard let key = groups[i]["name"] as? String, let pick = selected[key],
+                      var options = groups[i]["proxies"] as? [String], let index = options.firstIndex(of: pick) else { continue }
+                options.insert(options.remove(at: index), at: 0)
+                groups[i]["proxies"] = options
+            }
+            document["proxy-groups"] = groups
+        }
+        return try JSONSerialization.data(withJSONObject: document, options: [.sortedKeys, .withoutEscapingSlashes])
+    }
+}
+
+struct ProxyLibrary: Codable, Equatable, Sendable {
+    var profiles: [ProxyProfile] = []
+    var currentID: UUID?
+    var port = 17897
+    var startOnLaunch = false
+    var current: ProxyProfile? { profiles.first { $0.id == currentID } }
+
+    mutating func update(_ profile: ProxyProfile) {
+        if let index = profiles.firstIndex(where: { $0.id == profile.id }) { profiles[index] = profile }
+        else { profiles.append(profile) }
+        if currentID == nil { currentID = profile.id }
+    }
+}

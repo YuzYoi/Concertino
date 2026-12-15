@@ -266,6 +266,8 @@ module VPSRoutes
     # Clash Verge's service can override the socket in its generated profile.
     name = 'verge-mihomo.sock'
     sockets = ["/var/run/clash-verge-service/users/#{Process.uid}/#{name}", controller, File.join(Dir.tmpdir, name)]
+    # An app-owned engine never falls back to a second client's socket.
+    sockets = [controller] if controller && File.basename(controller).match?(/\A(?:m|c-[a-f0-9]{10})\.sock\z/)
     sockets.compact.uniq.each do |path|
       next unless path.start_with?('/') && File.socket?(path)
       body, status = Open3.capture2('/usr/bin/curl', '--disable', '--silent', '--fail', '--noproxy', '*',

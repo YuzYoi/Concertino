@@ -36,6 +36,10 @@ struct LayoutSettings: View {
                         }
                     }
                 }.frame(minHeight: 26)
+                if item == .network {
+                    Toggle(lang.text("Show Network in the menu bar"), isOn: $store.workspace.showNetworkMenu)
+                        .toggleStyle(.checkbox).font(.callout).foregroundStyle(.secondary)
+                }
                 if item == .network && layout.shows(.network, on: .overview) {
                     Toggle(lang.text("Check exit IP on Overview"), isOn: $store.workspace.lookupOverviewIP)
                         .toggleStyle(.checkbox).font(.callout).foregroundStyle(.secondary)
@@ -180,7 +184,7 @@ struct VPNSourcePicker: View {
 
     private var sourceHint: String {
         switch store.workspace.vpn.source {
-        case .automatic: "Use Clash Verge when available. Otherwise show macOS network status."
+        case .automatic: "Use Concertino’s running core, then Clash Verge if available."
         case .system: "Show macOS network status without querying a proxy for app traffic."
         case .mihomo: "Local Mihomo Unix socket path"
         }

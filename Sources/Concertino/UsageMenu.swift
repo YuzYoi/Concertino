@@ -5,20 +5,22 @@ import ConcertinoCore
 @MainActor
 final class UsageMenu: NSObject {
     private enum Command {
-        case profile(Agent), settings, overview, quit
+        case profile(Agent), network(NetworkCommand), settings, overview, quit
     }
 
     private let store: AppStore
+    private let network: NetworkProxy?
     private let canNavigate: () -> Bool
     private let showWindow: () -> Void
     private let quit: @MainActor () -> Void
     private var trackingMenu: NSMenu?
     private var pendingCommand: Command?
 
-    init(store: AppStore, canNavigate: @escaping () -> Bool = { true },
+    init(store: AppStore, network: NetworkProxy? = nil, canNavigate: @escaping () -> Bool = { true },
          quit: @escaping @MainActor () -> Void = { NSApp.terminate(nil) },
          showWindow: @escaping () -> Void) {
         self.store = store
+        self.network = network
         self.canNavigate = canNavigate
         self.quit = quit
         self.showWindow = showWindow
@@ -79,6 +81,14 @@ final class UsageMenu: NSObject {
         case .profile(let agent):
             // A Claude quota alone does not create an Antigravity profile.
             store.select(store.detectedAgents.contains(agent) ? .profile(agent) : .overview)
+        case .network(let action):
+            guard let network else { return }
+            switch action {
+            case .open(let tab): store.networkTab = tab
+            case .access(let change): change.apply(to: network); return
+            case .restore: network.system(false); return
+            }
+            store.openDetail(.network)
         case .settings: store.openProductPage(.settings)
         case .overview: store.select(.overview)
         }
@@ -115,6 +125,10 @@ final class UsageMenu: NSObject {
             menu.addItem(item)
         }
         if !agents.isEmpty { menu.addItem(.separator()) }
+        if let network, store.workspace.showNetworkMenu {
+            menu.addItem(networkItem(network))
+            menu.addItem(.separator())
+        }
         let footer = NSMenuItem(title: lang.text("Open"), action: #selector(openWindow), keyEquivalent: "1")
         footer.target = self
         let controls = MenuFooter(store: store, agents: agents,
@@ -142,6 +156,20 @@ final class UsageMenu: NSObject {
         settings.isHidden = true
         settings.allowsKeyEquivalentWhenHidden = true
         return menu
+    }
+
+    private func networkItem(_ proxy: NetworkProxy) -> NSMenuItem {
+        let item = NSMenuItem(title: store.language.text("Network"), action: nil, keyEquivalent: "")
+        let card = MenuNetworkCard(proxy: proxy, lang: store.language) { [weak self] command in
+            self?.perform(.network(command))
+        }
+        let view = NSHostingView(rootView: card)
+        view.sizingOptions = []
+        view.frame = NSRect(x: 0, y: 0, width: MenuQuotaGroup.width, height: card.height)
+        view.autoresizingMask = [.width]
+        item.view = view
+        item.setAccessibilityLabel(item.title)
+        return item
     }
 
     @objc private func openAgent(_ item: NSMenuItem) {
@@ -228,6 +256,7 @@ struct MenuQuotaGroup: Equatable {
 
     static let width: CGFloat = 296
     static let inset: CGFloat = 16
+    static let labelWidth: CGFloat = 92
     static let padding: CGFloat = 7
     static let headerHeight: CGFloat = 20
     static let spacing: CGFloat = 5
@@ -383,7 +412,7 @@ struct MenuQuotaCard: View {
                     .frame(width: 50, alignment: .leading)
             }
             Text(verbatim: row.period).foregroundStyle(modelColumn ? Color.secondary : .primary)
-                .frame(width: modelColumn ? 42 : 92, alignment: .leading)
+                .frame(width: modelColumn ? MenuQuotaGroup.labelWidth - 50 : MenuQuotaGroup.labelWidth, alignment: .leading)
             GeometryReader { geometry in
                 Capsule().fill(Color.primary.opacity(0.08))
                     .overlay(alignment: .leading) {

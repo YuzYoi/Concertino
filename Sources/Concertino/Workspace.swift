@@ -127,6 +127,11 @@ struct WorkspacePreferences: Equatable, Codable {
         visibility[surface.rawValue + "." + item.key] = visible
     }
 
+    var showNetworkMenu: Bool {
+        get { visibility["menu.network"] ?? true }
+        set { visibility["menu.network"] = newValue ? nil : false }
+    }
+
     var lookupOverviewIP: Bool {
         get { visibility["overview.lookupIP"] ?? true }
         set { visibility["overview.lookupIP"] = newValue ? nil : false }
@@ -186,7 +191,9 @@ struct WorkspaceLayout {
             return shows(.insights, on: .sidebar) || shows(.appActivity, on: .overview)
         case .project: item = .projects
         case .chats: item = .chats
-        case .network: item = .network
+        case .network:
+            if preferences.showNetworkMenu { return true }
+            item = .network
         }
         return shows(item, on: .sidebar) || shows(item, on: .overview)
     }

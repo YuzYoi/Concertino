@@ -17,6 +17,8 @@ func expect(_ condition: Bool, _ message: String) throws {
             print("Passed: public release versions, same-tag builds, private repositories and invalid responses")
             try await WorkspaceChecks.run()
             print("Passed: adaptive layout, source isolation, VPN and opt-in foreground time, switches and active days")
+            try await NetworkProxyChecks.run()
+            print("Passed: private profiles, refresh, proxy restore, relay isolation and inline menu controls")
             try UsageChecks.menuReopen()
             try await UsageChecks.menuPlans()
             print("Passed: menu positioning, commands, active plan and changes of account")
@@ -78,6 +80,7 @@ final class AppStateTests: XCTestCase {
     @MainActor func testSiteTiming() async throws { try await IPMeasurementChecks.timing() }
     func testUpdates() throws { try checkUpdates() }
     @MainActor func testWorkspace() async throws { try await WorkspaceChecks.run() }
+    @MainActor func testNetworkProxy() async throws { try await NetworkProxyChecks.run() }
     @MainActor func testMenuReopen() throws { try UsageChecks.menuReopen() }
     @MainActor func testLibraryWindow() async throws { try await LibraryWindowChecks.run() }
     @MainActor func testMenuPlans() async throws { try await UsageChecks.menuPlans() }

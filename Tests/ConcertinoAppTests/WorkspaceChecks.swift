@@ -188,6 +188,9 @@ import SystemConfiguration
             prefs.set(.network, on: surface, visible: false)
             prefs.set(.agent(.codex), on: surface, visible: false)
         }
+        let menuOnly = WorkspaceLayout(preferences: prefs, agents: [.codex], hasProjects: true, hasServers: true)
+        try expect(menuOnly.hasEntry(for: .network), "Menu-only Network must remain reachable")
+        prefs.showNetworkMenu = false
         let layout = WorkspaceLayout(preferences: prefs, agents: [.codex], hasProjects: true, hasServers: true)
         store.select(.network, recordHistory: true)
         store.select(.insights, recordHistory: true)

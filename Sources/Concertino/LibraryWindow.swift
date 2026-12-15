@@ -521,6 +521,10 @@ struct LibraryView: View {
                             RailButton(icon: .symbol(InsightsView.symbol), selected: store.route == .insights,
                                        action: { store.select(.insights) }) { Text(lang.text("Insights")) }
                         }
+                        if layout.shows(.network, on: .sidebar) {
+                            RailButton(icon: .symbol(NetworkTab.symbol), selected: store.route == .network,
+                                       action: { store.select(.network) }) { Text(lang.text("Network")) }
+                        }
                         if !layout.agents(on: .sidebar).isEmpty { section("Usage") }
                         ForEach(layout.agents(on: .sidebar), id: \.self) { agent in
                             RailButton(icon: .agent(agent), selected: store.route == .profile(agent) && store.trail.isEmpty,
@@ -547,13 +551,6 @@ struct LibraryView: View {
                         RailButton(icon: .symbol("bubble.left.and.bubble.right"), selected: store.route == .chats,
                                    action: { store.select(.chats) }) {
                             Text(lang.text("Standalone"))
-                        }
-                    }
-                    if query.isEmpty && layout.shows(.network, on: .sidebar) {
-                        Hairline().padding(.horizontal, 10).padding(.vertical, 6)
-                        RailButton(icon: .symbol(NetworkTab.symbol), selected: store.route == .network,
-                                   action: { store.select(.network) }) {
-                            Text(lang.text("Network"))
                         }
                     }
                     if !matchingSessions.isEmpty {
@@ -617,6 +614,10 @@ struct LibraryView: View {
                         RailIconButton(icon: .symbol(InsightsView.symbol), label: lang.text("Insights"),
                                        selected: store.route == .insights) { store.select(.insights) }
                     }
+                    if layout.shows(.network, on: .sidebar) {
+                        RailIconButton(icon: .symbol(NetworkTab.symbol), label: lang.text("Network"),
+                                       selected: store.route == .network) { store.select(.network) }
+                    }
                     ForEach(layout.agents(on: .sidebar), id: \.self) { agent in
                         RailIconButton(icon: .agent(agent),
                                        label: agent.name,
@@ -647,13 +648,6 @@ struct LibraryView: View {
                                        label: lang.text("Standalone"),
                                        selected: store.route == .chats && store.trail.isEmpty) {
                             store.select(.chats)
-                        }
-                    }
-                    if layout.shows(.network, on: .sidebar) {
-                        Hairline().frame(width: 20).padding(.vertical, 4)
-                        RailIconButton(icon: .symbol(NetworkTab.symbol), label: lang.text("Network"),
-                                       selected: store.route == .network) {
-                            store.select(.network)
                         }
                     }
                 }

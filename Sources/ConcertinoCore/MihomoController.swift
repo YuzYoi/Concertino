@@ -74,7 +74,7 @@ public struct MihomoController: RouteController, Equatable {
         if let body {
             args += ["--request", "PUT", "--header", "Content-Type: application/json", "--data-binary", String(decoding: body, as: UTF8.self)]
         }
-        args += ["--url", "http://localhost/proxies" + endpoint]
+        args += ["--url", "http://localhost" + endpoint]
         guard let (status, response) = await VPSDiagnostics.run("/usr/bin/curl", args, timeout: 6),
               status == 0, Identity(path) == socket, let split = response.lastIndex(of: "\n"),
               response[response.index(after: split)...] == (body == nil ? "200" : "204") else { throw Failure.unavailable }
@@ -82,14 +82,14 @@ public struct MihomoController: RouteController, Equatable {
     }
 
     public func selectors() async throws -> [RouteSelector] {
-        try Self.catalog(await request(""))
+        try Self.catalog(await request("/proxies"))
     }
 
     public func delay(route: String, target: RouteTarget) async -> Int? {
         struct Reading: Decodable { let delay: Int }
         guard Self.valid(route) else { return nil }
         let test = target.probe
-        let endpoint = "/" + Self.encoded(route) + "/delay?timeout=3500&expected=\(test.expected)&url=" + Self.encoded(test.url)
+        let endpoint = "/proxies/" + Self.encoded(route) + "/delay?timeout=3500&expected=\(test.expected)&url=" + Self.encoded(test.url)
         guard let data = try? await request(endpoint),
               let value = try? JSONDecoder().decode(Reading.self, from: data), (1...3500).contains(value.delay) else { return nil }
         return value.delay
@@ -97,6 +97,54 @@ public struct MihomoController: RouteController, Equatable {
 
     public func select(_ route: String, in group: String) async throws {
         guard Self.valid(route), Self.valid(group), group != "GLOBAL" else { throw Failure.invalid }
-        _ = try await request("/" + Self.encoded(group), body: JSONEncoder().encode(["name": route]))
+        _ = try await request("/proxies/" + Self.encoded(group), body: JSONEncoder().encode(["name": route]))
+    }
+}
+
+// Managed sessions use the same inode-checked transport, but expose the complete
+// selector catalog. The diagnostic advisor intentionally sees leaf nodes only.
+extension MihomoController {
+    public struct Group: Equatable, Sendable, Identifiable {
+        public let name: String
+        public let selected: String
+        public let options: [String]
+        public var id: String { name }
+    }
+
+    public struct State: Decodable, Sendable {
+        public let mode: String
+        public let port: Int
+        public let allowLAN: Bool
+        public let tun: Tunnel?
+        public struct Tunnel: Decodable, Sendable { public let enable: Bool }
+        enum CodingKeys: String, CodingKey {
+            case mode, tun
+            case port = "mixed-port"
+            case allowLAN = "allow-lan"
+        }
+    }
+
+    public func state() async throws -> State {
+        try JSONDecoder().decode(State.self, from: await request("/configs"))
+    }
+
+    public func groups() async throws -> [Group] {
+        struct Response: Decodable { var proxies: [String: Proxy] }
+        let items = try JSONDecoder().decode(Response.self, from: await request("/proxies")).proxies
+        return items.compactMap { name, item in
+            guard item.type == "Selector", item.hidden != true, Self.valid(name),
+                  let current = item.now, let options = item.all else { return nil }
+            return Group(name: name, selected: current, options: options)
+        }.sorted { $0.name < $1.name }
+    }
+
+    public func choose(_ name: String, in group: Group) async throws {
+        guard group.options.contains(name), Self.valid(group.name) else { throw Failure.invalid }
+        _ = try await request("/proxies/" + Self.encoded(group.name), body: JSONEncoder().encode(["name": name]))
+    }
+
+    public func reload(_ file: URL) async throws {
+        guard file.isFileURL else { throw Failure.invalid }
+        _ = try await request("/configs?force=true", body: JSONEncoder().encode(["path": file.path]))
     }
 }
