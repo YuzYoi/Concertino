@@ -7,31 +7,15 @@ enum SettingsTab: String, CaseIterable {
 
 enum WorkspaceSurface: String { case sidebar, overview }
 
-enum MenuShortcut: String, Codable, CaseIterable {
-    case timeline, time, weekly, ip, vpn, vps, settings
-
-    var title: String {
-        switch self {
-        case .timeline: "Timeline"
-        case .time: "Time"
-        case .weekly: "Weekly review"
-        case .ip: "IP"
-        case .vpn: "VPN"
-        case .vps: "VPS"
-        case .settings: "Settings"
-        }
-    }
-}
-
 /// Preferences contain explicit choices only. Unchanged rows follow the local setup.
 enum WorkspaceItem: Hashable {
     case agent(Agent), projects, chats, handoffs, linked, activity, appActivity, insights
-    case network(NetworkDestination)
+    case network
 
     var key: String {
         switch self {
         case .agent(let agent): "agent." + agent.rawValue
-        case .network(let area): "network." + area.rawValue
+        case .network: "network"
         case .projects: "projects"
         case .chats: "chats"
         case .activity: "activity"
@@ -45,7 +29,7 @@ enum WorkspaceItem: Hashable {
     func title(in lang: AppLanguage) -> String {
         switch self {
         case .agent(let agent): agent.name
-        case .network(let area): area.rawValue
+        case .network: lang.text("Network")
         case .projects: lang.text("Projects")
         case .chats: lang.text("Standalone")
         case .activity: lang.text("Token activity")
@@ -84,9 +68,7 @@ struct VPNPreferences: Equatable, Codable {
 
 struct WorkspacePreferences: Equatable, Codable {
     private static let key = "workspace.v1"
-    private static let defaultShortcuts: [MenuShortcut?] = [.timeline, .time, .settings]
     private var visibility: [String: Bool] = [:]
-    private(set) var menuShortcuts = defaultShortcuts
     var disabledAgents: Set<Agent> = []
     var recordedApps: Set<PersonalApp> = []
     var vpn = VPNPreferences()
@@ -103,14 +85,16 @@ struct WorkspacePreferences: Equatable, Codable {
         // Retired placements must not override the surviving sidebar and card choices.
         visibility.removeValue(forKey: "overview.insights")
         visibility.removeValue(forKey: "sidebar.appActivity")
-        // A missing key belongs to an older layout. Empty slots are deliberate.
-        if let saved = try? fields.decode([String?].self, forKey: .menuShortcuts) {
-            var seen = Set<MenuShortcut>()
-            menuShortcuts = Self.defaultShortcuts.indices.map { index in
-                guard saved.indices.contains(index), let key = saved[index],
-                      let item = MenuShortcut(rawValue: key), seen.insert(item).inserted else { return nil }
-                return item
+        // A visible legacy card keeps Network available. Never resume a hidden IP lookup.
+        for surface in ["sidebar", "overview"] {
+            let key = surface + ".network"
+            let ip = visibility.removeValue(forKey: key + ".IP")
+            let vpn = visibility.removeValue(forKey: key + ".VPN")
+            let vps = visibility.removeValue(forKey: key + ".VPS")
+            if visibility[key] == nil, ip != nil || vpn != nil || vps != nil {
+                visibility[key] = ip != false || (vpn ?? (surface == "sidebar")) || vps == true
             }
+            if surface == "overview", ip == false { visibility["overview.lookupIP"] = false }
         }
         if let disabled = try? fields.decode([String].self, forKey: .disabledAgents) {
             disabledAgents = Set(disabled.compactMap(Agent.init(rawValue:)))
@@ -143,18 +127,13 @@ struct WorkspacePreferences: Equatable, Codable {
         visibility[surface.rawValue + "." + item.key] = visible
     }
 
-    mutating func setMenuShortcut(_ shortcut: MenuShortcut?, at index: Int) {
-        guard menuShortcuts.indices.contains(index) else { return }
-        if let shortcut, let from = menuShortcuts.firstIndex(of: shortcut) {
-            menuShortcuts.swapAt(from, index)
-        } else {
-            menuShortcuts[index] = shortcut
-        }
+    var lookupOverviewIP: Bool {
+        get { visibility["overview.lookupIP"] ?? true }
+        set { visibility["overview.lookupIP"] = newValue ? nil : false }
     }
 
     mutating func resetLayout() {
         visibility.removeAll()
-        menuShortcuts = Self.defaultShortcuts
     }
 
     var isAutomaticLayout: Bool { visibility.isEmpty }
@@ -177,7 +156,7 @@ struct WorkspaceLayout {
         if !preferences.recordedApps.isEmpty { result.append(.appActivity) }
         if !agents.isEmpty { result += [.projects, .chats, .activity] }
         if agents.count > 1 { result += [.handoffs, .linked] }
-        return result + NetworkDestination.allCases.map(WorkspaceItem.network)
+        return result + [.network]
     }
 
     func shows(_ item: WorkspaceItem, on surface: WorkspaceSurface) -> Bool {
@@ -193,42 +172,21 @@ struct WorkspaceLayout {
         if let explicit = preferences.choice(item, on: surface) { return explicit }
         switch item {
         case .projects: return hasProjects
-        case .network(.vps): return hasServers
-        case .network(.vpn): return surface == .sidebar || (agents.isEmpty && !hasServers)
         default: return true
         }
     }
 
     func agents(on surface: WorkspaceSurface) -> [Agent] { agents.filter { shows(.agent($0), on: surface) } }
-    func networks(on surface: WorkspaceSurface) -> [NetworkDestination] {
-        NetworkDestination.allCases.filter { shows(.network($0), on: surface) }
-    }
-
-    func hasEntry(for route: Route?, insightTab: InsightTab? = nil) -> Bool {
+    func hasEntry(for route: Route?) -> Bool {
         let item: WorkspaceItem
         switch route {
         case .overview, nil: return true
         case .profile(let agent): item = .agent(agent)
         case .insights:
-            if shows(.insights, on: .sidebar) || shows(.appActivity, on: .overview) { return true }
-            // Only a known tab can be reached via a specific menu shortcut.
-            switch insightTab {
-            case .statistics: return preferences.menuShortcuts.contains(.time)
-            case .timeline: return preferences.menuShortcuts.contains(.timeline)
-            case .weekly: return preferences.menuShortcuts.contains(.weekly)
-            case nil: return false
-            }
+            return shows(.insights, on: .sidebar) || shows(.appActivity, on: .overview)
         case .project: item = .projects
         case .chats: item = .chats
-        case .ip:
-            if preferences.menuShortcuts.contains(.ip) { return true }
-            item = .network(.ip)
-        case .vpn:
-            if preferences.menuShortcuts.contains(.vpn) { return true }
-            item = .network(.vpn)
-        case .vps:
-            if preferences.menuShortcuts.contains(.vps) { return true }
-            item = .network(.vps)
+        case .network: item = .network
         }
         return shows(item, on: .sidebar) || shows(item, on: .overview)
     }

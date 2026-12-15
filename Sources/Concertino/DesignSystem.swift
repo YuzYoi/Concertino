@@ -225,7 +225,7 @@ struct SectionCard<Content: View>: View {
 /// and hierarchical rendering so every card header shares crisp native macOS refinement.
 struct CardIcon: View {
     enum Kind {
-        case projects, links, handoffs, ip, vps, vpn
+        case projects, links, handoffs, network, vpn
         case windows, recent, breakdown, rhythm
 
         var symbolName: String {
@@ -233,9 +233,8 @@ struct CardIcon: View {
             case .projects: "folder"
             case .links: "link"
             case .handoffs: "arrow.left.arrow.right"
-            case .ip: NetworkDestination.ip.symbol
-            case .vps: NetworkDestination.vps.symbol
-            case .vpn: NetworkDestination.vpn.symbol
+            case .network: NetworkTab.symbol
+            case .vpn: "airplane.departure"
             case .windows: "gauge.with.needle"
             case .recent: "clock"
             case .breakdown: "chart.pie"

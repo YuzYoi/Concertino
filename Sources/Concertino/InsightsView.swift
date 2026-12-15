@@ -252,10 +252,10 @@ extension AppStore {
 }
 
 private extension NetworkMoment.Kind {
-    var destination: Route {
+    var destination: NetworkTab {
         switch self {
         case .check(.sites), .check(.load): .ip
-        case .check: .vpn
+        case .check: .proxy
         case .server: .vps
         }
     }
@@ -461,8 +461,11 @@ private struct InsightEventRow: View {
                     store.openInLibrary(id, rememberRoute: true)
                 }
             } label: { row }
-        } else if case .network(let kind) = event.detail, store.layout(hasServers: hasServers).hasEntry(for: kind.destination) {
-            Button { store.select(kind.destination, recordHistory: true) } label: {
+        } else if case .network(let kind) = event.detail, store.layout(hasServers: hasServers).hasEntry(for: .network) {
+            Button {
+                store.networkTab = kind.destination
+                store.select(.network, recordHistory: true)
+            } label: {
                 row
             }
         } else {

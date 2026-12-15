@@ -1,17 +1,10 @@
 import SwiftUI
 import ConcertinoCore
 
-enum NetworkDestination: String, CaseIterable {
-    case ip = "IP"
-    case vpn = "VPN"
-    case vps = "VPS"
+enum NetworkTab: String, CaseIterable {
+    case proxy = "Proxy", profiles = "Profiles", rules = "Rules", ip = "IP", vps = "VPS"
 
-    var symbol: String {
-        switch self { case .ip: "globe"; case .vpn: "airplane.departure"; case .vps: "server.rack" }
-    }
-    var route: Route {
-        switch self { case .ip: .ip; case .vpn: .vpn; case .vps: .vps }
-    }
+    static let symbol = "network"
 }
 
 struct NetworkHeading<Title: View, Actions: View>: View {
@@ -29,7 +22,8 @@ struct NetworkHeading<Title: View, Actions: View>: View {
 }
 
 struct NetworkPage<Actions: View, Content: View>: View {
-    let destination: NetworkDestination
+    @EnvironmentObject private var store: AppStore
+    @Environment(\.appLanguage) private var lang
     @ViewBuilder let actions: () -> Actions
     @ViewBuilder let content: () -> Content
 
@@ -37,7 +31,13 @@ struct NetworkPage<Actions: View, Content: View>: View {
         DetailScrollView {
             VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
                 NetworkHeading(pageTitle: true) {
-                    DetailPageTitle(title: destination.rawValue, symbol: destination.symbol)
+                    Picker(lang.text("Network"), selection: $store.networkTab) {
+                        ForEach(NetworkTab.allCases, id: \.self) { tab in
+                            Text(lang.text(tab.rawValue)).tag(tab)
+                        }
+                    }
+                    .labelsHidden().pickerStyle(.segmented).controlSize(.large)
+                    .frame(maxWidth: 430).accessibilityLabel(lang.text("Network"))
                 } actions: {
                     actions()
                 }
@@ -483,7 +483,7 @@ struct NetworkIPView: View {
         let selectedEntry = entries.first { $0.ip == selectedIP } ?? entries.first
         let selectedQuality = selectedEntry.flatMap { measurements.quality[$0.ip] }
         let selectedServer = selectedEntry.flatMap { IPQualityService.savedVPS(ip: $0.ip, servers: servers) }
-        NetworkPage(destination: .ip) {
+        NetworkPage {
             if measurements.checking {
                 ProgressView().controlSize(.small).fixedSize()
                     .accessibilityLabel(lang.text("Checking network"))

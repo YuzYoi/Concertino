@@ -88,7 +88,7 @@ struct NetworkVPSView: View {
 
     var body: some View {
         let lookups = visible && store.testing == nil ? store.routeLookups : []
-        NetworkPage(destination: .vps) {
+        NetworkPage {
             HStack(spacing: 8) {
                 if !store.servers.isEmpty {
                     VPSAction(title: lang.text("Test all")) { store.refresh(.all) }

@@ -16,7 +16,6 @@ struct UsageOverview: View {
 
     @ViewState private var vpnStatus: VPNStatus?
     private var layout: WorkspaceLayout { store.layout(hasServers: !vps.servers.isEmpty) }
-    private var network: [NetworkDestination] { layout.networks(on: .overview) }
     private func shows(_ item: WorkspaceItem) -> Bool { layout.shows(item, on: .overview) }
     private var twoColumns: Bool { availableWidth >= DesignTokens.twoColumnBreakpoint }
 
@@ -64,7 +63,7 @@ struct UsageOverview: View {
                             if shows(.projects) { projectsTileGrid }
                         }
                     }
-                    if !network.isEmpty { networkSummary }
+                    if shows(.network) { networkSummary }
                     if shows(.activity) {
                         let request = ActivityRequest(refreshed: store.library.refreshed, agents: layout.agents)
                         CombinedActivityCard(availableWidth: availableWidth)
@@ -340,24 +339,55 @@ struct UsageOverview: View {
     }
 
     private var networkSummary: some View {
-        let destinations = network
-        let usable = min(availableWidth, DesignTokens.contentMaxWidth) - 2 * DetailLayout.pageInset
-        let stacked = (usable + 14) / CGFloat(destinations.count) < 282
-        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 14), count: destinations.count)
-        return LazyVGrid(columns: columns, spacing: 14) {
-            ForEach(destinations, id: \.self) { destination in
-                networkReading(for: destination, stacked: stacked)
+        let lookup = store.workspace.lookupOverviewIP
+        let address = lookup ? overviewIP.address : nil
+        let server = vps.overviewServer
+        let sample = server.flatMap { vps.history[$0.id]?.first }
+        return SectionCard {
+            VStack(alignment: .leading, spacing: 12) {
+                Button {
+                    store.networkTab = .proxy
+                    store.openDetail(.network)
+                } label: {
+                    HStack(spacing: 8) {
+                        CardIcon(kind: .network, color: AppPalette.cobalt)
+                        Text(lang.text("Network")).font(AppTypography.sectionTitle)
+                        if lookup && overviewIP.checking { ProgressView().controlSize(.mini) }
+                        Spacer(minLength: 8)
+                        if let status = vpnStatus, status.connected?.isEmpty == false {
+                            Text(verbatim: status.vpnLabel(in: lang)).font(.callout).foregroundStyle(.secondary)
+                        }
+                        Image(systemName: "chevron.forward").font(.caption).foregroundStyle(.secondary)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                HStack(spacing: 16) {
+                    reading(.proxy, title: lang.text("System proxy"),
+                            value: vpnStatus?.proxyLabel(in: lang) ?? "—")
+                    if lookup {
+                        Divider()
+                        reading(.ip, title: address?.location(in: lang, quality: nil)?.name ?? "IPv4",
+                                value: address?.ip ?? lang.text(overviewIP.failed ? "Exit IP unavailable" : "Checking network"))
+                    }
+                    if let server {
+                        Divider()
+                        reading(.vps, title: server.name,
+                                value: vps.testing != nil ? lang.text("Testing…") : sample?.measuredPingLoss.map {
+                                    lang.text("Ping loss") + " " + lang.percent($0)
+                                } ?? lang.text(sample == nil ? "No tests yet" : "Ping unavailable"))
+                        .help(sample.map { lang.text("Last test") + " " + lang.timestamp($0.id) } ?? server.name)
+                    }
+                }.fixedSize(horizontal: false, vertical: true)
             }
         }
-        .task(id: store.isShowing(.overview) && network.contains(.ip) ? revision : nil) {
-            guard store.isShowing(.overview), network.contains(.ip) else { return }
+        .task(id: store.isShowing(.overview) && lookup ? revision : nil) {
+            guard store.isShowing(.overview), lookup else { return }
             while !Task.isCancelled {
                 await overviewIP.refresh(revision: revision)
                 do { try await Task.sleep(for: .seconds(overviewIP.failed ? 60 : 300)) } catch { return }
             }
         }
-        .task(id: store.isShowing(.overview) && network.contains(.vpn)) {
-            guard store.isShowing(.overview) && network.contains(.vpn) else { return }
+        .task(id: store.isShowing(.overview)) {
+            guard store.isShowing(.overview) else { return }
             while !Task.isCancelled {
                 let reading = await Task.detached(priority: .utility) { VPNStatus.read() }.value
                 guard !Task.isCancelled else { return }
@@ -367,99 +397,18 @@ struct UsageOverview: View {
         }
     }
 
-    private func networkReading(for destination: NetworkDestination, stacked: Bool) -> some View {
-        var reading: NetworkReading
-        switch destination {
-        case .ip:
-            let address = overviewIP.address
-            let location = address?.location(in: lang, quality: nil)?.name ?? address?.organization ?? address?.asn
-            reading = NetworkReading(destination: .ip, subtitle: location, value: address?.ip,
-                                     placeholder: lang.text(overviewIP.failed ? "Exit IP unavailable" : "Checking network"),
-                                     busy: overviewIP.checking)
-        case .vpn:
-            reading = NetworkReading(destination: .vpn,
-                                     subtitle: vpnStatus.map { lang.text("System proxy") + " · " + $0.proxyLabel(in: lang) },
-                                     value: vpnStatus?.vpnLabel(in: lang), placeholder: lang.text("Checking network"))
-        case .vps:
-            let server = vps.overviewServer
-            let sample = server.flatMap { vps.history[$0.id]?.first }
-            let busy = vps.testing != nil
-            let placeholder = server == nil ? "No VPS configured" : (sample == nil ? "No tests yet" : "Ping unavailable")
-            reading = NetworkReading(destination: .vps, subtitle: server?.name,
-                                     value: busy ? nil : sample?.measuredPingLoss.map(lang.percent),
-                                     placeholder: lang.text(busy ? "Testing…" : placeholder),
-                                     busy: busy, lastTest: busy ? nil : sample?.id)
-        }
-        reading.stacked = stacked
-        return Button { store.select(destination.route, recordHistory: true) } label: {
-            reading
-        }.buttonStyle(.plain)
-    }
-}
-
-/// Both the label and the reading belong to a single navigation target.
-struct NetworkReading: View {
-    @Environment(\.appLanguage) private var lang
-    let destination: NetworkDestination
-    let subtitle: String?
-    let value: String?
-    let placeholder: String
-    var busy = false
-    var lastTest: Date?
-    var stacked = false
-
-    private var title: String { destination == .ip ? "IPv4" : destination.rawValue }
-    private var label: String? { destination == .vps && value != nil ? lang.text("Ping loss") : nil }
-    private var detail: String {
-        let test = lastTest.map { lang.text("Last test") + " " + lang.timestamp($0) }
-        return [subtitle, label, value ?? placeholder, test].compactMap { $0 }.joined(separator: " · ")
-    }
-
-    var body: some View {
-        SectionCard {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 7) {
-                    switch destination {
-                    case .ip: CardIcon(kind: .ip, color: AppPalette.cobalt)
-                    case .vpn: CardIcon(kind: .vpn, color: AppPalette.iris)
-                    case .vps: CardIcon(kind: .vps, color: AppPalette.ocean)
-                    }
-                    Text(verbatim: title).font(AppTypography.sectionTitle)
-                    if busy { ProgressView().controlSize(.mini) }
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.forward").font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.secondary).accessibilityHidden(true)
-                }
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    if let value {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(verbatim: value)
-                                .font(destination == .vpn ? .body : .system(size: 17, weight: .regular))
-                                .monospacedDigit()
-                            if let label { Text(verbatim: label).font(.callout).foregroundStyle(.secondary) }
-                        }
-                        .layoutPriority(1).minimumScaleFactor(0.82)
-                    } else {
-                        Text(verbatim: placeholder).font(.callout).foregroundStyle(.secondary).layoutPriority(1)
-                    }
-                    Spacer(minLength: 0)
-                    if !stacked, let subtitle, !subtitle.isEmpty {
-                        Text(verbatim: subtitle).font(.callout).foregroundStyle(.secondary).truncationMode(.tail)
-                    }
-                }
-                .frame(height: 22, alignment: .leading)
-                if stacked {
-                    Text(verbatim: subtitle ?? "").font(.callout).foregroundStyle(.secondary)
-                        .frame(height: 14, alignment: .leading).truncationMode(.tail)
-                }
+    private func reading(_ tab: NetworkTab, title: String, value: String) -> some View {
+        Button {
+            store.networkTab = tab
+            store.openDetail(.network)
+        } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(verbatim: title).font(.callout).foregroundStyle(.secondary)
+                Text(verbatim: value).monospacedDigit().minimumScaleFactor(0.82)
             }
-            .lineLimit(1)
+            .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title)
-        .accessibilityValue(detail)
-        .help(detail)
+        .buttonStyle(.plain).accessibilityHint(lang.text(tab.rawValue))
     }
 }
 

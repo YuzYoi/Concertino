@@ -3,7 +3,8 @@ import ConcertinoCore
 
 struct NetworkVPNView: View {
     @Environment(\.appLanguage) private var lang
-    let advisor: RouteAdvisor
+    @ObservedObject var store: VPSStore
+    private var advisor: RouteAdvisor { store.advisor }
     let preferences: VPNPreferences
     let visible: Bool
     @ViewState private var status: VPNStatus?
@@ -16,7 +17,7 @@ struct NetworkVPNView: View {
     }
 
     var body: some View {
-        NetworkPage(destination: .vpn) { EmptyView() } content: {
+        NetworkPage { EmptyView() } content: {
             SectionCard {
                 VStack(alignment: .leading, spacing: 12) {
                     statusRow("System VPN", status?.vpnLabel(in: lang))

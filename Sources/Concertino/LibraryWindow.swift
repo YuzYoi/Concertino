@@ -417,22 +417,22 @@ struct LibraryView: View {
         let now = ProcessInfo.processInfo.systemUptime
         if !reduceMotion, now - refreshSpinStart >= Self.refreshSpinDuration { refreshSpinStart = now }
         switch page {
-        case .root(.ip): ipRevision += 1
+        case .root(.network) where store.networkTab == .ip: ipRevision += 1
         case .root(.overview):
             overviewRevision += 1
             store.refreshFromUserAction(quotas: page.quotaAgents)
         case .root(.insights) where store.insightTab == .statistics: store.appActivity.checkpoint()
-        case .root(.vpn), .root(.vps): return // Each card owns its network actions.
+        case .root(.network): return // Each card owns its network actions.
         default: store.refreshFromUserAction(quotas: page.quotaAgents)
         }
     }
 
     private var refreshDisabled: Bool {
         switch page {
-        case .root(.ip): return ipMeasurements.checking || ipMeasurements.loadTest != nil
+        case .root(.network) where store.networkTab == .ip: return ipMeasurements.checking || ipMeasurements.loadTest != nil
         case .root(.insights) where store.insightTab == .statistics: return false
-        case .root(.overview) where overviewIP.checking && layout.shows(.network(.ip), on: .overview): return true
-        case .root(.vpn), .root(.vps): return true
+        case .root(.overview) where overviewIP.checking && layout.shows(.network, on: .overview) && store.workspace.lookupOverviewIP: return true
+        case .root(.network): return true
         default:
             let agents = page.quotaAgents
             return store.loading || (agents.contains(.codex) && store.refreshingCodexQuota)
@@ -549,13 +549,11 @@ struct LibraryView: View {
                             Text(lang.text("Standalone"))
                         }
                     }
-                    if query.isEmpty && !layout.networks(on: .sidebar).isEmpty {
-                        section("Network")
-                        ForEach(layout.networks(on: .sidebar), id: \.self) { destination in
-                            RailButton(icon: .symbol(destination.symbol), selected: store.route == destination.route,
-                                       action: { store.select(destination.route) }) {
-                                Text(verbatim: destination.rawValue)
-                            }
+                    if query.isEmpty && layout.shows(.network, on: .sidebar) {
+                        Hairline().padding(.horizontal, 10).padding(.vertical, 6)
+                        RailButton(icon: .symbol(NetworkTab.symbol), selected: store.route == .network,
+                                   action: { store.select(.network) }) {
+                            Text(lang.text("Network"))
                         }
                     }
                     if !matchingSessions.isEmpty {
@@ -651,14 +649,11 @@ struct LibraryView: View {
                             store.select(.chats)
                         }
                     }
-                    if !layout.networks(on: .sidebar).isEmpty {
+                    if layout.shows(.network, on: .sidebar) {
                         Hairline().frame(width: 20).padding(.vertical, 4)
-                    }
-                    ForEach(layout.networks(on: .sidebar), id: \.self) { destination in
-                        RailIconButton(icon: .symbol(destination.symbol),
-                                       label: destination.rawValue,
-                                       selected: store.route == destination.route) {
-                            store.select(destination.route)
+                        RailIconButton(icon: .symbol(NetworkTab.symbol), label: lang.text("Network"),
+                                       selected: store.route == .network) {
+                            store.select(.network)
                         }
                     }
                 }
@@ -736,7 +731,7 @@ struct LibraryView: View {
             }
             Text(lang.text(crumb)).font(.body).foregroundStyle(.secondary)
             Spacer()
-            if page != .root(.vpn), page != .root(.vps) {
+            if page != .root(.network) || store.networkTab == .ip {
                 HeaderIconButton(action: refresh) { refreshGlyph }
                     .keyboardShortcut("r").disabled(refreshDisabled)
                     .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
@@ -919,7 +914,7 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private func detail(for layer: Page, sizes: LibraryColumns) -> some View {
-        if !store.ready && layer != .root(.ip) && layer != .root(.vpn) && layer != .root(.vps)
+        if !store.ready && layer != .root(.network)
             && layer != .root(.insights)
             && !(layer == .root(.overview) && store.startupUsage != nil) {
             ProgressView(lang.text("Reading local records…")).controlSize(.small)
@@ -937,11 +932,17 @@ struct LibraryView: View {
     @ViewBuilder private func rootPage(_ route: Route?, sizes: LibraryColumns) -> some View {
         let width = sizes.detailWidth
         switch route {
-        case .ip: NetworkIPView(measurements: ipMeasurements, journal: store.networkJournal,
-                                revision: ipRevision, visible: store.contentVisible,
-                                servers: vps.servers, availableWidth: width)
-        case .vpn: NetworkVPNView(advisor: vps.advisor, preferences: store.workspace.vpn, visible: store.contentVisible)
-        case .vps: NetworkVPSView(store: vps, traffic: vps.traffic, visible: store.contentVisible, availableWidth: width)
+        case .network:
+            switch store.networkTab {
+            case .ip:
+                NetworkIPView(measurements: ipMeasurements, journal: store.networkJournal,
+                              revision: ipRevision, visible: store.contentVisible,
+                              servers: vps.servers, availableWidth: width)
+            case .vps:
+                NetworkVPSView(store: vps, traffic: vps.traffic, visible: store.contentVisible, availableWidth: width)
+            case .proxy, .profiles, .rules:
+                NetworkVPNView(store: vps, preferences: store.workspace.vpn, visible: store.contentVisible)
+            }
         case .overview: UsageOverview(availableWidth: width, overviewIP: overviewIP, revision: overviewRevision, vps: vps)
         case .insights: InsightsView(vps: vps)
         case .profile(let agent): ProfileView(agent: agent, availableWidth: width)
