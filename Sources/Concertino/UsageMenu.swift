@@ -5,20 +5,22 @@ import ConcertinoCore
 @MainActor
 final class UsageMenu: NSObject {
     private enum Command {
-        case profile(Agent), shortcut(MenuShortcut), overview, quit
+        case profile(Agent), network(NetworkCommand), settings, overview, quit
     }
 
     private let store: AppStore
+    private let network: NetworkProxy?
     private let canNavigate: () -> Bool
     private let showWindow: () -> Void
     private let quit: @MainActor () -> Void
     private var trackingMenu: NSMenu?
     private var pendingCommand: Command?
 
-    init(store: AppStore, canNavigate: @escaping () -> Bool = { true },
+    init(store: AppStore, network: NetworkProxy? = nil, canNavigate: @escaping () -> Bool = { true },
          quit: @escaping @MainActor () -> Void = { NSApp.terminate(nil) },
          showWindow: @escaping () -> Void) {
         self.store = store
+        self.network = network
         self.canNavigate = canNavigate
         self.quit = quit
         self.showWindow = showWindow
@@ -79,7 +81,15 @@ final class UsageMenu: NSObject {
         case .profile(let agent):
             // A Claude quota alone does not create an Antigravity profile.
             store.select(store.detectedAgents.contains(agent) ? .profile(agent) : .overview)
-        case .shortcut(let destination): open(destination)
+        case .network(let action):
+            guard let network else { return }
+            switch action {
+            case .open(let tab): store.networkTab = tab
+            case .access(let change): change.apply(to: network); return
+            case .restore: network.system(false); return
+            }
+            store.openDetail(.network)
+        case .settings: store.openProductPage(.settings)
         case .overview: store.select(.overview)
         }
         showWindow()
@@ -115,10 +125,13 @@ final class UsageMenu: NSObject {
             menu.addItem(item)
         }
         if !agents.isEmpty { menu.addItem(.separator()) }
+        if let network, store.workspace.showNetworkMenu {
+            menu.addItem(networkItem(network))
+            menu.addItem(.separator())
+        }
         let footer = NSMenuItem(title: lang.text("Open"), action: #selector(openWindow), keyEquivalent: "1")
         footer.target = self
-        let controls = MenuFooter(store: store, agents: agents, shortcuts: store.workspace.menuShortcuts.compactMap { $0 },
-                                  open: { [weak self] in self?.perform(.shortcut($0)) },
+        let controls = MenuFooter(store: store, agents: agents,
                                   openWindow: { [weak self] in self?.openWindow() },
                                   quit: { [weak self] in self?.quitApplication() })
         let view = NSHostingView(rootView: controls)
@@ -145,89 +158,64 @@ final class UsageMenu: NSObject {
         return menu
     }
 
-    private func open(_ destination: MenuShortcut) {
-        switch destination {
-        case .timeline: store.openWorkTimeline()
-        case .time: store.openAppTime()
-        case .weekly: store.openWeeklyReview()
-        case .ip: store.openDetail(.ip)
-        case .vpn: store.openDetail(.vpn)
-        case .vps: store.openDetail(.vps)
-        case .settings: store.openProductPage(.settings)
+    private func networkItem(_ proxy: NetworkProxy) -> NSMenuItem {
+        let item = NSMenuItem(title: store.language.text("Network"), action: nil, keyEquivalent: "")
+        let card = MenuNetworkCard(proxy: proxy, lang: store.language, resize: { [weak item] height in
+            guard let item, let view = item.view, view.frame.height != height else { return }
+            view.setFrameSize(NSSize(width: view.frame.width, height: height))
+            item.menu?.itemChanged(item)
+        }) { [weak self] command in
+            self?.perform(.network(command))
         }
+        let view = NSHostingView(rootView: card)
+        view.sizingOptions = []
+        view.frame = NSRect(x: 0, y: 0, width: MenuQuotaGroup.width, height: card.height)
+        view.autoresizingMask = [.width]
+        item.view = view
+        item.setAccessibilityLabel(item.title)
+        return item
     }
 
     @objc private func openAgent(_ item: NSMenuItem) {
         if let name = item.representedObject as? String, let agent = Agent(rawValue: name) { perform(.profile(agent)) }
     }
     @objc private func openWindow() { perform(.overview) }
-    @objc private func openSettings() { perform(.shortcut(.settings)) }
+    @objc private func openSettings() { perform(.settings) }
     @objc private func quitApplication() { perform(.quit) }
     @objc private func refresh(_ item: NSMenuItem) {
         if let agents = item.representedObject as? [Agent] { store.refreshMenuQuotas(agents) }
     }
 }
 
-extension MenuShortcut {
-    @MainActor var symbol: String {
-        switch self {
-        case .timeline: InsightsView.symbol
-        case .time: "clock"
-        case .weekly: "calendar"
-        case .ip: NetworkDestination.ip.symbol
-        case .vpn: NetworkDestination.vpn.symbol
-        case .vps: NetworkDestination.vps.symbol
-        case .settings: "gearshape"
-        }
-    }
-}
-
 struct MenuFooter: View {
     @ObservedObject var store: AppStore
     let agents: [Agent]
-    let shortcuts: [MenuShortcut]
-    let open: (MenuShortcut) -> Void
     let openWindow: () -> Void
     let quit: () -> Void
 
-    var height: CGFloat { shortcuts.isEmpty ? 30 : 69 }
+    let height: CGFloat = 30
 
-    private func command(_ key: String, icon: String, shortcut: String? = nil, compact: Bool = false,
+    private func command(_ key: String, icon: String, shortcut: String,
                          action: @escaping () -> Void) -> some View {
         let title = store.language.text(key)
         return Button(action: action) {
-            HStack(spacing: compact ? 4 : 6) {
+            HStack(spacing: 6) {
                 Image(systemName: icon).frame(width: 16).foregroundStyle(.secondary).accessibilityHidden(true)
                 Text(title).lineLimit(1).minimumScaleFactor(0.9)
             }
-            .padding(.horizontal, compact ? 4 : 10)
+            .padding(.horizontal, 10)
             .frame(minHeight: 30)
         }
-        .help(title + (shortcut.map { " (" + $0 + ")" } ?? ""))
+        .help(title + " (" + shortcut + ")")
     }
 
     var body: some View {
-        VStack(spacing: 4) {
-            if !shortcuts.isEmpty {
-                HStack(spacing: 0) {
-                    ForEach(shortcuts, id: \.self) { item in
-                        if item != shortcuts.first { Spacer(minLength: 0) }
-                        command(item.title, icon: item.symbol, shortcut: item == .settings ? "⌘," : nil,
-                                compact: true) { open(item) }
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 6)
-                .font(.system(size: store.language == .japanese ? 12 : 12.5))
-                Divider().frame(height: 1).padding(.horizontal, 10)
-            }
-            HStack(spacing: 7) {
-                command("Open", icon: "macwindow", shortcut: "⌘1", action: openWindow)
-                Spacer(minLength: 8)
-                refreshButton
-                Divider().frame(height: 13)
-                command("Quit", icon: "power", shortcut: "⌘Q", action: quit).foregroundStyle(.secondary)
-            }
+        HStack(spacing: 7) {
+            command("Open", icon: "macwindow", shortcut: "⌘1", action: openWindow)
+            Spacer(minLength: 8)
+            refreshButton
+            Divider().frame(height: 13)
+            command("Quit", icon: "power", shortcut: "⌘Q", action: quit).foregroundStyle(.secondary)
         }
         .buttonStyle(DetailRowStyle())
         .font(.system(size: 12.5))
@@ -272,6 +260,7 @@ struct MenuQuotaGroup: Equatable {
 
     static let width: CGFloat = 296
     static let inset: CGFloat = 16
+    static let labelWidth: CGFloat = 92
     static let padding: CGFloat = 7
     static let headerHeight: CGFloat = 20
     static let spacing: CGFloat = 5
@@ -427,7 +416,7 @@ struct MenuQuotaCard: View {
                     .frame(width: 50, alignment: .leading)
             }
             Text(verbatim: row.period).foregroundStyle(modelColumn ? Color.secondary : .primary)
-                .frame(width: modelColumn ? 42 : 92, alignment: .leading)
+                .frame(width: modelColumn ? MenuQuotaGroup.labelWidth - 50 : MenuQuotaGroup.labelWidth, alignment: .leading)
             GeometryReader { geometry in
                 Capsule().fill(Color.primary.opacity(0.08))
                     .overlay(alignment: .leading) {

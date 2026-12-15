@@ -1,42 +1,6 @@
 import SwiftUI
 import ConcertinoCore
 
-struct MenuShortcutSettings: View {
-    @EnvironmentObject private var store: AppStore
-    @Environment(\.appLanguage) private var lang
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(lang.text("Menu bar shortcuts")).font(AppTypography.sectionTitle)
-            HStack(spacing: 8) {
-                ForEach(store.workspace.menuShortcuts.indices, id: \.self) { index in
-                    let slot = lang.text("Shortcut %@", String(index + 1))
-                    let selected = store.workspace.menuShortcuts[index]
-                    let title = lang.text(selected?.title ?? "None")
-                    Menu {
-                        Picker(slot, selection: Binding(
-                            get: { store.workspace.menuShortcuts[index] },
-                            set: { store.workspace.setMenuShortcut($0, at: index) }
-                        )) {
-                            Text(lang.text("None")).tag(MenuShortcut?.none)
-                            Divider()
-                            ForEach(MenuShortcut.allCases, id: \.self) { item in
-                                Label(lang.text(item.title), systemImage: item.symbol).tag(Optional(item))
-                            }
-                        }.labelsHidden().pickerStyle(.inline)
-                    } label: {
-                        SettingsMenuLabel(title: title, width: nil, height: 30)
-                            .foregroundStyle(selected == nil ? .secondary : .primary)
-                    }
-                    .menuStyle(.button).buttonStyle(InlineActionStyle(appearance: .tinted, inset: 0))
-                    .menuIndicator(.hidden)
-                    .accessibilityLabel(slot).accessibilityValue(title)
-                }
-            }
-        }
-    }
-}
-
 struct LayoutSettings: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
@@ -54,7 +18,7 @@ struct LayoutSettings: View {
             }
             Divider()
             ForEach(layout.items, id: \.self) { item in
-                if item == .network(.ip) && layout.items.first != item { Divider() }
+                if item == .network && layout.items.first != item { Divider() }
                 HStack(spacing: 0) {
                     Text(verbatim: item.title(in: lang))
                     Spacer()
@@ -72,6 +36,14 @@ struct LayoutSettings: View {
                         }
                     }
                 }.frame(minHeight: 26)
+                if item == .network {
+                    Toggle(lang.text("Show Network in the menu bar"), isOn: $store.workspace.showNetworkMenu)
+                        .toggleStyle(.checkbox).font(.callout).foregroundStyle(.secondary)
+                }
+                if item == .network && layout.shows(.network, on: .overview) {
+                    Toggle(lang.text("Check exit IP on Overview"), isOn: $store.workspace.lookupOverviewIP)
+                        .toggleStyle(.checkbox).font(.callout).foregroundStyle(.secondary)
+                }
             }
         }
     }
@@ -212,7 +184,7 @@ struct VPNSourcePicker: View {
 
     private var sourceHint: String {
         switch store.workspace.vpn.source {
-        case .automatic: "Use Clash Verge when available. Otherwise show macOS network status."
+        case .automatic: "Use Concertino’s running core, then Clash Verge if available."
         case .system: "Show macOS network status without querying a proxy for app traffic."
         case .mihomo: "Local Mihomo Unix socket path"
         }

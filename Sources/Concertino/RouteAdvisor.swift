@@ -35,6 +35,18 @@ import ConcertinoCore
     private var source: VPNPreferences?
     private var pendingSourceReset = false
     private var terminating = false
+    private var managedSocket: String?
+    @ObservationIgnored var didSelect: (() -> Void)?
+
+    func resumeAfterCancelledQuit() { terminating = false }
+
+    func setManagedSocket(_ path: String?) {
+        guard !committing else { return }
+        stopAutomatic()
+        cancelRead()
+        managedSocket = path
+        reset()
+    }
 
     init(timing: RouteMonitor.Timing = .init(), journal: NetworkJournal? = nil) {
         self.journal = journal ?? NetworkJournal()
@@ -132,7 +144,9 @@ import ConcertinoCore
     }
 
     private func end() {
+        let selected = committing
         phase = .idle
+        if selected { didSelect?() }
         work = nil
         if pendingSourceReset { reset() }
         if automatic && checkDue { compare() }
@@ -144,9 +158,9 @@ import ConcertinoCore
         updateSource(preferences)
         phase = .loading
         work = Task {
-            let discover = preferences.source == .automatic
+            let discover = preferences.source == .automatic && self.managedSocket == nil
             let path = discover ? await VPSDiagnostics.routeProfileRevision(VPSStore.vergeProbe, after: nil).controllerSocket
-                : preferences.customPath
+                : (preferences.source == .automatic ? self.managedSocket : preferences.customPath)
             guard !Task.isCancelled else { return }
             let local = MihomoController.local(configured: path, automatic: discover)
             let catalog = try? await local?.selectors()

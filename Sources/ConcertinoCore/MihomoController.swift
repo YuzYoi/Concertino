@@ -62,7 +62,7 @@ public struct MihomoController: RouteController, Equatable {
         }.sorted { $0.name < $1.name }
     }
 
-    private enum Failure: Error { case invalid, unavailable }
+    private enum Failure: Error { case invalid, unavailable, timeout }
     private static func encoded(_ value: String) -> String {
         value.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_.~"))) ?? ""
     }
@@ -74,29 +74,100 @@ public struct MihomoController: RouteController, Equatable {
         if let body {
             args += ["--request", "PUT", "--header", "Content-Type: application/json", "--data-binary", String(decoding: body, as: UTF8.self)]
         }
-        args += ["--url", "http://localhost/proxies" + endpoint]
+        args += ["--url", "http://localhost" + endpoint]
         guard let (status, response) = await VPSDiagnostics.run("/usr/bin/curl", args, timeout: 6),
-              status == 0, Identity(path) == socket, let split = response.lastIndex(of: "\n"),
-              response[response.index(after: split)...] == (body == nil ? "200" : "204") else { throw Failure.unavailable }
-        return Data(response[..<split].utf8)
+              Identity(path) == socket else { throw Failure.unavailable }
+        return try Self.response(status: status, output: response, writing: body != nil)
+    }
+
+    static func response(status: Int32, output: String, writing: Bool) throws -> Data {
+        if status == 28 { throw Failure.timeout }
+        guard status == 0, let split = output.lastIndex(of: "\n") else { throw Failure.unavailable }
+        let code = output[output.index(after: split)...]
+        if code == "504" || code == "408" { throw Failure.timeout }
+        guard code == (writing ? "204" : "200") else { throw Failure.unavailable }
+        return Data(output[..<split].utf8)
     }
 
     public func selectors() async throws -> [RouteSelector] {
-        try Self.catalog(await request(""))
+        try Self.catalog(await request("/proxies"))
+    }
+
+    public enum Delay: Equatable, Sendable {
+        case milliseconds(Int), timeout, error
+    }
+
+    static func reading(_ response: () async throws -> Data) async -> Delay {
+        struct Reading: Decodable { let delay: Int }
+        do {
+            let result = try await JSONDecoder().decode(Reading.self, from: response())
+            return (1...3500).contains(result.delay) ? .milliseconds(result.delay) : .error
+        } catch Failure.timeout { return .timeout }
+        catch { return .error }
+    }
+
+    public func measure(route: String, target: RouteTarget) async -> Delay {
+        guard Self.valid(route) else { return .error }
+        let test = target.probe
+        let endpoint = "/proxies/" + Self.encoded(route) + "/delay?timeout=3500&expected=\(test.expected)&url=" + Self.encoded(test.url)
+        return await Self.reading { try await request(endpoint) }
     }
 
     public func delay(route: String, target: RouteTarget) async -> Int? {
-        struct Reading: Decodable { let delay: Int }
-        guard Self.valid(route) else { return nil }
-        let test = target.probe
-        let endpoint = "/" + Self.encoded(route) + "/delay?timeout=3500&expected=\(test.expected)&url=" + Self.encoded(test.url)
-        guard let data = try? await request(endpoint),
-              let value = try? JSONDecoder().decode(Reading.self, from: data), (1...3500).contains(value.delay) else { return nil }
-        return value.delay
+        guard case .milliseconds(let delay) = await measure(route: route, target: target) else { return nil }
+        return delay
     }
 
     public func select(_ route: String, in group: String) async throws {
         guard Self.valid(route), Self.valid(group), group != "GLOBAL" else { throw Failure.invalid }
-        _ = try await request("/" + Self.encoded(group), body: JSONEncoder().encode(["name": route]))
+        _ = try await request("/proxies/" + Self.encoded(group), body: JSONEncoder().encode(["name": route]))
+    }
+}
+
+// Managed sessions use the same inode-checked transport, but expose the complete
+// selector catalog. The diagnostic advisor intentionally sees leaf nodes only.
+extension MihomoController {
+    public struct Group: Equatable, Sendable, Identifiable {
+        public let name: String
+        public let selected: String
+        public let options: [String]
+        public var id: String { name }
+    }
+
+    public struct State: Decodable, Sendable {
+        public let mode: String
+        public let port: Int
+        public let allowLAN: Bool
+        public let tun: Tunnel?
+        public struct Tunnel: Decodable, Sendable { public let enable: Bool }
+        enum CodingKeys: String, CodingKey {
+            case mode, tun
+            case port = "mixed-port"
+            case allowLAN = "allow-lan"
+        }
+    }
+
+    public func state() async throws -> State {
+        try JSONDecoder().decode(State.self, from: await request("/configs"))
+    }
+
+    public func groups() async throws -> [Group] {
+        struct Response: Decodable { var proxies: [String: Proxy] }
+        let items = try JSONDecoder().decode(Response.self, from: await request("/proxies")).proxies
+        return items.compactMap { name, item in
+            guard item.type == "Selector", item.hidden != true, Self.valid(name),
+                  let current = item.now, let options = item.all else { return nil }
+            return Group(name: name, selected: current, options: options)
+        }.sorted { $0.name < $1.name }
+    }
+
+    public func choose(_ name: String, in group: Group) async throws {
+        guard group.options.contains(name), Self.valid(group.name) else { throw Failure.invalid }
+        _ = try await request("/proxies/" + Self.encoded(group.name), body: JSONEncoder().encode(["name": name]))
+    }
+
+    public func reload(_ file: URL) async throws {
+        guard file.isFileURL else { throw Failure.invalid }
+        _ = try await request("/configs?force=true", body: JSONEncoder().encode(["path": file.path]))
     }
 }

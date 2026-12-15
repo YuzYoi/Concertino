@@ -108,15 +108,14 @@ struct InsightsView: View {
 
     private func header(loading: Bool) -> some View {
         let tabs = store.insightTabs
-        let segment: CGFloat = lang == .english ? 105 : lang == .japanese ? 97 : 76
         return HStack {
             DetailPageTitle(title: lang.text("Insights"), symbol: Self.symbol)
             if loading, store.insightTab == .timeline { DetailLoadingIndicator() }
             Spacer(minLength: 4)
             if tabs.count > 1 {
-                SettingsModePicker(selection: $store.insightTab, modes: tabs,
-                                   label: lang.text("Insights"), symbol: nil) { lang.text($0.rawValue) }
-                    .frame(width: segment * CGFloat(tabs.count) + 6)
+                DetailPageTabs(selection: $store.insightTab, modes: tabs, label: lang.text("Insights")) {
+                    lang.text($0.rawValue)
+                }
             }
         }.frame(height: DetailLayout.pageTitleHeight)
     }
@@ -252,10 +251,10 @@ extension AppStore {
 }
 
 private extension NetworkMoment.Kind {
-    var destination: Route {
+    var destination: NetworkTab {
         switch self {
         case .check(.sites), .check(.load): .ip
-        case .check: .vpn
+        case .check: .proxy
         case .server: .vps
         }
     }
@@ -461,8 +460,11 @@ private struct InsightEventRow: View {
                     store.openInLibrary(id, rememberRoute: true)
                 }
             } label: { row }
-        } else if case .network(let kind) = event.detail, store.layout(hasServers: hasServers).hasEntry(for: kind.destination) {
-            Button { store.select(kind.destination, recordHistory: true) } label: {
+        } else if case .network(let kind) = event.detail, store.layout(hasServers: hasServers).hasEntry(for: .network) {
+            Button {
+                store.networkTab = kind.destination
+                store.select(.network, recordHistory: true)
+            } label: {
                 row
             }
         } else {

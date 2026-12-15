@@ -75,8 +75,6 @@ struct SettingsView: View {
         case .general: general
         case .layout:
             VStack(alignment: .leading, spacing: 12) {
-                MenuShortcutSettings()
-                Divider()
                 LayoutSettings(layout: store.layout(hasServers: hasServers))
                 Button(lang.text("Reset layout")) { store.workspace.resetLayout() }
                     .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
@@ -164,6 +162,20 @@ struct SettingsMenuLabel: View {
             .padding(.horizontal, Self.edgeInset)
             .frame(width: width, height: height)
             .contentShape(Capsule())
+    }
+}
+
+struct DetailPageTabs<Mode: Hashable>: View {
+    @Environment(\.appLanguage) private var lang
+    @Binding var selection: Mode
+    let modes: [Mode]
+    let label: String
+    let title: (Mode) -> String
+
+    var body: some View {
+        let segment: CGFloat = lang == .english ? 105 : lang == .japanese ? 97 : 76
+        SettingsModePicker(selection: $selection, modes: modes, label: label, symbol: nil, title: title)
+            .frame(width: segment * CGFloat(modes.count) + 6)
     }
 }
 

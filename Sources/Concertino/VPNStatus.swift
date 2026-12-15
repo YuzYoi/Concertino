@@ -7,10 +7,16 @@ import ConcertinoCore
 struct VPNStatus: Equatable, Sendable {
     let connected: [String]?
     let proxies: [String]?
+    var localPort: Int?
 
     static func read() -> Self {
         let settings = SCDynamicStoreCopyProxies(nil) as? [String: Any]
-        return Self(connected: connectedServices(), proxies: settings.map(proxyTypes))
+        let port = SystemProxy.protocols.compactMap { kind -> Int? in
+            guard (settings?[kind + "Enable"] as? NSNumber)?.boolValue == true,
+                  settings?[kind + "Proxy"] as? String == "127.0.0.1" else { return nil }
+            return settings?[kind + "Port"] as? Int
+        }.first
+        return Self(connected: connectedServices(), proxies: settings.map(proxyTypes), localPort: port)
     }
 
     static func proxyTypes(_ settings: [String: Any]) -> [String] {
@@ -47,10 +53,10 @@ struct VPNStatus: Equatable, Sendable {
 }
 
 extension VPNPreferences {
-    func applications(sockets: VPSSocketSnapshot?, controller: String?) async -> VPSApplicationSnapshot? {
+    func applications(sockets: VPSSocketSnapshot?, controller: String?, managed: Bool = false) async -> VPSApplicationSnapshot? {
         switch source {
         case .system: return nil
-        case .automatic: return await VPSDiagnostics.applicationConnections(sockets: sockets, controller: controller)
+        case .automatic: return await VPSDiagnostics.applicationConnections(sockets: sockets, controller: controller, useVergeDefaults: !managed)
         case .mihomo:
             guard let customPath else { return nil }
             return await VPSDiagnostics.applicationConnections(sockets: sockets, controller: customPath, useVergeDefaults: false)

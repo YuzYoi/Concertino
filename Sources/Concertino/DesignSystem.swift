@@ -225,7 +225,7 @@ struct SectionCard<Content: View>: View {
 /// and hierarchical rendering so every card header shares crisp native macOS refinement.
 struct CardIcon: View {
     enum Kind {
-        case projects, links, handoffs, ip, vps, vpn
+        case projects, links, handoffs, network, vpn, connection, profiles, nodes
         case windows, recent, breakdown, rhythm
 
         var symbolName: String {
@@ -233,9 +233,11 @@ struct CardIcon: View {
             case .projects: "folder"
             case .links: "link"
             case .handoffs: "arrow.left.arrow.right"
-            case .ip: NetworkDestination.ip.symbol
-            case .vps: NetworkDestination.vps.symbol
-            case .vpn: NetworkDestination.vpn.symbol
+            case .network: NetworkTab.symbol
+            case .connection: "shield.lefthalf.filled"
+            case .nodes: "point.3.connected.trianglepath.dotted"
+            case .profiles: "square.stack"
+            case .vpn: "airplane.departure"
             case .windows: "gauge.with.needle"
             case .recent: "clock"
             case .breakdown: "chart.pie"
@@ -498,10 +500,48 @@ struct ProjectBentoTile: View {
     }
 }
 
-/// Shared Circular Quota Ring Gauge used across Overview and Usage pages.
-struct QuotaRingTile: View {
+/// A fixed-size allowance indicator shared by Overview, Usage and Network.
+struct QuotaRing: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let percent: Double?
+    let tint: Color
+    let diameter: CGFloat
+    let lineWidth: CGFloat
+    var muted = false
+
+    var body: some View {
+        let fraction = max(0, min(1, (percent ?? 0) / 100))
+        ZStack {
+            Circle().stroke(Color.primary.opacity(0.08), lineWidth: lineWidth)
+            if percent != nil {
+                Circle()
+                    .trim(from: 0, to: fraction)
+                    .stroke(
+                        AngularGradient(
+                            colors: [tint.opacity(0.75), tint],
+                            center: .center,
+                            startAngle: .degrees(0),
+                            endAngle: .degrees(360 * max(0.05, fraction))
+                        ),
+                        style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+                    .animation(reduceMotion ? nil : AppMotion.gauge, value: fraction)
+            }
+            Text(verbatim: percent.map(lang.percent) ?? "–")
+                .contentTransition(reduceMotion || percent == nil ? .identity : .numericText(value: percent ?? 0))
+                .animation(reduceMotion ? nil : AppMotion.gauge, value: percent)
+                .font(.system(size: diameter * 0.25, weight: .medium, design: .rounded)).monospacedDigit()
+                .foregroundStyle(percent == nil || muted ? Color.secondary : .primary)
+                .lineLimit(1).minimumScaleFactor(0.75)
+        }
+        .frame(width: diameter, height: diameter)
+    }
+}
+
+struct QuotaRingTile: View {
+    @Environment(\.appLanguage) private var lang
     let label: String
     let quota: Quota?
     let tint: Color
@@ -515,7 +555,6 @@ struct QuotaRingTile: View {
     var body: some View {
         let expired = quota?.hasEnded(at: now) ?? false
         let current = expired ? nil : quota
-        let fraction = current.map { max(0, min(1, $0.remainingPercent / 100.0)) } ?? 0
         let lastKnown = current?.isLastKnown(at: now, cached: cached) == true
         let ringColor: Color = current == nil || lastKnown ? .secondary : tint
         let tooltip: String = {
@@ -531,31 +570,8 @@ struct QuotaRingTile: View {
         }()
 
         VStack(spacing: labelSpacing) {
-            ZStack {
-                Circle().stroke(Color.primary.opacity(0.08), lineWidth: lineWidth)
-                if current != nil {
-                    Circle()
-                        .trim(from: 0, to: fraction)
-                        .stroke(
-                            AngularGradient(
-                                colors: [ringColor.opacity(0.75), ringColor],
-                                center: .center,
-                                startAngle: .degrees(0),
-                                endAngle: .degrees(360 * max(0.05, fraction))
-                            ),
-                            style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
-                        )
-                        .rotationEffect(.degrees(-90))
-                        .animation(reduceMotion ? nil : AppMotion.gauge, value: fraction)
-                }
-                Text(verbatim: current.map { lang.percent($0.remainingPercent) } ?? "–")
-                    .contentTransition(reduceMotion || current == nil ? .identity : .numericText(value: current?.remainingPercent ?? 0))
-                    .animation(reduceMotion ? nil : AppMotion.gauge, value: current?.remainingPercent)
-                    .font(.system(size: diameter * 0.25, weight: .medium, design: .rounded)).monospacedDigit()
-                    .foregroundStyle(current == nil || lastKnown ? Color.secondary : .primary)
-                    .lineLimit(1).minimumScaleFactor(0.75)
-            }
-            .frame(width: diameter, height: diameter)
+            QuotaRing(percent: current?.remainingPercent, tint: ringColor, diameter: diameter,
+                      lineWidth: lineWidth, muted: lastKnown)
 
             VStack(spacing: 2) {
                 HStack(spacing: 3) {

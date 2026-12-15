@@ -61,13 +61,27 @@ private struct VPSEditor: View {
     }
 }
 
-private enum VPSEditDestination: Identifiable {
-    case add, edit(VPSEndpoint)
-    var server: VPSEndpoint? {
-        if case .edit(let server) = self { return server }
-        return nil
+struct VPSToolbar: View {
+    @Environment(\.appLanguage) private var lang
+    @ObservedObject var store: VPSStore
+    @ViewState private var adding = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if !store.servers.isEmpty {
+                VPSAction(title: lang.text("Test all")) { store.refresh(.all) }
+                    .keyboardShortcut("r")
+                    .disabled(store.testing != nil)
+                    .help(lang.text("Test all") + " ⌘R")
+            }
+            HeaderIconButton { adding = true } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: DesignTokens.headerIconSize, weight: .medium))
+            }
+            .help(lang.text("Add VPS")).accessibilityLabel(lang.text("Add VPS"))
+        }
+        .sheet(isPresented: $adding) { VPSEditor(store: store, existing: nil) }
     }
-    var id: String { server.map { "edit/" + $0.id } ?? "add" }
 }
 
 struct NetworkVPSView: View {
@@ -76,7 +90,7 @@ struct NetworkVPSView: View {
     @ObservedObject var traffic: VPSLiveTraffic
     var visible: Bool
     var availableWidth: CGFloat = 0
-    @ViewState private var editor: VPSEditDestination?
+    @ViewState private var editor: VPSEndpoint?
     @ViewState private var removing: VPSEndpoint?
     @ViewState private var failedRemoval: VPSEndpoint?
 
@@ -88,21 +102,7 @@ struct NetworkVPSView: View {
 
     var body: some View {
         let lookups = visible && store.testing == nil ? store.routeLookups : []
-        NetworkPage(destination: .vps) {
-            HStack(spacing: 8) {
-                if !store.servers.isEmpty {
-                    VPSAction(title: lang.text("Test all")) { store.refresh(.all) }
-                        .keyboardShortcut("r")
-                        .disabled(store.testing != nil)
-                        .help(lang.text("Test all") + " ⌘R")
-                }
-                HeaderIconButton { editor = .add } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: DesignTokens.headerIconSize, weight: .medium))
-                }
-                .help(lang.text("Add VPS")).accessibilityLabel(lang.text("Add VPS"))
-            }
-        } content: {
+        VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
             if store.servers.isEmpty {
                 SectionCard {
                     Text(lang.text("Enter a hostname, IP address or SSH alias.")).foregroundStyle(.secondary)
@@ -112,13 +112,13 @@ struct NetworkVPSView: View {
                     ForEach(store.servers) { server in
                         SectionCard {
                             VPSPanel(server: server, store: store, traffic: traffic, visible: visible,
-                                     edit: { editor = .edit(server) }, remove: { removing = server })
+                                     edit: { editor = server }, remove: { removing = server })
                         }
                     }
                 }
             }
         }
-        .sheet(item: $editor) { item in VPSEditor(store: store, existing: item.server) }
+        .sheet(item: $editor) { item in VPSEditor(store: store, existing: item) }
         .onChange(of: visible, initial: true) { _, visible in store.setPageVisible(visible) }
         .task(id: lookups) {
             guard !lookups.isEmpty else { return }

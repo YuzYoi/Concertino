@@ -17,9 +17,11 @@ import SystemConfiguration
             try? FileManager.default.removeItem(at: home)
         }
         try layout(defaults)
-        try expect(Set(NetworkDestination.allCases.map(\.symbol)).count == 3 &&
-                   CardIcon.Kind.vpn.symbolName == NetworkDestination.vpn.symbol,
-                   "Network pages and sidebar symbols should match and remain distinct")
+        try expect(NetworkTab.sections == [.proxy, .ip, .vps] &&
+                   NetworkTab.profiles.section == .proxy && NetworkTab.rules.section == .proxy &&
+                   NetworkTab.sections.allSatisfy { $0 == $0.section } &&
+                   CardIcon.Kind.network.symbolName == NetworkTab.symbol,
+                   "The single Network destination should open on proxy controls")
         try navigation(defaults)
         try await agentSelection(home, defaults)
         try recoverPreferences(defaults)
@@ -80,7 +82,7 @@ import SystemConfiguration
                    && !timeLayout.shows(.insights, on: .overview) && !timeLayout.shows(.appActivity, on: .sidebar)
                    && timeLayout.items.contains(.insights) && timeLayout.items.contains(.appActivity),
                    "Time-only workspaces need one sidebar entry and a separate Overview card")
-        try expect(empty.agents(on: .sidebar).isEmpty && empty.networks(on: .sidebar) == [.ip, .vpn] &&
+        try expect(empty.agents(on: .sidebar).isEmpty && empty.shows(.network, on: .sidebar) &&
                    !empty.shows(.activity, on: .overview) && !empty.shows(.chats, on: .sidebar),
                    "A new Mac should show network tools without dummy agents or a server")
         for agent in Agent.allCases {
@@ -90,26 +92,26 @@ import SystemConfiguration
                        "A single-agent library should not offer handoffs")
         }
         let owner = presentation(Agent.allCases, servers: true)
-        try expect(owner.shows(.network(.vps), on: .sidebar) && owner.shows(.handoffs, on: .overview),
+        try expect(owner.shows(.network, on: .sidebar) && owner.shows(.handoffs, on: .overview),
                    "Existing servers and handoffs disappeared")
-        prefs.set(.network(.vps), on: .sidebar, visible: false)
-        prefs.set(.network(.vpn), on: .overview, visible: true)
+        prefs.set(.network, on: .sidebar, visible: false)
+        prefs.set(.network, on: .overview, visible: true)
         prefs.set(.agent(.codex), on: .overview, visible: false)
         let edited = presentation(Agent.allCases, servers: true)
-        try expect(!edited.networks(on: .sidebar).contains(.vps) && edited.networks(on: .overview).contains(.vps) &&
+        try expect(!edited.shows(.network, on: .sidebar) && edited.shows(.network, on: .overview) &&
                    edited.agents(on: .overview) == [.antigravity] && edited.agents(on: .sidebar) == Agent.allCases &&
-                   edited.hasEntry(for: .vps), "Editing one surface changed another")
+                   edited.hasEntry(for: .network), "Editing one surface changed another")
         for item in edited.items {
             for surface in [WorkspaceSurface.sidebar, .overview] {
-                prefs.set(item, on: surface, visible: item == .network(.vpn))
+                prefs.set(item, on: surface, visible: item == .network)
             }
         }
         prefs.disabledAgents.insert(.antigravity)
         prefs.vpn = VPNPreferences(source: .mihomo, socket: "/tmp/example.sock")
         prefs.save(in: defaults)
         let vpnOnly = presentation([.codex], servers: true)
-        try expect(WorkspacePreferences.load(from: defaults) == prefs && vpnOnly.networks(on: .sidebar) == [.vpn] &&
-                   vpnOnly.networks(on: .overview) == [.vpn] && !vpnOnly.hasEntry(for: .vps) && vpnOnly.hasEntry(for: .overview),
+        try expect(WorkspacePreferences.load(from: defaults) == prefs && vpnOnly.shows(.network, on: .sidebar) &&
+                   vpnOnly.shows(.network, on: .overview) && vpnOnly.hasEntry(for: .network) && vpnOnly.hasEntry(for: .overview),
                    "VPN-only layout or its recovery route did not survive relaunch")
         prefs.resetLayout()
         try expect(prefs.enabledAgents == [.codex] && prefs.vpn.customPath == "/tmp/example.sock" &&
@@ -125,7 +127,7 @@ import SystemConfiguration
         prefs.disabledAgents = [.antigravity]
         prefs.recordedApps = [.chatGPT]
         prefs.vpn.source = .system
-        prefs.set(.network(.vps), on: .sidebar, visible: false)
+        prefs.set(.network, on: .sidebar, visible: false)
         let data = try JSONEncoder().encode(prefs)
         let original = try JSONSerialization.jsonObject(with: data) as! [String: Any]
         func loading(_ edit: (inout [String: Any]) -> Void) throws -> WorkspacePreferences {
@@ -140,32 +142,25 @@ import SystemConfiguration
                                 "sidebar.insights": false, "overview.appActivity": true]
         }
         let upgraded = WorkspaceLayout(preferences: legacy, agents: [.codex], hasProjects: true, hasServers: false)
-        try expect(legacy.menuShortcuts == [.timeline, .time, .settings] &&
-                   legacy.recordedApps == prefs.recordedApps && legacy.disabledAgents == prefs.disabledAgents
+        try expect(legacy.recordedApps == prefs.recordedApps && legacy.disabledAgents == prefs.disabledAgents
                    && legacy.choice(.appActivity, on: .sidebar) == nil && legacy.choice(.insights, on: .overview) == nil
                    && !upgraded.shows(.insights, on: .sidebar) && upgraded.shows(.appActivity, on: .overview)
                    && upgraded.hasEntry(for: .insights),
                    "Keep the Time card usable without restoring either discarded layout option")
-        let shortened = try loading { $0["menuShortcuts"] = ["weekly", "vpn"] }
-        let unexpected = try loading { $0["menuShortcuts"] = ["vps", "future", "vps", "ip"] }
-        let malformed = try loading { $0["menuShortcuts"] = false }
-        try expect(shortened.menuShortcuts == [.weekly, .vpn, nil] &&
-                   unexpected.menuShortcuts == [.vps, nil, nil] && malformed == prefs,
-                   "Unknown, duplicate or surplus menu shortcuts must not break the layout")
-        var edited = prefs
-        edited.setMenuShortcut(.settings, at: 0)
-        edited.setMenuShortcut(nil, at: 1)
-        edited.save(in: defaults)
-        try expect(edited.menuShortcuts == [.settings, nil, .timeline] &&
-                   WorkspacePreferences.load(from: defaults) == edited, "Swap existing shortcuts and preserve empty slots")
-        for index in edited.menuShortcuts.indices { edited.setMenuShortcut(nil, at: index) }
-        edited.save(in: defaults)
-        var restored = WorkspacePreferences.load(from: defaults)
-        try expect(restored.menuShortcuts == [nil, nil, nil] && restored == edited,
-                   "Relaunch must not restore a hidden shortcut row")
-        restored.resetLayout()
-        try expect(restored.menuShortcuts == [.timeline, .time, .settings] && restored.disabledAgents == prefs.disabledAgents &&
-                   restored.recordedApps == prefs.recordedApps, "Reset layout restores shortcuts without changing sources")
+        var merged = try loading {
+            $0["visibility"] = ["overview.network.IP": false, "overview.network.VPS": true,
+                                "sidebar.network.IP": false, "sidebar.network.VPN": false,
+                                "sidebar.network.VPS": false]
+            $0["menuShortcuts"] = ["vps", "ip", "vpn"]
+        }
+        try expect(merged.choice(.network, on: .overview) == true && !merged.lookupOverviewIP &&
+                   merged.choice(.network, on: .sidebar) == false && merged.vpn.source == .system,
+                   "Merge old destinations without enabling IP queries or app traffic")
+        merged.save(in: defaults)
+        try expect(WorkspacePreferences.load(from: defaults) == merged, "Merged layout should survive relaunch")
+        merged.resetLayout()
+        try expect(merged.isAutomaticLayout && merged.disabledAgents == prefs.disabledAgents &&
+                   merged.recordedApps == prefs.recordedApps, "Reset layout preserves sources")
         let newer = try loading {
             $0["recordedApps"] = [PersonalApp.chatGPT.rawValue, "future.app"]
             $0["disabledAgents"] = ["antigravity", "future-agent"]
@@ -192,14 +187,17 @@ import SystemConfiguration
         let store = AppStore(defaults: defaults)
         var prefs = WorkspacePreferences()
         for surface in [WorkspaceSurface.sidebar, .overview] {
-            prefs.set(.network(.ip), on: surface, visible: false)
+            prefs.set(.network, on: surface, visible: false)
             prefs.set(.agent(.codex), on: surface, visible: false)
         }
+        let menuOnly = WorkspaceLayout(preferences: prefs, agents: [.codex], hasProjects: true, hasServers: true)
+        try expect(menuOnly.hasEntry(for: .network), "Menu-only Network must remain reachable")
+        prefs.showNetworkMenu = false
         let layout = WorkspaceLayout(preferences: prefs, agents: [.codex], hasProjects: true, hasServers: true)
-        store.select(.ip, recordHistory: true)
-        store.select(.vps, recordHistory: true)
+        store.select(.network, recordHistory: true)
+        store.select(.insights, recordHistory: true)
         store.applyLayout(layout)
-        try expect(store.route == .vps && store.routeHistory == [.overview], "Hidden IP remained in navigation history")
+        try expect(store.route == .insights && store.routeHistory == [.overview], "Hidden Network remained in navigation history")
         store.back()
         try expect(store.route == .overview, "Back reopened a hidden page")
 
@@ -217,7 +215,7 @@ import SystemConfiguration
             if removed { store.applyScannedLibrary(Library()) } else { store.back() }
             try expect(store.route == .overview && store.trail.isEmpty, "Leaving a conversation reopened a hidden profile")
         }
-        store.select(.ip)
+        store.select(.network)
         store.applyLayout(layout)
         try expect(store.route == .overview, "The hidden current route stayed visible")
     }

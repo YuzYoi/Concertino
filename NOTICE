@@ -21,6 +21,9 @@ Third-party materials
 * Bravura is distributed under the SIL Open Font License 1.1. See
   Sources/Concertino/Marks/Bravura/LICENSE.txt in the repository or
   Marks/Bravura/LICENSE.txt in the app resources.
+* The optional Mihomo executable is installed separately on this Mac.
+  It is not bundled with Concertino. The pinned release and its GNU GPL v3
+  license are available at https://github.com/MetaCubeX/mihomo/tree/v1.19.35.
 * Third-party names, logos and site icons belong to their respective owners.
   Their use identifies the relevant products and services. This notice
   does not grant trademark rights or imply endorsement.

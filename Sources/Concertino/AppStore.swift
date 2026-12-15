@@ -7,7 +7,7 @@ enum Route: Hashable {
     case profile(Agent)
     case project(String)
     case chats
-    case ip, vpn, vps
+    case network
 
     var sectionTitle: String {
         switch self {
@@ -16,7 +16,7 @@ enum Route: Hashable {
         case .profile: "Usage"
         case .project: "Projects"
         case .chats: "Standalone"
-        case .ip, .vpn, .vps: "Network"
+        case .network: "Network"
         }
     }
 }
@@ -71,6 +71,7 @@ final class AppStore: ObservableObject {
     private var lists: [ListKey: CachedList] = [:]
     private var lastSearch: (query: String, locale: Locale, rows: [Session])?
     @Published var route: Route? = .overview
+    @Published var networkTab: NetworkTab = .proxy
     @Published private var selectedInsightTab: InsightTab?
     var insightTabs: [InsightTab] {
         var tabs: [InsightTab] = []
@@ -650,7 +651,7 @@ final class AppStore: ObservableObject {
         if let first = trail.first {
             // Let the reader finish the current conversation before leaving its hidden origin.
             if !layout.hasEntry(for: trailOwners[first] ?? route) { returnToRouteAfterTrail = true }
-        } else if !layout.hasEntry(for: route, insightTab: insightTab) {
+        } else if !layout.hasEntry(for: route) {
             setRoute(.overview)
         }
     }

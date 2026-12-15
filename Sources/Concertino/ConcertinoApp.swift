@@ -21,6 +21,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     static func main() {
         let arguments = Array(CommandLine.arguments.dropFirst())
+        if MihomoRuntime.runWorker(arguments) { return }
         if arguments.count == 3, arguments.first == "--codex-turn-worker" {
             CodexWorkflow.work(owner: arguments[1], request: arguments[2])
             return
@@ -60,6 +61,10 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         store.appActivity.configure(store.workspace.recordedApps)
+        vps.advisor.didSelect = { [weak self] in
+            Task { @MainActor in await self?.vps.network.syncChoices() }
+        }
+        vps.network.launchIfRequested()
         appearanceObserver = store.$appearance.removeDuplicates().sink { NSApp.appearance = $0.native }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status = item
@@ -67,7 +72,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         item.button?.imagePosition = .imageOnly
         item.button?.toolTip = "Concertino"
         item.button?.setAccessibilityLabel("Concertino")
-        usageMenu = UsageMenu(store: store, canNavigate: { [weak self] in
+        usageMenu = UsageMenu(store: store, network: vps.network, canNavigate: { [weak self] in
             self?.libraryWindow?.attachedSheet == nil
         }) { [weak self] in self?.openLibrary() }
         item.button?.target = usageMenu
@@ -248,11 +253,22 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        lifecycle.terminate()
-        guard let cleanup = vps.advisor.shutdown() else { return .terminateNow }
+        let cleanup = vps.advisor.shutdown()
+        guard cleanup != nil || vps.network.active else {
+            lifecycle.terminate()
+            return .terminateNow
+        }
         Task {
-            await cleanup.value
-            sender.reply(toApplicationShouldTerminate: true)
+            await cleanup?.value
+            let ready = await vps.network.shutdown()
+            if ready { lifecycle.terminate() }
+            else { vps.advisor.resumeAfterCancelledQuit() }
+            sender.reply(toApplicationShouldTerminate: ready)
+            if !ready {
+                store.networkTab = .proxy
+                store.select(.network)
+                openLibrary()
+            }
         }
         return .terminateLater
     }

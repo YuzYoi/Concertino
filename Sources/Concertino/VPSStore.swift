@@ -116,6 +116,17 @@ struct VPSRouteSource: Equatable {
 @MainActor final class VPSStore: ObservableObject {
     let traffic = VPSLiveTraffic()
     let advisor: RouteAdvisor
+    lazy var network = NetworkProxy(
+        script: Self.vergeProbe.script.deletingLastPathComponent().appendingPathComponent("mihomo_profile.rb"),
+        advisor: advisor
+    ) { [weak self] running in
+        guard let self else { return }
+        self.managed = running
+        self.advisor.setManagedSocket(running ? MihomoFiles.shared.socket : nil)
+        self.routePlanCache.removeAll()
+        if self.pageVisible { self.restartMonitor() }
+    }
+    @Published private(set) var managed = false
     var vpn = VPNPreferences() {
         didSet {
             advisor.updateSource(vpn)
@@ -336,7 +347,7 @@ struct VPSRouteSource: Equatable {
             // A custom controller can reuse a Verge route name for a different server.
             // Only attribute app traffic to VPS routes from their own profile.
             let apps = vpn.source == .automatic
-                ? await vpn.applications(sockets: snapshot, controller: revision.controllerSocket) : nil
+                ? await vpn.applications(sockets: snapshot, controller: revision.controllerSocket, managed: managed) : nil
             guard !Task.isCancelled else { return }
             traffic.observeSockets(snapshot, addresses: addresses)
             traffic.observeApplications(apps)
@@ -395,7 +406,10 @@ struct VPSRouteSource: Equatable {
     }()
     @Published private var routePlanCache: [String: (source: VPSRouteSource, plan: VPSRoutePlan)] = [:]
 
-    private var probe: VPSRouteProbe { Self.vergeProbe }
+    var probe: VPSRouteProbe {
+        guard managed else { return Self.vergeProbe }
+        return VPSRouteProbe(script: Self.vergeProbe.script, engine: MihomoFiles.shared.binary, profile: MihomoFiles.shared.config)
+    }
 
     static var vergeProbe: VPSRouteProbe {
         let resources = AppResources.bundle
