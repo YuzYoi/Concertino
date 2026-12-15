@@ -153,6 +153,34 @@ struct SystemProxy {
         }
     }
 
+    static func disablingOwned(_ config: [String: Any], port: Int) -> [String: Any]? {
+        var updated = config
+        let snapshot = LocalProxyHandoff.Snapshot(name: "", settings: config)
+        for kind in protocols where snapshot.port(kind) == port {
+            updated[kind + "Enable"] = 0
+        }
+        return NSDictionary(dictionary: updated).isEqual(to: config) ? nil : updated
+    }
+
+    /// A user can uninstall the old client after migration. Only on an explicit
+    /// disconnect, turn off endpoints that still point to the managed listener
+    /// before dropping it. Cancellation leaves the running core intact.
+    static func releaseStandalone(_ files: MihomoFiles, record: Receipt) throws {
+        guard record.standby != nil, try receipt(files) == record else { throw ProxyFailure.restore }
+        let snapshot = try LocalProxyHandoff().read(record.service)
+        if disablingOwned(snapshot.settings, port: record.port) != nil {
+            try transaction(record.service) { proto, config in
+                guard let updated = disablingOwned(config, port: record.port) else { return false }
+                guard SCNetworkProtocolSetConfiguration(proto, updated as CFDictionary)
+                else { throw ProxyFailure.authorization }
+                return true
+            }
+            guard try disablingOwned(LocalProxyHandoff().read(record.service).settings, port: record.port) == nil
+            else { throw ProxyFailure.restore }
+        }
+        try FileManager.default.removeItem(at: files.receipt)
+    }
+
     static func restore(_ files: MihomoFiles) throws {
         guard let record = try receipt(files) else { return }
         do {

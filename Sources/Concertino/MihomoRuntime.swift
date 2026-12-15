@@ -11,6 +11,22 @@ actor MihomoRuntime {
     private var live: MihomoController?
     private var active: Data?
     private var port: Int?
+    private(set) var managedPort: Int?
+
+    static func ownedListener(_ result: String, worker: pid_t) -> Bool {
+        let lines = result.split(separator: "\n")
+        return worker > 1 && lines.count >= 3 && lines.first?.first == "p" &&
+            lines.filter({ $0.first == "p" }).count == 1 && lines[1] == "R\(worker)" && lines[2].first == "f"
+    }
+
+    private func verifyListener(_ port: Int) throws {
+        guard let child, (1024...65535).contains(port), LocalProxyHandoff().listening(port) else { throw ProxyFailure.port }
+        // The GUI owns a worker, which in turn owns the core. A successful
+        // connection alone could be to another app that won a bind race.
+        let rows = try LocalProxyHandoff.run("/usr/sbin/lsof",
+            ["-nP", "-a", "-sTCP:LISTEN", "-iTCP@127.0.0.1:\(port)", "-FpR"])
+        guard Self.ownedListener(rows, worker: child) else { throw ProxyFailure.port }
+    }
 
     init(files: MihomoFiles) { self.files = files }
 
@@ -235,9 +251,10 @@ actor MihomoRuntime {
             if reloading, let live { try await live.reload(files.config) }
             else { try launch() }
             live = try await ready(for: profile, port: value.port)
-            if let extraPort, !LocalProxyHandoff().listening(extraPort) { throw ProxyFailure.port }
+            if let extraPort { try verifyListener(extraPort) }
             if persist { try files.save(value) }
             active = data
+            managedPort = extraPort
             port = value.port
         } catch {
             if reloading, let old, let oldPort, let last = previous.current {
@@ -248,6 +265,7 @@ actor MihomoRuntime {
                     }
                     try await api.reload(files.config)
                     live = try await ready(for: last, port: oldPort)
+                    if let managedPort { try verifyListener(managedPort) }
                     active = old
                     port = oldPort
                 } catch { throw ProxyFailure.restore }
@@ -301,6 +319,7 @@ actor MihomoRuntime {
         child = nil
         live = nil
         active = nil
+        managedPort = nil
         port = nil
     }
 }

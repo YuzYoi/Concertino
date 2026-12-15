@@ -195,6 +195,30 @@ import Darwin
         try files.save(library)
         let saved = try files.load()
         try expect(saved == library && saved.existingProxy?.matches == false, "Do not take over an unrelated network")
+        try expect(MihomoRuntime.ownedListener("p200\nR150\nf8\n", worker: 150) &&
+                   !MihomoRuntime.ownedListener("p200\nR777\nf8\n", worker: 150) &&
+                   !MihomoRuntime.ownedListener("p200\nR150\nf8\np250\nR150\nf1\n", worker: 150) &&
+                   !MihomoRuntime.ownedListener("", worker: 150), "Require one listener belonging to the current worker")
+        try expect(ProxyStandby.canReturn(7897, actual: 27897, backup: 27897, listening: false) &&
+                   !ProxyStandby.canReturn(7897, actual: 27897, backup: 27897, listening: true) &&
+                   !ProxyStandby.canReturn(7897, actual: 8899, backup: 27897, listening: false),
+                   "An idle port can be returned even when the receiving UID cannot bind it yet")
+        let parked = try JSONDecoder().decode(ProxyStandby.self, from: Data(
+            #"{"port":27897,"inode":82,"device":2}"#.utf8))
+        library.existingProxy?.parked = parked
+        try files.save(library)
+        try expect(try files.load() == library, "A one-use local peer must retain the socket identity")
+        library.existingProxy = ExistingProxy(service: UUID().uuidString, port: 27897, resume: true, parked: parked)
+        try files.save(library)
+        try expect((try? files.load()) == nil, "A standby cannot also be the target")
+        var config = SystemProxy.applying(to: ["ExceptionsList": ["localhost"]], port: 7897)
+        config["HTTPPort"] = 8080
+        let disabled = SystemProxy.disablingOwned(config, port: 7897)
+        try expect(disabled?["HTTPEnable"] as? Int == 1 && disabled?["HTTPPort"] as? Int == 8080 &&
+                   disabled?["HTTPSEnable"] as? Int == 0 && disabled?["SOCKSEnable"] as? Int == 0 &&
+                   disabled?["ExceptionsList"] as? [String] == ["localhost"] &&
+                   SystemProxy.disablingOwned(config, port: 8081) == nil,
+                   "Removing a standalone listener affects only the endpoints that still reference it")
         for invalid in [0, 53, 17897, 65536] {
             do {
                 _ = try profile.render(port: 17897, socket: "/tmp/private.sock", extraPort: invalid)

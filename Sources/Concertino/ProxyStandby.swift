@@ -7,6 +7,9 @@ struct ExistingProxy: Codable, Equatable, Sendable {
     let service: String
     let port: Int
     var resume: Bool
+    // One-time migration of a peer that has already vacated the address.
+    // Cleared as soon as the live receipt is committed.
+    var parked: ProxyStandby? = nil
 
     var matches: Bool {
         guard (1024...65535).contains(port), service == SystemProxy.primary()?.id,
@@ -22,6 +25,11 @@ struct ProxyStandby: Codable, Equatable, Sendable {
     let port: Int?
     private let inode: ino_t
     private let device: dev_t
+
+    func isValid(original: Int, main: Int) -> Bool {
+        guard let port else { return inode == 0 && device == 0 }
+        return (1024...65535).contains(port) && port != original && port != main && inode != 0
+    }
 
     private static var path: String {
         "/var/run/clash-verge-service/users/\(getuid())/verge-mihomo.sock"
@@ -63,7 +71,12 @@ struct ProxyStandby: Codable, Equatable, Sendable {
         let original = try access.read(preference.service)
         guard original.commonPort == preference.port, access.listening(main) else { throw ProxyFailure.changed }
         let standby: Self
-        if access.listening(preference.port) {
+        if let parked = preference.parked {
+            guard let backup = parked.port, parked.isValid(original: preference.port, main: main),
+                  try parked.current() == backup, access.listening(backup),
+                  MihomoRuntime.portFree(preference.port) else { throw ProxyFailure.changed }
+            standby = parked
+        } else if access.listening(preference.port) {
             let socket = try socketInfo()
             guard let backup = (27897...27997).first(where: { $0 != main && $0 != preference.port && MihomoRuntime.portFree($0) })
             else { throw ProxyFailure.port }
@@ -78,12 +91,32 @@ struct ProxyStandby: Codable, Equatable, Sendable {
                                              port: preference.port)
         record.standby = standby
         try files.write(PropertyListEncoder().encode(record), to: files.receipt)
-        if let backup = standby.port {
-            guard preference.matches, try standby.current() == preference.port else { throw ProxyFailure.changed }
-            _ = try standby.request(backup)
-            guard try standby.current() == backup, access.listening(backup),
-                  MihomoRuntime.portFree(preference.port) else { throw ProxyFailure.changed }
+        if preference.parked == nil, let backup = standby.port {
+            do {
+                guard preference.matches, try standby.current() == preference.port else { throw ProxyFailure.changed }
+                _ = try standby.request(backup)
+                guard try standby.current() == backup, access.listening(backup),
+                      MihomoRuntime.portFree(preference.port) else { throw ProxyFailure.port }
+            } catch {
+                // Put the live listener back before any other validation or reload.
+                try SystemProxy.restore(files)
+                throw error
+            }
         }
+    }
+
+    /// Verify the recorded standby before releasing a working listener.
+    /// A restarted or uninstalled client must never receive a control request.
+    var available: Bool {
+        guard let port, let actual = try? current(), actual == port else { return false }
+        return LocalProxyHandoff().listening(port)
+    }
+
+    static func canReturn(_ original: Int, actual: Int, backup: Int, listening: Bool) -> Bool {
+        // An accepted connection or TIME_WAIT owned by another user can prevent
+        // an unprivileged bind even when the old owner can resume immediately.
+        (1024...65535).contains(original) && original != backup && !listening &&
+            (actual == backup || actual == 0)
     }
 
     func restore(port original: Int) throws {
@@ -91,7 +124,8 @@ struct ProxyStandby: Codable, Equatable, Sendable {
         let actual = try current()
         let access = LocalProxyHandoff()
         if actual == original && access.listening(original) { return }
-        guard (actual == port || actual == 0), MihomoRuntime.portFree(original) else { throw ProxyFailure.restore }
+        guard Self.canReturn(original, actual: actual, backup: port, listening: access.listening(original))
+        else { throw ProxyFailure.restore }
         _ = try request(original)
         guard try current() == original, access.listening(original) else { throw ProxyFailure.restore }
     }
