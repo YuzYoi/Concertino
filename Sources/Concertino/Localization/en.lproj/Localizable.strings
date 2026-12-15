@@ -814,3 +814,5 @@
 "Turn off system proxy and TUN before stopping Mihomo." = "Turn off system proxy and TUN before stopping Mihomo.";
 "Timeout" = "Timeout";
 "Error" = "Error";
+"Resume system proxy on port %@" = "Resume system proxy on port %@";
+"Only on this network. TUN stays off at launch." = "Only on this network. TUN stays off at launch.";

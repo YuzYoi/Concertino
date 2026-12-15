@@ -65,6 +65,7 @@ import ConcertinoCore
     @discardableResult
     func launchIfRequested() -> Task<Void, Never>? {
         guard shouldLaunch, !running else { return nil }
+        if let existing = library.existingProxy, existing.resume, existing.matches { return system(true) }
         return start()
     }
 
@@ -94,17 +95,13 @@ import ConcertinoCore
 
     private func updateSystemStatus() {
         let current = SCDynamicStoreCopyProxies(nil) as? [String: Any] ?? [:]
-        if running, FileManager.default.fileExists(atPath: files.receipt.path) != ownsSystemProxy {
-            // The independent handoff/restore task may complete between
-            // monitor ticks. Only adopt a receipt for this live listener.
-            if let receipt = try? SystemProxy.receipt(files), receipt.port == library.port,
-               receipt.service == SystemProxy.primary()?.id {
-                ownsSystemProxy = true
-            } else if !FileManager.default.fileExists(atPath: files.receipt.path) {
-                ownsSystemProxy = false
-            }
+        let record = try? SystemProxy.receipt(files)
+        if ownsSystemProxy, record == nil, !FileManager.default.fileExists(atPath: files.receipt.path) {
+            ownsSystemProxy = false
         }
-        systemMatches = ownsSystemProxy && running && SystemProxy.matches(current, port: library.port)
+        let port = record?.standby == nil ? library.port : record?.port
+        systemMatches = ownsSystemProxy && running && record?.service == SystemProxy.primary()?.id &&
+            port.map { SystemProxy.matches(current, port: $0) } == true
     }
 
     private func interruptDiagnostics() {
@@ -197,9 +194,41 @@ import ConcertinoCore
         perform { try await self.startIfNeeded() }
     }
 
+    private func retainPort(_ preference: ExistingProxy) async throws {
+        let files = files, port = library.port
+        guard let profile = current, !testing else { throw ProxyFailure.changed }
+        _ = try await engine.check(profile, port: port, bridge: bridge, extraPort: preference.port)
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                try ProxyStandby.prepare(preference, files: files, main: port)
+            }.value
+            try await engine.apply(library, previous: library, bridge: bridge, persist: false)
+            await publish()
+            guard preference.matches, running else { throw ProxyFailure.changed }
+        } catch {
+            if let record = try? SystemProxy.receipt(files), record.standby != nil {
+                try await releaseSystemProxy()
+            }
+            throw error
+        }
+    }
+
     private func releaseSystemProxy() async throws {
         let files = files, access = access
-        try await Task.detached(priority: .userInitiated) { try access.restore(files) }.value
+        let borrowed = (try? SystemProxy.receipt(files))?.standby != nil
+        if borrowed, await engine.running {
+            try await engine.apply(library, previous: library, bridge: bridge, persist: false, releasePort: true)
+            await publish()
+        }
+        do {
+            try await Task.detached(priority: .userInitiated) { try access.restore(files) }.value
+        } catch {
+            if borrowed, await engine.running {
+                try? await engine.apply(library, previous: library, bridge: bridge, persist: false)
+                await publish()
+            }
+            throw ProxyFailure.restore
+        }
         ownsSystemProxy = false
         systemMatches = false
     }
@@ -268,12 +297,29 @@ import ConcertinoCore
     @discardableResult
     func system(_ enabled: Bool) -> Task<Void, Never>? {
         perform {
-            if !enabled { return try await self.releaseSystemProxy() }
+            if !enabled {
+                try await self.releaseSystemProxy()
+                if self.library.existingProxy?.resume == true {
+                    var next = self.library
+                    next.existingProxy?.resume = false
+                    try await self.commit(next)
+                }
+                return
+            }
             guard !self.ownsSystemProxy else { throw ProxyFailure.restore }
             try await self.withCore {
                 let files = self.files, port = self.library.port, access = self.access
                 guard self.api?.isCurrent == true, await self.engine.running else { throw ProxyFailure.start }
-                try await Task.detached(priority: .userInitiated) { try access.enable(files, port) }.value
+                if let existing = self.library.existingProxy, existing.matches {
+                    try await self.retainPort(existing)
+                    if !existing.resume {
+                        var next = self.library
+                        next.existingProxy?.resume = true
+                        try await self.commit(next)
+                    }
+                } else {
+                    try await Task.detached(priority: .userInitiated) { try access.enable(files, port) }.value
+                }
             }
         }
     }
@@ -312,14 +358,15 @@ import ConcertinoCore
         }
     }
 
-    func configure(port: Int, startOnLaunch: Bool) {
+    func configure(port: Int, startOnLaunch: Bool, resume: Bool) {
         perform {
             var next = self.library
             if port != next.port {
-                guard !self.running, !self.ownsSystemProxy, MihomoRuntime.portFree(port) else { throw ProxyFailure.port }
+                guard !self.running, !self.ownsSystemProxy, port != next.existingProxy?.port, MihomoRuntime.portFree(port) else { throw ProxyFailure.port }
                 next.port = port
             }
             next.startOnLaunch = startOnLaunch
+            next.existingProxy?.resume = resume
             try await self.commit(next)
         }
     }
@@ -388,6 +435,7 @@ import ConcertinoCore
             guard !self.running || next.currentID != id else { throw ProxyFailure.changed }
             next.profiles.removeAll { $0.id == id }
             if id == next.currentID { next.currentID = next.profiles.first?.id }
+            if next.profiles.isEmpty { next.existingProxy = nil }
             try await self.commit(next)
         }
     }

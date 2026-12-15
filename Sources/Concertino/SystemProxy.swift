@@ -16,6 +16,7 @@ struct SystemProxy {
         let previous: Data
         let enabled: Bool
         var localPort: Int?
+        var standby: ProxyStandby?
     }
 
     static func primary() -> Service? {
@@ -155,6 +156,11 @@ struct SystemProxy {
     static func restore(_ files: MihomoFiles) throws {
         guard let record = try receipt(files) else { return }
         do {
+            if let peer = record.standby {
+                try peer.restore(port: record.port)
+                try FileManager.default.removeItem(at: files.receipt)
+                return
+            }
             if let port = record.localPort {
                 let original = try PropertyListSerialization.propertyList(from: record.previous, format: nil)
                 guard let settings = original as? [String: Any], matches(settings, port: port) else {

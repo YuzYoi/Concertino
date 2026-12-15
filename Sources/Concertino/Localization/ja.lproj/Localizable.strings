@@ -814,3 +814,5 @@
 "Turn off system proxy and TUN before stopping Mihomo." = "コアを停止する前にシステムプロキシと TUN をオフにしてください。";
 "Timeout" = "タイムアウト";
 "Error" = "エラー";
+"Resume system proxy on port %@" = "起動時にポート %@ でシステムプロキシを再開";
+"Only on this network. TUN stays off at launch." = "このネットワークでのみ有効です。起動時に TUN はオンになりません。";

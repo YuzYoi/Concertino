@@ -53,6 +53,10 @@ struct MihomoFiles: Sendable {
               Set(value.profiles.map(\.id)).count == value.profiles.count,
               value.profiles.isEmpty ? value.currentID == nil : value.current != nil,
               (1024...65535).contains(value.port) else { throw ProxyFailure.damaged }
+        if let existing = value.existingProxy {
+            guard UUID(uuidString: existing.service) != nil, existing.port != value.port,
+                  (1024...65535).contains(existing.port) else { throw ProxyFailure.damaged }
+        }
         do {
             for index in value.profiles.indices { try value.profiles[index].restoreGroupVisibility() }
         } catch { throw ProxyFailure.damaged }

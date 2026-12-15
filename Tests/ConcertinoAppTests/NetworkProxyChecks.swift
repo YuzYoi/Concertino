@@ -17,6 +17,7 @@ import Darwin
         try usage()
         try hiddenGroups(files)
         try system()
+        try existingPort(MihomoFiles(root: folder.appendingPathComponent("port-test", isDirectory: true)))
         try handoff()
         try await latency()
         try tunnel(files)
@@ -177,6 +178,29 @@ import Darwin
             partial?["ExceptionsList"] as? [String] == ["localhost", "example.org"] &&
             !SystemProxy.matches(changed, port: 17897), "Restoring must respect third-party edits")
         try expect(try SystemProxy.restored(original, receipt: record) == nil, "Do not touch an unrelated setup")
+    }
+
+    private static func existingPort(_ files: MihomoFiles) throws {
+        let profile = try profile("Keep local port")
+        let data = try profile.render(port: 17897, socket: "/tmp/private.sock", extraPort: 7897)
+        let body = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let listeners = body?["listeners"] as? [[String: Any]]
+        try expect(listeners?.count == 1 && listeners?.first?["listen"] as? String == "127.0.0.1" &&
+                   listeners?.first?["port"] as? Int == 7897 && body?["mixed-port"] as? Int == 17897 &&
+                   body?["allow-lan"] as? Bool == false, "Keep a local compatibility port independent of the primary listener")
+        var library = ProxyLibrary()
+        library.update(profile)
+        try expect(library.existingProxy == nil, "A profile cannot opt itself into system proxy ownership")
+        library.existingProxy = ExistingProxy(service: UUID().uuidString, port: 7897, resume: true)
+        try files.save(library)
+        let saved = try files.load()
+        try expect(saved == library && saved.existingProxy?.matches == false, "Do not take over an unrelated network")
+        for invalid in [0, 53, 17897, 65536] {
+            do {
+                _ = try profile.render(port: 17897, socket: "/tmp/private.sock", extraPort: invalid)
+                throw AppCheckFailure("Unsafe additional listener")
+            } catch ProxyFailure.port {}
+        }
     }
 
     private static func latency() async throws {

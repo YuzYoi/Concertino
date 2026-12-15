@@ -437,7 +437,8 @@ struct ProxySettingsButton: View {
             .help(lang.text("Mihomo settings")).accessibilityLabel(lang.text("Mihomo settings"))
             .disabled(proxy.locked)
             .popover(isPresented: $shown) {
-                EngineOptions(proxy: proxy, port: String(proxy.library.port), start: proxy.library.startOnLaunch)
+                EngineOptions(proxy: proxy, port: String(proxy.library.port), start: proxy.library.startOnLaunch,
+                              resume: proxy.library.existingProxy?.resume == true)
             }
     }
 
@@ -447,6 +448,7 @@ struct ProxySettingsButton: View {
         let proxy: NetworkProxy
         @ViewState var port: String
         @ViewState var start: Bool
+        @ViewState var resume: Bool
         var body: some View {
             VStack(alignment: .leading, spacing: 13) {
                 HStack {
@@ -462,8 +464,15 @@ struct ProxySettingsButton: View {
                 }
                 Toggle(lang.text("Start Mihomo with Concertino"), isOn: $start)
                     .disabled(proxy.current == nil)
-                Text(lang.text("System proxy and TUN stay off until you enable them."))
-                    .foregroundStyle(.secondary).font(.caption).fixedSize(horizontal: false, vertical: true)
+                if let existing = proxy.library.existingProxy {
+                    Toggle(lang.text("Resume system proxy on port %@", String(existing.port)), isOn: $resume)
+                        .disabled(!start || proxy.current == nil)
+                    Text(lang.text("Only on this network. TUN stays off at launch."))
+                        .foregroundStyle(.secondary).font(.caption).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(lang.text("System proxy and TUN stay off until you enable them."))
+                        .foregroundStyle(.secondary).font(.caption).fixedSize(horizontal: false, vertical: true)
+                }
                 HStack {
                     if proxy.running {
                         Button(lang.text("Stop core")) {
@@ -477,7 +486,7 @@ struct ProxySettingsButton: View {
                     Spacer()
                     Button(lang.text("Save")) {
                         guard let value = Int(port) else { return }
-                        proxy.configure(port: value, startOnLaunch: start)
+                        proxy.configure(port: value, startOnLaunch: start, resume: resume)
                         dismiss()
                     }.keyboardShortcut(.defaultAction).disabled(!(1024...65535).contains(Int(port) ?? 0))
                 }

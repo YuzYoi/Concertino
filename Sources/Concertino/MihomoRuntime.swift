@@ -44,8 +44,8 @@ actor MihomoRuntime {
         }
     }
 
-    func check(_ profile: ProxyProfile, port: Int, bridge: TunnelBridge? = nil) async throws -> Data {
-        let data = try profile.render(port: port, socket: files.socket, bridge: bridge)
+    func check(_ profile: ProxyProfile, port: Int, bridge: TunnelBridge? = nil, extraPort: Int? = nil) async throws -> Data {
+        let data = try profile.render(port: port, socket: files.socket, bridge: bridge, extraPort: extraPort)
         let file = files.root.appendingPathComponent(UUID().uuidString + ".json")
         try files.write(data, to: file)
         defer { unlink(file.path) }
@@ -116,14 +116,21 @@ actor MihomoRuntime {
         else { return true }
         var childExit = kevent(ident: UInt(pid), filter: Int16(EVFILT_PROC), flags: UInt16(EV_ADD | EV_ONESHOT),
                                fflags: UInt32(NOTE_EXIT), data: 0, udata: nil)
+        var lostOwner = false
+        defer {
+            // Return the borrowed port only after our listener has closed.
+            if lostOwner, let record = try? SystemProxy.receipt(files), record.standby != nil {
+                try? SystemProxy.restore(files)
+            }
+        }
         if kevent(queue, &childExit, 1, nil, 0, nil) == 0 {
             var event = kevent()
             while kevent(queue, nil, 0, &event, 1, nil) < 0 && errno == EINTR {}
             // If the app itself crashed, hand an active loopback proxy back
             // before closing the listener. Never prompt or change other setups.
-            if event.filter == Int16(EVFILT_PROC), event.ident == UInt(owner),
-               files.root.standardizedFileURL == MihomoFiles.shared.root.standardizedFileURL,
-               let record = try? SystemProxy.receipt(files), record.localPort != nil {
+            lostOwner = event.filter == Int16(EVFILT_PROC) && event.ident == UInt(owner) &&
+                files.root.standardizedFileURL == MihomoFiles.shared.root.standardizedFileURL
+            if lostOwner, let record = try? SystemProxy.receipt(files), record.localPort != nil {
                 try? SystemProxy.restore(files)
             }
         }
@@ -208,9 +215,14 @@ actor MihomoRuntime {
     /// A successful API response alone is insufficient. Read back the mode,
     /// local listener and selected groups before committing the new library.
     func apply(_ value: ProxyLibrary, previous: ProxyLibrary, bridge: TunnelBridge? = nil,
-               persist: Bool = true) async throws {
+               persist: Bool = true, releasePort: Bool = false) async throws {
         guard let profile = value.current else { throw ProxyFailure.missingProfile }
-        let data = try await check(profile, port: value.port, bridge: bridge)
+        var extraPort: Int?
+        if !releasePort, let preference = value.existingProxy, let receipt = try SystemProxy.receipt(files),
+           receipt.standby != nil, preference.service == receipt.service, preference.port == receipt.port {
+            extraPort = receipt.port
+        }
+        let data = try await check(profile, port: value.port, bridge: bridge, extraPort: extraPort)
         try Task.checkCancellation()
         guard (running && port == value.port) || Self.portFree(value.port) else { throw ProxyFailure.port }
         let old = active
@@ -223,6 +235,7 @@ actor MihomoRuntime {
             if reloading, let live { try await live.reload(files.config) }
             else { try launch() }
             live = try await ready(for: profile, port: value.port)
+            if let extraPort, !LocalProxyHandoff().listening(extraPort) { throw ProxyFailure.port }
             if persist { try files.save(value) }
             active = data
             port = value.port

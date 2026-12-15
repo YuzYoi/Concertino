@@ -814,3 +814,5 @@
 "Turn off system proxy and TUN before stopping Mihomo." = "请先关闭系统代理和 TUN，再停止内核。";
 "Timeout" = "超时";
 "Error" = "错误";
+"Resume system proxy on port %@" = "启动时接管系统代理端口 %@";
+"Only on this network. TUN stays off at launch." = "仅用于当前网络。启动时不会开启 TUN。";

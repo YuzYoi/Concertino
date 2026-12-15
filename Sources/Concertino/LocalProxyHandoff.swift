@@ -65,9 +65,9 @@ struct LocalProxyHandoff {
         return Snapshot(name: name, settings: settings)
     }
 
-    private static func networkSetup(_ arguments: [String]) throws -> String {
+    static func run(_ path: String, _ arguments: [String]) throws -> String {
         let tool = Process(), pipe = Pipe()
-        tool.executableURL = URL(fileURLWithPath: "/usr/sbin/networksetup")
+        tool.executableURL = URL(fileURLWithPath: path)
         tool.arguments = arguments
         tool.environment = ["LC_ALL": "C", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
         tool.standardInput = FileHandle.nullDevice
@@ -94,10 +94,10 @@ struct LocalProxyHandoff {
         }
         // Do not change authenticated proxies, stale endpoints or a service
         // that another client has just edited.
-        let current = try networkSetup(["-get" + flag, name]).split(separator: "\n").map(String.init)
+        let current = try run("/usr/sbin/networksetup", ["-get" + flag, name]).split(separator: "\n").map(String.init)
         guard current == ["Enabled: Yes", "Server: 127.0.0.1", "Port: \(expected)", "Authenticated Proxy Enabled: 0"]
         else { throw ProxyFailure.changed }
-        _ = try networkSetup(["-set" + flag, name, "127.0.0.1", String(port), "off"])
+        _ = try run("/usr/sbin/networksetup", ["-set" + flag, name, "127.0.0.1", String(port), "off"])
     }
 
     func transfer(_ receipt: SystemProxy.Receipt, restoring: Bool) throws {

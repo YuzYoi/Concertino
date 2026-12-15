@@ -260,11 +260,17 @@ struct ProxyProfile: Codable, Equatable, Identifiable, Sendable {
         trimSelection()
     }
 
-    func render(port: Int, socket: String, bridge: TunnelBridge? = nil) throws -> Data {
+    func render(port: Int, socket: String, bridge: TunnelBridge? = nil, extraPort: Int? = nil) throws -> Data {
         guard (1024...65535).contains(port), socket.hasPrefix("/"), socket.utf8.count < 104 else { throw ProxyFailure.invalid }
         var document = try body()
         document["mode"] = mode.rawValue
         document["mixed-port"] = port
+        if let extraPort {
+            guard (1024...65535).contains(extraPort), extraPort != port else { throw ProxyFailure.port }
+            // This listener is constructed locally, never imported from a provider.
+            document["listeners"] = [["name": "Concertino Loopback", "type": "mixed",
+                                      "listen": "127.0.0.1", "port": extraPort, "udp": true]]
+        }
         document["allow-lan"] = false
         document["bind-address"] = "127.0.0.1"
         document["external-controller-unix"] = socket
@@ -302,6 +308,7 @@ struct ProxyLibrary: Codable, Equatable, Sendable {
     var currentID: UUID?
     var port = 17897
     var startOnLaunch = true
+    var existingProxy: ExistingProxy?
     var current: ProxyProfile? { profiles.first { $0.id == currentID } }
 
     mutating func update(_ profile: ProxyProfile) {
