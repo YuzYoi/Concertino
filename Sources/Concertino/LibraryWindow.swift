@@ -561,17 +561,7 @@ struct LibraryView: View {
                     if !matchingSessions.isEmpty {
                         section("Sessions")
                         ForEach(matchingSessions) { session in
-                            let title = session.title == "Untitled session" ? lang.text("Untitled session") : session.title
-                            let context = store.searchResultContext(for: session, in: lang)
-                            RailButton(icon: .agent(session.agent), action: { store.openSearchResult(session) }) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(verbatim: title).lineLimit(1)
-                                    Text(verbatim: context).font(.caption).foregroundStyle(.secondary)
-                                        .lineLimit(1).truncationMode(.middle)
-                                }
-                                .padding(.vertical, 4)
-                            }
-                            .help(title + "\n" + session.clientName + " · " + context + "\n" + lang.timestamp(session.updated))
+                            searchResultRow(session)
                         }
                     }
                     if !query.isEmpty && !showsChats && matchingProjects.isEmpty && matchingSessions.isEmpty {
@@ -587,6 +577,21 @@ struct LibraryView: View {
             Hairline().padding(.horizontal, 14)
             SidebarFooter(compact: false) { store.openProductPage(.settings) }
         }.frame(width: railWidth)
+    }
+
+    private func searchResultRow(_ session: Session) -> some View {
+        let title = session.title == "Untitled session" ? lang.text("Untitled session") : session.title
+        let context = store.searchResultContext(for: session, in: lang)
+        let tooltip = "\(title)\n\(session.clientName) · \(context)\n\(lang.timestamp(session.updated))"
+        return RailButton(icon: .agent(session.agent), action: { store.openSearchResult(session) }) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: title).lineLimit(1)
+                Text(verbatim: context).font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle)
+            }
+            .padding(.vertical, 4)
+        }
+        .help(tooltip)
     }
 
     private var compactRail: some View {
