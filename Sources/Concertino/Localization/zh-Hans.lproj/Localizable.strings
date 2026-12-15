@@ -130,7 +130,7 @@
 "Switch exit address" = "切换出口地址";
 "Location" = "位置";
 "Provider" = "运营商";
-"ASN" = "自治域编号";
+"ASN" = "ASN";
 "Risk" = "风险";
 "IP evidence" = "IP 检测依据";
 "IDC (estimated)" = "IDC（推定）";
@@ -198,9 +198,9 @@
 "Could not prepare the transfer test." = "无法准备传输测试。";
 "SSH unavailable. Verify this server is trusted and your SSH key can sign in." = "SSH 未连接。请确认本机已信任该服务器，并可使用 SSH 密钥登录。";
 "SSH forwarding is unavailable on this server." = "这台服务器无法建立 SSH 转发。";
-"Fast · under 300 ms" = "较快 · 低于 300 毫秒";
-"Moderate · 300–999 ms" = "中等 · 300–999 毫秒";
-"Slow · 1,000 ms or more" = "较慢 · 至少 1,000 毫秒";
+"Fast · under 300 ms" = "较快 · 低于 300 ms";
+"Moderate · 300–999 ms" = "中等 · 300–999 ms";
+"Slow · 1,000 ms or more" = "较慢 · 至少 1,000 ms";
 "Route" = "线路";
 "Median of successful transfers" = "成功传输的中位数";
 "Could not read the proxy route configuration." = "无法读取代理线路配置。";
@@ -702,7 +702,7 @@
 "Remaining" = "剩余额度";
 
 "Show Network in the menu bar" = "在菜单栏中显示网络面板";
-"Check exit IP on Overview" = "在概览中查询出口 IP";
+"Check exit IP on Overview" = "在总览中查询出口 IP";
 "Use Concertino’s running core, then Clash Verge if available." = "优先使用 Concertino 正在运行的内核，其次使用 Clash Verge。";
 "Proxy" = "代理";
 "Profiles" = "配置";
@@ -710,7 +710,7 @@
 "Start" = "启动";
 "Stop" = "停止";
 "Stopped" = "已停止";
-"Routing mode" = "代理模式";
+"Routing mode" = "分流模式";
 "Rule" = "规则";
 "Global" = "全局";
 "Direct" = "直连";
@@ -788,3 +788,22 @@
 "Choose how Mihomo routes the traffic it receives." = "选择 Mihomo 收到流量后如何分流。";
 "Route traffic through a virtual interface, including apps that ignore the system proxy." = "通过虚拟网卡接管流量，也能覆盖忽略系统代理的应用。";
 "Use Mihomo for apps that follow the macOS proxy settings." = "让遵循 macOS 代理设置的应用使用 Mihomo。";
+
+"Test all nodes" = "批量测延迟";
+"Routing policy" = "选择策略";
+"Manual selection" = "手动选择";
+"Outside this group" = "其他组的节点";
+"No response" = "无响应";
+"Measure all nodes without switching your proxy." = "测试全部节点延迟，不切换当前代理。";
+"Stop Mihomo" = "停止 Mihomo";
+"Start Mihomo without changing system settings." = "启动 Mihomo，保留系统网络设置。";
+"Other proxy active" = "其他代理已启用";
+"Reject" = "拒绝";
+"Network diagnostics" = "网络诊断";
+"Expanded" = "已展开";
+"Collapsed" = "已收起";
+"%@ of %@ used" = "已用 %@，共 %@";
+"%@ used" = "已用 %@";
+"%@ total" = "共 %@";
+"Expired %@" = "已于 %@ 到期";
+"Last reported %@" = "上次获取流量信息的时间为 %@";

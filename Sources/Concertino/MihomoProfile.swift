@@ -41,6 +41,31 @@ struct ProxyQuota: Codable, Equatable, Sendable {
     var total: Int64?
     var expire: Int64?
 
+    var usedBytes: Int64? {
+        guard let upload, let download, upload >= 0, download >= 0 else { return nil }
+        let (value, overflow) = upload.addingReportingOverflow(download)
+        return overflow ? nil : value
+    }
+
+    var remainingBytes: Int64? {
+        guard let total, total > 0, let usedBytes else { return nil }
+        return max(0, total - usedBytes)
+    }
+
+    var fractionLeft: Double? {
+        guard let total, let remainingBytes else { return nil }
+        return Double(remainingBytes) / Double(total)
+    }
+
+    var expiration: Date? {
+        guard let expire, (1...253_402_300_799).contains(expire) else { return nil }
+        return Date(timeIntervalSince1970: Double(expire))
+    }
+
+    var reported: Bool {
+        (total ?? 0) > 0 || usedBytes != nil || expiration != nil
+    }
+
     init(header: String) {
         for part in header.split(separator: ";") {
             let field = part.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
@@ -61,10 +86,6 @@ struct ProxyGroup: Codable, Equatable, Identifiable, Sendable {
     let type: String
     let proxies: [String]
     var id: String { name }
-
-    func nodeCount(in profile: ProxyProfile) -> Int {
-        Set(proxies).intersection(profile.nodes).count
-    }
 }
 
 struct ProxyProfile: Codable, Equatable, Identifiable, Sendable {
@@ -74,6 +95,7 @@ struct ProxyProfile: Codable, Equatable, Identifiable, Sendable {
     var interval: Int?
     var updated: Date
     var quota: ProxyQuota?
+    var quotaUpdated: Date?
     var mode: ProxyMode
     var selected: [String: String]
     var keepRules: Bool
@@ -215,7 +237,12 @@ struct ProxyProfile: Codable, Equatable, Identifiable, Sendable {
         }
         groups = try Self.decodeGroups(incoming)
         nodes = fresh.nodes
-        quota = fresh.quota ?? quota
+        if let freshQuota = fresh.quota, freshQuota.reported {
+            quota = freshQuota
+            quotaUpdated = nil
+        } else if quota != nil, quotaUpdated == nil {
+            quotaUpdated = updated
+        }
         updated = fresh.updated
         payload = try JSONSerialization.data(withJSONObject: incoming, options: .sortedKeys)
         trimSelection()

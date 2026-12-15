@@ -9,26 +9,22 @@ struct NetworkVPNView: View {
     private var advisor: RouteAdvisor { store.advisor }
     let preferences: VPNPreferences
     let visible: Bool
+    var availableWidth: CGFloat = 0
     @ViewState private var status: VPNStatus?
     @ViewState private var routes: [VPNRoute]?
     @ViewState private var checking = true
+    @ViewState private var expanded = false
 
     private struct Poll: Equatable {
         let visible: Bool
         let preferences: VPNPreferences
         let revision: Int
+        let expanded: Bool
     }
 
     var body: some View {
         let visible = visible && app.networkTab == .proxy
-        NetworkPage {
-            if proxy.busy { ProgressView().controlSize(.small) }
-            if app.networkTab == .profiles {
-                AddProfileMenu(proxy: proxy)
-            } else if app.networkTab == .proxy {
-                ProxySettingsButton(proxy: proxy)
-            }
-        } content: {
+        VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
             if let failure = proxy.failure {
                 SectionCard {
                     HStack(spacing: 10) {
@@ -47,31 +43,50 @@ struct NetworkVPNView: View {
             } else if app.networkTab == .rules {
                 ProxyRulesView(proxy: proxy)
             } else {
-                ProxyDashboard(proxy: proxy, status: status)
-                diagnostics
+                ProxyDashboard(proxy: proxy, status: status, availableWidth: availableWidth)
+                SectionCard(padding: 13) {
+                    Button { expanded.toggle() } label: {
+                        HStack(spacing: 8) {
+                            CardIcon(kind: .rhythm, color: AppPalette.ocean)
+                            Text(lang.text("Network diagnostics")).font(AppTypography.sectionTitle)
+                            Spacer(minLength: 0)
+                            if advisor.automatic {
+                                SummaryLabel(text: lang.text("Automatic"), dot: AppPalette.emerald)
+                            }
+                            Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                                .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                        }.contentShape(Rectangle()).frame(minHeight: 22)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(lang.text(expanded ? "Expanded" : "Collapsed"))
+                    if expanded {
+                        Divider().padding(.vertical, 14)
+                        diagnostics
+                    }
+                }
             }
         }
-        .task(id: Poll(visible: visible, preferences: preferences, revision: proxy.revision)) {
+        .task(id: Poll(visible: visible, preferences: preferences, revision: proxy.revision, expanded: expanded)) {
             routes = nil
             checking = true
             guard visible else { return }
             var last: VPSApplicationSnapshot?
             var profile: VPSRouteProfileRevision?
-            if preferences.source == .mihomo {
+            if expanded, preferences.source == .mihomo {
                 do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
             }
-            if preferences.source != .system && !advisor.automatic && !Task.isCancelled {
+            if expanded, preferences.source != .system && !advisor.automatic && !Task.isCancelled {
                 advisor.load(preferences)
             }
             while !Task.isCancelled {
                 let network = await Task.detached(priority: .utility) { VPNStatus.read() }.value
                 guard !Task.isCancelled else { return }
                 if status != network { status = network }
-                if preferences.source == .automatic {
+                if expanded, preferences.source == .automatic {
                     profile = await VPSDiagnostics.routeProfileRevision(store.probe, after: profile)
                 }
                 guard !Task.isCancelled else { return }
-                if preferences.source != .system {
+                if expanded, preferences.source != .system {
                     let sockets = last == nil ? nil : await VPSDiagnostics.connections(to: [])
                     guard !Task.isCancelled else { return }
                     let sample = await preferences.applications(sockets: sockets, controller: profile?.controllerSocket,
@@ -88,12 +103,13 @@ struct NetworkVPNView: View {
 
     @ViewBuilder private var diagnostics: some View {
         if preferences.source != .system {
-            SectionCard { RouteAdvisorView(advisor: advisor, preferences: preferences) }
+            RouteAdvisorView(advisor: advisor, preferences: preferences)
                 .disabled(proxy.busy)
                 .onDisappear { advisor.cancelRead() }
                 .onChange(of: visible) { _, active in if !active { advisor.cancelRead() } }
+            Divider().padding(.vertical, 14)
         }
-        SectionCard {
+        VStack(alignment: .leading, spacing: 0) {
             VPNSourcePicker()
             if preferences.source != .system {
                 Divider().padding(.vertical, 14)

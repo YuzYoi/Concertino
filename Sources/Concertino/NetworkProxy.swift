@@ -18,8 +18,8 @@ import ConcertinoCore
     private(set) var busy = false
     private(set) var revision = 0
     var current: ProxyProfile? { library.current }
-    var locked: Bool { busy || damaged || quitting || advisor.committing }
-    var active: Bool { running || busy || bridge != nil || ownsSystemProxy }
+    var locked: Bool { busy || damaged || quitting || advisor.committing || (testing && !running) }
+    var active: Bool { running || busy || testing || bridge != nil || ownsSystemProxy }
     var tunEnabled: Bool { bridge != nil }
 
     let files: MihomoFiles
@@ -39,6 +39,7 @@ import ConcertinoCore
     @ObservationIgnored private var operation: Task<Void, Never>?
     @ObservationIgnored private var monitor: Task<Void, Never>?
     @ObservationIgnored private var latency: Task<Void, Never>?
+    @ObservationIgnored private var testID = UUID()
     @ObservationIgnored private var retry: [UUID: Date] = [:]
     private var quitting = false
 
@@ -65,7 +66,7 @@ import ConcertinoCore
 
     @discardableResult
     private func perform(_ task: @escaping @MainActor () async throws -> Void) -> Task<Void, Never>? {
-        guard !busy, !quitting, !advisor.committing else { return nil }
+        guard !busy, !quitting, !advisor.committing, running || !testing else { return nil }
         busy = true
         failure = nil
         operation = Task {
@@ -93,10 +94,11 @@ import ConcertinoCore
     private func interruptDiagnostics() {
         advisor.stopAutomatic()
         advisor.cancelRead()
+        testID = UUID()
         latency?.cancel()
         latency = nil
+        pendingTests.removeAll()
         testing = false
-        delays = [:]
     }
 
     private func publish() async {
@@ -121,6 +123,8 @@ import ConcertinoCore
     private func commit(_ value: ProxyLibrary, validate profile: ProxyProfile? = nil) async throws {
         guard !damaged else { throw ProxyFailure.damaged }
         let sameRouting = current.flatMap { original in value.current?.sameRouting(as: original) } == true
+        let changedNodes = value.currentID != library.currentID || value.current?.updated != library.current?.updated ||
+            value.current?.nodes != library.current?.nodes || value.current?.subscription != library.current?.subscription
         if running && (!sameRouting || value.port != library.port) {
             interruptDiagnostics()
             do { try await engine.apply(value, previous: library, bridge: bridge) }
@@ -133,10 +137,13 @@ import ConcertinoCore
             await publish()
         } else {
             if let profile { try await validate(profile, port: value.port) }
-            if value.currentID != library.currentID { interruptDiagnostics() }
             try files.save(value)
+            if changedNodes { interruptDiagnostics() }
             library = value
         }
+        // Keep measured delays when merely starting, stopping or selecting
+        // a route. Never attach a previous subscription's delays to new nodes.
+        if changedNodes { delays.removeAll() }
     }
 
     private func startIfNeeded() async throws {
@@ -192,6 +199,8 @@ import ConcertinoCore
 
     func shutdown() async -> Bool {
         quitting = true
+        latency?.cancel()
+        await latency?.value
         await operation?.value
         do { try await disconnect(); return true }
         catch {
@@ -313,7 +322,8 @@ import ConcertinoCore
         }
     }
 
-    func edit(_ id: UUID, name: String, subscription: URL?, interval: Int?, keepRules: Bool) {
+    @discardableResult
+    func edit(_ id: UUID, name: String, subscription: URL?, interval: Int?, keepRules: Bool) -> Task<Void, Never>? {
         perform {
             var next = self.library
             guard var profile = next.profiles.first(where: { $0.id == id }),
@@ -321,6 +331,10 @@ import ConcertinoCore
                   !next.profiles.contains(where: { $0.id != id && ($0.name == name ||
                      (subscription != nil && subscription == $0.subscription)) }) else { throw ProxyFailure.duplicate }
             profile.name = name
+            if profile.subscription != subscription {
+                profile.quota = nil
+                profile.quotaUpdated = nil
+            }
             profile.subscription = subscription
             profile.interval = subscription != nil ? interval : nil
             profile.keepRules = keepRules
@@ -407,20 +421,71 @@ import ConcertinoCore
             ?? group.proxies.first ?? ""
     }
 
-    func test(_ group: ProxyGroup) {
-        guard let api, !testing, !busy else { return }
-        let names = group.proxies.filter { $0 != "REJECT" && $0 != "DIRECT" }
+    private(set) var testCount = 0
+    private(set) var pendingTests = Set<String>()
+
+    func cancelTests() { latency?.cancel() }
+
+    /// The full profile is measured once, independent of the currently visible
+    /// group. Automatic groups, DIRECT and REJECT are policies, not extra nodes.
+    @discardableResult
+    func testNodes(only node: String? = nil) -> Task<Void, Never>? {
+        guard !locked, !testing, let current, !current.nodes.isEmpty,
+              running || (!ownsSystemProxy && bridge == nil) else { return nil }
+        let names: [String]
+        if let node {
+            guard current.nodes.contains(node) else { return nil }
+            names = [node]
+            delays[node] = nil
+        } else {
+            names = current.nodes
+            delays.removeAll()
+        }
+        let temporary = !running
+        let token = UUID()
+        testID = token
+        failure = nil
         testing = true
+        pendingTests = Set(names)
+        testCount = names.count
         latency = Task {
-            await withTaskGroup(of: (String, Int?).self) { tests in
-                for (index, name) in names.enumerated() {
-                    if index >= 4, let (key, delay) = await tests.next(), !Task.isCancelled { delays[key] = delay ?? -1 }
-                    guard !Task.isCancelled else { return }
-                    tests.addTask { (name, await api.delay(route: name, target: .cloudflare)) }
+            do {
+                // The temporary listener is never published as the active core.
+                // No profile is saved and no system or tunnel access is requested.
+                if temporary {
+                    try await files.install()
+                    try Task.checkCancellation()
+                    try await engine.apply(library, previous: library, persist: false)
                 }
-                for await (key, delay) in tests where !Task.isCancelled { delays[key] = delay ?? -1 }
+                guard let controller = await engine.controller else { throw ProxyFailure.start }
+                await measure(names, via: controller)
+            } catch {
+                if !Task.isCancelled { failure = error as? ProxyFailure ?? .start }
             }
-            if !Task.isCancelled { testing = false }
+            if temporary { await engine.stop() }
+            guard token == testID else { return }
+            pendingTests.removeAll()
+            testing = false
+            latency = nil
+        }
+        return latency
+    }
+
+    private func measure(_ names: [String], via controller: MihomoController) async {
+        await withTaskGroup(of: (String, Int?).self) { tests in
+            var iterator = names.makeIterator()
+            for _ in 0..<4 {
+                guard let name = iterator.next(), !Task.isCancelled else { break }
+                tests.addTask { (name, await controller.delay(route: name, target: .cloudflare)) }
+            }
+            for await (key, delay) in tests {
+                guard !Task.isCancelled else { tests.cancelAll(); return }
+                delays[key] = delay ?? -1
+                pendingTests.remove(key)
+                if let name = iterator.next() {
+                    tests.addTask { (name, await controller.delay(route: name, target: .cloudflare)) }
+                }
+            }
         }
     }
 

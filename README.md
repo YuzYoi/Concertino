@@ -1,6 +1,6 @@
 # Concertino
 
-Concertino is an AI workspace manager for macOS. From the menu bar, you can pick up past work, coordinate agents, track AI usage and app activity, and diagnose network issues.
+Concertino is an AI workspace manager for macOS. From the menu bar, you can pick up past work, coordinate agents, track AI usage and app activity, and manage network connections.
 
 ![Concertino Overview with agent quotas, today’s app time, handoffs, projects and token activity](docs/screenshots/overview.webp)
 
@@ -31,7 +31,7 @@ Select the dollar amount to see the last 30 calendar days at API rates, includin
 
 Click the menu bar note to see each quota window (such as 5h or 7d), the percentage left, time until reset and available plan names. Select an agent for usage details.
 
-Use **Network** below the quotas to start or stop Mihomo, select a profile or node, change the routing mode and control the system proxy and TUN. Click the node to check latency while the core runs. Click the heading to open the full page. Hide this section independently in **Settings → Layout → Show Network in the menu bar**. Press **⌘,** to open Settings.
+Use **Network** below the quotas to start or stop Mihomo, select a profile or node, change the routing mode and control the system proxy and TUN. Click **Node** and use the gauge to test latency across the profile. Click the heading to open the full page. Hide this section independently in **Settings → Layout → Show Network in the menu bar**. Press **⌘,** to open Settings.
 
 **Open** (⌘1) shows Overview. **Refresh** (⌘R) checks only the agents in the menu. **Quit** (⌘Q) exits Concertino.
 
@@ -82,10 +82,12 @@ Use your installation path if it differs. Trust **Check Concertino session links
 
 ### Network
 
-Open **Network** below Insights to manage **Proxy**, **Profiles**, **Rules**, **IP** and **VPS**.
+Open **Network** below Insights. It opens on **Proxy**, with **IP** and **VPS** alongside it. Select **Profiles** or **Rules** in the current profile card for details.
 
+- The profile card shows the remaining subscription allowance and percentage when the provider reports them. **Profiles** shows usage, total allowance and expiration when available. Refresh a subscription to check for a new report. If a refresh omits the report, the previous figures keep their original timestamp.
 - In **Profiles**, add an HTTPS subscription, import a local Clash YAML file, or copy the active Clash Verge profile. The importer reads inline nodes and rules and skips external scripts. It rejects external providers. Addresses and credentials stay in private files under the current user’s Application Support directory. Select **Edit** to set the refresh interval while Mihomo is running or keep local rules on refresh.
 - In **Proxy**, start the local [Mihomo core](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.35), choose Rule, Global or Direct, and select a policy group and node. The first configuration check copies a matching core from Clash Verge or downloads the pinned build and verifies its SHA-256 digest. The default listener is on `127.0.0.1:17897`. Starting the core alone leaves system routing unchanged.
+- Select **Test all nodes** to measure latency for every node in the profile, or click the waveform beside one node. With Mihomo stopped, Concertino starts a temporary local core for the test and closes it afterward. Testing leaves the selected route and macOS proxy settings in place.
 - Quit other proxy clients before enabling **System proxy**. Concertino saves the current service’s HTTP, HTTPS and SOCKS settings and restores the settings it still controls when you turn it off or quit. **TUN** is independent and asks macOS for administrator access. A temporary relay directs packets to the unprivileged local core. Stop other tunnels first. Both switches require a deliberate action even if the core starts with Concertino.
 - In **Rules**, search the active rule list or enter priority rules, one per line. Priority rules run first and survive subscription updates. Concertino tests new configurations before applying them.
 
@@ -97,11 +99,11 @@ Two checks within 15 minutes on the same verified exit can show a trend. Concert
 
 Network issues and verified route changes appear on the Timeline. Repeated checks of the same problem on the same verified exit appear as one incident. Turn on **Settings → Data sources → Keep network events for 7 days** to retain up to 48 events across app launches. This local history stores times, categories and counts without addresses, site names, route names or app names. Turning it off clears these records. VPS test history is separate.
 
-**Proxy** shows VPN services and system proxies reported by macOS. Automatic app traffic detection uses Concertino’s running core first, then Clash Verge. You can also select a local Mihomo Unix socket. **System only** skips app traffic queries.
+Expand **Network diagnostics** under **Proxy** to see the VPN services and system proxies reported by macOS. Automatic app traffic detection uses Concertino’s running core first, then Clash Verge. You can also select a local Mihomo Unix socket. **System only** skips app traffic queries.
 
 **Run diagnostics** compares routes on the selected site and a reference site. With automatic switching off, applying a faster route requires confirmation.
 
-![Network showing a local profile, system proxy and TUN controls, routing modes and node selection](docs/screenshots/vpn.webp)
+![Network showing remaining subscription data, system proxy and TUN controls, routing modes and node selection](docs/screenshots/vpn.webp)
 
 **Auto-switch to a faster route** starts a check immediately, then runs in the background about every five minutes until you turn it off or quit. Switching affects every app in the selected group. Concertino requires two consistent checks at least 30 seconds apart, a median gain of at least 20% and 50 ms, and a stable reference site. It verifies each switch, tries to restore the original route if the gain disappears, and waits 15 minutes before another automatic switch. A change to the controller or selected group stops monitoring.
 

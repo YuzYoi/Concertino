@@ -17,7 +17,9 @@ import SystemConfiguration
             try? FileManager.default.removeItem(at: home)
         }
         try layout(defaults)
-        try expect(NetworkTab.allCases == [.proxy, .profiles, .rules, .ip, .vps] &&
+        try expect(NetworkTab.sections == [.proxy, .ip, .vps] &&
+                   NetworkTab.profiles.section == .proxy && NetworkTab.rules.section == .proxy &&
+                   NetworkTab.sections.allSatisfy { $0 == $0.section } &&
                    CardIcon.Kind.network.symbolName == NetworkTab.symbol,
                    "The single Network destination should open on proxy controls")
         try navigation(defaults)

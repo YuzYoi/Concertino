@@ -108,15 +108,14 @@ struct InsightsView: View {
 
     private func header(loading: Bool) -> some View {
         let tabs = store.insightTabs
-        let segment: CGFloat = lang == .english ? 105 : lang == .japanese ? 97 : 76
         return HStack {
             DetailPageTitle(title: lang.text("Insights"), symbol: Self.symbol)
             if loading, store.insightTab == .timeline { DetailLoadingIndicator() }
             Spacer(minLength: 4)
             if tabs.count > 1 {
-                SettingsModePicker(selection: $store.insightTab, modes: tabs,
-                                   label: lang.text("Insights"), symbol: nil) { lang.text($0.rawValue) }
-                    .frame(width: segment * CGFloat(tabs.count) + 6)
+                DetailPageTabs(selection: $store.insightTab, modes: tabs, label: lang.text("Insights")) {
+                    lang.text($0.rawValue)
+                }
             }
         }.frame(height: DetailLayout.pageTitleHeight)
     }

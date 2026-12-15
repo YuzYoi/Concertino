@@ -57,7 +57,9 @@ struct ProxyProfilesView: View {
                             Text(lang.text("Updated %@", lang.timestamp(profile.updated)))
                         }
                         .font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                        if let quota = profile.quota { usage(quota) }
+                        if let quota = profile.quota, quota.reported {
+                            SubscriptionUsage(quota: quota, previous: profile.quotaUpdated)
+                        }
                     }
                 }
             }
@@ -76,7 +78,7 @@ struct ProxyProfilesView: View {
         return HStack(spacing: 10) {
             Image(systemName: current ? "checkmark.circle.fill" : "circle")
                 .foregroundStyle(current ? Color.accentColor : .secondary)
-            Text(verbatim: profile.name).font(.headline).lineLimit(1).truncationMode(.middle)
+            Text(verbatim: profile.name).font(AppTypography.sectionTitle).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)
             if current {
                 Text(lang.text("Selected")).foregroundStyle(.secondary).font(.callout)
@@ -97,25 +99,66 @@ struct ProxyProfilesView: View {
         }.disabled(proxy.locked)
     }
 
-    @ViewBuilder private func usage(_ quota: ProxyQuota) -> some View {
-        let used = Double(quota.download ?? 0) + Double(quota.upload ?? 0)
-        let total = Double(quota.total ?? 0)
-        if total > 0 {
-            ProgressView(value: min(1, max(0, used / total))).progressViewStyle(.linear)
-        }
-        HStack {
-            if total > 0 {
-                Text(verbatim: bytes(used) + " / " + bytes(total))
-            }
-            Spacer()
-            if let expiry = quota.expire, expiry > 0 {
-                Text(lang.text("Expires %@", lang.timestamp(Date(timeIntervalSince1970: Double(expiry)))))
-            }
-        }.font(.caption).monospacedDigit().foregroundStyle(.secondary)
+}
+
+struct SubscriptionUsage: View {
+    @Environment(\.appLanguage) private var lang
+    let quota: ProxyQuota
+    var previous: Date?
+    var compact = false
+
+    private func bytes(_ value: Int64) -> String {
+        value.formatted(.byteCount(style: .binary, spellsOutZero: false).locale(lang.locale))
     }
 
-    private func bytes(_ amount: Double) -> String {
-        ByteCountFormatter.string(fromByteCount: Int64(min(max(0, amount), 9e18)), countStyle: .binary)
+    private var detail: String {
+        if let used = quota.usedBytes, let total = quota.total, total > 0 {
+            return lang.text("%@ of %@ used", bytes(used), bytes(total))
+        }
+        if let used = quota.usedBytes { return lang.text("%@ used", bytes(used)) }
+        if let total = quota.total, total > 0 { return lang.text("%@ total", bytes(total)) }
+        return ""
+    }
+
+    private var expiry: String? {
+        guard let date = quota.expiration else { return nil }
+        return lang.text(date < Date() ? "Expired %@" : "Expires %@",
+                         date.formatted(.dateTime.year().month(.abbreviated).day().locale(lang.locale)))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            if let fraction = quota.fractionLeft, let remaining = quota.remainingBytes {
+                HStack(spacing: 10) {
+                    Text(lang.text("%@ left", bytes(remaining))).fontWeight(.medium).lineLimit(1)
+                    GeometryReader { area in
+                        Capsule().fill(Color.primary.opacity(0.08))
+                            .overlay(alignment: .leading) {
+                                Capsule()
+                                    .fill(fraction < 0.1 ? AppPalette.amber : AppPalette.cobalt)
+                                    .frame(width: area.size.width * fraction)
+                            }
+                    }
+                    .frame(minWidth: 38, maxWidth: .infinity).frame(height: 6)
+                    .accessibilityHidden(true)
+                    Text(lang.percent(fraction * 100)).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            if !compact || quota.fractionLeft == nil {
+                HStack {
+                    if !detail.isEmpty { Text(verbatim: detail) }
+                    Spacer(minLength: 4)
+                    if let expiry { Text(verbatim: expiry) }
+                }.foregroundStyle(.secondary)
+            }
+            if let previous, !compact {
+                Text(lang.text("Last reported %@", lang.timestamp(previous))).foregroundStyle(.secondary)
+            }
+        }
+        .font(.callout).monospacedDigit()
+        .help([detail, expiry, previous.map { lang.text("Last reported %@", lang.timestamp($0)) }]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
     }
 }
 
@@ -185,6 +228,7 @@ struct ProxyRulesView: View {
     @ViewState private var filter = ""
     @ViewState private var editing: ProxyProfile?
     @ViewState private var count = 60
+    @FocusState private var focused: Bool
 
     var body: some View {
         if let profile = proxy.current {
@@ -193,19 +237,22 @@ struct ProxyRulesView: View {
             SectionCard {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Text(verbatim: profile.name).font(.headline).lineLimit(1)
+                        Text(verbatim: profile.name).font(AppTypography.sectionTitle).lineLimit(1)
                         Text(lang.text("%@ rules", lang.number(indices.count))).foregroundStyle(.secondary)
                         Spacer(minLength: 4)
                         Button(lang.text("Edit priority rules")) { editing = profile }
                             .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).disabled(proxy.locked)
                     }
-                    TextField(lang.text("Filter rules by domain, type or policy"), text: $filter)
-                        .textFieldStyle(.roundedBorder)
+                    LibrarySearchField(label: "Filter rules by domain, type or policy",
+                                       prompt: "Filter rules by domain, type or policy", text: $filter, focused: $focused)
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(indices.prefix(count), id: \.self) { index in
                             HStack(alignment: .firstTextBaseline, spacing: 12) {
                                 Text(verbatim: "\(index + 1)").frame(width: 38, alignment: .trailing)
                                     .foregroundStyle(index < profile.overrides.count ? Color.accentColor : .secondary)
+                                if index < profile.overrides.count {
+                                    Text(lang.text("Priority")).font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
+                                }
                                 Text(verbatim: rules[index]).textSelection(.enabled)
                                     .fixedSize(horizontal: false, vertical: true)
                             }

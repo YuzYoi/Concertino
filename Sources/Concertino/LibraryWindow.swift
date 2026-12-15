@@ -725,7 +725,14 @@ struct LibraryView: View {
             }
             Text(lang.text(crumb)).font(.body).foregroundStyle(.secondary)
             Spacer()
-            if page != .root(.network) || store.networkTab == .ip {
+            if page == .root(.network), store.networkTab != .ip {
+                switch store.networkTab {
+                case .proxy: ProxySettingsButton(proxy: vps.network)
+                case .profiles: AddProfileMenu(proxy: vps.network)
+                case .vps: VPSToolbar(store: vps)
+                case .rules, .ip: EmptyView()
+                }
+            } else {
                 HeaderIconButton(action: refresh) { refreshGlyph }
                     .keyboardShortcut("r").disabled(refreshDisabled)
                     .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
@@ -927,15 +934,20 @@ struct LibraryView: View {
         let width = sizes.detailWidth
         switch route {
         case .network:
-            switch store.networkTab {
-            case .ip:
-                NetworkIPView(measurements: ipMeasurements, journal: store.networkJournal,
-                              revision: ipRevision, visible: store.contentVisible,
-                              servers: vps.servers, availableWidth: width)
-            case .vps:
-                NetworkVPSView(store: vps, traffic: vps.traffic, visible: store.contentVisible, availableWidth: width)
-            case .proxy, .profiles, .rules:
-                NetworkVPNView(store: vps, preferences: store.workspace.vpn, visible: store.contentVisible)
+            let loading = store.networkTab == .ip ? ipMeasurements.checking :
+                store.networkTab.section == .proxy && vps.network.busy
+            NetworkPage(loading: loading) {
+                switch store.networkTab {
+                case .ip:
+                    NetworkIPView(measurements: ipMeasurements, journal: store.networkJournal,
+                                  revision: ipRevision, visible: store.contentVisible,
+                                  servers: vps.servers, availableWidth: width)
+                case .vps:
+                    NetworkVPSView(store: vps, traffic: vps.traffic, visible: store.contentVisible, availableWidth: width)
+                case .proxy, .profiles, .rules:
+                    NetworkVPNView(store: vps, preferences: store.workspace.vpn,
+                                   visible: store.contentVisible, availableWidth: width)
+                }
             }
         case .overview: UsageOverview(availableWidth: width, overviewIP: overviewIP, revision: overviewRevision, vps: vps)
         case .insights: InsightsView(vps: vps)

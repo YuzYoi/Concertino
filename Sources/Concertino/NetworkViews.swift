@@ -2,13 +2,15 @@ import SwiftUI
 import ConcertinoCore
 
 enum NetworkTab: String, CaseIterable {
-    case proxy = "Proxy", profiles = "Profiles", rules = "Rules", ip = "IP", vps = "VPS"
+    case proxy = "Proxy", ip = "IP", vps = "VPS", profiles = "Profiles", rules = "Rules"
+
+    static let sections: [Self] = [.proxy, .ip, .vps]
+    var section: Self { self == .profiles || self == .rules ? .proxy : self }
 
     static let symbol = "network"
 }
 
 struct NetworkHeading<Title: View, Actions: View>: View {
-    var pageTitle = false
     @ViewBuilder let title: () -> Title
     @ViewBuilder let actions: () -> Actions
 
@@ -17,36 +19,58 @@ struct NetworkHeading<Title: View, Actions: View>: View {
             title()
             Spacer(minLength: 6)
             HStack(spacing: 8) { actions() }
-        }.frame(height: pageTitle ? DetailLayout.pageTitleHeight : DetailLayout.networkControlSize)
+        }.frame(height: DetailLayout.networkControlSize)
     }
 }
 
-struct NetworkPage<Actions: View, Content: View>: View {
+/// The same fixed title and selector used in Insights. All three sections
+/// keep one header and keyboard focus while their scroll views change.
+struct NetworkPage<Content: View>: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
-    @ViewBuilder let actions: () -> Actions
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let loading: Bool
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        DetailScrollView {
-            VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
-                NetworkHeading(pageTitle: true) {
-                    Picker(lang.text("Network"), selection: $store.networkTab) {
-                        ForEach(NetworkTab.allCases, id: \.self) { tab in
-                            Text(lang.text(tab.rawValue)).tag(tab)
-                        }
-                    }
-                    .labelsHidden().pickerStyle(.segmented).controlSize(.large)
-                    .frame(maxWidth: 430, alignment: .leading).accessibilityLabel(lang.text("Network"))
-                } actions: {
-                    actions()
+        let tab = store.networkTab
+        let selection = Binding<NetworkTab>(get: { store.networkTab.section }, set: { store.networkTab = $0 })
+        VStack(spacing: 0) {
+            HStack {
+                if tab != tab.section {
+                    HeaderIconButton { store.networkTab = .proxy } label: { Image(systemName: "chevron.backward") }
+                        .help(lang.text("Back")).accessibilityLabel(lang.text("Back"))
+                    Text(lang.text(tab.rawValue)).font(AppTypography.pageTitle)
+                        .lineLimit(1).accessibilityAddTraits(.isHeader)
+                } else {
+                    DetailPageTitle(title: lang.text("Network"), symbol: NetworkTab.symbol)
                 }
-                content()
+                if loading { DetailLoadingIndicator().accessibilityLabel(lang.text("Checking network")) }
+                Spacer(minLength: 4)
+                if tab == tab.section {
+                    DetailPageTabs(selection: selection, modes: NetworkTab.sections, label: lang.text("Network")) {
+                        lang.text($0.rawValue)
+                    }
+                }
             }
-            .frame(maxWidth: DesignTokens.contentMaxWidth, alignment: .leading)
+            .frame(height: DetailLayout.pageTitleHeight)
+            .frame(maxWidth: DesignTokens.contentMaxWidth)
             .padding(.horizontal, DetailLayout.pageInset)
-            .padding(.top, DetailLayout.pageTopInset).padding(.bottom, 28)
-            .frame(maxWidth: .infinity)
+            .padding(.top, DetailLayout.pageTopInset)
+            ZStack(alignment: .top) {
+                DetailScrollView {
+                    VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) { content() }
+                        .frame(maxWidth: DesignTokens.contentMaxWidth, alignment: .leading)
+                        .padding(.horizontal, DetailLayout.pageInset)
+                        .padding(.top, DetailLayout.pageSpacing).padding(.bottom, 28)
+                        .frame(maxWidth: .infinity)
+                }
+                .id(tab)
+                .transition(reduceMotion ? .identity : .asymmetric(
+                    insertion: .opacity.animation(AppMotion.pageIn), removal: .opacity.animation(AppMotion.pageOut)
+                ))
+            }
+            .animation(reduceMotion ? nil : AppMotion.page, value: tab)
         }
     }
 }
@@ -483,12 +507,7 @@ struct NetworkIPView: View {
         let selectedEntry = entries.first { $0.ip == selectedIP } ?? entries.first
         let selectedQuality = selectedEntry.flatMap { measurements.quality[$0.ip] }
         let selectedServer = selectedEntry.flatMap { IPQualityService.savedVPS(ip: $0.ip, servers: servers) }
-        NetworkPage {
-            if measurements.checking {
-                ProgressView().controlSize(.small).fixedSize()
-                    .accessibilityLabel(lang.text("Checking network"))
-            }
-        } content: {
+        VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
             if wideLayout {
                 HStack(alignment: .top, spacing: 14) {
                     VStack(spacing: 14) {

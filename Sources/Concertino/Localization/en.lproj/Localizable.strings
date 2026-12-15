@@ -788,3 +788,22 @@
 "Choose how Mihomo routes the traffic it receives." = "Choose how Mihomo routes the traffic it receives.";
 "Route traffic through a virtual interface, including apps that ignore the system proxy." = "Route traffic through a virtual interface, including apps that ignore the system proxy.";
 "Use Mihomo for apps that follow the macOS proxy settings." = "Use Mihomo for apps that follow the macOS proxy settings.";
+
+"Test all nodes" = "Test all nodes";
+"Routing policy" = "Routing policy";
+"Manual selection" = "Manual selection";
+"Outside this group" = "Outside this group";
+"No response" = "No response";
+"Measure all nodes without switching your proxy." = "Measure all nodes without switching your proxy.";
+"Stop Mihomo" = "Stop Mihomo";
+"Start Mihomo without changing system settings." = "Start Mihomo without changing system settings.";
+"Other proxy active" = "Other proxy active";
+"Reject" = "Reject";
+"Network diagnostics" = "Network diagnostics";
+"Expanded" = "Expanded";
+"Collapsed" = "Collapsed";
+"%@ of %@ used" = "%@ of %@ used";
+"%@ used" = "%@ used";
+"%@ total" = "%@ total";
+"Expired %@" = "Expired %@";
+"Last reported %@" = "Last reported %@";

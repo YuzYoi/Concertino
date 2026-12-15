@@ -49,7 +49,7 @@ struct MenuNetworkCard: View {
                     }
                 case .nodes:
                     if let group {
-                        choices(group.name, names: group.proxies, selected: proxy.choice(group)) { name in
+                        choices(proxy.selectors.count == 1 ? lang.text("Nodes") : group.name, names: group.proxies, selected: proxy.choice(group)) { name in
                             if name != proxy.choice(group) { proxy.choose(name, in: group) }
                             show(.controls)
                         }
@@ -148,7 +148,7 @@ struct MenuNetworkCard: View {
                 HStack(spacing: 0) {
                     label("Node")
                     if let group {
-                        Text(verbatim: proxy.choice(group)).truncationMode(.middle)
+                        Text(verbatim: lang.proxyLabel(proxy.choice(group))).truncationMode(.middle)
                         Spacer(minLength: 4)
                         delay(proxy.choice(group))
                         chevron.padding(.leading, 6)
@@ -252,12 +252,12 @@ struct MenuNetworkCard: View {
                     }.help(lang.text("Policy group"))
                 } else { Text(verbatim: title).truncationMode(.middle) }
                 Spacer(minLength: 0)
-                if screen == .nodes, let group, proxy.running {
+                if screen == .nodes, proxy.current != nil {
                     if proxy.testing {
-                        ProgressView().controlSize(.small).frame(width: 24)
+                        icon("xmark.circle", "Cancel") { proxy.cancelTests() }.foregroundStyle(.secondary)
                     } else {
-                        icon("gauge.with.dots.needle.67percent", "Test latency") { proxy.test(group) }
-                            .disabled(proxy.locked).foregroundStyle(.secondary)
+                        icon("gauge.with.dots.needle.67percent", "Test all nodes") { proxy.testNodes() }
+                            .disabled(proxy.locked || (proxy.ownsSystemProxy && !proxy.running)).foregroundStyle(.secondary)
                     }
                 }
                 if pages > 1 {
@@ -272,7 +272,7 @@ struct MenuNetworkCard: View {
                     HStack(spacing: 7) {
                         Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
                             .frame(width: 16).opacity(selected == name ? 1 : 0)
-                        Text(verbatim: name).truncationMode(.middle)
+                        Text(verbatim: screen == .nodes ? lang.proxyLabel(name) : name).truncationMode(.middle)
                         Spacer(minLength: 0)
                         if screen == .nodes { delay(name) }
                     }.frame(height: 24)

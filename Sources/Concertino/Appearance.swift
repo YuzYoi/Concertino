@@ -165,6 +165,20 @@ struct SettingsMenuLabel: View {
     }
 }
 
+struct DetailPageTabs<Mode: Hashable>: View {
+    @Environment(\.appLanguage) private var lang
+    @Binding var selection: Mode
+    let modes: [Mode]
+    let label: String
+    let title: (Mode) -> String
+
+    var body: some View {
+        let segment: CGFloat = lang == .english ? 105 : lang == .japanese ? 97 : 76
+        SettingsModePicker(selection: $selection, modes: modes, label: label, symbol: nil, title: title)
+            .frame(width: segment * CGFloat(modes.count) + 6)
+    }
+}
+
 struct SettingsModePicker<Mode: Hashable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var direction

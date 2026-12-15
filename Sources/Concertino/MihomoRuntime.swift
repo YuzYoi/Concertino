@@ -200,9 +200,11 @@ actor MihomoRuntime {
 
     /// A successful API response alone is insufficient. Read back the mode,
     /// local listener and selected groups before committing the new library.
-    func apply(_ value: ProxyLibrary, previous: ProxyLibrary, bridge: TunnelBridge? = nil) async throws {
+    func apply(_ value: ProxyLibrary, previous: ProxyLibrary, bridge: TunnelBridge? = nil,
+               persist: Bool = true) async throws {
         guard let profile = value.current else { throw ProxyFailure.missingProfile }
         let data = try await check(profile, port: value.port, bridge: bridge)
+        try Task.checkCancellation()
         guard (running && port == value.port) || Self.portFree(value.port) else { throw ProxyFailure.port }
         let old = active
         let oldPort = port
@@ -214,7 +216,7 @@ actor MihomoRuntime {
             if reloading, let live { try await live.reload(files.config) }
             else { try launch() }
             live = try await ready(for: profile, port: value.port)
-            try files.save(value)
+            if persist { try files.save(value) }
             active = data
             port = value.port
         } catch {
@@ -252,6 +254,12 @@ actor MihomoRuntime {
     }
 
     func stop() async {
+        // Startup can throw inside a cancelled batch test. Let the worker
+        // reap its core before closing the lock even on that error path.
+        await Task { await stopWorker() }.value
+    }
+
+    private func stopWorker() async {
         let owned = lock >= 0
         if running, let mine = child {
             kill(mine, SIGTERM)

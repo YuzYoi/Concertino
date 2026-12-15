@@ -130,7 +130,7 @@
 "Switch exit address" = "出口アドレスを切り替える";
 "Location" = "所在地";
 "Provider" = "プロバイダー";
-"ASN" = "AS 番号";
+"ASN" = "ASN";
 "Risk" = "リスク";
 "IP evidence" = "IP 判定の根拠";
 "IDC (estimated)" = "IDC（推定）";
@@ -198,9 +198,9 @@
 "Could not prepare the transfer test." = "転送テストを準備できませんでした。";
 "SSH unavailable. Verify this server is trusted and your SSH key can sign in." = "SSH に接続できません。この Mac でサーバーを信頼し、SSH 鍵でログインできるか確認してください。";
 "SSH forwarding is unavailable on this server." = "このサーバーで SSH ポート転送を開始できません。";
-"Fast · under 300 ms" = "高速 · 300 ミリ秒未満";
-"Moderate · 300–999 ms" = "中速 · 300～999 ミリ秒";
-"Slow · 1,000 ms or more" = "低速 · 1,000 ミリ秒以上";
+"Fast · under 300 ms" = "高速 · 300 ms未満";
+"Moderate · 300–999 ms" = "中速 · 300～999 ms";
+"Slow · 1,000 ms or more" = "低速 · 1,000 ms以上";
 "Route" = "経路";
 "Median of successful transfers" = "成功した転送の中央値";
 "Could not read the proxy route configuration." = "プロキシの経路設定を読み込めませんでした。";
@@ -710,7 +710,7 @@
 "Start" = "開始";
 "Stop" = "停止";
 "Stopped" = "停止中";
-"Routing mode" = "モード";
+"Routing mode" = "ルーティング";
 "Rule" = "ルール";
 "Global" = "グローバル";
 "Direct" = "直接";
@@ -788,3 +788,22 @@
 "Choose how Mihomo routes the traffic it receives." = "Mihomo が受け取った通信の経路を選びます。";
 "Route traffic through a virtual interface, including apps that ignore the system proxy." = "システムプロキシを使わないアプリの通信も仮想インターフェイスで扱います。";
 "Use Mihomo for apps that follow the macOS proxy settings." = "macOS のプロキシ設定に従うアプリで Mihomo を使用します。";
+
+"Test all nodes" = "遅延を一括測定";
+"Routing policy" = "選択ポリシー";
+"Manual selection" = "手動選択";
+"Outside this group" = "他のグループのノード";
+"No response" = "応答なし";
+"Measure all nodes without switching your proxy." = "プロキシを切り替えずに全ノードの遅延を測定します。";
+"Stop Mihomo" = "Mihomo を停止";
+"Start Mihomo without changing system settings." = "システムの設定を変えずに Mihomo を開始します。";
+"Other proxy active" = "ほかのプロキシが有効";
+"Reject" = "拒否";
+"Network diagnostics" = "ネットワーク診断";
+"Expanded" = "展開中";
+"Collapsed" = "折りたたみ中";
+"%@ of %@ used" = "%2$@ 中 %1$@ 使用済み";
+"%@ used" = "%@ 使用済み";
+"%@ total" = "合計 %@";
+"Expired %@" = "%@ に期限切れ";
+"Last reported %@" = "前回の使用量取得日 %@";

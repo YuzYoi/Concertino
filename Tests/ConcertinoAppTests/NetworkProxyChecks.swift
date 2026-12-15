@@ -14,6 +14,7 @@ import Darwin
         let files = MihomoFiles(root: folder)
         defer { try? FileManager.default.removeItem(at: folder) }
         try profiles()
+        try usage()
         try system()
         try tunnel(files)
         try socketRecovery(files)
@@ -47,8 +48,19 @@ import Darwin
         var item = try profile("A")
         let oldID = item.id
         let mixed = ProxyGroup(name: "All", type: "select", proxies: ["Linked", "DIRECT", "Alpha", "Beta", "Routes"])
-        try expect(mixed.nodeCount(in: item) == 2 && item.groups.first?.nodeCount(in: item) == 0,
-                   "Policy groups and direct routes must not inflate the node count")
+        let rows = ProxyNodeList(profile: item, group: mixed, measured: [])
+        try expect(rows.policies == ["Linked", "DIRECT", "Routes"] && rows.names == ["Alpha", "Beta"] &&
+                   rows.outside.isEmpty && rows.selectable == Set(item.nodes),
+                   "Collapse policies separately from the list of measurable nodes")
+        let forwarding = ProxyNodeList(profile: item, group: item.groups.first, measured: [])
+        try expect(forwarding.selectable.isEmpty && forwarding.policies == ["Routes"] &&
+                   forwarding.outside == Set(item.nodes), "A forwarding group cannot select its child group's nodes")
+        let small = ProxyGroup(name: "Some", type: "select", proxies: ["Beta", "DIRECT", "Beta"])
+        let all = ProxyNodeList(profile: item, group: small, measured: Set(item.nodes))
+        let direct = ProxyNodeList(profile: item, group: nil, measured: [])
+        try expect(all.names == ["Beta", "Alpha"] && all.outside == ["Alpha"] && all.selectable == ["Beta"] &&
+                   direct.names == item.nodes && direct.selectable.isEmpty && direct.policies.isEmpty,
+                   "Expose other latency results without adding routes to a group or changing direct mode")
         try expect(item.keepRules && item.selected == ["Routes": "Beta"], "Only restore a real option in its original group")
         let data = try item.render(port: 17897, socket: "/private/tmp/example.sock")
         let body = try JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -78,9 +90,33 @@ import Darwin
         for key in ["proxy-providers", "rule-providers", "sub-rules"] {
             try expect((try? profile("Unsupported", changes: [key: ["x": "value"]])) == nil, "Incomplete route import")
         }
-        let quota = ProxyQuota(header: "upload=2; download=4; total=100; expire=-5")
-        try expect(quota.total == 100 && quota.upload == 2 && quota.download == 4 && quota.expire == nil,
-                   "Subscription usage metadata")
+    }
+
+    private static func usage() throws {
+        let quota = ProxyQuota(header: " Upload = 2; download=4; total=100; expire=-5")
+        try expect(quota.total == 100 && quota.usedBytes == 6 && quota.remainingBytes == 94 &&
+                   quota.fractionLeft == 0.94 && quota.expiration == nil && quota.reported,
+                   "Use uploaded plus downloaded bytes reported by the subscription")
+        let incomplete = ProxyQuota(header: "download=4; total=0; expire=0")
+        let invalid = ProxyQuota(header: "upload=9223372036854775807;download=1;total=1;expire=9223372036854775807")
+        let over = ProxyQuota(header: "upload=0;download=11;total=10;expire=1801353600")
+        try expect(!incomplete.reported && incomplete.remainingBytes == nil && incomplete.fractionLeft == nil &&
+                   invalid.usedBytes == nil && invalid.fractionLeft == nil && invalid.expiration == nil &&
+                   over.fractionLeft == 0 && over.usedBytes == 11 && over.expiration?.timeIntervalSince1970 == 1801353600,
+                   "Never report invented usage for partial, malformed, or over-quota plans")
+        var saved = try profile("Quota")
+        saved.quota = quota
+        let timestamp = saved.updated
+        var fresh = try profile("Replacement", imported: false)
+        fresh.updated = timestamp.addingTimeInterval(3600)
+        try saved.refresh(from: fresh)
+        fresh.quota = incomplete
+        try saved.refresh(from: fresh)
+        try expect(saved.quota == quota && saved.quotaUpdated == timestamp && saved.updated == fresh.updated,
+                   "A missing report must keep the original quota timestamp across multiple refreshes")
+        fresh.quota = over
+        try saved.refresh(from: fresh)
+        try expect(saved.quota == over && saved.quotaUpdated == nil, "A new provider report replaces the cached balance")
     }
 
     private static func system() throws {
@@ -159,7 +195,9 @@ import Darwin
         let empty = makeProxy()
         try expect(!empty.active && empty.current == nil &&
             MenuNetworkCard(proxy: empty, lang: .english, command: { _ in }).height == 65, "Compact first-run menu")
-        let first = try profile("One")
+        var first = try profile("One")
+        first.quota = ProxyQuota(header: "upload=2; download=4; total=100")
+        first.quotaUpdated = first.updated
         var lib = ProxyLibrary()
         lib.update(first)
         lib.update(try profile("Two", imported: false))
@@ -199,7 +237,21 @@ import Darwin
         }
         try expect(destinations == [.proxy] && store.route == .network && !proxy.active,
                    "Defer navigation until after tracking without starting a core")
+        let direct: [AppLanguage: String] = [.english: "Direct", .simplifiedChinese: "直连",
+            .traditionalChinese: "直連", .japanese: "直接"]
+        let latency: [AppLanguage: String] = [.english: "Test all nodes", .simplifiedChinese: "批量测延迟",
+            .traditionalChinese: "批次測延遲", .japanese: "遅延を一括測定"]
         for language in AppLanguage.allCases {
+            try expect(language.text("Test all nodes") == latency[language] &&
+                       language.proxyLabel("DIRECT") == direct[language] && language.proxyLabel("Direct 01") == "Direct 01",
+                       "Translate controls with the app language while preserving provider names")
+            for width: CGFloat in [510, DesignTokens.twoColumnBreakpoint, 812] {
+                let dashboard = ProxyDashboard(proxy: proxy, status: nil, availableWidth: width)
+                    .environmentObject(store).environment(\.appLanguage, language).frame(width: width)
+                let size = NSHostingView(rootView: dashboard).fittingSize
+                try expect(size.width == width && size.height > 180 && size.height < 500,
+                           "Keep the proxy controls and two nodes compact at width \(width) in \(language)")
+            }
             let screens: [MenuNetworkCard.Screen] = [.controls, .profiles, .groups, .nodes,
                                                      .confirm(.system), .confirm(.tun), .confirm(.stop)]
             for screen in screens {
@@ -209,6 +261,13 @@ import Darwin
                            "Menu and footer must stay put for all inline screens in \(language)")
             }
         }
+        await proxy.edit(first.id, name: "Renamed", subscription: first.subscription, interval: 360, keepRules: true)?.value
+        try expect(proxy.current?.quota == first.quota && proxy.current?.quotaUpdated == first.updated,
+                   "Renaming a profile preserves its balance")
+        let newURL = try ProxyProfile.subscriptionURL("https://example.org/another")
+        await proxy.edit(first.id, name: "Renamed", subscription: newURL, interval: nil, keepRules: true)?.value
+        try expect(proxy.current?.subscription == newURL && proxy.current?.quota == nil && proxy.current?.quotaUpdated == nil,
+                   "A new subscription address cannot inherit another account's balance")
         store.workspace.showNetworkMenu = false
         let remaining = menu.makeMenu().items.filter { !$0.isHidden }
         try expect(remaining.count == 3 && remaining[2].view is NSHostingView<MenuFooter> &&
