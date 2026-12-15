@@ -49,10 +49,13 @@ struct MihomoFiles: Sendable {
         guard lstat(library.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
               info.st_uid == getuid(), info.st_mode & 0o077 == 0,
               let data = try? Data(contentsOf: library),
-              let value = try? JSONDecoder().decode(ProxyLibrary.self, from: data),
+              var value = try? JSONDecoder().decode(ProxyLibrary.self, from: data),
               Set(value.profiles.map(\.id)).count == value.profiles.count,
               value.profiles.isEmpty ? value.currentID == nil : value.current != nil,
               (1024...65535).contains(value.port) else { throw ProxyFailure.damaged }
+        do {
+            for index in value.profiles.indices { try value.profiles[index].restoreGroupVisibility() }
+        } catch { throw ProxyFailure.damaged }
         return value
     }
 

@@ -406,7 +406,8 @@ import ConcertinoCore
         if current.mode == .rule { return current.manual }
         let options = liveGroups.first { $0.name == "GLOBAL" }?.options ??
             current.groups.map(\.name) + current.nodes + ["DIRECT", "REJECT"]
-        return [ProxyGroup(name: "GLOBAL", type: "select", proxies: options)]
+        let hidden = Set(current.groups.filter { $0.hidden == true }.map(\.name))
+        return [ProxyGroup(name: "GLOBAL", type: "select", proxies: options.filter { !hidden.contains($0) })]
     }
 
     /// A merged profile can put a one-option forwarding group first. Open

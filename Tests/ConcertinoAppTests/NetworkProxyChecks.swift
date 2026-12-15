@@ -15,6 +15,7 @@ import Darwin
         defer { try? FileManager.default.removeItem(at: folder) }
         try profiles()
         try usage()
+        try hiddenGroups(files)
         try system()
         try tunnel(files)
         try socketRecovery(files)
@@ -117,6 +118,45 @@ import Darwin
         fresh.quota = over
         try saved.refresh(from: fresh)
         try expect(saved.quota == over && saved.quotaUpdated == nil, "A new provider report replaces the cached balance")
+    }
+
+    private static func hiddenGroups(_ files: MihomoFiles) throws {
+        let entries: [[String: Any]] = [
+            ["name": "Routes", "type": "select", "proxies": ["Alpha", "Beta"], "hidden": true],
+            ["name": "Visible", "type": "select", "proxies": ["Alpha", "Beta"]]
+        ]
+        var profile = try profile("Internal", changes: ["proxy-groups": entries, "rules": ["MATCH,Routes"]])
+        try expect(profile.manual.map(\.name) == ["Visible"] && profile.selected["Routes"] == "Beta",
+                   "Keep hidden routes operational without making them selectable")
+        let data = try profile.render(port: 17897, socket: files.socket)
+        let config = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let groups = config?["proxy-groups"] as? [[String: Any]]
+        try expect(groups?.first?["hidden"] as? Bool == true &&
+                   (groups?.first?["proxies"] as? [String])?.first == "Beta",
+                   "Preserve the hidden group's active route in the core configuration")
+
+        var library = ProxyLibrary()
+        library.update(profile)
+        let saved = try JSONEncoder().encode(library)
+        var legacy = try JSONSerialization.jsonObject(with: saved) as! [String: Any]
+        var profiles = legacy["profiles"] as! [[String: Any]]
+        let cached = profiles[0]["groups"] as! [[String: Any]]
+        profiles[0]["groups"] = cached.map { $0.filter { $0.key != "hidden" } }
+        legacy["profiles"] = profiles
+        let bytes = try JSONSerialization.data(withJSONObject: legacy)
+        try files.write(bytes, to: files.library)
+        defer { try? FileManager.default.removeItem(at: files.library) }
+        let client = NetworkProxy(files: files, script: files.root, advisor: RouteAdvisor()) { _ in }
+        try expect(client.library == library && client.selector(named: "Routes")?.name == "Visible" &&
+                   client.selectors.count == 1 && !client.active, "Recover hidden groups from older profiles on load")
+        try expect(try Data(contentsOf: files.library) == bytes, "Recovery must not rewrite a user's profile")
+        profile.mode = .global
+        library.update(profile)
+        try files.save(library)
+        let global = NetworkProxy(files: files, script: files.root, advisor: RouteAdvisor()) { _ in }
+        try expect(global.selectors.first?.proxies.contains("Routes") == false &&
+                   global.selectors.first?.proxies.contains("Visible") == true,
+                   "Do not synthesize hidden groups in the global selector")
     }
 
     private static func system() throws {

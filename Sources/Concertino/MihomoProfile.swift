@@ -85,6 +85,7 @@ struct ProxyGroup: Codable, Equatable, Identifiable, Sendable {
     let name: String
     let type: String
     let proxies: [String]
+    var hidden: Bool?
     var id: String { name }
 }
 
@@ -107,7 +108,15 @@ struct ProxyProfile: Codable, Equatable, Identifiable, Sendable {
     // Protocol-specific credentials never enter UserDefaults, the journal or the UI.
     private var payload: Data
     var effectiveRules: [String] { overrides + rules }
-    var manual: [ProxyGroup] { groups.filter { $0.type == "select" } }
+    var manual: [ProxyGroup] { groups.filter { $0.type == "select" && $0.hidden != true } }
+
+    /// Older libraries kept the full group configuration in the payload
+    /// but omitted visibility from their derived list. Rebuild it in memory.
+    mutating func restoreGroupVisibility() throws {
+        if groups.contains(where: { $0.hidden == nil }) {
+            groups = try Self.decodeGroups(body())
+        }
+    }
 
     static func subscriptionURL(_ text: String) throws -> URL {
         let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -190,16 +199,19 @@ struct ProxyProfile: Codable, Equatable, Identifiable, Sendable {
     private static func decodeGroups(_ body: [String: Any]) throws -> [ProxyGroup] {
         guard let raw = body["proxy-groups"] as? [[String: Any]], raw.count <= 256,
               !raw.contains(where: { $0["use"] != nil }) else { throw ProxyFailure.unsupported }
-        let groups = try JSONDecoder().decode([ProxyGroup].self, from: JSONSerialization.data(withJSONObject: raw))
+        var groups = try JSONDecoder().decode([ProxyGroup].self, from: JSONSerialization.data(withJSONObject: raw))
         guard Set(groups.map(\.name)).count == groups.count,
               groups.allSatisfy({ label($0.name) && !$0.proxies.isEmpty && !$0.name.contains("/") &&
                   !$0.name.contains("\\") && $0.name != "." && $0.name != ".." }) else { throw ProxyFailure.invalid }
+        for index in groups.indices where groups[index].hidden == nil { groups[index].hidden = false }
         return groups
     }
 
     private mutating func trimSelection() {
         let global = Set(nodes + groups.map(\.name) + ["DIRECT", "REJECT"])
-        let choices = manual
+        // Hidden selectors can still route traffic. Preserve their configured
+        // choices even though they are not offered in the UI or controller.
+        let choices = groups.filter { $0.type == "select" }
         selected = selected.filter { key, value in
             key == "GLOBAL" ? global.contains(value) : choices.contains { $0.name == key && $0.proxies.contains(value) }
         }
