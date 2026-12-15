@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS build and tests
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+          swift --version
+          python3 --version
+          /usr/bin/ruby --version
+
+      - name: Test app state, core and probes
+        run: make test
+
+      - name: Build the app and test MCP handoffs with simulated clients
+        run: make test-workflow
+
+      - name: Verify bundled resources and licenses
+        run: |
+          resources=build/Concertino.app/Contents/Resources
+          cmp LICENSE "$resources/LICENSE.txt"
+          cmp NOTICE "$resources/NOTICE.txt"
+          cmp Sources/CTOML/LICENSE "$resources/tomlc17-LICENSE.txt"
+          cmp Sources/CZstd/LICENSE "$resources/zstd-LICENSE.txt"
+          cmp Scripts/ConfigureSessionHooks.py "$resources/ConfigureSessionHooks.py"
+          diff -r Sources/Concertino/Marks "$resources/Marks"
+          for script in Sources/Concertino/Probe/*.{py,rb}; do
+            cmp "$script" "$resources/Probe/${script##*/}"
+          done
+          for locale in Sources/Concertino/Localization/*.lproj; do
+            diff -r "$locale" "$resources/${locale##*/}"
+          done
