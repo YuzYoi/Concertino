@@ -162,9 +162,11 @@ actor MihomoRuntime {
               posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0) == 0,
               posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0) == 0
         else { throw ProxyFailure.start }
+        let environment: [String] = ["HOME=" + files.root.path, "PATH=/usr/bin:/bin:/usr/sbin:/sbin"]
         var args = command.map { strdup($0) } + [nil]
-        var env = ["HOME=" + files.root.path, "PATH=/usr/bin:/bin:/usr/sbin:/sbin"].map { strdup($0) } + [nil]
+        var env = environment.map { strdup($0) } + [nil]
         defer { for string in args + env { free(string) } }
+        guard !args.dropLast().contains(nil), !env.dropLast().contains(nil) else { throw ProxyFailure.start }
         var pid: pid_t = 0
         guard posix_spawn(&pid, command[0], &actions, &attributes, &args, &env) == 0, pid > 1
         else { throw ProxyFailure.start }
