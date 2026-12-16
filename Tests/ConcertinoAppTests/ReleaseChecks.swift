@@ -4,25 +4,49 @@ import Foundation
 #endif
 
 func checkUpdates() throws {
-    let privatePages: [ProductInfo] = [.about, .licenses, .settings]
+    let privatePages: [ProductInfo] = [.about, .changes, .licenses, .settings]
+    let publicPages: [ProductInfo] = [.about, .updates, .changes, .licenses, .settings]
     var info: [String: Any] = [
-        "CFBundleShortVersionString": "0.1.0", "CFBundleVersion": "999",
-        "ConcertinoReleaseNotes": ["0.1.0": "Old notes", "0.2.0": "New notes"]
+        "CFBundleShortVersionString": "0.1.0", "CFBundleVersion": "52",
+        "ConcertinoReleaseNotes": ["0.1.0": "Old notes", "0.1.0-alpha.52": "Alpha notes", "0.2.0": "New notes"]
     ]
-    func pages() -> [ProductInfo] { ProductInfo.pages(for: PublicAppRelease(info: info)) }
-    try expect(pages() == privatePages, "Private builds have no app update check or release notes")
+    func release() -> AppRelease? { AppRelease(info: info) }
+    func pages() -> [ProductInfo] { ProductInfo.pages(for: release()) }
+    try expect(pages() == privatePages && release()?.label == "v0.1.0-alpha.52" &&
+               release()?.notesKey == "Alpha notes", "Show bundled notes for this exact alpha without a network check")
+    info["CFBundleVersion"] = "53"
+    try expect(release()?.label == "v0.1.0-alpha.53" && release()?.notesKey == nil && pages() == privatePages,
+               "Increasing the build cannot reuse an older alpha’s notes or remove the menu")
+    for value in ["0", "52.1", "-1", "052", ""] {
+        info["CFBundleVersion"] = value
+        try expect(release() == nil && pages() == privatePages, "An invalid build must not enable updates")
+    }
+    info["CFBundleVersion"] = "53"
     info["ConcertinoPublicUpdates"] = true
-    try expect(pages() == privatePages, "Publishing the repository alone does not change the baseline version")
+    try expect(pages() == privatePages && release()?.label == "v0.1.0-alpha.53",
+               "Publishing the repository alone does not change the baseline")
     info["CFBundleShortVersionString"] = "0.2.0"
     info["ConcertinoPublicUpdates"] = false
     try expect(pages() == privatePages, "A local version bump cannot enable public updates")
     info["ConcertinoPublicUpdates"] = true
-    try expect(pages() == [.about, .updates, .changes, .licenses, .settings] &&
-               PublicAppRelease(info: info)?.notesKey == "New notes", "Show only this public version’s notes")
+    try expect(pages() == publicPages && release()?.label == "v0.2.0" && release()?.notesKey == "New notes",
+               "Show only this public version’s notes")
     info["CFBundleShortVersionString"] = "0.2.1"
-    try expect(pages() == [.about, .updates, .licenses, .settings], "Do not reuse notes from the previous release")
     info["ConcertinoReleaseNotes"] = ["0.2.1": "  "]
-    try expect(!pages().contains(.changes), "Do not present an empty panel")
+    try expect(pages() == publicPages && release()?.notesKey == nil, "Keep the entry even without notes")
+
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent()
+    let plist = try Data(contentsOf: root.appendingPathComponent("Resources/Info.plist"))
+    let package = try PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any]
+    guard let key = AppRelease(info: package ?? [:])?.notesKey else {
+        throw AppCheckFailure("Include the current version’s What’s New key in Info.plist")
+    }
+    for language in AppLanguage.allCases {
+        let body = language.text(key)
+        try expect(body != key && !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   "Missing localized What’s New text in " + language.rawValue)
+    }
 
     func check(_ tag: String = "0.1.0", name: String = "v0.1.0",
                status: Int = 200, draft: Bool = false, preview: Bool = false) -> ReleaseCheck {

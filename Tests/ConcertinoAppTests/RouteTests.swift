@@ -80,10 +80,10 @@ enum RouteChecks {
                             rounds: (0..<9).map { .init(current: current, candidate: candidates[$0 % candidates.count]) },
                             referenceRounds: Array(repeating: .init(current: 100, candidate: reference), count: 5))
         }
-        try expect(test([240]).requiredGain == 60 && test([40], current: 85).requiredGain == 50 &&
+        try expect(test([240]).requiredGain == 60 && test([40], current: 85).requiredGain == 17 &&
                    test([80], current: 301).requiredGain == 61, "Show the threshold used to decide a switch")
         try expect(test([240]).outcome == .trial && test([241, 241, 230]).outcome == .similar &&
-                   test([40], current: 85).outcome == .similar &&
+                   test([40], current: 85).outcome == .trial &&
                    test([20, 125, 305]).outcome == .variable && test([350, 390, 420]).outcome == .keep &&
                    test([30, nil, 45]).outcome == .incomplete, "Magnitude, relative gain and completeness must all qualify")
         try expect(test([100,100,100,100,400,100,100,101,99]).outcome == .variable &&
@@ -239,6 +239,7 @@ enum RouteChecks {
         }
         try expect(await during.writes == ["B", "A"], "Unexpected writes after a path change")
         try await monitoring()
+        try await AutoSwitchChecks.run()
         try transfers()
     }
 

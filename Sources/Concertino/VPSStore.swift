@@ -122,7 +122,6 @@ struct VPSRouteSource: Equatable {
     ) { [weak self] running in
         guard let self else { return }
         self.managed = running
-        self.advisor.setManagedSocket(running ? MihomoFiles.shared.socket : nil)
         self.routePlanCache.removeAll()
         if self.pageVisible { self.restartMonitor() }
     }
@@ -183,7 +182,7 @@ struct VPSRouteSource: Equatable {
     }
 
     init(defaults: UserDefaults = .standard, logURL: URL? = nil, journal: NetworkJournal? = nil) {
-        advisor = RouteAdvisor(journal: journal)
+        advisor = RouteAdvisor(journal: journal, defaults: defaults)
         self.defaults = defaults
         self.logURL = logURL ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/Concertino/VPS-tests.json")
@@ -458,6 +457,8 @@ struct VPSRouteSource: Equatable {
     }
 
     private func runProbe(_ server: VPSEndpoint) async -> VPSSample {
+        let scope = advisor.historyScope
+        let revision = network.revision
         let (events, updates) = AsyncStream<VPSTransferFlow?>.makeStream()
         let activity = Task {
             for await event in events { flow = event }
@@ -469,6 +470,9 @@ struct VPSRouteSource: Equatable {
         }
         updates.finish()
         await activity.value
+        if let scope, managed, revision == network.revision, case .proxy(let routes, false) = sample.routePlan {
+            advisor.recordTransfers(routes, in: scope, at: sample.id)
+        }
         flow = nil
         return sample
     }

@@ -8,15 +8,12 @@ enum ProductInfo: String {
     case settings = "Settings"
     case mihomo = "Mihomo settings"
 
-    static let menuPages = pages(for: PublicAppRelease.current)
+    static let menuPages = pages(for: AppRelease.current)
 
-    static func pages(for release: PublicAppRelease?) -> [Self] {
+    static func pages(for release: AppRelease?) -> [Self] {
         var pages: [Self] = [.about]
-        if let release {
-            pages.append(.updates)
-            if release.notesKey != nil { pages.append(.changes) }
-        }
-        return pages + [.licenses, .settings]
+        if release?.canCheckForUpdates == true { pages.append(.updates) }
+        return pages + [.changes, .licenses, .settings]
     }
 
     var panelTitle: String { self == .about ? "About" : rawValue }
@@ -118,22 +115,21 @@ private struct ProductInfoView: View {
     @Environment(\.appLanguage) private var lang
     let page: ProductInfo
     let hasServers: Bool
-    private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    private let release = AppRelease.current
 
     var body: some View {
         switch page {
-        case .about: AboutView(version: version)
+        case .about: AboutView(version: release?.label)
         case .mihomo: EmptyView()
         case .settings: SettingsView(hasServers: hasServers)
         case .licenses: LicenseReader()
         case .changes:
-            if let release = PublicAppRelease.current, let key = release.notesKey {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text(verbatim: "v" + release.version).foregroundStyle(.secondary)
-                    Text(lang.text(key)).fixedSize(horizontal: false, vertical: true)
-                }
+            VStack(alignment: .leading, spacing: 12) {
+                if let release { Text(verbatim: release.label).foregroundStyle(.secondary) }
+                Text(verbatim: lang.text(release?.notesKey ?? "None")).lineSpacing(2)
             }
-        case .updates: UpdateDialog(version: version)
+            .fixedSize(horizontal: false, vertical: true)
+        case .updates: UpdateDialog(version: release?.version)
         }
     }
 }

@@ -635,7 +635,12 @@
 "Auto-switch to a faster route" = "より速い経路に自動で切り替える";
 "Reload routes" = "経路を再読み込み";
 "Loading routes…" = "経路を読み込み中…";
-"Checks every 5 minutes for all apps in %@. Stops on quit." = "5分ごとに確認し、「%@」内の全アプリの経路を切り替えます。終了すると停止します。";
+"Checks all apps in %@. Concertino remembers this choice for its own profiles." = "%@ を使うすべてのアプリに適用します。Concertino が管理するプロファイルではこの設定を記憶します。";
+"Network changed. Waiting for a stable connection." = "ネットワークが変わりました。接続の安定を待っています。";
+"Keeping this node because the alternative had lower transfer speeds." = "候補の転送速度が低いため、現在のノードを維持します。";
+"Switched to a verified backup." = "接続を確認した予備のノードに切り替えました。";
+"Current node unavailable. Checking backup again." = "現在のノードに接続できません。予備のノードを再確認します。";
+"Only the backup reached both sites." = "両方のサイトに接続できたのは予備のノードのみです。";
 "Next check %@" = "次の確認 %@";
 "Rechecking at %@" = "%@ に再確認";
 "Stop and undo" = "停止して元に戻す";
@@ -644,7 +649,7 @@
 "Completed work" = "今週の成果";
 "No completed work in the last 7 days." = "直近 7 日間に完了した作業はありません。";
 "About" = "このアプリについて";
-"Version %@" = "バージョン %@";
+"WhatsNew.0.1.0-alpha.53" = "低遅延の回線でも、安定して速いノードに自動で切り替えられます。接続中のノードが応答しなくなった場合は、2 つのサイトで予備のノードを確認してから切り替えます。\n\nノードが多いグループは分割して順番にテストします。候補の順位には、最近の接続成功率とダウンロード・アップロード速度の実測値も反映されます。";
 "Released %@" = "%@ リリース";
 "Search" = "検索";
 "Waiting for the second check" = "再確認を待っています";

@@ -635,7 +635,12 @@
 "Auto-switch to a faster route" = "自动切换到更快的线路";
 "Reload routes" = "重新载入线路";
 "Loading routes…" = "正在载入线路…";
-"Checks every 5 minutes for all apps in %@. Stops on quit." = "每 5 分钟检测一次，切换对「%@」内所有应用生效。退出后停止。";
+"Checks all apps in %@. Concertino remembers this choice for its own profiles." = "对使用“%@”的所有应用生效。Concertino 会为自管配置记住此选择。";
+"Network changed. Waiting for a stable connection." = "网络已变化，正在等待连接稳定。";
+"Keeping this node because the alternative had lower transfer speeds." = "备用节点的传输速度较低，已保留当前节点。";
+"Switched to a verified backup." = "已切换到验证通过的备用节点。";
+"Current node unavailable. Checking backup again." = "当前节点不可用，正在复核备用节点。";
+"Only the backup reached both sites." = "只有备用节点能连通两个站点。";
 "Next check %@" = "下次检测 %@";
 "Rechecking at %@" = "%@ 复核";
 "Stop and undo" = "停止并撤销";
@@ -644,7 +649,7 @@
 "Completed work" = "本周成果";
 "No completed work in the last 7 days." = "近 7 天暂无已完成的工作。";
 "About" = "关于";
-"Version %@" = "版本 %@";
+"WhatsNew.0.1.0-alpha.53" = "低延迟线路也能自动切换到持续更快的节点。当前节点失联时，Concertino 会先用两个站点验证备用节点，再尝试切换。\n\n大节点组会分批轮测。近期的连接成功率和实测上下行速度也会影响候选节点的排序。";
 "Released %@" = "发布于 %@";
 "Search" = "搜索";
 "Waiting for the second check" = "等待复核";

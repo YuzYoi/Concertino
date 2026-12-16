@@ -20,7 +20,7 @@ struct AboutView: View {
                 .padding(.top, 8)
             VStack(spacing: 4) {
                 Text(verbatim: "Powered by Starry")
-                if let version { Text(verbatim: lang.text("Version %@", version)) }
+                if let version { Text(verbatim: version) }
                 if let releaseDate { Text(verbatim: Self.releaseLine(for: releaseDate, in: lang)) }
             }.font(.system(size: 12)).foregroundStyle(.secondary).padding(.top, 10)
         }

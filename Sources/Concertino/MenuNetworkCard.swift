@@ -286,7 +286,7 @@ struct MenuNetworkCard: View {
     private var switches: some View {
         let active = proxy.automaticGroup
         let selected = proxy.automaticSelector(group)?.name
-        let hint = (active ?? selected).map { lang.text("Checks every 5 minutes for all apps in %@. Stops on quit.", $0) }
+        let hint = (active ?? selected).map { lang.text("Checks all apps in %@. Concertino remembers this choice for its own profiles.", $0) }
         let status = access
         let profileID = proxy.library.currentID
         return HStack(spacing: 0) {

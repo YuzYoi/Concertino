@@ -37,7 +37,7 @@ struct RouteAdvisorView: View {
                     Text(verbatim: lang.text("Restore %@ in %@", change.group.selected, change.group.name))
                         .font(.callout).lineLimit(2).truncationMode(.middle)
                     Spacer(minLength: 0)
-                    Button(lang.text(advisor.automatic ? "Stop and undo" : "Undo")) { advisor.restore() }
+                    Button(lang.text(advisor.automaticRequested ? "Stop and undo" : "Undo")) { advisor.restore() }
                         .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).disabled(advisor.busy)
                 }
             }
@@ -76,14 +76,14 @@ struct RouteAdvisorView: View {
     private func automatic(_ group: RouteSelector) -> some View {
         let title = lang.text("Auto-switch to a faster route")
         return HStack(spacing: 9) {
-            Toggle(title, isOn: Binding(get: { advisor.automatic }, set: { enabled in
+            Toggle(title, isOn: Binding(get: { advisor.automaticRequested }, set: { enabled in
                 if enabled { advisor.startAutomatic() } else { advisor.stopAutomatic() }
             }))
             .toggleStyle(AppSwitchStyle()).controlSize(.small).labelsHidden()
-            .disabled(!advisor.automatic && (advisor.busy || advisor.choices.isEmpty))
+            .disabled(!advisor.automaticRequested && (advisor.busy || advisor.choices.isEmpty))
             Text(title).fixedSize(horizontal: false, vertical: true).accessibilityHidden(true)
         }
-        .help(lang.text("Checks every 5 minutes for all apps in %@. Stops on quit.", group.name))
+        .help(lang.text("Checks all apps in %@. Concertino remembers this choice for its own profiles.", group.name))
     }
 
     private var actions: some View {
@@ -91,7 +91,7 @@ struct RouteAdvisorView: View {
             selection("Test site", service, RouteTarget.allCases.map(\.rawValue))
             Button(lang.text("Compare routes")) { advisor.compare() }
                 .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).fixedSize()
-                .disabled(advisor.busy || advisor.awaitingConfirmation || advisor.choices.isEmpty)
+                .disabled(advisor.busy || advisor.pendingGroup != nil || advisor.awaitingConfirmation || advisor.choices.isEmpty)
                 .help(lang.text(advisor.awaitingConfirmation ? "Waiting for the second check" : "Run diagnostics"))
         }
     }
@@ -106,7 +106,7 @@ struct RouteAdvisorView: View {
     private func selection(_ key: String, _ binding: Binding<String>, _ options: [String]) -> some View {
         let automatic = lang.text("Screen %@ routes", String(advisor.group?.shortlist.count ?? 0))
         let display = binding.wrappedValue.isEmpty ? automatic : binding.wrappedValue
-        let locked = advisor.busy || advisor.automatic
+        let locked = advisor.busy || advisor.automaticRequested
         return InlineValueMenu(title: lang.text(key), value: display, locked: locked) {
             Picker(lang.text(key), selection: binding) {
                 if key == "Compare with" { Text(automatic).tag("") }
@@ -200,7 +200,7 @@ struct RouteAdvisorView: View {
                 case .idle: EmptyView()
                 }
                 Spacer()
-                if !advisor.committing && !advisor.automatic {
+                if !advisor.committing && !advisor.automaticRequested {
                     Button(lang.text("Cancel")) { advisor.cancelRead() }.buttonStyle(InlineActionStyle())
                 }
             } else {
@@ -249,6 +249,9 @@ struct RouteAdvisorView: View {
                 Text(lang.text(title, String(before - after), wins)).monospacedDigit()
                     .fixedSize(horizontal: false, vertical: true)
             }
+        case .failover:
+            caption(advisor.awaitingConfirmation ? "Current node unavailable. Checking backup again." :
+                    "Only the backup reached both sites.")
         case .referenceSlower:
             Text(lang.text("Keep this route. %@ slowed down.", result.target.reference.rawValue))
                 .font(.callout).fixedSize(horizontal: false, vertical: true)

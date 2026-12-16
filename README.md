@@ -111,7 +111,13 @@ Choose the source in **Settings → Data sources**. Automatic detection uses onl
 
 ![Network showing remaining subscription data, system proxy and TUN controls, routing modes and node selection](docs/screenshots/vpn.webp)
 
-**Auto-switch to a faster route** starts a check immediately, then runs in the background about every five minutes until you turn it off or quit. Switching affects every app in the selected group. Each check pairs nine measurements on the selected site with five on a reference site. Two checks at least 30 seconds apart must show a sustained median gain of at least 20% and 50 ms without timeouts, large spikes or a material slowdown on the reference site. Concertino verifies the gain after switching, attempts to restore the original route if the gain disappears, and waits 15 minutes before another automatic switch. Changing the node manually or changing the network, controller or monitored group stops monitoring.
+**Auto-switch to a faster route** affects all apps using the selected group. It runs a comparison when enabled and normally repeats it every five minutes. Large groups rotate through batches of up to 16 candidates, testing up to four at once.
+
+- **Faster routes.** Each comparison pairs nine readings on the selected site with five on a reference site. Two comparisons at least 30 seconds apart must show a sustained improvement of at least 20% and 12 ms without timeouts, large spikes or a material slowdown on the reference site. Concertino verifies the gain after switching and tries to restore the previous route if the gain disappears. Manual choices and verified switches pause further speed-based changes for 15 minutes.
+- **Outages.** With Concertino’s own core, a lightweight check between comparisons can trigger an earlier test. If the current node repeatedly fails on both sites and a backup works on both, Concertino tests the same pair again after five seconds. A confirmed outage can override the speed cooldown. Concertino verifies the backup after switching and waits at least a minute before another emergency switch.
+- **Local history.** On a managed profile, Concertino remembers your choice to enable Auto-switch. It checks the group again after restarting or changing networks and requires fresh evidence before switching. Turning it off clears that preference. Monitoring a custom socket lasts only for the session.
+
+Concertino keeps recent success rates, latency and aggregate transfer measurements under hashed keys specific to the profile, network, group and test site. Scores decay over time and expire after seven days. Recent traffic can help rank similar candidates. A large drop in upload or download speed in the same manual VPS test can block a speed-based switch. Auto-switch never starts a bulk transfer test. The score history excludes connection IDs, destination addresses and node names.
 
 **VPS** shows the last measured ping loss on Overview. Open a server to compare upload and download speeds across routes. Recommendations account for timeouts and variation across samples. With an active Concertino profile, the diagram shows one branch per app using the server and excludes direct connections. **History** keeps up to five tests per server.
 
@@ -123,7 +129,7 @@ Choose light or dark mode, or follow macOS. Set chart colors for each agent and 
 
 The local app follows `alpha`. Each development build runs through macOS CI. The owner chooses when to merge a tested series into `main` and refresh the private **v0.1.0** release. Both branches remain available.
 
-App update checks and **What’s New** become available after public distribution begins and the version advances beyond 0.1.0. **What’s New** only appears when the installed version includes release notes. You can check for supported Mihomo updates separately in **Mihomo settings**.
+**About** and **What’s New** show the same alpha version in every package, such as `v0.1.0-alpha.53`. The last number increases with each build. The Git tag stays at `0.1.0`. **What’s New** reads the installed version’s notes offline. App update checks become available after public distribution begins and the version advances beyond 0.1.0. You can check for supported Mihomo updates separately in **Mihomo settings**.
 
 For local builds, set the optional environment variable `CONCERTINO_SIGN_IDENTITY` to an existing Apple code signing identity to keep a consistent identity across builds. Without a certificate, development builds use ad hoc signatures and macOS may request file access again after an update.
 

@@ -2,8 +2,7 @@ import SwiftUI
 import ConcertinoCore
 import SystemConfiguration
 
-/// In-memory only. A Wi-Fi network change can leave the macOS service ID
-/// intact while replacing the router or local addresses.
+/// Kept in memory. Only a profile-scoped digest is used for historical scores.
 struct RoutePath: Equatable, Sendable {
     var service: String
     var interface: String
@@ -43,6 +42,10 @@ struct RoutePath: Equatable, Sendable {
     private(set) var message: String?
     private(set) var round = 0
     private(set) var automatic = false
+    /// Keep the opt-out available while a saved choice is waiting for the
+    /// network and a fresh, matching controller catalog. This never authorizes a write.
+    private(set) var pendingGroup: String?
+    var automaticRequested: Bool { automatic || pendingGroup != nil }
     private(set) var nextCheck: Date?
     private(set) var monitor: RouteMonitor
     var groupName = "" { didSet { if groupName != oldValue { resetPair() } } }
@@ -62,6 +65,12 @@ struct RoutePath: Equatable, Sendable {
     private var pendingSourceReset = false
     private var terminating = false
     private var managedSocket: String?
+    @ObservationIgnored private var managedAPI: MihomoController?
+    @ObservationIgnored private var managedProfile: String?
+    @ObservationIgnored private var history: RouteHistory
+    @ObservationIgnored private var heartbeat: Task<Void, Never>?
+    @ObservationIgnored private var resumePath: RoutePath?
+    @ObservationIgnored private var lastResume: ContinuousClock.Instant?
     @ObservationIgnored var didSelect: (() -> Void)?
     @ObservationIgnored var canMeasure: () -> Bool = { true }
     private let readPath: @Sendable () -> RoutePath?
@@ -70,17 +79,26 @@ struct RoutePath: Equatable, Sendable {
 
     func resumeAfterCancelledQuit() { terminating = false }
 
-    func setManagedSocket(_ path: String?) {
+    func setManagedSocket(_ path: String?, api: MihomoController?, profile: String?, groupNames: [String]) {
         guard !committing else { return }
-        stopAutomatic()
+        suspendAutomatic()
         cancelRead()
         managedSocket = path
+        managedAPI = api
+        managedProfile = profile
+        pendingGroup = nil
+        if acceptsManagedSource, let intent = history.intent, intent.profile == profile, api != nil {
+            pendingGroup = groupNames.first(where: intent.matchesName)
+        }
+        resumePath = nil
+        lastResume = nil
         reset()
     }
 
-    init(timing: RouteMonitor.Timing = .init(), journal: NetworkJournal? = nil,
+    init(timing: RouteMonitor.Timing = .init(), journal: NetworkJournal? = nil, defaults: UserDefaults? = nil,
          readPath: @escaping @Sendable () -> RoutePath? = { RoutePath.current() }) {
         self.readPath = readPath
+        self.history = RouteHistory(defaults: defaults)
         self.journal = journal ?? NetworkJournal()
         monitor = RouteMonitor(timing: timing)
     }
@@ -120,7 +138,7 @@ struct RoutePath: Equatable, Sendable {
     /// consent to its exact running controller, group and current selection.
     @discardableResult
     func startManaged(_ api: MihomoController, group name: String, selected: String) -> Task<Void, Never>? {
-        guard !terminating, !busy, !automatic, acceptsManagedSource, api.isCurrent, canMeasure() else { return nil }
+        guard !terminating, !busy, !automaticRequested, acceptsManagedSource, api.isCurrent, canMeasure() else { return nil }
         if source == nil { source = VPNPreferences() }
         phase = .loading
         work = Task {
@@ -151,16 +169,128 @@ struct RoutePath: Equatable, Sendable {
         automaticPath = path
         monitor.reset()
         automatic = true
+        pendingGroup = nil
+        if let profile = managedProfile, let group, monitors(managedAPI), acceptsManagedSource {
+            let pause = history.intent?.profile == profile ? history.intent?.pauseUntil : nil
+            history.intent = RouteHistory.Intent(profile: profile, group: group, target: target,
+                                                candidate: candidate, pauseUntil: pause)
+            if let pause, pause.timeIntervalSinceNow > 0 { monitor.hold(remaining: pause.timeIntervalSinceNow) }
+            startHeartbeat()
+        }
         return compare()
     }
 
     func stopAutomatic() {
+        if acceptsManagedSource { history.intent = nil }
+        if pendingGroup != nil {
+            pendingGroup = nil
+            cancelRead()
+            clearResult()
+        }
+        suspendAutomatic()
+    }
+
+    func suspendAutomatic() {
         guard automatic else { return }
-        stopAfterChange()
+        stopAfterChange(preserveIntent: true)
         // Cancel even during the preflight read. After a write has begun the
         // controller finishes verification or rollback in a protected task.
         if phase == .applying { work?.cancel() }
         cancelRead()
+    }
+
+    func pauseForManualChoice() {
+        guard let profile = managedProfile, history.intent?.profile == profile else { stopAutomatic(); return }
+        history.intent?.pinned = nil
+        history.intent?.pauseUntil = Date().addingTimeInterval(monitor.timing.cooldown)
+        monitor.hold()
+        suspendAutomatic()
+        resumePath = nil
+        lastResume = nil
+        clearResult()
+    }
+
+    /// The core watchdog calls this after launch, a reload or an explicit
+    /// manual choice. Require the same path on two polls before probing.
+    func resumeManagedIfNeeded(_ api: MihomoController) {
+        guard !terminating, !busy, !automatic, acceptsManagedSource,
+              let intent = history.intent, intent.profile == managedProfile,
+              managedAPI == api, api.isCurrent, canMeasure() else { return }
+        guard let path = readPath() else { resumePath = nil; return }
+        guard resumePath == path else { resumePath = path; lastResume = nil; return }
+        if let lastResume, lastResume.duration(to: .now) < .seconds(30) { return }
+        lastResume = .now
+        phase = .loading
+        work = Task {
+            let catalog = try? await api.selectors()
+            guard !Task.isCancelled else { return }
+            end()
+            guard !terminating, managedAPI == api, api.isCurrent, acceptsManagedSource, canMeasure(),
+                  readPath() == path, history.intent?.group == intent.group, let catalog else { return }
+            guard let match = intent.match(catalog), let site = RouteTarget(rawValue: intent.target) else {
+                history.intent = nil
+                pendingGroup = nil
+                message = "Routes changed. Auto-switch is off."
+                return
+            }
+            if source == nil { source = VPNPreferences() }
+            configure(api, groups: catalog)
+            groupName = match.group.name
+            candidate = match.candidate
+            target = site
+            await startAutomatic()?.value
+        }
+    }
+
+    var historyScope: RouteHistory.Scope? {
+        guard acceptsManagedSource, monitors(managedAPI), let profile = managedProfile, let group,
+              let path = automaticPath, readPath() == path else { return nil }
+        return RouteHistory.Scope(profile: profile, path: path, group: group.name, target: target)
+    }
+
+    func recordTransfers(_ routes: [VPSRouteReading], in scope: RouteHistory.Scope, at date: Date) {
+        guard historyScope == scope, let group else { return }
+        let members = Set(group.routes)
+        history.observe(routes.filter { members.contains($0.name) }, in: scope, at: date)
+        history.save()
+    }
+
+    /// The expensive speed test is never started here. Read anonymous byte
+    /// counters from our own core and check liveness between full comparisons.
+    private func startHeartbeat() {
+        heartbeat?.cancel()
+        guard let api = managedAPI else { return }
+        let interval = monitor.timing.heartbeat / 2
+        heartbeat = Task(priority: .utility) { [weak self] in
+            var previous: RouteTraffic?
+            var lastAlarm: ContinuousClock.Instant?
+            var due = false
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(interval)) } catch { return }
+                guard let self, self.monitors(api) else { return }
+                guard !self.busy, !self.awaitingConfirmation, self.canMeasure() else { previous = nil; continue }
+                guard let scope = self.historyScope, let group = self.group else { self.pathChanged(); return }
+                let sample = try? await api.routeTraffic(in: group.name)
+                guard !Task.isCancelled, self.historyScope == scope, self.group == group else { previous = nil; continue }
+                if let sample, let previous {
+                    let members = Set(group.routes)
+                    self.history.observe(sample.rates(since: previous).filter { members.contains($0.key) }, in: scope)
+                }
+                previous = sample
+                due.toggle()
+                guard !due, !self.busy, !self.awaitingConfirmation, self.canMeasure() else { continue }
+                if let lastAlarm, lastAlarm.duration(to: .now) < .seconds(self.monitor.alarmInterval) { continue }
+                let site = self.target
+                guard await api.delay(route: group.selected, target: site) == nil,
+                      !Task.isCancelled, await api.delay(route: group.selected, target: site.reference) == nil,
+                      !Task.isCancelled, self.historyScope == scope, self.group == group,
+                      !self.busy, !self.awaitingConfirmation, self.canMeasure() else { continue }
+                // An alarm only pulls the next comparison forward. It never
+                // substitutes for either of the independent confirmation runs.
+                lastAlarm = .now
+                self.compare()
+            }
+        }
     }
 
     private func scheduleCheck() {
@@ -186,7 +316,7 @@ struct RoutePath: Equatable, Sendable {
 
     func shutdown() -> Task<Void, Never>? {
         terminating = true
-        stopAutomatic()
+        suspendAutomatic()
         cancelRead()
         if phase == .applying { work?.cancel() }
         return committing ? work : nil
@@ -194,8 +324,9 @@ struct RoutePath: Equatable, Sendable {
 
     func updateSource(_ preferences: VPNPreferences) {
         guard source != preferences else { return }
+        if preferences.source != .automatic { history.intent = nil; pendingGroup = nil }
         source = preferences
-        stopAutomatic()
+        suspendAutomatic()
         cancelRead()
         if committing {
             if phase == .applying { work?.cancel() }
@@ -267,11 +398,18 @@ struct RoutePath: Equatable, Sendable {
         stopAfterChange()
         self.controller = controller
         self.groups = groups
-        if group == nil { groupName = groups.first?.name ?? "" }
+        if let pendingGroup, groups.contains(where: { $0.name == pendingGroup }) { groupName = pendingGroup }
+        else if group == nil { groupName = groups.first?.name ?? "" }
         resetPair()
     }
 
-    private func stopAfterChange() {
+    private func stopAfterChange(preserveIntent: Bool = false) {
+        if monitors(managedAPI), acceptsManagedSource {
+            if preserveIntent, history.intent != nil { pendingGroup = groupName }
+            else { history.intent = nil; pendingGroup = nil }
+        }
+        heartbeat?.cancel()
+        heartbeat = nil
         automatic = false
         automaticPath = nil
         cancelTimer()
@@ -280,7 +418,8 @@ struct RoutePath: Equatable, Sendable {
 
     @discardableResult
     func compare() -> Task<Void, Never>? {
-        guard !terminating, !busy, !awaitingConfirmation, let controller, let group, !choices.isEmpty else { return nil }
+        guard !terminating, !busy, pendingGroup == nil, !awaitingConfirmation,
+              let controller, let group, !choices.isEmpty else { return nil }
         guard canMeasure() else {
             if automatic { monitor.missed(); cancelTimer(); scheduleCheck() }
             return nil
@@ -291,6 +430,7 @@ struct RoutePath: Equatable, Sendable {
         }
         let selected = candidate, service = target
         let requested = automatic ? monitor.contender ?? selected : selected
+        let scope = historyScope
         guard requested.isEmpty || choices.contains(requested) else { return nil }
         cancelTimer()
         message = nil
@@ -299,10 +439,21 @@ struct RoutePath: Equatable, Sendable {
         work = Task(priority: automatic ? .utility : .userInitiated) {
             do {
                 let route: String
+                var readings = [RouteComparison.Screen]()
                 if requested.isEmpty {
-                    route = try await RouteComparison.shortlistWinner(using: controller, group: group, target: service,
-                                                                       pass: automatic ? monitor.pass : 0)
+                    var preferred: [String] = []
+                    if let scope, choices.count > 8 {
+                        let snapshot = history.ranking(), names = choices
+                        let ranking = Task.detached(priority: .utility) { snapshot.preferred(names, in: scope) }
+                        preferred = await withTaskCancellationHandler { await ranking.value } onCancel: { ranking.cancel() }
+                        try Task.checkCancellation()
+                    }
+                    readings = try await RouteComparison.screen(using: controller, group: group, target: service,
+                                                                 pass: automatic ? monitor.pass : 0, preferred: preferred)
                     try Task.checkCancellation()
+                    guard let best = history.best(readings, in: scope, current: group.selected)
+                    else { throw RouteComparison.Failure.insufficient }
+                    route = best
                     phase = .measuring
                 } else {
                     route = requested
@@ -319,8 +470,34 @@ struct RoutePath: Equatable, Sendable {
                 comparisonPath = path
                 comparison = result
                 verification = nil
+                if let scope, historyScope == scope {
+                    // The paired run replaces its winner's screening score.
+                    // Never train on a failed site shared by both routes.
+                    if result.outcome != .unreachable {
+                        readings.removeAll { $0.name == route }
+                        let a = result.primary, b = result.reference
+                        func entry(_ node: String, _ primary: LatencySeries, _ reference: LatencySeries) -> RouteComparison.Screen {
+                            guard primary.failures == 0, reference.failures == 0,
+                                  let main = primary.median, let check = reference.median else {
+                                return .init(name: node, score: nil)
+                            }
+                            return .init(name: node, score: 2 * main + check)
+                        }
+                        readings.append(entry(group.selected, a.current, b.current))
+                        readings.append(entry(route, a.candidate, b.candidate))
+                        history.observe(readings, in: scope)
+                        history.save()
+                    }
+                    if result.outcome == .trial, history.regression(from: group.selected, to: route, in: scope) {
+                        monitor.declined()
+                        message = "Keeping this node because the alternative had lower transfer speeds."
+                        end()
+                        return
+                    }
+                }
+                let previous = monitor.previous
                 if automatic, monitor.consider(result, started: start) {
-                    await apply(result, controller: controller)
+                    await apply(result, controller: controller, confirming: previous)
                 }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -352,9 +529,12 @@ struct RoutePath: Equatable, Sendable {
     }
 
     private func pathChanged() {
-        stopAfterChange()
+        let resuming = automatic && monitors(managedAPI) && history.intent != nil
+        stopAfterChange(preserveIntent: resuming)
+        resumePath = nil
+        lastResume = nil
         clearResult()
-        message = "Network changed. Run a new comparison."
+        message = resuming ? "Network changed. Waiting for a stable connection." : "Network changed. Run a new comparison."
     }
 
     private func showProgress(_ value: Int) {
@@ -363,7 +543,7 @@ struct RoutePath: Equatable, Sendable {
 
     @discardableResult
     func applyConfirmed() -> Task<Void, Never>? {
-        guard !terminating, !automatic, !busy, let result = comparison, let controller, result.outcome == .trial,
+        guard !terminating, !automaticRequested, !busy, let result = comparison, let controller, result.outcome == .trial,
               result.group == group, result.target == target, candidate.isEmpty || result.candidate == candidate,
               result.isFresh(at: Date()), canMeasure() else { return nil }
         guard let comparisonPath, comparisonPath == readPath() else { pathChanged(); return nil }
@@ -375,22 +555,28 @@ struct RoutePath: Equatable, Sendable {
         return work
     }
 
-    private func apply(_ result: RouteComparison, controller: any RouteController) async {
+    private func apply(_ result: RouteComparison, controller: any RouteController, confirming first: RouteComparison? = nil) async {
         phase = .applying
         do {
             guard let path = comparisonPath else { pathChanged(); return }
-            let change = try await result.apply(using: controller) { [readPath] in readPath() == path }
-            if readPath() != path { stopAfterChange() }
-            monitor.hold()
+            let change = try await result.apply(using: controller, confirming: first) { [readPath] in readPath() == path }
+            let rescue: Bool
+            if case .backup = change { rescue = true } else { rescue = result.outcome == .failover }
+            monitor.hold(rescue: rescue)
             clearResult()
             switch change {
-            case .verified(let confirmed):
+            case .verified, .backup:
                 // Verification already read the complete selector after its last
                 // probe. Preserve that evidence even if the user just turned off.
                 lastSwitch = result
                 groups = groups.map { $0 == result.group ? result.group.selecting(result.candidate) : $0 }
                 if !candidate.isEmpty { candidate = result.group.selected }
-                verification = confirmed
+                if case .verified(let confirmed) = change { verification = confirmed }
+                else { message = "Switched to a verified backup." }
+                if automatic, let group, let profile = managedProfile, monitors(managedAPI) {
+                    history.intent = RouteHistory.Intent(profile: profile, group: group, target: target, candidate: candidate,
+                                                         pauseUntil: Date().addingTimeInterval(monitor.timing.cooldown))
+                }
                 journal.add(.switched)
             case .restored:
                 journal.add(.rolledBack)
@@ -400,8 +586,11 @@ struct RoutePath: Equatable, Sendable {
                 lastSwitch = result
                 groups = []
                 message = "Couldn’t verify the rollback. Check the route in your proxy app."
+                return
             }
+            if readPath() != path { pathChanged() }
         } catch {
+            if let comparisonPath, comparisonPath != readPath() { pathChanged(); return }
             stopAfterChange()
             clearResult()
             if !Task.isCancelled { message = "Comparison expired or group changed. Reload and compare again." }

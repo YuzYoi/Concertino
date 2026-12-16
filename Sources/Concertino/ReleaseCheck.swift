@@ -1,18 +1,26 @@
 import Foundation
 
-/// Public distribution is an explicit release decision. A new local build
-/// number, an accessible GitHub endpoint or a version bump alone cannot opt in.
-struct PublicAppRelease {
-    static let current = PublicAppRelease(info: Bundle.main.infoDictionary ?? [:])
+/// All packages derive the same version from the numeric macOS bundle keys.
+/// Checking GitHub remains an explicit opt-in for a future public version.
+struct AppRelease {
+    static let current = AppRelease(info: Bundle.main.infoDictionary ?? [:])
     let version: String
+    let canCheckForUpdates: Bool
     let notesKey: String?
+    var label: String { "v" + version }
 
     init?(info: [String: Any]) {
-        guard info["ConcertinoPublicUpdates"] as? Bool == true,
-              let version = info["CFBundleShortVersionString"] as? String,
-              let parts = ReleaseCheck.components(version),
-              [0, 1, 0].lexicographicallyPrecedes(parts) else { return nil }
-        self.version = version
+        guard let base = info["CFBundleShortVersionString"] as? String,
+              !base.hasPrefix("v"), let parts = ReleaseCheck.components(base) else { return nil }
+        canCheckForUpdates = info["ConcertinoPublicUpdates"] as? Bool == true &&
+            [0, 1, 0].lexicographicallyPrecedes(parts)
+        if canCheckForUpdates {
+            version = base
+        } else {
+            guard let build = info["CFBundleVersion"] as? String,
+                  let number = Int(build), number > 0, String(number) == build else { return nil }
+            version = base + "-alpha." + build
+        }
         let notes = info["ConcertinoReleaseNotes"] as? [String: String]
         let key = notes?[version]?.trimmingCharacters(in: .whitespacesAndNewlines)
         notesKey = key?.isEmpty == false ? key : nil
@@ -58,7 +66,7 @@ enum ReleaseCheck: Equatable {
     }
 
     static func checkApp() async -> Self {
-        guard let release = PublicAppRelease.current else { return .noPublicRelease }
+        guard let release = AppRelease.current, release.canCheckForUpdates else { return .noPublicRelease }
         return await check(version: release.version, at: endpoint)
     }
 

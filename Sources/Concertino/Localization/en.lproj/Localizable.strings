@@ -635,7 +635,12 @@
 "Auto-switch to a faster route" = "Auto-switch to a faster route";
 "Reload routes" = "Reload routes";
 "Loading routes…" = "Loading routes…";
-"Checks every 5 minutes for all apps in %@. Stops on quit." = "Checks every 5 minutes for all apps in %@. Stops on quit.";
+"Checks all apps in %@. Concertino remembers this choice for its own profiles." = "Checks all apps in %@. Concertino remembers this choice for its own profiles.";
+"Network changed. Waiting for a stable connection." = "Network changed. Waiting for a stable connection.";
+"Keeping this node because the alternative had lower transfer speeds." = "Keeping this node because the alternative had lower transfer speeds.";
+"Switched to a verified backup." = "Switched to a verified backup.";
+"Current node unavailable. Checking backup again." = "Current node unavailable. Checking backup again.";
+"Only the backup reached both sites." = "Only the backup reached both sites.";
 "Next check %@" = "Next check %@";
 "Rechecking at %@" = "Rechecking at %@";
 "Stop and undo" = "Stop and undo";
@@ -644,7 +649,7 @@
 "Completed work" = "Completed work";
 "No completed work in the last 7 days." = "No completed work in the last 7 days.";
 "About" = "About";
-"Version %@" = "Version %@";
+"WhatsNew.0.1.0-alpha.53" = "Auto-switch can now pick a consistently faster node even on low-latency connections. If a node goes offline, Concertino checks a backup on two sites before switching.\n\nLarge groups are tested in rotating batches. Recent reliability and measured download and upload speeds help rank candidates.";
 "Released %@" = "Released %@";
 "Search" = "Search";
 "Waiting for the second check" = "Waiting for the second check";

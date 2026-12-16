@@ -225,6 +225,12 @@ struct ProxyProfile: Codable, Equatable, Identifiable, Sendable {
         id == other.id && nodes == other.nodes && subscription == other.subscription && payload == other.payload
     }
 
+    /// Membership, credentials and the routing mode bound the scope of
+    /// automatic selection. A new profile with identical names is independent.
+    var automaticScope: String {
+        RouteHistory.digest([id.uuidString, mode.rawValue, MihomoFiles.digest(payload)])
+    }
+
     func sameRouting(as other: Self) -> Bool {
         id == other.id && mode == other.mode && selected == other.selected &&
             overrides == other.overrides && rules == other.rules && payload == other.payload

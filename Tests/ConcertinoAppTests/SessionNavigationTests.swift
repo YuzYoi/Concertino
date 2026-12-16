@@ -86,8 +86,8 @@ import SwiftUI
 
         try expect(Route.insights.sectionTitle == "Insights" && Route.profile(.codex).sectionTitle == "Usage"
                    && Route.overview.sectionTitle == "Overview", "Insights inherited the usage heading")
-        try expect(ProductInfo.menuPages == [.about, .licenses, .settings],
-                   "Private builds must keep app update checks and release notes out of the menu")
+        try expect(ProductInfo.menuPages == [.about, .changes, .licenses, .settings],
+                   "Private builds keep What’s New available without enabling app update checks")
         try expect(ProductInfo.about.panelTitle == "About" && ProductInfo.about.rawValue == "About Concertino",
                    "The About panel and application menu have different labels")
         let day = ISO8601DateFormatter().date(from: "2026-12-13T00:00:00Z")!
@@ -122,9 +122,11 @@ import SwiftUI
         store.openProductPage(.licenses)
         let request = store.updateRequest
         store.openProductPage(.updates)
-        store.openProductPage(.changes)
         try expect(store.updateRequest == request && store.productPage == .licenses,
-                   "A stale command cannot open a private release panel or start an update check")
+                   "A stale command cannot start a private app update check")
+        store.openProductPage(.changes)
+        try expect(store.productPage == .changes && store.updateRequest == request,
+                   "Opening What’s New reads the bundled notes without checking for updates")
         store.back()
         try expect(store.trail == savedTrail && store.productPage == nil && store.settingsTab == .layout,
                    "The product menu built a second history or reset Settings")

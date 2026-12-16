@@ -13,9 +13,12 @@ Check what would become visible before changing repository visibility.
 - Keep the app and library together on the default branch `main`. Use the
   root Swift package for both products. All original project materials
   use GPL-3.0-only. Preserve third-party licenses and notices.
-- While private, keep version `0.1.0`. For each new binary, increment
-  `CFBundleVersion` and set `ConcertinoReleaseDate` to the release day at
-  midnight UTC in the same commit. About displays this day in all time zones.
+- While private, keep the base version and existing tag `0.1.0`. For each
+  new binary, increment `CFBundleVersion` and set `ConcertinoReleaseDate`
+  to that day at midnight UTC. About and What’s New show the same
+  `v0.1.0-alpha.N` in every package, where N is the build number.
+  Update `ConcertinoReleaseNotes` and its four localized strings for that
+  exact version in the same commit. Do not create alpha tags.
 - Update the local app first. When it provides the system proxy, use the
   verified temporary listener in `make update-local` and check connectivity
   after the handoff. Verify the running app's build and bundled date before
@@ -27,7 +30,8 @@ Check what would become visible before changing repository visibility.
 - Keep the GitHub release title `v0.1.0`. Describe the current features only.
   Omit changelogs and build numbers. Keep the DMG and source in sync with
   `main`. Track development builds locally and in the Git history.
-- Leave app update checks disabled and What’s New empty while private.
+- Always keep What’s New in the application menu. It uses bundled notes.
+  Leave app update checks disabled while private.
   Enable `ConcertinoPublicUpdates` only after the repository is public
   and the version increases beyond `0.1.0`. Supply a localized notes key
   for that version in `ConcertinoReleaseNotes` when notes are available.

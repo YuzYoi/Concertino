@@ -188,7 +188,7 @@ import ConcertinoCore
     }
 
     private func interruptDiagnostics() {
-        advisor.stopAutomatic()
+        advisor.suspendAutomatic()
         advisor.cancelRead()
         testID = UUID()
         latency?.cancel()
@@ -201,6 +201,8 @@ import ConcertinoCore
         managedPort = await engine.managedPort
         running = api != nil
         liveGroups = (try? await api?.groups()) ?? []
+        advisor.setManagedSocket(running ? files.socket : nil, api: api, profile: running ? current?.automaticScope : nil,
+                                 groupNames: liveGroups.map(\.name))
         revision += 1
         changed(running)
         if running { watch() }
@@ -614,7 +616,7 @@ import ConcertinoCore
             profile.selected[group.name] = name
             next.update(profile)
             if self.running {
-                self.advisor.stopAutomatic()
+                self.advisor.pauseForManualChoice()
                 self.advisor.cancelRead()
                 try await self.engine.choose(name, group: group.name, library: next)
                 self.library = next
@@ -659,7 +661,7 @@ import ConcertinoCore
         return current.nodes.contains(name) ? name : nil
     }
 
-    var automaticGroup: String? { advisor.monitors(api) ? advisor.groupName : nil }
+    var automaticGroup: String? { advisor.monitors(api) ? advisor.groupName : advisor.pendingGroup }
     var acceptsAutomatic: Bool { advisor.acceptsManagedSource }
 
     func automaticSelector(_ group: ProxyGroup?) -> ProxyGroup? {
@@ -674,14 +676,14 @@ import ConcertinoCore
     }
 
     func canStartAutomatic(_ group: ProxyGroup?) -> Bool {
-        running && !locked && !testing && !advisor.busy && !advisor.automatic &&
+        running && !locked && !testing && !advisor.busy && !advisor.automaticRequested &&
             acceptsAutomatic && automaticSelector(group) != nil && api?.isCurrent == true
     }
 
     @discardableResult
     func setAutomatic(_ enabled: Bool, in group: ProxyGroup?) -> Task<Void, Never>? {
         if !enabled {
-            if advisor.monitors(api) { advisor.stopAutomatic() }
+            if automaticGroup != nil { advisor.stopAutomatic() }
             return nil
         }
         guard canStartAutomatic(group), let api, let target = automaticSelector(group) else { return nil }
@@ -830,6 +832,8 @@ import ConcertinoCore
                                   (self.retry[$0.id] ?? .distantPast) < Date()
                           }) {
                     self.refresh(stale.id)
+                } else if let api = self.api {
+                    self.advisor.resumeManagedIfNeeded(api)
                 }
             }
         }

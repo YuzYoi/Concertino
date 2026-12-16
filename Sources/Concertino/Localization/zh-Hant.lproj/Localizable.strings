@@ -635,7 +635,12 @@
 "Auto-switch to a faster route" = "自動切換到更快的線路";
 "Reload routes" = "重新載入線路";
 "Loading routes…" = "正在載入線路…";
-"Checks every 5 minutes for all apps in %@. Stops on quit." = "每 5 分鐘檢測一次，切換對「%@」內所有 App 生效。結束後停止。";
+"Checks all apps in %@. Concertino remembers this choice for its own profiles." = "對使用「%@」的所有 App 生效。Concertino 會為自行管理的設定檔記住此選擇。";
+"Network changed. Waiting for a stable connection." = "網路已變更，正在等候連線穩定。";
+"Keeping this node because the alternative had lower transfer speeds." = "備用節點的傳輸速度較低，已保留目前節點。";
+"Switched to a verified backup." = "已切換至通過驗證的備用節點。";
+"Current node unavailable. Checking backup again." = "目前節點無法使用，正在再次確認備用節點。";
+"Only the backup reached both sites." = "只有備用節點能連上兩個網站。";
 "Next check %@" = "下次檢測 %@";
 "Rechecking at %@" = "%@ 複查";
 "Stop and undo" = "停止並撤銷";
@@ -644,7 +649,7 @@
 "Completed work" = "本週成果";
 "No completed work in the last 7 days." = "近 7 天尚無已完成的工作。";
 "About" = "關於";
-"Version %@" = "版本 %@";
+"WhatsNew.0.1.0-alpha.53" = "低延遲線路也能自動切換到持續更快的節點。目前的節點失去連線時，Concertino 會先透過兩個網站驗證備用節點，再嘗試切換。\n\n節點較多時會輪流分批測試。近期的連線成功率和實測上傳與下載速度也會影響候選節點的排序。";
 "Released %@" = "發布於 %@";
 "Search" = "搜尋";
 "Waiting for the second check" = "等待複核";

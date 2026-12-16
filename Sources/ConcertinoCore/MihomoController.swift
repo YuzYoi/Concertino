@@ -99,6 +99,10 @@ public struct MihomoController: RouteController, Equatable {
         return try Self.catalog(data, global: mode == "global")
     }
 
+    public func routeTraffic(in group: String) async throws -> RouteTraffic {
+        try RouteTraffic(data: await request("/connections"), group: group)
+    }
+
     public enum Delay: Equatable, Sendable {
         case milliseconds(Int), timeout, error
     }

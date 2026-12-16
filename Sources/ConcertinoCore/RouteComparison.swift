@@ -20,17 +20,30 @@ public struct RouteSelector: Hashable, Sendable {
     public let selected: String
     public let routes: [String]
 
-    /// Sample across the list, which is often grouped by region. Do not silently test a whole subscription.
+    /// A bounded batch, with separate slots for exploration and known good routes.
     public var shortlist: [String] { shortlist(pass: 0) }
 
-    // Walk four interleaved lanes on later passes. A long subscription gets
-    // coverage across regions without probing every node on each wake-up.
-    public func shortlist(pass: Int) -> [String] {
+    public func shortlist(pass: Int, preferred: [String] = []) -> [String] {
         let choices = routes.filter { $0 != selected }
-        if choices.count <= 4 { return choices }
-        if pass <= 0 { return (0..<4).map { choices[$0 * (choices.count - 1) / 3] } }
-        let offset = (pass - 1) % choices.count
-        return (0..<4).map { choices[($0 * choices.count / 4 + offset) % choices.count] }
+        let count = choices.count
+        let limit = count <= 8 ? 4 : min(16, max(8, Int(ceil(sqrt(Double(count)) * 2))))
+        if count <= limit { return choices }
+        // Move each lane forward one position per pass. Even if preferences
+        // change every time, all entries get a turn within ceil(count / lanes).
+        let lanes = limit > 4 ? limit - 2 : limit
+        let offset = max(0, pass) % count
+        var batch = (0..<lanes).map { choices[(($0 * count + lanes - 1) / lanes + offset) % count] }
+        if batch.count < limit {
+            for route in preferred.prefix(2) where choices.contains(route) && !batch.contains(route) {
+                batch.append(route)
+            }
+            for index in 0..<count {
+                if batch.count == limit { break }
+                let route = choices[(index + offset + 1) % count]
+                if !batch.contains(route) { batch.append(route) }
+            }
+        }
+        return batch
     }
 
     public func selecting(_ route: String) -> Self {
@@ -46,7 +59,7 @@ public protocol RouteController: Sendable {
 
 public struct RouteComparison: Sendable {
     public enum Outcome: Equatable, Sendable {
-        case incomplete, unreachable, similar, keep, variable, referenceSlower, trial
+        case incomplete, unreachable, similar, keep, variable, referenceSlower, trial, failover
     }
 
     public struct Round: Sendable {
@@ -115,12 +128,15 @@ public struct RouteComparison: Sendable {
     }
 
     private static func threshold(for baseline: Int) -> Int {
-        max(50, Int(ceil(Double(baseline) * 0.20)))
+        max(12, (baseline + 4) / 5)
     }
 
     public var outcome: Outcome {
         let main = primary, check = reference
         if main.sharedFailure || check.sharedFailure { return .unreachable }
+        // A missing time is never a very large delay. Only a complete
+        // asymmetric outage on BOTH sites can bypass the latency comparison.
+        if Self.outage(rounds) && Self.outage(referenceRounds) { return .failover }
         guard main.complete, check.complete, let before = main.current.median, let after = main.candidate.median,
               let paired = main.gain, let noise = main.noise, let baseline = check.current.median,
               let control = check.candidate.median, let controlGain = check.gain else { return .incomplete }
@@ -131,10 +147,16 @@ public struct RouteComparison: Sendable {
         // seven of the nine pairs to clear at least half the target gain.
         guard main.wins >= 8, (main.lowerQuartile ?? 0) * 2 >= threshold, paired >= noise * 3,
               !main.tailWorse, sustainedGain(threshold) else { return .variable }
-        let tolerance = max(30, baseline / 5)
+        let tolerance = max(15, baseline / 5)
         guard max(control - baseline, -controlGain) < tolerance,
               let floor = check.lowerQuartile, floor > -tolerance, !check.tailWorse else { return .referenceSlower }
         return .trial
+    }
+
+    private static func outage(_ pairs: [Round]) -> Bool {
+        pairs.count >= 2 && pairs.allSatisfy {
+            $0.current == nil && (1...3500).contains($0.candidate ?? 0)
+        }
     }
 
     // Do not let a burst of fast samples hide a reversal at the beginning,
@@ -153,8 +175,9 @@ public struct RouteComparison: Sendable {
     /// upper quartile with the original's lower quartile across both windows.
     /// A step change in the whole link requires a new baseline.
     public func confirms(_ first: Self) -> Bool {
-        guard first.group == group, first.candidate == candidate, first.target == target,
-              first.outcome == .trial, outcome == .trial else { return false }
+        guard first.group == group, first.candidate == candidate, first.target == target else { return false }
+        if outcome == .failover { return first.outcome == .failover }
+        guard first.outcome == .trial, outcome == .trial else { return false }
         let a = first.primary, b = primary
         let lower = (Self.primaryCount - 1) / 4
         let upper = Self.primaryCount - 1 - lower
@@ -169,39 +192,63 @@ public struct RouteComparison: Sendable {
 
     public enum Failure: Error { case changed, insufficient, notConfirmed }
 
-    /// Screen at most four alternatives. These readings are discarded before confirmation
-    /// so a lucky result cannot qualify the winner for a switch.
+    public struct Screen: Equatable, Sendable {
+        public let name: String
+        /// Lower is better. Nil is a failed probe, never a cancelled probe.
+        public let score: Int?
+        public init(name: String, score: Int?) { self.name = name; self.score = score }
+    }
+
+    /// A caller that does not have historical scores can use live readings only.
     public static func shortlistWinner(using controller: any RouteController, group: RouteSelector,
                                        target: RouteTarget, pass: Int = 0) async throws -> String {
-        guard try await controller.selectors().contains(group) else { throw Failure.changed }
         let candidates = group.shortlist(pass: pass)
-        guard candidates.count > 1 else {
+        if candidates.count <= 1 {
+            guard try await controller.selectors().contains(group) else { throw Failure.changed }
             guard let only = candidates.first else { throw Failure.insufficient }
             return only
         }
-        let start = ContinuousClock.now
-        var best: (name: String, score: Int)?
-        for offset in stride(from: 0, to: candidates.count, by: 2) {
-            try Task.checkCancellation()
-            guard start.duration(to: .now) < .seconds(12) else { throw Failure.insufficient }
-            let first = candidates[offset]
-            let second = offset + 1 < candidates.count ? candidates[offset + 1] : nil
-            @Sendable func score(_ route: String?) async -> Int? {
-                guard let route, !Task.isCancelled, let a = await controller.delay(route: route, target: target),
-                      !Task.isCancelled, let b = await controller.delay(route: route, target: target.reference),
-                      !Task.isCancelled, let c = await controller.delay(route: route, target: target),
-                      [a,b,c].allSatisfy({ (1...3500).contains($0) }) else { return nil }
-                return 2 * max(a, c) + b
-            }
-            async let a = score(first)
-            async let b = score(second)
-            for (name, value) in [(first, await a), (second, await b)] {
-                if let name, let value, value < (best?.score ?? Int.max) { best = (name, value) }
-            }
-        }
-        try Task.checkCancellation()
-        guard let best, start.duration(to: .now) < .seconds(12) else { throw Failure.insufficient }
+        let batch = try await screen(using: controller, group: group, target: target, pass: pass, preferred: [])
+        guard let best = batch.min(by: { ($0.score ?? .max) < ($1.score ?? .max) }),
+              best.score != nil else { throw Failure.insufficient }
         return best.name
+    }
+
+    /// Screen four routes concurrently at most, then compare the winner with
+    /// new samples. Keep completed results if a slow batch exhausts the budget.
+    public static func screen(using controller: any RouteController, group: RouteSelector,
+                              target: RouteTarget, pass: Int, preferred: [String]) async throws -> [Screen] {
+        guard try await controller.selectors().contains(group) else { throw Failure.changed }
+        let candidates = group.shortlist(pass: pass, preferred: preferred)
+        let start = ContinuousClock.now
+        @Sendable func probe(_ name: String) async -> Screen {
+            guard !Task.isCancelled, let a = await controller.delay(route: name, target: target),
+                  !Task.isCancelled, let b = await controller.delay(route: name, target: target.reference),
+                  !Task.isCancelled, let c = await controller.delay(route: name, target: target),
+                  [a, b, c].allSatisfy({ (1...3500).contains($0) }) else { return Screen(name: name, score: nil) }
+            return Screen(name: name, score: 2 * max(a, c) + b)
+        }
+        return try await withThrowingTaskGroup(of: (Int, Screen).self) { tasks in
+            var next = 0
+            var results = Array<Screen?>(repeating: nil, count: candidates.count)
+            while next < min(4, candidates.count) {
+                let i = next
+                tasks.addTask { (i, await probe(candidates[i])) }
+                next += 1
+            }
+            while let (index, result) = try await tasks.next() {
+                try Task.checkCancellation()
+                guard start.duration(to: .now) < .seconds(12) else { tasks.cancelAll(); break }
+                results[index] = result
+                if next < candidates.count {
+                    let i = next
+                    tasks.addTask { (i, await probe(candidates[i])) }
+                    next += 1
+                }
+            }
+            try Task.checkCancellation()
+            return results.compactMap { $0 }
+        }
     }
 
     public static func measure(using controller: any RouteController, group: RouteSelector, candidate: String,
@@ -225,7 +272,12 @@ public struct RouteComparison: Sendable {
             if control { references.append(pair) } else { pairs.append(pair) }
             await progress(index + 1)
             let series = control ? references : pairs
-            if series.count >= 2 && series.suffix(2).allSatisfy({ $0.current == nil || $0.candidate == nil }) { break }
+            if series.count >= 2 && series.suffix(2).allSatisfy({ $0.current == nil || $0.candidate == nil }) {
+                // The first three probes visit reference, primary, primary.
+                // Allow the fourth to distinguish a dead route from a bad site.
+                if index == 2 && (Self.outage(pairs) || Self.outage(pairs.map(\.reversed))) { continue }
+                break
+            }
         }
         guard try await controller.selectors().contains(group) else { throw Failure.changed }
         try Task.checkCancellation()
@@ -233,25 +285,51 @@ public struct RouteComparison: Sendable {
                     rounds: pairs, referenceRounds: references)
     }
 
-    public enum Change: Sendable { case verified(RouteComparison), restored, uncertain }
+    public enum Change: Sendable { case verified(RouteComparison), backup, restored, uncertain }
+
+    private func reachable(_ route: String, using controller: any RouteController) async -> Bool {
+        for site in [target, target.reference] {
+            guard let ms = await controller.delay(route: route, target: site), (1...3500).contains(ms) else { return false }
+        }
+        return true
+    }
 
     /// Invoked for a confirmed comparison or a corroborated automatic decision.
-    /// Once the write begins,
-    /// UI cancellation must not interrupt verification and restoration.
-    public func apply(using controller: any RouteController,
+    /// Once the write begins, UI cancellation must not interrupt verification and restoration.
+    public func apply(using controller: any RouteController, confirming first: Self? = nil,
                       stillValid: @escaping @Sendable () -> Bool = { true }) async throws -> Change {
-        guard outcome == .trial, isFresh(at: Date()) else { throw Failure.insufficient }
+        let emergency = outcome == .failover
+        guard emergency || outcome == .trial, isFresh(at: Date()) else { throw Failure.insufficient }
+        if emergency {
+            guard let first, first.measuredAt < measuredAt, first.isFresh(at: Date()), confirms(first)
+            else { throw Failure.notConfirmed }
+        }
         guard try await controller.selectors().contains(group), isFresh(at: Date()) else { throw Failure.changed }
         try Task.checkCancellation()
         return try await Task.detached(priority: .userInitiated) { () throws -> Change in
             guard stillValid(), isFresh(at: Date()) else { throw Failure.changed }
             let changed = group.selecting(candidate)
+            if emergency {
+                // A timed-out PUT may have succeeded. Verify the selection and
+                // the backup directly, without waiting on another dead route.
+                try? await controller.select(candidate, in: group.name)
+                guard let catalog = try? await controller.selectors() else { return .uncertain }
+                if catalog.contains(group) { return .restored }
+                guard catalog.contains(changed) else { return .uncertain }
+                if await reachable(candidate, using: controller), await reachable(candidate, using: controller),
+                   stillValid(), (try? await controller.selectors().contains(changed)) == true { return .backup }
+                // Never intentionally send traffic back to a still-dead node.
+                guard await reachable(group.selected, using: controller) else { return .uncertain }
+                do { try await restore(using: controller); return .restored }
+                catch { return .uncertain }
+            }
             do {
                 try await controller.select(candidate, in: group.name)
                 let verification = try await Self.measure(using: controller, group: changed, candidate: group.selected,
                                                           target: target)
                 let check = Self(group: group, candidate: candidate, target: target, measuredAt: verification.measuredAt,
                                  rounds: verification.rounds.map(\.reversed), referenceRounds: verification.referenceRounds.map(\.reversed))
+                if stillValid(), check.outcome == .failover { return .backup }
                 if stillValid(), check.confirms(self) { return .verified(check) }
             } catch {
                 // A timed-out write can still have reached the controller.
