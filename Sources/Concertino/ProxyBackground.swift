@@ -13,7 +13,10 @@ enum ProxyBackground {
     typealias Action = BackgroundProxyChange.Action
     typealias Result = BackgroundProxyChange.Result
     static let label = "io.github.idealstarry.concertino.proxy"
-    enum Item: CaseIterable {
+    private static let registrationLock = NSLock()
+    private static let verifiedAgentKey = "verifiedProxyAgentSignature"
+
+    enum Item: CaseIterable, Sendable {
         case login, proxy
         var service: SMAppService {
             self == .login ? .mainApp : .agent(plistName: label + ".plist")
@@ -21,14 +24,66 @@ enum ProxyBackground {
         var status: SMAppService.Status { service.status }
 
         func set(_ enabled: Bool) throws {
-            let registration = service
-            if enabled {
-                if registration.status == .notRegistered || registration.status == .notFound {
+            try registrationLock.withLock {
+                let registration = service
+                if enabled {
+                    guard registration.status == .notRegistered || registration.status == .notFound else { return }
                     try registration.register()
+                } else {
+                    guard registration.status == .enabled || registration.status == .requiresApproval else { return }
+                    try registration.unregister()
                 }
-            } else if registration.status == .enabled || registration.status == .requiresApproval {
-                try registration.unregister()
+                if self == .proxy { UserDefaults.standard.removeObject(forKey: verifiedAgentKey) }
             }
+        }
+    }
+
+    /// A bundle upgrade can leave an enabled job pinned to the previous
+    /// executable. Only rebind a previously working, still-approved agent
+    /// across a signature change, or on explicit installation. Never replay
+    /// a settings write or change the independent login item here.
+    struct AgentCheck {
+        let status: () -> SMAppService.Status
+        let ping: () -> Bool
+        let unregister: () throws -> Void
+        let register: () throws -> Void
+
+        func connect(previous: String?, current: String, installing: Bool) -> Bool {
+            guard status() == .enabled else { return false }
+            if ping() { return status() == .enabled }
+            guard installing || (previous != nil && previous != current), status() == .enabled else { return false }
+            // A cold launch or transient XPC interruption can miss one reply.
+            if ping() { return status() == .enabled }
+            guard status() == .enabled else { return false }
+            do {
+                try unregister()
+                let state = status()
+                guard state == .notRegistered || state == .notFound else { return false }
+                try register()
+                return status() == .enabled && ping() && status() == .enabled
+            } catch { return false }
+        }
+    }
+
+    static func checkForUpdate() {
+        guard consoleUser, let signature = requirement,
+              UserDefaults.standard.string(forKey: verifiedAgentKey) != signature else { return }
+        _ = connect()
+    }
+
+    /// Called off the main thread. Serialize login resumption, the settings
+    /// toggle and launch checks so that only one check can replace a job.
+    static func connect(installing: Bool = false) -> Bool {
+        registrationLock.withLock {
+            guard consoleUser, let signature = requirement else { return false }
+            let defaults = UserDefaults.standard
+            let previous = defaults.string(forKey: verifiedAgentKey)
+            let agent = AgentCheck(status: { Item.proxy.status }, ping: { request(.ping) == .success },
+                                   unregister: { try Item.proxy.service.unregister() },
+                                   register: { try Item.proxy.service.register() })
+            guard agent.connect(previous: previous, current: signature, installing: installing) else { return false }
+            if previous != signature { defaults.set(signature, forKey: verifiedAgentKey) }
+            return true
         }
     }
 
@@ -131,8 +186,8 @@ enum ProxyBackground {
             }
         }
         print("Signed", requirement != nil, "console", consoleUser)
+        let connected = install ? connect(installing: true) : request(.ping) == .success
         for item in Item.allCases { print(item, item.status.rawValue) }
-        let connected = request(.ping) == .success
         print("Proxy agent connected", connected)
         if install, connected, let record = try? SystemProxy.receipt(.shared),
            BackgroundProxyChange.eligible(record), let live = SCDynamicStoreCopyProxies(nil) as? [String: Any],

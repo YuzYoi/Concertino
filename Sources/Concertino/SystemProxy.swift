@@ -136,7 +136,7 @@ struct SystemProxy {
                   let prior = try? PropertyListDecoder().decode(Receipt.self, from: saved),
                   prior.sameSettings(as: record) else { return false }
         }
-        guard BackgroundProxyChange.eligible(record), ProxyBackground.request(.ping) == .success else { return false }
+        guard BackgroundProxyChange.eligible(record), ProxyBackground.connect() else { return false }
         guard primary() == service, try receipt(files) == nil else { throw ProxyFailure.changed }
         try files.write(PropertyListEncoder().encode(record), to: files.receipt)
         switch ProxyBackground.request(.enable, record: record) {
@@ -299,7 +299,7 @@ struct SystemProxy {
                 return
             }
             if files.root.standardizedFileURL == MihomoFiles.shared.root.standardizedFileURL,
-               BackgroundProxyChange.eligible(record), ProxyBackground.request(.ping) == .success {
+               BackgroundProxyChange.eligible(record), ProxyBackground.connect() {
                 switch ProxyBackground.request(.disable, record: record) {
                 case .success:
                     try remove(record, from: files)

@@ -1,4 +1,5 @@
 import Foundation
+import ServiceManagement
 #if !CONCERTINO_PORTABLE_TEST
 @testable import Concertino
 #endif
@@ -57,7 +58,54 @@ enum ProxyBackgroundChecks {
         }
     }
 
+    /// Simulate stale launchd state after replacing an ad-hoc signed app.
+    /// No real registration or system proxy change is performed here.
+    private static func upgrades() throws {
+        typealias State = SMAppService.Status
+        func check(_ replies: [Bool], previous: String? = "older", installing: Bool = false,
+                   initial: State = .enabled, revokedAt: Int? = nil, removed: State = .notRegistered,
+                   registered: State = .enabled, failure: String? = nil,
+                   expected: Bool, calls expectedCalls: String) throws {
+            var state = initial, calls = "", replies = replies
+            let test = ProxyBackground.AgentCheck(status: { state }, ping: {
+                calls += "p"
+                if calls.count == revokedAt { state = .requiresApproval }
+                return replies.isEmpty ? false : replies.removeFirst()
+            }, unregister: {
+                calls += "-"
+                if failure == "-" { throw ProxyFailure.authorization }
+                state = removed
+            }, register: {
+                calls += "+"
+                if failure == "+" { throw ProxyFailure.authorization }
+                state = registered
+            })
+            let connected = test.connect(previous: previous, current: "current", installing: installing)
+            try expect(connected == expected && calls == expectedCalls, "Unexpected agent refresh \(calls), \(connected)")
+        }
+        for status: State in [.notFound, .notRegistered, .requiresApproval] {
+            try check([], initial: status, expected: false, calls: "")
+            try check([], installing: true, initial: status, expected: false, calls: "")
+        }
+        try check([true], previous: nil, expected: true, calls: "p")
+        try check([false], previous: nil, expected: false, calls: "p")
+        try check([false], previous: "current", expected: false, calls: "p")
+        try check([true], expected: true, calls: "p")
+        try check([false, true], expected: true, calls: "pp")
+        try check([false, false, true], expected: true, calls: "pp-+p")
+        try check([false, false, true], previous: nil, installing: true, expected: true, calls: "pp-+p")
+        try check([false, false], revokedAt: 1, expected: false, calls: "p")
+        try check([false, false], revokedAt: 2, expected: false, calls: "pp")
+        try check([false, false], removed: .requiresApproval, expected: false, calls: "pp-")
+        try check([false, false], registered: .requiresApproval, expected: false, calls: "pp-+")
+        try check([false, false], failure: "-", expected: false, calls: "pp-")
+        try check([false, false], failure: "+", expected: false, calls: "pp-+")
+        try check([false, false, false], expected: false, calls: "pp-+p")
+        try check([false, false, true], revokedAt: 5, expected: false, calls: "pp-+p")
+    }
+
     static func run(profile: ProxyProfile) throws {
+        try upgrades()
         typealias Change = BackgroundProxyChange
         let adapter = Adapter(), port = adapter.port, service = adapter.service
         let record = try adapter.capture()

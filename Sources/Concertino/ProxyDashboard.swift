@@ -491,7 +491,7 @@ struct ProxySettingsButton: View {
             guard !checkingService, agentStatus == .enabled else { return }
             checkingService = true
             Task {
-                let ok = await Task.detached { ProxyBackground.request(.ping) == .success }.value
+                let ok = await Task.detached { ProxyBackground.connect() }.value
                 agentStatus = ProxyBackground.Item.proxy.status
                 connected = ok && agentStatus == .enabled
                 checkingService = false
@@ -504,10 +504,14 @@ struct ProxySettingsButton: View {
                 status == .enabled || status == .requiresApproval
             }, set: { enabled in
                 serviceError = false
-                do { try item.set(enabled) }
-                catch { serviceError = true }
-                refreshService()
-                if item == .proxy && agentStatus != .enabled && !proxy.legacyHandoff { resume = false }
+                checkingService = true
+                Task {
+                    do { try await Task.detached { try item.set(enabled) }.value }
+                    catch { serviceError = true }
+                    checkingService = false
+                    refreshService()
+                    if item == .proxy && agentStatus != .enabled && !proxy.legacyHandoff { resume = false }
+                }
             }))
             .toggleStyle(AppSwitchStyle(labeled: true))
             .disabled(checkingService || proxy.locked)
