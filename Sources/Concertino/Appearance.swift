@@ -78,6 +78,7 @@ struct SettingsView: View {
                 LayoutSettings(layout: store.layout(hasServers: hasServers))
                 Button(lang.text("Reset layout")) { store.workspace.resetLayout() }
                     .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
         case .sources: SourceSettings(compact: compact)
         }

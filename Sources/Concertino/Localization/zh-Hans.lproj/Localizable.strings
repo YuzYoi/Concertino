@@ -503,7 +503,7 @@
 "Checking IPv4, IPv6 and response times during transfers…" = "正在检查 IPv4、IPv6 和传输时的响应速度…";
 "Choose a manual Mihomo group with at least two proxy nodes." = "未找到可用的手动策略组。请选择至少有两个节点、且当前选中具体节点的 Mihomo 组。";
 "Compare" = "比较";
-"Compare routes" = "线路对比";
+"Compare routes" = "对比线路";
 "Compare two nodes in a manual Mihomo group. Comparing alone keeps the current route." = "在 Mihomo 手动策略组中选两个节点。只比较不会切换线路。";
 "Compare with" = "候选线路";
 "Comparison expired or group changed. Reload and compare again." = "结果已过期或策略组已变更，请重新载入线路再比较。";
@@ -816,3 +816,14 @@
 "Error" = "错误";
 "Resume system proxy on port %@" = "启动时接管系统代理端口 %@";
 "Only on this network. TUN stays off at launch." = "仅用于当前网络。启动时不会开启 TUN。";
+"Network changed. Run a new comparison." = "网络已变化，请重新对比线路。";
+"Check the network connection and try again." = "请检查网络连接后重试。";
+"Auto-switch" = "自动切换";
+"Use Automatic for app traffic in Data sources." = "请在「数据源」中将「应用流量」设为「自动」。";
+"Verifying update…" = "正在验证更新…";
+"Mihomo v%@ is available. Tested versions come with Concertino." = "Mihomo 已发布 v%@。通过验证后，Concertino 会提供这个版本。";
+"Install official build %@" = "安装官方版 %@";
+"Install and restart" = "安装并重启";
+"Concertino will test the new core before restarting. Connections may pause briefly. If verification fails, the current core will be restored." = "Concertino 会先测试新内核。重启时连接可能短暂中断，验证失败会自动恢复当前内核。";
+"The new core failed verification. The previous core is running." = "新内核未通过验证，已恢复原内核。";
+"The new core could not reach the test sites. Your running core is unchanged." = "新内核无法访问测试站点。当前内核仍在运行。";

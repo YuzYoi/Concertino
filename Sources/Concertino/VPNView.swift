@@ -103,16 +103,8 @@ struct NetworkVPNView: View {
 
     @ViewBuilder private var diagnostics: some View {
         if preferences.source != .system {
-            RouteAdvisorView(advisor: advisor, preferences: preferences)
-                .disabled(proxy.busy)
-                .onDisappear { advisor.cancelRead() }
-                .onChange(of: visible) { _, active in if !active { advisor.cancelRead() } }
-            Divider().padding(.vertical, 14)
-        }
-        VStack(alignment: .leading, spacing: 0) {
-            VPNSourcePicker()
-            if preferences.source != .system {
-                Divider().padding(.vertical, 14)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(lang.text("App traffic")).font(AppTypography.sectionTitle)
                 if let routes, !routes.isEmpty {
                     ActiveVPNCard(nodes: routes)
                 } else if checking {
@@ -124,7 +116,16 @@ struct NetworkVPNView: View {
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Divider().padding(.vertical, 14)
+            if !(store.managed && preferences.source == .automatic && proxy.current?.mode == .direct) {
+                Divider().padding(.vertical, 12)
+                RouteAdvisorView(advisor: advisor, preferences: preferences)
+                    .disabled(proxy.busy || proxy.testing)
+                    .onDisappear { advisor.cancelRead() }
+                    .onChange(of: visible) { _, active in if !active { advisor.cancelRead() } }
+            }
+        }
+        if preferences.source == .system || status?.connected?.isEmpty == false {
+            if preferences.source != .system { Divider().padding(.vertical, 12) }
             statusRow("System VPN", status?.vpnLabel(in: lang))
                 .help(lang.text("macOS may omit app-managed tunnels."))
         }
@@ -171,50 +172,39 @@ private struct ActiveVPNCard: View {
     let nodes: [VPNRoute]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                CardIcon(kind: .vpn, color: AppPalette.ocean)
-                Text(lang.text("Proxy routes")).font(AppTypography.sectionTitle).lineLimit(1)
-                SummaryLabel(
-                    text: lang.text("%@ active", lang.number(nodes.count)),
-                    dot: AppPalette.emerald
-                )
-                Spacer(minLength: 0)
-            }
-            VStack(spacing: 8) {
-                ForEach(nodes) { node in
-                    VStack(alignment: .leading, spacing: 7) {
-                        HStack(spacing: 8) {
-                            Circle().fill(AppPalette.emerald).frame(width: 6, height: 6)
-                            Text(verbatim: node.name)
-                                .font(.callout).foregroundStyle(.primary).lineLimit(1)
-                            Spacer(minLength: 8)
-                            HStack(spacing: 10) {
-                                Text(verbatim: "↓ " + VPSByteRate.formatted(node.download, locale: lang.locale))
-                                    .foregroundStyle(TransferColor(direction: .download))
-                                Text(verbatim: "↑ " + VPSByteRate.formatted(node.upload, locale: lang.locale))
-                                    .foregroundStyle(TransferColor(direction: .upload))
-                            }
-                            .font(.caption.monospacedDigit())
+        VStack(spacing: 8) {
+            ForEach(nodes) { node in
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(spacing: 8) {
+                        Circle().fill(AppPalette.emerald).frame(width: 6, height: 6)
+                        Text(verbatim: node.name)
+                            .font(.callout).foregroundStyle(.primary).lineLimit(1)
+                        Spacer(minLength: 8)
+                        HStack(spacing: 10) {
+                            Text(verbatim: "↓ " + VPSByteRate.formatted(node.download, locale: lang.locale))
+                                .foregroundStyle(TransferColor(direction: .download))
+                            Text(verbatim: "↑ " + VPSByteRate.formatted(node.upload, locale: lang.locale))
+                                .foregroundStyle(TransferColor(direction: .upload))
                         }
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 14) {
-                                ForEach(node.apps) { app in
-                                    let appName = FileManager.default.displayName(atPath: app.bundlePath)
-                                        .replacingOccurrences(of: ".app", with: "")
-                                    HStack(spacing: 5) {
-                                        Image(nsImage: NSWorkspace.shared.icon(forFile: app.bundlePath))
-                                            .resizable().frame(width: 14, height: 14)
-                                        Text(verbatim: appName).font(.caption2).lineLimit(1)
-                                    }
-                                    .padding(.vertical, 2)
+                        .font(.caption.monospacedDigit())
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 14) {
+                            ForEach(node.apps) { app in
+                                let appName = FileManager.default.displayName(atPath: app.bundlePath)
+                                    .replacingOccurrences(of: ".app", with: "")
+                                HStack(spacing: 5) {
+                                    Image(nsImage: NSWorkspace.shared.icon(forFile: app.bundlePath))
+                                        .resizable().frame(width: 14, height: 14)
+                                    Text(verbatim: appName).font(.caption2).lineLimit(1)
                                 }
+                                .padding(.vertical, 2)
                             }
                         }
                     }
-                    .padding(10)
-                    .background(Surface.innerTile, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
+                .padding(10)
+                .background(Surface.innerTile, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
         }
     }

@@ -14,7 +14,6 @@ import Darwin
         let files = MihomoFiles(root: folder)
         defer { try? FileManager.default.removeItem(at: folder) }
         try profiles()
-        try menuNodeTitles()
         try usage()
         try hiddenGroups(files)
         try system()
@@ -23,6 +22,7 @@ import Darwin
         try await latency()
         try tunnel(files)
         try socketRecovery(files)
+        try updateGuards(MihomoFiles(root: folder.appendingPathComponent("updates", isDirectory: true)))
         try await menu(files)
     }
 
@@ -47,17 +47,6 @@ import Darwin
             ] as [String: Any]
         }
         return try ProxyProfile(imported: JSONSerialization.data(withJSONObject: value), name: name)
-    }
-
-    private static func menuNodeTitles() throws {
-        let japanese = MenuNodeTitle("日本 | AnyTLS")
-        let mixed = MenuNodeTitle("Tokyo 01｜VLESS")
-        try expect(japanese.name == "日本" && japanese.transport == "AnyTLS" && japanese.label == "日本  AnyTLS" &&
-                   mixed.name == "Tokyo 01" && mixed.transport == "VLESS", "Separate transport from the node title")
-        for raw in ["A | B", "Tokyo | 01 | VLESS", "Hong Kong · 02", "日本 |", " | AnyTLS", " | ", ""] {
-            let title = MenuNodeTitle(raw)
-            try expect(title.name == raw && title.transport == nil, "Keep ambiguous or custom names verbatim")
-        }
     }
 
     private static func profiles() throws {
@@ -231,6 +220,20 @@ import Darwin
                    disabled?["ExceptionsList"] as? [String] == ["localhost"] &&
                    SystemProxy.disablingOwned(config, port: 8081) == nil,
                    "Removing a standalone listener affects only the endpoints that still reference it")
+        let id = UUID().uuidString
+        var held = ExistingProxy(service: id, port: 7897, resume: true)
+        let on = SystemProxy.applying(to: [:], port: 7897)
+        guard let released = SystemProxy.disablingOwned(on, port: 7897) else { throw AppCheckFailure("Standalone release") }
+        try expect(!held.canResume(released, on: id), "Do not reactivate settings disabled by someone else")
+        held.released = true
+        try expect(held.canResume(released, on: id) && !held.canResume(released, on: UUID().uuidString)
+                   && !held.canResume(on, on: id), "Resume only the exact service and disabled settings we saved")
+        for (key, value) in [("ProxyAutoConfigEnable", 1 as Any), ("ProxyAutoDiscoveryEnable", 1),
+                             ("HTTPPort", 8899), ("SOCKSProxy", "localhost"), ("HTTPSEnable", 1)] {
+            var edited = released
+            edited[key] = value
+            try expect(!held.canResume(edited, on: id), "Respect edits made while Concertino was closed")
+        }
         for invalid in [0, 53, 17897, 65536] {
             do {
                 _ = try profile.render(port: 17897, socket: "/tmp/private.sock", extraPort: invalid)
@@ -349,6 +352,50 @@ import Darwin
                    "A regular file is never a stale socket")
     }
 
+    private static func updateGuards(_ files: MihomoFiles) throws {
+        let first = try files.reserveUpdate()
+        do {
+            let second = try files.reserveUpdate()
+            close(second)
+            throw AppCheckFailure("Two writers acquired the update lock")
+        } catch ProxyFailure.changed {}
+        close(first)
+        let lock = try files.reserveUpdate()
+        defer { close(lock) }
+        let original = Data("local test file".utf8)
+        try files.write(original, to: files.binary, mode: 0o700)
+        let test = MihomoFiles(root: files.root.appendingPathComponent("trial"))
+        try test.write(Data("unrecognized".utf8), to: test.binary, mode: 0o700)
+        try expect(MihomoFiles.digest(Data("abc".utf8)) ==
+                   "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" &&
+                   MihomoFiles.fingerprint(files.binary) == nil &&
+                   MihomoFiles.allowed.contains(MihomoFiles.official),
+                   "Only hashes compiled into this app can authorize a core")
+        do {
+            try files.beginUpdate(test, replacing: MihomoFiles.digest(original))
+            throw AppCheckFailure("An unapproved file must not replace the running core")
+        } catch ProxyFailure.binary {}
+        try expect(try Data(contentsOf: files.binary) == original && !FileManager.default.fileExists(atPath: files.pending.path),
+                   "A rejected trial must leave the original file and recovery state alone")
+        try files.write(Data("invalid backup".utf8), to: files.pending, mode: 0o700)
+        do {
+            try files.recoverPendingUpdate()
+            throw AppCheckFailure("Do not restore untrusted executables after an interrupted update")
+        } catch ProxyFailure.binary {}
+        do {
+            try files.finishUpdate()
+            throw AppCheckFailure("An invalid core cannot overwrite the known good backup")
+        } catch ProxyFailure.save {}
+        try expect(try Data(contentsOf: files.binary) == original && !FileManager.default.fileExists(atPath: files.previous.path),
+                   "Rejected recovery must preserve on-disk state")
+        try FileManager.default.removeItem(at: files.pending)
+        try FileManager.default.createSymbolicLink(at: files.pending, withDestinationURL: files.binary)
+        do {
+            try files.recoverPendingUpdate()
+            throw AppCheckFailure("Do not restore a symbolic link")
+        } catch ProxyFailure.binary {}
+    }
+
     private static func menu(_ files: MihomoFiles) async throws {
         let suite = "io.github.idealstarry.concertino.network." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
@@ -399,6 +446,11 @@ import Darwin
         try expect(proxy.failure == .changed && proxy.choice(group) == "Alpha", "A stale menu must not change selection")
         proxy.clearFailure()
 
+        try expect(proxy.automaticSelector(group) == group && !proxy.canStartAutomatic(group) &&
+                   proxy.setAutomatic(true, in: group) == nil && proxy.automaticGroup == nil,
+                   "Never start or update a stopped core from the Auto-switch row")
+        try expect(proxy.automaticSelector(proxy.selector(named: "Linked")) == nil,
+                   "A one-option wrapper must not be eligible for automatic switching")
         var destinations: [NetworkTab] = []
         let menu = UsageMenu(store: store, network: proxy) { destinations.append(store.networkTab) }
         var codex = Profile()
@@ -409,15 +461,19 @@ import Darwin
         guard visible.count == 5, visible[1].isSeparatorItem, visible[3].isSeparatorItem,
               let card = visible[2].view as? NSHostingView<MenuNetworkCard>,
               visible[4].view is NSHostingView<MenuFooter> else { throw AppCheckFailure("Missing in-menu controls") }
-        try expect(card.frame.width == MenuQuotaGroup.width && card.frame.height == card.rootView.height &&
+        try expect(card.frame.width == 272 && card.frame.height == 143 && card.frame.height == card.rootView.height &&
                    visible[2].submenu == nil, "Network is an in-place panel between quotas and the footer")
-        try expect(menu.usesControlsPopover, "Avoid presenting a second NSMenu while the status menu is tracking")
+        try expect(menu.usesControlsPanel, "Avoid presenting a second NSMenu while the status menu is tracking")
+        let raw = ["日本 | AnyTLS", "Tokyo 01｜VLESS", "A | B", "Tokyo | 01 | VLESS", "🇭🇰 Hong Kong · 02", "日本 |"]
+        let options = card.rootView.nodeMenu(ProxyGroup(name: "Routes", type: "select", proxies: raw))
+        try expect(options.items.filter { $0.representedObject is String }.map(\.title) == raw,
+                   "Preserve user names and punctuation in every dropdown option")
         let content = UsageMenuContent(menu: popup)
-        let rows = content.subviews.map(\.frame)
+        let rows = content.rows.map(\.frame)
         let separated = zip(rows, rows.dropFirst()).allSatisfy { $0.maxY <= $1.minY }
         try expect(rows.count == 5 && separated && rows[2].height == card.frame.height &&
                    rows.last!.maxY <= content.bounds.height && card.superview?.frame == rows[2],
-                   "A separate popover row keeps the footer from intercepting profile and node clicks")
+                   "A separate menu row keeps the footer from intercepting profile and node clicks")
         store.networkTab = .vps
         menu.track(popup) {
             card.rootView.command(.open(.proxy))
@@ -476,7 +532,7 @@ import Darwin
                    "A new subscription address cannot inherit another account's balance")
         store.workspace.showNetworkMenu = false
         let remaining = menu.makeMenu().items.filter { !$0.isHidden }
-        try expect(!menu.usesControlsPopover && remaining.count == 3 && remaining[2].view is NSHostingView<MenuFooter> &&
+        try expect(!menu.usesControlsPanel && remaining.count == 3 && remaining[2].view is NSHostingView<MenuFooter> &&
                    !WorkspacePreferences.load(from: defaults).showNetworkMenu && store.route == .network,
                    "Hide just the menu panel, retain quota actions, sidebar and preferences")
         try expect(chmod(files.library.path, 0o644) == 0 && (try? files.load()) == nil,

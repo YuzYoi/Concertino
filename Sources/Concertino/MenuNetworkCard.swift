@@ -3,43 +3,6 @@ import Observation
 import SwiftUI
 import ConcertinoCore
 
-/// Presentation only. Control requests and saved selections use the original
-/// string, including any separators supplied by the profile.
-struct MenuNodeTitle: View {
-    let name: String
-    let transport: String?
-
-    init(_ value: String) {
-        let parts = value.split(omittingEmptySubsequences: false) { $0 == "|" || $0 == "｜" }
-        let suffix = parts.last?.trimmingCharacters(in: .whitespaces) ?? ""
-        let prefix = parts.first?.trimmingCharacters(in: .whitespaces) ?? ""
-        if parts.count == 2, !prefix.isEmpty,
-           ["anytls", "vless", "vmess", "trojan", "hysteria2", "hy2", "tuic", "ss", "shadowsocks", "wireguard", "snell"]
-            .contains(suffix.lowercased()) {
-            name = prefix
-            transport = suffix
-        } else {
-            name = value
-            transport = nil
-        }
-    }
-
-    var label: String { name + (transport.map { "  " + $0 } ?? "") }
-
-    var body: some View {
-        // A single text run truncates in the middle, keeping the trailing
-        // protocol visible even next to a wide timeout or error label.
-        var title = AttributedString(name)
-        if let transport {
-            var detail = AttributedString("  " + transport)
-            detail.font = .system(size: 11)
-            detail.foregroundColor = .secondary
-            title.append(detail)
-        }
-        return Text(title).lineLimit(1).truncationMode(.middle)
-    }
-}
-
 /// A pull-down anchored to the control. AppKit handles keyboard navigation,
 /// the checkmark, dismissal and scrolling without resizing the status menu.
 private struct NetworkPullDown<Label: View>: View {
@@ -54,7 +17,10 @@ private struct NetworkPullDown<Label: View>: View {
     }
 
     private func present() {
-        guard anchor.window != nil else { return }
+        guard let window = anchor.window else { return }
+        let panel = window as? UsageControlsPanel
+        panel?.selecting = true
+        defer { panel?.selecting = false }
         let below = anchor.isFlipped ? anchor.bounds.maxY + 2 : anchor.bounds.minY - 2
         menu().popUp(positioning: nil, at: NSPoint(x: anchor.bounds.minX, y: below), in: anchor)
     }
@@ -102,7 +68,7 @@ struct MenuNetworkCard: View {
     @ViewState private var groupName = ""
 
     private var group: ProxyGroup? {
-        proxy.selector(named: groupName)
+        proxy.selector(named: groupName.isEmpty ? proxy.automaticGroup ?? "" : groupName)
     }
 
     var height: CGFloat {
@@ -158,6 +124,14 @@ struct MenuNetworkCard: View {
     @ViewBuilder private func controls(_ profile: ProxyProfile) -> some View {
         HStack(spacing: 3) {
             title
+            Spacer(minLength: 5)
+            if let failure = proxy.failure {
+                icon("exclamationmark.triangle.fill", failure.message) { command(.open(.proxy)) }
+                    .foregroundStyle(.orange)
+            }
+            if proxy.busy {
+                ProgressView().controlSize(.small).frame(width: 24, height: MenuQuotaGroup.headerHeight)
+            }
             NetworkPullDown(menu: { profileMenu(profile) }) {
                 HStack(spacing: 4) {
                     Text(verbatim: profile.name).truncationMode(.middle)
@@ -166,19 +140,11 @@ struct MenuNetworkCard: View {
                     }
                 }
                 .font(.system(size: 11.5))
-                .padding(.horizontal, 4).frame(height: MenuQuotaGroup.headerHeight)
+                .padding(.leading, 4).frame(height: MenuQuotaGroup.headerHeight)
             }
             .buttonStyle(TextActionStyle(color: .secondary))
             .disabled(proxy.locked || proxy.library.profiles.count < 2).help(lang.text("Profiles") + " · " + profile.name)
             .accessibilityLabel(lang.text("Profiles")).accessibilityValue(profile.name)
-            Spacer(minLength: 0)
-            if let failure = proxy.failure {
-                icon("exclamationmark.triangle.fill", failure.message) { command(.open(.proxy)) }
-                    .foregroundStyle(.orange)
-            }
-            if proxy.busy {
-                ProgressView().controlSize(.small).frame(width: 24, height: MenuQuotaGroup.headerHeight)
-            }
         }.frame(height: MenuQuotaGroup.headerHeight)
 
         VStack(spacing: 0) {
@@ -193,34 +159,53 @@ struct MenuNetworkCard: View {
                     nodeField(group)
                 } else {
                     Text(lang.text(profile.mode == .direct ? "Direct" : "Automatic"))
-                        .foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                        .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }.frame(height: MenuQuotaGroup.rowHeight)
 
-            HStack(spacing: 0) {
-                Text(lang.text("System proxy"))
-                Spacer(minLength: 4)
+            switches.padding(.top, 4)
+        }
+    }
+
+    private var switches: some View {
+        let active = proxy.automaticGroup
+        let selected = proxy.automaticSelector(group)?.name
+        let hint = (active ?? selected).map { lang.text("Checks every 5 minutes for all apps in %@. Stops on quit.", $0) }
+        // Keep the two left switches aligned to the widest localized label.
+        // The label and control form one target, including in the shorter TUN row.
+        return HStack(alignment: .bottom, spacing: 10) {
+            VStack(alignment: .leading, spacing: 0) {
+                Toggle(lang.text("Auto-switch"), isOn: Binding(get: { proxy.automaticGroup != nil }, set: { on in
+                    proxy.setAutomatic(on, in: group)
+                }))
+                .disabled(active == nil && !proxy.canStartAutomatic(group))
+                .help(!proxy.acceptsAutomatic ? lang.text("Use Automatic for app traffic in Data sources.") :
+                      hint ?? lang.text("Choose a manual Mihomo group with at least two proxy nodes."))
                 if proxy.ownsSystemProxy && !proxy.systemMatches {
                     Button(lang.text("Restore proxy")) { command(.restore) }
-                        .foregroundStyle(.orange).help(lang.text("Restore previous proxy settings"))
+                        .frame(minHeight: 24).buttonStyle(TextActionStyle(color: .orange))
+                        .help(lang.text("Restore previous proxy settings")).disabled(proxy.locked)
                 } else {
                     access("System proxy", active: proxy.systemMatches) { on in
                         if on { show(.confirm(.system)) } else { command(.restore) }
                     }
                 }
-            }.frame(height: MenuQuotaGroup.rowHeight).disabled(proxy.locked)
-            HStack(spacing: 0) {
-                Text(lang.text("TUN"))
-                Spacer(minLength: 4)
+            }.fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .trailing, spacing: 0) {
+                if let active, active != selected {
+                    Text(verbatim: active).font(.caption).foregroundStyle(.secondary)
+                        .truncationMode(.middle).frame(height: 24)
+                }
                 access("TUN", active: proxy.tunEnabled) { on in
                     if on { show(.confirm(.tun)) } else { proxy.tunnel(false) }
-                }
-            }.frame(height: MenuQuotaGroup.rowHeight).disabled(proxy.locked)
+                }.fixedSize()
+            }.frame(maxWidth: .infinity, alignment: .trailing)
         }
+        .toggleStyle(AppSwitchStyle(labeled: true)).controlSize(.mini)
     }
 
     private func label(_ key: String) -> some View {
-        Text(lang.text(key)).frame(width: MenuQuotaGroup.labelWidth, alignment: .leading)
+        Text(lang.text(key)).frame(width: MenuQuotaGroup.modelWidth, alignment: .leading)
     }
 
     private func modes(_ profile: ProxyProfile) -> some View {
@@ -233,8 +218,7 @@ struct MenuNetworkCard: View {
 
     private func access(_ key: String, active: Bool, action: @escaping (Bool) -> Void) -> some View {
         Toggle(lang.text(key), isOn: Binding(get: { active }, set: action))
-            .labelsHidden().toggleStyle(NetworkSwitchStyle()).controlSize(.mini)
-            .accessibilityLabel(lang.text(key))
+            .disabled(proxy.locked)
             .help(lang.text(key == "TUN" ? "Route traffic through a virtual interface, including apps that ignore the system proxy." :
                              "Use Mihomo for apps that follow the macOS proxy settings."))
     }
@@ -260,12 +244,11 @@ struct MenuNetworkCard: View {
         return HStack(spacing: 6) {
             NetworkPullDown(menu: { nodeMenu(group) }) {
                 HStack(spacing: 4) {
-                    MenuNodeTitle(name)
+                    Text(verbatim: name).lineLimit(1).truncationMode(.middle)
                     Image(systemName: "chevron.down")
                         .font(.system(size: 8.5, weight: .semibold)).foregroundStyle(.secondary)
                         .fixedSize()
                 }
-                .padding(.leading, 6)
                 .frame(maxWidth: .infinity, minHeight: MenuQuotaGroup.rowHeight, alignment: .leading)
                 .contentShape(Rectangle())
             }
@@ -292,7 +275,7 @@ struct MenuNetworkCard: View {
                         .contentShape(Rectangle())
                 }
                 .fixedSize()
-                .disabled(proxy.locked || proxy.testing || (proxy.ownsSystemProxy && !proxy.running))
+                .disabled(!proxy.canTestNodes)
                 .help(lang.text("Test latency"))
                 .accessibilityHint(lang.text("Test latency"))
             } else {
@@ -340,7 +323,7 @@ struct MenuNetworkCard: View {
         let selected = proxy.choice(group)
         for name in group.proxies {
             let label = lang.proxyLabel(name)
-            let option = NetworkOption(MenuNodeTitle(label).label, selected: selected == name) {
+            let option = NetworkOption(label, selected: selected == name) {
                 guard !proxy.locked, proxy.current?.id == profileID, proxy.choice(group) != name else { return }
                 proxy.choose(name, in: group)
             }
@@ -369,7 +352,7 @@ struct MenuNetworkCard: View {
             test.badge = testing ? NSMenuItemBadge(string: "\(proxy.testCount - proxy.pendingTests.count)/\(proxy.testCount)") : nil
             test.image = NSImage(systemSymbolName: testing ? "xmark.circle" : "gauge.with.dots.needle.67percent",
                                  accessibilityDescription: nil)
-            test.isEnabled = testing || (!proxy.locked && (!proxy.ownsSystemProxy || proxy.running))
+            test.isEnabled = testing || proxy.canTestNodes
             for option in menu.items {
                 guard let name = option.representedObject as? String, let node = proxy.measuredNode(for: name) else { continue }
                 let text = proxy.delays[node]?.label(lang) ?? (proxy.pendingTests.contains(node) ? "…" : "—")

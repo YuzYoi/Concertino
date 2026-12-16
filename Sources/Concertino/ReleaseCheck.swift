@@ -38,7 +38,13 @@ enum ReleaseCheck: Equatable {
         return .available(version: remote.map(String.init).joined(separator: "."))
     }
 
-    static func check(version: String) async -> Self {
+    static func check(version: String) async -> Self { await check(version: version, at: endpoint) }
+
+    static func checkMihomo() async -> Self {
+        await check(version: MihomoFiles.version, at: URL(string: "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest")!)
+    }
+
+    private static func check(version: String, at endpoint: URL) async -> Self {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil

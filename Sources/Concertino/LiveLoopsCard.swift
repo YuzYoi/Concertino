@@ -249,7 +249,7 @@ struct HandoffProjectRow: View {
                 Toggle(isOn: automatic) {
                     Text(lang.text("Auto")).font(.callout).foregroundStyle(.secondary)
                 }
-                .toggleStyle(.switch)
+                .toggleStyle(AppSwitchStyle(labeled: true))
                 .controlSize(.mini)
                 .fixedSize()
                 .frame(minHeight: controlHeight)

@@ -503,7 +503,7 @@
 "Checking IPv4, IPv6 and response times during transfers…" = "IPv4、IPv6 と転送中の応答を測定中…";
 "Choose a manual Mihomo group with at least two proxy nodes." = "手動選択グループが見つかりません。Mihomo で2つ以上のノードがあるグループからノードを選択してください。";
 "Compare" = "比較";
-"Compare routes" = "経路の比較";
+"Compare routes" = "経路を比較";
 "Compare two nodes in a manual Mihomo group. Comparing alone keeps the current route." = "Mihomo の手動選択グループから2つのノードを選びます。比較だけでは経路は変わりません。";
 "Compare with" = "比較する経路";
 "Comparison expired or group changed. Reload and compare again." = "結果が期限切れか、グループが変更されました。再読み込みして比較してください。";
@@ -816,3 +816,14 @@
 "Error" = "エラー";
 "Resume system proxy on port %@" = "起動時にポート %@ でシステムプロキシを再開";
 "Only on this network. TUN stays off at launch." = "このネットワークでのみ有効です。起動時に TUN はオンになりません。";
+"Network changed. Run a new comparison." = "ネットワークが変わりました。もう一度経路を比較してください。";
+"Check the network connection and try again." = "ネットワーク接続を確認して、もう一度お試しください。";
+"Auto-switch" = "自動切替";
+"Use Automatic for app traffic in Data sources." = "「データソース」で「アプリの通信」を「自動」にしてください。";
+"Verifying update…" = "アップデートを検証中…";
+"Mihomo v%@ is available. Tested versions come with Concertino." = "Mihomo v%@ が公開されています。検証が完了すると Concertino で利用できます。";
+"Install official build %@" = "公式版 %@ をインストール";
+"Install and restart" = "インストールして再起動";
+"Concertino will test the new core before restarting. Connections may pause briefly. If verification fails, the current core will be restored." = "新しいコアをテストしてから再起動します。接続が一時的に途切れることがあります。検証に失敗した場合は元のコアに戻します。";
+"The new core failed verification. The previous core is running." = "新しいコアの検証に失敗したため、元のコアに戻しました。";
+"The new core could not reach the test sites. Your running core is unchanged." = "新しいコアがテストサイトに接続できませんでした。現在のコアを引き続き使用します。";

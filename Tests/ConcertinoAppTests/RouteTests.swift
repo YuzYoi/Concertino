@@ -7,6 +7,19 @@ import Foundation
 enum RouteChecks {
     static let manual = RouteSelector(name: "Work", selected: "A", routes: ["A", "B", "C"])
 
+    private static let path = RoutePath(service: "wifi", interface: "en0", router: "r1", addresses: ["a"])
+
+    @MainActor private static func advisor(timing: RouteMonitor.Timing = .init()) -> RouteAdvisor {
+        RouteAdvisor(timing: timing, readPath: { path })
+    }
+
+    private final class Link: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = path
+        func read() -> RoutePath { lock.withLock { value } }
+        func change() { lock.withLock { value.router = "r2" } }
+    }
+
     private actor Mock: RouteController {
         enum Mode { case stable, lostGain, takeover, writeTimeout, partial, blocked, slowWrite, slowPreflight, pauseDuringCheck }
         var current = manual
@@ -59,6 +72,8 @@ enum RouteChecks {
         }}
         """#.utf8)
         try expect(try MihomoController.catalog(catalog) == [manual], "Only selectable pairs of actual leaf routes are eligible")
+        try expect(try MihomoController.catalog(catalog, global: true).isEmpty,
+                   "A global leaf selection must not authorize writes to a dormant policy group")
         try expect(MihomoController.local(configured: "http://localhost", automatic: false) == nil, "Reject remote paths")
         func test(_ candidates: [Int?], _ now: Date = Date(), current: Int = 300, reference: Int = 90) -> RouteComparison {
             RouteComparison(group: manual, candidate: "B", target: .cloudflare, measuredAt: now,
@@ -76,6 +91,47 @@ enum RouteChecks {
                    test([70], reference: 132).outcome == .referenceSlower &&
                    test([100,100,100,100,305,100,100,101,99]).outcome == .trial,
                    "Block tail regressions, noisy gains and slower controls, tolerate one small reversal")
+        try expect(test([100, 100, 100, 100, 100, 100, 100, 296, 299]).outcome == .variable,
+                   "Two final near ties must not be hidden by seven early wins")
+        let transient = test([120, 120, 120], current: 400)
+        let shifted = test([400, 400, 400], current: 800)
+        try expect(transient.outcome == .trial && shifted.outcome == .trial && !shifted.confirms(transient),
+                   "A new network baseline must not confirm a previous apparent gain")
+        let spikes = RouteComparison(group: manual, candidate: "B", target: .cloudflare, measuredAt: Date(),
+            rounds: (0..<9).map { .init(current: $0 == 0 ? 650 : 300, candidate: $0 == 7 ? 500 : 80) },
+            referenceRounds: transient.referenceRounds)
+        try expect(spikes.outcome == .variable && spikes.primary.tailWorse,
+                   "Unrelated maxima must not hide a paired stall")
+        for i in 0..<9 {
+            var failing = Array<Int?>(repeating: 50, count: 9)
+            failing[i] = nil
+            try expect(test(failing).outcome == .incomplete, "A single timeout must block a switch")
+        }
+        // Enumerate every placement of strong wins and near ties. A fast
+        // median alone should not authorize switching, even with nine wins.
+        for mask in 0..<(1 << RouteComparison.primaryCount) {
+            let fast = (0..<9).filter { (mask & (1 << $0)) != 0 }
+            let samples: [Int?] = (0..<9).map { fast.contains($0) ? 120 : 299 }
+            let sustained = [0, 3, 6].allSatisfy { start in
+                fast.filter { (start..<(start + 3)).contains($0) }.count >= 2
+            }
+            try expect((test(samples).outcome == .trial) == (fast.count >= 7 && sustained),
+                       "Unexpected decision for sustained wins in \(fast)")
+        }
+        for index in 0..<RouteComparison.pairCount {
+            for bad in [nil, 0, -1, 3501] as [Int?] {
+                for current in [false, true] {
+                    let pair = RouteComparison.Round(current: current ? bad : 300, candidate: current ? 90 : bad)
+                    var main = transient.rounds, control = transient.referenceRounds
+                    if index < main.count { main[index] = pair }
+                    else { control[index - main.count] = pair }
+                    let incomplete = RouteComparison(group: manual, candidate: "B", target: .cloudflare,
+                        measuredAt: Date(), rounds: main, referenceRounds: control)
+                    try expect(incomplete.outcome == .incomplete && !incomplete.confirms(transient),
+                               "Invalid sample at pair \(index) must reject either side of the comparison")
+                }
+            }
+        }
         let bothFailed = RouteComparison(group: manual, candidate: "B", target: .github, measuredAt: Date(),
                                         rounds: [], referenceRounds: Array(repeating: .init(current: nil, candidate: nil), count: 2))
         try expect(bothFailed.outcome == .unreachable, "A shared failure gives no reason to change routes")
@@ -84,7 +140,7 @@ enum RouteChecks {
         let now = Date()
         try expect(!test([25, 30, 35], now).isFresh(at: now.addingTimeInterval(120)) &&
                    !test([25, 30, 35], now).isFresh(at: now.addingTimeInterval(-1)), "Invalid comparison age")
-        let stable = Mock(), advisor = RouteAdvisor()
+        let stable = Mock(), advisor = Self.advisor()
         advisor.configure(stable, groups: [manual])
         try expect(!advisor.automatic && advisor.applyConfirmed() == nil, "Switching requires fresh evidence and consent")
         await advisor.compare()?.value
@@ -110,7 +166,7 @@ enum RouteChecks {
         try expect(advisor.undo == nil && advisor.group?.selected == "A", "Undo returns to the original route")
         try expect(await stable.writes == ["B", "A"], "Only the intended changes should be applied")
         let edited = Mock()
-        let policy = RouteAdvisor()
+        let policy = Self.advisor()
         policy.configure(edited, groups: [manual, personal])
         await policy.compare()?.value
         await policy.applyConfirmed()?.value
@@ -121,7 +177,7 @@ enum RouteChecks {
         policy.groupName = manual.name
         try expect(policy.undo == nil && policy.restore() == nil, "A manual change must permanently invalidate stale undo")
         for mode in [Mock.Mode.lostGain, .writeTimeout, .takeover, .partial] {
-            let mock = Mock(mode), view = RouteAdvisor()
+            let mock = Mock(mode), view = Self.advisor()
             view.configure(mock, groups: [manual])
             view.candidate = "B"
             await view.compare()?.value
@@ -157,6 +213,31 @@ enum RouteChecks {
                    "Six fast readings masked a weak last third")
         let sliding = (0...big.routes.count).flatMap { big.shortlist(pass: $0) }
         try expect(Set(sliding) == Set(big.routes.dropFirst()), "Rotation skipped a candidate")
+        let link = Link(), gated = Mock()
+        let moved = RouteAdvisor(timing: .init(interval: 5, confirmation: 0.08), readPath: { link.read() })
+        moved.configure(gated, groups: [manual])
+        moved.candidate = "B"
+        await moved.startAutomatic()?.value
+        link.change()
+        for _ in 0..<200 where moved.automatic { try await Task.sleep(for: .milliseconds(5)) }
+        try expect(!moved.automatic && moved.comparison == nil, "Network changed during confirmation")
+        try expect(await gated.writes.isEmpty, "A new network must not inherit a pending switch")
+        let stopped = Mock()
+        do {
+            _ = try await transient.apply(using: stopped, stillValid: { false })
+            throw AppCheckFailure("A changed path passed the final write gate")
+        } catch RouteComparison.Failure.changed {}
+        try expect(await stopped.writes.isEmpty, "A cancelled write reached the controller")
+        let handover = Link()
+        let old = handover.read()
+        let during = Mock(.slowWrite)
+        let changing = Task { try await transient.apply(using: during) { old == handover.read() } }
+        for _ in 0..<200 where await during.writes.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
+        handover.change()
+        guard case .restored = try await changing.value else {
+            throw AppCheckFailure("A network change during verification did not restore the previous route")
+        }
+        try expect(await during.writes == ["B", "A"], "Unexpected writes after a path change")
         try await monitoring()
         try transfers()
     }
@@ -187,7 +268,7 @@ enum RouteChecks {
         for _ in 0..<6 { policy.missed() }
         try expect(policy.retryInterval == 1200, "Controller retries must back off with an upper bound")
 
-        let live = RouteAdvisor(timing: .init(interval: 0.25, confirmation: 0.12, cooldown: 60))
+        let live = Self.advisor(timing: .init(interval: 0.25, confirmation: 0.12, cooldown: 60))
         let stable = Mock(.pauseDuringCheck)
         live.configure(stable, groups: [manual])
         let checking = live.startAutomatic()
@@ -219,7 +300,7 @@ enum RouteChecks {
         try await Task.sleep(for: .milliseconds(310))
         try expect(await stable.reads.count == count, "A delayed task fired after undo")
 
-        let changed = RouteAdvisor(timing: .init(interval: 10, confirmation: 0.08)), external = Mock()
+        let changed = Self.advisor(timing: .init(interval: 10, confirmation: 0.08)), external = Mock()
         changed.configure(external, groups: [manual])
         changed.candidate = "B"
         await changed.startAutomatic()?.value
@@ -228,7 +309,7 @@ enum RouteChecks {
         try expect(!changed.automatic && changed.group?.selected == "C" && changed.nextCheck == nil,
                    "A manual route change left automatic writes armed")
         try expect(await external.writes.isEmpty, "Another client's route was overwritten")
-        let off = RouteAdvisor(), blocked = Mock(.blocked)
+        let off = Self.advisor(), blocked = Mock(.blocked)
         off.configure(blocked, groups: [manual])
         let read = off.startAutomatic()
         off.stopAutomatic()
@@ -242,7 +323,7 @@ enum RouteChecks {
 
         for mode in [Mock.Mode.slowWrite, .slowPreflight, .lostGain, .takeover] {
             let proxy = Mock(mode)
-            let watcher = RouteAdvisor(timing: .init(interval: 10, confirmation: 0.01, cooldown: 60))
+            let watcher = Self.advisor(timing: .init(interval: 10, confirmation: 0.01, cooldown: 60))
             watcher.configure(proxy, groups: [manual])
             watcher.candidate = "B"
             await watcher.startAutomatic()?.value

@@ -77,38 +77,46 @@ struct MihomoFiles: Sendable {
     #if arch(arm64)
     static let architecture = "arm64"
     static let archiveDigest = "82964a173f0c8741e22cf361dd9b78da1e8840c02ec0a1af6b5aa849a684aed7"
-    static let allowed = [
-        // The signed arm64 core shipped by Clash Verge Rev 2.6.0.
-        "1242e5816e0a6d07459fe1f26d0c6ded8ed4b464cf120b818b9ef39c55f913c5",
-        "059cdc6ea7b10b4fdbf61be6541160a833a095f53ba1618aec3363a8c37c0f05"
-    ]
+    static let official = "059cdc6ea7b10b4fdbf61be6541160a833a095f53ba1618aec3363a8c37c0f05"
+    // Also recognize previously verified installations for offline use and recovery.
+    static let builds = [official: version,
+                         "1242e5816e0a6d07459fe1f26d0c6ded8ed4b464cf120b818b9ef39c55f913c5": "v1.19.35"]
     #else
     static let architecture = "amd64-compatible"
     static let archiveDigest = "59d6ff6d2e9d38ea5716e430edb400c3492eafb4e9e3eda6b3d933dd5f6f6147"
-    static let allowed = ["fd30b232d11f0e3c7e5ac049bbf26bf84d9aeecca5de528eb739a84e2ddb18ed"]
+    static let official = "fd30b232d11f0e3c7e5ac049bbf26bf84d9aeecca5de528eb739a84e2ddb18ed"
+    static let builds = [official: version]
     #endif
+    static var allowed: [String] { builds.keys.sorted() }
 
-    static func trusted(_ url: URL) -> Bool {
+    static func fingerprint(_ url: URL) -> String? {
         var info = stat()
         guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
               info.st_size > 0, info.st_size < 100_000_000,
-              let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return false }
-        return allowed.contains(digest(data))
+              let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+        let hash = digest(data)
+        return builds[hash] == nil ? nil : hash
     }
 
-    /// Reuse an exact installed build, otherwise fetch the pinned release directly.
-    /// No core, provider data or personal profiles are redistributed in the DMG.
+    static func trusted(_ url: URL) -> Bool { fingerprint(url) != nil }
+
+    /// Neither the installed app nor its updates require another proxy client.
     func install() async throws {
-        try prepare()
-        if Self.trusted(binary) { return }
-        let installed = URL(fileURLWithPath: "/Applications/Clash Verge.app/Contents/MacOS/verge-mihomo")
-        if Self.trusted(installed) {
-            let data = try Data(contentsOf: installed)
-            guard Self.allowed.contains(Self.digest(data)) else { throw ProxyFailure.binary }
-            try write(data, to: binary, mode: 0o700)
+        let reservation = try reserveUpdate()
+        defer { close(reservation) }
+        try recoverPendingUpdate()
+        if Self.trusted(binary), access(binary.path, X_OK) == 0 { return }
+        if Self.trusted(previous) {
+            try restoreExecutable(from: previous)
             return
         }
+        try await downloadOfficial()
+    }
 
+    /// Both the archive and the exact executable are pinned in the app.
+    /// Release metadata can notify the user, never authorize an executable.
+    func downloadOfficial() async throws {
+        try prepare()
         let file = "mihomo-darwin-\(Self.architecture)-\(Self.version).gz"
         let url = URL(string: "https://github.com/MetaCubeX/mihomo/releases/download/\(Self.version)/\(file)")!
         let destination = root.appendingPathComponent(UUID().uuidString)
@@ -124,8 +132,8 @@ struct MihomoFiles: Sendable {
             guard Self.digest(data) == Self.archiveDigest else { throw ProxyFailure.binary }
             try write(data, to: archive)
             guard await VPSDiagnostics.run("/usr/bin/gzip", ["-d", archive.path], timeout: 30)?.0 == 0,
-                  Self.trusted(destination), chmod(destination.path, 0o700) == 0,
-                  rename(destination.path, binary.path) == 0 else { throw ProxyFailure.binary }
+                  Self.fingerprint(destination) == Self.official, chmod(destination.path, 0o700) == 0,
+                  !Task.isCancelled, rename(destination.path, binary.path) == 0 else { throw ProxyFailure.binary }
         } catch { throw ProxyFailure.binary }
     }
 

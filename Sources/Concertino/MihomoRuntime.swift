@@ -251,6 +251,7 @@ actor MihomoRuntime {
             if reloading, let live { try await live.reload(files.config) }
             else { try launch() }
             live = try await ready(for: profile, port: value.port)
+            if !reloading { try verifyListener(value.port) }
             if let extraPort { try verifyListener(extraPort) }
             if persist { try files.save(value) }
             active = data
@@ -272,6 +273,49 @@ actor MihomoRuntime {
             } else { await stop() }
             throw (error as? ProxyFailure) ?? ProxyFailure.start
         }
+    }
+
+    /// Recover an exited worker using only a known local core and unchanged
+    /// on-disk settings. A deliberate stop has already released the lock.
+    func recover(_ library: ProxyLibrary, receipt: SystemProxy.Receipt?) async throws {
+        let extraPort = managedPort
+        guard !running, lock >= 0, library.port == port, library.current != nil,
+              try files.load() == library, try SystemProxy.receipt(files) == receipt,
+              !FileManager.default.fileExists(atPath: files.pending.path), MihomoFiles.trusted(files.binary),
+              Self.portFree(library.port), extraPort.map(Self.portFree) ?? true else { throw ProxyFailure.changed }
+        await stop()
+        try await apply(library, previous: library, persist: false)
+        guard extraPort == managedPort, running, live?.isCurrent == true else { throw ProxyFailure.start }
+    }
+
+    /// Validate before touching the working listener. Never release macOS
+    /// ownership during the change. A failed candidate gets one recovery on
+    /// the original binary and the original ports, without re-saving profiles.
+    func restart(_ library: ProxyLibrary, update: MihomoFiles?, expected: String,
+                 probe: @Sendable (Int) async -> Bool) async throws {
+        let priorPort = managedPort
+        guard running, live?.isCurrent == true, library.current != nil,
+              MihomoFiles.fingerprint(files.binary) == expected else { throw ProxyFailure.changed }
+        if let update { try files.beginUpdate(update, replacing: expected) }
+        await stop()
+        do {
+            try await apply(library, previous: library, persist: false)
+            guard priorPort == managedPort else { throw ProxyFailure.changed }
+            if update != nil {
+                guard await probe(managedPort ?? library.port), running, live?.isCurrent == true else {
+                    throw ProxyFailure.connectivity
+                }
+                try files.finishUpdate()
+            }
+        } catch {
+            await stop()
+            if update != nil { try files.recoverPendingUpdate() }
+            guard MihomoFiles.fingerprint(files.binary) == expected else { throw ProxyFailure.binary }
+            try await apply(library, previous: library, persist: false)
+            guard priorPort == managedPort, running, live?.isCurrent == true else { throw ProxyFailure.restore }
+            if update != nil { throw ProxyFailure.updateRolledBack }
+        }
+        guard live != nil, running, active != nil, port == library.port, managedPort == priorPort else { throw ProxyFailure.start }
     }
 
     func choose(_ route: String, group: String, library: ProxyLibrary) async throws {

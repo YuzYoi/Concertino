@@ -236,13 +236,25 @@ private struct ProfileEditor: View {
                             text: $address)
                     .textFieldStyle(.roundedBorder)
                 if profile != nil {
-                    Picker(lang.text("Update while running"), selection: $interval) {
-                        Text(lang.text("Manually")).tag(0)
-                        ForEach(Set([60, 360, 1440, interval]).sorted().filter { $0 > 0 }, id: \.self) { n in
-                            Text(lang.duration(Double(n) * 60)).tag(n)
+                    HStack {
+                        Text(lang.text("Update while running"))
+                        Spacer()
+                        Menu {
+                            Picker(lang.text("Update while running"), selection: $interval) {
+                                Text(lang.text("Manually")).tag(0)
+                                ForEach(Set([60, 360, 1440, interval]).sorted().filter { $0 > 0 }, id: \.self) { n in
+                                    Text(lang.duration(Double(n) * 60)).tag(n)
+                                }
+                            }.labelsHidden().pickerStyle(.inline)
+                        } label: {
+                            SettingsMenuLabel(title: interval == 0 ? lang.text("Manually") : lang.duration(Double(interval) * 60),
+                                              width: SettingsMenuLabel.languageWidth, height: 30)
                         }
+                        .menuStyle(.button).buttonStyle(InlineActionStyle(appearance: .tinted, inset: 0)).menuIndicator(.hidden)
+                        .accessibilityLabel(lang.text("Update while running"))
                     }
                     Toggle(lang.text("Keep current rules on update"), isOn: $keepRules)
+                        .toggleStyle(AppSwitchStyle(labeled: true))
                 }
             }
             HStack {

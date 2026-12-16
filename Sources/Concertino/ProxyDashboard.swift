@@ -105,7 +105,8 @@ struct ProxyDashboard: View {
                         if let quota = profile.quota, quota.reported {
                             SubscriptionUsage(quota: quota, previous: profile.quotaUpdated, compact: true)
                         }
-                        SummaryLabel(text: "Mihomo · " + lang.text(proxy.running ? "Running" : "Stopped"),
+                        SummaryLabel(text: "Mihomo · " + lang.text(proxy.preparingUpdate ? "Verifying update…" :
+                                                                     proxy.running ? "Running" : "Stopped"),
                                      dot: proxy.running ? AppPalette.emerald : .secondary)
                     }
                     Spacer(minLength: 0)
@@ -185,7 +186,7 @@ struct ProxyDashboard: View {
                     .lineLimit(1).minimumScaleFactor(0.86)
             }
             Toggle(lang.text(key), isOn: Binding(get: { enabled }, set: action))
-                .toggleStyle(NetworkSwitchStyle()).labelsHidden().controlSize(.small)
+                .toggleStyle(AppSwitchStyle()).labelsHidden().controlSize(.small)
                 .accessibilityLabel(lang.text(key)).disabled(proxy.locked)
         }
         .frame(height: 32)
@@ -357,10 +358,10 @@ private struct ProxyNodes: View {
                         expanded = profile.nodes.count > ProxyNodeList.limit + 1
                     }
                 } label: {
-                    Label(lang.text("Test all nodes"), systemImage: "gauge.with.dots.needle.67percent").font(.callout)
+                    Text(lang.text("Test all nodes")).font(.callout)
                 }
                 .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
-                .disabled(proxy.locked || (proxy.ownsSystemProxy && !proxy.running))
+                .disabled(!proxy.canTestNodes)
                 .fixedSize().help(lang.text("Measure all nodes without switching your proxy."))
                 .accessibilityLabel(lang.text("Test all nodes"))
             }
@@ -396,41 +397,8 @@ private struct ProxyNodes: View {
                 .padding(.horizontal, 4).frame(minWidth: 28, minHeight: 26)
             }
             .buttonStyle(TextActionStyle())
-            .disabled(proxy.locked || proxy.testing || (proxy.ownsSystemProxy && !proxy.running))
+            .disabled(!proxy.canTestNodes)
             .help(lang.text("Test latency")).accessibilityLabel(lang.text("Test latency") + " · " + name)
-        }
-    }
-}
-
-/// NSSwitch loses its on color in a non-key menu window. Use the same
-/// indicator in both Network surfaces while keeping native Toggle semantics.
-struct NetworkSwitchStyle: ToggleStyle {
-    @Environment(\.controlSize) private var size
-    @Environment(\.isEnabled) private var enabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    func makeBody(configuration: Configuration) -> some View {
-        let mini = size == .mini
-        let on = configuration.isOn
-        return Button { configuration.isOn.toggle() } label: {
-            Capsule()
-                .fill(on ? Color(nsColor: .systemGreen) : Color.primary.opacity(contrast == .increased ? 0.38 : 0.16))
-                .frame(width: mini ? 36 : 40, height: mini ? 17 : 20)
-                .overlay(alignment: on ? .trailing : .leading) {
-                    Capsule().fill(.white)
-                        .frame(width: mini ? 19 : 21)
-                        .shadow(color: .black.opacity(0.18), radius: 1, y: 0.5)
-                        .padding(2)
-                }
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: on)
-                .frame(minHeight: 26)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .opacity(enabled ? 1 : 0.65)
-        .accessibilityRepresentation {
-            Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.switch)
         }
     }
 }
@@ -496,23 +464,101 @@ struct ProxySettingsButton: View {
         @ViewState var port: String
         @ViewState var start: Bool
         @ViewState var resume: Bool
-        var body: some View {
-            VStack(alignment: .leading, spacing: 13) {
-                HStack {
-                    Text(lang.text("Mihomo settings")).font(.headline)
-                    Spacer()
-                    Text(verbatim: MihomoFiles.version).font(.callout).foregroundStyle(.secondary)
+        @ViewState private var installed: String?
+        @ViewState private var checking = false
+        @ViewState private var check: ReleaseCheck?
+        @ViewState private var confirm = false
+
+        private var canInstall: Bool {
+            proxy.running && !proxy.tunEnabled && !proxy.locked && (!proxy.ownsSystemProxy || proxy.systemMatches) &&
+                port == String(proxy.library.port) && start == proxy.library.startOnLaunch &&
+                resume == (proxy.library.existingProxy?.resume == true)
+        }
+
+        private var releaseMessage: String {
+            switch check {
+            case .available(let version):
+                return lang.text("Mihomo v%@ is available. Tested versions come with Concertino.", version)
+            case .current:
+                return installed.flatMap { MihomoFiles.builds[$0] } == MihomoFiles.version ?
+                    lang.text("You’re up to date!") : lang.text("Update available")
+            case .rateLimited: return lang.text("GitHub rate limit reached. Try again later.")
+            case .noPublicRelease, .failed: return lang.text("Couldn’t check for updates")
+            case nil: return ""
+            }
+        }
+
+        private var updates: some View {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Text("Mihomo").font(.headline)
+                    if let installed, let version = MihomoFiles.builds[installed] {
+                        Text(verbatim: version).font(.callout).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 5)
+                    Button(lang.text(checking ? "Checking…" : "Check for Updates")) {
+                        checking = true
+                        check = nil
+                        Task {
+                            check = await ReleaseCheck.checkMihomo()
+                            checking = false
+                        }
+                    }
+                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
+                    .disabled(checking || proxy.locked)
                 }
+                if check != nil {
+                    Text(verbatim: releaseMessage).font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let installed, installed != MihomoFiles.official {
+                        if proxy.tunEnabled {
+                            Text(lang.text("Turn off TUN before restarting Mihomo.")).font(.callout)
+                        } else if proxy.running {
+                            Button(lang.text("Install official build %@", MihomoFiles.version)) { confirm = true }
+                                .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
+                                .disabled(!canInstall)
+                        }
+                    }
+                }
+            }
+            .task(id: proxy.revision) {
+                let file = proxy.files.binary
+                let hash = await Task.detached(priority: .utility) { MihomoFiles.fingerprint(file) }.value
+                if !Task.isCancelled { installed = hash }
+            }
+            .confirmationDialog(lang.text("Install official build %@", MihomoFiles.version), isPresented: $confirm,
+                                titleVisibility: .visible) {
+                Button(lang.text("Install and restart")) {
+                    guard canInstall else { return }
+                    dismiss()
+                    proxy.restart(update: true)
+                }
+                Button(lang.text("Cancel"), role: .cancel) {}
+            } message: {
+                Text(lang.text("Concertino will test the new core before restarting. Connections may pause briefly. If verification fails, the current core will be restored."))
+            }
+        }
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 10) {
+                updates
+                Divider()
                 HStack {
                     Text(lang.text("HTTP and SOCKS port"))
                     Spacer()
-                    TextField("17897", text: $port).frame(width: 68).textFieldStyle(.roundedBorder)
-                        .disabled(proxy.running || proxy.ownsSystemProxy)
-                }
+                    if proxy.running || proxy.ownsSystemProxy {
+                        Text(verbatim: port).monospacedDigit().foregroundStyle(.secondary)
+                    } else {
+                        TextField("17897", text: $port).frame(width: 68).textFieldStyle(.roundedBorder)
+                            .accessibilityLabel(lang.text("HTTP and SOCKS port"))
+                    }
+                }.frame(minHeight: 26)
                 Toggle(lang.text("Start Mihomo with Concertino"), isOn: $start)
+                    .toggleStyle(AppSwitchStyle(labeled: true))
                     .disabled(proxy.current == nil)
                 if let existing = proxy.library.existingProxy {
                     Toggle(lang.text("Resume system proxy on port %@", String(existing.port)), isOn: $resume)
+                        .toggleStyle(AppSwitchStyle(labeled: true))
                         .disabled(!start || proxy.current == nil)
                     Text(lang.text("Only on this network. TUN stays off at launch."))
                         .foregroundStyle(.secondary).font(.caption).fixedSize(horizontal: false, vertical: true)
@@ -521,23 +567,21 @@ struct ProxySettingsButton: View {
                         .foregroundStyle(.secondary).font(.caption).fixedSize(horizontal: false, vertical: true)
                 }
                 HStack {
-                    if proxy.running {
+                    if proxy.running && !proxy.ownsSystemProxy && !proxy.tunEnabled {
                         Button(lang.text("Stop core")) {
                             dismiss()
                             proxy.stop()
                         }
-                        .disabled(proxy.locked || proxy.ownsSystemProxy || proxy.tunEnabled)
-                        .help(lang.text(proxy.ownsSystemProxy || proxy.tunEnabled ?
-                            "Turn off system proxy and TUN before stopping Mihomo." : "Stop Mihomo"))
+                        .disabled(proxy.locked).help(lang.text("Stop Mihomo"))
                     }
                     Spacer()
                     Button(lang.text("Save")) {
                         guard let value = Int(port) else { return }
                         proxy.configure(port: value, startOnLaunch: start, resume: resume)
                         dismiss()
-                    }.keyboardShortcut(.defaultAction).disabled(!(1024...65535).contains(Int(port) ?? 0))
+                    }.keyboardShortcut(.defaultAction).disabled(proxy.locked || !(1024...65535).contains(Int(port) ?? 0))
                 }
-            }.padding(18).frame(width: 316)
+            }.padding(18).frame(width: 344)
         }
     }
 }

@@ -503,7 +503,7 @@
 "Checking IPv4, IPv6 and response times during transfers…" = "正在檢查 IPv4、IPv6 和傳輸時的回應速度…";
 "Choose a manual Mihomo group with at least two proxy nodes." = "找不到可用的手動策略群組。請在至少有兩個節點的 Mihomo 群組中選取一個節點。";
 "Compare" = "比較";
-"Compare routes" = "線路比較";
+"Compare routes" = "比較線路";
 "Compare two nodes in a manual Mihomo group. Comparing alone keeps the current route." = "在 Mihomo 手動策略群組中選兩個節點。單純比較不會切換線路。";
 "Compare with" = "候選線路";
 "Comparison expired or group changed. Reload and compare again." = "結果已過期或策略群組已變更，請重新載入後再比較。";
@@ -816,3 +816,14 @@
 "Error" = "錯誤";
 "Resume system proxy on port %@" = "啟動時接管系統代理連接埠 %@";
 "Only on this network. TUN stays off at launch." = "僅用於目前的網路。啟動時不會開啟 TUN。";
+"Network changed. Run a new comparison." = "網路已變更，請重新比較線路。";
+"Check the network connection and try again." = "請檢查網路連線後再試一次。";
+"Auto-switch" = "自動切換";
+"Use Automatic for app traffic in Data sources." = "請在「資料來源」中將「應用程式流量」設為「自動」。";
+"Verifying update…" = "正在驗證更新…";
+"Mihomo v%@ is available. Tested versions come with Concertino." = "Mihomo 已發佈 v%@。驗證通過後，Concertino 會提供這個版本。";
+"Install official build %@" = "安裝官方版 %@";
+"Install and restart" = "安裝並重新啟動";
+"Concertino will test the new core before restarting. Connections may pause briefly. If verification fails, the current core will be restored." = "Concertino 會先測試新核心。重新啟動時連線可能短暫中斷，驗證失敗會自動還原目前的核心。";
+"The new core failed verification. The previous core is running." = "新核心未通過驗證，已還原原本的核心。";
+"The new core could not reach the test sites. Your running core is unchanged." = "新核心無法連線到測試網站。目前的核心仍在執行。";

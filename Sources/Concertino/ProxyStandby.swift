@@ -10,6 +10,25 @@ struct ExistingProxy: Codable, Equatable, Sendable {
     // One-time migration of a peer that has already vacated the address.
     // Cleared as soon as the live receipt is committed.
     var parked: ProxyStandby? = nil
+    /// Only set when Concertino itself turned off its standalone endpoints.
+    /// A user or another application disabling the proxy does not set this.
+    var released: Bool? = nil
+
+    func canResume(_ settings: [String: Any], on current: String?) -> Bool {
+        guard released == true, parked == nil, service == current, (1024...65535).contains(port),
+              !SystemProxy.automatic.contains(where: { (settings[$0] as? NSNumber)?.boolValue == true }) else {
+            return false
+        }
+        return SystemProxy.protocols.allSatisfy { key in
+            settings[key + "Enable"] as? Int == 0 && settings[key + "Proxy"] as? String == "127.0.0.1" &&
+                settings[key + "Port"] as? Int == port
+        }
+    }
+
+    var suspended: Bool {
+        guard released == true, let config = try? LocalProxyHandoff().read(service) else { return false }
+        return canResume(config.settings, on: SystemProxy.primary()?.id) && MihomoRuntime.portFree(port)
+    }
 
     var matches: Bool {
         guard (1024...65535).contains(port), service == SystemProxy.primary()?.id,
@@ -62,16 +81,21 @@ struct ProxyStandby: Codable, Equatable, Sendable {
         return value
     }
 
-    static func prepare(_ preference: ExistingProxy, files: MihomoFiles, main: Int) throws {
+    static func prepare(_ preference: ExistingProxy, files: MihomoFiles, main: Int) throws -> Bool {
         guard files.root.standardizedFileURL == MihomoFiles.shared.root.standardizedFileURL,
-              preference.matches, main != preference.port, try SystemProxy.receipt(files) == nil else {
+              main != preference.port, try SystemProxy.receipt(files) == nil else {
             throw ProxyFailure.changed
         }
         let access = LocalProxyHandoff()
         let original = try access.read(preference.service)
-        guard original.commonPort == preference.port, access.listening(main) else { throw ProxyFailure.changed }
+        let suspended = preference.canResume(original.settings, on: SystemProxy.primary()?.id)
+        guard suspended || (preference.matches && original.commonPort == preference.port),
+              access.listening(main) else { throw ProxyFailure.changed }
         let standby: Self
-        if let parked = preference.parked {
+        if suspended {
+            guard MihomoRuntime.portFree(preference.port) else { throw ProxyFailure.port }
+            standby = Self(port: nil, inode: 0, device: 0)
+        } else if let parked = preference.parked {
             guard let backup = parked.port, parked.isValid(original: preference.port, main: main),
                   try parked.current() == backup, access.listening(backup),
                   MihomoRuntime.portFree(preference.port) else { throw ProxyFailure.changed }
@@ -103,6 +127,7 @@ struct ProxyStandby: Codable, Equatable, Sendable {
                 throw error
             }
         }
+        return suspended
     }
 
     /// Verify the recorded standby before releasing a working listener.

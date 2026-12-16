@@ -63,6 +63,10 @@ struct RouteMonitor {
            first.ended.duration(to: ended) < .seconds(120) {
             guard first.ended.duration(to: started) >= .seconds(timing.confirmation),
                   result.measuredAt > first.result.measuredAt else { return false }
+            guard result.confirms(first.result) else {
+                observation = (result, ended)
+                return false
+            }
             observation = nil
             return true
         }

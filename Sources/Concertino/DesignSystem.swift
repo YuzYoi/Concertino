@@ -115,9 +115,12 @@ struct FieldSurface: View {
 struct SelectionThumb: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.controlSize) private var size
 
     var body: some View {
-        Capsule().fill(scheme == .dark ? Color(white: 0.31) : .white)
+        // The menu's translucent background can be as light as the normal dark thumb.
+        let dark = size == .mini ? Color.white.opacity(0.19) : Color(white: 0.31)
+        Capsule().fill(scheme == .dark ? dark : .white)
             .overlay {
                 Capsule().strokeBorder(contrast == .increased ? Color.secondary : Surface.cardBorder,
                                        lineWidth: contrast == .increased ? 1 : 0.5)
@@ -314,6 +317,46 @@ struct ChartModeButton: View {
         }
         .buttonStyle(InlineActionStyle(inset: 6))
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// NSSwitch loses its on color in a non-key menu window. Use the same
+/// indicator for live switches. Leave checkboxes and menu selections native.
+struct AppSwitchStyle: ToggleStyle {
+    var labeled = false
+    @Environment(\.controlSize) private var size
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func makeBody(configuration: Configuration) -> some View {
+        let mini = size == .mini
+        let on = configuration.isOn
+        return Button { configuration.isOn.toggle() } label: {
+            HStack(spacing: mini ? 5 : 12) {
+                if labeled {
+                    configuration.label.fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                Capsule()
+                    .fill(on ? Color(nsColor: .systemBlue) : Color.primary.opacity(contrast == .increased ? 0.38 : 0.16))
+                    .frame(width: mini ? 30 : 40, height: mini ? 16 : 20)
+                    .overlay(alignment: on ? .trailing : .leading) {
+                        Capsule().fill(.white)
+                            .frame(width: mini ? 15 : 21)
+                            .shadow(color: .black.opacity(0.18), radius: 1, y: 0.5)
+                            .padding(mini ? 1.5 : 2)
+                    }
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: on)
+            }
+            .frame(minHeight: mini ? 24 : (labeled ? 30 : 26))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.65)
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.switch)
+        }
     }
 }
 

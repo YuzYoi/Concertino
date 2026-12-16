@@ -153,6 +153,24 @@ struct SystemProxy {
         }
     }
 
+    /// Called only after the new worker has proved it owns both ports.
+    /// Recheck under the preferences lock after any authorization prompt.
+    static func resumeStandalone(_ files: MihomoFiles, preference: ExistingProxy) throws {
+        guard let service = primary(), service.id == preference.service,
+              let record = try receipt(files), let standby = record.standby, standby.port == nil,
+              record.service == preference.service, record.port == preference.port else { throw ProxyFailure.changed }
+        try transaction(service.id) { proto, config in
+            guard primary() == service, preference.canResume(config, on: service.id),
+                  SCNetworkProtocolGetEnabled(proto), LocalProxyHandoff().listening(preference.port),
+                  try receipt(files) == record else { throw ProxyFailure.changed }
+            var updated = config
+            for kind in protocols { updated[kind + "Enable"] = 1 }
+            guard SCNetworkProtocolSetConfiguration(proto, updated as CFDictionary) else { throw ProxyFailure.authorization }
+            return true
+        }
+        try confirm(service, port: preference.port)
+    }
+
     static func disablingOwned(_ config: [String: Any], port: Int) -> [String: Any]? {
         var updated = config
         let snapshot = LocalProxyHandoff.Snapshot(name: "", settings: config)

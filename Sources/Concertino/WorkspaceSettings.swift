@@ -18,7 +18,6 @@ struct LayoutSettings: View {
             }
             Divider()
             ForEach(layout.items, id: \.self) { item in
-                if item == .network && layout.items.first != item { Divider() }
                 HStack(spacing: 0) {
                     Text(verbatim: item.title(in: lang))
                     Spacer()
@@ -28,7 +27,7 @@ struct LayoutSettings: View {
                                 get: { layout.shows(item, on: area) },
                                 set: { store.workspace.set(item, on: area, visible: $0) }
                             ))
-                            .toggleStyle(.checkbox).labelsHidden()
+                            .toggleStyle(.checkbox).labelsHidden().tint(Color(nsColor: .systemBlue))
                             .accessibilityLabel(item.title(in: lang) + ", " + label(area))
                             .frame(width: 84)
                         } else {
@@ -36,14 +35,13 @@ struct LayoutSettings: View {
                         }
                     }
                 }.frame(minHeight: 26)
-                if item == .network {
-                    Toggle(lang.text("Show Network in the menu bar"), isOn: $store.workspace.showNetworkMenu)
-                        .toggleStyle(.checkbox).font(.callout).foregroundStyle(.secondary)
-                }
-                if item == .network && layout.shows(.network, on: .overview) {
-                    Toggle(lang.text("Check exit IP on Overview"), isOn: $store.workspace.lookupOverviewIP)
-                        .toggleStyle(.checkbox).font(.callout).foregroundStyle(.secondary)
-                }
+            }
+            Divider().padding(.vertical, 5)
+            Toggle(lang.text("Show Network in the menu bar"), isOn: $store.workspace.showNetworkMenu)
+                .toggleStyle(AppSwitchStyle(labeled: true))
+            if layout.shows(.network, on: .overview) {
+                Toggle(lang.text("Check exit IP on Overview"), isOn: $store.workspace.lookupOverviewIP)
+                    .toggleStyle(AppSwitchStyle(labeled: true))
             }
         }
     }
@@ -108,16 +106,11 @@ struct SourceSettings: View {
             }
             sectionDivider
             VPNSourcePicker()
-            HStack {
-                Text(lang.text("Keep network events for 7 days"))
-                Spacer(minLength: 8)
-                Toggle("", isOn: Binding(
-                    get: { store.networkJournal.saving },
-                    set: { store.networkJournal.setSaving($0) }
-                ))
-                .labelsHidden().toggleStyle(.switch).controlSize(.small)
-                .accessibilityLabel(lang.text("Keep network events for 7 days"))
-            }.frame(minHeight: 30).padding(.top, compact ? 6 : 12)
+            Toggle(lang.text("Keep network events for 7 days"), isOn: Binding(
+                get: { store.networkJournal.saving },
+                set: { store.networkJournal.setSaving($0) }
+            ))
+            .toggleStyle(AppSwitchStyle(labeled: true)).padding(.top, compact ? 6 : 12)
             .help(lang.text("Saves up to 48 issues and route changes on this Mac. Turning this off clears the saved history."))
         }
     }
@@ -142,7 +135,7 @@ struct SourceSettings: View {
             Spacer(minLength: 4)
             Text(verbatim: enabled.wrappedValue ? status ?? lang.text("Not detected") : lang.text("Disabled"))
                 .foregroundStyle(.secondary).font(.callout)
-            Toggle("", isOn: enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
+            Toggle("", isOn: enabled).labelsHidden().toggleStyle(AppSwitchStyle()).controlSize(.small)
                 .accessibilityLabel(name)
         }.frame(minHeight: compact ? 36 : 40)
     }

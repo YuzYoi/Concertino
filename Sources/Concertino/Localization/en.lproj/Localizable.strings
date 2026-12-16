@@ -816,3 +816,14 @@
 "Error" = "Error";
 "Resume system proxy on port %@" = "Resume system proxy on port %@";
 "Only on this network. TUN stays off at launch." = "Only on this network. TUN stays off at launch.";
+"Network changed. Run a new comparison." = "Network changed. Run a new comparison.";
+"Check the network connection and try again." = "Check the network connection and try again.";
+"Auto-switch" = "Auto-switch";
+"Use Automatic for app traffic in Data sources." = "Use Automatic for app traffic in Data sources.";
+"Verifying update…" = "Verifying update…";
+"Mihomo v%@ is available. Tested versions come with Concertino." = "Mihomo v%@ is available. Tested versions come with Concertino.";
+"Install official build %@" = "Install official build %@";
+"Install and restart" = "Install and restart";
+"Concertino will test the new core before restarting. Connections may pause briefly. If verification fails, the current core will be restored." = "Concertino will test the new core before restarting. Connections may pause briefly. If verification fails, the current core will be restored.";
+"The new core failed verification. The previous core is running." = "The new core failed verification. The previous core is running.";
+"The new core could not reach the test sites. Your running core is unchanged." = "The new core could not reach the test sites. Your running core is unchanged.";

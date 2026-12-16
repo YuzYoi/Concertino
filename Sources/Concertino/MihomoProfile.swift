@@ -10,7 +10,7 @@ enum ProxyMode: String, Codable, CaseIterable {
 
 enum ProxyFailure: Error, Equatable {
     case damaged, invalid, unsupported, source, download, binary, port, test, start, changed, save, authorization
-    case otherTunnel, tunnel, restore, missingProfile, duplicate
+    case otherTunnel, tunnel, restore, missingProfile, duplicate, updateRolledBack, connectivity
 
     var message: String {
         switch self {
@@ -19,6 +19,8 @@ enum ProxyFailure: Error, Equatable {
         case .unsupported: "Use a Clash YAML file with inline nodes and rules. External providers are unsupported."
         case .source: "Enter a valid HTTPS subscription address."
         case .download: "Could not update the subscription. The saved copy is unchanged."
+        case .updateRolledBack: "The new core failed verification. The previous core is running."
+        case .connectivity: "The new core could not reach the test sites. Your running core is unchanged."
         case .binary: "Could not install or verify Mihomo. Check your connection and try again."
         case .port: "This port is in use. Choose another port."
         case .test: "Mihomo rejected this configuration. Check rules and node names."
@@ -215,6 +217,10 @@ struct ProxyProfile: Codable, Equatable, Identifiable, Sendable {
         selected = selected.filter { key, value in
             key == "GLOBAL" ? global.contains(value) : choices.contains { $0.name == key && $0.proxies.contains(value) }
         }
+    }
+
+    func sameNodes(as other: Self) -> Bool {
+        id == other.id && nodes == other.nodes && subscription == other.subscription && payload == other.payload
     }
 
     func sameRouting(as other: Self) -> Bool {

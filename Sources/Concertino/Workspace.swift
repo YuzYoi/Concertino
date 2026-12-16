@@ -158,10 +158,11 @@ struct WorkspaceLayout {
     var items: [WorkspaceItem] {
         var result = agents.map(WorkspaceItem.agent)
         if !agents.isEmpty || !preferences.recordedApps.isEmpty { result.append(.insights) }
+        result.append(.network)
         if !preferences.recordedApps.isEmpty { result.append(.appActivity) }
         if !agents.isEmpty { result += [.projects, .chats, .activity] }
         if agents.count > 1 { result += [.handoffs, .linked] }
-        return result + [.network]
+        return result
     }
 
     func shows(_ item: WorkspaceItem, on surface: WorkspaceSurface) -> Bool {
