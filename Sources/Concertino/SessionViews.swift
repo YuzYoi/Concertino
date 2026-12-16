@@ -161,7 +161,6 @@ struct SessionListView: View {
                 )
                 filterMenu(list)
             }
-            Hairline()
         }
     }
 
@@ -250,7 +249,7 @@ struct SessionListView: View {
                             } label: { SessionRow(session: session) }
                                 .buttonStyle(.plain)
                                 .contextMenu { sessionMenu(session) }
-                            Hairline()
+                            if session.id != rows.last?.id { Hairline() }
                         }
                     }
                 }
@@ -688,7 +687,7 @@ private struct PairPicker: View {
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)
                         .accessibilityAddTraits(linked ? .isSelected : [])
-                }.listStyle(.inset)
+                }.listStyle(.inset).compactScroller()
             }
             HStack {
                 Spacer()

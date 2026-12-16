@@ -115,9 +115,12 @@ struct FieldSurface: View {
 struct SelectionThumb: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.controlSize) private var size
 
     var body: some View {
-        Capsule().fill(scheme == .dark ? Color(white: 0.31) : .white)
+        // The menu's translucent background can be as light as the normal dark thumb.
+        let dark = size == .mini ? Color.white.opacity(0.19) : Color(white: 0.31)
+        Capsule().fill(scheme == .dark ? dark : .white)
             .overlay {
                 Capsule().strokeBorder(contrast == .increased ? Color.secondary : Surface.cardBorder,
                                        lineWidth: contrast == .increased ? 1 : 0.5)
@@ -317,6 +320,109 @@ struct ChartModeButton: View {
     }
 }
 
+/// NSSwitch loses its on color in a non-key menu window. Use the same
+/// indicator for live switches. Leave checkboxes and menu selections native.
+struct AppSwitchStyle: ToggleStyle {
+    var labeled = false
+    @Environment(\.controlSize) private var size
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func makeBody(configuration: Configuration) -> some View {
+        let mini = size == .mini
+        let on = configuration.isOn
+        return Button { configuration.isOn.toggle() } label: {
+            HStack(spacing: mini ? 4 : 12) {
+                if labeled {
+                    configuration.label.fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                Capsule()
+                    .fill(on ? Color(nsColor: .systemBlue) : Color.primary.opacity(contrast == .increased ? 0.38 : 0.16))
+                    .frame(width: mini ? 28 : 40, height: mini ? 16 : 20)
+                    .overlay(alignment: on ? .trailing : .leading) {
+                        Capsule().fill(.white)
+                            .frame(width: mini ? 14 : 21)
+                            .shadow(color: .black.opacity(0.18), radius: 1, y: 0.5)
+                            .padding(mini ? 1.5 : 2)
+                    }
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: on)
+            }
+            .frame(minHeight: mini ? 28 : (labeled ? 30 : 26))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.65)
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.switch)
+        }
+    }
+}
+
+/// Paint only behind the label. Its existing hit target and alignment stay
+/// unchanged even when the button already includes padding, as in the footer.
+struct TextActionHighlight: View {
+    var hovered: Bool
+    var pressed = false
+    var labelInset: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let opacity = pressed ? 0.115 : hovered ? 0.065 : 0
+        RoundedRectangle(cornerRadius: DesignTokens.controlRadius, style: .continuous)
+            .fill(Color.primary.opacity(contrast == .increased ? opacity * 1.6 : opacity))
+            .frame(height: 24)
+            .padding(.horizontal, labelInset - 6)
+            .allowsHitTesting(false)
+            .animation(reduceMotion ? nil : AppMotion.hover, value: opacity)
+    }
+}
+
+struct TextActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @ViewState private var hovering = false
+    var color: Color = .primary
+    var labelInset: CGFloat = 0
+    var presented = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .foregroundStyle(color)
+            .background {
+                TextActionHighlight(hovered: enabled && (hovering || presented),
+                                    pressed: enabled && configuration.isPressed, labelInset: labelInset)
+            }
+            .onHover { hovering = $0 }
+    }
+}
+
+/// The same in-place menu for a single value in a line of text or a toolbar.
+struct InlineValueMenu<Items: View>: View {
+    let title: String
+    let value: String
+    var locked = false
+    @ViewBuilder let items: () -> Items
+
+    var body: some View {
+        Menu(content: items) {
+            HStack(spacing: 5) {
+                Text(verbatim: value).lineLimit(1).truncationMode(.middle)
+                if !locked {
+                    Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
+                        .fixedSize().accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 4).frame(minHeight: 26)
+        }
+        .menuStyle(.button).menuIndicator(.hidden)
+        .buttonStyle(TextActionStyle(labelInset: 4))
+        .disabled(locked).accessibilityLabel(title).accessibilityValue(value)
+    }
+}
+
 /// Text actions share the same resting, hover and pressed treatment throughout the app.
 struct InlineActionStyle: ButtonStyle {
     enum Appearance { case plain, tinted, primary }
@@ -328,9 +434,10 @@ struct InlineActionStyle: ButtonStyle {
     var appearance: Appearance = .plain
     var inset: CGFloat = 6
     var minimumHeight: CGFloat?
+    var presented = false
 
     func makeBody(configuration: Configuration) -> some View {
-        let active = enabled && (hovered || configuration.isPressed)
+        let active = enabled && (hovered || presented || configuration.isPressed)
         let prominent = appearance == .primary
         let resting = appearance == .tinted ? (contrast == .increased ? 0.12 : 0.055) : 0
         let feedback = active ? (configuration.isPressed ? 0.16 : 0.095) : resting

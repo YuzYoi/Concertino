@@ -3,7 +3,7 @@ import SwiftUI
 import ConcertinoCore
 
 @MainActor
-final class UsageMenu: NSObject {
+final class UsageMenu: NSObject, NSWindowDelegate {
     private enum Command {
         case profile(Agent), network(NetworkCommand), settings, overview, quit
     }
@@ -15,6 +15,10 @@ final class UsageMenu: NSObject {
     private let quit: @MainActor () -> Void
     private var trackingMenu: NSMenu?
     private var pendingCommand: Command?
+    private(set) var panel: UsageControlsPanel?
+    private weak var source: NSStatusBarButton?
+    private var localClick: Any?
+    private var outsideClick: Any?
 
     init(store: AppStore, network: NetworkProxy? = nil, canNavigate: @escaping () -> Bool = { true },
          quit: @escaping @MainActor () -> Void = { NSApp.terminate(nil) },
@@ -33,18 +37,42 @@ final class UsageMenu: NSObject {
         return event?.paramDescriptor(forKeyword: AEKeyword(kAEApplicationActivationExpected))?.booleanValue ?? active
     }
 
+    /// The status button can be shorter than the menu bar on a display
+    /// with a camera housing. In full screen the bar may also be auto-hidden.
+    static func menuArea(visible: NSRect, displayTop: CGFloat, safeTop: CGFloat, barHeight: CGFloat) -> NSRect {
+        var area = visible
+        let barBottom = displayTop - max(safeTop, barHeight)
+        area.size.height = max(0, min(visible.maxY, barBottom) - visible.minY)
+        return area
+    }
+
+    private static func menuArea(on screen: NSScreen) -> NSRect {
+        menuArea(visible: screen.visibleFrame, displayTop: screen.frame.maxY,
+                 safeTop: screen.safeAreaInsets.top, barHeight: NSStatusBar.system.thickness)
+    }
+
     static func anchor(button: NSRect, menuWidth: CGFloat, screen: NSRect, rightToLeft: Bool) -> NSPoint {
         // AppKit anchors the leading corner of a popup, not its centre.
         let inset = min(6, max(0, (screen.width - menuWidth) / 2))
         let left = max(screen.minX + inset, min(button.midX - menuWidth / 2, screen.maxX - inset - menuWidth))
-        return NSPoint(x: rightToLeft ? left + menuWidth : left, y: button.minY - 1)
+        return NSPoint(x: rightToLeft ? left + menuWidth : left, y: min(button.minY, screen.maxY) - 2)
     }
 
+    var usesControlsPanel: Bool { store.workspace.showNetworkMenu && network?.current != nil }
+
     @objc func present(_ button: NSStatusBarButton) {
+        if let panel { panel.close(); return }
         guard trackingMenu == nil, let window = button.window, let screen = window.screen else { return }
         let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
         let menu = makeMenu()
-        let point = Self.anchor(button: frame, menuWidth: menu.size.width, screen: screen.visibleFrame,
+        if usesControlsPanel {
+            source = button
+            button.highlight(true)
+            store.refreshMenuIfNeeded()
+            showControls(menu, from: button)
+            return
+        }
+        let point = Self.anchor(button: frame, menuWidth: menu.size.width, screen: Self.menuArea(on: screen),
                                 rightToLeft: NSApp.userInterfaceLayoutDirection == .rightToLeft)
         track(menu) {
             button.highlight(true)
@@ -55,12 +83,68 @@ final class UsageMenu: NSObject {
         }
     }
 
+    // The outer menu must not enter a tracking loop while its native
+    // selectors need to open. Keep its original position and rounded edges.
+    func showControls(_ menu: NSMenu, from anchor: NSView) {
+        guard trackingMenu == nil, let window = anchor.window else { return }
+        let button = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+        let panel = UsageControlsPanel(menu: menu, button: button, screen: window.screen.map(Self.menuArea(on:)))
+        panel.delegate = self
+        trackingMenu = menu
+        self.panel = panel
+        panel.makeKeyAndOrderFront(nil)
+        // A non-activating panel can open while another app stays active.
+        // Key-window notifications alone cannot see a click on that desktop.
+        let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        outsideClick = NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak panel] _ in
+            panel?.close()
+        }
+        localClick = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self, weak panel, weak anchor] event in
+            guard let panel, self?.panel === panel, !panel.selecting, event.window !== panel,
+                  event.window?.parent !== panel else { return event }
+            if let anchor, event.window === anchor.window,
+               anchor.bounds.contains(anchor.convert(event.locationInWindow, from: nil)) { return event }
+            panel.close()
+            return event
+        }
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        guard let panel, notification.object as? NSWindow === panel, !panel.selecting else { return }
+        // A second click on the status item dismisses in present(_:).
+        if let button = source, NSApp.currentEvent?.window === button.window,
+           let event = NSApp.currentEvent, button.bounds.contains(button.convert(event.locationInWindow, from: nil)) {
+            return
+        }
+        panel.close()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let panel, notification.object as? NSWindow === panel else { return }
+        panel.delegate = nil
+        if let localClick { NSEvent.removeMonitor(localClick) }
+        if let outsideClick { NSEvent.removeMonitor(outsideClick) }
+        localClick = nil
+        outsideClick = nil
+        self.panel = nil
+        source?.highlight(false)
+        source = nil
+        trackingMenu?.removeAllItems()
+        finishTracking()
+    }
+
+    private func resizeControls() { panel?.fitRows() }
+
     // cancelTracking() requests dismissal. Only change the frontmost app or
     // terminate after popUp has actually returned and the button is unlit.
     func track(_ menu: NSMenu, _ body: () -> Void) {
         guard trackingMenu == nil else { return }
         trackingMenu = menu
         body()
+        finishTracking()
+    }
+
+    private func finishTracking() {
         trackingMenu = nil
         if let command = pendingCommand {
             pendingCommand = nil
@@ -72,7 +156,8 @@ final class UsageMenu: NSObject {
         if let trackingMenu {
             guard pendingCommand == nil else { return }
             pendingCommand = command
-            trackingMenu.cancelTracking()
+            if let panel { panel.close() }
+            else { trackingMenu.cancelTracking() }
             return
         }
         switch command {
@@ -105,12 +190,13 @@ final class UsageMenu: NSObject {
             let item = NSMenuItem(title: agent.name, action: #selector(openAgent(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = agent.rawValue
-            let content = LiveMenuGroup(store: store, agent: agent, modelColumn: agents.contains(.antigravity), update: { [weak item] data in
+            let content = LiveMenuGroup(store: store, agent: agent, modelColumn: agents.contains(.antigravity), update: { [weak self, weak item] data in
                 guard let item, let view = item.view else { return }
                 item.setAccessibilityLabel(data.accessibleSummary)
                 if view.frame.height != data.height {
                     view.setFrameSize(NSSize(width: view.frame.width, height: data.height))
                     item.menu?.itemChanged(item)
+                    self?.resizeControls()
                 }
             }) { [weak self] in
                 self?.perform(.profile(agent))
@@ -160,10 +246,11 @@ final class UsageMenu: NSObject {
 
     private func networkItem(_ proxy: NetworkProxy) -> NSMenuItem {
         let item = NSMenuItem(title: store.language.text("Network"), action: nil, keyEquivalent: "")
-        let card = MenuNetworkCard(proxy: proxy, lang: store.language, resize: { [weak item] height in
+        let card = MenuNetworkCard(proxy: proxy, lang: store.language, resize: { [weak self, weak item] height in
             guard let item, let view = item.view, view.frame.height != height else { return }
             view.setFrameSize(NSSize(width: view.frame.width, height: height))
             item.menu?.itemChanged(item)
+            self?.resizeControls()
         }) { [weak self] command in
             self?.perform(.network(command))
         }
@@ -184,6 +271,123 @@ final class UsageMenu: NSObject {
     @objc private func quitApplication() { perform(.quit) }
     @objc private func refresh(_ item: NSMenuItem) {
         if let agents = item.representedObject as? [Agent] { store.refreshMenuQuotas(agents) }
+    }
+}
+
+/// A status item should not activate Concertino or move the user's main
+/// window. A non-activating panel can still handle Escape and shortcuts.
+@MainActor final class UsageControlsPanel: NSPanel {
+    private let rows: UsageMenuContent
+    private let top: NSPoint
+    var selecting = false
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    init(menu: NSMenu, button: NSRect, screen: NSRect?) {
+        rows = UsageMenuContent(menu: menu)
+        let width = rows.frame.width
+        top = UsageMenu.anchor(button: button, menuWidth: width, screen: screen ?? button, rightToLeft: false)
+        let frame = NSRect(x: top.x, y: top.y - rows.frame.height, width: width, height: rows.frame.height)
+        super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isReleasedWhenClosed = false
+        isExcludedFromWindowsMenu = true
+        hidesOnDeactivate = false
+        isMovable = false
+        // The panel shadow must not draw over any status items.
+        level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue - 1)
+        animationBehavior = .none
+        collectionBehavior = [.transient, .moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
+        backgroundColor = .clear
+        isOpaque = false
+        hasShadow = true
+        contentView = rows
+        setFrame(frame, display: false)
+    }
+
+    func fitRows() {
+        let size = rows.arrange()
+        let rect = NSRect(x: top.x, y: top.y - size.height, width: size.width, height: size.height)
+        setFrame(rect, display: true)
+        invalidateShadow()
+    }
+
+    override func cancelOperation(_ sender: Any?) { close() }
+}
+
+/// The menu remains the single source for row sizing, commands and shortcuts.
+final class UsageMenuContent: NSView {
+    private let commands: NSMenu
+    private(set) var rows: [NSView] = []
+    override var isFlipped: Bool { true }
+
+    init(menu: NSMenu) {
+        commands = menu
+        super.init(frame: NSRect(x: 0, y: 0, width: MenuQuotaGroup.width, height: 1))
+        for item in menu.items where !item.isHidden {
+            let row: NSView
+            if item.isSeparatorItem {
+                let line = NSBox()
+                line.boxType = .separator
+                row = line
+            } else if let view = item.view {
+                // NSMenuItem keeps its own view's origin at zero, including
+                // while inactive. Position the container, not the item view.
+                row = NSView(frame: view.bounds)
+                row.addSubview(view)
+            } else { continue }
+            rows.append(row)
+            addSubview(row)
+        }
+        setFrameSize(arrange())
+        let background = makeBackground()
+        background.autoresizingMask = [.width, .height]
+        addSubview(background, positioned: .below, relativeTo: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Keep glass behind the menu rows. Putting the hosting views inside
+    /// glass changes their foreground vibrancy and keyboard event routing.
+    private func makeBackground() -> NSView {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            let glass = NSGlassEffectView(frame: bounds)
+            glass.cornerRadius = 13
+            glass.style = .regular
+            return glass
+        }
+        #endif
+        let surface = NSVisualEffectView(frame: bounds)
+        surface.material = .popover
+        surface.blendingMode = .behindWindow
+        surface.state = .active
+        surface.wantsLayer = true
+        surface.layer?.cornerCurve = .continuous
+        surface.layer?.cornerRadius = 13
+        surface.layer?.masksToBounds = true
+        return surface
+    }
+
+    func arrange() -> NSSize {
+        let width = MenuQuotaGroup.width
+        var y: CGFloat = 6
+        for row in rows {
+            if row is NSBox {
+                let inset = MenuQuotaGroup.inset
+                row.frame = NSRect(x: inset, y: y + 4, width: width - 2 * inset, height: 1)
+                y += 9
+            } else {
+                let height = row.subviews.first?.frame.height ?? row.frame.height
+                row.frame = NSRect(x: 0, y: y, width: width, height: height)
+                y += height
+            }
+        }
+        return NSSize(width: width, height: y + 6)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        commands.performKeyEquivalent(with: event) || super.performKeyEquivalent(with: event)
     }
 }
 
@@ -215,11 +419,12 @@ struct MenuFooter: View {
             Spacer(minLength: 8)
             refreshButton
             Divider().frame(height: 13)
-            command("Quit", icon: "power", shortcut: "⌘Q", action: quit).foregroundStyle(.secondary)
+            command("Quit", icon: "power", shortcut: "⌘Q", action: quit)
+                .buttonStyle(TextActionStyle(color: .secondary, labelInset: 10))
         }
-        .buttonStyle(DetailRowStyle())
+        .buttonStyle(TextActionStyle(labelInset: 10))
         .font(.system(size: 12.5))
-        .padding(.horizontal, 6)
+        .padding(.horizontal, MenuQuotaGroup.inset - 10)
         .frame(height: height)
     }
 
@@ -237,6 +442,7 @@ struct MenuFooter: View {
             }
             .frame(width: 30, height: 30)
         }
+        .buttonStyle(TextActionStyle(labelInset: 9))
         .disabled(agents.isEmpty || refreshing)
         .accessibilityLabel(Text(refresh))
         .help(refresh + " (⌘R)")
@@ -258,13 +464,15 @@ struct MenuQuotaGroup: Equatable {
         let details: String
     }
 
-    static let width: CGFloat = 296
-    static let inset: CGFloat = 16
-    static let labelWidth: CGFloat = 92
-    static let padding: CGFloat = 7
+    static let width: CGFloat = 272
+    static let inset: CGFloat = 14
+    static let modelWidth: CGFloat = 50
+    static let labelWidth: CGFloat = 84
+    static let padding: CGFloat = 8
     static let headerHeight: CGFloat = 20
-    static let spacing: CGFloat = 5
-    static let rowHeight: CGFloat = 26
+    static let rowHeight: CGFloat = 30
+    // A compact title still shares the same baseline rhythm as each data row.
+    static let spacing: CGFloat = (rowHeight - headerHeight) / 2
     let agent: Agent
     let plan: String?
     let rows: [Row]
@@ -371,6 +579,7 @@ struct MenuQuotaCard: View {
     let action: () -> Void
     @Environment(\.self) private var environment
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var hovering = false
 
     var body: some View {
         Button(action: action) {
@@ -383,6 +592,7 @@ struct MenuQuotaCard: View {
                     }
                 }
                 .frame(height: MenuQuotaGroup.headerHeight)
+                .background { TextActionHighlight(hovered: hovering) }
                 if data.rows.isEmpty {
                     Text(data.language.text("Usage unavailable")).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, minHeight: MenuQuotaGroup.rowHeight, alignment: .leading)
@@ -401,8 +611,10 @@ struct MenuQuotaCard: View {
             .lineLimit(1)
             .padding(.horizontal, MenuQuotaGroup.inset - 6)
             .padding(.vertical, MenuQuotaGroup.padding - 2)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(DetailRowStyle())
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
         .padding(.horizontal, 6).padding(.vertical, 2)
         .accessibilityLabel(Text(verbatim: data.accessibleSummary))
     }
@@ -413,10 +625,11 @@ struct MenuQuotaCard: View {
         return HStack(spacing: 0) {
             if modelColumn {
                 Text(verbatim: showModel ? row.id.model : "")
-                    .frame(width: 50, alignment: .leading)
+                    .frame(width: MenuQuotaGroup.modelWidth, alignment: .leading)
             }
             Text(verbatim: row.period).foregroundStyle(modelColumn ? Color.secondary : .primary)
-                .frame(width: modelColumn ? MenuQuotaGroup.labelWidth - 50 : MenuQuotaGroup.labelWidth, alignment: .leading)
+                .minimumScaleFactor(0.85)
+                .frame(width: modelColumn ? MenuQuotaGroup.labelWidth - MenuQuotaGroup.modelWidth : MenuQuotaGroup.labelWidth, alignment: .leading)
             GeometryReader { geometry in
                 Capsule().fill(Color.primary.opacity(0.08))
                     .overlay(alignment: .leading) {
@@ -432,10 +645,10 @@ struct MenuQuotaCard: View {
                 .foregroundStyle(row.lastKnown ? Color.secondary : low ? .red : .primary)
                 .frame(width: 44, alignment: .trailing)
             Image(systemName: "clock").font(.system(size: 10)).foregroundStyle(.secondary)
-                .frame(width: 22).opacity(row.lastKnown ? 1 : 0)
+                .frame(width: 18).opacity(row.lastKnown ? 1 : 0)
                 .accessibilityHidden(true)
             Text(verbatim: row.countdown).font(.system(size: 11.5)).foregroundStyle(.secondary)
-                .minimumScaleFactor(0.85).frame(width: 54, alignment: .leading)
+                .minimumScaleFactor(0.85).frame(width: 52, alignment: .leading)
         }
         .monospacedDigit().frame(height: MenuQuotaGroup.rowHeight)
         .help(row.details)

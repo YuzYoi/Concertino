@@ -302,7 +302,6 @@ struct ResponseBoard: View {
             }
             if let checkedAt {
                 if let trend, !filtered {
-                    Hairline()
                     let key = trend.delta > 0 ? "%@/%@ sites slower · +%@ ms" : "%@/%@ sites faster · −%@ ms"
                     Text(lang.text(key, String(trend.agreeing), String(trend.compared), String(abs(trend.delta))))
                         .font(.callout).monospacedDigit()

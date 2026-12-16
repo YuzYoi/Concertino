@@ -57,26 +57,11 @@ rules:
         self.file = link
         self.parse(invalid=True)
 
-    def test_uses_effective_profile_and_only_active_metadata(self):
-        directory = self.root / "profiles"
-        directory.mkdir()
-        (directory / "saved.yaml").write_text("proxy-groups: [{name: Default}]")
-        (self.root / "clash-verge.yaml").write_text("rules: ['DOMAIN,example.org,DIRECT','MATCH,Default']")
-        index = {"current": "a", "items": [
-            {"uid": "other", "type": "remote", "url": "https://example.org/other"},
-            {"uid": "a", "type": "remote", "name": "Test", "file": "saved.yaml",
-             "url": "https://example.org/feed", "ignored": "test",
-             "option": {"allow_auto_update": True, "update_interval": 60}},
-        ]}
-        file = self.root / "profiles.yaml"
-        file.write_text(json.dumps(index))
-        result = self.parse(active=True)
-        self.assertEqual(result["metadata"], {"name": "Test", "url": "https://example.org/feed",
-                                               "baseGroups": ["Default"], "interval": 60})
-        self.assertEqual(result["profile"]["rules"], ["DOMAIN,example.org,DIRECT", "MATCH,Default"])
-        index["items"][1].update(type="local", file="../clash-verge.yaml")
-        file.write_text(json.dumps(index))
+    def test_does_not_import_from_another_client(self):
+        (self.root / "profiles.yaml").write_text("current: p\nitems: [{uid: p, type: local, file: p.yaml}]")
+        (self.root / "profiles").mkdir()
+        (self.root / "profiles" / "p.yaml").write_text("rules: ['MATCH,DIRECT']")
+        (self.root / "clash-verge.yaml").write_text("rules: ['MATCH,DIRECT']")
         self.parse(active=True, invalid=True)
-        index["items"][1]["file"] = "saved.yaml"
-        file.write_text(json.dumps(index))
-        self.assertNotIn("url", self.parse(active=True)["metadata"])
+        self.file.write_text("rules: ['MATCH,REJECT']")
+        self.assertEqual(self.parse(), {"profile": {"rules": ["MATCH,REJECT"]}})

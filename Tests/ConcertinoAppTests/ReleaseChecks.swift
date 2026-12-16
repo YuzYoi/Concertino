@@ -28,4 +28,43 @@ func checkUpdates() throws {
     }
     try expect(ReleaseCheck.page.absoluteString == "https://github.com/idealstarry/Concertino/releases/latest",
                "The upgrade destination must stay on the official releases page")
+
+    try checkMihomoUpdates()
+}
+
+private func checkMihomoUpdates() throws {
+    let latest = ReleaseCheck.available(version: "1.20.0")
+    func status(_ local: String?, _ upstream: ReleaseCheck? = .current) -> MihomoUpdate {
+        .resolve(installed: local, supported: "v1.19.35", upstream: upstream)
+    }
+
+    for hash in MihomoFiles.allowed where MihomoFiles.builds[hash] == MihomoFiles.version {
+        try expect(MihomoUpdate.resolve(fingerprint: hash) == .current &&
+                   MihomoUpdate.resolve(fingerprint: hash, upstream: .current) == .current,
+                   "A different fingerprint at the same verified version must not offer a reinstall")
+    }
+    try expect(MihomoUpdate.resolve(fingerprint: MihomoFiles.official) == .current &&
+               MihomoUpdate.resolve(fingerprint: nil, upstream: .current) == .unverified &&
+               MihomoUpdate.resolve(fingerprint: "unknown", upstream: latest) == .unverified,
+               "Upstream release metadata cannot authorize an unknown or missing core")
+    try expect(status("1.19.35") == .current && status("v1.19.35", latest) == .upstreamOnly("1.20.0"),
+               "An unsupported upstream version is informational only")
+    for local in ["v1.9.99", "1.19.9", "v1.19.34"] {
+        try expect(status(local, nil) == .upgrade && status(local) == .upgrade && status(local, latest) == .upgrade,
+                   "A verified older core can advance to the tested version even when upstream has moved on")
+    }
+    for local in ["1.19.36", "v1.20.0", "2.0.0"] {
+        try expect(status(local) == .newerInstalled && status(local, latest) == .newerInstalled,
+                   "Never offer a downgrade")
+    }
+    for local in ["", "v1.19", "1.19.34-rc1", "v1.019.1"] {
+        try expect(status(local) == .unverified, "Malformed versions cannot authorize a core replacement")
+    }
+    try expect(MihomoUpdate.resolve(installed: "1.0.0", supported: "v2.0.0-beta", upstream: .current) == .unverified,
+               "An unrecognized target cannot authorize a core replacement")
+    for local in ["1.19.34", "1.19.35"] {
+        try expect(status(local, .rateLimited) == .rateLimited && status(local, .failed) == .failed &&
+                   status(local, .noPublicRelease) == .failed,
+                   "Failed release checks must not present a successful check or an installation")
+    }
 }

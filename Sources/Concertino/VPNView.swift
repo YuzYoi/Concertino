@@ -13,13 +13,19 @@ struct NetworkVPNView: View {
     @ViewState private var status: VPNStatus?
     @ViewState private var routes: [VPNRoute]?
     @ViewState private var checking = true
-    @ViewState private var expanded = false
+    @ViewState private var showingConnections = false
+    @ViewState private var paused = false
+    @ViewState private var connectionCount: Int?
+    @ViewState private var connections: [MihomoConnection]?
+    @ViewState private var sampledAt = Date()
 
     private struct Poll: Equatable {
         let visible: Bool
         let preferences: VPNPreferences
         let revision: Int
-        let expanded: Bool
+        let managed: Bool
+        let details: Bool
+        let paused: Bool
     }
 
     var body: some View {
@@ -45,53 +51,70 @@ struct NetworkVPNView: View {
             } else {
                 ProxyDashboard(proxy: proxy, status: status, availableWidth: availableWidth)
                 SectionCard(padding: 13) {
-                    Button { expanded.toggle() } label: {
-                        HStack(spacing: 8) {
-                            CardIcon(kind: .rhythm, color: AppPalette.ocean)
-                            Text(lang.text("Network diagnostics")).font(AppTypography.sectionTitle)
-                            Spacer(minLength: 0)
-                            if advisor.automatic {
-                                SummaryLabel(text: lang.text("Automatic"), dot: AppPalette.emerald)
-                            }
-                            Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                                .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                        }.contentShape(Rectangle()).frame(minHeight: 22)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityValue(lang.text(expanded ? "Expanded" : "Collapsed"))
-                    if expanded {
-                        Divider().padding(.vertical, 14)
-                        diagnostics
-                    }
+                    HStack(spacing: 8) {
+                        CardIcon(kind: .rhythm, color: AppPalette.ocean)
+                        Text(lang.text("Network diagnostics")).font(AppTypography.sectionTitle)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 0)
+                        if advisor.automatic {
+                            SummaryLabel(text: lang.text("Automatic"), dot: AppPalette.emerald)
+                        }
+                    }.frame(minHeight: 22).padding(.bottom, 12)
+                    diagnostics
                 }
             }
         }
-        .task(id: Poll(visible: visible, preferences: preferences, revision: proxy.revision, expanded: expanded)) {
-            routes = nil
+        .sheet(isPresented: $showingConnections, onDismiss: {
+            paused = false
+            connections = nil
+        }) {
+            NetworkConnectionsSheet(rows: connections, checking: checking, sampledAt: sampledAt, paused: $paused)
+        }
+        .onChange(of: proxy.revision) { _, _ in
+            // A frozen sample must never carry over to a different route.
+            connections = nil
+            paused = false
+        }
+        .task(id: Poll(visible: visible, preferences: preferences, revision: proxy.revision,
+                       managed: store.managed, details: showingConnections, paused: paused && showingConnections)) {
+            let details = visible && showingConnections && preferences.source != .system
+            guard !Task.isCancelled, !(details && paused) else { return }
+            if !details {
+                paused = false
+                connections = nil
+                connectionCount = nil
+                routes = nil
+            }
             checking = true
             guard visible else { return }
             var last: VPSApplicationSnapshot?
             var profile: VPSRouteProfileRevision?
-            if expanded, preferences.source == .mihomo {
+            if preferences.source == .mihomo {
                 do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
             }
-            if expanded, preferences.source != .system && !advisor.automatic && !Task.isCancelled {
+            if !details, preferences.source != .system && !advisor.automatic && !Task.isCancelled {
                 advisor.load(preferences)
             }
             while !Task.isCancelled {
                 let network = await Task.detached(priority: .utility) { VPNStatus.read() }.value
                 guard !Task.isCancelled else { return }
                 if status != network { status = network }
-                if expanded, preferences.source == .automatic {
+                if preferences.source == .automatic {
                     profile = await VPSDiagnostics.routeProfileRevision(store.probe, after: profile)
                 }
                 guard !Task.isCancelled else { return }
-                if expanded, preferences.source != .system {
-                    let sockets = last == nil ? nil : await VPSDiagnostics.connections(to: [])
+                if preferences.source != .system {
+                    let inactive = preferences.source == .automatic && !store.managed
+                    let sockets = inactive ? nil : await VPSDiagnostics.connections(to: [])
                     guard !Task.isCancelled else { return }
                     let sample = await preferences.applications(sockets: sockets, controller: profile?.controllerSocket,
-                                                               managed: store.managed)
+                                                               managed: store.managed, includeDetails: details)
                     guard !Task.isCancelled else { return }
+                    connectionCount = sample?.count
+                    if details {
+                        sampledAt = Date()
+                        connections = sample?.details
+                    }
                     routes = sample.map { VPNRoute.group($0.rates(since: last)) }
                     last = sample
                 }
@@ -103,16 +126,24 @@ struct NetworkVPNView: View {
 
     @ViewBuilder private var diagnostics: some View {
         if preferences.source != .system {
-            RouteAdvisorView(advisor: advisor, preferences: preferences)
-                .disabled(proxy.busy)
-                .onDisappear { advisor.cancelRead() }
-                .onChange(of: visible) { _, active in if !active { advisor.cancelRead() } }
-            Divider().padding(.vertical, 14)
-        }
-        VStack(alignment: .leading, spacing: 0) {
-            VPNSourcePicker()
-            if preferences.source != .system {
-                Divider().padding(.vertical, 14)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(lang.text("App traffic")).font(AppTypography.sectionTitle)
+                    Spacer(minLength: 6)
+                    Button {
+                        checking = true
+                        showingConnections = true
+                    } label: {
+                        HStack(spacing: 7) {
+                            Text(lang.text("Connections"))
+                            if let connectionCount {
+                                Text(verbatim: lang.number(connectionCount)).foregroundStyle(.secondary).monospacedDigit()
+                            }
+                        }
+                    }
+                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12, minimumHeight: 26))
+                    .help(lang.text("Show active proxy and direct connections"))
+                }
                 if let routes, !routes.isEmpty {
                     ActiveVPNCard(nodes: routes)
                 } else if checking {
@@ -124,7 +155,16 @@ struct NetworkVPNView: View {
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Divider().padding(.vertical, 14)
+            if !(store.managed && preferences.source == .automatic && proxy.current?.mode == .direct) {
+                Hairline().padding(.vertical, 12)
+                RouteAdvisorView(advisor: advisor, preferences: preferences)
+                    .disabled(proxy.busy || proxy.testing)
+                    .onDisappear { advisor.cancelRead() }
+                    .onChange(of: visible) { _, active in if !active { advisor.cancelRead() } }
+            }
+        }
+        if preferences.source == .system || status?.connected?.isEmpty == false {
+            if preferences.source != .system { Hairline().padding(.vertical, 12) }
             statusRow("System VPN", status?.vpnLabel(in: lang))
                 .help(lang.text("macOS may omit app-managed tunnels."))
         }
@@ -171,50 +211,39 @@ private struct ActiveVPNCard: View {
     let nodes: [VPNRoute]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                CardIcon(kind: .vpn, color: AppPalette.ocean)
-                Text(lang.text("Proxy routes")).font(AppTypography.sectionTitle).lineLimit(1)
-                SummaryLabel(
-                    text: lang.text("%@ active", lang.number(nodes.count)),
-                    dot: AppPalette.emerald
-                )
-                Spacer(minLength: 0)
-            }
-            VStack(spacing: 8) {
-                ForEach(nodes) { node in
-                    VStack(alignment: .leading, spacing: 7) {
-                        HStack(spacing: 8) {
-                            Circle().fill(AppPalette.emerald).frame(width: 6, height: 6)
-                            Text(verbatim: node.name)
-                                .font(.callout).foregroundStyle(.primary).lineLimit(1)
-                            Spacer(minLength: 8)
-                            HStack(spacing: 10) {
-                                Text(verbatim: "↓ " + VPSByteRate.formatted(node.download, locale: lang.locale))
-                                    .foregroundStyle(TransferColor(direction: .download))
-                                Text(verbatim: "↑ " + VPSByteRate.formatted(node.upload, locale: lang.locale))
-                                    .foregroundStyle(TransferColor(direction: .upload))
-                            }
-                            .font(.caption.monospacedDigit())
+        VStack(spacing: 8) {
+            ForEach(nodes) { node in
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(spacing: 8) {
+                        Circle().fill(AppPalette.emerald).frame(width: 6, height: 6)
+                        Text(verbatim: node.name)
+                            .font(.callout).foregroundStyle(.primary).lineLimit(1)
+                        Spacer(minLength: 8)
+                        HStack(spacing: 10) {
+                            Text(verbatim: "↓ " + VPSByteRate.formatted(node.download, locale: lang.locale))
+                                .foregroundStyle(TransferColor(direction: .download))
+                            Text(verbatim: "↑ " + VPSByteRate.formatted(node.upload, locale: lang.locale))
+                                .foregroundStyle(TransferColor(direction: .upload))
                         }
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 14) {
-                                ForEach(node.apps) { app in
-                                    let appName = FileManager.default.displayName(atPath: app.bundlePath)
-                                        .replacingOccurrences(of: ".app", with: "")
-                                    HStack(spacing: 5) {
-                                        Image(nsImage: NSWorkspace.shared.icon(forFile: app.bundlePath))
-                                            .resizable().frame(width: 14, height: 14)
-                                        Text(verbatim: appName).font(.caption2).lineLimit(1)
-                                    }
-                                    .padding(.vertical, 2)
+                        .font(.caption.monospacedDigit())
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 14) {
+                            ForEach(node.apps) { app in
+                                let appName = FileManager.default.displayName(atPath: app.bundlePath)
+                                    .replacingOccurrences(of: ".app", with: "")
+                                HStack(spacing: 5) {
+                                    Image(nsImage: NSWorkspace.shared.icon(forFile: app.bundlePath))
+                                        .resizable().frame(width: 14, height: 14)
+                                    Text(verbatim: appName).font(.caption2).lineLimit(1)
                                 }
+                                .padding(.vertical, 2)
                             }
                         }
                     }
-                    .padding(10)
-                    .background(Surface.innerTile, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
+                .padding(10)
+                .background(Surface.innerTile, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
         }
     }

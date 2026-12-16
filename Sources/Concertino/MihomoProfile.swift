@@ -10,7 +10,7 @@ enum ProxyMode: String, Codable, CaseIterable {
 
 enum ProxyFailure: Error, Equatable {
     case damaged, invalid, unsupported, source, download, binary, port, test, start, changed, save, authorization
-    case otherTunnel, tunnel, restore, missingProfile, duplicate
+    case otherTunnel, tunnel, restore, missingProfile, duplicate, updateRolledBack, connectivity
 
     var message: String {
         switch self {
@@ -19,6 +19,8 @@ enum ProxyFailure: Error, Equatable {
         case .unsupported: "Use a Clash YAML file with inline nodes and rules. External providers are unsupported."
         case .source: "Enter a valid HTTPS subscription address."
         case .download: "Could not update the subscription. The saved copy is unchanged."
+        case .updateRolledBack: "The new core failed verification. The previous core is running."
+        case .connectivity: "The new core could not reach the test sites. Your running core is unchanged."
         case .binary: "Could not install or verify Mihomo. Check your connection and try again."
         case .port: "This port is in use. Choose another port."
         case .test: "Mihomo rejected this configuration. Check rules and node names."
@@ -97,6 +99,8 @@ struct ProxyProfile: Codable, Equatable, Identifiable, Sendable {
     var updated: Date
     var quota: ProxyQuota?
     var quotaUpdated: Date?
+    // Usage checks are independent of the profile's scheduled update.
+    var usageRefreshedAt: Date?
     var mode: ProxyMode
     var selected: [String: String]
     var keepRules: Bool
@@ -217,6 +221,10 @@ struct ProxyProfile: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
+    func sameNodes(as other: Self) -> Bool {
+        id == other.id && nodes == other.nodes && subscription == other.subscription && payload == other.payload
+    }
+
     func sameRouting(as other: Self) -> Bool {
         id == other.id && mode == other.mode && selected == other.selected &&
             overrides == other.overrides && rules == other.rules && payload == other.payload
@@ -252,8 +260,9 @@ struct ProxyProfile: Codable, Equatable, Identifiable, Sendable {
         if let freshQuota = fresh.quota, freshQuota.reported {
             quota = freshQuota
             quotaUpdated = nil
+            usageRefreshedAt = nil
         } else if quota != nil, quotaUpdated == nil {
-            quotaUpdated = updated
+            quotaUpdated = usageRefreshedAt ?? updated
         }
         updated = fresh.updated
         payload = try JSONSerialization.data(withJSONObject: incoming, options: .sortedKeys)
@@ -308,8 +317,21 @@ struct ProxyLibrary: Codable, Equatable, Sendable {
     var currentID: UUID?
     var port = 17897
     var startOnLaunch = true
-    var existingProxy: ExistingProxy?
+    /// Optional loopback-only listener. It never authorizes a system change.
+    var additionalPort: Int?
+    /// Explicit startup preference, scoped to one macOS network service.
+    var resumeService: String?
     var current: ProxyProfile? { profiles.first { $0.id == currentID } }
+
+    func canReclaim(_ record: SystemProxy.Receipt, settings: [String: Any], service: String?,
+                    relay: UpdateRelay? = nil) -> Bool {
+        guard startOnLaunch, current != nil, resumeService == record.service, service == record.service,
+              record.port == port, BackgroundProxyChange.eligible(record) else { return false }
+        if SystemProxy.matches(settings, port: port) { return true }
+        // An update can start our normal listener behind an already serving
+        // relay. Only the updater can move the service back, after validation.
+        return relay?.matches(settings, record: record) == true
+    }
 
     mutating func update(_ profile: ProxyProfile) {
         if let index = profiles.firstIndex(where: { $0.id == profile.id }) { profiles[index] = profile }

@@ -8,6 +8,7 @@ export CLANG_MODULE_CACHE_PATH := $(CURDIR)/.build/clang
 export SWIFTPM_MODULECACHE_OVERRIDE := $(CURDIR)/.build/clang
 APP = build/Concertino.app
 APP_CHECK_DIR = .build/app-checks
+LOCAL_RELAUNCH = $(APP_CHECK_DIR)/RelaunchConcertino
 APP_CHECK_SOURCES = $(filter-out Sources/Concertino/ConcertinoApp.swift,$(wildcard Sources/Concertino/*.swift))
 C_MODULES = -I Sources/CTOML/include -I Sources/CZstd/include
 APP_CHECK_FLAGS = -module-cache-path "$(CURDIR)/$(APP_CHECK_DIR)/clang" $(C_MODULES)
@@ -31,7 +32,7 @@ dmg: app
 	hdiutil verify "$$stage/image.dmg"; \
 	mv -f "$$stage/image.dmg" "build/Concertino-$$version-$$arch.dmg"
 
-test: test-app-state
+test: test-app-state $(LOCAL_RELAUNCH)
 	mkdir -p .build/checks
 	$(CC) -O2 -std=c17 -I Sources/CTOML/include -c Sources/CTOML/tomlc17.c -o .build/checks/tomlc17.o
 	swiftc -O -parse-as-library -DCONCERTINO_PORTABLE_TEST -module-cache-path "$(CLANG_MODULE_CACHE_PATH)" $(C_MODULES) Sources/ConcertinoCore/*.swift Tests/ConcertinoCoreTests/*.swift .build/checks/tomlc17.o $(APP_CHECK_DIR)/zstd.o -o .build/checks/ConcertinoChecks
@@ -57,3 +58,14 @@ $(APP_CHECK_DIR)/zstd.o: Sources/CZstd/Decoder.c Sources/CZstd/zstddeclib.inc So
 $(APP_CHECK_DIR)/ConcertinoAppChecks: $(APP_CHECK_DIR)/libConcertinoCore.a $(APP_CHECK_DIR)/zstd.o $(APP_CHECK_SOURCES) $(wildcard Tests/ConcertinoAppTests/*.swift) Sources/CTOML/tomlc17.c
 	$(CC) -O2 -std=c17 -I Sources/CTOML/include -c Sources/CTOML/tomlc17.c -o $(APP_CHECK_DIR)/tomlc17.o
 	swiftc -parse-as-library -DCONCERTINO_PORTABLE_TEST $(APP_CHECK_FLAGS) -I $(APP_CHECK_DIR) $(APP_CHECK_SOURCES) Tests/ConcertinoAppTests/*.swift $(APP_CHECK_DIR)/libConcertinoCore.a $(APP_CHECK_DIR)/tomlc17.o $(APP_CHECK_DIR)/zstd.o -lsqlite3 -o $@
+
+# Upgrade an active local development build without overwriting the running
+# app during compilation. The launcher also owns the temporary proxy.
+$(LOCAL_RELAUNCH): $(APP_CHECK_DIR)/libConcertinoCore.a $(APP_CHECK_DIR)/zstd.o $(APP_CHECK_SOURCES) Scripts/RelaunchConcertino.swift Sources/CTOML/tomlc17.c
+	$(CC) -O2 -std=c17 -I Sources/CTOML/include -c Sources/CTOML/tomlc17.c -o $(APP_CHECK_DIR)/tomlc-relaunch.o
+	swiftc -j 4 -parse-as-library $(APP_CHECK_FLAGS) -I $(APP_CHECK_DIR) $(APP_CHECK_SOURCES) Scripts/RelaunchConcertino.swift $(APP_CHECK_DIR)/libConcertinoCore.a $(APP_CHECK_DIR)/tomlc-relaunch.o $(APP_CHECK_DIR)/zstd.o -lsqlite3 -o $@
+
+.PHONY: update-local
+update-local: $(LOCAL_RELAUNCH)
+	$(MAKE) app APP=.build/local-update/Concertino.app
+	$(LOCAL_RELAUNCH) --install

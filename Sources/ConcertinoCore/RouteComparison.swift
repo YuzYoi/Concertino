@@ -71,6 +71,7 @@ public struct RouteComparison: Sendable {
         let gain, noise, lowerQuartile: Int?
         let complete: Bool
         let sharedFailure: Bool
+        private let pairedStall: Bool
 
         init(_ pairs: [Round], count: Int) {
             current = LatencySeries(pairs.map(\.current))
@@ -82,6 +83,13 @@ public struct RouteComparison: Sendable {
             }
             complete = pairs.count == count && gains.count == count
             sharedFailure = pairs.count >= 2 && current.sorted.isEmpty && candidate.sorted.isEmpty
+            // Maxima alone miss a stall when the other route had an unrelated
+            // spike at a different time. Compare each simultaneous pair too.
+            pairedStall = pairs.contains { pair in
+                guard let a = pair.current, let b = pair.candidate,
+                      (1...3500).contains(a), (1...3500).contains(b) else { return false }
+                return b - a > max(40, a / 5)
+            }
             wins = gains.filter { $0 > 0 }.count
             let ordered = gains.sorted()
             lowerQuartile = ordered.isEmpty ? nil : ordered[(ordered.count - 1) / 4]
@@ -93,7 +101,7 @@ public struct RouteComparison: Sendable {
         public var tailWorse: Bool {
             guard let baseline = current.sorted.last, let worst = candidate.sorted.last else { return true }
             // A single bad stall matters for interactive use even when the median is low.
-            return worst > baseline + max(40, baseline / 5)
+            return pairedStall || worst > baseline + max(40, baseline / 5)
         }
     }
 
@@ -122,11 +130,37 @@ public struct RouteComparison: Sendable {
         // A fast middle sample can hide a long tail of near-ties. Require
         // seven of the nine pairs to clear at least half the target gain.
         guard main.wins >= 8, (main.lowerQuartile ?? 0) * 2 >= threshold, paired >= noise * 3,
-              !main.tailWorse else { return .variable }
+              !main.tailWorse, sustainedGain(threshold) else { return .variable }
         let tolerance = max(30, baseline / 5)
         guard max(control - baseline, -controlGain) < tolerance,
               let floor = check.lowerQuartile, floor > -tolerance, !check.tailWorse else { return .referenceSlower }
         return .trial
+    }
+
+    // Do not let a burst of fast samples hide a reversal at the beginning,
+    // middle or end. Every third must have a majority of meaningful wins.
+    private func sustainedGain(_ threshold: Int) -> Bool {
+        guard rounds.count == Self.primaryCount else { return false }
+        return stride(from: 0, to: rounds.count, by: 3).allSatisfy { index in
+            rounds[index...].prefix(3).filter { pair in
+                guard let a = pair.current, let b = pair.candidate else { return false }
+                return (a - b) * 2 >= max(threshold, Self.threshold(for: a))
+            }.count >= 2
+        }
+    }
+
+    /// Both windows must independently qualify. Compare the candidate's
+    /// upper quartile with the original's lower quartile across both windows.
+    /// A step change in the whole link requires a new baseline.
+    public func confirms(_ first: Self) -> Bool {
+        guard first.group == group, first.candidate == candidate, first.target == target,
+              first.outcome == .trial, outcome == .trial else { return false }
+        let a = first.primary, b = primary
+        let lower = (Self.primaryCount - 1) / 4
+        let upper = Self.primaryCount - 1 - lower
+        let baseline = min(a.current.sorted[lower], b.current.sorted[lower])
+        let slower = max(a.candidate.sorted[upper], b.candidate.sorted[upper])
+        return (baseline - slower) * 2 >= Self.threshold(for: baseline)
     }
 
     public func isFresh(at date: Date) -> Bool {
@@ -204,11 +238,13 @@ public struct RouteComparison: Sendable {
     /// Invoked for a confirmed comparison or a corroborated automatic decision.
     /// Once the write begins,
     /// UI cancellation must not interrupt verification and restoration.
-    public func apply(using controller: any RouteController) async throws -> Change {
+    public func apply(using controller: any RouteController,
+                      stillValid: @escaping @Sendable () -> Bool = { true }) async throws -> Change {
         guard outcome == .trial, isFresh(at: Date()) else { throw Failure.insufficient }
         guard try await controller.selectors().contains(group), isFresh(at: Date()) else { throw Failure.changed }
         try Task.checkCancellation()
-        return await Task.detached(priority: .userInitiated) {
+        return try await Task.detached(priority: .userInitiated) { () throws -> Change in
+            guard stillValid(), isFresh(at: Date()) else { throw Failure.changed }
             let changed = group.selecting(candidate)
             do {
                 try await controller.select(candidate, in: group.name)
@@ -216,7 +252,7 @@ public struct RouteComparison: Sendable {
                                                           target: target)
                 let check = Self(group: group, candidate: candidate, target: target, measuredAt: verification.measuredAt,
                                  rounds: verification.rounds.map(\.reversed), referenceRounds: verification.referenceRounds.map(\.reversed))
-                if check.outcome == .trial { return Change.verified(check) }
+                if stillValid(), check.confirms(self) { return .verified(check) }
             } catch {
                 // A timed-out write can still have reached the controller.
             }

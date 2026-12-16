@@ -53,13 +53,18 @@ struct VPNStatus: Equatable, Sendable {
 }
 
 extension VPNPreferences {
-    func applications(sockets: VPSSocketSnapshot?, controller: String?, managed: Bool = false) async -> VPSApplicationSnapshot? {
+    func applications(sockets: VPSSocketSnapshot?, controller: String?, managed: Bool = false,
+                      includeDetails: Bool = false) async -> VPSApplicationSnapshot? {
         switch source {
         case .system: return nil
-        case .automatic: return await VPSDiagnostics.applicationConnections(sockets: sockets, controller: controller, useVergeDefaults: !managed)
+        case .automatic:
+            guard managed else { return nil }
+            return await VPSDiagnostics.applicationConnections(sockets: sockets, controller: controller,
+                                                              includeDetails: includeDetails)
         case .mihomo:
             guard let customPath else { return nil }
-            return await VPSDiagnostics.applicationConnections(sockets: sockets, controller: customPath, useVergeDefaults: false)
+            return await VPSDiagnostics.applicationConnections(sockets: sockets, controller: customPath,
+                                                              includeDetails: includeDetails)
         }
     }
 }

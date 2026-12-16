@@ -117,7 +117,7 @@ struct VPSRouteSource: Equatable {
     let traffic = VPSLiveTraffic()
     let advisor: RouteAdvisor
     lazy var network = NetworkProxy(
-        script: Self.vergeProbe.script.deletingLastPathComponent().appendingPathComponent("mihomo_profile.rb"),
+        script: Self.routeScript.deletingLastPathComponent().appendingPathComponent("mihomo_profile.rb"),
         advisor: advisor
     ) { [weak self] running in
         guard let self else { return }
@@ -344,7 +344,7 @@ struct VPSRouteSource: Equatable {
             traffic.updateProfile(revision)
             let snapshot: VPSSocketSnapshot? = peers.isEmpty ? nil : await VPSDiagnostics.connections(to: peers)
             guard !Task.isCancelled else { return }
-            // A custom controller can reuse a Verge route name for a different server.
+            // A custom controller can reuse a route name for a different server.
             // Only attribute app traffic to VPS routes from their own profile.
             let apps = vpn.source == .automatic
                 ? await vpn.applications(sockets: snapshot, controller: revision.controllerSocket, managed: managed) : nil
@@ -400,23 +400,15 @@ struct VPSRouteSource: Equatable {
         return true
     }
 
-    private static let clashVergeApp: URL = {
-        NSWorkspace.shared.urlForApplication(withBundleIdentifier: "io.github.clash-verge-rev.clash-verge-rev")
-            ?? URL(fileURLWithPath: "/Applications/Clash Verge.app")
-    }()
     @Published private var routePlanCache: [String: (source: VPSRouteSource, plan: VPSRoutePlan)] = [:]
 
-    var probe: VPSRouteProbe {
-        guard managed else { return Self.vergeProbe }
-        return VPSRouteProbe(script: Self.vergeProbe.script, engine: MihomoFiles.shared.binary, profile: MihomoFiles.shared.config)
+    private static var routeScript: URL {
+        let resources = AppResources.bundle
+        return (resources.resourceURL ?? resources.bundleURL).appendingPathComponent("Probe/vps_routes.rb")
     }
 
-    static var vergeProbe: VPSRouteProbe {
-        let resources = AppResources.bundle
-        let script = (resources.resourceURL ?? resources.bundleURL).appendingPathComponent("Probe/vps_routes.rb")
-        let profile = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/clash-verge.yaml")
-        return VPSRouteProbe(script: script, engine: Self.clashVergeApp.appendingPathComponent("Contents/MacOS/verge-mihomo"), profile: profile)
+    var probe: VPSRouteProbe {
+        VPSRouteProbe(script: Self.routeScript, engine: MihomoFiles.shared.binary, profile: MihomoFiles.shared.config)
     }
 
     func cachedRoutes(for server: VPSEndpoint, source: VPSRouteSource?) -> VPSRoutePlan? {

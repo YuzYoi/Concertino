@@ -131,9 +131,9 @@ struct ProfileView: View {
                     intervals: entry?.intervals ?? [], tint: tint, barWidth: nil,
                     maxHeight: twoColumns ? 78 : 60, spacing: 8, showDayLabels: true, interactive: true
                 )
-                Spacer(minLength: 0)
+                // Leave room for a wrapped forecast in the adjacent card without moving the chart footer.
+                Spacer(minLength: twoColumns ? 12 : 0)
                 if let entry {
-                    Hairline()
                     Button { showEstimate.toggle() } label: {
                         HStack(spacing: 6) {
                             Text(lang.text("30-day API equivalent"))
@@ -197,7 +197,6 @@ struct ProfileView: View {
 
                 if let latest = displayed.max(by: { $0.observed < $1.observed }) {
                     let recorded = displayed.allSatisfy { $0.hasEnded(at: now) || $0.isLastKnown(at: now, cached: cached) }
-                    Hairline()
                     HStack(spacing: 8) {
                         Text(verbatim: latest.displayGroup.isEmpty ? agent.name : latest.displayGroup)
                             .lineLimit(1).truncationMode(.middle)
@@ -260,8 +259,8 @@ struct ProfileView: View {
                     }
                 }
                 .lineLimit(1)
-                Hairline()
                 if hasRows {
+                    Hairline()
                     rankingColumns(title: lang.text(ranking == .projects ? "Project" : "Session"),
                                    project: lang.text("Project"), amount: lang.text("Tokens"),
                                    share: lang.text("Share"), timestamp: lang.text("Updated"), header: true)
@@ -420,7 +419,6 @@ struct ProfileView: View {
                 }
 
                 if !models.isEmpty {
-                    Hairline()
                     VStack(alignment: .leading, spacing: 6) {
                         Text(lang.text("Models")).font(.caption).foregroundStyle(.secondary)
                         ForEach(Array(models.prefix(4)), id: \.key) { model, tokens in

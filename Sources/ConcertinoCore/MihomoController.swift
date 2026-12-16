@@ -21,8 +21,8 @@ public struct MihomoController: RouteController, Equatable {
         }
     }
 
-    public static func local(configured: String?, automatic: Bool) -> Self? {
-        let paths = automatic ? VPSDiagnostics.controllerPaths(configured: configured) : [configured].compactMap { $0 }
+    public static func local(configured: String?) -> Self? {
+        let paths = VPSDiagnostics.controllerPaths(configured: configured)
         for path in paths {
             if let identity = Identity(path) { return Self(path: path, socket: identity) }
         }
@@ -42,13 +42,16 @@ public struct MihomoController: RouteController, Equatable {
             !name.contains("/") && !name.contains("\\")
     }
 
-    static func catalog(_ data: Data) throws -> [RouteSelector] {
+    static func catalog(_ data: Data, global: Bool = false) throws -> [RouteSelector] {
         struct Catalog: Decodable { let proxies: [String: Proxy] }
         let proxies = try JSONDecoder().decode(Catalog.self, from: data).proxies
         let excluded: Set<String> = ["direct", "reject", "rejectdrop", "reject-drop", "pass", "dns", "compatible",
                                      "selector", "urltest", "fallback", "loadbalance", "relay", "global"]
         return proxies.compactMap { name, item -> RouteSelector? in
-            guard item.type == "Selector", item.hidden != true, name != "GLOBAL", valid(name),
+            // In global mode only an explicitly chosen manual group can
+            // affect traffic. A direct leaf selection is the user's choice.
+            guard !global || proxies["GLOBAL"]?.now == name,
+                  item.type == "Selector", item.hidden != true, name != "GLOBAL", valid(name),
                   let selected = item.now, let members = item.all else { return nil }
             var names = Set<String>()
             let routes = members.filter { member in
@@ -90,7 +93,10 @@ public struct MihomoController: RouteController, Equatable {
     }
 
     public func selectors() async throws -> [RouteSelector] {
-        try Self.catalog(await request("/proxies"))
+        let mode = try await state().mode
+        guard mode == "rule" || mode == "global" else { return [] }
+        let data = try await request("/proxies")
+        return try Self.catalog(data, global: mode == "global")
     }
 
     public enum Delay: Equatable, Sendable {

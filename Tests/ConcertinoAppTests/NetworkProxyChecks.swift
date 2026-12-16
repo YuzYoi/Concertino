@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import ServiceManagement
 import Darwin
 @testable import ConcertinoCore
 #if !CONCERTINO_PORTABLE_TEST
@@ -14,14 +15,20 @@ import Darwin
         let files = MihomoFiles(root: folder)
         defer { try? FileManager.default.removeItem(at: folder) }
         try profiles()
+        try await connections()
         try usage()
+        try await refreshUsage(MihomoFiles(root: folder.appendingPathComponent("usage", isDirectory: true)))
         try hiddenGroups(files)
         try system()
+        try ProxyBackgroundChecks.run(profile: profile("Background"))
+        try await ProxyBackgroundChecks.delayedChecks()
         try existingPort(MihomoFiles(root: folder.appendingPathComponent("port-test", isDirectory: true)))
+        try await settings(MihomoFiles(root: folder.appendingPathComponent("settings", isDirectory: true)))
         try handoff()
         try await latency()
         try tunnel(files)
         try socketRecovery(files)
+        try updateGuards(MihomoFiles(root: folder.appendingPathComponent("updates", isDirectory: true)))
         try await menu(files)
     }
 
@@ -46,6 +53,36 @@ import Darwin
             ] as [String: Any]
         }
         return try ProxyProfile(imported: JSONSerialization.data(withJSONObject: value), name: name)
+    }
+
+    private static func connections() async throws {
+        func item(_ id: String, _ outbound: [String], _ host: String) -> [String: Any] {
+            ["id": id, "chains": outbound, "metadata": ["host": host], "upload": 0, "download": 0]
+        }
+        let data = try JSONSerialization.data(withJSONObject: ["connections": [
+            item("a", ["Asia | 01", "Auto"], "video.example.org"), item("b", ["DIRECT"], "www.example.org"),
+            item("c", [], "api.example.org"), item("d", ["REJECT"], "video.example.net")
+        ]])
+        guard let rows = VPSApplicationSnapshot(data: data, sockets: nil, includeDetails: true)?.details else {
+            throw ProxyFailure.invalid
+        }
+        func ids(_ scope: ConnectionScope, _ query: String, _ lang: AppLanguage = .english) -> [String] {
+            scope.filtered(rows, query: query, language: lang).map(\.id)
+        }
+        try expect(ids(.all, " ") == ["a", "b", "c", "d"] && ids(.proxy, "") == ["a"] &&
+                   ids(.direct, "") == ["b"], "connection filters must handle unknown and rejected routes")
+        try expect(ids(.proxy, "  viDEO ") == ["a"] && ids(.direct, "video") == [] &&
+                   ids(.all, "video") == ["a", "d"] && ids(.all, "Asia |") == ["a"],
+                   "connection search and route filters apply together")
+        for lang in AppLanguage.allCases {
+            try expect(ids(.direct, lang.text("Direct"), lang) == ["b"], "search should find the displayed action")
+        }
+        let system = await VPNPreferences(source: .system).applications(sockets: nil, controller: nil, includeDetails: true)
+        let missing = await VPNPreferences().applications(sockets: nil, controller: nil, managed: true, includeDetails: true)
+        let unsafe = await VPNPreferences(source: .mihomo, socket: "https://example.org").applications(
+            sockets: nil, controller: nil, includeDetails: true)
+        try expect(system == nil && missing == nil && unsafe == nil,
+                   "system-only, unavailable managed and non-local sources must not discover another client")
     }
 
     private static func profiles() throws {
@@ -94,6 +131,101 @@ import Darwin
         for key in ["proxy-providers", "rule-providers", "sub-rules"] {
             try expect((try? profile("Unsupported", changes: [key: ["x": "value"]])) == nil, "Incomplete route import")
         }
+    }
+
+    private static func refreshUsage(_ files: MihomoFiles) async throws {
+        let url = try ProxyProfile.subscriptionURL("https://example.org/usage")
+        var item = try profile("Subscription")
+        item.subscription = url
+        item.interval = 120
+        item.quota = ProxyQuota(header: "upload=2;download=6;total=100")
+        item.quotaUpdated = item.updated
+        item.overrides = ["DOMAIN,local.example,DIRECT"]
+        var saved = ProxyLibrary()
+        saved.update(item)
+        let other = try profile("Local")
+        saved.update(other)
+        try files.save(saved)
+        let proxy = NetworkProxy(files: files, script: files.root, advisor: RouteAdvisor()) { _ in
+            preconditionFailure("A usage check must not start, reconfigure or stop the core")
+        }
+        let fresh = ProxyQuota(header: "upload=20;download=30;total=100")
+        let didRefresh = try await proxy.refreshUsage(item.id) { requested in
+            try expect(requested == url && !proxy.locked && proxy.refreshingUsage == item.id,
+                       "Read only the active feed without blocking routing")
+            do {
+                _ = try await proxy.refreshUsage(item.id) { _ in throw AppCheckFailure("Duplicate usage request") }
+                throw AppCheckFailure("Unexpected duplicate refresh")
+            } catch ProxyFailure.changed {}
+            return fresh
+        }
+        guard let current = proxy.current, let timestamp = current.usageRefreshedAt else {
+            throw AppCheckFailure("Missing usage timestamp")
+        }
+        item.quota = fresh
+        item.quotaUpdated = nil
+        item.usageRefreshedAt = timestamp
+        saved.update(item)
+        try expect(didRefresh && current.quota?.remainingBytes == 50 && proxy.library == saved &&
+                   proxy.refreshingUsage == nil && !proxy.running && proxy.revision == 0,
+                   "Refreshing usage may only change the allowance and its timestamp")
+        try expect(try files.load() == saved && !FileManager.default.fileExists(atPath: files.config.path),
+                   "Refreshing usage must not write a runtime configuration")
+        let bytes = try Data(contentsOf: files.library)
+        for partial in [nil, ProxyQuota(header: "expire=1801353600"), ProxyQuota(header: "total=10;upload=5"),
+                        ProxyQuota(header: "upload=0;download=5"), ProxyQuota(header: "upload=9223372036854775807;download=2;total=5")] {
+            let reported = try await proxy.refreshUsage(item.id) { _ in partial }
+            try expect(!reported && proxy.library == saved, "Incomplete usage must not erase the cached balance")
+        }
+        do {
+            _ = try await proxy.refreshUsage(item.id) { _ in throw ProxyFailure.download }
+            throw AppCheckFailure("Network failure looked like a successful refresh")
+        } catch ProxyFailure.download {}
+        do {
+            _ = try await proxy.refreshUsage(other.id) { _ in throw AppCheckFailure("Local profile made a request") }
+            throw AppCheckFailure("Wrong profile accepted")
+        } catch ProxyFailure.changed {}
+        try expect(try Data(contentsOf: files.library) == bytes && proxy.refreshingUsage == nil,
+                   "A failed request must leave the saved profile untouched")
+        let id = item.id
+        let cancelled = Task {
+            try await proxy.refreshUsage(id) { _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+                return fresh
+            }
+        }
+        do {
+            _ = try await cancelled.value
+            throw AppCheckFailure("A cancelled usage request was committed")
+        } catch is CancellationError {}
+        try expect(try Data(contentsOf: files.library) == bytes && proxy.refreshingUsage == nil,
+                   "Leaving the card mid-request must not change the saved profile")
+        var changed = saved
+        changed.update(try profile("Added elsewhere"))
+        do {
+            _ = try await proxy.refreshUsage(id) { _ in
+                try files.save(changed)
+                return fresh
+            }
+            throw AppCheckFailure("A usage request overwrote changes on disk")
+        } catch ProxyFailure.changed {}
+        try expect(try files.load() == changed && proxy.library == saved && proxy.refreshingUsage == nil,
+                   "An external edit must survive a late usage response")
+        try files.save(saved)
+        try item.refresh(from: profile("No report"))
+        try expect(item.quota == fresh && item.quotaUpdated == timestamp,
+                   "A later subscription update must preserve the actual last usage report date")
+        let newURL = try ProxyProfile.subscriptionURL("https://example.org/new")
+        do {
+            _ = try await proxy.refreshUsage(item.id) { _ in
+                await proxy.edit(item.id, name: item.name, subscription: newURL, interval: 90, keepRules: false)?.value
+                return fresh
+            }
+            throw AppCheckFailure("A delayed reply overwrote the new subscription")
+        } catch ProxyFailure.changed {}
+        try expect(proxy.current?.subscription == newURL && proxy.current?.quota == nil &&
+                   proxy.current?.usageRefreshedAt == nil && proxy.refreshingUsage == nil,
+                   "Reports belong only to the subscription that supplied them")
     }
 
     private static func usage() throws {
@@ -190,41 +322,140 @@ import Darwin
                    body?["allow-lan"] as? Bool == false, "Keep a local compatibility port independent of the primary listener")
         var library = ProxyLibrary()
         library.update(profile)
-        try expect(library.existingProxy == nil, "A profile cannot opt itself into system proxy ownership")
-        library.existingProxy = ExistingProxy(service: UUID().uuidString, port: 7897, resume: true)
+        try expect(library.additionalPort == nil && library.resumeService == nil, "Profiles cannot request local listeners")
+        library.additionalPort = 7897
+        library.resumeService = UUID().uuidString
         try files.save(library)
         let saved = try files.load()
-        try expect(saved == library && saved.existingProxy?.matches == false, "Do not take over an unrelated network")
+        try expect(saved == library, "The second listener must not change the system endpoint")
         try expect(MihomoRuntime.ownedListener("p200\nR150\nf8\n", worker: 150) &&
                    !MihomoRuntime.ownedListener("p200\nR777\nf8\n", worker: 150) &&
                    !MihomoRuntime.ownedListener("p200\nR150\nf8\np250\nR150\nf1\n", worker: 150) &&
                    !MihomoRuntime.ownedListener("", worker: 150), "Require one listener belonging to the current worker")
-        try expect(ProxyStandby.canReturn(7897, actual: 27897, backup: 27897, listening: false) &&
-                   !ProxyStandby.canReturn(7897, actual: 27897, backup: 27897, listening: true) &&
-                   !ProxyStandby.canReturn(7897, actual: 8899, backup: 27897, listening: false),
-                   "An idle port can be returned even when the receiving UID cannot bind it yet")
-        let parked = try JSONDecoder().decode(ProxyStandby.self, from: Data(
-            #"{"port":27897,"inode":82,"device":2}"#.utf8))
-        library.existingProxy?.parked = parked
+        var prior = try JSONSerialization.jsonObject(with: Data(contentsOf: files.library)) as! [String: Any]
+        prior.removeValue(forKey: "additionalPort")
+        func readOld(_ options: [String: Any]) throws -> ProxyLibrary? {
+            prior["existingProxy"] = options
+            try files.write(JSONSerialization.data(withJSONObject: prior), to: files.library)
+            return try? files.load()
+        }
+        let old: [String: Any] = ["service": UUID().uuidString, "port": 7897, "keepLocal": true, "resume": false]
+        try expect(try readOld(old) == library, "Preserve the opted-in local address and independent startup choice")
         try files.save(library)
-        try expect(try files.load() == library, "A one-use local peer must retain the socket identity")
-        library.existingProxy = ExistingProxy(service: UUID().uuidString, port: 27897, resume: true, parked: parked)
-        try files.save(library)
-        try expect((try? files.load()) == nil, "A standby cannot also be the target")
-        var config = SystemProxy.applying(to: ["ExceptionsList": ["localhost"]], port: 7897)
-        config["HTTPPort"] = 8080
-        let disabled = SystemProxy.disablingOwned(config, port: 7897)
-        try expect(disabled?["HTTPEnable"] as? Int == 1 && disabled?["HTTPPort"] as? Int == 8080 &&
-                   disabled?["HTTPSEnable"] as? Int == 0 && disabled?["SOCKSEnable"] as? Int == 0 &&
-                   disabled?["ExceptionsList"] as? [String] == ["localhost"] &&
-                   SystemProxy.disablingOwned(config, port: 8081) == nil,
-                   "Removing a standalone listener affects only the endpoints that still reference it")
+        let next = try JSONSerialization.jsonObject(with: Data(contentsOf: files.library)) as? [String: Any]
+        try expect(next?["existingProxy"] == nil, "Do not persist a reference to a previous client")
+        var priorOptions = old
+        priorOptions["resume"] = true
+        try expect(try readOld(priorOptions) == nil, "Reject conflicting startup owners")
+        prior.removeValue(forKey: "resumeService")
+        priorOptions["keepLocal"] = false
+        let passive = try readOld(priorOptions)
+        try expect(passive != nil && passive?.additionalPort == nil && passive?.resumeService == nil,
+                   "Obsolete state alone must not grant authority to bind or resume")
+        priorOptions["parked"] = ["port": 18556, "inode": 123, "device": 1]
+        try expect(try readOld(priorOptions) == nil, "Do not act on an unfinished external transfer")
         for invalid in [0, 53, 17897, 65536] {
+            library.additionalPort = invalid
+            try files.save(library)
+            try expect((try? files.load()) == nil, "Reject invalid local port from disk")
             do {
                 _ = try profile.render(port: 17897, socket: "/tmp/private.sock", extraPort: invalid)
                 throw AppCheckFailure("Unsafe additional listener")
             } catch ProxyFailure.port {}
         }
+    }
+
+    private static func settings(_ files: MihomoFiles) async throws {
+        let suite = "io.github.idealstarry.concertino.preferences." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex())
+        let proxy = NetworkProxy(files: files, script: files.root, advisor: RouteAdvisor()) { _ in }
+        var login = SMAppService.Status.notRegistered
+        var service = SMAppService.Status.notRegistered
+        var writes = 0
+        var reject = false
+        let items = ProxySettingsDraft.SystemItems(read: { $0 == .login ? login : service }, write: { item, enabled in
+            writes += 1
+            if reject { throw ProxyFailure.authorization }
+            if item == .login { login = enabled ? .enabled : .notRegistered }
+            else { service = enabled ? .enabled : .notRegistered }
+        })
+        let draft = ProxySettingsDraft(proxy: proxy, items: items)
+        store.libraryVisible = true
+        store.openProxySettings(draft)
+        try expect(store.productPage == .mihomo && !store.contentVisible && !draft.canResume, "Modal settings")
+        store.closeProductPage()
+        try expect(store.contentVisible && !FileManager.default.fileExists(atPath: files.library.path) && writes == 0,
+                   "Opening and closing the panel must have no side effects")
+        store.openProxySettings(draft)
+        draft.login = true
+        draft.background = true
+        draft.startup = .manual
+        for bad in ["", "53", "65536", "-1", " 1234", "12xx", "+1899"] {
+            draft.port = bad
+            store.closeProductPage()
+            try expect(store.productPage == .mihomo && draft.port == bad && draft.error != nil && !draft.saving,
+                       "An invalid port must keep changes available for correction")
+        }
+        draft.port = String(proxy.library.port)
+        draft.additional = draft.port
+        store.openProductPage(.about)
+        try expect(store.productPage == .mihomo && draft.error != nil && writes == 0,
+                   "Changing panels cannot silently discard invalid edits")
+        draft.additional = ""
+        try expect(!FileManager.default.fileExists(atPath: files.library.path), "Toggling only modifies the draft")
+        store.back()
+        store.closeProductPage()
+        let saved = await draft.saveTask?.value
+        try expect(saved == true && store.contentVisible && store.proxySettings == nil && login == .enabled &&
+                   service == .enabled && writes == 2, "Coalesce close requests and apply each registration once")
+        try expect(try !files.load().startOnLaunch && !proxy.running, "Save startup without starting a live core")
+        store.openProxySettings(draft)
+        draft.startup = .core
+        store.openProductPage(.settings)
+        _ = await draft.saveTask?.value
+        try expect(try files.load().startOnLaunch && store.productPage == .settings && writes == 2,
+                   "Switching to another settings page waits for the draft")
+        store.closeProductPage()
+        store.openProxySettings(draft)
+        draft.login = false
+        reject = true
+        store.closeProductPage()
+        _ = await draft.saveTask?.value
+        try expect(store.productPage == .mihomo && draft.error != nil && !draft.login && writes == 3,
+                   "Keep a rejected system operation visible and retryable")
+        reject = false
+        store.closeProductPage()
+        _ = await draft.saveTask?.value
+        try expect(login == .notRegistered && store.contentVisible && writes == 4, "Retry the rejected change only")
+        store.openProxySettings(draft)
+        draft.startup = .manual
+        guard let concurrent = proxy.configure(port: proxy.library.port, additionalPort: nil,
+                                                startOnLaunch: false, resume: false) else {
+            throw AppCheckFailure("Concurrent settings")
+        }
+        await concurrent.value
+        store.closeProductPage()
+        try expect(draft.error == ProxyFailure.changed.message && store.productPage == .mihomo,
+                   "Reject stale settings from an old panel")
+        draft.revert()
+        store.closeProductPage()
+        try expect(store.contentVisible && writes == 4 && !proxy.running && !proxy.ownsSystemProxy, "Cancel failed edits")
+
+        let invalidRoot = files.root.appendingPathComponent("not-a-directory")
+        try Data().write(to: invalidRoot)
+        let notWritable = NetworkProxy(files: MihomoFiles(root: invalidRoot), script: files.root, advisor: RouteAdvisor()) { _ in }
+        let failed = ProxySettingsDraft(proxy: notWritable, items: items)
+        store.openProxySettings(failed)
+        failed.startup = .manual
+        store.closeProductPage()
+        _ = await failed.saveTask?.value
+        try expect(store.productPage == .mihomo && failed.error != nil && failed.startup == .manual &&
+                   notWritable.library.startOnLaunch, "A disk failure must not imply that changes were saved")
+        failed.revert()
+        store.closeProductPage()
+        try expect(store.contentVisible && writes == 4, "Can exit after a failed write")
     }
 
     private static func latency() async throws {
@@ -298,6 +529,14 @@ import Darwin
             root?["external-controller-unix"] == nil && root?["mixed-port"] == nil &&
             peer?["server"] as? String == "127.0.0.1" && peer?["port"] as? Int == 17897 &&
             root?["rules"] as? [String] == ["MATCH,Local"], "Keep remote credentials out of the privileged relay")
+        let sniffer = root?["sniffer"] as? [String: Any]
+        let protocols = sniffer?["sniff"] as? [String: [String: [Int]]]
+        let local = sniffer?["skip-dst-address"] as? [String] ?? []
+        try expect(sniffer?["enable"] as? Bool == true && sniffer?["parse-pure-ip"] as? Bool == true &&
+            sniffer?["override-destination"] as? Bool == true && sniffer?["force-dns-mapping"] as? Bool == false &&
+            protocols?["TLS"]?["ports"] == [443, 8443] && protocols?["QUIC"]?["ports"] == [443, 8443] &&
+            protocols?.count == 2 && local.contains("192.168.0.0/16") && local.contains("fc00::/7") &&
+            user?["sniffer"] == nil, "Recover public TLS hostnames only in the tunnel without altering the main profile")
         let script = try bridge.command(binary: files.binary, enginePID: 1234)
         try expect(MihomoFiles.allowed.allSatisfy { script.contains($0) } && !script.contains("example.org"),
                    "Verify the private copy of the executable before any privileged use")
@@ -329,6 +568,96 @@ import Darwin
                    "A regular file is never a stale socket")
     }
 
+    private static func updateGuards(_ files: MihomoFiles) throws {
+        let first = try files.reserveUpdate()
+        do {
+            let second = try files.reserveUpdate()
+            close(second)
+            throw AppCheckFailure("Two writers acquired the update lock")
+        } catch ProxyFailure.changed {}
+        close(first)
+        let lock = try files.reserveUpdate()
+        defer { close(lock) }
+        let original = Data("local test file".utf8)
+        try files.write(original, to: files.binary, mode: 0o700)
+        let test = MihomoFiles(root: files.root.appendingPathComponent("trial"))
+        try test.write(Data("unrecognized".utf8), to: test.binary, mode: 0o700)
+        try expect(MihomoFiles.digest(Data("abc".utf8)) ==
+                   "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" &&
+                   MihomoFiles.fingerprint(files.binary) == nil &&
+                   MihomoFiles.allowed.contains(MihomoFiles.official),
+                   "Only hashes compiled into this app can authorize a core")
+        do {
+            try files.beginUpdate(test, replacing: MihomoFiles.digest(original))
+            throw AppCheckFailure("An unapproved file must not replace the running core")
+        } catch ProxyFailure.binary {}
+        try expect(try Data(contentsOf: files.binary) == original && !FileManager.default.fileExists(atPath: files.pending.path),
+                   "A rejected trial must leave the original file and recovery state alone")
+        try files.write(Data("invalid backup".utf8), to: files.pending, mode: 0o700)
+        do {
+            try files.recoverPendingUpdate()
+            throw AppCheckFailure("Do not restore untrusted executables after an interrupted update")
+        } catch ProxyFailure.binary {}
+        do {
+            try files.finishUpdate()
+            throw AppCheckFailure("An invalid core cannot overwrite the known good backup")
+        } catch ProxyFailure.save {}
+        try expect(try Data(contentsOf: files.binary) == original && !FileManager.default.fileExists(atPath: files.previous.path),
+                   "Rejected recovery must preserve on-disk state")
+        try FileManager.default.removeItem(at: files.pending)
+        try FileManager.default.createSymbolicLink(at: files.pending, withDestinationURL: files.binary)
+        do {
+            try files.recoverPendingUpdate()
+            throw AppCheckFailure("Do not restore a symbolic link")
+        } catch ProxyFailure.binary {}
+    }
+
+    private static func accessControls() throws {
+        typealias Access = MenuProxyAccess
+        let states: [(Access.System, Bool, [Access.Control], Access.Action?, Access.Action)] = [
+            (.off, false, [.off], nil, .enableSystem),
+            (.on, false, [.system], .restoreSystem, .restoreSystem),
+            (.off, true, [.tun], .disableTUN, .enableSystem),
+            (.on, true, [.system, .tun], .confirmOff, .restoreSystem),
+            (.restore, false, [], nil, .restoreSystem),
+            (.restore, true, [.tun], nil, .restoreSystem)
+        ]
+        let reserved = Set(AppAppearance.allCases.map(\.symbol) + ["power"])
+        var normalSymbols = Set<String>()
+        for (system, tun, selection, offAction, systemAction) in states {
+            let status = Access(system: system, tun: tun)
+            try expect(Access.Control.allCases.filter(status.selected) == selection &&
+                       status.action(.off) == offAction && status.action(.system) == systemAction &&
+                       status.action(.tun) == (tun ? .disableTUN : .enableTUN),
+                       "Off must not take ownership or silently drop both paths")
+            let summary = status.summary
+            try expect(!reserved.contains(summary.symbol) &&
+                       NSImage(systemSymbolName: summary.symbol, accessibilityDescription: nil) != nil,
+                       "Use a network symbol distinct from appearance and quit")
+            if system != .restore { normalSymbols.insert(summary.symbol) }
+            for lang in AppLanguage.allCases {
+                var events: [Access.Action] = []
+                let menu = status.menu(in: lang) { events.append($0) }
+                try expect(menu.items.count == Access.Control.allCases.count && !lang.text(summary.title).isEmpty,
+                           "Each state has a readable label and three choices")
+                for (i, control) in Access.Control.allCases.enumerated() {
+                    let item = menu.items[i]
+                    let label = status.item(control)
+                    try expect(item.title == lang.text(label.title) && !item.title.isEmpty &&
+                               item.image != nil && !reserved.contains(label.symbol) &&
+                               (item.state == .on) == selection.contains(control) &&
+                               item.isEnabled == !(system == .restore && control == .off),
+                               "Pair each icon with its menu title and reflect both active paths")
+                    events.removeAll()
+                    if item.isEnabled { menu.performActionForItem(at: i) }
+                    try expect(events == (status.action(control).map { [$0] } ?? []),
+                               "Only the chosen access action should run")
+                }
+            }
+        }
+        try expect(normalSymbols.count == 4, "Every combination has its own symbol")
+    }
+
     private static func menu(_ files: MihomoFiles) async throws {
         let suite = "io.github.idealstarry.concertino.network." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
@@ -340,7 +669,7 @@ import Darwin
         }
         let empty = makeProxy()
         try expect(empty.library.startOnLaunch && empty.launchIfRequested() == nil && !empty.active && empty.current == nil &&
-            MenuNetworkCard(proxy: empty, lang: .english, command: { _ in }).height == 65, "Compact first-run menu")
+            MenuNetworkCard(proxy: empty, lang: .english, command: { _ in }).height == 71, "Compact first-run menu")
         var first = try profile("One")
         first.quota = ProxyQuota(header: "upload=2; download=4; total=100")
         first.quotaUpdated = first.updated
@@ -373,6 +702,13 @@ import Darwin
         try expect(proxy.failure == .changed && proxy.choice(group) == "Alpha", "A stale menu must not change selection")
         proxy.clearFailure()
 
+        try expect(proxy.automaticSelector(group) == group && !proxy.canStartAutomatic(group) &&
+                   proxy.setAutomatic(true, in: group) == nil && proxy.automaticGroup == nil,
+                   "Never start or update a stopped core from the Auto-switch row")
+        try expect(proxy.automaticSelector(proxy.selector(named: "Linked")) == nil,
+                   "A one-option wrapper must not be eligible for automatic switching")
+        try accessControls()
+        try expect(proxy.disableBoth() == nil && !proxy.busy, "A stale request to turn off both paths must do nothing")
         var destinations: [NetworkTab] = []
         let menu = UsageMenu(store: store, network: proxy) { destinations.append(store.networkTab) }
         var codex = Profile()
@@ -383,8 +719,19 @@ import Darwin
         guard visible.count == 5, visible[1].isSeparatorItem, visible[3].isSeparatorItem,
               let card = visible[2].view as? NSHostingView<MenuNetworkCard>,
               visible[4].view is NSHostingView<MenuFooter> else { throw AppCheckFailure("Missing in-menu controls") }
-        try expect(card.frame.width == MenuQuotaGroup.width && card.frame.height == card.rootView.height &&
+        try expect(card.frame.width == 272 && card.frame.height == 131 && card.frame.height == card.rootView.height &&
                    visible[2].submenu == nil, "Network is an in-place panel between quotas and the footer")
+        try expect(menu.usesControlsPanel, "Avoid presenting a second NSMenu while the status menu is tracking")
+        let raw = ["日本 | AnyTLS", "Tokyo 01｜VLESS", "A | B", "Tokyo | 01 | VLESS", "🇭🇰 Hong Kong · 02", "日本 |"]
+        let options = card.rootView.nodeMenu(ProxyGroup(name: "Routes", type: "select", proxies: raw))
+        try expect(options.items.filter { $0.representedObject is String }.map(\.title) == raw,
+                   "Preserve user names and punctuation in every dropdown option")
+        let content = UsageMenuContent(menu: popup)
+        let rows = content.rows.map(\.frame)
+        let separated = zip(rows, rows.dropFirst()).allSatisfy { $0.maxY <= $1.minY }
+        try expect(rows.count == 5 && separated && rows[2].height == card.frame.height &&
+                   rows.last!.maxY <= content.bounds.height && card.superview?.frame == rows[2],
+                   "A separate menu row keeps the footer from intercepting profile and node clicks")
         store.networkTab = .vps
         menu.track(popup) {
             card.rootView.command(.open(.proxy))
@@ -407,18 +754,33 @@ import Darwin
                 try expect(size.width == width && size.height > 180 && size.height < 500,
                            "Keep the proxy controls and two nodes compact at width \(width) in \(language)")
             }
-            let screens: [MenuNetworkCard.Screen] = [.controls, .profiles, .groups, .nodes,
-                                                     .confirm(.system), .confirm(.tun)]
+            let screens: [MenuNetworkCard.Screen] = [.controls, .confirm(.system), .confirm(.tun), .confirm(.off)]
             for screen in screens {
                 let body = MenuNetworkCard(proxy: proxy, lang: language, command: { _ in }, screen: screen)
                 let size = NSHostingView(rootView: body.frame(width: MenuQuotaGroup.width)).fittingSize
-                let expanded = screen == .nodes || screen == .groups
-                try expect(size.width == MenuQuotaGroup.width && size.height == body.height &&
-                           (expanded ? size.height > card.frame.height && size.height <= card.frame.height + 186 :
-                                       size.height == card.frame.height),
-                           "Only the node drop-down can expand the inline controls in \(language)")
+                try expect(size.width == MenuQuotaGroup.width && size.height == body.height && size.height == card.frame.height,
+                           "Use a single switch row and leave room for the full confirmation in \(language)")
+                if screen == .controls {
+                    let nodes = body.nodeMenu(group)
+                    let profiles = body.profileMenu(first)
+                    try expect(nodes.title == language.text("Node") && nodes.items.last?.title == language.text("Test all") &&
+                        nodes.items.first?.submenu?.items.map(\.title) == proxy.selectors.map(\.name) &&
+                        nodes.items.filter { $0.state == .on }.map(\.title) == ["Alpha"] &&
+                        profiles.items.map(\.title) == ["One", "Two"] && profiles.items.first?.state == .on,
+                        "Use native popups with checkmarks, grouping and a localized latency action")
+                }
             }
         }
+        let choices = card.rootView.nodeMenu(group)
+        guard let index = choices.items.firstIndex(where: { $0.title == "Beta" }) else {
+            throw AppCheckFailure("Missing node action")
+        }
+        try expect(choices.items[index].badge?.stringValue == "—", "An untested node does not imply a test failure")
+        choices.performActionForItem(at: index)
+        for _ in 0..<100 where proxy.busy { try await Task.sleep(for: .milliseconds(10)) }
+        try expect(try files.load().current?.selected[group.name] == "Beta" && !proxy.active &&
+                   card.rootView.nodeMenu(group).items.first(where: { $0.state == .on })?.title == "Beta",
+                   "The pull-down commits the original node and moves the checkmark without changing system settings")
         await proxy.edit(first.id, name: "Renamed", subscription: first.subscription, interval: 360, keepRules: true)?.value
         try expect(proxy.current?.quota == first.quota && proxy.current?.quotaUpdated == first.updated,
                    "Renaming a profile preserves its balance")
@@ -428,7 +790,7 @@ import Darwin
                    "A new subscription address cannot inherit another account's balance")
         store.workspace.showNetworkMenu = false
         let remaining = menu.makeMenu().items.filter { !$0.isHidden }
-        try expect(remaining.count == 3 && remaining[2].view is NSHostingView<MenuFooter> &&
+        try expect(!menu.usesControlsPanel && remaining.count == 3 && remaining[2].view is NSHostingView<MenuFooter> &&
                    !WorkspacePreferences.load(from: defaults).showNetworkMenu && store.route == .network,
                    "Hide just the menu panel, retain quota actions, sidebar and preferences")
         try expect(chmod(files.library.path, 0o644) == 0 && (try? files.load()) == nil,

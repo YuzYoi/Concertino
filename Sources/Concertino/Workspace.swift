@@ -5,7 +5,17 @@ enum SettingsTab: String, CaseIterable {
     case general = "General", layout = "Layout", sources = "Data sources"
 }
 
-enum WorkspaceSurface: String { case sidebar, overview }
+enum WorkspaceSurface: String, CaseIterable {
+    case sidebar, overview, menu
+
+    var title: String {
+        switch self {
+        case .sidebar: "Sidebar"
+        case .overview: "Overview"
+        case .menu: "Menu bar"
+        }
+    }
+}
 
 /// Preferences contain explicit choices only. Unchanged rows follow the local setup.
 enum WorkspaceItem: Hashable {
@@ -40,8 +50,11 @@ enum WorkspaceItem: Hashable {
         }
     }
 
+    var surfaces: [WorkspaceSurface] { WorkspaceSurface.allCases.filter(supports) }
+
     func supports(_ surface: WorkspaceSurface) -> Bool {
-        switch self {
+        if surface == .menu { return self == .network }
+        return switch self {
         case .chats, .insights: surface == .sidebar
         case .handoffs, .activity, .appActivity, .linked: surface == .overview
         default: true
@@ -124,6 +137,11 @@ struct WorkspacePreferences: Equatable, Codable {
 
     mutating func set(_ item: WorkspaceItem, on surface: WorkspaceSurface, visible: Bool) {
         guard item.supports(surface) else { return }
+        if surface == .menu {
+            // Keep using menu.network, including its default-on encoding.
+            showNetworkMenu = visible
+            return
+        }
         visibility[surface.rawValue + "." + item.key] = visible
     }
 
@@ -158,10 +176,11 @@ struct WorkspaceLayout {
     var items: [WorkspaceItem] {
         var result = agents.map(WorkspaceItem.agent)
         if !agents.isEmpty || !preferences.recordedApps.isEmpty { result.append(.insights) }
+        result.append(.network)
         if !preferences.recordedApps.isEmpty { result.append(.appActivity) }
         if !agents.isEmpty { result += [.projects, .chats, .activity] }
         if agents.count > 1 { result += [.handoffs, .linked] }
-        return result + [.network]
+        return result
     }
 
     func shows(_ item: WorkspaceItem, on surface: WorkspaceSurface) -> Bool {

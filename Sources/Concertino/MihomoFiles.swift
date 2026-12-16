@@ -8,12 +8,11 @@ import ConcertinoCore
 struct MihomoFiles: Sendable {
     static let shared = MihomoFiles(root: FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/io.github.idealstarry.concertino/Network", isDirectory: true))
-    static let verge = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/io.github.clash-verge-rev.clash-verge-rev", isDirectory: true)
     let root: URL
     var library: URL { root.appendingPathComponent("profiles.json") }
     var config: URL { root.appendingPathComponent("active.json") }
     var binary: URL { root.appendingPathComponent("mihomo") }
+    var resume: URL { root.appendingPathComponent("resume.plist") }
     var receipt: URL { root.appendingPathComponent("system.plist") }
     var socket: String {
         let path = root.appendingPathComponent("m.sock").path
@@ -53,11 +52,28 @@ struct MihomoFiles: Sendable {
               Set(value.profiles.map(\.id)).count == value.profiles.count,
               value.profiles.isEmpty ? value.currentID == nil : value.current != nil,
               (1024...65535).contains(value.port) else { throw ProxyFailure.damaged }
-        if let existing = value.existingProxy {
-            guard UUID(uuidString: existing.service) != nil, existing.port != value.port,
-                  (1024...65535).contains(existing.port),
-                  existing.parked.map({ $0.port != nil && $0.isValid(original: existing.port, main: value.port) }) ?? true
+        if let service = value.resumeService, UUID(uuidString: service) == nil { throw ProxyFailure.damaged }
+        // Older libraries stored an explicitly enabled second listener alongside
+        // external client state. Read only that local choice. Never carry ownership,
+        // controller paths or any permission to resume a different system proxy.
+        struct Previous: Decodable {
+            struct Listener: Decodable {
+                let port: Int
+                let keepLocal: Bool?
+                let resume: Bool
+                let parked: Parked?
+                struct Parked: Decodable {}
+            }
+            let existingProxy: Listener?
+        }
+        guard let previous = try? JSONDecoder().decode(Previous.self, from: data) else { throw ProxyFailure.damaged }
+        if let old = previous.existingProxy {
+            guard value.additionalPort == nil, old.parked == nil, !old.resume || value.resumeService == nil
             else { throw ProxyFailure.damaged }
+            if old.keepLocal == true { value.additionalPort = old.port }
+        }
+        if let port = value.additionalPort {
+            guard port != value.port, (1024...65535).contains(port) else { throw ProxyFailure.damaged }
         }
         do {
             for index in value.profiles.indices { try value.profiles[index].restoreGroupVisibility() }
@@ -77,38 +93,46 @@ struct MihomoFiles: Sendable {
     #if arch(arm64)
     static let architecture = "arm64"
     static let archiveDigest = "82964a173f0c8741e22cf361dd9b78da1e8840c02ec0a1af6b5aa849a684aed7"
-    static let allowed = [
-        // The signed arm64 core shipped by Clash Verge Rev 2.6.0.
-        "1242e5816e0a6d07459fe1f26d0c6ded8ed4b464cf120b818b9ef39c55f913c5",
-        "059cdc6ea7b10b4fdbf61be6541160a833a095f53ba1618aec3363a8c37c0f05"
-    ]
+    static let official = "059cdc6ea7b10b4fdbf61be6541160a833a095f53ba1618aec3363a8c37c0f05"
+    // Also recognize previously verified installations for offline use and recovery.
+    static let builds = [official: version,
+                         "1242e5816e0a6d07459fe1f26d0c6ded8ed4b464cf120b818b9ef39c55f913c5": "v1.19.35"]
     #else
     static let architecture = "amd64-compatible"
     static let archiveDigest = "59d6ff6d2e9d38ea5716e430edb400c3492eafb4e9e3eda6b3d933dd5f6f6147"
-    static let allowed = ["fd30b232d11f0e3c7e5ac049bbf26bf84d9aeecca5de528eb739a84e2ddb18ed"]
+    static let official = "fd30b232d11f0e3c7e5ac049bbf26bf84d9aeecca5de528eb739a84e2ddb18ed"
+    static let builds = [official: version]
     #endif
+    static var allowed: [String] { builds.keys.sorted() }
 
-    static func trusted(_ url: URL) -> Bool {
+    static func fingerprint(_ url: URL) -> String? {
         var info = stat()
         guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
               info.st_size > 0, info.st_size < 100_000_000,
-              let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return false }
-        return allowed.contains(digest(data))
+              let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+        let hash = digest(data)
+        return builds[hash] == nil ? nil : hash
     }
 
-    /// Reuse an exact installed build, otherwise fetch the pinned release directly.
-    /// No core, provider data or personal profiles are redistributed in the DMG.
+    static func trusted(_ url: URL) -> Bool { fingerprint(url) != nil }
+
+    /// Neither the installed app nor its updates require another proxy client.
     func install() async throws {
-        try prepare()
-        if Self.trusted(binary) { return }
-        let installed = URL(fileURLWithPath: "/Applications/Clash Verge.app/Contents/MacOS/verge-mihomo")
-        if Self.trusted(installed) {
-            let data = try Data(contentsOf: installed)
-            guard Self.allowed.contains(Self.digest(data)) else { throw ProxyFailure.binary }
-            try write(data, to: binary, mode: 0o700)
+        let reservation = try reserveUpdate()
+        defer { close(reservation) }
+        try recoverPendingUpdate()
+        if Self.trusted(binary), access(binary.path, X_OK) == 0 { return }
+        if Self.trusted(previous) {
+            try restoreExecutable(from: previous)
             return
         }
+        try await downloadOfficial()
+    }
 
+    /// Both the archive and the exact executable are pinned in the app.
+    /// Release metadata can notify the user, never authorize an executable.
+    func downloadOfficial() async throws {
+        try prepare()
         let file = "mihomo-darwin-\(Self.architecture)-\(Self.version).gz"
         let url = URL(string: "https://github.com/MetaCubeX/mihomo/releases/download/\(Self.version)/\(file)")!
         let destination = root.appendingPathComponent(UUID().uuidString)
@@ -124,12 +148,12 @@ struct MihomoFiles: Sendable {
             guard Self.digest(data) == Self.archiveDigest else { throw ProxyFailure.binary }
             try write(data, to: archive)
             guard await VPSDiagnostics.run("/usr/bin/gzip", ["-d", archive.path], timeout: 30)?.0 == 0,
-                  Self.trusted(destination), chmod(destination.path, 0o700) == 0,
-                  rename(destination.path, binary.path) == 0 else { throw ProxyFailure.binary }
+                  Self.fingerprint(destination) == Self.official, chmod(destination.path, 0o700) == 0,
+                  !Task.isCancelled, rename(destination.path, binary.path) == 0 else { throw ProxyFailure.binary }
         } catch { throw ProxyFailure.binary }
     }
 
-    func seedGeoData(from source: URL = Self.verge) throws {
+    func seedGeoData(from source: URL) throws {
         for filename in ["Country.mmdb", "geoip.dat", "geosite.dat", "ASN.mmdb"] {
             let target = root.appendingPathComponent(filename)
             let file = source.appendingPathComponent(filename)
@@ -140,9 +164,8 @@ struct MihomoFiles: Sendable {
         }
     }
 
-    static func parse(_ input: URL, script: URL, fromVerge: Bool = false,
-                      name: String? = nil, url: URL? = nil) async throws -> ProxyProfile {
-        let args = ["--disable-gems", script.path, fromVerge ? "verge" : "file", input.path]
+    static func parse(_ input: URL, script: URL, name: String? = nil, url: URL? = nil) async throws -> ProxyProfile {
+        let args = ["--disable-gems", script.path, "file", input.path]
         guard let (status, text) = await VPSDiagnostics.run("/usr/bin/ruby", args, timeout: 12),
               status == 0, !text.isEmpty else { throw ProxyFailure.invalid }
         do { return try ProxyProfile(imported: Data(text.utf8), name: name, url: url) }
@@ -171,9 +194,30 @@ struct MihomoFiles: Sendable {
         return URLSession(configuration: config, delegate: HTTPSOnly(), delegateQueue: nil)
     }
 
-    func fetch(_ url: URL, name: String, script: URL) async throws -> ProxyProfile {
+    private static func subscriptionRequest(_ url: URL) throws -> URLRequest {
         var request = URLRequest(url: try ProxyProfile.subscriptionURL(url.absoluteString))
-        request.setValue("clash-verge/v2.6.0 (Mihomo; Concertino)", forHTTPHeaderField: "User-Agent")
+        // Subscription services use Clash.Meta to select the Mihomo YAML
+        // representation. A bare Mihomo user agent can return a URI list.
+        request.setValue("Clash.Meta/\(Self.version) (Mihomo; Concertino)", forHTTPHeaderField: "User-Agent")
+        return request
+    }
+
+    /// Use the same GET as a profile update because some providers omit the
+    /// usage header on HEAD. Cancel the body without saving or importing it.
+    static func fetchUsage(_ url: URL) async throws -> ProxyQuota? {
+        let request = try subscriptionRequest(url)
+        let session = session(timeout: 15)
+        defer { session.invalidateAndCancel() }
+        do {
+            let (_, response) = try await session.bytes(for: request)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  http.url?.scheme == "https" else { throw ProxyFailure.download }
+            return http.value(forHTTPHeaderField: "subscription-userinfo").map(ProxyQuota.init(header:))
+        } catch { throw ProxyFailure.download }
+    }
+
+    func fetch(_ url: URL, name: String, script: URL) async throws -> ProxyProfile {
+        let request = try Self.subscriptionRequest(url)
         let session = Self.session(timeout: 45)
         let file = root.appendingPathComponent(UUID().uuidString)
         defer { session.invalidateAndCancel(); unlink(file.path) }

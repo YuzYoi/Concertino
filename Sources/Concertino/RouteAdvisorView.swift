@@ -14,11 +14,19 @@ struct RouteAdvisorView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            header
             if let group = advisor.group {
-                samples(group)
-                Hairline()
                 controls(group)
+                if advisor.groups.count > 1 || advisor.choices.count > 1 {
+                    HStack(spacing: 12) {
+                        if advisor.groups.count > 1 {
+                            field("Policy group", $advisor.groupName, advisor.groups.map(\.name))
+                        }
+                        if advisor.choices.count > 1 {
+                            field("Compare with", $advisor.candidate, advisor.choices)
+                        }
+                    }
+                }
+                if result != nil { samples(group) }
             }
             if advisor.busy || advisor.message != nil || result != nil || advisor.nextCheck != nil {
                 status
@@ -51,81 +59,60 @@ struct RouteAdvisorView: View {
         .onDisappear { pending = nil }
     }
 
-    private var header: some View {
-        HStack(spacing: 10) {
-            Text(lang.text("Route diagnostics")).font(AppTypography.sectionTitle).fixedSize()
-            Spacer(minLength: 0)
-            if advisor.group != nil {
-                selection("Policy group", $advisor.groupName, advisor.groups.map(\.name), symbol: "square.stack")
-                selection("Test site", service, RouteTarget.allCases.map(\.rawValue), symbol: "globe")
-                    .fixedSize()
+    private func controls(_ group: RouteSelector) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                automatic(group).fixedSize()
+                Spacer(minLength: 0)
+                actions.fixedSize()
             }
-            HeaderIconButton { advisor.load(preferences) } label: { Image(systemName: "arrow.clockwise") }
-                .disabled(advisor.busy)
-                .keyboardShortcut("r")
-                .help(lang.text("Reload routes")).accessibilityLabel(lang.text("Reload routes"))
+            VStack(alignment: .leading, spacing: 8) {
+                automatic(group)
+                HStack { Spacer(minLength: 0); actions }
+            }
         }
     }
 
-    private func controls(_ group: RouteSelector) -> some View {
-        HStack(spacing: 9) {
-            Toggle(isOn: Binding(get: { advisor.automatic }, set: { enabled in
+    private func automatic(_ group: RouteSelector) -> some View {
+        let title = lang.text("Auto-switch to a faster route")
+        return HStack(spacing: 9) {
+            Toggle(title, isOn: Binding(get: { advisor.automatic }, set: { enabled in
                 if enabled { advisor.startAutomatic() } else { advisor.stopAutomatic() }
-            })) {
-                Text(lang.text("Auto-switch to a faster route"))
-            }
-            .toggleStyle(.switch).controlSize(.small).labelsHidden()
+            }))
+            .toggleStyle(AppSwitchStyle()).controlSize(.small).labelsHidden()
             .disabled(!advisor.automatic && (advisor.busy || advisor.choices.isEmpty))
-            .help(lang.text("Checks every 5 minutes for all apps in %@. Stops on quit.", group.name))
-            Text(lang.text("Auto-switch to a faster route")).fixedSize(horizontal: false, vertical: true)
-                .accessibilityHidden(true)
-            Spacer(minLength: 0)
-            Button(lang.text("Run diagnostics")) { advisor.compare() }
-                .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 14)).fixedSize()
+            Text(title).fixedSize(horizontal: false, vertical: true).accessibilityHidden(true)
+        }
+        .help(lang.text("Checks every 5 minutes for all apps in %@. Stops on quit.", group.name))
+    }
+
+    private var actions: some View {
+        HStack(spacing: 12) {
+            selection("Test site", service, RouteTarget.allCases.map(\.rawValue))
+            Button(lang.text("Compare routes")) { advisor.compare() }
+                .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).fixedSize()
                 .disabled(advisor.busy || advisor.awaitingConfirmation || advisor.choices.isEmpty)
                 .help(lang.text(advisor.awaitingConfirmation ? "Waiting for the second check" : "Run diagnostics"))
         }
     }
 
-    private func selection(_ key: String, _ binding: Binding<String>, _ options: [String], symbol: String? = nil) -> some View {
+    private func field(_ title: String, _ value: Binding<String>, _ options: [String]) -> some View {
+        HStack(spacing: 5) {
+            Text(lang.text(title)).foregroundStyle(.secondary).fixedSize()
+            selection(title, value, options)
+        }.font(.callout).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func selection(_ key: String, _ binding: Binding<String>, _ options: [String]) -> some View {
         let automatic = lang.text("Screen %@ routes", String(advisor.group?.shortlist.count ?? 0))
-        let display = binding.wrappedValue.isEmpty ? alternative ?? automatic : binding.wrappedValue
-        let locked = advisor.busy || advisor.automatic || options.count <= 1
-        let label = HStack(spacing: 6) {
-            if let symbol {
-                if symbol == "globe", let logo = SiteIcons.images[advisor.target.rawValue.lowercased()] {
-                    Image(nsImage: logo).resizable().scaledToFit().frame(width: 14, height: 14)
-                } else {
-                    Image(systemName: symbol).font(.callout).foregroundStyle(.secondary)
-                }
-            }
-            Text(verbatim: display).lineLimit(1).truncationMode(.middle)
-            if symbol != nil { Spacer(minLength: 0) }
-            if options.count > 1 {
-                Image(systemName: "chevron.down").font(.caption).foregroundStyle(.secondary)
-                    .opacity(locked ? 0 : 1)
-            }
+        let display = binding.wrappedValue.isEmpty ? automatic : binding.wrappedValue
+        let locked = advisor.busy || advisor.automatic
+        return InlineValueMenu(title: lang.text(key), value: display, locked: locked) {
+            Picker(lang.text(key), selection: binding) {
+                if key == "Compare with" { Text(automatic).tag("") }
+                ForEach(options, id: \.self) { name in Text(verbatim: name).tag(name) }
+            }.pickerStyle(.inline).labelsHidden()
         }
-        .padding(.horizontal, symbol == nil ? 0 : 10)
-        .frame(minWidth: symbol == nil ? nil : symbol == "globe" ? 128 : 108,
-               maxWidth: symbol == nil ? nil : symbol == "globe" ? 128 : 180,
-               minHeight: 26, maxHeight: 26)
-        .background(symbol == nil ? .clear : Surface.innerTile, in: Capsule())
-        .contentShape(Rectangle())
-        return Group {
-            if locked {
-                label.accessibilityElement(children: .ignore)
-            } else {
-                Menu {
-                    Picker(lang.text(key), selection: binding) {
-                        if key == "Compare with", options.count > 1 { Text(automatic).tag("") }
-                        ForEach(options, id: \.self) { name in Text(verbatim: name).tag(name) }
-                    }.pickerStyle(.inline).labelsHidden()
-                } label: { label }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-            }
-        }
-        .accessibilityLabel(lang.text(key)).accessibilityValue(display)
         .help(lang.text(key) + " · " + display)
     }
 
@@ -144,15 +131,8 @@ struct RouteAdvisorView: View {
                     Text(lang.text(selected ? "Current" : "Alternative")).font(.callout).foregroundStyle(.secondary)
                         .fixedSize()
                     HStack(spacing: 0) {
-                        if selected {
-                            Text(verbatim: group.selected).lineLimit(1).truncationMode(.middle).help(group.selected)
-                        } else if advisor.automatic || advisor.choices.count == 1 {
-                            let route = alternative ?? (advisor.candidate.isEmpty ? nil : advisor.candidate)
-                            Text(verbatim: route ?? lang.text("Screen %@ routes", String(group.shortlist.count)))
-                                .lineLimit(1).truncationMode(.middle).help(route ?? "")
-                        } else {
-                            selection("Compare with", $advisor.candidate, advisor.choices)
-                        }
+                        let name = selected ? group.selected : (alternative ?? advisor.candidate)
+                        Text(verbatim: name).lineLimit(1).truncationMode(.middle).help(name)
                         Spacer(minLength: 0)
                     }.frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                     reading(result?.primary, current: selected, reversed: swapped)
@@ -237,7 +217,10 @@ struct RouteAdvisorView: View {
                     }
                 }
                 Spacer(minLength: 6)
-                if let date = advisor.nextCheck {
+                if advisor.group == nil {
+                    Button(lang.text("Reload routes")) { advisor.load(preferences) }
+                        .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).fixedSize()
+                } else if let date = advisor.nextCheck {
                     let key = advisor.monitor.contender == nil ? "Next check %@" : "Rechecking at %@"
                     Text(lang.text(key, date.formatted(.dateTime.hour().minute().second().locale(lang.locale))))
                         .monospacedDigit().fixedSize()

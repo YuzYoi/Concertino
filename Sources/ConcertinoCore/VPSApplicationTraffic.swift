@@ -43,10 +43,20 @@ public struct VPSApplicationSnapshot: Sendable {
         }
     }
 
+    // Unknown controller extensions in optional display fields must not
+    // suppress the other connections or the per-application rates.
+    private struct DetailText: Decodable {
+        let value: String?
+        init(from decoder: Decoder) throws {
+            value = try? decoder.singleValueContainer().decode(String.self)
+        }
+    }
+
     private struct Metadata: Decodable {
         let network: String?
         let type: String?
         let processPath: String?
+        let host, sniffHost, process: DetailText?
         let sourceIP, inboundIP, destinationIP: String?
         let sourcePort, inboundPort, destinationPort: Port?
 
@@ -67,6 +77,7 @@ public struct VPSApplicationSnapshot: Sendable {
         let metadata: Metadata
         let upload, download: UInt64
         let start: StartTime?
+        let rule, rulePayload: DetailText?
     }
 
     private struct StartTime: Decodable {
@@ -96,6 +107,9 @@ public struct VPSApplicationSnapshot: Sendable {
     }
     private let connections: [String: Connection]
     private let observedIDs: Set<String>
+    public var count: Int { observedIDs.count }
+    /// Only the visible Connections sheet asks for destinations.
+    public let details: [MihomoConnection]?
     private let time: TimeInterval
     private let requestStartedAt: Date
     private let sampledAt: Date
@@ -105,7 +119,7 @@ public struct VPSApplicationSnapshot: Sendable {
               !path.hasPrefix("/Library/Apple/"), !path.hasPrefix("/System/Volumes/Preboot/Cryptexes/OS/System/Library/"),
               let end = path.range(of: ".app/")?.upperBound else { return nil }
         let binary = (path as NSString).lastPathComponent.lowercased()
-        guard !["verge-mihomo", "mihomo", "clash", "clash-meta", "sing-box"].contains(binary) else { return nil }
+        guard !binary.hasSuffix("-mihomo"), !["mihomo", "clash", "clash-meta", "sing-box"].contains(binary) else { return nil }
         // A Chrome Helper.app nested in Google Chrome.app belongs to the outer, user-facing app.
         return String(path[..<path.index(before: end)])
     }
@@ -118,19 +132,38 @@ public struct VPSApplicationSnapshot: Sendable {
 
     init?(data: Data, sockets: VPSSocketSnapshot?, time: TimeInterval = ProcessInfo.processInfo.systemUptime,
           requestStartedAt: Date? = nil, sampledAt: Date = Date(),
-          resolve: (Int32) -> String? = Self.processPath) {
+          includeDetails: Bool = false, resolve: (Int32) -> String? = Self.processPath) {
         guard let response = try? JSONDecoder().decode(Response.self, from: data) else { return nil }
         var result: [String: Connection] = [:]
         var paths: [Int32: String] = [:]
+        var seen = Set<String>()
+        var rows: [MihomoConnection] = []
         for entry in response.connections {
             // Mihomo reports the concrete outbound first, followed by its selection groups.
-            guard let route = entry.chains.first, !["DIRECT", "REJECT", "REJECT-DROP", "PASS"].contains(route) else { continue }
+            guard !entry.id.isEmpty, seen.insert(entry.id).inserted else { continue }
+            let route = MihomoConnection.routeName(entry.chains.first)
+            let isProxy = MihomoConnection.kind(of: route) == .proxy
+            guard isProxy || includeDetails else { continue }
             var path = entry.metadata.processPath ?? ""
             if path.isEmpty, let socket = entry.metadata.clientSocket, let pid = sockets?.owners[socket], pid > 0 {
                 if paths[pid] == nil { paths[pid] = resolve(pid) ?? "" }
                 path = paths[pid] ?? ""
             }
-            guard let bundle = Self.applicationBundle(for: path) else { continue }
+            let bundle = Self.applicationBundle(for: path)
+            if includeDetails {
+                let info = entry.metadata
+                let ip = info.destinationIP.flatMap(VPSDiagnostics.numericAddress)
+                let host = MihomoConnection.host(info.host?.value) ?? MihomoConnection.host(info.sniffHost?.value)
+                let port = info.destinationPort?.number
+                rows.append(MihomoConnection(
+                    id: entry.id, destination: host ?? ip, address: ip, port: port == 0 ? nil : port,
+                    network: MihomoConnection.text(info.network)?.uppercased(),
+                    application: MihomoConnection.process(bundle: bundle, path: path, name: info.process?.value),
+                    route: route, rule: MihomoConnection.text(entry.rule?.value),
+                    ruleValue: MihomoConnection.payload(entry.rulePayload?.value), startedAt: entry.start?.date,
+                    upload: entry.upload, download: entry.download))
+            }
+            guard isProxy, let route, let bundle else { continue }
             result[entry.id] = Connection(route: route, bundle: bundle, upload: entry.upload, download: entry.download,
                                           startedAt: entry.start?.date)
         }
@@ -138,7 +171,11 @@ public struct VPSApplicationSnapshot: Sendable {
         self.requestStartedAt = requestStartedAt ?? sampledAt
         self.sampledAt = sampledAt
         self.connections = result
-        self.observedIDs = Set(response.connections.map(\.id))
+        self.observedIDs = seen
+        self.details = includeDetails ? rows.sorted {
+            if $0.startedAt == $1.startedAt { return $0.id < $1.id }
+            return ($0.startedAt ?? .distantPast) > ($1.startedAt ?? .distantPast)
+        } : nil
     }
 
     private func byteDelta(for id: String, connection: Connection, since previous: Self) -> (upload: UInt64, download: UInt64) {
@@ -170,23 +207,21 @@ public struct VPSApplicationSnapshot: Sendable {
 
 extension VPSDiagnostics {
     static func controllerPaths(configured: String?) -> [String] {
-        let name = "verge-mihomo.sock"
-        let service = "/var/run/clash-verge-service/users/\(getuid())/" + name
-        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(name).path
-        var seen = Set<String>()
-        return [service, configured, temporary].compactMap { $0 }.filter { $0.hasPrefix("/") && seen.insert($0).inserted }
+        guard let path = configured, path.hasPrefix("/"), !path.utf8.contains(0) else { return [] }
+        return [path]
     }
 
     public static func applicationConnections(sockets: VPSSocketSnapshot?, controller: String? = nil,
-                                              useVergeDefaults: Bool = true) async -> VPSApplicationSnapshot? {
-        let paths = useVergeDefaults ? controllerPaths(configured: controller) : [controller].compactMap { $0 }
+                                              includeDetails: Bool = false) async -> VPSApplicationSnapshot? {
+        let paths = controllerPaths(configured: controller)
         for path in paths where path.hasPrefix("/") && !path.utf8.contains(0) {
             guard (try? FileManager.default.attributesOfItem(atPath: path)[.type] as? FileAttributeType) == .typeSocket else { continue }
             let args = ["--disable", "--silent", "--fail", "--noproxy", "*", "--max-time", "2", "--max-filesize", "16777216",
                         "--unix-socket", path, "http://localhost/connections"]
             let requestedAt = Date()
             if let (code, body) = await run("/usr/bin/curl", args, timeout: 3), code == 0,
-               let snapshot = VPSApplicationSnapshot(data: Data(body.utf8), sockets: sockets, requestStartedAt: requestedAt) { return snapshot }
+               let snapshot = VPSApplicationSnapshot(data: Data(body.utf8), sockets: sockets, requestStartedAt: requestedAt,
+                                                     includeDetails: includeDetails) { return snapshot }
         }
         return nil
     }

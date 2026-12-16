@@ -14,7 +14,7 @@ enum ReleaseCheck: Equatable {
         let prerelease: Bool
     }
 
-    private static func components(_ tag: String) -> [Int]? {
+    fileprivate static func components(_ tag: String) -> [Int]? {
         let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
         let parts = version.split(separator: ".", omittingEmptySubsequences: false)
         let numbers = parts.compactMap { Int($0) }
@@ -38,7 +38,13 @@ enum ReleaseCheck: Equatable {
         return .available(version: remote.map(String.init).joined(separator: "."))
     }
 
-    static func check(version: String) async -> Self {
+    static func check(version: String) async -> Self { await check(version: version, at: endpoint) }
+
+    static func checkMihomo() async -> Self {
+        await check(version: MihomoFiles.version, at: URL(string: "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest")!)
+    }
+
+    private static func check(version: String, at endpoint: URL) async -> Self {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
@@ -61,5 +67,32 @@ enum ReleaseCheck: Equatable {
         } catch {
             return .failed
         }
+    }
+}
+
+/// The local fingerprint identifies a trusted build. Only the version tested
+/// with this Concertino release can be an upgrade target. GitHub supplies news.
+enum MihomoUpdate: Equatable {
+    case current, upgrade, newerInstalled, unverified
+    case upstreamOnly(String)
+    case rateLimited, failed
+
+    static func resolve(fingerprint: String?, upstream: ReleaseCheck? = nil) -> Self {
+        resolve(installed: fingerprint.flatMap { MihomoFiles.builds[$0] },
+                supported: MihomoFiles.version, upstream: upstream)
+    }
+
+    static func resolve(installed: String?, supported: String, upstream: ReleaseCheck?) -> Self {
+        guard let installed, let local = ReleaseCheck.components(installed),
+              let target = ReleaseCheck.components(supported) else { return .unverified }
+        if target.lexicographicallyPrecedes(local) { return .newerInstalled }
+        switch upstream {
+        case .rateLimited: return .rateLimited
+        case .noPublicRelease, .failed: return .failed
+        case .current, .available, nil: break
+        }
+        if local.lexicographicallyPrecedes(target) { return .upgrade }
+        if case .available(let version) = upstream { return .upstreamOnly(version) }
+        return .current
     }
 }

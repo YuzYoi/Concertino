@@ -1,5 +1,31 @@
 import SwiftUI
 import ConcertinoCore
+import SystemConfiguration
+
+/// In-memory only. A Wi-Fi network change can leave the macOS service ID
+/// intact while replacing the router or local addresses.
+struct RoutePath: Equatable, Sendable {
+    var service: String
+    var interface: String
+    var router: String
+    var addresses: [String]
+
+    static func current() -> Self? {
+        for family in ["IPv4", "IPv6"] {
+            let key = "State:/Network/Global/" + family
+            guard let state = SCDynamicStoreCopyValue(nil, key as CFString) as? [String: Any],
+                  let id = state["PrimaryService"] as? String, let name = state["PrimaryInterface"] as? String
+            else { continue }
+            let localKey = "State:/Network/Interface/" + name + "/" + family
+            let local = SCDynamicStoreCopyValue(nil, localKey as CFString) as? [String: Any]
+            let addresses = (local?["Addresses"] as? [String] ?? []).sorted()
+            let router = state["Router"] as? String ?? ""
+            guard !addresses.isEmpty || !router.isEmpty else { return nil }
+            return Self(service: id, interface: name, router: router, addresses: addresses)
+        }
+        return nil
+    }
+}
 
 /// Owned by VPSStore, outside the lifetime of the VPN page and library window.
 @MainActor @Observable final class RouteAdvisor {
@@ -37,6 +63,10 @@ import ConcertinoCore
     private var terminating = false
     private var managedSocket: String?
     @ObservationIgnored var didSelect: (() -> Void)?
+    @ObservationIgnored var canMeasure: () -> Bool = { true }
+    private let readPath: @Sendable () -> RoutePath?
+    private var automaticPath: RoutePath?
+    private var comparisonPath: RoutePath?
 
     func resumeAfterCancelledQuit() { terminating = false }
 
@@ -48,12 +78,15 @@ import ConcertinoCore
         reset()
     }
 
-    init(timing: RouteMonitor.Timing = .init(), journal: NetworkJournal? = nil) {
+    init(timing: RouteMonitor.Timing = .init(), journal: NetworkJournal? = nil,
+         readPath: @escaping @Sendable () -> RoutePath? = { RoutePath.current() }) {
+        self.readPath = readPath
         self.journal = journal ?? NetworkJournal()
         monitor = RouteMonitor(timing: timing)
     }
 
     private func clearResult() {
+        comparisonPath = nil
         comparison = nil
         verification = nil
         message = nil
@@ -76,10 +109,46 @@ import ConcertinoCore
         checkDue = false
     }
 
+    var acceptsManagedSource: Bool { source == nil || source?.source == .automatic }
+
+    func monitors(_ api: MihomoController?) -> Bool {
+        guard automatic, let api else { return false }
+        return controller as? MihomoController == api
+    }
+
+    /// The status item may be opened before the diagnostics page. Bind
+    /// consent to its exact running controller, group and current selection.
+    @discardableResult
+    func startManaged(_ api: MihomoController, group name: String, selected: String) -> Task<Void, Never>? {
+        guard !terminating, !busy, !automatic, acceptsManagedSource, api.isCurrent, canMeasure() else { return nil }
+        if source == nil { source = VPNPreferences() }
+        phase = .loading
+        work = Task {
+            let catalog = try? await api.selectors()
+            guard !Task.isCancelled else { return }
+            end()
+            guard !terminating, canMeasure(), acceptsManagedSource, api.isCurrent, let catalog,
+                  catalog.contains(where: { $0.name == name && $0.selected == selected }) else {
+                message = "The group changed or is unavailable. Reload the routes."
+                return
+            }
+            acceptCatalog(api, groups: catalog, sameSource: api == controller as? MihomoController)
+            groupName = name
+            candidate = choices.count == 1 ? choices[0] : ""
+            await startAutomatic()?.value
+        }
+        return work
+    }
+
     @discardableResult
     func startAutomatic() -> Task<Void, Never>? {
         guard !terminating, !automatic, !busy, controller != nil, !choices.isEmpty,
               candidate.isEmpty || choices.contains(candidate) else { return nil }
+        guard canMeasure(), let path = readPath() else {
+            message = "Check the network connection and try again."
+            return nil
+        }
+        automaticPath = path
         monitor.reset()
         automatic = true
         return compare()
@@ -158,11 +227,8 @@ import ConcertinoCore
         updateSource(preferences)
         phase = .loading
         work = Task {
-            let discover = preferences.source == .automatic && self.managedSocket == nil
-            let path = discover ? await VPSDiagnostics.routeProfileRevision(VPSStore.vergeProbe, after: nil).controllerSocket
-                : (preferences.source == .automatic ? self.managedSocket : preferences.customPath)
-            guard !Task.isCancelled else { return }
-            let local = MihomoController.local(configured: path, automatic: discover)
+            let path = preferences.source == .automatic ? self.managedSocket : preferences.customPath
+            let local = MihomoController.local(configured: path)
             let catalog = try? await local?.selectors()
             guard !Task.isCancelled else { return }
             if let local, let catalog {
@@ -172,7 +238,7 @@ import ConcertinoCore
                     stopAfterChange()
                     reset()
                 }
-                message = discover ? "No compatible local controller detected." :
+                message = preferences.source == .automatic ? "No compatible local controller detected." :
                     "Cannot read this socket. Check the path and client settings."
             }
             end()
@@ -207,6 +273,7 @@ import ConcertinoCore
 
     private func stopAfterChange() {
         automatic = false
+        automaticPath = nil
         cancelTimer()
         monitor.reset()
     }
@@ -214,6 +281,14 @@ import ConcertinoCore
     @discardableResult
     func compare() -> Task<Void, Never>? {
         guard !terminating, !busy, !awaitingConfirmation, let controller, let group, !choices.isEmpty else { return nil }
+        guard canMeasure() else {
+            if automatic { monitor.missed(); cancelTimer(); scheduleCheck() }
+            return nil
+        }
+        guard let path = readPath(), !automatic || automaticPath == path else {
+            pathChanged()
+            return nil
+        }
         let selected = candidate, service = target
         let requested = automatic ? monitor.contender ?? selected : selected
         guard requested.isEmpty || choices.contains(requested) else { return nil }
@@ -239,6 +314,9 @@ import ConcertinoCore
                 }
                 guard !Task.isCancelled else { return }
                 guard self.group == group, candidate == selected, target == service else { end(); return }
+                guard readPath() == path else { pathChanged(); end(); return }
+                guard canMeasure() else { monitor.missed(); end(); return }
+                comparisonPath = path
                 comparison = result
                 verification = nil
                 if automatic, monitor.consider(result, started: start) {
@@ -247,7 +325,9 @@ import ConcertinoCore
             } catch {
                 guard !Task.isCancelled else { return }
                 clearResult()
-                if let local = controller as? MihomoController, !local.isCurrent {
+                if readPath() != path {
+                    pathChanged()
+                } else if let local = controller as? MihomoController, !local.isCurrent {
                     stopAfterChange()
                     reset()
                     message = "No compatible local controller detected."
@@ -271,6 +351,12 @@ import ConcertinoCore
         return work
     }
 
+    private func pathChanged() {
+        stopAfterChange()
+        clearResult()
+        message = "Network changed. Run a new comparison."
+    }
+
     private func showProgress(_ value: Int) {
         if !Task.isCancelled { round = value }
     }
@@ -279,7 +365,8 @@ import ConcertinoCore
     func applyConfirmed() -> Task<Void, Never>? {
         guard !terminating, !automatic, !busy, let result = comparison, let controller, result.outcome == .trial,
               result.group == group, result.target == target, candidate.isEmpty || result.candidate == candidate,
-              result.isFresh(at: Date()) else { return nil }
+              result.isFresh(at: Date()), canMeasure() else { return nil }
+        guard let comparisonPath, comparisonPath == readPath() else { pathChanged(); return nil }
         phase = .applying
         work = Task {
             await apply(result, controller: controller)
@@ -291,7 +378,9 @@ import ConcertinoCore
     private func apply(_ result: RouteComparison, controller: any RouteController) async {
         phase = .applying
         do {
-            let change = try await result.apply(using: controller)
+            guard let path = comparisonPath else { pathChanged(); return }
+            let change = try await result.apply(using: controller) { [readPath] in readPath() == path }
+            if readPath() != path { stopAfterChange() }
             monitor.hold()
             clearResult()
             switch change {

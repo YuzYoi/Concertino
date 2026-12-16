@@ -5,51 +5,99 @@ struct LayoutSettings: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
     let layout: WorkspaceLayout
-    private let columns: [WorkspaceSurface] = [.sidebar, .overview]
+    let compact: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 0) {
-                Text(lang.text("Show in")).font(AppTypography.sectionTitle)
+        let items = layout.items
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(lang.text("Section"))
                 Spacer()
-                ForEach(columns, id: \.self) { area in
-                    Text(label(area)).font(.callout).foregroundStyle(.secondary).frame(width: 84)
-                }
+                Text(lang.text("Show in")).padding(.trailing, 18)
             }
-            Divider()
-            ForEach(layout.items, id: \.self) { item in
-                if item == .network && layout.items.first != item { Divider() }
-                HStack(spacing: 0) {
-                    Text(verbatim: item.title(in: lang))
-                    Spacer()
-                    ForEach(columns, id: \.self) { area in
-                        if item.supports(area) {
-                            Toggle("", isOn: Binding(
-                                get: { layout.shows(item, on: area) },
-                                set: { store.workspace.set(item, on: area, visible: $0) }
-                            ))
-                            .toggleStyle(.checkbox).labelsHidden()
-                            .accessibilityLabel(item.title(in: lang) + ", " + label(area))
-                            .frame(width: 84)
-                        } else {
-                            Color.clear.frame(width: 84, height: 1)
-                        }
-                    }
-                }.frame(minHeight: 26)
-                if item == .network {
-                    Toggle(lang.text("Show Network in the menu bar"), isOn: $store.workspace.showNetworkMenu)
-                        .toggleStyle(.checkbox).font(.callout).foregroundStyle(.secondary)
-                }
-                if item == .network && layout.shows(.network, on: .overview) {
-                    Toggle(lang.text("Check exit IP on Overview"), isOn: $store.workspace.lookupOverviewIP)
-                        .toggleStyle(.checkbox).font(.callout).foregroundStyle(.secondary)
-                }
+            .font(.callout).foregroundStyle(.secondary)
+            .frame(minHeight: 24)
+            .accessibilityAddTraits(.isHeader)
+            Hairline().padding(.bottom, 4)
+            ForEach(items, id: \.self) { item in
+                placementRow(item)
             }
+            Hairline().padding(.top, 4)
+            Button(lang.text("Reset layout")) { store.workspace.resetLayout() }
+                .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12, minimumHeight: 28))
+                .disabled(store.workspace.isAutomaticLayout)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.top, 12)
         }
     }
 
-    private func label(_ surface: WorkspaceSurface) -> String {
-        lang.text(surface == .sidebar ? "Sidebar" : "Overview")
+    private func placementRow(_ item: WorkspaceItem) -> some View {
+        let choices = item.surfaces
+        let locations = choices.filter { layout.shows(item, on: $0) }
+        let value = locations.isEmpty ? lang.text("Hidden") : locations.map { lang.text($0.title) }.joined(separator: " · ")
+        return HStack(spacing: 9) {
+            OpticalIcon(source: icon(item), symbolSize: 13, agentSize: 16, weight: .regular, boxSize: 18)
+                .foregroundStyle(.secondary)
+            Text(verbatim: item.title(in: lang)).accessibilityHidden(true)
+            Spacer(minLength: 6)
+            // Only the trailing value is a control. Keep the spacer and
+            // section name outside the menu's hit area and focus ring.
+            Menu {
+                if choices.count == 1, let surface = choices.first {
+                    Picker(lang.text("Show in"), selection: binding(item, surface)) {
+                        Text(lang.text(surface.title)).tag(true)
+                        Text(lang.text("Hidden")).tag(false)
+                    }
+                    .pickerStyle(.inline).labelsHidden()
+                } else {
+                    ForEach(choices, id: \.self) { surface in
+                        Toggle(lang.text(surface.title), isOn: binding(item, surface))
+                    }
+                    if item == .network {
+                        let available = layout.shows(.network, on: .overview)
+                        Divider()
+                        Toggle(lang.text("Check exit IP on Overview"), isOn: Binding(
+                            get: { available && store.workspace.lookupOverviewIP },
+                            set: { store.workspace.lookupOverviewIP = $0 }
+                        ))
+                        .disabled(!available)
+                        .help(lang.text(available ? "Check exit IP on Overview" : "Show Network on Overview to check the exit IP."))
+                    }
+                }
+            } label: {
+                HStack(spacing: 9) {
+                    Text(verbatim: value)
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium))
+                        .frame(width: 10).accessibilityHidden(true)
+                }
+                .frame(minHeight: compact ? 24 : 26)
+            }
+            .menuStyle(.button).menuIndicator(.hidden)
+            .buttonStyle(TextActionStyle(color: .secondary))
+            .accessibilityLabel(item.title(in: lang))
+            .accessibilityValue(value)
+        }
+        .lineLimit(1)
+        .frame(minHeight: compact ? 30 : 35)
+    }
+
+    private func binding(_ item: WorkspaceItem, _ surface: WorkspaceSurface) -> Binding<Bool> {
+        Binding(get: { layout.shows(item, on: surface) },
+                set: { store.workspace.set(item, on: surface, visible: $0) })
+    }
+
+    private func icon(_ item: WorkspaceItem) -> AppIconSource {
+        switch item {
+        case .agent(let agent): .agent(agent)
+        case .insights: .symbol(InsightsView.symbol)
+        case .network: .symbol(NetworkTab.symbol)
+        case .projects: .symbol(CardIcon.Kind.projects.symbolName)
+        case .chats: .symbol("bubble.left.and.bubble.right")
+        case .activity: .symbol("calendar")
+        case .appActivity: .symbol("clock")
+        case .handoffs: .symbol(CardIcon.Kind.handoffs.symbolName)
+        case .linked: .symbol(CardIcon.Kind.links.symbolName)
+        }
     }
 }
 
@@ -61,7 +109,7 @@ struct SourceSettings: View {
     let compact: Bool
 
     private var sectionDivider: some View {
-        Divider().padding(.vertical, compact ? 10 : 14)
+        Hairline().padding(.vertical, compact ? 10 : 14)
     }
 
     var body: some View {
@@ -108,16 +156,11 @@ struct SourceSettings: View {
             }
             sectionDivider
             VPNSourcePicker()
-            HStack {
-                Text(lang.text("Keep network events for 7 days"))
-                Spacer(minLength: 8)
-                Toggle("", isOn: Binding(
-                    get: { store.networkJournal.saving },
-                    set: { store.networkJournal.setSaving($0) }
-                ))
-                .labelsHidden().toggleStyle(.switch).controlSize(.small)
-                .accessibilityLabel(lang.text("Keep network events for 7 days"))
-            }.frame(minHeight: 30).padding(.top, compact ? 6 : 12)
+            Toggle(lang.text("Keep network events for 7 days"), isOn: Binding(
+                get: { store.networkJournal.saving },
+                set: { store.networkJournal.setSaving($0) }
+            ))
+            .toggleStyle(AppSwitchStyle(labeled: true)).padding(.top, compact ? 6 : 12)
             .help(lang.text("Saves up to 48 issues and route changes on this Mac. Turning this off clears the saved history."))
         }
     }
@@ -142,7 +185,7 @@ struct SourceSettings: View {
             Spacer(minLength: 4)
             Text(verbatim: enabled.wrappedValue ? status ?? lang.text("Not detected") : lang.text("Disabled"))
                 .foregroundStyle(.secondary).font(.callout)
-            Toggle("", isOn: enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
+            Toggle("", isOn: enabled).labelsHidden().toggleStyle(AppSwitchStyle()).controlSize(.small)
                 .accessibilityLabel(name)
         }.frame(minHeight: compact ? 36 : 40)
     }
@@ -184,7 +227,7 @@ struct VPNSourcePicker: View {
 
     private var sourceHint: String {
         switch store.workspace.vpn.source {
-        case .automatic: "Use Concertino’s running core, then Clash Verge if available."
+        case .automatic: "Use Concertino’s running Mihomo core."
         case .system: "Show macOS network status without querying a proxy for app traffic."
         case .mihomo: "Local Mihomo Unix socket path"
         }

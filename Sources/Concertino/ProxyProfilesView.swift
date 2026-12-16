@@ -6,13 +6,11 @@ struct AddProfileMenu: View {
     let proxy: NetworkProxy
     @ViewState private var add = false
     @ViewState private var file = false
-    @ViewState private var verge = false
 
     var body: some View {
         HeaderIconMenu {
             Button(lang.text("Add subscription")) { add = true }
             Button(lang.text("Import YAML file")) { file = true }
-            Button(lang.text("Import active Clash Verge profile")) { verge = true }
         } label: { Image(systemName: "plus") }
         .help(lang.text("Add profile")).accessibilityLabel(lang.text("Add profile"))
         .disabled(proxy.locked)
@@ -21,13 +19,6 @@ struct AddProfileMenu: View {
             if let path = try? result.get() {
                 proxy.add(.file(path, path.deletingPathExtension().lastPathComponent))
             }
-        }
-        .confirmationDialog(lang.text("Import active Clash Verge profile?"), isPresented: $verge,
-                            titleVisibility: .visible) {
-            Button(lang.text("Import")) { proxy.add(.verge) }
-            Button(lang.text("Cancel"), role: .cancel) {}
-        } message: {
-            Text(lang.text("Copy the active nodes, rules and subscription to this Mac. Clash Verge stays in control."))
         }
     }
 }
@@ -43,8 +34,10 @@ struct ProxyProfilesView: View {
         VStack(spacing: 14) {
             if proxy.library.profiles.isEmpty {
                 SectionCard {
-                    Label(lang.text("Use + to add a subscription, a YAML file or the active Clash Verge profile."),
-                          systemImage: "tray.and.arrow.down").foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label(lang.text("Use + to add a subscription or import a YAML file."),
+                              systemImage: "tray.and.arrow.down").foregroundStyle(.secondary)
+                    }
                 }
             }
             ForEach(proxy.library.profiles) { profile in
@@ -231,13 +224,25 @@ private struct ProfileEditor: View {
                             text: $address)
                     .textFieldStyle(.roundedBorder)
                 if profile != nil {
-                    Picker(lang.text("Update while running"), selection: $interval) {
-                        Text(lang.text("Manually")).tag(0)
-                        ForEach(Set([60, 360, 1440, interval]).sorted().filter { $0 > 0 }, id: \.self) { n in
-                            Text(lang.duration(Double(n) * 60)).tag(n)
+                    HStack {
+                        Text(lang.text("Update while running"))
+                        Spacer()
+                        Menu {
+                            Picker(lang.text("Update while running"), selection: $interval) {
+                                Text(lang.text("Manually")).tag(0)
+                                ForEach(Set([60, 360, 1440, interval]).sorted().filter { $0 > 0 }, id: \.self) { n in
+                                    Text(lang.duration(Double(n) * 60)).tag(n)
+                                }
+                            }.labelsHidden().pickerStyle(.inline)
+                        } label: {
+                            SettingsMenuLabel(title: interval == 0 ? lang.text("Manually") : lang.duration(Double(interval) * 60),
+                                              width: SettingsMenuLabel.languageWidth, height: 30)
                         }
+                        .menuStyle(.button).buttonStyle(InlineActionStyle(appearance: .tinted, inset: 0)).menuIndicator(.hidden)
+                        .accessibilityLabel(lang.text("Update while running"))
                     }
                     Toggle(lang.text("Keep current rules on update"), isOn: $keepRules)
+                        .toggleStyle(AppSwitchStyle(labeled: true))
                 }
             }
             HStack {
@@ -281,8 +286,9 @@ struct ProxyRulesView: View {
                     }
                     LibrarySearchField(label: "Filter rules by domain, type or policy",
                                        prompt: "Filter rules by domain, type or policy", text: $filter, focused: $focused)
+                    let visible = indices.prefix(count)
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(indices.prefix(count), id: \.self) { index in
+                        ForEach(visible, id: \.self) { index in
                             HStack(alignment: .firstTextBaseline, spacing: 12) {
                                 Text(verbatim: "\(index + 1)").frame(width: 38, alignment: .trailing)
                                     .foregroundStyle(index < profile.overrides.count ? Color.accentColor : .secondary)
@@ -293,7 +299,7 @@ struct ProxyRulesView: View {
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             .font(.system(.callout, design: .monospaced)).padding(.vertical, 7)
-                            Hairline()
+                            if index != visible.last { Hairline() }
                         }
                     }
                     if indices.count > count {
@@ -328,7 +334,7 @@ struct ProxyRulesView: View {
                 Text(lang.text("One Mihomo rule per line. These rules run first and survive subscription updates."))
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Text("DOMAIN-SUFFIX,example.org,DIRECT").font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                TextEditor(text: $text).font(.system(.body, design: .monospaced)).frame(height: 190)
+                TextEditor(text: $text).compactScroller().font(.system(.body, design: .monospaced)).frame(height: 190)
                     .border(Surface.rule.opacity(0.5))
                 if failed { Text(lang.text(proxy.failure?.message ?? "Check the profile, group names and rules.")).foregroundStyle(.red) }
                 HStack {

@@ -16,6 +16,8 @@ import ConcertinoCore
     private(set) var failure: ProxyFailure?
     private(set) var damaged = false
     private(set) var busy = false
+    private(set) var preparingUpdate = false
+    private(set) var refreshingUsage: UUID?
     private(set) var revision = 0
     var current: ProxyProfile? { library.current }
     var locked: Bool { busy || damaged || quitting || advisor.committing || (testing && !running) }
@@ -30,6 +32,9 @@ import ConcertinoCore
 
     struct Access: Sendable {
         var enable: @Sendable (MihomoFiles, Int) throws -> Void = { try SystemProxy.enable($0, port: $1) }
+        var resume: @Sendable (MihomoFiles, Int, String) throws -> Bool = {
+            try SystemProxy.enableInBackground($0, port: $1, resuming: $2)
+        }
         var restore: @Sendable (MihomoFiles) throws -> Void = { try SystemProxy.restore($0) }
         var startTunnel: @Sendable (TunnelBridge, MihomoFiles, Int32) async throws -> Void = {
             try await $0.start(files: $1, enginePID: $2)
@@ -38,11 +43,15 @@ import ConcertinoCore
     @ObservationIgnored private let changed: (Bool) -> Void
     @ObservationIgnored private var operation: Task<Void, Never>?
     @ObservationIgnored private var monitor: Task<Void, Never>?
+    @ObservationIgnored private var agentCheck: Task<Void, Never>?
+    @ObservationIgnored private var resumeDeadline: ContinuousClock.Instant?
+    @ObservationIgnored private var lastRecovery: ContinuousClock.Instant?
     @ObservationIgnored private var latency: Task<Void, Never>?
     @ObservationIgnored private var testID = UUID()
     @ObservationIgnored private var retry: [UUID: Date] = [:]
     private var quitting = false
     private var managedPort: Int?
+    var listeningCompatibilityPort: Int? { running ? managedPort : nil }
 
     init(files: MihomoFiles = .shared, script: URL, advisor: RouteAdvisor,
          access: Access = Access(), changed: @escaping (Bool) -> Void) {
@@ -52,6 +61,10 @@ import ConcertinoCore
         self.script = script
         self.advisor = advisor
         self.changed = changed
+        advisor.canMeasure = { [weak self] in
+            guard let self else { return false }
+            return !self.busy && !self.testing && !self.quitting
+        }
         do {
             ownsSystemProxy = FileManager.default.fileExists(atPath: files.receipt.path)
             library = try files.load()
@@ -59,24 +72,52 @@ import ConcertinoCore
         } catch { damaged = true; failure = .damaged }
     }
 
+    var quickSystemSwitch: Bool {
+        guard files.root.standardizedFileURL == MihomoFiles.shared.root.standardizedFileURL,
+              ProxyBackground.Item.proxy.status == .enabled, let service = SystemProxy.primary(),
+              let current = try? LocalProxyHandoff().read(service.id) else { return false }
+        return BackgroundProxyChange.inactive(current.settings, port: library.port)
+    }
+
     var shouldLaunch: Bool {
         library.startOnLaunch && current != nil && !ownsSystemProxy && !damaged
     }
 
     @discardableResult
-    func launchIfRequested() -> Task<Void, Never>? {
+    func launchIfRequested(agentCheck: Task<Void, Never>? = nil, relay: UpdateRelay? = nil) -> Task<Void, Never>? {
         guard !running else { return nil }
-        // The previous client may no longer be installed after migration. If a
-        // crash left our endpoint unserved, reclaim only that recorded port.
-        if ownsSystemProxy, library.startOnLaunch, current != nil, !damaged,
-           let existing = library.existingProxy, existing.resume, existing.matches,
-           let record = try? SystemProxy.receipt(files), record.standby != nil,
-           record.port == existing.port, record.service == existing.service, MihomoRuntime.portFree(existing.port) {
-            return start()
-        }
+        self.agentCheck = agentCheck
+        // Relaunch after an interruption can reclaim an already configured
+        // listener, but must never rewrite another app's settings.
+        if ownsSystemProxy, !damaged, let record = try? SystemProxy.receipt(files),
+           let live = SCDynamicStoreCopyProxies(nil) as? [String: Any],
+           library.canReclaim(record, settings: live, service: SystemProxy.primary()?.id, relay: relay),
+           MihomoRuntime.portFree(library.port) { return start() }
         guard shouldLaunch else { return nil }
-        if let existing = library.existingProxy, existing.resume, existing.matches { return system(true) }
+        if let service = library.resumeService, FileManager.default.fileExists(atPath: files.resume.path) {
+            return perform {
+                try await self.startIfNeeded()
+                if SystemProxy.primary() == nil {
+                    self.resumeDeadline = .now.advanced(by: .seconds(60))
+                } else {
+                    try await self.resumeOnLogin(service)
+                }
+            }
+        }
         return start()
+    }
+
+    private func resumeOnLogin(_ service: String) async throws {
+        // The local core starts immediately. Only restoring an inactive
+        // endpoint needs the updated agent. Recheck ownership after waiting.
+        await agentCheck?.value
+        let files = files, port = library.port, access = access
+        guard !quitting, !ownsSystemProxy, bridge == nil, api?.isCurrent == true, await engine.running,
+              library.startOnLaunch, library.resumeService == service else { return }
+        // No interactive fallback, including after a revocation between logins.
+        _ = try await Task.detached(priority: .userInitiated) {
+            try access.resume(files, port, service)
+        }.value
     }
 
     func clearFailure() { if !damaged { failure = nil } }
@@ -109,10 +150,10 @@ import ConcertinoCore
         if ownsSystemProxy, record == nil, !FileManager.default.fileExists(atPath: files.receipt.path) {
             ownsSystemProxy = false
         }
-        let port = record?.standby == nil ? library.port : managedPort
-        guard port == record?.port, api?.isCurrent == true else { systemMatches = false; return }
+        let port = library.port
+        guard record?.standby == nil, port == record?.port, api?.isCurrent == true else { systemMatches = false; return }
         systemMatches = ownsSystemProxy && running && record?.service == SystemProxy.primary()?.id &&
-            port.map { SystemProxy.matches(current, port: $0) } == true
+            SystemProxy.matches(current, port: port)
     }
 
     private func interruptDiagnostics() {
@@ -148,9 +189,8 @@ import ConcertinoCore
     private func commit(_ value: ProxyLibrary, validate profile: ProxyProfile? = nil) async throws {
         guard !damaged else { throw ProxyFailure.damaged }
         let sameRouting = current.flatMap { original in value.current?.sameRouting(as: original) } == true
-        let changedNodes = value.currentID != library.currentID || value.current?.updated != library.current?.updated ||
-            value.current?.nodes != library.current?.nodes || value.current?.subscription != library.current?.subscription
-        if running && (!sameRouting || value.port != library.port) {
+        let changedNodes = current.flatMap { original in value.current?.sameNodes(as: original) } != true
+        if running && (!sameRouting || value.port != library.port || value.additionalPort != library.additionalPort) {
             interruptDiagnostics()
             do { try await engine.apply(value, previous: library, bridge: bridge) }
             catch {
@@ -180,23 +220,51 @@ import ConcertinoCore
         await publish()
     }
 
-    /// The relay watches the worker PID. Replacing it would disconnect TUN.
-    /// Validate while the old listener still serves traffic, and keep the
-    /// system proxy receipt through the restart so a failed start rolls back.
+    /// A relay owns the lifetime of this worker. Restart only with TUN off.
     @discardableResult
-    func restart() -> Task<Void, Never>? {
+    func restart(update: Bool = false) -> Task<Void, Never>? {
         perform {
             guard self.bridge == nil else { throw ProxyFailure.tunnel }
+            self.updateSystemStatus()
             guard !self.ownsSystemProxy || self.systemMatches else { throw ProxyFailure.restore }
-            guard self.running, let profile = self.current else { return try await self.startIfNeeded() }
-            try await self.validate(profile, port: self.library.port)
-            guard !self.quitting, self.api?.isCurrent == true, await self.engine.running else {
-                throw ProxyFailure.changed
+            guard self.running, let profile = self.current else {
+                if update { throw ProxyFailure.start }
+                return try await self.startIfNeeded()
             }
+            let files = self.files
+            let reservation = try files.reserveUpdate()
+            defer { close(reservation) }
+            let receipt = try SystemProxy.receipt(files)
+            let library = self.library
+            guard let hash = await Task.detached(operation: { MihomoFiles.fingerprint(files.binary) }).value else {
+                throw ProxyFailure.binary
+            }
+            // A stale confirmation must never download or restart a same-version build.
+            if update, MihomoUpdate.resolve(fingerprint: hash) != .upgrade { throw ProxyFailure.changed }
+            let candidate = update ? MihomoFiles(root: files.root.appendingPathComponent(UUID().uuidString, isDirectory: true)) : nil
+            defer {
+                self.preparingUpdate = false
+                if let candidate { try? FileManager.default.removeItem(at: candidate.root) }
+            }
+            if let candidate {
+                self.preparingUpdate = true
+                try await candidate.downloadOfficial()
+                try await Task.detached(priority: .utility) { try candidate.seedGeoData(from: files.root) }.value
+                try await candidate.preflight(library, extraPort: self.managedPort)
+                self.preparingUpdate = false
+            } else {
+                _ = try await self.engine.check(profile, port: library.port, extraPort: self.managedPort)
+            }
+            self.updateSystemStatus()
+            guard !self.quitting, !Task.isCancelled, self.api?.isCurrent == true, await self.engine.running,
+                  self.library == library, try files.load() == library, try SystemProxy.receipt(files) == receipt,
+                  receipt == nil || self.systemMatches else { throw ProxyFailure.changed }
             self.interruptDiagnostics()
-            await self.engine.stop()
-            do { try await self.engine.apply(self.library, previous: self.library, persist: false) }
-            catch { await self.publish(); throw error }
+            do {
+                try await self.engine.restart(library, update: candidate, expected: hash) {
+                    await MihomoFiles.reachable(port: $0)
+                }
+            } catch { await self.publish(); throw error }
             await self.publish()
         }
     }
@@ -206,64 +274,27 @@ import ConcertinoCore
         perform { try await self.startIfNeeded() }
     }
 
-    private func retainPort(_ preference: ExistingProxy) async throws {
-        let files = files, port = library.port
-        guard let profile = current, !testing else { throw ProxyFailure.changed }
-        _ = try await engine.check(profile, port: port, bridge: bridge, extraPort: preference.port)
-        do {
-            try await Task.detached(priority: .userInitiated) {
-                try ProxyStandby.prepare(preference, files: files, main: port)
-            }.value
-            try await engine.apply(library, previous: library, bridge: bridge, persist: false)
-            await publish()
-            guard preference.matches, running else { throw ProxyFailure.changed }
-        } catch {
-            if let record = try? SystemProxy.receipt(files), record.standby != nil {
-                try await releaseSystemProxy()
-            }
-            throw error
-        }
-    }
-
     private func releaseSystemProxy() async throws {
         let files = files, access = access
-        let record = try SystemProxy.receipt(files)
-        var released = false
-        var standalone = false
-        if let record, let standby = record.standby, await engine.managedPort == record.port, await engine.running {
-            standalone = await Task.detached(priority: .userInitiated) { !standby.available }.value
-            if standalone {
-                try await Task.detached(priority: .userInitiated) {
-                    try SystemProxy.releaseStandalone(files, record: record)
-                }.value
-            }
-            try await engine.apply(library, previous: library, bridge: bridge, persist: false, releasePort: true)
-            released = true
-            await publish()
-        }
-        do {
-            if !standalone {
-                try await Task.detached(priority: .userInitiated) { try access.restore(files) }.value
-            }
-        } catch {
-            if released, await engine.running {
-                try? await engine.apply(library, previous: library, bridge: bridge, persist: false)
-                await publish()
-            }
-            throw ProxyFailure.restore
-        }
+        do { try await Task.detached(priority: .userInitiated) { try access.restore(files) }.value }
+        catch { throw ProxyFailure.restore }
         ownsSystemProxy = false
         systemMatches = false
     }
 
     private func disconnect() async throws {
+        resumeDeadline = nil
         monitor?.cancel()
         monitor = nil
         interruptDiagnostics()
         var pendingRestore = false
         if ownsSystemProxy {
+            updateSystemStatus()
+            let prior = quitting && systemMatches ? try? SystemProxy.receipt(files) : nil
             do { try await releaseSystemProxy() }
             catch { pendingRestore = true }
+            if !pendingRestore, let prior, prior.service == library.resumeService, prior.port == library.port,
+               library.startOnLaunch { SystemProxy.rememberRelease(files, record: prior) }
         }
         // Never stop a working listener while macOS may still point to it.
         // If it already died, finish cleanup and stop polling before reporting
@@ -288,6 +319,8 @@ import ConcertinoCore
 
     func shutdown() async -> Bool {
         quitting = true
+        agentCheck?.cancel()
+        if preparingUpdate { operation?.cancel() }
         latency?.cancel()
         await latency?.value
         await operation?.value
@@ -317,41 +350,46 @@ import ConcertinoCore
         }
     }
 
+    private func disableSystemProxy() async throws {
+        try await releaseSystemProxy()
+        try? FileManager.default.removeItem(at: files.resume)
+        if library.resumeService != nil {
+            var next = library
+            next.resumeService = nil
+            try await commit(next)
+        }
+    }
+
+    /// Only a confirmed, still-current dual selection can take this path.
+    /// Keep the system listener intact if the tunnel cannot be stopped.
+    @discardableResult
+    func disableBoth() -> Task<Void, Never>? {
+        guard !locked, systemMatches, tunEnabled else { return nil }
+        resumeDeadline = nil
+        return perform {
+            try await self.stopTunnel()
+            try await self.disableSystemProxy()
+        }
+    }
+
     @discardableResult
     func system(_ enabled: Bool) -> Task<Void, Never>? {
-        perform {
-            if !enabled {
-                try await self.releaseSystemProxy()
-                if self.library.existingProxy?.resume == true {
-                    var next = self.library
-                    next.existingProxy?.resume = false
-                    try await self.commit(next)
-                }
-                return
-            }
+        resumeDeadline = nil
+        return perform {
+            if !enabled { return try await self.disableSystemProxy() }
             guard !self.ownsSystemProxy else { throw ProxyFailure.restore }
             try await self.withCore {
                 let files = self.files, port = self.library.port, access = self.access
                 guard self.api?.isCurrent == true, await self.engine.running else { throw ProxyFailure.start }
-                if let existing = self.library.existingProxy, existing.matches {
-                    try await self.retainPort(existing)
-                    if !existing.resume || existing.parked != nil {
-                        var next = self.library
-                        next.existingProxy?.resume = true
-                        next.existingProxy?.parked = nil
-                        try self.files.save(next)
-                        self.library = next
-                    }
-                } else {
-                    try await Task.detached(priority: .userInitiated) { try access.enable(files, port) }.value
-                }
+                try await Task.detached(priority: .userInitiated) { try access.enable(files, port) }.value
             }
         }
     }
 
     @discardableResult
     func tunnel(_ enabled: Bool) -> Task<Void, Never>? {
-        perform {
+        resumeDeadline = nil
+        return perform {
             if !enabled { return try await self.stopTunnel() }
             guard self.bridge == nil else { return }
             let bridge = try await TunnelBridge.prepare(files: self.files, port: self.library.port)
@@ -383,21 +421,43 @@ import ConcertinoCore
         }
     }
 
-    func configure(port: Int, startOnLaunch: Bool, resume: Bool) {
-        perform {
+    var resumesProxy: Bool { library.resumeService != nil }
+
+    @discardableResult
+    func configure(port: Int, additionalPort: Int?, startOnLaunch: Bool, resume: Bool) -> Task<Void, Never>? {
+        guard !locked else { return nil }
+        return perform {
             var next = self.library
-            if port != next.port {
-                guard !self.running, !self.ownsSystemProxy, port != next.existingProxy?.port, MihomoRuntime.portFree(port) else { throw ProxyFailure.port }
+            guard (1024...65535).contains(port), port != additionalPort,
+                  additionalPort.map({ (1024...65535).contains($0) }) ?? true else { throw ProxyFailure.port }
+            if port != next.port || additionalPort != next.additionalPort {
+                guard !self.running, !self.ownsSystemProxy,
+                      port == next.port || MihomoRuntime.portFree(port),
+                      additionalPort == next.additionalPort || additionalPort.map(MihomoRuntime.portFree) ?? true
+                else { throw ProxyFailure.port }
                 next.port = port
+                next.additionalPort = additionalPort
             }
             next.startOnLaunch = startOnLaunch
-            next.existingProxy?.resume = resume
-            try await self.commit(next)
+            if resume && startOnLaunch {
+                if next.resumeService == nil {
+                    self.updateSystemStatus()
+                    guard self.systemMatches, let record = try SystemProxy.receipt(self.files),
+                          BackgroundProxyChange.eligible(record), ProxyBackground.Item.proxy.status == .enabled
+                    else { throw ProxyFailure.authorization }
+                    next.resumeService = record.service
+                }
+            } else { next.resumeService = nil }
+            let invalidate = next.resumeService == nil || port != self.library.port
+            if next != self.library { try await self.commit(next) }
+            if invalidate {
+                try? FileManager.default.removeItem(at: self.files.resume)
+            }
         }
     }
 
     enum Import {
-        case verge, file(URL, String), remote(URL, String)
+        case file(URL, String), remote(URL, String)
     }
 
     @discardableResult
@@ -405,9 +465,6 @@ import ConcertinoCore
         perform {
             let profile: ProxyProfile
             switch source {
-            case .verge:
-                profile = try await MihomoFiles.parse(MihomoFiles.verge, script: self.script, fromVerge: true)
-                try self.files.seedGeoData()
             case .file(let file, let name):
                 profile = try await MihomoFiles.parse(file, script: self.script, name: name)
             case .remote(let url, let name):
@@ -445,6 +502,7 @@ import ConcertinoCore
             if profile.subscription != subscription {
                 profile.quota = nil
                 profile.quotaUpdated = nil
+                profile.usageRefreshedAt = nil
             }
             profile.subscription = subscription
             profile.interval = subscription != nil ? interval : nil
@@ -460,9 +518,32 @@ import ConcertinoCore
             guard !self.running || next.currentID != id else { throw ProxyFailure.changed }
             next.profiles.removeAll { $0.id == id }
             if id == next.currentID { next.currentID = next.profiles.first?.id }
-            if next.profiles.isEmpty { next.existingProxy = nil }
+            if next.profiles.isEmpty { next.additionalPort = nil; next.resumeService = nil }
             try await self.commit(next)
         }
+    }
+
+    /// A slow usage request must not lock the routing controls. Apply the
+    /// response to the latest selection only if the same feed is still active.
+    func refreshUsage(_ id: UUID, using read: (URL) async throws -> ProxyQuota? = MihomoFiles.fetchUsage) async throws -> Bool {
+        guard !locked, refreshingUsage == nil, let source = current, source.id == id,
+              let url = source.subscription else { throw ProxyFailure.changed }
+        refreshingUsage = id
+        defer { refreshingUsage = nil }
+        let report = try await read(url)
+        try Task.checkCancellation()
+        guard !locked, var profile = current, profile.id == id, profile.subscription == url,
+              profile.updated == source.updated, try files.load() == library else { throw ProxyFailure.changed }
+        guard let report, report.usedBytes != nil,
+              profile.quota?.fractionLeft == nil || report.fractionLeft != nil else { return false }
+        profile.quota = report
+        profile.quotaUpdated = nil
+        profile.usageRefreshedAt = Date()
+        var next = library
+        next.update(profile)
+        try files.save(next)
+        library = next
+        return true
     }
 
     @discardableResult
@@ -548,6 +629,40 @@ import ConcertinoCore
         return current.nodes.contains(name) ? name : nil
     }
 
+    var automaticGroup: String? { advisor.monitors(api) ? advisor.groupName : nil }
+    var acceptsAutomatic: Bool { advisor.acceptsManagedSource }
+
+    func automaticSelector(_ group: ProxyGroup?) -> ProxyGroup? {
+        guard let current, let group, selectors.contains(group), current.mode != .direct else { return nil }
+        // A global leaf, a policy and a service-managed automatic group
+        // must never be treated as a list of interchangeable manual nodes.
+        let selected = choice(group)
+        let manual = group.name == "GLOBAL" ? current.manual.first { $0.name == selected } : group
+        guard let manual, current.nodes.contains(choice(manual)),
+              Set(manual.proxies).intersection(current.nodes).count >= 2 else { return nil }
+        return manual
+    }
+
+    func canStartAutomatic(_ group: ProxyGroup?) -> Bool {
+        running && !locked && !testing && !advisor.busy && !advisor.automatic &&
+            acceptsAutomatic && automaticSelector(group) != nil && api?.isCurrent == true
+    }
+
+    @discardableResult
+    func setAutomatic(_ enabled: Bool, in group: ProxyGroup?) -> Task<Void, Never>? {
+        if !enabled {
+            if advisor.monitors(api) { advisor.stopAutomatic() }
+            return nil
+        }
+        guard canStartAutomatic(group), let api, let target = automaticSelector(group) else { return nil }
+        return advisor.startManaged(api, group: target.name, selected: choice(target))
+    }
+
+    var canTestNodes: Bool {
+        !locked && !testing && !advisor.busy && current?.nodes.isEmpty == false &&
+            (running || (!ownsSystemProxy && bridge == nil))
+    }
+
     func measureIfNeeded(_ route: String) {
         guard running, !testing, let node = measuredNode(for: route), delays[node] == nil else { return }
         testNodes(only: node)
@@ -562,8 +677,7 @@ import ConcertinoCore
     /// group. Automatic groups, DIRECT and REJECT are policies, not extra nodes.
     @discardableResult
     func testNodes(only node: String? = nil) -> Task<Void, Never>? {
-        guard !locked, !testing, let current, !current.nodes.isEmpty,
-              running || (!ownsSystemProxy && bridge == nil) else { return nil }
+        guard canTestNodes, let current else { return nil }
         let names: [String]
         if let node {
             guard current.nodes.contains(node) else { return nil }
@@ -640,6 +754,29 @@ import ConcertinoCore
         }
     }
 
+    // One attempt per minute, only for a previously running child. Never
+    // start a relay, change macOS preferences or fetch a binary on this path.
+    private func recoverChild() async -> Bool {
+        guard !quitting, running, bridge == nil, current != nil,
+              lastRecovery.map({ $0.duration(to: .now) >= .seconds(60) }) ?? true else { return false }
+        do {
+            let record = try SystemProxy.receipt(files)
+            guard ownsSystemProxy == (record != nil) else { return false }
+            if let record {
+                guard record.service == SystemProxy.primary()?.id,
+                      let current = SCDynamicStoreCopyProxies(nil) as? [String: Any],
+                      record.standby == nil, record.port == library.port,
+                      SystemProxy.matches(current, port: record.port)
+                else { return false }
+            }
+            lastRecovery = .now
+            interruptDiagnostics()
+            try await engine.recover(library, receipt: record)
+            await publish()
+            return running
+        } catch { return false }
+    }
+
     private func watch() {
         guard monitor == nil else { return }
         monitor = Task { [weak self] in
@@ -649,16 +786,23 @@ import ConcertinoCore
                 self.updateSystemStatus()
                 if await !self.engine.running {
                     self.perform {
+                        if await self.recoverChild() { return }
                         try await self.disconnect()
                         throw ProxyFailure.start
                     }
+                } else if let deadline = self.resumeDeadline {
+                    // At login the interface may appear after the menu item.
+                    guard deadline > .now else { self.resumeDeadline = nil; continue }
+                    guard let id = SystemProxy.primary()?.id else { continue }
+                    self.resumeDeadline = nil
+                    if self.library.resumeService == id { self.perform { try await self.resumeOnLogin(id) } }
                 } else if let bridge = self.bridge,
                           if_nametoindex(bridge.device) == 0 || SystemProxy.primary()?.interface != bridge.interface {
                     self.perform {
                         try await self.stopTunnel()
                         throw ProxyFailure.tunnel
                     }
-                } else if !self.advisor.busy && !self.advisor.automatic,
+                } else if !self.advisor.busy && !self.advisor.awaitingConfirmation && !self.testing,
                           let stale = self.library.profiles.first(where: {
                               guard let minutes = $0.interval, minutes >= 15, $0.subscription != nil else { return false }
                               return $0.updated.timeIntervalSinceNow <= -Double(minutes) * 60 &&

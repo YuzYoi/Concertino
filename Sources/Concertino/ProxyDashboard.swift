@@ -2,28 +2,35 @@ import SwiftUI
 import ConcertinoCore
 
 enum NetworkAccess: String, Identifiable {
-    case system, tun, restart
+    case system, tun, off
     var id: String { rawValue }
     @MainActor func apply(to proxy: NetworkProxy) {
         switch self {
         case .system: proxy.system(true)
         case .tun: proxy.tunnel(true)
-        case .restart: proxy.restart()
+        case .off: proxy.disableBoth()
+        }
+    }
+
+    var buttonTitle: String {
+        switch self {
+        case .system, .tun: "Enable"
+        case .off: "Turn off"
         }
     }
 
     var title: String {
         switch self {
+        case .off: "Turn off proxy and TUN"
         case .system: "Use Concertino as the system proxy?"
         case .tun: "Enable TUN?"
-        case .restart: "Restart Mihomo?"
         }
     }
     var detail: String {
         switch self {
+        case .off: "Concertino will stop TUN and restore your previous system proxy settings. Mihomo will keep running."
         case .system: "Concertino will handle HTTP, HTTPS and SOCKS on this network. Turning it off restores the previous settings."
         case .tun: "macOS will request administrator access. TUN routes traffic from apps that ignore the system proxy. Turn off other tunnels first."
-        case .restart: "Connections may pause briefly. Your profile, mode and node selection will stay the same."
         }
     }
 }
@@ -68,7 +75,7 @@ struct ProxyDashboard: View {
         .confirmationDialog(Text(lang.text(confirm?.title ?? "Network")),
                             isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
                             titleVisibility: .visible, presenting: confirm) { operation in
-            Button(lang.text(operation == .restart ? "Restart core" : "Enable")) { operation.apply(to: proxy) }
+            Button(lang.text(operation.buttonTitle)) { operation.apply(to: proxy) }
             Button(lang.text("Cancel"), role: .cancel) {}
         } message: { operation in Text(lang.text(operation.detail)) }
     }
@@ -77,7 +84,7 @@ struct ProxyDashboard: View {
         SectionCard(padding: wide ? DesignTokens.cardPadding : 12,
                     accentTint: proxy.running ? AppPalette.cobalt : nil) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 14) {
+                HStack(spacing: 12) {
                     if let quota = profile.quota, quota.fractionLeft != nil {
                         SubscriptionRing(quota: quota, previous: profile.quotaUpdated, diameter: 46)
                             .padding(.leading, 3)
@@ -99,29 +106,24 @@ struct ProxyDashboard: View {
                                 Image(systemName: "chevron.down").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
                             }
                         }
-                        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                        .menuStyle(.button).buttonStyle(TextActionStyle()).menuIndicator(.hidden)
                         .accessibilityLabel(lang.text("Profiles")).accessibilityValue(profile.name)
                         .help(profile.name).disabled(proxy.locked)
                         if let quota = profile.quota, quota.reported {
                             SubscriptionUsage(quota: quota, previous: profile.quotaUpdated, compact: true)
                         }
-                        SummaryLabel(text: "Mihomo · " + lang.text(proxy.running ? "Running" : "Stopped"),
-                                     dot: proxy.running ? AppPalette.emerald : .secondary)
+                        let state = lang.text(proxy.preparingUpdate ? "Verifying update…" :
+                                              proxy.running ? "Running" : "Stopped")
+                        let dot = proxy.running ? AppPalette.emerald : Color.secondary
+                        ViewThatFits(in: .horizontal) {
+                            SummaryLabel(text: "Mihomo · " + state, dot: dot).fixedSize()
+                            SummaryLabel(text: state, dot: dot)
+                        }
                     }
-                    Spacer(minLength: 0)
-                    Button {
-                        if proxy.ownsSystemProxy { confirm = .restart }
-                        else { proxy.restart() }
-                    } label: {
-                        Label(lang.text(proxy.running ? "Restart core" : "Start core"),
-                              systemImage: proxy.running ? "arrow.clockwise" : "play.fill")
-                            .font(.callout.weight(.medium)).lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if profile.subscription != nil {
+                        SubscriptionUsageButton(proxy: proxy, profileID: profile.id).id(profile.id)
                     }
-                    .buttonStyle(InlineActionStyle(inset: 12))
-                    .fixedSize()
-                    .disabled(proxy.locked || proxy.tunEnabled || (proxy.ownsSystemProxy && !proxy.systemMatches))
-                    .help(lang.text(proxy.tunEnabled ? "Turn off TUN before restarting Mihomo." :
-                        proxy.running ? "Restart core" : "Start Mihomo without changing system settings."))
                 }
                 .frame(minHeight: wide ? 74 : 58)
                 .padding(.bottom, wide ? 6 : 8)
@@ -162,7 +164,9 @@ struct ProxyDashboard: View {
                         .help(lang.text("Choose how Mihomo routes the traffic it receives."))
                 }.frame(height: 32)
                 access("System proxy", detail: externalProxy, enabled: proxy.systemMatches) {
-                    if $0 { confirm = .system } else { proxy.system(false) }
+                    if !$0 { proxy.system(false) }
+                    else if proxy.quickSystemSwitch { proxy.system(true) }
+                    else { confirm = .system }
                 }.disabled(proxy.ownsSystemProxy && !proxy.systemMatches)
                 access("TUN", detail: nil, enabled: proxy.tunEnabled) {
                     if $0 { confirm = .tun } else { proxy.tunnel(false) }
@@ -185,7 +189,7 @@ struct ProxyDashboard: View {
                     .lineLimit(1).minimumScaleFactor(0.86)
             }
             Toggle(lang.text(key), isOn: Binding(get: { enabled }, set: action))
-                .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                .toggleStyle(AppSwitchStyle()).labelsHidden().controlSize(.small)
                 .accessibilityLabel(lang.text(key)).disabled(proxy.locked)
         }
         .frame(height: 32)
@@ -264,14 +268,13 @@ private struct ProxyNodes: View {
                 header(group, count: list.names.count)
                     .padding(.bottom, 8)
                 if let group, !list.policies.isEmpty {
-                    Hairline()
                     policyMenu(group, policies: list.policies, selected: selected)
+                    Hairline().padding(.bottom, expanded && canExpand ? 10 : 0)
                 }
                 if expanded && canExpand {
                     LibrarySearchField(label: "Filter nodes", prompt: "Filter nodes", text: $filter, focused: $focused)
                         .padding(.bottom, 10)
                 }
-                Hairline()
                 LazyVStack(spacing: 0) {
                     ForEach(rows, id: \.self) { name in
                         if name == firstOutside {
@@ -297,28 +300,24 @@ private struct ProxyNodes: View {
 
     private func policyMenu(_ group: ProxyGroup, policies: [String], selected: String?) -> some View {
         let active = selected.flatMap { policies.contains($0) ? $0 : nil }
-        return Menu {
-            ForEach(policies, id: \.self) { policy in
-                Button {
-                    if policy != active { proxy.choose(policy, in: group) }
-                } label: {
-                    if policy == active { Label(lang.proxyLabel(policy), systemImage: "checkmark") }
-                    else { Text(verbatim: lang.proxyLabel(policy)) }
+        let policy = active.map(lang.proxyLabel) ?? lang.text("Manual selection")
+        return HStack(spacing: 8) {
+            Image(systemName: "arrow.triangle.branch").frame(width: 18)
+            Text(lang.text("Routing policy"))
+            Spacer(minLength: 4)
+            InlineValueMenu(title: lang.text("Routing policy"), value: policy) {
+                ForEach(policies, id: \.self) { item in
+                    Button {
+                        if item != active { proxy.choose(item, in: group) }
+                    } label: {
+                        if item == active { Label(lang.proxyLabel(item), systemImage: "checkmark") }
+                        else { Text(verbatim: lang.proxyLabel(item)) }
+                    }
                 }
             }
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "arrow.triangle.branch").frame(width: 18)
-                Text(lang.text("Routing policy"))
-                Spacer(minLength: 4)
-                Text(verbatim: active.map(lang.proxyLabel) ?? lang.text("Manual selection"))
-                    .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
-                Image(systemName: "chevron.down").font(.caption2).frame(width: 18).foregroundStyle(.secondary)
-            }
-            .frame(minHeight: 38).contentShape(Rectangle())
+            .disabled(proxy.locked)
         }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-        .disabled(proxy.locked)
+        .frame(minHeight: 38)
     }
 
     private func header(_ group: ProxyGroup?, count: Int) -> some View {
@@ -330,18 +329,11 @@ private struct ProxyNodes: View {
             }
             Spacer(minLength: 4)
             if proxy.selectors.count > 1, let group {
-                Menu {
+                InlineValueMenu(title: lang.text("Policy group"), value: group.name) {
                     Picker(lang.text("Policy group"), selection: Binding(get: { group.name }, set: { picked = $0 })) {
                         ForEach(proxy.selectors) { Text(verbatim: $0.name).tag($0.name) }
                     }.labelsHidden().pickerStyle(.inline)
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(verbatim: group.name).lineLimit(1).truncationMode(.middle)
-                        Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
-                    }
                 }
-                .menuStyle(.button).buttonStyle(InlineActionStyle(inset: 7)).menuIndicator(.hidden)
-                .accessibilityLabel(lang.text("Policy group")).accessibilityValue(group.name)
             }
             if proxy.testing {
                 ProgressView().controlSize(.small)
@@ -356,10 +348,10 @@ private struct ProxyNodes: View {
                         expanded = profile.nodes.count > ProxyNodeList.limit + 1
                     }
                 } label: {
-                    Label(lang.text("Test all nodes"), systemImage: "gauge.with.dots.needle.67percent").font(.callout)
+                    Text(lang.text("Test all nodes")).font(.callout)
                 }
                 .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
-                .disabled(proxy.locked || (proxy.ownsSystemProxy && !proxy.running))
+                .disabled(!proxy.canTestNodes)
                 .fixedSize().help(lang.text("Measure all nodes without switching your proxy."))
                 .accessibilityLabel(lang.text("Test all nodes"))
             }
@@ -384,16 +376,29 @@ private struct ProxyNodes: View {
             .buttonStyle(.plain).help(name).disabled(proxy.locked || group == nil)
             .accessibilityAddTraits(selected ? [.isSelected] : [])
             Button { proxy.testNodes(only: name) } label: {
-                if let delay = proxy.delays[name] {
-                    NodeLatency(result: delay, lang: lang)
-                } else {
-                    Image(systemName: proxy.pendingTests.contains(name) ? "ellipsis" : "waveform.path.ecg")
-                        .font(.system(size: 13)).foregroundStyle(.secondary)
+                Group {
+                    if let delay = proxy.delays[name] {
+                        NodeLatency(result: delay, lang: lang)
+                    } else {
+                        Image(systemName: proxy.pendingTests.contains(name) ? "ellipsis" : "waveform.path.ecg")
+                            .font(.system(size: 13)).foregroundStyle(.secondary)
+                    }
                 }
+                .padding(.horizontal, 4).frame(minWidth: 28, minHeight: 26)
             }
-            .buttonStyle(InlineActionStyle(inset: 4))
-            .disabled(proxy.locked || proxy.testing || (proxy.ownsSystemProxy && !proxy.running))
+            .buttonStyle(TextActionStyle(labelInset: 4))
+            .disabled(!proxy.canTestNodes)
             .help(lang.text("Test latency")).accessibilityLabel(lang.text("Test latency") + " · " + name)
+        }
+    }
+}
+
+extension MihomoController.Delay {
+    func label(_ lang: AppLanguage) -> String {
+        switch self {
+        case .milliseconds(let ms): return "\(ms) ms"
+        case .timeout: return lang.text("Timeout")
+        case .error: return lang.text("Error")
         }
     }
 }
@@ -408,7 +413,7 @@ struct NodeLatency: View {
             switch result {
             case .milliseconds(let ms):
                 if compact {
-                    Text(verbatim: "\(ms)ms")
+                    Text(verbatim: result.label(lang))
                         .foregroundStyle(ms > 300 ? AppPalette.amber : Color.secondary)
                 } else {
                     HStack(spacing: 5) {
@@ -417,9 +422,9 @@ struct NodeLatency: View {
                     }
                 }
             case .timeout:
-                Text(lang.text("Timeout")).foregroundStyle(AppPalette.amber)
+                Text(verbatim: result.label(lang)).foregroundStyle(AppPalette.amber)
             case .error:
-                Text(lang.text("Error")).foregroundStyle(AppPalette.coral)
+                Text(verbatim: result.label(lang)).foregroundStyle(AppPalette.coral)
             }
         }
         .font((compact ? Font.system(size: 11.5) : .callout).monospacedDigit())
@@ -427,70 +432,69 @@ struct NodeLatency: View {
     }
 }
 
-struct ProxySettingsButton: View {
+private struct SubscriptionUsageButton: View {
     @Environment(\.appLanguage) private var lang
     let proxy: NetworkProxy
-    @ViewState private var shown = false
+    let profileID: UUID
+    @ViewState private var phase: Phase = .idle
 
-    var body: some View {
-        HeaderIconButton { shown = true } label: { Image(systemName: "slider.horizontal.3") }
-            .help(lang.text("Mihomo settings")).accessibilityLabel(lang.text("Mihomo settings"))
-            .disabled(proxy.locked)
-            .popover(isPresented: $shown) {
-                EngineOptions(proxy: proxy, port: String(proxy.library.port), start: proxy.library.startOnLaunch,
-                              resume: proxy.library.existingProxy?.resume == true)
+    private enum Phase {
+        case idle, loading, updated, unavailable, failed
+
+        var label: String {
+            switch self {
+            case .idle, .loading: "Refresh usage"
+            case .updated: "Refreshed"
+            case .unavailable: "No usage data"
+            case .failed: "Refresh failed"
             }
+        }
+
+        var symbol: String {
+            switch self {
+            case .idle, .loading: "arrow.clockwise"
+            case .updated: "checkmark"
+            case .unavailable: "info.circle"
+            case .failed: "exclamationmark.triangle"
+            }
+        }
     }
 
-    private struct EngineOptions: View {
-        @Environment(\.appLanguage) private var lang
-        @Environment(\.dismiss) private var dismiss
-        let proxy: NetworkProxy
-        @ViewState var port: String
-        @ViewState var start: Bool
-        @ViewState var resume: Bool
-        var body: some View {
-            VStack(alignment: .leading, spacing: 13) {
-                HStack {
-                    Text(lang.text("Mihomo settings")).font(.headline)
-                    Spacer()
-                    Text(verbatim: MihomoFiles.version).font(.callout).foregroundStyle(.secondary)
+    var body: some View {
+        Button { phase = .loading } label: {
+            Label {
+                ZStack {
+                    Text(lang.text("Refresh usage")).hidden()
+                    Text(lang.text(phase.label))
                 }
-                HStack {
-                    Text(lang.text("HTTP and SOCKS port"))
-                    Spacer()
-                    TextField("17897", text: $port).frame(width: 68).textFieldStyle(.roundedBorder)
-                        .disabled(proxy.running || proxy.ownsSystemProxy)
-                }
-                Toggle(lang.text("Start Mihomo with Concertino"), isOn: $start)
-                    .disabled(proxy.current == nil)
-                if let existing = proxy.library.existingProxy {
-                    Toggle(lang.text("Resume system proxy on port %@", String(existing.port)), isOn: $resume)
-                        .disabled(!start || proxy.current == nil)
-                    Text(lang.text("Only on this network. TUN stays off at launch."))
-                        .foregroundStyle(.secondary).font(.caption).fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text(lang.text("System proxy and TUN stay off until you enable them."))
-                        .foregroundStyle(.secondary).font(.caption).fixedSize(horizontal: false, vertical: true)
-                }
-                HStack {
-                    if proxy.running {
-                        Button(lang.text("Stop core")) {
-                            dismiss()
-                            proxy.stop()
-                        }
-                        .disabled(proxy.locked || proxy.ownsSystemProxy || proxy.tunEnabled)
-                        .help(lang.text(proxy.ownsSystemProxy || proxy.tunEnabled ?
-                            "Turn off system proxy and TUN before stopping Mihomo." : "Stop Mihomo"))
-                    }
-                    Spacer()
-                    Button(lang.text("Save")) {
-                        guard let value = Int(port) else { return }
-                        proxy.configure(port: value, startOnLaunch: start, resume: resume)
-                        dismiss()
-                    }.keyboardShortcut(.defaultAction).disabled(!(1024...65535).contains(Int(port) ?? 0))
-                }
-            }.padding(18).frame(width: 316)
+                .lineLimit(1)
+            } icon: {
+                Group {
+                    if phase == .loading { ProgressView().controlSize(.mini) }
+                    else { Image(systemName: phase.symbol) }
+                }.frame(width: 14, height: 14)
+            }
+            .font(.callout.weight(.medium))
         }
+        .buttonStyle(InlineActionStyle(inset: 8))
+        .fixedSize()
+        .disabled(proxy.locked || proxy.refreshingUsage != nil || phase == .loading)
+        .help(lang.text("Refresh subscription usage without changing nodes or rules."))
+        .task(id: phase) {
+            switch phase {
+            case .idle: break
+            case .loading:
+                do {
+                    let refreshed = try await proxy.refreshUsage(profileID)
+                    if !Task.isCancelled { phase = refreshed ? .updated : .unavailable }
+                } catch {
+                    if !Task.isCancelled { phase = .failed }
+                }
+            default:
+                try? await Task.sleep(for: .seconds(2))
+                if !Task.isCancelled { phase = .idle }
+            }
+        }
+        .onDisappear { phase = .idle }
     }
 }

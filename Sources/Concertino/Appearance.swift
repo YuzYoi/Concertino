@@ -57,7 +57,7 @@ struct SettingsView: View {
                 label: lang.text("Settings"), symbol: nil, title: { lang.text($0.rawValue) }
             )
             GeometryReader { space in
-                ScrollView {
+                DetailScrollView {
                     form(compact: space.size.height < 434)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.trailing, 14).padding(.vertical, 3)
@@ -73,12 +73,7 @@ struct SettingsView: View {
     private func form(compact: Bool) -> some View {
         switch store.settingsTab {
         case .general: general
-        case .layout:
-            VStack(alignment: .leading, spacing: 12) {
-                LayoutSettings(layout: store.layout(hasServers: hasServers))
-                Button(lang.text("Reset layout")) { store.workspace.resetLayout() }
-                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
-            }
+        case .layout: LayoutSettings(layout: store.layout(hasServers: hasServers), compact: compact)
         case .sources: SourceSettings(compact: compact)
         }
     }
@@ -113,7 +108,7 @@ struct SettingsView: View {
                 }
             }
             if !store.detectedAgents.isEmpty {
-                Divider()
+                Hairline()
                 VStack(alignment: .leading, spacing: 8) {
                     Text(lang.text("Colors")).font(AppTypography.sectionTitle)
                     ForEach(ProfileAccent.Target.allCases.filter(isDisplayed), id: \.self) { target in
@@ -123,7 +118,7 @@ struct SettingsView: View {
                         ), editingPalette: $editingPalette)
                     }
                 }
-                Divider()
+                Hairline()
                 MCPSettingsSection(agents: store.detectedAgents)
             }
         }
@@ -180,6 +175,7 @@ struct DetailPageTabs<Mode: Hashable>: View {
 }
 
 struct SettingsModePicker<Mode: Hashable>: View {
+    @Environment(\.controlSize) private var controlSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var direction
     @Environment(\.displayScale) private var scale
@@ -189,13 +185,14 @@ struct SettingsModePicker<Mode: Hashable>: View {
     let symbol: ((Mode) -> String)?
     let title: (Mode) -> String
     @FocusState private var focused: Mode?
+    private var mini: Bool { controlSize == .mini && symbol == nil }
 
     var body: some View {
         options
             .background { selectionTrack }
-            .padding(3)
-            .frame(width: symbol == nil ? nil : 106, height: 32)
-            .background(Color.primary.opacity(0.08), in: Capsule())
+            .padding(mini ? 2 : 3)
+            .frame(width: symbol == nil ? nil : 106, height: mini ? 21 : 32)
+            .background(Color.primary.opacity(mini ? 0.06 : 0.08), in: Capsule())
             .accessibilityElement(children: .contain)
             .accessibilityLabel(label)
             .accessibilityValue(title(selection))
@@ -212,8 +209,10 @@ struct SettingsModePicker<Mode: Hashable>: View {
                         if let symbol {
                             Image(systemName: symbol(mode)).font(.system(size: 14))
                         } else {
-                            Text(name).font(.body.weight(selection == mode ? .medium : .regular))
-                                .lineLimit(1)
+                            Text(name)
+                                .font((mini ? Font.system(size: 11.5) : .body).weight(selection == mode ? .medium : .regular))
+                                .lineLimit(1).minimumScaleFactor(mini ? 0.8 : 1)
+                                .padding(.horizontal, mini ? 3 : 0)
                         }
                     }
                     .foregroundStyle(selection == mode ? Color.primary : .secondary)

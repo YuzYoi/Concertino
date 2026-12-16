@@ -139,6 +139,7 @@ final class AppStore: ObservableObject {
     private static let desktopHelper = AppResources.bundle.url(forResource: "DesktopSidecar", withExtension: "py", subdirectory: "Probe")
     private static let helperRevision = DesktopProjectConnection.revision(of: desktopHelper)
     @Published private(set) var productPage: ProductInfo?
+    private(set) var proxySettings: ProxySettingsDraft?
     private(set) var updateRequest = 0
     var contentVisible: Bool { libraryVisible && productPage == nil }
     @Published var settingsTab: SettingsTab = .general
@@ -230,12 +231,34 @@ final class AppStore: ObservableObject {
 
     // Keep the reader and its history in place while a menu page is open.
     func openProductPage(_ page: ProductInfo) {
-        if page == .updates { updateRequest += 1 }
-        productPage = page
+        guard page != .mihomo else { return }
+        finishProxySettings { [weak self] in
+            guard let self else { return }
+            if page == .updates { updateRequest += 1 }
+            productPage = page
+        }
+    }
+
+    func openProxySettings(_ draft: ProxySettingsDraft) {
+        guard productPage == nil else { return }
+        proxySettings = draft
+        productPage = .mihomo
+    }
+
+    /// All dismissal routes (including Escape, outside click, Cmd-W and
+    /// switching to a different panel) share the same validation and save.
+    private func finishProxySettings(then next: @escaping @MainActor () -> Void) {
+        guard let draft = proxySettings else { return next() }
+        draft.finish { [weak self, weak draft] in
+            guard let self, let draft, proxySettings === draft else { return }
+            proxySettings = nil
+            next()
+        }
     }
 
     func closeProductPage() {
-        if productPage != nil { productPage = nil }
+        guard productPage != nil else { return }
+        finishProxySettings { [weak self] in self?.productPage = nil }
     }
 
     func openSettings(_ tab: SettingsTab) {

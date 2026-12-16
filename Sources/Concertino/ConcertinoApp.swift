@@ -21,6 +21,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     static func main() {
         let arguments = Array(CommandLine.arguments.dropFirst())
+        if ProxyBackground.handle(arguments) { return }
         if MihomoRuntime.runWorker(arguments) { return }
         if arguments.count == 3, arguments.first == "--codex-turn-worker" {
             CodexWorkflow.work(owner: arguments[1], request: arguments[2])
@@ -64,7 +65,8 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         vps.advisor.didSelect = { [weak self] in
             Task { @MainActor in await self?.vps.network.syncChoices() }
         }
-        vps.network.launchIfRequested()
+        let agentCheck = Task.detached(priority: .utility) { await ProxyBackground.checkForUpdate() }
+        vps.network.launchIfRequested(agentCheck: agentCheck, relay: UpdateRelay.fromLaunch())
         appearanceObserver = store.$appearance.removeDuplicates().sink { NSApp.appearance = $0.native }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status = item
@@ -253,24 +255,39 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if let draft = store.proxySettings, draft.edited || draft.saving {
+            store.closeProductPage()
+            guard let pending = draft.saveTask else { return .terminateCancel }
+            Task {
+                guard await pending.value else {
+                    sender.reply(toApplicationShouldTerminate: false)
+                    openLibrary()
+                    return
+                }
+                await finishTerminating(sender, cleanup: vps.advisor.shutdown())
+            }
+            return .terminateLater
+        }
         let cleanup = vps.advisor.shutdown()
         guard cleanup != nil || vps.network.active else {
             lifecycle.terminate()
             return .terminateNow
         }
-        Task {
-            await cleanup?.value
-            let ready = await vps.network.shutdown()
-            if ready { lifecycle.terminate() }
-            else { vps.advisor.resumeAfterCancelledQuit() }
-            sender.reply(toApplicationShouldTerminate: ready)
-            if !ready {
-                store.networkTab = .proxy
-                store.select(.network)
-                openLibrary()
-            }
-        }
+        Task { await finishTerminating(sender, cleanup: cleanup) }
         return .terminateLater
+    }
+
+    private func finishTerminating(_ sender: NSApplication, cleanup: Task<Void, Never>?) async {
+        await cleanup?.value
+        let ready = await vps.network.shutdown()
+        if ready { lifecycle.terminate() }
+        else { vps.advisor.resumeAfterCancelledQuit() }
+        sender.reply(toApplicationShouldTerminate: ready)
+        if !ready {
+            store.networkTab = .proxy
+            store.select(.network)
+            openLibrary()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -293,7 +310,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let bar = NSMenu(), appItem = NSMenuItem(), editItem = NSMenuItem(), windowItem = NSMenuItem()
         bar.addItem(appItem); bar.addItem(editItem); bar.addItem(windowItem)
         let app = NSMenu(title: "Concertino")
-        for page in ProductInfo.allCases {
+        for page in ProductInfo.menuPages {
             if page == .settings { app.addItem(.separator()) }
             let item = page.menuItem(lang: lang, action: #selector(showInfo(_:)))
             item.target = self

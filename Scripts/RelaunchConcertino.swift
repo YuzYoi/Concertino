@@ -1,0 +1,359 @@
+import AppKit
+import Darwin
+import Foundation
+import SystemConfiguration
+import ConcertinoCore
+
+/// Local development only. Run from the checkout, independently of both
+/// menu apps. No remote commands, login item or authorization dialog.
+@main @MainActor
+struct RelaunchConcertino {
+    static let files = MihomoFiles.shared
+    static let bundleID = "io.github.idealstarry.concertino"
+    static let fm = FileManager.default
+    static let root = URL(fileURLWithPath: fm.currentDirectoryPath, isDirectory: true)
+    static let installed = root.appendingPathComponent("build/Concertino.app")
+    static let staged = root.appendingPathComponent(".build/local-update/Concertino.app")
+
+    static func main() {
+        let args = Array(CommandLine.arguments.dropFirst())
+        if MihomoRuntime.runWorker(args) { return }
+        guard args == ["--check"] || args == ["--install"] else { exit(64) }
+        _ = umask(0o077)
+        signal(SIGHUP, SIG_IGN)
+        signal(SIGPIPE, SIG_IGN)
+        setbuf(stdout, nil)
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        Task {
+            do { try await run(install: args == ["--install"]); exit(0) }
+            catch {
+                print("Update stopped:", (error as? ProxyFailure)?.message ?? "Local verification failed.")
+                exit(1)
+            }
+        }
+        app.run()
+    }
+
+    @MainActor struct Package: Equatable {
+        let build: Int
+        let digest: String
+        let info: Data
+        static func read(_ url: URL) throws -> Self {
+            for directory in [url.deletingLastPathComponent(), url, url.appendingPathComponent("Contents")] {
+                var s = stat()
+                guard lstat(directory.path, &s) == 0, s.st_mode & S_IFMT == S_IFDIR,
+                      s.st_uid == getuid(), s.st_mode & 0o022 == 0 else { throw ProxyFailure.invalid }
+            }
+            let data = try Data(contentsOf: url.appendingPathComponent("Contents/Info.plist"))
+            let executable = url.appendingPathComponent("Contents/MacOS/Concertino")
+            guard let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                  info["CFBundleIdentifier"] as? String == bundleID, info["CFBundleExecutable"] as? String == "Concertino",
+                  let number = info["CFBundleVersion"] as? String, let build = Int(number),
+                  info["ConcertinoReleaseDate"] is Date else { throw ProxyFailure.invalid }
+            _ = try LocalProxyHandoff.run("/usr/bin/codesign", ["--verify", "--strict", "--deep", url.path])
+            return Self(build: build, digest: MihomoFiles.digest(try Data(contentsOf: executable)), info: data)
+        }
+    }
+
+    static func apps() -> [NSRunningApplication] {
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).filter {
+            $0.activationPolicy != .prohibited && !$0.isTerminated
+        }
+    }
+
+    static func swap() throws {
+        let a = installed.appendingPathComponent("Contents"), b = staged.appendingPathComponent("Contents")
+        guard renameatx_np(AT_FDCWD, a.path, AT_FDCWD, b.path, UInt32(RENAME_SWAP)) == 0
+        else { throw ProxyFailure.save }
+    }
+
+    /// Subscribe before requesting quit. AppKit can lag behind the process
+    /// exit event. No polling of an NSRunningApplication cache gates launch.
+    static func quit(_ old: NSRunningApplication) async throws {
+        let queue = kqueue()
+        guard queue >= 0 else { throw ProxyFailure.start }
+        defer { close(queue) }
+        var event = kevent(ident: UInt(old.processIdentifier), filter: Int16(EVFILT_PROC),
+                           flags: UInt16(EV_ADD | EV_ONESHOT), fflags: UInt32(NOTE_EXIT), data: 0, udata: nil)
+        guard kevent(queue, &event, 1, nil, 0, nil) == 0, !old.isTerminated, old.terminate()
+        else { throw ProxyFailure.changed }
+        let end = ContinuousClock.now.advanced(by: .seconds(18))
+        var timeout = timespec()
+        repeat {
+            let count = kevent(queue, nil, 0, &event, 1, &timeout)
+            if count == 1 && event.fflags & UInt32(NOTE_EXIT) != 0 { return }
+            if count < 0 && errno != EINTR { throw ProxyFailure.changed }
+            try await Task.sleep(for: .milliseconds(15))
+        } while ContinuousClock.now < end
+        throw ProxyFailure.changed
+    }
+
+    @MainActor final class Launch {
+        var result: NSRunningApplication?
+        var failed = false
+
+        func open(_ url: URL, relay: UpdateRelay) async throws -> NSRunningApplication {
+            let options = NSWorkspace.OpenConfiguration()
+            options.activates = false
+            options.addsToRecentItems = false
+            options.createsNewApplicationInstance = true
+            options.environment = [UpdateRelay.key: relay.argument]
+            NSWorkspace.shared.openApplication(at: url, configuration: options) { app, error in
+                Task { @MainActor in
+                    self.result = app
+                    self.failed = app == nil || error != nil
+                }
+            }
+            let end = ContinuousClock.now.advanced(by: .seconds(12))
+            while result == nil && !failed && ContinuousClock.now < end {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            guard let result, result.bundleURL?.standardizedFileURL == url.standardizedFileURL,
+                  !result.isTerminated else { throw ProxyFailure.start }
+            return result
+        }
+    }
+
+    static func health(_ library: ProxyLibrary, owner: pid_t) async throws {
+        guard let profile = library.current, let api = MihomoController.local(configured: files.socket),
+              ProxyBackground.listenerOwner(library.port) == owner,
+              library.additionalPort.map({ ProxyBackground.listenerOwner($0) == owner }) ?? true
+        else { throw ProxyFailure.port }
+        let state = try await api.state()
+        let groups = try await api.groups()
+        guard api.isCurrent, state.port == library.port, !state.allowLAN, state.tun?.enable != true,
+              state.mode == profile.mode.rawValue, groups.allSatisfy({ profile.selected[$0.name] == nil ||
+                profile.selected[$0.name] == $0.selected }),
+              try files.load() == library, await MihomoFiles.reachable(port: library.port)
+        else { throw ProxyFailure.connectivity }
+    }
+
+    static func waitUntilServing(_ app: NSRunningApplication, library: ProxyLibrary) async throws {
+        let limit = ContinuousClock.now.advanced(by: .seconds(15))
+        while !app.isTerminated && ContinuousClock.now < limit {
+            if LocalProxyHandoff().listening(library.port),
+               library.additionalPort.map(LocalProxyHandoff().listening) ?? true {
+                try await health(library, owner: app.processIdentifier)
+                return
+            }
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        throw ProxyFailure.start
+    }
+
+    /// Hold a private local listener until the service has actually moved
+    /// back. A failed or partial transfer must not strand a protocol.
+    @MainActor struct Route {
+        let service: SystemProxy.Service
+        let library: ProxyLibrary
+        let relay: UpdateRelay
+        let transfer: SystemProxy.Receipt
+        let saved: URL
+        let original: [String: Any]
+        let local = LocalProxyHandoff()
+
+        func confirm(_ port: Int) throws {
+            guard SystemProxy.primary() == service, try local.read(service.id).commonPort == port,
+                  let live = SCDynamicStoreCopyProxies(nil) as? [String: Any],
+                  SystemProxy.matches(live, port: port), local.listening(port) else { throw ProxyFailure.changed }
+        }
+
+        func waitFor(_ port: Int) async throws {
+            for _ in 0..<60 {
+                if (try? confirm(port)) != nil { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            throw ProxyFailure.changed
+        }
+
+        func receipt() throws {
+            // A normal quit can remove the old receipt. Reinstall exactly
+            // those bytes, without clobbering another client's changes.
+            if link(saved.path, files.receipt.path) < 0 && errno != EEXIST { throw ProxyFailure.save }
+            guard try Data(contentsOf: files.receipt) == Data(contentsOf: saved) else { throw ProxyFailure.changed }
+        }
+
+        func redirect() async throws {
+            try confirm(library.port)
+            guard try files.load() == library, try Data(contentsOf: files.receipt) == Data(contentsOf: saved),
+                  ProxyBackground.listenerOwner(relay.port) == getpid(),
+                  NSDictionary(dictionary: try local.read(service.id).settings).isEqual(to: original)
+            else { throw ProxyFailure.changed }
+            try local.transfer(transfer, restoring: false)
+            try await waitFor(relay.port)
+            guard ProxyBackground.listenerOwner(relay.port) == getpid(),
+                  await MihomoFiles.reachable(port: relay.port) else { throw ProxyFailure.connectivity }
+        }
+
+        func returnService(to app: NSRunningApplication) async throws {
+            guard !app.isTerminated, SystemProxy.primary() == service,
+                  ProxyBackground.listenerOwner(library.port) == app.processIdentifier else { throw ProxyFailure.changed }
+            try receipt()
+            try local.transfer(transfer, restoring: true)
+            try await waitFor(library.port)
+            guard NSDictionary(dictionary: try local.read(service.id).settings).isEqual(to: original)
+            else { throw ProxyFailure.changed }
+        }
+
+        /// Allow clients that cached the temporary proxy to drain recent
+        /// TCP requests. Do not leave a second core behind indefinitely.
+        func drain() async {
+            let end = ContinuousClock.now.advanced(by: .seconds(25))
+            repeat {
+                try? await Task.sleep(for: .seconds(2))
+                let connections = try? LocalProxyHandoff.run("/usr/sbin/lsof",
+                    ["-nP", "-a", "-sTCP:ESTABLISHED", "-iTCP@127.0.0.1:\(relay.port)", "-Fp"])
+                if connections?.isEmpty != false { return }
+            } while ContinuousClock.now < end
+        }
+
+        var referenced: Bool {
+            guard let snapshot = try? local.read(service.id) else { return true }
+            let live = SCDynamicStoreCopyProxies(nil) as? [String: Any] ?? [:]
+            let current = LocalProxyHandoff.Snapshot(name: "", settings: live)
+            return SystemProxy.protocols.contains { snapshot.port($0) == relay.port || current.port($0) == relay.port }
+        }
+    }
+
+    static func replace(old: NSRunningApplication, before: Package, next: Package, route: Route) async throws {
+        var exchanged = false
+        var newApp: NSRunningApplication?
+        let originalPID = old.processIdentifier
+        let launch = Launch()
+        do {
+            _ = NSWorkspace.shared
+            try await route.redirect()
+            print("Temporary listener verified. Requesting normal quit.")
+            guard apps().map(\.processIdentifier) == [originalPID],
+                  try Package.read(staged) == next, try Package.read(installed) == before,
+                  try files.load() == route.library else { throw ProxyFailure.changed }
+            let start = ContinuousClock.now
+            try await quit(old)
+            let exited = ContinuousClock.now
+            // No remote call, network probe or Launch Services lookup between
+            // exit and dispatching the launch of the already verified binary.
+            try route.receipt()
+            try swap()
+            exchanged = true
+            let app = try await launch.open(installed, relay: route.relay)
+            newApp = app
+            print("Replacement started", exited.duration(to: .now), "after exit")
+            try await waitUntilServing(app, library: route.library)
+            guard try Package.read(installed) == next, try Package.read(staged) == before,
+                  apps().map(\.processIdentifier) == [app.processIdentifier] else { throw ProxyFailure.changed }
+            try await route.returnService(to: app)
+            print("Running build", next.build, "on original ports. Verified both protocols in", start.duration(to: .now))
+            await route.drain()
+            try route.confirm(route.library.port)
+        } catch {
+            print("Rechecking local service before recovery.")
+            // A failed transfer is not a failed launch. Never kill a working
+            // GUI or overwrite a concurrent edit simply to attempt rollback.
+            if let app = apps().first, ProxyBackground.listenerOwner(route.library.port) == app.processIdentifier {
+                try await health(route.library, owner: app.processIdentifier)
+                try await route.returnService(to: app)
+            } else if route.referenced {
+                if let newApp, !newApp.isTerminated { try await quit(newApp) }
+                guard apps().isEmpty, try files.load() == route.library else { throw ProxyFailure.changed }
+                if exchanged {
+                    guard try Package.read(installed) == next, try Package.read(staged) == before else { throw ProxyFailure.changed }
+                    try swap()
+                }
+                guard try Package.read(installed) == before else { throw ProxyFailure.changed }
+                try await recoverLegacy(route: route)
+            }
+            throw error
+        }
+    }
+
+    /// Earlier builds have no relay hint. Start their local core with the
+    /// normal auto-start preference, then reinstate the original receipt.
+    static func recoverLegacy(route: Route) async throws {
+        try route.confirm(route.relay.port)
+        try route.receipt()
+        guard !fm.fileExists(atPath: files.config.path), unlink(files.receipt.path) == 0 else { throw ProxyFailure.changed }
+        defer { try? route.receipt() }
+        let app = try await Launch().open(installed, relay: route.relay)
+        for _ in 0..<250 where !fm.fileExists(atPath: files.config.path) && !app.isTerminated {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try route.receipt()
+        try await waitUntilServing(app, library: route.library)
+        try await route.returnService(to: app)
+        print("Prior build reopened on its original ports.")
+    }
+
+    static func run(install: Bool) async throws {
+        let local = LocalProxyHandoff()
+        let before = try Package.read(installed), next = try Package.read(staged)
+        var source = stat(), destination = stat()
+        guard stat(staged.path, &source) == 0, stat(installed.path, &destination) == 0,
+              source.st_dev == destination.st_dev, source.st_ino != destination.st_ino
+        else { throw ProxyFailure.save }
+        let library = try files.load()
+        let flag = files.root.appendingPathComponent("relaunch.lock")
+        let fd = open(flag.path, O_WRONLY | O_CLOEXEC | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0o600)
+        guard fd >= 0 else { throw ProxyFailure.save }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0, ProxyBackground.consoleUser, next.build > before.build,
+              try next.info == Data(contentsOf: root.appendingPathComponent("Resources/Info.plist")),
+              !fm.fileExists(atPath: files.pending.path), !fm.fileExists(atPath: files.resume.path),
+              try !fm.contentsOfDirectory(atPath: files.root.path).contains(where: { $0.hasPrefix("tun-") }),
+              let old = apps().first, apps().count == 1, old.bundleURL?.standardizedFileURL == installed.standardizedFileURL,
+              old.isFinishedLaunching, let service = SystemProxy.primary(), let record = try SystemProxy.receipt(files),
+              let live = SCDynamicStoreCopyProxies(nil) as? [String: Any],
+              library.canReclaim(record, settings: live, service: service.id),
+              let port = (37100...37200).first(where: { $0 != library.port && $0 != library.additionalPort &&
+                  MihomoRuntime.portFree($0) }) else { throw ProxyFailure.changed }
+        try await health(library, owner: old.processIdentifier)
+        let original = try local.read(service.id)
+        guard original.commonPort == library.port else { throw ProxyFailure.changed }
+        let bytes = try Data(contentsOf: files.receipt)
+        guard try PropertyListDecoder().decode(SystemProxy.Receipt.self, from: bytes) == record else {
+            throw ProxyFailure.changed
+        }
+        var transfer = try SystemProxy.capture(original.settings, service: service.id, enabled: true, port: port)
+        transfer.localPort = library.port
+        let scratch = MihomoFiles(root: files.root.appendingPathComponent(UUID().uuidString))
+        try scratch.prepare()
+        defer { try? fm.removeItem(at: scratch.root) }
+        try scratch.restoreExecutable(from: files.binary)
+        try scratch.seedGeoData(from: files.root)
+        try scratch.write(bytes, to: scratch.receipt)
+        let relay = UpdateRelay(port: port, owner: getpid(), receipt: bytes)
+        let route = Route(service: service, library: library, relay: relay, transfer: transfer,
+                          saved: scratch.receipt, original: original.settings)
+        var copy = library
+        copy.additionalPort = nil
+        copy.resumeService = nil
+        copy.port = port
+        let runtime = MihomoRuntime(files: scratch)
+        try await runtime.apply(copy, previous: copy, persist: false)
+        var attempted = false
+        do {
+            guard ProxyBackground.listenerOwner(port) == getpid(), await MihomoFiles.reachable(port: port)
+            else { throw ProxyFailure.connectivity }
+            print("Preflight passed for builds", before.build, "and", next.build, "with an isolated HTTP and SOCKS listener.")
+            if install {
+                // The first write is made only after both listeners have passed.
+                attempted = true
+                try await replace(old: old, before: before, next: next, route: route)
+            }
+        } catch {
+            if attempted && route.referenced {
+                print("The service still needs the local relay. Keeping it online until the route is restored.")
+                while route.referenced {
+                    if let app = apps().first, ProxyBackground.listenerOwner(library.port) == app.processIdentifier,
+                       (try? await health(library, owner: app.processIdentifier)) != nil {
+                        try? await route.returnService(to: app)
+                    }
+                    try await Task.sleep(for: .seconds(2))
+                }
+            }
+            await runtime.stop()
+            throw error
+        }
+        await runtime.stop()
+    }
+}

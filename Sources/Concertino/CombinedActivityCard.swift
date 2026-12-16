@@ -148,7 +148,7 @@ struct CombinedActivityCard: View {
                         }
                     }
                 }
-                Hairline(axis: wide ? .vertical : .horizontal)
+                if wide { Hairline(axis: .vertical) }
                 TokenActivityGrid(activity: store.combinedActivity ?? TokenActivity(asOf: store.library.refreshed),
                                   tint: store.combinedActivityColor,
                                   initialWidth: max(200, wide ? width - 265 : width),
@@ -224,7 +224,7 @@ struct APIEstimateDetails: View {
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             ForEach(entries) { entry in
-                Hairline()
+                if entry.id != entries.first?.id { Hairline() }
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
                         AgentIcon(agent: entry.id, size: 14)
