@@ -594,6 +594,16 @@ enum UsageChecks {
                 .frame(width: width)
             return NSHostingView(rootView: row).fittingSize.height
         }
+        for lang in AppLanguage.allCases {
+            func width(on: Bool) -> CGFloat {
+                let row = HandoffProjectRow(label: "Concertino", path: "/Projects/Concertino", status: "Connected",
+                                            ready: true, automatic: .constant(on), open: {})
+                    .environment(\.appLanguage, lang)
+                return NSHostingView(rootView: row).fittingSize.width
+            }
+            try expect(lang.text("Auto") != lang.text("Manual") && width(on: true) == width(on: false),
+                       "Switching review mode changed the project column in \(lang)")
+        }
         let single = height(480, name: "JP", auto: nil)
         try expect(height(662, expanded: true) < single && height(210, expanded: true) == single &&
                    height(310, name: "/Projects/Research and Planning/Concertino", expanded: true) == single,

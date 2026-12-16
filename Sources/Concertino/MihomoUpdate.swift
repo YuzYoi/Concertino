@@ -69,7 +69,7 @@ extension MihomoFiles {
             $0 != library.port && $0 != extraPort && MihomoRuntime.portFree($0)
         }) else { throw ProxyFailure.port }
         var isolated = library
-        isolated.existingProxy = nil
+        isolated.additionalPort = nil
         isolated.resumeService = nil
         isolated.port = trialPort
         do {

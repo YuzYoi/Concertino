@@ -29,7 +29,6 @@ struct ProxyProfilesView: View {
     let availableWidth: CGFloat
     @ViewState private var editing: ProxyProfile?
     @ViewState private var removing: ProxyProfile?
-    @ViewState private var verge = false
 
     var body: some View {
         VStack(spacing: 14) {
@@ -38,10 +37,6 @@ struct ProxyProfilesView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Label(lang.text("Use + to add a subscription or import a YAML file."),
                               systemImage: "tray.and.arrow.down").foregroundStyle(.secondary)
-                        if MihomoFiles.canMigrate() {
-                            Button(lang.text("Import active Clash Verge profile")) { verge = true }
-                                .buttonStyle(TextActionStyle(color: .accentColor)).disabled(proxy.locked)
-                        }
                     }
                 }
             }
@@ -72,13 +67,6 @@ struct ProxyProfilesView: View {
                     }
                 }
             }
-        }
-        .confirmationDialog(lang.text("Import active Clash Verge profile?"), isPresented: $verge,
-                            titleVisibility: .visible) {
-            Button(lang.text("Import")) { proxy.add(.verge) }
-            Button(lang.text("Cancel"), role: .cancel) {}
-        } message: {
-            Text(lang.text("Copy the active nodes, rules and subscription to this Mac. Clash Verge stays in control."))
         }
         .sheet(item: $editing) { ProfileEditor(proxy: proxy, profile: $0) }
         .confirmationDialog(lang.text("Remove the local copy of this profile?"), isPresented: Binding(

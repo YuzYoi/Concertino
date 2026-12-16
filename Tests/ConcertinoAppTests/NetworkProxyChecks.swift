@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import ServiceManagement
 import Darwin
 @testable import ConcertinoCore
 #if !CONCERTINO_PORTABLE_TEST
@@ -21,6 +22,7 @@ import Darwin
         try ProxyBackgroundChecks.run(profile: profile("Background"))
         try await ProxyBackgroundChecks.delayedChecks()
         try existingPort(MihomoFiles(root: folder.appendingPathComponent("port-test", isDirectory: true)))
+        try await settings(MihomoFiles(root: folder.appendingPathComponent("settings", isDirectory: true)))
         try handoff()
         try await latency()
         try tunnel(files)
@@ -224,68 +226,140 @@ import Darwin
                    body?["allow-lan"] as? Bool == false, "Keep a local compatibility port independent of the primary listener")
         var library = ProxyLibrary()
         library.update(profile)
-        try expect(library.existingProxy == nil, "A profile cannot opt itself into system proxy ownership")
-        library.existingProxy = ExistingProxy(service: UUID().uuidString, port: 7897, resume: true)
+        try expect(library.additionalPort == nil && library.resumeService == nil, "Profiles cannot request local listeners")
+        library.additionalPort = 7897
+        library.resumeService = UUID().uuidString
         try files.save(library)
         let saved = try files.load()
-        try expect(saved == library && saved.existingProxy?.matches == false, "Do not take over an unrelated network")
+        try expect(saved == library, "The second listener must not change the system endpoint")
         try expect(MihomoRuntime.ownedListener("p200\nR150\nf8\n", worker: 150) &&
                    !MihomoRuntime.ownedListener("p200\nR777\nf8\n", worker: 150) &&
                    !MihomoRuntime.ownedListener("p200\nR150\nf8\np250\nR150\nf1\n", worker: 150) &&
                    !MihomoRuntime.ownedListener("", worker: 150), "Require one listener belonging to the current worker")
-        try expect(ProxyStandby.canReturn(7897, actual: 27897, backup: 27897, listening: false) &&
-                   !ProxyStandby.canReturn(7897, actual: 27897, backup: 27897, listening: true) &&
-                   !ProxyStandby.canReturn(7897, actual: 8899, backup: 27897, listening: false),
-                   "An idle port can be returned even when the receiving UID cannot bind it yet")
-        library.existingProxy?.resume = false
-        try expect(library.compatibilityPort == nil, "Never open a second port merely because we migrated")
-        library.existingProxy?.keepLocal = true
-        library.resumeService = library.existingProxy?.service
-        try files.save(library)
-        let dual = try files.load()
-        try expect(dual.compatibilityPort == 7897 && dual.port == 17897 && dual == library,
-                   "Fixed-address clients can use a second loopback port without a running peer")
-        library.existingProxy?.resume = true
-        try files.save(library)
-        try expect((try? files.load()) == nil, "Two competing startup owners are invalid")
-        library.resumeService = nil
-        let parked = try JSONDecoder().decode(ProxyStandby.self, from: Data(
-            #"{"port":27897,"inode":82,"device":2}"#.utf8))
-        library.existingProxy?.parked = parked
-        try expect(library.compatibilityPort == nil, "A parked client owns the address until handoff")
-        try files.save(library)
-        try expect(try files.load() == library, "A one-use local peer must retain the socket identity")
-        library.existingProxy = ExistingProxy(service: UUID().uuidString, port: 27897, resume: true, parked: parked)
-        try files.save(library)
-        try expect((try? files.load()) == nil, "A standby cannot also be the target")
-        var config = SystemProxy.applying(to: ["ExceptionsList": ["localhost"]], port: 7897)
-        config["HTTPPort"] = 8080
-        let disabled = SystemProxy.disablingOwned(config, port: 7897)
-        try expect(disabled?["HTTPEnable"] as? Int == 1 && disabled?["HTTPPort"] as? Int == 8080 &&
-                   disabled?["HTTPSEnable"] as? Int == 0 && disabled?["SOCKSEnable"] as? Int == 0 &&
-                   disabled?["ExceptionsList"] as? [String] == ["localhost"] &&
-                   SystemProxy.disablingOwned(config, port: 8081) == nil,
-                   "Removing a standalone listener affects only the endpoints that still reference it")
-        let id = UUID().uuidString
-        var held = ExistingProxy(service: id, port: 7897, resume: true)
-        let on = SystemProxy.applying(to: [:], port: 7897)
-        guard let released = SystemProxy.disablingOwned(on, port: 7897) else { throw AppCheckFailure("Standalone release") }
-        try expect(!held.canResume(released, on: id), "Do not reactivate settings disabled by someone else")
-        held.released = true
-        try expect(held.canResume(released, on: id) && !held.canResume(released, on: UUID().uuidString)
-                   && !held.canResume(on, on: id), "Resume only the exact service and disabled settings we saved")
-        for (key, value) in [("ProxyAutoConfigEnable", 1 as Any), ("ProxyAutoDiscoveryEnable", 1),
-                             ("HTTPPort", 8899), ("SOCKSProxy", "localhost"), ("HTTPSEnable", 1)] {
-            var edited = released
-            edited[key] = value
-            try expect(!held.canResume(edited, on: id), "Respect edits made while Concertino was closed")
+        var prior = try JSONSerialization.jsonObject(with: Data(contentsOf: files.library)) as! [String: Any]
+        prior.removeValue(forKey: "additionalPort")
+        func readOld(_ options: [String: Any]) throws -> ProxyLibrary? {
+            prior["existingProxy"] = options
+            try files.write(JSONSerialization.data(withJSONObject: prior), to: files.library)
+            return try? files.load()
         }
+        let old: [String: Any] = ["service": UUID().uuidString, "port": 7897, "keepLocal": true, "resume": false]
+        try expect(try readOld(old) == library, "Preserve the opted-in local address and independent startup choice")
+        try files.save(library)
+        let next = try JSONSerialization.jsonObject(with: Data(contentsOf: files.library)) as? [String: Any]
+        try expect(next?["existingProxy"] == nil, "Do not persist a reference to a previous client")
+        var priorOptions = old
+        priorOptions["resume"] = true
+        try expect(try readOld(priorOptions) == nil, "Reject conflicting startup owners")
+        prior.removeValue(forKey: "resumeService")
+        priorOptions["keepLocal"] = false
+        let passive = try readOld(priorOptions)
+        try expect(passive != nil && passive?.additionalPort == nil && passive?.resumeService == nil,
+                   "Obsolete state alone must not grant authority to bind or resume")
+        priorOptions["parked"] = ["port": 18556, "inode": 123, "device": 1]
+        try expect(try readOld(priorOptions) == nil, "Do not act on an unfinished external transfer")
         for invalid in [0, 53, 17897, 65536] {
+            library.additionalPort = invalid
+            try files.save(library)
+            try expect((try? files.load()) == nil, "Reject invalid local port from disk")
             do {
                 _ = try profile.render(port: 17897, socket: "/tmp/private.sock", extraPort: invalid)
                 throw AppCheckFailure("Unsafe additional listener")
             } catch ProxyFailure.port {}
         }
+    }
+
+    private static func settings(_ files: MihomoFiles) async throws {
+        let suite = "io.github.idealstarry.concertino.preferences." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex())
+        let proxy = NetworkProxy(files: files, script: files.root, advisor: RouteAdvisor()) { _ in }
+        var login = SMAppService.Status.notRegistered
+        var service = SMAppService.Status.notRegistered
+        var writes = 0
+        var reject = false
+        let items = ProxySettingsDraft.SystemItems(read: { $0 == .login ? login : service }, write: { item, enabled in
+            writes += 1
+            if reject { throw ProxyFailure.authorization }
+            if item == .login { login = enabled ? .enabled : .notRegistered }
+            else { service = enabled ? .enabled : .notRegistered }
+        })
+        let draft = ProxySettingsDraft(proxy: proxy, items: items)
+        store.libraryVisible = true
+        store.openProxySettings(draft)
+        try expect(store.productPage == .mihomo && !store.contentVisible && !draft.canResume, "Modal settings")
+        store.closeProductPage()
+        try expect(store.contentVisible && !FileManager.default.fileExists(atPath: files.library.path) && writes == 0,
+                   "Opening and closing the panel must have no side effects")
+        store.openProxySettings(draft)
+        draft.login = true
+        draft.background = true
+        draft.startup = .manual
+        for bad in ["", "53", "65536", "-1", " 1234", "12xx", "+1899"] {
+            draft.port = bad
+            store.closeProductPage()
+            try expect(store.productPage == .mihomo && draft.port == bad && draft.error != nil && !draft.saving,
+                       "An invalid port must keep changes available for correction")
+        }
+        draft.port = String(proxy.library.port)
+        draft.additional = draft.port
+        store.openProductPage(.about)
+        try expect(store.productPage == .mihomo && draft.error != nil && writes == 0,
+                   "Changing panels cannot silently discard invalid edits")
+        draft.additional = ""
+        try expect(!FileManager.default.fileExists(atPath: files.library.path), "Toggling only modifies the draft")
+        store.back()
+        store.closeProductPage()
+        let saved = await draft.saveTask?.value
+        try expect(saved == true && store.contentVisible && store.proxySettings == nil && login == .enabled &&
+                   service == .enabled && writes == 2, "Coalesce close requests and apply each registration once")
+        try expect(try !files.load().startOnLaunch && !proxy.running, "Save startup without starting a live core")
+        store.openProxySettings(draft)
+        draft.startup = .core
+        store.openProductPage(.settings)
+        _ = await draft.saveTask?.value
+        try expect(try files.load().startOnLaunch && store.productPage == .settings && writes == 2,
+                   "Switching to another settings page waits for the draft")
+        store.closeProductPage()
+        store.openProxySettings(draft)
+        draft.login = false
+        reject = true
+        store.closeProductPage()
+        _ = await draft.saveTask?.value
+        try expect(store.productPage == .mihomo && draft.error != nil && !draft.login && writes == 3,
+                   "Keep a rejected system operation visible and retryable")
+        reject = false
+        store.closeProductPage()
+        _ = await draft.saveTask?.value
+        try expect(login == .notRegistered && store.contentVisible && writes == 4, "Retry the rejected change only")
+        store.openProxySettings(draft)
+        draft.startup = .manual
+        guard let concurrent = proxy.configure(port: proxy.library.port, additionalPort: nil,
+                                                startOnLaunch: false, resume: false) else {
+            throw AppCheckFailure("Concurrent settings")
+        }
+        await concurrent.value
+        store.closeProductPage()
+        try expect(draft.error == ProxyFailure.changed.message && store.productPage == .mihomo,
+                   "Reject stale settings from an old panel")
+        draft.revert()
+        store.closeProductPage()
+        try expect(store.contentVisible && writes == 4 && !proxy.running && !proxy.ownsSystemProxy, "Cancel failed edits")
+
+        let invalidRoot = files.root.appendingPathComponent("not-a-directory")
+        try Data().write(to: invalidRoot)
+        let notWritable = NetworkProxy(files: MihomoFiles(root: invalidRoot), script: files.root, advisor: RouteAdvisor()) { _ in }
+        let failed = ProxySettingsDraft(proxy: notWritable, items: items)
+        store.openProxySettings(failed)
+        failed.startup = .manual
+        store.closeProductPage()
+        _ = await failed.saveTask?.value
+        try expect(store.productPage == .mihomo && failed.error != nil && failed.startup == .manual &&
+                   notWritable.library.startOnLaunch, "A disk failure must not imply that changes were saved")
+        failed.revert()
+        store.closeProductPage()
+        try expect(store.contentVisible && writes == 4, "Can exit after a failed write")
     }
 
     private static func latency() async throws {
@@ -497,12 +571,6 @@ import Darwin
         func makeProxy() -> NetworkProxy {
             NetworkProxy(files: files, script: files.root, advisor: advisor, changed: { _ in })
         }
-        let source = files.root.appendingPathComponent("migration")
-        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
-        try Data("items: []".utf8).write(to: source.appendingPathComponent("profiles.yaml"))
-        try expect(!MihomoFiles.canMigrate(from: source), "Do not offer migration without a generated profile")
-        try Data("mode: rule".utf8).write(to: source.appendingPathComponent("clash-verge.yaml"))
-        try expect(MihomoFiles.canMigrate(from: source), "Recognize an available migration source")
         let empty = makeProxy()
         try expect(empty.library.startOnLaunch && empty.launchIfRequested() == nil && !empty.active && empty.current == nil &&
             MenuNetworkCard(proxy: empty, lang: .english, command: { _ in }).height == 71, "Compact first-run menu")

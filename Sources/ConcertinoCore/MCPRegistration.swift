@@ -81,12 +81,12 @@ public struct MCPRegistration: Sendable {
             try rpc.send(["method": "initialized"])
             let response = try rpc.request("hooks/list", ["cwds": folders], timeout: 5)
             let canonicalFolders = Dictionary(folders.map {
-                (URL(fileURLWithPath: $0).resolvingSymlinksInPath().standardizedFileURL.path, $0)
+                (IndexedPath.root($0) ?? $0, $0)
             }, uniquingKeysWith: { first, _ in first })
             for entry in response["data"] as? [Object] ?? [] {
                 guard let folder = entry["cwd"] as? String else { continue }
                 let target = statuses[folder] != nil ? folder
-                    : canonicalFolders[URL(fileURLWithPath: folder).resolvingSymlinksInPath().standardizedFileURL.path]
+                    : canonicalFolders[IndexedPath.root(folder) ?? folder]
                 guard let target else { continue }
                 statuses[target] = codexHookStatus(entry)
             }

@@ -362,6 +362,7 @@
 "Should last until reset" = "リセットまで足りる見込み";
 "%@ records included" = "集計対象 %@ 件";
 "Independent review" = "独立レビュー";
+"Manual" = "手動";
 "Auto" = "自動";
 "Suggest reviews for %@" = "%@ でレビューを提案";
 "Suggest a review for regressions or conflicting tests. Send only after approval." = "不具合の再発やテスト結果の矛盾があればレビューを提案し、承認後に依頼します。";
@@ -703,7 +704,6 @@
 
 "Menu bar" = "メニューバー";
 "Check exit IP on Overview" = "概要で出口 IP を確認";
-"Use Concertino’s running core, then Clash Verge if available." = "実行中の Concertino のコアを優先し、次に Clash Verge を使用します。";
 "Proxy" = "プロキシ";
 "Profiles" = "プロファイル";
 "Rules" = "ルール";
@@ -729,9 +729,16 @@
 "Next page" = "次のページ";
 "Restore proxy" = "プロキシを復元";
 "Restore previous proxy settings" = "以前のプロキシ設定を復元";
+"Use Concertino’s running Mihomo core." = "Concertino で実行中の Mihomo コアを使用します。";
+"On demand" = "必要なときに起動";
+"Start core only" = "コアのみ起動";
+"When Concertino opens" = "Concertino の起動時";
+"Use different ports between 1024 and 65535." = "1024〜65535 の範囲で、異なるポートを指定してください。";
+"Revert changes" = "変更を取り消す";
+"Additional local port" = "追加のローカルポート";
+"Core version" = "コアのバージョン";
 "Mihomo settings" = "Mihomo 設定";
 "HTTP and SOCKS port" = "HTTP と SOCKS のポート";
-"Start Mihomo with Concertino" = "Concertino と同時に Mihomo を起動";
 "System proxy and TUN stay off until you enable them." = "システムプロキシと TUN は手動で有効にするまでオフです。";
 "Use Concertino as the system proxy?" = "Concertino をシステムプロキシにしますか？";
 "Enable TUN?" = "TUN を有効にしますか？";
@@ -741,10 +748,7 @@
 "Connections may pause briefly. Your profile, mode and node selection will stay the same." = "接続が一時的に中断することがあります。プロファイル、モード、ノードの選択は変わりません。";
 "Add subscription" = "サブスクリプションを追加";
 "Import YAML file" = "YAML ファイルを読み込む";
-"Import active Clash Verge profile" = "使用中の Clash Verge プロファイルを読み込む";
-"Import active Clash Verge profile?" = "使用中の Clash Verge プロファイルを読み込みますか？";
 "Import" = "読み込む";
-"Copy the active nodes, rules and subscription to this Mac. Clash Verge stays in control." = "使用中のノード、ルール、サブスクリプションをこの Mac にコピーします。引き続き Clash Verge が通信を管理します。";
 "Use + to add a subscription or import a YAML file." = "「+」からサブスクリプションを追加するか、YAML ファイルを読み込んでください。";
 "%@ nodes" = "ノード %@ 件";
 "%@ rules" = "ルール %@ 件";
@@ -812,7 +816,6 @@
 "Turn off system proxy and TUN before stopping Mihomo." = "コアを停止する前にシステムプロキシと TUN をオフにしてください。";
 "Timeout" = "タイムアウト";
 "Error" = "エラー";
-"Resume system proxy on port %@" = "起動時にポート %@ でシステムプロキシを再開";
 "Only on this network. TUN stays off at launch." = "このネットワークでのみ有効です。起動時に TUN はオンになりません。";
 "Network changed. Run a new comparison." = "ネットワークが変わりました。もう一度経路を比較してください。";
 "Check the network connection and try again." = "ネットワーク接続を確認して、もう一度お試しください。";
@@ -838,10 +841,8 @@
 "Allow in Login Items & Extensions" = "「ログイン項目と機能拡張」で許可";
 "Check Concertino in Login Items & Extensions." = "「ログイン項目と機能拡張」で Concertino を確認してください。";
 "Uses your account’s network permissions. TUN always asks separately." = "現在のアカウントのネットワーク権限を使います。TUN には別途認証が必要です。";
-"Resume proxy on this network" = "起動時にこのネットワークのプロキシを復元";
+"Resume proxy on this network" = "このネットワークでプロキシを復元";
 "Enable the system proxy first. Turning it off also cancels automatic resumption." = "先にシステムプロキシを有効にしてください。手動でオフにすると、自動復元も解除されます。";
-"Keep local port %@" = "ローカルポート %@ を維持";
-"For apps with a fixed proxy address. Only listens on this Mac." = "固定のプロキシアドレスを使うアプリ用です。この Mac 内からのみ接続できます。";
 "Port %@ is in use." = "ポート %@ は使用中です。";
 "Connections" = "接続";
 "Show active proxy and direct connections" = "プロキシ経由と直接接続の一覧を表示";

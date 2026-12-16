@@ -30,10 +30,10 @@ enum VPSRouteProfileChecks {
             throw Failure("An unchanged profile should retain its controller socket and revision")
         }
         let controllers = VPSDiagnostics.controllerPaths(configured: unchanged.controllerSocket)
-        guard controllers.count == 3, controllers[1] == unchanged.controllerSocket,
-              VPSDiagnostics.controllerPaths(configured: controllers[0]).count == 2,
-              VPSDiagnostics.controllerPaths(configured: "relative.sock").count == 2 else {
-            throw Failure("Live traffic should try the service override, configured socket and temp fallback in that order")
+        guard controllers == ["/tmp/fixture-custom.sock"],
+              VPSDiagnostics.controllerPaths(configured: nil).isEmpty,
+              VPSDiagnostics.controllerPaths(configured: "relative.sock").isEmpty else {
+            throw Failure("Only the configured controller may be queried")
         }
 
         try "proxies: [{name: First, server: 192.0.2.10, port: 9443, type: anytls}]"

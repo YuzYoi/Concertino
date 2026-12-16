@@ -247,7 +247,11 @@ struct HandoffProjectRow: View {
 
             if let automatic {
                 Toggle(isOn: automatic) {
-                    Text(lang.text("Auto")).font(.callout).foregroundStyle(.secondary)
+                    Text(lang.text("Manual")).hidden()
+                        .overlay(alignment: .trailing) {
+                            Text(lang.text(automatic.wrappedValue ? "Auto" : "Manual")).fixedSize()
+                        }
+                        .font(.callout).foregroundStyle(.secondary)
                 }
                 .toggleStyle(AppSwitchStyle(labeled: true))
                 .controlSize(.mini)
@@ -255,6 +259,7 @@ struct HandoffProjectRow: View {
                 .frame(minHeight: controlHeight)
                 .disabled(!ready && !automatic.wrappedValue)
                 .accessibilityLabel(lang.text("Suggest reviews for %@", label))
+                .accessibilityValue(lang.text(automatic.wrappedValue ? "Auto" : "Manual"))
                 .help(lang.text("Suggest a review for regressions or conflicting tests. Send only after approval."))
             }
         }

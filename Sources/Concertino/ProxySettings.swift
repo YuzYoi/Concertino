@@ -1,0 +1,376 @@
+import SwiftUI
+import ServiceManagement
+import ConcertinoCore
+
+struct ProxySettingsButton: View {
+    @Environment(\.appLanguage) private var lang
+    @EnvironmentObject private var store: AppStore
+    let proxy: NetworkProxy
+
+    var body: some View {
+        HeaderIconButton {
+            store.openProxySettings(ProxySettingsDraft(proxy: proxy))
+        } label: { Image(systemName: "slider.horizontal.3") }
+            .help(lang.text("Mihomo settings")).accessibilityLabel(lang.text("Mihomo settings"))
+            .disabled(proxy.locked)
+    }
+}
+
+/// A single draft lives for the entire panel, including when a resize
+/// changes the scrolling layout. Opening the panel never registers a service.
+@MainActor @Observable final class ProxySettingsDraft {
+    enum Startup: String, CaseIterable {
+        case manual = "On demand"
+        case core = "Start core only"
+        case resume = "Resume proxy on this network"
+    }
+
+    struct SystemItems {
+        var read: (ProxyBackground.Item) -> SMAppService.Status = { $0.status }
+        var write: (ProxyBackground.Item, Bool) async throws -> Void = { item, enabled in
+            try await Task.detached {
+                try item.set(enabled)
+                if item == .proxy, enabled, item.status == .enabled, !ProxyBackground.connect(.install) {
+                    throw ProxyFailure.authorization
+                }
+            }.value
+        }
+    }
+
+    let proxy: NetworkProxy
+    private let items: SystemItems
+    private(set) var loginStatus: SMAppService.Status
+    private(set) var serviceStatus: SMAppService.Status
+    private(set) var saving = false
+    private(set) var error: String?
+    private(set) var saveTask: Task<Bool, Never>?
+    var port: String
+    var additional: String
+    var startup: Startup
+    var login: Bool
+    var background: Bool {
+        didSet {
+            if !background && startup == .resume { startup = .core }
+        }
+    }
+
+    private struct Options: Equatable {
+        let port: Int
+        let additional: Int?
+        let startup: Startup
+        let service: String?
+
+        init(_ library: ProxyLibrary) {
+            port = library.port
+            additional = library.additionalPort
+            service = library.resumeService
+            startup = !library.startOnLaunch ? .manual : (service == nil ? .core : .resume)
+        }
+    }
+    private var original: Options
+
+    init(proxy: NetworkProxy, items: SystemItems = SystemItems()) {
+        self.proxy = proxy
+        self.items = items
+        let initial = Options(proxy.library)
+        original = initial
+        port = String(initial.port)
+        additional = initial.additional.map(String.init) ?? ""
+        startup = initial.startup
+        let atLogin = items.read(.login), service = items.read(.proxy)
+        loginStatus = atLogin
+        serviceStatus = service
+        login = Self.selected(atLogin)
+        background = Self.selected(service)
+    }
+
+    private static func selected(_ status: SMAppService.Status) -> Bool {
+        status == .enabled || status == .requiresApproval
+    }
+
+    var canResume: Bool {
+        background && (original.startup == .resume || proxy.systemMatches)
+    }
+
+    var needsApproval: Bool {
+        (login && loginStatus == .requiresApproval) || (background && serviceStatus == .requiresApproval)
+    }
+
+    var editablePorts: Bool { !proxy.running && !proxy.ownsSystemProxy }
+    var edited: Bool {
+        port != String(original.port) || additional != (original.additional.map(String.init) ?? "") ||
+            startup != original.startup || login != Self.selected(loginStatus) ||
+            background != Self.selected(serviceStatus)
+    }
+
+    func refreshItems() {
+        guard !saving else { return }
+        // Respect changes made in System Settings without losing unsaved edits.
+        let keepLogin = login != Self.selected(loginStatus)
+        let keepBackground = background != Self.selected(serviceStatus)
+        loginStatus = items.read(.login)
+        serviceStatus = items.read(.proxy)
+        if !keepLogin { login = Self.selected(loginStatus) }
+        if !keepBackground, background != Self.selected(serviceStatus) { background = Self.selected(serviceStatus) }
+    }
+
+    func revert() {
+        guard !saving else { return }
+        original = Options(proxy.library)
+        port = String(original.port)
+        additional = original.additional.map(String.init) ?? ""
+        loginStatus = items.read(.login)
+        serviceStatus = items.read(.proxy)
+        login = Self.selected(loginStatus)
+        background = Self.selected(serviceStatus)
+        startup = original.startup
+        error = nil
+    }
+
+    private static func number(_ text: String) -> Int? {
+        guard text.utf8.count <= 5, text.utf8.allSatisfy({ (48...57).contains($0) }),
+              let value = Int(text), (1024...65535).contains(value) else { return nil }
+        return value
+    }
+
+    /// Coalesce repeated close attempts. Leave the draft and the user's input
+    /// visible if a concurrent menu action or a failed disk write prevented saving.
+    func finish(_ completed: @escaping @MainActor () -> Void) {
+        guard !saving else { return }
+        guard edited else { return completed() }
+        guard let primary = Self.number(port), additional.isEmpty || Self.number(additional) != nil,
+              additional.isEmpty || primary != Self.number(additional) else {
+            error = "Use different ports between 1024 and 65535."
+            return
+        }
+        guard startup != .resume || original.startup == .resume || canResume else {
+            error = "Enable the system proxy first. Turning it off also cancels automatic resumption."
+            return
+        }
+        let extra = Self.number(additional)
+        let portsChanged = primary != original.port || extra != original.additional
+        guard !proxy.locked, original == Options(proxy.library), !portsChanged || editablePorts else {
+            error = ProxyFailure.changed.message
+            return
+        }
+        error = nil
+        saving = true
+        saveTask = Task {
+            defer { saving = false; saveTask = nil }
+            do {
+                // Register before requesting auto-resume. Revoke only after
+                // removing auto-resume successfully from the saved library.
+                if background { try await commit(.proxy, enabled: true) }
+                if portsChanged || startup != original.startup {
+                    guard original == Options(proxy.library),
+                          let work = proxy.configure(port: primary, additionalPort: extra,
+                                                     startOnLaunch: startup != .manual, resume: startup == .resume)
+                    else { throw ProxyFailure.changed }
+                    await work.value
+                    if let failure = proxy.failure { throw failure }
+                    let saved = Options(proxy.library)
+                    guard saved.port == primary, saved.additional == extra, saved.startup == startup
+                    else { throw ProxyFailure.save }
+                    original = saved
+                }
+                if !background { try await commit(.proxy, enabled: false) }
+                try await commit(.login, enabled: login)
+                completed()
+                return true
+            } catch let failure as ProxyFailure {
+                error = failure.message
+            } catch {
+                self.error = "Check Concertino in Login Items & Extensions."
+            }
+            return false
+        }
+    }
+
+    private func commit(_ item: ProxyBackground.Item, enabled: Bool) async throws {
+        let old = item == .login ? loginStatus : serviceStatus
+        guard Self.selected(old) != enabled else { return }
+        do { try await items.write(item, enabled) }
+        catch {
+            refreshStatus(item)
+            throw error
+        }
+        let current = refreshStatus(item)
+        guard Self.selected(current) == enabled else { throw ProxyFailure.authorization }
+        if current == .requiresApproval { throw ProxyFailure.authorization }
+    }
+
+    @discardableResult
+    private func refreshStatus(_ item: ProxyBackground.Item) -> SMAppService.Status {
+        let current = items.read(item)
+        if item == .login { loginStatus = current } else { serviceStatus = current }
+        return current
+    }
+}
+
+struct ProxySettingsView: View {
+    @Environment(\.appLanguage) private var lang
+    @EnvironmentObject private var store: AppStore
+    @Bindable var draft: ProxySettingsDraft
+    @ViewState private var installed: String?
+    @ViewState private var checking = false
+    @ViewState private var check: ReleaseCheck?
+    @ViewState private var confirm = false
+    private var proxy: NetworkProxy { draft.proxy }
+    private var canInstall: Bool {
+        proxy.running && !proxy.tunEnabled && !proxy.locked && (!proxy.ownsSystemProxy || proxy.systemMatches) &&
+            !draft.edited && !draft.saving
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let error = draft.error {
+                HStack(spacing: 8) {
+                    Text(lang.text(error)).font(.callout).foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button(lang.text("Revert changes"), action: draft.revert)
+                        .buttonStyle(TextActionStyle()).fixedSize()
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                startup
+                Toggle(lang.text("Open Concertino at login"), isOn: $draft.login)
+                Toggle(lang.text("Background proxy service"), isOn: $draft.background)
+                    .help(lang.text("Uses your account’s network permissions. TUN always asks separately."))
+                if draft.needsApproval {
+                    Button(lang.text("Allow in Login Items & Extensions")) { SMAppService.openSystemSettingsLoginItems() }
+                        .buttonStyle(TextActionStyle(color: .accentColor))
+                }
+            }
+            .toggleStyle(AppSwitchStyle(labeled: true))
+            Hairline()
+            VStack(alignment: .leading, spacing: 6) {
+                ports
+                updates
+            }
+        }
+        .disabled(draft.saving)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            draft.refreshItems()
+        }
+    }
+
+    private var startup: some View {
+        HStack {
+            Text(lang.text("When Concertino opens"))
+            Spacer(minLength: 4)
+            InlineValueMenu(title: lang.text("When Concertino opens"), value: lang.text(draft.startup.rawValue)) {
+                Picker(lang.text("When Concertino opens"), selection: $draft.startup) {
+                    ForEach(ProxySettingsDraft.Startup.allCases, id: \.self) { mode in
+                        Text(lang.text(mode.rawValue)).tag(mode)
+                            .disabled(mode == .resume && !draft.canResume)
+                    }
+                }.pickerStyle(.inline).labelsHidden()
+            }
+            .help(lang.text("Enable the system proxy first. Turning it off also cancels automatic resumption."))
+        }.frame(minHeight: 30)
+    }
+
+    @ViewBuilder
+    private var ports: some View {
+        HStack {
+            Text(lang.text("HTTP and SOCKS port"))
+            Spacer(minLength: 6)
+            if draft.editablePorts {
+                TextField("17897", text: $draft.port).frame(width: 78).textFieldStyle(.roundedBorder)
+                    .accessibilityLabel(lang.text("HTTP and SOCKS port"))
+            } else {
+                if proxy.running && !proxy.ownsSystemProxy && !proxy.tunEnabled {
+                    Button(lang.text("Stop core")) {
+                        guard !draft.edited else { return }
+                        store.closeProductPage()
+                        proxy.stop()
+                    }
+                    .buttonStyle(TextActionStyle())
+                    .disabled(draft.edited || proxy.locked).help(lang.text("Stop Mihomo"))
+                }
+                Text(verbatim: draft.port).monospacedDigit().foregroundStyle(.secondary)
+                if let additional = proxy.listeningCompatibilityPort {
+                    Text(verbatim: "·  \(additional)").monospacedDigit().foregroundStyle(.secondary)
+                        .help(lang.text("Additional local port"))
+                }
+            }
+        }.frame(minHeight: 30)
+        if draft.editablePorts, proxy.library.additionalPort != nil {
+            HStack {
+                Text(lang.text("Additional local port"))
+                Spacer()
+                TextField(lang.text("None"), text: $draft.additional).frame(width: 78).textFieldStyle(.roundedBorder)
+                    .accessibilityLabel(lang.text("Additional local port"))
+            }.frame(minHeight: 30)
+        } else if proxy.running, let extra = proxy.library.additionalPort, proxy.listeningCompatibilityPort == nil {
+            Text(lang.text("Port %@ is in use.", String(extra))).font(.caption).foregroundStyle(.orange)
+        }
+    }
+
+    private var releaseMessage: String {
+        switch check {
+        case .available(let version):
+            return lang.text("Mihomo v%@ is available. Tested versions come with Concertino.", version)
+        case .current:
+            return installed.flatMap { MihomoFiles.builds[$0] } == MihomoFiles.version ?
+                lang.text("You’re up to date!") : lang.text("Update available")
+        case .rateLimited: return lang.text("GitHub rate limit reached. Try again later.")
+        case .noPublicRelease, .failed: return lang.text("Couldn’t check for updates")
+        case nil: return ""
+        }
+    }
+
+    private var updates: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text(lang.text("Core version"))
+                if let installed, let version = MihomoFiles.builds[installed] {
+                    Text(verbatim: version).foregroundStyle(.secondary)
+                } else {
+                    Text(verbatim: "–").foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 5)
+                Button(lang.text(checking ? "Checking…" : "Check for Updates")) {
+                    checking = true
+                    check = nil
+                    Task {
+                        check = await ReleaseCheck.checkMihomo()
+                        checking = false
+                    }
+                }
+                .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
+                .disabled(checking || proxy.locked)
+            }
+            if check != nil {
+                Text(verbatim: releaseMessage).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let installed, installed != MihomoFiles.official {
+                    if proxy.tunEnabled {
+                        Text(lang.text("Turn off TUN before restarting Mihomo.")).font(.callout)
+                    } else if proxy.running {
+                        Button(lang.text("Install official build %@", MihomoFiles.version)) { confirm = true }
+                            .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
+                            .disabled(!canInstall)
+                    }
+                }
+            }
+        }
+        .task(id: proxy.revision) {
+            let file = proxy.files.binary
+            let hash = await Task.detached(priority: .utility) { MihomoFiles.fingerprint(file) }.value
+            if !Task.isCancelled { installed = hash }
+        }
+        .confirmationDialog(lang.text("Install official build %@", MihomoFiles.version), isPresented: $confirm,
+                            titleVisibility: .visible) {
+            Button(lang.text("Install and restart")) {
+                guard canInstall else { return }
+                store.closeProductPage()
+                proxy.restart(update: true)
+            }
+            Button(lang.text("Cancel"), role: .cancel) {}
+        } message: {
+            Text(lang.text("Concertino will test the new core before restarting. Connections may pause briefly. If verification fails, the current core will be restored."))
+        }
+    }
+}

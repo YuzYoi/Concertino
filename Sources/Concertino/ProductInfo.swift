@@ -1,11 +1,14 @@
 import SwiftUI
 
-enum ProductInfo: String, CaseIterable {
+enum ProductInfo: String {
     case about = "About Concertino"
     case updates = "Check for Updates"
     case changes = "What’s New"
     case licenses = "Open Source Licenses"
     case settings = "Settings"
+    case mihomo = "Mihomo settings"
+
+    static let menuPages: [Self] = [.about, .updates, .changes, .licenses, .settings]
 
     var panelTitle: String { self == .about ? "About" : rawValue }
 
@@ -35,6 +38,7 @@ struct ProductPanel: View {
         case .updates: 276
         case .changes: 468
         case .settings: 476
+        case .mihomo: 438
         case .licenses: 648
         }
     }
@@ -57,9 +61,20 @@ struct ProductPanel: View {
                             closeButton
                         }
                     }
-                    ProductInfoView(page: page, hasServers: hasServers)
-                        .id(page == .updates ? store.updateRequest : 0)
-                        .id(page)
+                    if page == .mihomo, let preferences = store.proxySettings {
+                        ViewThatFits(in: .vertical) {
+                            ProxySettingsView(draft: preferences).fixedSize(horizontal: false, vertical: true)
+                            DetailScrollView {
+                                ProxySettingsView(draft: preferences).padding(.trailing, 12)
+                            }.padding(.trailing, -12)
+                        }
+                        .frame(maxHeight: max(0, limit - 86))
+                        .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        ProductInfoView(page: page, hasServers: hasServers)
+                            .id(page == .updates ? store.updateRequest : 0)
+                            .id(page)
+                    }
                 }
                 .padding(page == .updates ? 16 : 22)
                 .frame(width: width, height: panelHeight(limit: limit), alignment: .topLeading)
@@ -82,7 +97,7 @@ struct ProductPanel: View {
         switch page {
         case .licenses: min(572, limit)
         case .settings: min(580, limit)
-        case .about, .updates, .changes: nil
+        case .about, .updates, .changes, .mihomo: nil
         }
     }
 
@@ -105,6 +120,7 @@ private struct ProductInfoView: View {
     var body: some View {
         switch page {
         case .about: AboutView(version: version)
+        case .mihomo: EmptyView()
         case .settings: SettingsView(hasServers: hasServers)
         case .licenses: LicenseReader()
         case .changes:

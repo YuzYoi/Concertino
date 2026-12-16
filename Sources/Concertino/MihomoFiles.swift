@@ -8,8 +8,6 @@ import ConcertinoCore
 struct MihomoFiles: Sendable {
     static let shared = MihomoFiles(root: FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/io.github.idealstarry.concertino/Network", isDirectory: true))
-    static let verge = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/io.github.clash-verge-rev.clash-verge-rev", isDirectory: true)
     let root: URL
     var library: URL { root.appendingPathComponent("profiles.json") }
     var config: URL { root.appendingPathComponent("active.json") }
@@ -54,14 +52,28 @@ struct MihomoFiles: Sendable {
               Set(value.profiles.map(\.id)).count == value.profiles.count,
               value.profiles.isEmpty ? value.currentID == nil : value.current != nil,
               (1024...65535).contains(value.port) else { throw ProxyFailure.damaged }
-        if let service = value.resumeService {
-            guard UUID(uuidString: service) != nil, value.existingProxy?.resume != true else { throw ProxyFailure.damaged }
+        if let service = value.resumeService, UUID(uuidString: service) == nil { throw ProxyFailure.damaged }
+        // Older libraries stored an explicitly enabled second listener alongside
+        // external client state. Read only that local choice. Never carry ownership,
+        // controller paths or any permission to resume a different system proxy.
+        struct Previous: Decodable {
+            struct Listener: Decodable {
+                let port: Int
+                let keepLocal: Bool?
+                let resume: Bool
+                let parked: Parked?
+                struct Parked: Decodable {}
+            }
+            let existingProxy: Listener?
         }
-        if let existing = value.existingProxy {
-            guard UUID(uuidString: existing.service) != nil, existing.port != value.port,
-                  (1024...65535).contains(existing.port),
-                  existing.parked.map({ $0.port != nil && $0.isValid(original: existing.port, main: value.port) }) ?? true
+        guard let previous = try? JSONDecoder().decode(Previous.self, from: data) else { throw ProxyFailure.damaged }
+        if let old = previous.existingProxy {
+            guard value.additionalPort == nil, old.parked == nil, !old.resume || value.resumeService == nil
             else { throw ProxyFailure.damaged }
+            if old.keepLocal == true { value.additionalPort = old.port }
+        }
+        if let port = value.additionalPort {
+            guard port != value.port, (1024...65535).contains(port) else { throw ProxyFailure.damaged }
         }
         do {
             for index in value.profiles.indices { try value.profiles[index].restoreGroupVisibility() }
@@ -141,15 +153,7 @@ struct MihomoFiles: Sendable {
         } catch { throw ProxyFailure.binary }
     }
 
-    static func canMigrate(from source: URL = Self.verge) -> Bool {
-        ["profiles.yaml", "clash-verge.yaml"].allSatisfy { name in
-            var info = stat()
-            return lstat(source.appendingPathComponent(name).path, &info) == 0 &&
-                info.st_mode & S_IFMT == S_IFREG && info.st_uid == getuid() && info.st_size > 0
-        }
-    }
-
-    func seedGeoData(from source: URL = Self.verge) throws {
+    func seedGeoData(from source: URL) throws {
         for filename in ["Country.mmdb", "geoip.dat", "geosite.dat", "ASN.mmdb"] {
             let target = root.appendingPathComponent(filename)
             let file = source.appendingPathComponent(filename)
@@ -160,9 +164,8 @@ struct MihomoFiles: Sendable {
         }
     }
 
-    static func parse(_ input: URL, script: URL, fromVerge: Bool = false,
-                      name: String? = nil, url: URL? = nil) async throws -> ProxyProfile {
-        let args = ["--disable-gems", script.path, fromVerge ? "verge" : "file", input.path]
+    static func parse(_ input: URL, script: URL, name: String? = nil, url: URL? = nil) async throws -> ProxyProfile {
+        let args = ["--disable-gems", script.path, "file", input.path]
         guard let (status, text) = await VPSDiagnostics.run("/usr/bin/ruby", args, timeout: 12),
               status == 0, !text.isEmpty else { throw ProxyFailure.invalid }
         do { return try ProxyProfile(imported: Data(text.utf8), name: name, url: url) }
@@ -193,7 +196,9 @@ struct MihomoFiles: Sendable {
 
     func fetch(_ url: URL, name: String, script: URL) async throws -> ProxyProfile {
         var request = URLRequest(url: try ProxyProfile.subscriptionURL(url.absoluteString))
-        request.setValue("clash-verge/v2.6.0 (Mihomo; Concertino)", forHTTPHeaderField: "User-Agent")
+        // Subscription services use Clash.Meta to select the Mihomo YAML
+        // representation. A bare Mihomo user agent can return a URI list.
+        request.setValue("Clash.Meta/\(Self.version) (Mihomo; Concertino)", forHTTPHeaderField: "User-Agent")
         let session = Self.session(timeout: 45)
         let file = root.appendingPathComponent(UUID().uuidString)
         defer { session.invalidateAndCancel(); unlink(file.path) }

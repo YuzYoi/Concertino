@@ -119,7 +119,7 @@ public struct VPSApplicationSnapshot: Sendable {
               !path.hasPrefix("/Library/Apple/"), !path.hasPrefix("/System/Volumes/Preboot/Cryptexes/OS/System/Library/"),
               let end = path.range(of: ".app/")?.upperBound else { return nil }
         let binary = (path as NSString).lastPathComponent.lowercased()
-        guard !["verge-mihomo", "mihomo", "clash", "clash-meta", "sing-box"].contains(binary) else { return nil }
+        guard !binary.hasSuffix("-mihomo"), !["mihomo", "clash", "clash-meta", "sing-box"].contains(binary) else { return nil }
         // A Chrome Helper.app nested in Google Chrome.app belongs to the outer, user-facing app.
         return String(path[..<path.index(before: end)])
     }
@@ -207,16 +207,13 @@ public struct VPSApplicationSnapshot: Sendable {
 
 extension VPSDiagnostics {
     static func controllerPaths(configured: String?) -> [String] {
-        let name = "verge-mihomo.sock"
-        let service = "/var/run/clash-verge-service/users/\(getuid())/" + name
-        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(name).path
-        var seen = Set<String>()
-        return [service, configured, temporary].compactMap { $0 }.filter { $0.hasPrefix("/") && seen.insert($0).inserted }
+        guard let path = configured, path.hasPrefix("/"), !path.utf8.contains(0) else { return [] }
+        return [path]
     }
 
     public static func applicationConnections(sockets: VPSSocketSnapshot?, controller: String? = nil,
-                                              useVergeDefaults: Bool = true, includeDetails: Bool = false) async -> VPSApplicationSnapshot? {
-        let paths = useVergeDefaults ? controllerPaths(configured: controller) : [controller].compactMap { $0 }
+                                              includeDetails: Bool = false) async -> VPSApplicationSnapshot? {
+        let paths = controllerPaths(configured: controller)
         for path in paths where path.hasPrefix("/") && !path.utf8.contains(0) {
             guard (try? FileManager.default.attributesOfItem(atPath: path)[.type] as? FileAttributeType) == .typeSocket else { continue }
             let args = ["--disable", "--silent", "--fail", "--noproxy", "*", "--max-time", "2", "--max-filesize", "16777216",

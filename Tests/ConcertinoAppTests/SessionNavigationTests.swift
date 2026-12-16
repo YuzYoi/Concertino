@@ -65,7 +65,7 @@ import AppKit
 
         try expect(Route.insights.sectionTitle == "Insights" && Route.profile(.codex).sectionTitle == "Usage"
                    && Route.overview.sectionTitle == "Overview", "Insights inherited the usage heading")
-        try expect(ProductInfo.allCases == [.about, .updates, .changes, .licenses, .settings],
+        try expect(ProductInfo.menuPages == [.about, .updates, .changes, .licenses, .settings],
                    "The application menu changed order")
         try expect(ProductInfo.about.panelTitle == "About" && ProductInfo.about.rawValue == "About Concertino",
                    "The About panel and application menu have different labels")
@@ -89,7 +89,7 @@ import AppKit
         store.show(other)
         let savedTrail = store.trail
         let savedHistory = store.routeHistory
-        for page in ProductInfo.allCases {
+        for page in ProductInfo.menuPages {
             store.openProductPage(page)
             try expect(store.productPage == page && store.canGoBack && !store.contentVisible,
                        "A product page did not suspend the covered content")

@@ -362,6 +362,7 @@
 "Should last until reset" = "Should last until reset";
 "%@ records included" = "%@ records included";
 "Independent review" = "Independent review";
+"Manual" = "Manual";
 "Auto" = "Auto";
 "Suggest reviews for %@" = "Suggest reviews for %@";
 "Suggest a review for regressions or conflicting tests. Send only after approval." = "Suggest a review for regressions or conflicting tests. Send only after approval.";
@@ -703,7 +704,6 @@
 
 "Menu bar" = "Menu bar";
 "Check exit IP on Overview" = "Check exit IP on Overview";
-"Use Concertino’s running core, then Clash Verge if available." = "Use Concertino’s running core, then Clash Verge if available.";
 "Proxy" = "Proxy";
 "Profiles" = "Profiles";
 "Rules" = "Rules";
@@ -729,9 +729,16 @@
 "Next page" = "Next page";
 "Restore proxy" = "Restore proxy";
 "Restore previous proxy settings" = "Restore previous proxy settings";
+"Use Concertino’s running Mihomo core." = "Use Concertino’s running Mihomo core.";
+"On demand" = "On demand";
+"Start core only" = "Start core only";
+"When Concertino opens" = "When Concertino opens";
+"Use different ports between 1024 and 65535." = "Use different ports between 1024 and 65535.";
+"Revert changes" = "Revert changes";
+"Additional local port" = "Additional local port";
+"Core version" = "Core version";
 "Mihomo settings" = "Mihomo settings";
 "HTTP and SOCKS port" = "HTTP and SOCKS port";
-"Start Mihomo with Concertino" = "Start Mihomo with Concertino";
 "System proxy and TUN stay off until you enable them." = "System proxy and TUN stay off until you enable them.";
 "Use Concertino as the system proxy?" = "Use Concertino as the system proxy?";
 "Enable TUN?" = "Enable TUN?";
@@ -741,10 +748,7 @@
 "Connections may pause briefly. Your profile, mode and node selection will stay the same." = "Connections may pause briefly. Your profile, mode and node selection will stay the same.";
 "Add subscription" = "Add subscription";
 "Import YAML file" = "Import YAML file";
-"Import active Clash Verge profile" = "Import active Clash Verge profile";
-"Import active Clash Verge profile?" = "Import active Clash Verge profile?";
 "Import" = "Import";
-"Copy the active nodes, rules and subscription to this Mac. Clash Verge stays in control." = "Copy the active nodes, rules and subscription to this Mac. Clash Verge stays in control.";
 "Use + to add a subscription or import a YAML file." = "Use + to add a subscription or import a YAML file.";
 "%@ nodes" = "%@ nodes";
 "%@ rules" = "%@ rules";
@@ -812,7 +816,6 @@
 "Turn off system proxy and TUN before stopping Mihomo." = "Turn off system proxy and TUN before stopping Mihomo.";
 "Timeout" = "Timeout";
 "Error" = "Error";
-"Resume system proxy on port %@" = "Resume system proxy on port %@";
 "Only on this network. TUN stays off at launch." = "Only on this network. TUN stays off at launch.";
 "Network changed. Run a new comparison." = "Network changed. Run a new comparison.";
 "Check the network connection and try again." = "Check the network connection and try again.";
@@ -840,8 +843,6 @@
 "Uses your account’s network permissions. TUN always asks separately." = "Uses your account’s network permissions. TUN always asks separately.";
 "Resume proxy on this network" = "Resume proxy on this network";
 "Enable the system proxy first. Turning it off also cancels automatic resumption." = "Enable the system proxy first. Turning it off also cancels automatic resumption.";
-"Keep local port %@" = "Keep local port %@";
-"For apps with a fixed proxy address. Only listens on this Mac." = "For apps with a fixed proxy address. Only listens on this Mac.";
 "Port %@ is in use." = "Port %@ is in use.";
 "Connections" = "Connections";
 "Show active proxy and direct connections" = "Show active proxy and direct connections";

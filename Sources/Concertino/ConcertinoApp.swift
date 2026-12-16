@@ -255,24 +255,39 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if let draft = store.proxySettings, draft.edited || draft.saving {
+            store.closeProductPage()
+            guard let pending = draft.saveTask else { return .terminateCancel }
+            Task {
+                guard await pending.value else {
+                    sender.reply(toApplicationShouldTerminate: false)
+                    openLibrary()
+                    return
+                }
+                await finishTerminating(sender, cleanup: vps.advisor.shutdown())
+            }
+            return .terminateLater
+        }
         let cleanup = vps.advisor.shutdown()
         guard cleanup != nil || vps.network.active else {
             lifecycle.terminate()
             return .terminateNow
         }
-        Task {
-            await cleanup?.value
-            let ready = await vps.network.shutdown()
-            if ready { lifecycle.terminate() }
-            else { vps.advisor.resumeAfterCancelledQuit() }
-            sender.reply(toApplicationShouldTerminate: ready)
-            if !ready {
-                store.networkTab = .proxy
-                store.select(.network)
-                openLibrary()
-            }
-        }
+        Task { await finishTerminating(sender, cleanup: cleanup) }
         return .terminateLater
+    }
+
+    private func finishTerminating(_ sender: NSApplication, cleanup: Task<Void, Never>?) async {
+        await cleanup?.value
+        let ready = await vps.network.shutdown()
+        if ready { lifecycle.terminate() }
+        else { vps.advisor.resumeAfterCancelledQuit() }
+        sender.reply(toApplicationShouldTerminate: ready)
+        if !ready {
+            store.networkTab = .proxy
+            store.select(.network)
+            openLibrary()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -295,7 +310,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let bar = NSMenu(), appItem = NSMenuItem(), editItem = NSMenuItem(), windowItem = NSMenuItem()
         bar.addItem(appItem); bar.addItem(editItem); bar.addItem(windowItem)
         let app = NSMenu(title: "Concertino")
-        for page in ProductInfo.allCases {
+        for page in ProductInfo.menuPages {
             if page == .settings { app.addItem(.separator()) }
             let item = page.menuItem(lang: lang, action: #selector(showInfo(_:)))
             item.target = self

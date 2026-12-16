@@ -52,7 +52,7 @@ public enum DesktopProjectConnection: Equatable, Sendable {
             for folder in Set(project.folders) { projects[folder, default: []].append(project) }
         }
         return paths.reduce(into: [:]) { states, path in
-            let matches = canonicalRoot(path).flatMap { projects[$0] } ?? []
+            let matches = IndexedPath.root(path).flatMap { projects[$0] } ?? []
             states[path] = connection(matches, enabled: enabled, copyCounts: copyCounts, root: root, revision: revision)
         }
     }

@@ -60,7 +60,11 @@ import Darwin
             throw CocoaError(.fileReadCorruptFile)
         }
         try icon(at: resources.appendingPathComponent("AppIcon.icns"), mark: mark)
-        for flags in [["--force", "--options", "runtime", "--timestamp=none", "--sign", "-"], ["--verify", "--strict"]] {
+        // Repeated development builds can use the same existing Apple signing
+        // identity. Never create a credential or change keychain trust here.
+        let identity = ProcessInfo.processInfo.environment["CONCERTINO_SIGN_IDENTITY"] ?? "-"
+        guard !identity.isEmpty else { throw CocoaError(.executableNotLoadable) }
+        for flags in [["--force", "--options", "runtime", "--timestamp=none", "--sign", identity], ["--verify", "--strict"]] {
             let signer = Process()
             signer.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
             signer.arguments = flags + [bundle.path]

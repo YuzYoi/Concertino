@@ -77,11 +77,17 @@ public actor CodexHookReader {
         var changed: [String: [FileStamp?]] = [:]
         for folder in folders {
             var files = globalFiles
-            var dir = URL(fileURLWithPath: folder).standardizedFileURL
-            while dir.path != "/" && !dir.path.isEmpty {
-                let local = dir.appendingPathComponent(".codex")
-                files += [local.appendingPathComponent("hooks.json"), local.appendingPathComponent("config.toml")]
-                dir.deleteLastPathComponent()
+            // Do not walk a protected workspace and all its ancestors every
+            // five seconds. Effective hook trust is still obtained from Codex
+            // for connected projects and rechecked when opening Settings.
+            if !IndexedPath.metadataOnly(folder) {
+                var dir = URL(fileURLWithPath: folder, isDirectory: true).standardizedFileURL
+                while dir.path != "/" && !dir.path.isEmpty {
+                    let local = dir.appendingPathComponent(".codex", isDirectory: true)
+                    files += [local.appendingPathComponent("hooks.json", isDirectory: false),
+                              local.appendingPathComponent("config.toml", isDirectory: false)]
+                    dir.deleteLastPathComponent()
+                }
             }
             let stamps = files.map(FileStamp.init)
             if recheck || cache[folder]?.isCurrent(for: stamps, at: checkedAt) != true { changed[folder] = stamps }

@@ -104,9 +104,8 @@ struct NetworkVPNView: View {
                 }
                 guard !Task.isCancelled else { return }
                 if preferences.source != .system {
-                    // Skip a process scan only while discovering an external controller.
-                    let discovering = preferences.source == .automatic && !store.managed && last == nil && !details
-                    let sockets = discovering ? nil : await VPSDiagnostics.connections(to: [])
+                    let inactive = preferences.source == .automatic && !store.managed
+                    let sockets = inactive ? nil : await VPSDiagnostics.connections(to: [])
                     guard !Task.isCancelled else { return }
                     let sample = await preferences.applications(sockets: sockets, controller: profile?.controllerSocket,
                                                                managed: store.managed, includeDetails: details)

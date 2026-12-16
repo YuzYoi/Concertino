@@ -93,7 +93,7 @@ public struct Project: Identifiable, Hashable, Sendable {
     public let agents: Set<Agent>
     public let sessions: [Session]
     public var id: String { path }
-    public var name: String { path.isEmpty ? "No project" : URL(fileURLWithPath: path).lastPathComponent }
+    public var name: String { path.isEmpty ? "No project" : (path as NSString).lastPathComponent }
 }
 
 public struct UsageEvent: Codable, Hashable, Sendable {
@@ -286,32 +286,78 @@ public struct Message: Identifiable, Sendable {
     public let text: String
 }
 
+/// Project registrations are names supplied by the two clients. A background
+/// scan must not turn each occurrence into a request to open its folder (or
+/// mount a disconnected volume). Keep real-path validation for active work.
+enum IndexedPath {
+    private static let home = FileManager.default.homeDirectoryForCurrentUser.path
+
+    static func absolute(_ value: String) -> String? {
+        let path: String
+        if value.hasPrefix("file:") {
+            guard let url = URL(string: value), url.isFileURL,
+                  url.host == nil || url.host == "" || url.host == "localhost",
+                  !url.path(percentEncoded: true).localizedCaseInsensitiveContains("%2f"),
+                  !url.path(percentEncoded: false).utf8.contains(0) else { return nil }
+            path = url.path
+        } else if value == "~" || value.hasPrefix("~/") {
+            path = home + value.dropFirst()
+        } else { path = value }
+        guard path.hasPrefix("/"), !path.utf8.contains(0) else { return nil }
+        return path
+    }
+
+    static func metadataOnly(_ path: String) -> Bool {
+        let components = path.split(separator: "/").filter { $0 != "." }
+        guard let first = components.first?.lowercased() else { return false }
+        if first == "volumes" || first == "network" || components.contains("..") { return true }
+        if first == "system", components.count >= 3,
+           components[1].lowercased() == "volumes", components[2].lowercased() == "data" {
+            return metadataOnly("/" + components.dropFirst(3).joined(separator: "/"))
+        }
+        let relative: ArraySlice<Substring>
+        if first == "users", components.count >= 2 { relative = components.dropFirst(2) }
+        else if path.hasPrefix(home + "/") { relative = path.dropFirst(home.count).split(separator: "/")[...] }
+        else { return false }
+        switch relative.first?.lowercased() {
+        case "desktop", "documents", "downloads", ".trash": return true
+        case "library":
+            guard let folder = relative.dropFirst().first?.lowercased() else { return false }
+            return ["mobile documents", "cloudstorage", "containers", "group containers"].contains(folder)
+        default: return false
+        }
+    }
+
+    static func root(_ value: String) -> String? {
+        guard let path = absolute(value) else { return nil }
+        guard metadataOnly(path) else { return canonicalRoot(path) }
+        // A parent traversal could cross a symlink. Never guess its target.
+        let parts = path.split(separator: "/").filter { $0 != "." }
+        guard !parts.contains("..") else { return nil }
+        return "/" + parts.joined(separator: "/")
+    }
+}
+
 func canonicalRoot(_ value: String) -> String? {
-    let path: String
-    if value.hasPrefix("file:") {
-        guard let url = URL(string: value), url.isFileURL,
-              url.host == nil || url.host == "" || url.host == "localhost" else { return nil }
-        path = url.path
-    } else { path = (value as NSString).expandingTildeInPath }
-    guard path.hasPrefix("/") else { return nil }
-    return URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+    guard let path = IndexedPath.absolute(value) else { return nil }
+    return URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.resolvingSymlinksInPath().path
 }
 
 func groupProjects(_ sessions: [Session], registered: [String: Set<Agent>]) -> [Project] {
-    let agents = registered.filter { path, _ in
-        var isDirectory: ObjCBool = false
-        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
-    }
     var byPath: [String: [Session]] = [:]
     for session in sessions {
-        for path in Set(session.roots) where agents[path]?.contains(session.agent) == true {
+        for path in Set(session.roots) where registered[path]?.contains(session.agent) == true {
             byPath[path, default: []].append(session)
         }
     }
     // A folder registration can outlive its chats. Keep both registered agents for
     // handoffs, but only list folders with a matching session before UI filtering.
-    return agents.compactMap { path, registeredAgents -> Project? in
-        guard let assigned = byPath[path] else { return nil }
+    return byPath.compactMap { path, assigned -> Project? in
+        guard let registeredAgents = registered[path] else { return nil }
+        if !IndexedPath.metadataOnly(path) {
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else { return nil }
+        }
         return Project(path: path, agents: registeredAgents, sessions: assigned)
     }.sorted { lhs, rhs in
         if lhs.agents.count != rhs.agents.count { return lhs.agents.count > rhs.agents.count }
@@ -341,7 +387,7 @@ public struct IndexedSessionPair: Identifiable, Sendable {
     public var updated: Date? { [codex?.updated, antigravity?.updated].compactMap { $0 }.max() }
     public var project: String? {
         let a = codex?.roots ?? [], b = antigravity?.roots ?? []
-        return (a.first(where: b.contains) ?? a.first ?? b.first).map { URL(fileURLWithPath: $0).lastPathComponent }
+        return (a.first(where: b.contains) ?? a.first ?? b.first).map { ($0 as NSString).lastPathComponent }
     }
 
     public init?(_ pair: SessionPair, sessionsByID: [String: Session]) {

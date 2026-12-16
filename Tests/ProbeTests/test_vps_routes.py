@@ -243,7 +243,7 @@ proxy-providers:
         self.assertEqual(manual, dict.fromkeys(auto, "en8"))
         self.assertEqual(offline, dict.fromkeys(auto, "en5"))
 
-    def test_running_clash_service_can_override_a_stale_profile_socket(self):
+    def test_never_falls_back_to_an_unrelated_controller(self):
         code = """
             require ARGV.shift
             service = "/var/run/clash-verge-service/users/#{Process.uid}/verge-mihomo.sock"
@@ -253,11 +253,14 @@ proxy-providers:
                 args.each_cons(2).include?(['--unix-socket', service])
               [JSON.generate('tun' => {'enable' => true, 'device' => 'utun6'}), Struct.new(:success?).new(true)]
             end
-            puts JSON.generate(VPSRoutes.live_routing('/no-longer-active/verge-mihomo.sock'))
+            puts JSON.generate([VPSRoutes.live_routing('/no-longer-active/other.sock'),
+                                VPSRoutes.live_routing(nil), VPSRoutes.live_routing(service)])
         """
         result = subprocess.run(["/usr/bin/ruby", "-e", code, str(SCRIPT)], capture_output=True, text=True, timeout=8)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["tun"]["device"], "utun6")
+        stale, missing, explicit = json.loads(result.stdout)
+        self.assertEqual([stale, missing], [{}, {}])
+        self.assertEqual(explicit["tun"]["device"], "utun6")
 
     def test_dual_stack_egress_respects_both_routes_to_a_named_server(self):
         code = """

@@ -123,7 +123,7 @@ enum AntigravitySource {
         }
 
         var folders: [String] {
-            (projectResources?.resources ?? []).compactMap { canonicalRoot($0.folderUri ?? $0.gitFolder?.folderUri ?? "") }
+            (projectResources?.resources ?? []).compactMap { IndexedPath.root($0.folderUri ?? $0.gitFolder?.folderUri ?? "") }
         }
     }
 
@@ -288,7 +288,7 @@ enum AntigravitySource {
                 guard let uuid = UUID(uuidString: row.string(0))?.uuidString.lowercased() else { return }
                 let raw = row.string(2)
                 let uris = (try? JSONDecoder().decode([String].self, from: Data(raw.utf8))) ?? [raw]
-                let direct = uris.compactMap(canonicalRoot)
+                let direct = uris.compactMap(IndexedPath.root)
                 let pid = row.string(4)
                 let isProjectless = pid == "outside-of-project"
                 let roots = isProjectless ? [] : (direct.isEmpty ? projectPaths[pid] ?? [] : direct)

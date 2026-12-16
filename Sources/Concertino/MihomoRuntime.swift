@@ -132,19 +132,12 @@ actor MihomoRuntime {
         else { return true }
         var childExit = kevent(ident: UInt(pid), filter: Int16(EVFILT_PROC), flags: UInt16(EV_ADD | EV_ONESHOT),
                                fflags: UInt32(NOTE_EXIT), data: 0, udata: nil)
-        var lostOwner = false
-        defer {
-            // Return the borrowed port only after our listener has closed.
-            if lostOwner, let record = try? SystemProxy.receipt(files), record.standby != nil {
-                try? SystemProxy.restore(files)
-            }
-        }
         if kevent(queue, &childExit, 1, nil, 0, nil) == 0 {
             var event = kevent()
             while kevent(queue, nil, 0, &event, 1, nil) < 0 && errno == EINTR {}
             // If the app itself crashed, hand an active loopback proxy back
             // before closing the listener. Never prompt or change other setups.
-            lostOwner = event.filter == Int16(EVFILT_PROC) && event.ident == UInt(owner) &&
+            let lostOwner = event.filter == Int16(EVFILT_PROC) && event.ident == UInt(owner) &&
                 files.root.standardizedFileURL == MihomoFiles.shared.root.standardizedFileURL
             if lostOwner, let record = try? SystemProxy.receipt(files) {
                 if record.localPort != nil { try? SystemProxy.restore(files) }
@@ -207,7 +200,7 @@ actor MihomoRuntime {
     private func ready(for profile: ProxyProfile, port: Int) async throws -> MihomoController {
         for _ in 0..<80 {
             guard running else { break }
-            if let api = MihomoController.local(configured: files.socket, automatic: false),
+            if let api = MihomoController.local(configured: files.socket),
                let state = try? await api.state(), state.port == port, state.mode == profile.mode.rawValue,
                !state.allowLAN, state.tun?.enable != true, !Self.portFree(port) {
                 let groups = try await api.groups()
@@ -232,13 +225,10 @@ actor MihomoRuntime {
     /// A successful API response alone is insufficient. Read back the mode,
     /// local listener and selected groups before committing the new library.
     func apply(_ value: ProxyLibrary, previous: ProxyLibrary, bridge: TunnelBridge? = nil,
-               persist: Bool = true, releasePort: Bool = false) async throws {
+               persist: Bool = true) async throws {
         guard let profile = value.current else { throw ProxyFailure.missingProfile }
         var extraPort: Int?
-        if !releasePort, let preference = value.existingProxy, let receipt = try SystemProxy.receipt(files),
-           receipt.standby != nil, preference.service == receipt.service, preference.port == receipt.port {
-            extraPort = receipt.port
-        } else if !releasePort, let alias = value.compatibilityPort {
+        if let alias = value.additionalPort {
             // An optional local address must never displace another app or
             // prevent the primary system proxy from starting.
             if (running && managedPort == alias) || Self.portFree(alias) { extraPort = alias }
@@ -266,7 +256,7 @@ actor MihomoRuntime {
             if reloading, let old, let oldPort, let last = previous.current {
                 do {
                     try files.write(old, to: files.config)
-                    guard let api = MihomoController.local(configured: files.socket, automatic: false) else {
+                    guard let api = MihomoController.local(configured: files.socket) else {
                         throw ProxyFailure.start
                     }
                     try await api.reload(files.config)
@@ -283,14 +273,13 @@ actor MihomoRuntime {
     /// Recover an exited worker using only a known local core and unchanged
     /// on-disk settings. A deliberate stop has already released the lock.
     func recover(_ library: ProxyLibrary, receipt: SystemProxy.Receipt?) async throws {
-        let extraPort = managedPort
         guard !running, lock >= 0, library.port == port, library.current != nil,
               try files.load() == library, try SystemProxy.receipt(files) == receipt,
               !FileManager.default.fileExists(atPath: files.pending.path), MihomoFiles.trusted(files.binary),
-              Self.portFree(library.port), receipt?.standby == nil || extraPort.map(Self.portFree) == true else { throw ProxyFailure.changed }
+              Self.portFree(library.port), receipt?.standby == nil else { throw ProxyFailure.changed }
         await stop()
         try await apply(library, previous: library, persist: false)
-        guard receipt?.standby == nil || extraPort == managedPort, running, live?.isCurrent == true else { throw ProxyFailure.start }
+        guard running, live?.isCurrent == true else { throw ProxyFailure.start }
     }
 
     /// Validate before touching the working listener. Never release macOS

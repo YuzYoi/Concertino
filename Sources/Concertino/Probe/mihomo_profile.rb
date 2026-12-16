@@ -47,34 +47,13 @@ module MihomoProfile
     end
   end
 
-  def active(directory)
-    index = document(File.join(directory, 'profiles.yaml'))
-    item = index.fetch('items').find { |entry| entry['uid'] == index.fetch('current') }
-    raise unless item && %w[remote local].include?(item['type'])
-    runtime = document(File.join(directory, 'clash-verge.yaml'))
-    name = item['file'].to_s
-    raise unless !name.start_with?('.') && name == File.basename(name)
-    original = document(File.join(directory, 'profiles', name))
-    base_groups = (original['proxy-groups'] || []).map { |group| group['name'] }
-    preferences = item['option'] || {}
-    metadata = item.select { |key, _| %w[name url selected extra updated].include?(key) }
-    metadata.delete('url') unless item['type'] == 'remote'
-    metadata['interval'] = preferences['update_interval'] if preferences['allow_auto_update']
-    metadata['baseGroups'] = base_groups
-    # The active UID must be stable while reading its generated file.
-    raise unless document(File.join(directory, 'profiles.yaml'))['current'] == index['current']
-    {'profile' => runtime, 'metadata' => metadata}
-  end
 end
 
 if __FILE__ == $PROGRAM_NAME
   begin
     mode, path = ARGV
-    value = case mode
-            when 'file' then {'profile' => MihomoProfile.document(path)}
-            when 'verge' then MihomoProfile.active(path)
-            else raise
-            end
+    raise unless mode == 'file'
+    value = {'profile' => MihomoProfile.document(path)}
     STDOUT.write(JSON.generate(value))
   rescue StandardError, SystemStackError
     exit 1

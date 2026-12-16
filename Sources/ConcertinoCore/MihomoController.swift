@@ -21,8 +21,8 @@ public struct MihomoController: RouteController, Equatable {
         }
     }
 
-    public static func local(configured: String?, automatic: Bool) -> Self? {
-        let paths = automatic ? VPSDiagnostics.controllerPaths(configured: configured) : [configured].compactMap { $0 }
+    public static func local(configured: String?) -> Self? {
+        let paths = VPSDiagnostics.controllerPaths(configured: configured)
         for path in paths {
             if let identity = Identity(path) { return Self(path: path, socket: identity) }
         }

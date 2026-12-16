@@ -314,14 +314,10 @@ struct ProxyLibrary: Codable, Equatable, Sendable {
     var currentID: UUID?
     var port = 17897
     var startOnLaunch = true
-    var existingProxy: ExistingProxy?
+    /// Optional loopback-only listener. It never authorizes a system change.
+    var additionalPort: Int?
     /// Explicit startup preference, scoped to one macOS network service.
     var resumeService: String?
-    var compatibilityPort: Int? {
-        guard let old = existingProxy, old.keepLocal == true, old.parked == nil,
-              old.port != port, (1024...65535).contains(old.port) else { return nil }
-        return old.port
-    }
     var current: ProxyProfile? { profiles.first { $0.id == currentID } }
 
     func canReclaim(_ record: SystemProxy.Receipt, settings: [String: Any], service: String?,

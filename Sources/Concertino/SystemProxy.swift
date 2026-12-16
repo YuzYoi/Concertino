@@ -16,7 +16,10 @@ struct SystemProxy {
         let previous: Data
         let enabled: Bool
         var localPort: Int?
-        var standby: ProxyStandby?
+        // Do not reinterpret an old, unfinished external transfer as permission
+        // to change system settings. No code can issue a new transfer.
+        struct RetiredTransfer: Codable, Equatable, Sendable {}
+        private(set) var standby: RetiredTransfer?
 
         func sameSettings(as other: Receipt) -> Bool {
             guard service == other.service, port == other.port, enabled == other.enabled,
@@ -196,22 +199,6 @@ struct SystemProxy {
     static func enable(_ files: MihomoFiles, port: Int) throws {
         if try enableInBackground(files, port: port) { return }
         guard let service = primary(), try receipt(files) == nil else { throw ProxyFailure.restore }
-        let local = LocalProxyHandoff()
-        if let current = try? local.read(service.id), let old = current.commonPort, old != port,
-           let live = SCDynamicStoreCopyProxies(nil) as? [String: Any], matches(live, port: old) {
-            guard local.listening(old), local.listening(port) else { throw ProxyFailure.changed }
-            var record = try capture(current.settings, service: service.id, enabled: true, port: port)
-            record.localPort = old
-            try files.write(PropertyListEncoder().encode(record), to: files.receipt)
-            do {
-                try local.transfer(record, restoring: false)
-                try confirm(service, port: port)
-                return
-            } catch {
-                try restore(files)
-                throw error
-            }
-        }
         var saved = false
         var committed = false
         do {
@@ -235,60 +222,10 @@ struct SystemProxy {
         }
     }
 
-    /// Called only after the new worker has proved it owns both ports.
-    /// Recheck under the preferences lock after any authorization prompt.
-    static func resumeStandalone(_ files: MihomoFiles, preference: ExistingProxy) throws {
-        guard let service = primary(), service.id == preference.service,
-              let record = try receipt(files), let standby = record.standby, standby.port == nil,
-              record.service == preference.service, record.port == preference.port else { throw ProxyFailure.changed }
-        try transaction(service.id) { proto, config in
-            guard primary() == service, preference.canResume(config, on: service.id),
-                  SCNetworkProtocolGetEnabled(proto), LocalProxyHandoff().listening(preference.port),
-                  try receipt(files) == record else { throw ProxyFailure.changed }
-            var updated = config
-            for kind in protocols { updated[kind + "Enable"] = 1 }
-            guard SCNetworkProtocolSetConfiguration(proto, updated as CFDictionary) else { throw ProxyFailure.authorization }
-            return true
-        }
-        try confirm(service, port: preference.port)
-    }
-
-    static func disablingOwned(_ config: [String: Any], port: Int) -> [String: Any]? {
-        var updated = config
-        let snapshot = LocalProxyHandoff.Snapshot(name: "", settings: config)
-        for kind in protocols where snapshot.port(kind) == port {
-            updated[kind + "Enable"] = 0
-        }
-        return NSDictionary(dictionary: updated).isEqual(to: config) ? nil : updated
-    }
-
-    /// A user can uninstall the old client after migration. Only on an explicit
-    /// disconnect, turn off endpoints that still point to the managed listener
-    /// before dropping it. Cancellation leaves the running core intact.
-    static func releaseStandalone(_ files: MihomoFiles, record: Receipt) throws {
-        guard record.standby != nil, try receipt(files) == record else { throw ProxyFailure.restore }
-        let snapshot = try LocalProxyHandoff().read(record.service)
-        if disablingOwned(snapshot.settings, port: record.port) != nil {
-            try transaction(record.service) { proto, config in
-                guard let updated = disablingOwned(config, port: record.port) else { return false }
-                guard SCNetworkProtocolSetConfiguration(proto, updated as CFDictionary)
-                else { throw ProxyFailure.authorization }
-                return true
-            }
-            guard try disablingOwned(LocalProxyHandoff().read(record.service).settings, port: record.port) == nil
-            else { throw ProxyFailure.restore }
-        }
-        try FileManager.default.removeItem(at: files.receipt)
-    }
-
     static func restore(_ files: MihomoFiles) throws {
         guard let record = try receipt(files) else { return }
         do {
-            if let peer = record.standby {
-                try peer.restore(port: record.port)
-                try FileManager.default.removeItem(at: files.receipt)
-                return
-            }
+            guard record.standby == nil else { throw ProxyFailure.restore }
             if let port = record.localPort {
                 let original = try PropertyListSerialization.propertyList(from: record.previous, format: nil)
                 guard let settings = original as? [String: Any], matches(settings, port: port) else {

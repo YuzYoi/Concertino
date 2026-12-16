@@ -146,6 +146,10 @@ enum CodexSource {
         guard !path.isEmpty, !path.utf8.contains(0) else { return nil }
         let file: URL
         if path.hasPrefix("/") {
+            // A stale database row is not consent to inspect unrelated user files.
+            if IndexedPath.metadataOnly(path) {
+                guard path.hasPrefix(root.path + "/"), !path.split(separator: "/").contains("..") else { return nil }
+            }
             file = URL(fileURLWithPath: path, isDirectory: false)
         } else {
             guard !path.split(separator: "/").contains("..") else { return nil }
@@ -167,7 +171,7 @@ enum CodexSource {
             var found: Session?
             try? db.rows(threads.query + " WHERE lower(id) = '\(uuid)' LIMIT 1") { r in
                 guard r.string(8) != "guardian_review", let (file, exists) = rollout(r.string(5), at: root), exists else { return }
-                let cwd = canonicalRoot(r.string(2))
+                let cwd = IndexedPath.root(r.string(2))
                 let isSideChat = threads.hasParent ? !r.string(10).isEmpty
                     : (try? metadata(in: file)?["attached_thread"] as? Bool) == true
                 found = Session(agent: .codex, uuid: uuid, title: titleOrFallback(r.string(1)),
@@ -204,7 +208,7 @@ enum CodexSource {
         var resolvedRoots: [String: String] = [:]
         func resolve(_ path: String) -> String? {
             if let known = resolvedRoots[path] { return known }
-            let value = canonicalRoot(path)
+            let value = IndexedPath.root(path)
             resolvedRoots[path] = value
             return value
         }
@@ -212,14 +216,14 @@ enum CodexSource {
         var hasProjectRegistry = false
         var projectPaths: [String: [String]] = [:]
         let legacyProjects = desktopState["local-projects"] as? [String: [String: Any]]
-        let legacyPaths = legacyProjects?.mapValues { ($0["rootPaths"] as? [String] ?? []).compactMap(canonicalRoot) } ?? [:]
+        let legacyPaths = legacyProjects?.mapValues { ($0["rootPaths"] as? [String] ?? []).compactMap(IndexedPath.root) } ?? [:]
         if let order = desktopState["project-order"] as? [String], legacyProjects != nil {
             for id in order {
                 projectPaths[id] = legacyPaths[id]
             }
             index.registered = Set(projectPaths.values.joined())
         } else {
-            index.registered = Set((desktopState["electron-saved-workspace-roots"] as? [String] ?? []).compactMap(canonicalRoot))
+            index.registered = Set((desktopState["electron-saved-workspace-roots"] as? [String] ?? []).compactMap(IndexedPath.root))
         }
         let assignments = desktopState["thread-project-assignments"] as? [String: [String: Any]] ?? [:]
         let migrations = desktopState["app-server-project-id-by-legacy-project-id-by-host"] as? [String: [String: String]]
@@ -252,11 +256,11 @@ enum CodexSource {
             // The desktop creates <workspace>/<date>/<chat> and records the workspace
             // itself as a runtime root. The workspace can be outside Documents/Codex.
             guard let cwd else { return false }
-            let day = URL(fileURLWithPath: cwd).deletingLastPathComponent()
+            let day = URL(fileURLWithPath: cwd, isDirectory: true).deletingLastPathComponent()
             guard day.lastPathComponent.range(of: #"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"#, options: .regularExpression) != nil,
                   let meta = header(), meta["thread_source"] as? String != "voice_chat",
                   let roots = meta["runtime_workspace_roots"] as? [String] else { return false }
-            return roots.compactMap(canonicalRoot).contains(day.deletingLastPathComponent().path)
+            return roots.compactMap(IndexedPath.root).contains(day.deletingLastPathComponent().path)
         }
         if let state {
             do {
@@ -266,7 +270,7 @@ enum CodexSource {
                     var paths: [String: [String]] = [:]
                     let order = rootColumns.contains("position") ? " ORDER BY r.position" : ""
                     try db.rows("SELECT r.project_id, r.path FROM project_roots AS r JOIN projects AS p ON p.id = r.project_id" + order) { row in
-                        if let path = canonicalRoot(row.string(1)) {
+                        if let path = IndexedPath.root(row.string(1)) {
                             paths[row.string(0), default: []].append(path)
                         }
                     }

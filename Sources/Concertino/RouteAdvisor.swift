@@ -227,11 +227,8 @@ struct RoutePath: Equatable, Sendable {
         updateSource(preferences)
         phase = .loading
         work = Task {
-            let discover = preferences.source == .automatic && self.managedSocket == nil
-            let path = discover ? await VPSDiagnostics.routeProfileRevision(VPSStore.vergeProbe, after: nil).controllerSocket
-                : (preferences.source == .automatic ? self.managedSocket : preferences.customPath)
-            guard !Task.isCancelled else { return }
-            let local = MihomoController.local(configured: path, automatic: discover)
+            let path = preferences.source == .automatic ? self.managedSocket : preferences.customPath
+            let local = MihomoController.local(configured: path)
             let catalog = try? await local?.selectors()
             guard !Task.isCancelled else { return }
             if let local, let catalog {
@@ -241,7 +238,7 @@ struct RoutePath: Equatable, Sendable {
                     stopAfterChange()
                     reset()
                 }
-                message = discover ? "No compatible local controller detected." :
+                message = preferences.source == .automatic ? "No compatible local controller detected." :
                     "Cannot read this socket. Check the path and client settings."
             }
             end()

@@ -116,9 +116,9 @@ struct RelaunchConcertino {
     }
 
     static func health(_ library: ProxyLibrary, owner: pid_t) async throws {
-        guard let profile = library.current, let api = MihomoController.local(configured: files.socket, automatic: false),
+        guard let profile = library.current, let api = MihomoController.local(configured: files.socket),
               ProxyBackground.listenerOwner(library.port) == owner,
-              library.compatibilityPort.map({ ProxyBackground.listenerOwner($0) == owner }) ?? true
+              library.additionalPort.map({ ProxyBackground.listenerOwner($0) == owner }) ?? true
         else { throw ProxyFailure.port }
         let state = try await api.state()
         let groups = try await api.groups()
@@ -133,7 +133,7 @@ struct RelaunchConcertino {
         let limit = ContinuousClock.now.advanced(by: .seconds(15))
         while !app.isTerminated && ContinuousClock.now < limit {
             if LocalProxyHandoff().listening(library.port),
-               library.compatibilityPort.map(LocalProxyHandoff().listening) ?? true {
+               library.additionalPort.map(LocalProxyHandoff().listening) ?? true {
                 try await health(library, owner: app.processIdentifier)
                 return
             }
@@ -304,7 +304,7 @@ struct RelaunchConcertino {
               old.isFinishedLaunching, let service = SystemProxy.primary(), let record = try SystemProxy.receipt(files),
               let live = SCDynamicStoreCopyProxies(nil) as? [String: Any],
               library.canReclaim(record, settings: live, service: service.id),
-              let port = (37100...37200).first(where: { $0 != library.port && $0 != library.compatibilityPort &&
+              let port = (37100...37200).first(where: { $0 != library.port && $0 != library.additionalPort &&
                   MihomoRuntime.portFree($0) }) else { throw ProxyFailure.changed }
         try await health(library, owner: old.processIdentifier)
         let original = try local.read(service.id)
@@ -325,7 +325,7 @@ struct RelaunchConcertino {
         let route = Route(service: service, library: library, relay: relay, transfer: transfer,
                           saved: scratch.receipt, original: original.settings)
         var copy = library
-        copy.existingProxy = nil
+        copy.additionalPort = nil
         copy.resumeService = nil
         copy.port = port
         let runtime = MihomoRuntime(files: scratch)

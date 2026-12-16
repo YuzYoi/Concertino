@@ -58,12 +58,13 @@ extension VPNPreferences {
         switch source {
         case .system: return nil
         case .automatic:
+            guard managed else { return nil }
             return await VPSDiagnostics.applicationConnections(sockets: sockets, controller: controller,
-                                                              useVergeDefaults: !managed, includeDetails: includeDetails)
+                                                              includeDetails: includeDetails)
         case .mihomo:
             guard let customPath else { return nil }
             return await VPSDiagnostics.applicationConnections(sockets: sockets, controller: customPath,
-                                                              useVergeDefaults: false, includeDetails: includeDetails)
+                                                              includeDetails: includeDetails)
         }
     }
 }

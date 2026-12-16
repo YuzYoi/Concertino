@@ -166,6 +166,34 @@ private final class RecoveringDropFixture: QualityFixture {
 }
 
 private enum LibraryChecks {
+    static func passiveProjectIndex() throws {
+        let base = "/Users/concertino-fixture"
+        let folder = base + "/Desktop/Research project"
+        let after = IndexedPath.root("file:///Users/concertino-fixture/Desktop/Research%20project/")
+        try check(after == folder && IndexedPath.root(folder + "//./") == folder,
+                  "Local file URIs and workspace names agree without opening desktop directories")
+        try check(IndexedPath.root("file://untrusted.invalid/Users/test/Downloads/remote") == nil &&
+                  IndexedPath.root("file:///Users/test/Desktop/%00/file") == nil &&
+                  IndexedPath.root("file:///Users/test/Desktop/%2F/file") == nil &&
+                  IndexedPath.root(folder + "/symlink/../a") == nil &&
+                  IndexedPath.root("relative/folder") == nil, "Do not infer identities from ambiguous paths")
+        for subpath in ["Desktop", "documents", "Downloads", "Library/Mobile Documents", "Library/CloudStorage",
+                        "Library/Containers", ".Trash"] {
+            try check(IndexedPath.metadataOnly("\(base)/\(subpath)/Project"), "Do not inspect \(subpath) while indexing")
+        }
+        try check(IndexedPath.metadataOnly("/Volumes/External/Project") &&
+                  IndexedPath.metadataOnly("/System/Volumes/Data" + folder) &&
+                  !IndexedPath.metadataOnly(base + "/Desktop-archive/A") &&
+                  !IndexedPath.metadataOnly(base + "/Code/Project"), "Privacy path boundaries")
+        let ghost = "/private/tmp/absent-\(UUID().uuidString)"
+        let item = Session(agent: .codex, uuid: UUID().uuidString, title: "A", roots: [folder, ghost], updated: Date(),
+                           archived: false, isChild: false, isSideChat: false, projectID: nil,
+                           sourceFile: URL(fileURLWithPath: "/dev/null", isDirectory: false))
+        let grouped = groupProjects([item], registered: [folder: [.codex], ghost: [.codex]])
+        try check(grouped.count == 1 && grouped.first?.name == "Research project" && grouped.first?.sessions == [item],
+                  "An inaccessible indexed folder is displayable from metadata, unrelated missing folders stay excluded")
+    }
+
     static func connectionDetails() throws {
         let node = "  日本 | AnyTLS · 01 "
         let helper = "/Applications/Browser.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper"
@@ -272,6 +300,7 @@ private enum LibraryChecks {
 
     static func applicationTraffic() throws {
         try shortApplicationConnections()
+        try passiveProjectIndex()
         try connectionDetails()
         let table = ",state,bytes_in,bytes_out,\nGoogle Chrome H.112,,5,2,\n" +
             "tcp4 127.0.0.1:50102<->127.0.0.1:7897,Established,12,34,\n"

@@ -227,7 +227,7 @@ struct VPNSourcePicker: View {
 
     private var sourceHint: String {
         switch store.workspace.vpn.source {
-        case .automatic: "Use Concertino’s running core, then Clash Verge if available."
+        case .automatic: "Use Concertino’s running Mihomo core."
         case .system: "Show macOS network status without querying a proxy for app traffic."
         case .mihomo: "Local Mihomo Unix socket path"
         }

@@ -74,7 +74,7 @@ enum RouteChecks {
         try expect(try MihomoController.catalog(catalog) == [manual], "Only selectable pairs of actual leaf routes are eligible")
         try expect(try MihomoController.catalog(catalog, global: true).isEmpty,
                    "A global leaf selection must not authorize writes to a dormant policy group")
-        try expect(MihomoController.local(configured: "http://localhost", automatic: false) == nil, "Reject remote paths")
+        try expect(MihomoController.local(configured: "http://localhost") == nil, "Reject remote paths")
         func test(_ candidates: [Int?], _ now: Date = Date(), current: Int = 300, reference: Int = 90) -> RouteComparison {
             RouteComparison(group: manual, candidate: "B", target: .cloudflare, measuredAt: now,
                             rounds: (0..<9).map { .init(current: current, candidate: candidates[$0 % candidates.count]) },

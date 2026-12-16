@@ -362,6 +362,7 @@
 "Should last until reset" = "预计可用到重置";
 "%@ records included" = "%@ 条记录被纳入统计";
 "Independent review" = "独立复核";
+"Manual" = "手动";
 "Auto" = "自动";
 "Suggest reviews for %@" = "为「%@」主动建议复核";
 "Suggest a review for regressions or conflicting tests. Send only after approval." = "遇到功能回退或测试结果不一致时建议复核，确认后再发送。";
@@ -703,7 +704,6 @@
 
 "Menu bar" = "菜单栏";
 "Check exit IP on Overview" = "在总览中查询出口 IP";
-"Use Concertino’s running core, then Clash Verge if available." = "优先使用 Concertino 正在运行的内核，其次使用 Clash Verge。";
 "Proxy" = "代理";
 "Profiles" = "配置";
 "Rules" = "规则";
@@ -729,9 +729,16 @@
 "Next page" = "下一页";
 "Restore proxy" = "恢复代理";
 "Restore previous proxy settings" = "恢复原来的代理设置";
+"Use Concertino’s running Mihomo core." = "使用 Concertino 正在运行的 Mihomo 内核。";
+"On demand" = "按需启动";
+"Start core only" = "仅启动内核";
+"When Concertino opens" = "打开 Concertino 时";
+"Use different ports between 1024 and 65535." = "请输入 1024 到 65535 之间的端口号，两个端口不能相同。";
+"Revert changes" = "撤销更改";
+"Additional local port" = "附加本机端口";
+"Core version" = "内核版本";
 "Mihomo settings" = "Mihomo 设置";
 "HTTP and SOCKS port" = "HTTP 和 SOCKS 端口";
-"Start Mihomo with Concertino" = "随 Concertino 启动 Mihomo";
 "System proxy and TUN stay off until you enable them." = "系统代理和 TUN 需手动开启。";
 "Use Concertino as the system proxy?" = "让 Concertino 接管系统代理？";
 "Enable TUN?" = "启用 TUN？";
@@ -741,10 +748,7 @@
 "Connections may pause briefly. Your profile, mode and node selection will stay the same." = "网络连接可能短暂中断，当前配置、模式和节点会保留。";
 "Add subscription" = "添加订阅";
 "Import YAML file" = "导入 YAML 文件";
-"Import active Clash Verge profile" = "导入 Clash Verge 当前配置";
-"Import active Clash Verge profile?" = "导入 Clash Verge 当前配置？";
 "Import" = "导入";
-"Copy the active nodes, rules and subscription to this Mac. Clash Verge stays in control." = "将当前节点、规则和订阅复制到这台 Mac，仍由 Clash Verge 接管代理。";
 "Use + to add a subscription or import a YAML file." = "点击「+」添加订阅或导入 YAML 文件。";
 "%@ nodes" = "%@ 个节点";
 "%@ rules" = "%@ 条规则";
@@ -812,7 +816,6 @@
 "Turn off system proxy and TUN before stopping Mihomo." = "请先关闭系统代理和 TUN，再停止内核。";
 "Timeout" = "超时";
 "Error" = "错误";
-"Resume system proxy on port %@" = "启动时接管系统代理端口 %@";
 "Only on this network. TUN stays off at launch." = "仅用于当前网络。启动时不会开启 TUN。";
 "Network changed. Run a new comparison." = "网络已变化，请重新对比线路。";
 "Check the network connection and try again." = "请检查网络连接后重试。";
@@ -838,10 +841,8 @@
 "Allow in Login Items & Extensions" = "前往「登录项与扩展」允许";
 "Check Concertino in Login Items & Extensions." = "请在「登录项与扩展」中检查 Concertino。";
 "Uses your account’s network permissions. TUN always asks separately." = "使用当前账户的网络权限。开启 TUN 仍需单独授权。";
-"Resume proxy on this network" = "启动时恢复此网络的系统代理";
+"Resume proxy on this network" = "恢复此网络的系统代理";
 "Enable the system proxy first. Turning it off also cancels automatic resumption." = "请先开启系统代理。手动关闭后，下次启动时不再自动恢复。";
-"Keep local port %@" = "保留本机端口 %@";
-"For apps with a fixed proxy address. Only listens on this Mac." = "供使用固定代理地址的应用连接，仅限本机。";
 "Port %@ is in use." = "端口 %@ 已被占用。";
 "Connections" = "连接";
 "Show active proxy and direct connections" = "查看当前代理和直连连接";
