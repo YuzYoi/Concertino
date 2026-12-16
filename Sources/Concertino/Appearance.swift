@@ -57,7 +57,7 @@ struct SettingsView: View {
                 label: lang.text("Settings"), symbol: nil, title: { lang.text($0.rawValue) }
             )
             GeometryReader { space in
-                ScrollView {
+                DetailScrollView {
                     form(compact: space.size.height < 434)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.trailing, 14).padding(.vertical, 3)
@@ -73,13 +73,7 @@ struct SettingsView: View {
     private func form(compact: Bool) -> some View {
         switch store.settingsTab {
         case .general: general
-        case .layout:
-            VStack(alignment: .leading, spacing: 12) {
-                LayoutSettings(layout: store.layout(hasServers: hasServers))
-                Button(lang.text("Reset layout")) { store.workspace.resetLayout() }
-                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
+        case .layout: LayoutSettings(layout: store.layout(hasServers: hasServers), compact: compact)
         case .sources: SourceSettings(compact: compact)
         }
     }

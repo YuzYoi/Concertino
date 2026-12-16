@@ -14,6 +14,7 @@ import Darwin
         let files = MihomoFiles(root: folder)
         defer { try? FileManager.default.removeItem(at: folder) }
         try profiles()
+        try await connections()
         try usage()
         try hiddenGroups(files)
         try system()
@@ -48,6 +49,36 @@ import Darwin
             ] as [String: Any]
         }
         return try ProxyProfile(imported: JSONSerialization.data(withJSONObject: value), name: name)
+    }
+
+    private static func connections() async throws {
+        func item(_ id: String, _ outbound: [String], _ host: String) -> [String: Any] {
+            ["id": id, "chains": outbound, "metadata": ["host": host], "upload": 0, "download": 0]
+        }
+        let data = try JSONSerialization.data(withJSONObject: ["connections": [
+            item("a", ["Asia | 01", "Auto"], "video.example.org"), item("b", ["DIRECT"], "www.example.org"),
+            item("c", [], "api.example.org"), item("d", ["REJECT"], "video.example.net")
+        ]])
+        guard let rows = VPSApplicationSnapshot(data: data, sockets: nil, includeDetails: true)?.details else {
+            throw ProxyFailure.invalid
+        }
+        func ids(_ scope: ConnectionScope, _ query: String, _ lang: AppLanguage = .english) -> [String] {
+            scope.filtered(rows, query: query, language: lang).map(\.id)
+        }
+        try expect(ids(.all, " ") == ["a", "b", "c", "d"] && ids(.proxy, "") == ["a"] &&
+                   ids(.direct, "") == ["b"], "connection filters must handle unknown and rejected routes")
+        try expect(ids(.proxy, "  viDEO ") == ["a"] && ids(.direct, "video") == [] &&
+                   ids(.all, "video") == ["a", "d"] && ids(.all, "Asia |") == ["a"],
+                   "connection search and route filters apply together")
+        for lang in AppLanguage.allCases {
+            try expect(ids(.direct, lang.text("Direct"), lang) == ["b"], "search should find the displayed action")
+        }
+        let system = await VPNPreferences(source: .system).applications(sockets: nil, controller: nil, includeDetails: true)
+        let missing = await VPNPreferences().applications(sockets: nil, controller: nil, managed: true, includeDetails: true)
+        let unsafe = await VPNPreferences(source: .mihomo, socket: "https://example.org").applications(
+            sockets: nil, controller: nil, includeDetails: true)
+        try expect(system == nil && missing == nil && unsafe == nil,
+                   "system-only, unavailable managed and non-local sources must not discover another client")
     }
 
     private static func profiles() throws {

@@ -345,7 +345,7 @@ struct ProxyRulesView: View {
                 Text(lang.text("One Mihomo rule per line. These rules run first and survive subscription updates."))
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Text("DOMAIN-SUFFIX,example.org,DIRECT").font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                TextEditor(text: $text).font(.system(.body, design: .monospaced)).frame(height: 190)
+                TextEditor(text: $text).compactScroller().font(.system(.body, design: .monospaced)).frame(height: 190)
                     .border(Surface.rule.opacity(0.5))
                 if failed { Text(lang.text(proxy.failure?.message ?? "Check the profile, group names and rules.")).foregroundStyle(.red) }
                 HStack {

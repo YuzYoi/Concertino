@@ -701,7 +701,7 @@
 "30d" = "30日";
 "Remaining" = "残り";
 
-"Show Network in the menu bar" = "メニューバーにネットワークを表示";
+"Menu bar" = "メニューバー";
 "Check exit IP on Overview" = "概要で出口 IP を確認";
 "Use Concertino’s running core, then Clash Verge if available." = "実行中の Concertino のコアを優先し、次に Clash Verge を使用します。";
 "Proxy" = "プロキシ";
@@ -837,3 +837,16 @@
 "Keep local port %@" = "ローカルポート %@ を維持";
 "For apps with a fixed proxy address. Only listens on this Mac." = "固定のプロキシアドレスを使うアプリ用です。この Mac 内からのみ接続できます。";
 "Port %@ is in use." = "ポート %@ は使用中です。";
+"Connections" = "接続";
+"Show active proxy and direct connections" = "プロキシ経由と直接接続の一覧を表示";
+"Search connections" = "接続を検索";
+"Search apps, destinations or rules" = "アプリ、接続先、ルールを検索";
+"Pause updates" = "更新を一時停止";
+"Resume updates" = "更新を再開";
+"Destination" = "接続先";
+"Duration" = "経過時間";
+"Matched rule" = "適用ルール";
+"No active connections" = "アクティブな接続はありません";
+"Show Network on Overview to check the exit IP." = "概要にネットワークを表示すると、出口 IP を確認できます。";
+"Section" = "項目";
+"Hidden" = "非表示";

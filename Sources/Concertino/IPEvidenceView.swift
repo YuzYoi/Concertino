@@ -14,7 +14,7 @@ struct IPEvidenceView: View {
         } else {
             ViewThatFits(in: .vertical) {
                 details.fixedSize(horizontal: false, vertical: true)
-                ScrollView { details }
+                DetailScrollView { details }
             }
             .frame(width: 350).frame(maxHeight: 520)
             .padding(16)

@@ -701,7 +701,7 @@
 "30d" = "30d";
 "Remaining" = "Remaining";
 
-"Show Network in the menu bar" = "Show Network in the menu bar";
+"Menu bar" = "Menu bar";
 "Check exit IP on Overview" = "Check exit IP on Overview";
 "Use Concertino’s running core, then Clash Verge if available." = "Use Concertino’s running core, then Clash Verge if available.";
 "Proxy" = "Proxy";
@@ -837,3 +837,16 @@
 "Keep local port %@" = "Keep local port %@";
 "For apps with a fixed proxy address. Only listens on this Mac." = "For apps with a fixed proxy address. Only listens on this Mac.";
 "Port %@ is in use." = "Port %@ is in use.";
+"Connections" = "Connections";
+"Show active proxy and direct connections" = "Show active proxy and direct connections";
+"Search connections" = "Search connections";
+"Search apps, destinations or rules" = "Search apps, destinations or rules";
+"Pause updates" = "Pause updates";
+"Resume updates" = "Resume updates";
+"Destination" = "Destination";
+"Duration" = "Duration";
+"Matched rule" = "Matched rule";
+"No active connections" = "No active connections";
+"Show Network on Overview to check the exit IP." = "Show Network on Overview to check the exit IP.";
+"Section" = "Section";
+"Hidden" = "Hidden";

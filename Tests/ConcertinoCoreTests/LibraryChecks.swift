@@ -166,6 +166,75 @@ private final class RecoveringDropFixture: QualityFixture {
 }
 
 private enum LibraryChecks {
+    static func connectionDetails() throws {
+        let node = "  日本 | AnyTLS · 01 "
+        let helper = "/Applications/Browser.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper"
+        let sockets = VPSSocketSnapshot(
+            table: ",state,bytes_in,bytes_out,\nBrowser.112,,5,2,\ntcp4 127.0.0.1:50102<->127.0.0.1:7897,Established,12,34,\n",
+            addresses: [])
+        let direct: [String: Any] = [
+            "id": "d", "chains": ["DIRECT", "Group"], "upload": 2, "download": 4,
+            "rule": "IPCIDR", "rulePayload": "192.0.2.0/24", "start": "2026-10-12T00:00:00Z",
+            "metadata": ["network": "tcp", "sourceIP": "127.0.0.1", "sourcePort": 50102,
+                         "inboundIP": "127.0.0.1", "inboundPort": "7897", "destinationIP": "::ffff:192.0.2.3",
+                         "destinationPort": 443, "host": "", "sniffHost": "cdn.example.com"] as [String: Any]
+        ]
+        let proxy: [String: Any] = [
+            "id": "p", "chains": [node, "Manual"], "upload": 5, "download": 9, "rule": "DomainSuffix",
+            "rulePayload": "example.org", "start": "2026-10-12T08:00:00.123456789+08:00",
+            "metadata": ["network": "udp", "destinationIP": "2001:db8::1", "destinationPort": "8443",
+                         "host": "video.example.org", "sniffHost": "unused.example.org", "processPath": helper]
+        ]
+        let system: [String: Any] = [
+            "id": "s", "chains": [node], "upload": 0, "download": 0, "start": "invalid",
+            "metadata": ["network": "tcp", "processPath": "/usr/libexec/exampled", "destinationIP": "2001:db8::10",
+                         "destinationPort": -1, "host": "https://user:pass@example.org/private?token=123"] as [String: Any],
+            "rule": "ProcessPath", "rulePayload": "/Users/test/private/Worker"
+        ]
+        let unknown: [String: Any] = [
+            "id": "x", "chains": [], "upload": 0, "download": 0, "rulePayload": "https://example.org/private",
+            "rule": ["vendor extension"], "metadata": ["host": 42, "process": true, "destinationPort": 0] as [String: Any]
+        ]
+        var duplicate = proxy
+        duplicate["chains"] = ["DIRECT"]
+        var ignored = unknown
+        ignored["id"] = ""
+        let data = try JSONSerialization.data(withJSONObject: ["connections": [direct, unknown, system, proxy, duplicate, ignored]])
+        guard let summary = VPSApplicationSnapshot(data: data, sockets: sockets),
+              let full = VPSApplicationSnapshot(data: data, sockets: sockets, includeDetails: true,
+                                                resolve: { $0 == 112 ? helper : nil }),
+              let rows = full.details, rows.count == 4 else { throw CheckFailed("decode per-connection details") }
+        try check(summary.details == nil && summary.count == 4 && full.count == summary.count,
+                  "ordinary app traffic polling must keep no connection details")
+        try check(rows.map(\.id) == ["p", "d", "s", "x"], "unique streams sort by newest start then stable identifier")
+        try check(rows[0].application == "Browser" && rows[0].destination == "video.example.org" &&
+                  rows[0].route == node && rows[0].kind == .proxy && rows[0].transport == "UDP 8443" &&
+                  rows[0].rule == "DomainSuffix" && rows[0].ruleValue == "example.org" &&
+                  rows[0].download == 9 && rows[0].upload == 5, "show the concrete outbound verbatim and the matching rule")
+        try check(rows[1].kind == .direct && rows[1].application == "Browser" && rows[1].transport == "TCP 443" &&
+                  rows[1].address == "192.0.2.3" && rows[1].destination == "cdn.example.com" &&
+                  rows[1].ruleValue == "192.0.2.0/24", "resolve direct clients, sniffed domains and mapped IPs")
+        try check(rows[2].application == "exampled" && rows[2].destination == "2001:db8::10" &&
+                  rows[2].startedAt == nil && rows[2].ruleValue == "Worker" && rows[2].port == nil,
+                  "do not expose URLs or home directories when only an IP or process name is usable")
+        try check(rows[3].kind == .other && rows[3].destination == nil && rows[3].application == nil &&
+                  rows[3].rule == nil && rows[3].ruleValue == nil && rows[3].transport == nil,
+                  "unknown routes and optional malformed metadata must not drop other streams or falsely imply direct")
+        try check(["", "VIDEO", "2001:db8::1", "browser", "日本 |", "udp", "8443", "SUFFIX", "example.org"]
+            .allSatisfy(rows[0].matches) && !rows[0].matches("Manual") && !rows[2].matches("private"),
+                  "search display fields, including the IP, but not local paths or internal selection groups")
+        for special in ["PASS", "REJECT", "REJECT-DROP"] {
+            try check(MihomoConnection.kind(of: special) == .other, "a rejected route is neither direct nor a proxy")
+        }
+        try check(full.rates(since: nil).keys.sorted() == [node] &&
+                  full.rates(since: nil)[node]?.keys.sorted() == ["/Applications/Browser.app"],
+                  "displaying direct and unidentified streams must not change the proxy app summary")
+        for body in [#"{"connections":null}"#, #"{"connections":[]}"#] {
+            let empty = VPSApplicationSnapshot(data: Data(body.utf8), sockets: nil, includeDetails: true)
+            try check(empty?.details?.isEmpty == true && empty?.count == 0, "an empty list is different from an unavailable controller")
+        }
+    }
+
     static func shortApplicationConnections() throws {
         let proxy = "node", app = "/Applications/ChatGPT.app"
         func entry(_ id: String, _ start: Any?, _ up: Int, _ down: Int, route: String = "node") -> [String: Any] {
@@ -203,6 +272,7 @@ private enum LibraryChecks {
 
     static func applicationTraffic() throws {
         try shortApplicationConnections()
+        try connectionDetails()
         let table = ",state,bytes_in,bytes_out,\nGoogle Chrome H.112,,5,2,\n" +
             "tcp4 127.0.0.1:50102<->127.0.0.1:7897,Established,12,34,\n"
         let chrome = "/Applications/Google Chrome.app"

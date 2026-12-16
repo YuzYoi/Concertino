@@ -254,7 +254,7 @@ private struct LicenseReader: View {
         VStack(alignment: .leading, spacing: 14) {
             SettingsModePicker(selection: $selected, modes: BundledLicense.allCases,
                                label: lang.text("Open Source Licenses"), symbol: nil, title: { $0.rawValue })
-            ScrollView {
+            DetailScrollView {
                 LicenseText(license: selected, fallback: lang.text("Unavailable"))
                     .padding(.trailing, 18)
             }

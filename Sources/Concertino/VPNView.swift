@@ -14,12 +14,20 @@ struct NetworkVPNView: View {
     @ViewState private var routes: [VPNRoute]?
     @ViewState private var checking = true
     @ViewState private var expanded = false
+    @ViewState private var showingConnections = false
+    @ViewState private var paused = false
+    @ViewState private var connectionCount: Int?
+    @ViewState private var connections: [MihomoConnection]?
+    @ViewState private var sampledAt = Date()
 
     private struct Poll: Equatable {
         let visible: Bool
         let preferences: VPNPreferences
         let revision: Int
         let expanded: Bool
+        let managed: Bool
+        let details: Bool
+        let paused: Bool
     }
 
     var body: some View {
@@ -66,8 +74,27 @@ struct NetworkVPNView: View {
                 }
             }
         }
-        .task(id: Poll(visible: visible, preferences: preferences, revision: proxy.revision, expanded: expanded)) {
-            routes = nil
+        .sheet(isPresented: $showingConnections, onDismiss: {
+            paused = false
+            connections = nil
+        }) {
+            NetworkConnectionsSheet(rows: connections, checking: checking, sampledAt: sampledAt, paused: $paused)
+        }
+        .onChange(of: proxy.revision) { _, _ in
+            // A frozen sample must never carry over to a different route.
+            connections = nil
+            paused = false
+        }
+        .task(id: Poll(visible: visible, preferences: preferences, revision: proxy.revision, expanded: expanded,
+                       managed: store.managed, details: showingConnections, paused: paused && showingConnections)) {
+            let details = visible && expanded && showingConnections && preferences.source != .system
+            guard !Task.isCancelled, !(details && paused) else { return }
+            if !details {
+                paused = false
+                connections = nil
+                connectionCount = nil
+                routes = nil
+            }
             checking = true
             guard visible else { return }
             var last: VPSApplicationSnapshot?
@@ -75,7 +102,7 @@ struct NetworkVPNView: View {
             if expanded, preferences.source == .mihomo {
                 do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
             }
-            if expanded, preferences.source != .system && !advisor.automatic && !Task.isCancelled {
+            if expanded, !details, preferences.source != .system && !advisor.automatic && !Task.isCancelled {
                 advisor.load(preferences)
             }
             while !Task.isCancelled {
@@ -87,11 +114,16 @@ struct NetworkVPNView: View {
                 }
                 guard !Task.isCancelled else { return }
                 if expanded, preferences.source != .system {
-                    let sockets = last == nil ? nil : await VPSDiagnostics.connections(to: [])
+                    let sockets = last == nil && !details ? nil : await VPSDiagnostics.connections(to: [])
                     guard !Task.isCancelled else { return }
                     let sample = await preferences.applications(sockets: sockets, controller: profile?.controllerSocket,
-                                                               managed: store.managed)
+                                                               managed: store.managed, includeDetails: details)
                     guard !Task.isCancelled else { return }
+                    connectionCount = sample?.count
+                    if details {
+                        sampledAt = Date()
+                        connections = sample?.details
+                    }
                     routes = sample.map { VPNRoute.group($0.rates(since: last)) }
                     last = sample
                 }
@@ -104,7 +136,23 @@ struct NetworkVPNView: View {
     @ViewBuilder private var diagnostics: some View {
         if preferences.source != .system {
             VStack(alignment: .leading, spacing: 10) {
-                Text(lang.text("App traffic")).font(AppTypography.sectionTitle)
+                HStack {
+                    Text(lang.text("App traffic")).font(AppTypography.sectionTitle)
+                    Spacer(minLength: 6)
+                    Button {
+                        checking = true
+                        showingConnections = true
+                    } label: {
+                        HStack(spacing: 7) {
+                            Text(lang.text("Connections"))
+                            if let connectionCount {
+                                Text(verbatim: lang.number(connectionCount)).foregroundStyle(.secondary).monospacedDigit()
+                            }
+                        }
+                    }
+                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12, minimumHeight: 26))
+                    .help(lang.text("Show active proxy and direct connections"))
+                }
                 if let routes, !routes.isEmpty {
                     ActiveVPNCard(nodes: routes)
                 } else if checking {

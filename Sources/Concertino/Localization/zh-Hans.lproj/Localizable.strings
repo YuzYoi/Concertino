@@ -701,7 +701,7 @@
 "30d" = "30 天";
 "Remaining" = "剩余额度";
 
-"Show Network in the menu bar" = "在菜单栏中显示网络面板";
+"Menu bar" = "菜单栏";
 "Check exit IP on Overview" = "在总览中查询出口 IP";
 "Use Concertino’s running core, then Clash Verge if available." = "优先使用 Concertino 正在运行的内核，其次使用 Clash Verge。";
 "Proxy" = "代理";
@@ -837,3 +837,16 @@
 "Keep local port %@" = "保留本机端口 %@";
 "For apps with a fixed proxy address. Only listens on this Mac." = "供使用固定代理地址的应用连接，仅限本机。";
 "Port %@ is in use." = "端口 %@ 已被占用。";
+"Connections" = "连接";
+"Show active proxy and direct connections" = "查看当前代理和直连连接";
+"Search connections" = "搜索连接";
+"Search apps, destinations or rules" = "搜索应用、目标地址或规则";
+"Pause updates" = "暂停刷新";
+"Resume updates" = "继续刷新";
+"Destination" = "目标地址";
+"Duration" = "持续时间";
+"Matched rule" = "命中规则";
+"No active connections" = "暂无活动连接";
+"Show Network on Overview to check the exit IP." = "在总览中显示网络后，即可查询出口 IP。";
+"Section" = "功能";
+"Hidden" = "已隐藏";

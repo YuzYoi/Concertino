@@ -92,6 +92,26 @@ import SystemConfiguration
                        "A single-agent library should not offer handoffs")
         }
         let owner = presentation(Agent.allCases, servers: true)
+        for layout in [empty, timeLayout, presentation([.codex]), owner] {
+            try expect(Set(layout.items).count == layout.items.count &&
+                       layout.items.allSatisfy { !$0.surfaces.isEmpty }, "Each item has one row with available locations")
+        }
+        try expect(WorkspaceItem.network.surfaces == [.sidebar, .overview, .menu] &&
+                   WorkspaceItem.agent(.codex).surfaces == [.sidebar, .overview] &&
+                   WorkspaceItem.insights.surfaces == [.sidebar] && WorkspaceItem.linked.surfaces == [.overview],
+                   "Only offer locations supported by the item")
+        var custom = prefs
+        custom.set(.network, on: .menu, visible: false)
+        custom.set(.network, on: .overview, visible: false)
+        custom.set(.insights, on: .menu, visible: true)
+        let customLayout = WorkspaceLayout(preferences: custom, agents: Agent.allCases, hasProjects: true, hasServers: true)
+        try expect(!custom.showNetworkMenu && !customLayout.shows(.network, on: .menu) &&
+                   !customLayout.shows(.network, on: .overview) && customLayout.shows(.network, on: .sidebar) &&
+                   custom.lookupOverviewIP && custom.choice(.insights, on: .menu) == nil,
+                   "Menu visibility reuses the existing preference independently of other locations and IP checks")
+        custom.set(.network, on: .menu, visible: true)
+        try expect(custom.showNetworkMenu && custom.choice(.network, on: .menu) == nil,
+                   "Re-enabling the menu restores the default preference")
         try expect(owner.shows(.network, on: .sidebar) && owner.shows(.handoffs, on: .overview),
                    "Existing servers and handoffs disappeared")
         prefs.set(.network, on: .sidebar, visible: false)

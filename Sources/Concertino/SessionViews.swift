@@ -688,7 +688,7 @@ private struct PairPicker: View {
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)
                         .accessibilityAddTraits(linked ? .isSelected : [])
-                }.listStyle(.inset)
+                }.listStyle(.inset).compactScroller()
             }
             HStack {
                 Spacer()

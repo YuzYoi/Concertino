@@ -275,7 +275,7 @@ private struct VPSTestHistory: View {
             .padding(.horizontal, horizontalInset)
             ViewThatFits(in: .vertical) {
                 readings.fixedSize(horizontal: false, vertical: true)
-                ScrollView { readings }
+                DetailScrollView { readings }
             }.frame(maxHeight: 395, alignment: .top)
         }
         .padding(.vertical, 16).frame(width: 426).fixedSize(horizontal: false, vertical: true)

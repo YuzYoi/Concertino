@@ -21,7 +21,7 @@ You can browse local history offline. For live quotas, sign in to the correspond
 
 ### Overview
 
-Choose what appears in the sidebar and on Overview separately in **Settings → Layout**. Concertino detects local Codex and Antigravity records. You can use either agent on its own, show just the network tools, or turn off individual scans in **Data sources**.
+In **Settings → Layout**, each section appears once. Click a row to choose where it appears. You can show the same section in both the sidebar and Overview, or hide it. Concertino detects local Codex and Antigravity records. You can use either agent on its own, show just the network tools, or turn off individual scans in **Data sources**.
 
 See token usage for today and the last seven days. Switch between daily, weekly, and cumulative views. Expand Projects or Handoffs to see the full list.
 
@@ -31,7 +31,7 @@ Select the dollar amount to see the last 30 calendar days at API rates, includin
 
 Click the menu bar note to see each quota window (such as 5h or 7d), the percentage left, time until reset and available plan names. Select an agent for usage details.
 
-Use **Network** below the quotas to switch profiles, routing modes and nodes. The two menus open in place and preserve the names in your profile. Click the displayed latency to retest the selected node, or choose **Test all** from the node menu. Timeouts and other errors appear separately. **Auto-switch** monitors the selected group. System proxy and TUN have separate switches. Click the heading for the full page or click outside the panel to dismiss it. Hide this section in **Settings → Layout → Show Network in the menu bar**. Press **⌘,** to open Settings.
+Use **Network** below the quotas to switch profiles, routing modes and nodes. The two menus open in place and preserve the names in your profile. Click the displayed latency to retest the selected node, or choose **Test all** from the node menu. Timeouts and other errors appear separately. **Auto-switch** monitors the selected group. System proxy and TUN have separate switches. Click the heading for the full page or click outside the panel to dismiss it. Hide this section in **Settings → Layout → Network → Menu bar**. Press **⌘,** to open Settings.
 
 **Open** (⌘1) shows Overview. **Refresh** (⌘R) checks only the agents in the menu. **Quit** (⌘Q) exits Concertino.
 
@@ -94,7 +94,7 @@ Open **Network** below Insights. It opens on **Proxy**, with **IP** and **VPS** 
 - To reconnect after signing in, enable the background service and the system proxy, then save **Resume proxy on this network**. Concertino checks the network service and inactive endpoints recorded on quit. Turning off the system proxy cancels resumption. **Keep local port** lets apps that still use a migrated address reach the same core on this Mac without a second proxy client.
 - In **Rules**, search the active rule list or enter priority rules, one per line. Priority rules run first and survive subscription updates. Concertino tests new configurations before applying them.
 
-The **Network** card checks your public IPv4 address while Overview is open. Turn this lookup off separately in **Settings → Layout**. Open **IP** to inspect your exit and website response times. Filter the list to affected sites or select a site to inspect DNS, connection, TLS and first-byte timings. Concertino distinguishes a slow first request from persistent delays, an HTTP error or a connection failure. It suggests what to check next.
+The **Network** card checks your public IPv4 address while Overview is open. Turn this lookup off separately in **Settings → Layout → Network → Check exit IP on Overview**. Open **IP** to inspect your exit and website response times. Filter the list to affected sites or select a site to inspect DNS, connection, TLS and first-byte timings. Concertino distinguishes a slow first request from persistent delays, an HTTP error or a connection failure. It suggests what to check next.
 
 Two checks within 15 minutes on the same verified exit can show a trend. Concertino compares each site’s median follow-up time with its own previous result. It needs at least five comparable sites and a consistent shift across at least two thirds of them, beyond normal variation.
 
@@ -102,7 +102,9 @@ Two checks within 15 minutes on the same verified exit can show a trend. Concert
 
 Network issues and verified route changes appear on the Timeline. Repeated checks of the same problem on the same verified exit appear as one incident. Turn on **Settings → Data sources → Keep network events for 7 days** to retain up to 48 events across app launches. This local history stores times, categories and counts without addresses, site names, route names or app names. Turning it off clears these records. VPS test history is separate.
 
-Expand **Network diagnostics** under **Proxy** to see which apps are using a route. Choose the source in **Settings → Data sources**. Automatic detection uses Concertino’s running core first and can fall back to a local Clash Verge instance. You can also select a local Mihomo Unix socket. **System only** skips app traffic queries.
+Expand **Network diagnostics** under **Proxy** to see which apps are using a route. Open **Connections** to search active proxy and direct connections by app, host, IP, outbound or rule. Each row shows the destination, app when known, route, transport, matched rule and duration. Pause updates to inspect the list without interrupting traffic. Concertino keeps these details in memory while the list is open and excludes them from network history.
+
+Choose the source in **Settings → Data sources**. Automatic detection uses Concertino’s running core first and can fall back to a local Clash Verge instance. You can also select a local Mihomo Unix socket. **System only** skips app traffic queries.
 
 **Compare routes** compares routes on the selected site and a reference site. With automatic switching off, applying a faster route requires confirmation.
 

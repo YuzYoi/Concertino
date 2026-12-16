@@ -501,7 +501,7 @@ struct LibraryView: View {
                 LibrarySearchField(label: "Search all projects and sessions", prompt: "Search", text: $searching, focused: $searchFocus)
                     .padding(.horizontal, 11).padding(.bottom, 10)
             }
-            ScrollView {
+            DetailScrollView {
                 LazyVStack(alignment: .leading, spacing: 3) {
                     if query.isEmpty {
                         RailButton(icon: .symbol(UsageOverview.symbol), connected: showActiveHandoff,
@@ -668,7 +668,7 @@ struct LibraryView: View {
                     .font(.callout).foregroundStyle(.secondary)
                     .padding(.horizontal, 8).padding(.vertical, 6)
             } else {
-                ScrollView {
+                DetailScrollView {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(store.library.projects) { project in
                             let connected = store.isProjectConnected(project.path)
