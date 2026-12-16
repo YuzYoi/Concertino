@@ -43,7 +43,19 @@ struct TunnelBridge: Equatable, Sendable {
                                    "port": port, "udp": true, "interface-name": "lo0"]
         let dns: [String: Any] = ["enable": true, "enhanced-mode": "fake-ip",
                                   "nameserver": ["127.0.0.1:\(dnsPort)"]]
+        // macOS may already have an address cached when TUN starts. Preserve the
+        // requested host in the SOCKS handoff for public TLS/QUIC connections that
+        // arrived with only an IP. Do not reinterpret LAN or link-local endpoints.
+        let securePorts = ["ports": [443, 8443]]
+        let sniffer: [String: Any] = [
+            "enable": true, "parse-pure-ip": true, "force-dns-mapping": false, "override-destination": true,
+            "sniff": ["TLS": securePorts, "QUIC": securePorts],
+            "skip-dst-address": ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
+                                 "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4",
+                                 "::/128", "::1/128", "fc00::/7", "fe80::/10", "ff00::/8"]
+        ]
         let config: [String: Any] = ["mode": "rule", "tun": tun, "ipv6": true, "dns": dns, "log-level": "silent",
+                                     "sniffer": sniffer,
                                      "proxies": [peer], "rules": ["MATCH,Local"], "allow-lan": false]
         return try JSONSerialization.data(withJSONObject: config, options: [.sortedKeys, .withoutEscapingSlashes])
     }

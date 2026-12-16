@@ -14,6 +14,7 @@ import Darwin
         let files = MihomoFiles(root: folder)
         defer { try? FileManager.default.removeItem(at: folder) }
         try profiles()
+        try menuNodeTitles()
         try usage()
         try hiddenGroups(files)
         try system()
@@ -46,6 +47,17 @@ import Darwin
             ] as [String: Any]
         }
         return try ProxyProfile(imported: JSONSerialization.data(withJSONObject: value), name: name)
+    }
+
+    private static func menuNodeTitles() throws {
+        let japanese = MenuNodeTitle("日本 | AnyTLS")
+        let mixed = MenuNodeTitle("Tokyo 01｜VLESS")
+        try expect(japanese.name == "日本" && japanese.transport == "AnyTLS" && japanese.label == "日本  AnyTLS" &&
+                   mixed.name == "Tokyo 01" && mixed.transport == "VLESS", "Separate transport from the node title")
+        for raw in ["A | B", "Tokyo | 01 | VLESS", "Hong Kong · 02", "日本 |", " | AnyTLS", " | ", ""] {
+            let title = MenuNodeTitle(raw)
+            try expect(title.name == raw && title.transport == nil, "Keep ambiguous or custom names verbatim")
+        }
     }
 
     private static func profiles() throws {
@@ -298,6 +310,14 @@ import Darwin
             root?["external-controller-unix"] == nil && root?["mixed-port"] == nil &&
             peer?["server"] as? String == "127.0.0.1" && peer?["port"] as? Int == 17897 &&
             root?["rules"] as? [String] == ["MATCH,Local"], "Keep remote credentials out of the privileged relay")
+        let sniffer = root?["sniffer"] as? [String: Any]
+        let protocols = sniffer?["sniff"] as? [String: [String: [Int]]]
+        let local = sniffer?["skip-dst-address"] as? [String] ?? []
+        try expect(sniffer?["enable"] as? Bool == true && sniffer?["parse-pure-ip"] as? Bool == true &&
+            sniffer?["override-destination"] as? Bool == true && sniffer?["force-dns-mapping"] as? Bool == false &&
+            protocols?["TLS"]?["ports"] == [443, 8443] && protocols?["QUIC"]?["ports"] == [443, 8443] &&
+            protocols?.count == 2 && local.contains("192.168.0.0/16") && local.contains("fc00::/7") &&
+            user?["sniffer"] == nil, "Recover public TLS hostnames only in the tunnel without altering the main profile")
         let script = try bridge.command(binary: files.binary, enginePID: 1234)
         try expect(MihomoFiles.allowed.allSatisfy { script.contains($0) } && !script.contains("example.org"),
                    "Verify the private copy of the executable before any privileged use")
@@ -407,18 +427,33 @@ import Darwin
                 try expect(size.width == width && size.height > 180 && size.height < 500,
                            "Keep the proxy controls and two nodes compact at width \(width) in \(language)")
             }
-            let screens: [MenuNetworkCard.Screen] = [.controls, .profiles, .groups, .nodes,
-                                                     .confirm(.system), .confirm(.tun)]
+            let screens: [MenuNetworkCard.Screen] = [.controls, .confirm(.system), .confirm(.tun)]
             for screen in screens {
                 let body = MenuNetworkCard(proxy: proxy, lang: language, command: { _ in }, screen: screen)
                 let size = NSHostingView(rootView: body.frame(width: MenuQuotaGroup.width)).fittingSize
-                let expanded = screen == .nodes || screen == .groups
-                try expect(size.width == MenuQuotaGroup.width && size.height == body.height &&
-                           (expanded ? size.height > card.frame.height && size.height <= card.frame.height + 186 :
-                                       size.height == card.frame.height),
-                           "Only the node drop-down can expand the inline controls in \(language)")
+                try expect(size.width == MenuQuotaGroup.width && size.height == body.height && size.height == card.frame.height,
+                           "Keep all network controls at a fixed height in \(language)")
+                if screen == .controls {
+                    let nodes = body.nodeMenu(group)
+                    let profiles = body.profileMenu(first)
+                    try expect(nodes.title == language.text("Node") && nodes.items.last?.title == language.text("Test all") &&
+                        nodes.items.first?.submenu?.items.map(\.title) == proxy.selectors.map(\.name) &&
+                        nodes.items.filter { $0.state == .on }.map(\.title) == ["Alpha"] &&
+                        profiles.items.map(\.title) == ["One", "Two"] && profiles.items.first?.state == .on,
+                        "Use native popups with checkmarks, grouping and a localized latency action")
+                }
             }
         }
+        let choices = card.rootView.nodeMenu(group)
+        guard let index = choices.items.firstIndex(where: { $0.title == "Beta" }) else {
+            throw AppCheckFailure("Missing node action")
+        }
+        try expect(choices.items[index].badge?.stringValue == "—", "An untested node does not imply a test failure")
+        choices.performActionForItem(at: index)
+        for _ in 0..<100 where proxy.busy { try await Task.sleep(for: .milliseconds(10)) }
+        try expect(try files.load().current?.selected[group.name] == "Beta" && !proxy.active &&
+                   card.rootView.nodeMenu(group).items.first(where: { $0.state == .on })?.title == "Beta",
+                   "The pull-down commits the original node and moves the checkmark without changing system settings")
         await proxy.edit(first.id, name: "Renamed", subscription: first.subscription, interval: 360, keepRules: true)?.value
         try expect(proxy.current?.quota == first.quota && proxy.current?.quotaUpdated == first.updated,
                    "Renaming a profile preserves its balance")

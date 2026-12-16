@@ -31,7 +31,7 @@ Select the dollar amount to see the last 30 calendar days at API rates, includin
 
 Click the menu bar note to see each quota window (such as 5h or 7d), the percentage left, time until reset and available plan names. Select an agent for usage details.
 
-Use **Network** below the quotas to select a profile, change routing mode, switch nodes and control the system proxy and TUN. Click the current node to see alternatives and their latency. **Test all** checks every node in the profile. Timeouts and other errors appear separately. Click the heading to open the full page. Hide this section independently in **Settings → Layout → Show Network in the menu bar**. Press **⌘,** to open Settings.
+Use **Network** below the quotas to select a profile, change routing mode, switch nodes and control the system proxy and TUN. The profile and node menus open below their labels. Each node shows its most recent latency when available. Click the current latency to retest that node. **Test all** checks every node in the profile. Timeouts and other errors appear separately. Click the heading to open the full page. Hide this section independently in **Settings → Layout → Show Network in the menu bar**. Press **⌘,** to open Settings.
 
 **Open** (⌘1) shows Overview. **Refresh** (⌘R) checks only the agents in the menu. **Quit** (⌘Q) exits Concertino.
 

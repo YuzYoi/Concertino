@@ -317,6 +317,22 @@ struct ChartModeButton: View {
     }
 }
 
+/// Compact labels and indicators keep their full hit area without drawing
+/// a second background against the edges of the text.
+struct TextActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @ViewState private var hovering = false
+    var color: Color = .primary
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .foregroundStyle(enabled && hovering ? Color.accentColor : color)
+            .opacity(configuration.isPressed ? 0.58 : 1)
+            .onHover { hovering = $0 }
+    }
+}
+
 /// Text actions share the same resting, hover and pressed treatment throughout the app.
 struct InlineActionStyle: ButtonStyle {
     enum Appearance { case plain, tinted, primary }

@@ -99,7 +99,7 @@ struct ProxyDashboard: View {
                                 Image(systemName: "chevron.down").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
                             }
                         }
-                        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                        .menuStyle(.button).buttonStyle(TextActionStyle()).menuIndicator(.hidden)
                         .accessibilityLabel(lang.text("Profiles")).accessibilityValue(profile.name)
                         .help(profile.name).disabled(proxy.locked)
                         if let quota = profile.quota, quota.reported {
@@ -185,7 +185,7 @@ struct ProxyDashboard: View {
                     .lineLimit(1).minimumScaleFactor(0.86)
             }
             Toggle(lang.text(key), isOn: Binding(get: { enabled }, set: action))
-                .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                .toggleStyle(NetworkSwitchStyle()).labelsHidden().controlSize(.small)
                 .accessibilityLabel(lang.text(key)).disabled(proxy.locked)
         }
         .frame(height: 32)
@@ -317,7 +317,7 @@ private struct ProxyNodes: View {
             }
             .frame(minHeight: 38).contentShape(Rectangle())
         }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        .menuStyle(.button).buttonStyle(TextActionStyle()).menuIndicator(.hidden)
         .disabled(proxy.locked)
     }
 
@@ -339,8 +339,9 @@ private struct ProxyNodes: View {
                         Text(verbatim: group.name).lineLimit(1).truncationMode(.middle)
                         Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
                     }
+                    .padding(.horizontal, 7).frame(minHeight: 26)
                 }
-                .menuStyle(.button).buttonStyle(InlineActionStyle(inset: 7)).menuIndicator(.hidden)
+                .menuStyle(.button).buttonStyle(TextActionStyle()).menuIndicator(.hidden)
                 .accessibilityLabel(lang.text("Policy group")).accessibilityValue(group.name)
             }
             if proxy.testing {
@@ -384,16 +385,62 @@ private struct ProxyNodes: View {
             .buttonStyle(.plain).help(name).disabled(proxy.locked || group == nil)
             .accessibilityAddTraits(selected ? [.isSelected] : [])
             Button { proxy.testNodes(only: name) } label: {
-                if let delay = proxy.delays[name] {
-                    NodeLatency(result: delay, lang: lang)
-                } else {
-                    Image(systemName: proxy.pendingTests.contains(name) ? "ellipsis" : "waveform.path.ecg")
-                        .font(.system(size: 13)).foregroundStyle(.secondary)
+                Group {
+                    if let delay = proxy.delays[name] {
+                        NodeLatency(result: delay, lang: lang)
+                    } else {
+                        Image(systemName: proxy.pendingTests.contains(name) ? "ellipsis" : "waveform.path.ecg")
+                            .font(.system(size: 13)).foregroundStyle(.secondary)
+                    }
                 }
+                .padding(.horizontal, 4).frame(minWidth: 28, minHeight: 26)
             }
-            .buttonStyle(InlineActionStyle(inset: 4))
+            .buttonStyle(TextActionStyle())
             .disabled(proxy.locked || proxy.testing || (proxy.ownsSystemProxy && !proxy.running))
             .help(lang.text("Test latency")).accessibilityLabel(lang.text("Test latency") + " · " + name)
+        }
+    }
+}
+
+/// NSSwitch loses its on color in a non-key menu window. Use the same
+/// indicator in both Network surfaces while keeping native Toggle semantics.
+struct NetworkSwitchStyle: ToggleStyle {
+    @Environment(\.controlSize) private var size
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func makeBody(configuration: Configuration) -> some View {
+        let mini = size == .mini
+        let on = configuration.isOn
+        return Button { configuration.isOn.toggle() } label: {
+            Capsule()
+                .fill(on ? Color(nsColor: .systemGreen) : Color.primary.opacity(contrast == .increased ? 0.38 : 0.16))
+                .frame(width: mini ? 36 : 40, height: mini ? 17 : 20)
+                .overlay(alignment: on ? .trailing : .leading) {
+                    Capsule().fill(.white)
+                        .frame(width: mini ? 19 : 21)
+                        .shadow(color: .black.opacity(0.18), radius: 1, y: 0.5)
+                        .padding(2)
+                }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: on)
+                .frame(minHeight: 26)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.65)
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.switch)
+        }
+    }
+}
+
+extension MihomoController.Delay {
+    func label(_ lang: AppLanguage) -> String {
+        switch self {
+        case .milliseconds(let ms): return "\(ms) ms"
+        case .timeout: return lang.text("Timeout")
+        case .error: return lang.text("Error")
         }
     }
 }
@@ -408,7 +455,7 @@ struct NodeLatency: View {
             switch result {
             case .milliseconds(let ms):
                 if compact {
-                    Text(verbatim: "\(ms)ms")
+                    Text(verbatim: result.label(lang))
                         .foregroundStyle(ms > 300 ? AppPalette.amber : Color.secondary)
                 } else {
                     HStack(spacing: 5) {
@@ -417,9 +464,9 @@ struct NodeLatency: View {
                     }
                 }
             case .timeout:
-                Text(lang.text("Timeout")).foregroundStyle(AppPalette.amber)
+                Text(verbatim: result.label(lang)).foregroundStyle(AppPalette.amber)
             case .error:
-                Text(lang.text("Error")).foregroundStyle(AppPalette.coral)
+                Text(verbatim: result.label(lang)).foregroundStyle(AppPalette.coral)
             }
         }
         .font((compact ? Font.system(size: 11.5) : .callout).monospacedDigit())

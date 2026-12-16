@@ -215,9 +215,10 @@ struct MenuFooter: View {
             Spacer(minLength: 8)
             refreshButton
             Divider().frame(height: 13)
-            command("Quit", icon: "power", shortcut: "⌘Q", action: quit).foregroundStyle(.secondary)
+            command("Quit", icon: "power", shortcut: "⌘Q", action: quit)
+                .buttonStyle(TextActionStyle(color: .secondary))
         }
-        .buttonStyle(DetailRowStyle())
+        .buttonStyle(TextActionStyle())
         .font(.system(size: 12.5))
         .padding(.horizontal, 6)
         .frame(height: height)

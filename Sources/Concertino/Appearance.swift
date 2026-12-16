@@ -180,6 +180,7 @@ struct DetailPageTabs<Mode: Hashable>: View {
 }
 
 struct SettingsModePicker<Mode: Hashable>: View {
+    @Environment(\.controlSize) private var controlSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var direction
     @Environment(\.displayScale) private var scale
@@ -189,12 +190,13 @@ struct SettingsModePicker<Mode: Hashable>: View {
     let symbol: ((Mode) -> String)?
     let title: (Mode) -> String
     @FocusState private var focused: Mode?
+    private var mini: Bool { controlSize == .mini && symbol == nil }
 
     var body: some View {
         options
             .background { selectionTrack }
-            .padding(3)
-            .frame(width: symbol == nil ? nil : 106, height: 32)
+            .padding(mini ? 2 : 3)
+            .frame(width: symbol == nil ? nil : 106, height: mini ? 23 : 32)
             .background(Color.primary.opacity(0.08), in: Capsule())
             .accessibilityElement(children: .contain)
             .accessibilityLabel(label)
@@ -212,8 +214,10 @@ struct SettingsModePicker<Mode: Hashable>: View {
                         if let symbol {
                             Image(systemName: symbol(mode)).font(.system(size: 14))
                         } else {
-                            Text(name).font(.body.weight(selection == mode ? .medium : .regular))
-                                .lineLimit(1)
+                            Text(name)
+                                .font((mini ? Font.system(size: 11.5) : .body).weight(selection == mode ? .medium : .regular))
+                                .lineLimit(1).minimumScaleFactor(mini ? 0.8 : 1)
+                                .padding(.horizontal, mini ? 3 : 0)
                         }
                     }
                     .foregroundStyle(selection == mode ? Color.primary : .secondary)
