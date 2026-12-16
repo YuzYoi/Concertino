@@ -129,6 +129,14 @@ struct MihomoFiles: Sendable {
         } catch { throw ProxyFailure.binary }
     }
 
+    static func canMigrate(from source: URL = Self.verge) -> Bool {
+        ["profiles.yaml", "clash-verge.yaml"].allSatisfy { name in
+            var info = stat()
+            return lstat(source.appendingPathComponent(name).path, &info) == 0 &&
+                info.st_mode & S_IFMT == S_IFREG && info.st_uid == getuid() && info.st_size > 0
+        }
+    }
+
     func seedGeoData(from source: URL = Self.verge) throws {
         for filename in ["Country.mmdb", "geoip.dat", "geosite.dat", "ASN.mmdb"] {
             let target = root.appendingPathComponent(filename)

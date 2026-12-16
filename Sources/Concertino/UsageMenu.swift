@@ -3,7 +3,7 @@ import SwiftUI
 import ConcertinoCore
 
 @MainActor
-final class UsageMenu: NSObject {
+final class UsageMenu: NSObject, NSPopoverDelegate {
     private enum Command {
         case profile(Agent), network(NetworkCommand), settings, overview, quit
     }
@@ -15,6 +15,8 @@ final class UsageMenu: NSObject {
     private let quit: @MainActor () -> Void
     private var trackingMenu: NSMenu?
     private var pendingCommand: Command?
+    private(set) var popover: NSPopover?
+    private weak var source: NSStatusBarButton?
 
     init(store: AppStore, network: NetworkProxy? = nil, canNavigate: @escaping () -> Bool = { true },
          quit: @escaping @MainActor () -> Void = { NSApp.terminate(nil) },
@@ -40,10 +42,20 @@ final class UsageMenu: NSObject {
         return NSPoint(x: rightToLeft ? left + menuWidth : left, y: button.minY - 1)
     }
 
+    var usesControlsPopover: Bool { store.workspace.showNetworkMenu && network?.current != nil }
+
     @objc func present(_ button: NSStatusBarButton) {
+        if let popover { popover.performClose(button); return }
         guard trackingMenu == nil, let window = button.window, let screen = window.screen else { return }
         let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
         let menu = makeMenu()
+        if usesControlsPopover {
+            source = button
+            button.highlight(true)
+            store.refreshMenuIfNeeded()
+            showControls(menu, from: button)
+            return
+        }
         let point = Self.anchor(button: frame, menuWidth: menu.size.width, screen: screen.visibleFrame,
                                 rightToLeft: NSApp.userInterfaceLayoutDirection == .rightToLeft)
         track(menu) {
@@ -55,12 +67,54 @@ final class UsageMenu: NSObject {
         }
     }
 
+    // NSMenu refuses a second popUp while it is tracking. Host the same
+    // quota rows, controls and footer in a transient popover so that the
+    // profile and node menus can track normally, including keyboard input.
+    func showControls(_ menu: NSMenu, from anchor: NSView) {
+        guard trackingMenu == nil, anchor.window != nil else { return }
+        let controller = NSViewController()
+        let content = UsageMenuContent(menu: menu)
+        controller.view = content
+        let panel = NSPopover()
+        panel.animates = false
+        panel.behavior = .transient
+        panel.contentViewController = controller
+        panel.delegate = self
+        trackingMenu = menu
+        popover = panel
+        panel.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+        if !panel.isShown { closeControls(panel) }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        if let panel = notification.object as? NSPopover { closeControls(panel) }
+    }
+
+    private func closeControls(_ panel: NSPopover) {
+        guard panel === popover else { return }
+        panel.delegate = nil
+        popover = nil
+        source?.highlight(false)
+        source = nil
+        trackingMenu?.removeAllItems()
+        finishTracking()
+    }
+
+    private func resizeControls() {
+        guard let panel = popover, let content = panel.contentViewController?.view as? UsageMenuContent else { return }
+        panel.contentSize = content.arrange()
+    }
+
     // cancelTracking() requests dismissal. Only change the frontmost app or
     // terminate after popUp has actually returned and the button is unlit.
     func track(_ menu: NSMenu, _ body: () -> Void) {
         guard trackingMenu == nil else { return }
         trackingMenu = menu
         body()
+        finishTracking()
+    }
+
+    private func finishTracking() {
         trackingMenu = nil
         if let command = pendingCommand {
             pendingCommand = nil
@@ -72,7 +126,8 @@ final class UsageMenu: NSObject {
         if let trackingMenu {
             guard pendingCommand == nil else { return }
             pendingCommand = command
-            trackingMenu.cancelTracking()
+            if let popover { popover.close() }
+            else { trackingMenu.cancelTracking() }
             return
         }
         switch command {
@@ -105,12 +160,13 @@ final class UsageMenu: NSObject {
             let item = NSMenuItem(title: agent.name, action: #selector(openAgent(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = agent.rawValue
-            let content = LiveMenuGroup(store: store, agent: agent, modelColumn: agents.contains(.antigravity), update: { [weak item] data in
+            let content = LiveMenuGroup(store: store, agent: agent, modelColumn: agents.contains(.antigravity), update: { [weak self, weak item] data in
                 guard let item, let view = item.view else { return }
                 item.setAccessibilityLabel(data.accessibleSummary)
                 if view.frame.height != data.height {
                     view.setFrameSize(NSSize(width: view.frame.width, height: data.height))
                     item.menu?.itemChanged(item)
+                    self?.resizeControls()
                 }
             }) { [weak self] in
                 self?.perform(.profile(agent))
@@ -160,10 +216,11 @@ final class UsageMenu: NSObject {
 
     private func networkItem(_ proxy: NetworkProxy) -> NSMenuItem {
         let item = NSMenuItem(title: store.language.text("Network"), action: nil, keyEquivalent: "")
-        let card = MenuNetworkCard(proxy: proxy, lang: store.language, resize: { [weak item] height in
+        let card = MenuNetworkCard(proxy: proxy, lang: store.language, resize: { [weak self, weak item] height in
             guard let item, let view = item.view, view.frame.height != height else { return }
             view.setFrameSize(NSSize(width: view.frame.width, height: height))
             item.menu?.itemChanged(item)
+            self?.resizeControls()
         }) { [weak self] command in
             self?.perform(.network(command))
         }
@@ -184,6 +241,59 @@ final class UsageMenu: NSObject {
     @objc private func quitApplication() { perform(.quit) }
     @objc private func refresh(_ item: NSMenuItem) {
         if let agents = item.representedObject as? [Agent] { store.refreshMenuQuotas(agents) }
+    }
+}
+
+/// The menu remains the single source for row sizing, commands and
+/// shortcuts. The popover uses its hosted views without starting tracking.
+final class UsageMenuContent: NSView {
+    private let commands: NSMenu
+    private var rows: [NSView] = []
+    override var isFlipped: Bool { true }
+
+    init(menu: NSMenu) {
+        commands = menu
+        super.init(frame: NSRect(x: 0, y: 0, width: MenuQuotaGroup.width, height: 1))
+        for item in menu.items where !item.isHidden {
+            let row: NSView
+            if item.isSeparatorItem {
+                let line = NSBox()
+                line.boxType = .separator
+                row = line
+            } else if let view = item.view {
+                // NSMenuItem keeps its own view's origin at zero, including
+                // while inactive. Position the container, not the item view.
+                row = NSView(frame: view.bounds)
+                row.addSubview(view)
+            } else { continue }
+            rows.append(row)
+            addSubview(row)
+        }
+        setFrameSize(arrange())
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func arrange() -> NSSize {
+        let width = MenuQuotaGroup.width
+        var y: CGFloat = 6
+        for row in rows {
+            if row is NSBox {
+                let inset = MenuQuotaGroup.inset
+                row.frame = NSRect(x: inset, y: y + 4, width: width - 2 * inset, height: 1)
+                y += 9
+            } else {
+                let height = row.subviews.first?.frame.height ?? row.frame.height
+                row.frame = NSRect(x: 0, y: y, width: width, height: height)
+                y += height
+            }
+        }
+        return NSSize(width: width, height: y + 6)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        commands.performKeyEquivalent(with: event) || super.performKeyEquivalent(with: event)
     }
 }
 

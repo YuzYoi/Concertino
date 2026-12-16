@@ -745,7 +745,7 @@
 "Import active Clash Verge profile?" = "Import active Clash Verge profile?";
 "Import" = "Import";
 "Copy the active nodes, rules and subscription to this Mac. Clash Verge stays in control." = "Copy the active nodes, rules and subscription to this Mac. Clash Verge stays in control.";
-"Use + to add a subscription, a YAML file or the active Clash Verge profile." = "Use + to add a subscription, a YAML file or the active Clash Verge profile.";
+"Use + to add a subscription or import a YAML file." = "Use + to add a subscription or import a YAML file.";
 "%@ nodes" = "%@ nodes";
 "%@ rules" = "%@ rules";
 "Expires %@" = "Expires %@";

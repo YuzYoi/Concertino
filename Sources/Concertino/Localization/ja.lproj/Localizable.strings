@@ -745,7 +745,7 @@
 "Import active Clash Verge profile?" = "使用中の Clash Verge プロファイルを読み込みますか？";
 "Import" = "読み込む";
 "Copy the active nodes, rules and subscription to this Mac. Clash Verge stays in control." = "使用中のノード、ルール、サブスクリプションをこの Mac にコピーします。引き続き Clash Verge が通信を管理します。";
-"Use + to add a subscription, a YAML file or the active Clash Verge profile." = "「+」からサブスクリプション、YAML ファイル、使用中の Clash Verge プロファイルを追加します。";
+"Use + to add a subscription or import a YAML file." = "「+」からサブスクリプションを追加するか、YAML ファイルを読み込んでください。";
 "%@ nodes" = "ノード %@ 件";
 "%@ rules" = "ルール %@ 件";
 "Expires %@" = "有効期限 %@";

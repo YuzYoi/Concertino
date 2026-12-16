@@ -358,6 +358,12 @@ import Darwin
         func makeProxy() -> NetworkProxy {
             NetworkProxy(files: files, script: files.root, advisor: advisor, changed: { _ in })
         }
+        let source = files.root.appendingPathComponent("migration")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        try Data("items: []".utf8).write(to: source.appendingPathComponent("profiles.yaml"))
+        try expect(!MihomoFiles.canMigrate(from: source), "Do not offer migration without a generated profile")
+        try Data("mode: rule".utf8).write(to: source.appendingPathComponent("clash-verge.yaml"))
+        try expect(MihomoFiles.canMigrate(from: source), "Recognize an available migration source")
         let empty = makeProxy()
         try expect(empty.library.startOnLaunch && empty.launchIfRequested() == nil && !empty.active && empty.current == nil &&
             MenuNetworkCard(proxy: empty, lang: .english, command: { _ in }).height == 65, "Compact first-run menu")
@@ -405,6 +411,13 @@ import Darwin
               visible[4].view is NSHostingView<MenuFooter> else { throw AppCheckFailure("Missing in-menu controls") }
         try expect(card.frame.width == MenuQuotaGroup.width && card.frame.height == card.rootView.height &&
                    visible[2].submenu == nil, "Network is an in-place panel between quotas and the footer")
+        try expect(menu.usesControlsPopover, "Avoid presenting a second NSMenu while the status menu is tracking")
+        let content = UsageMenuContent(menu: popup)
+        let rows = content.subviews.map(\.frame)
+        let separated = zip(rows, rows.dropFirst()).allSatisfy { $0.maxY <= $1.minY }
+        try expect(rows.count == 5 && separated && rows[2].height == card.frame.height &&
+                   rows.last!.maxY <= content.bounds.height && card.superview?.frame == rows[2],
+                   "A separate popover row keeps the footer from intercepting profile and node clicks")
         store.networkTab = .vps
         menu.track(popup) {
             card.rootView.command(.open(.proxy))
@@ -463,7 +476,7 @@ import Darwin
                    "A new subscription address cannot inherit another account's balance")
         store.workspace.showNetworkMenu = false
         let remaining = menu.makeMenu().items.filter { !$0.isHidden }
-        try expect(remaining.count == 3 && remaining[2].view is NSHostingView<MenuFooter> &&
+        try expect(!menu.usesControlsPopover && remaining.count == 3 && remaining[2].view is NSHostingView<MenuFooter> &&
                    !WorkspacePreferences.load(from: defaults).showNetworkMenu && store.route == .network,
                    "Hide just the menu panel, retain quota actions, sidebar and preferences")
         try expect(chmod(files.library.path, 0o644) == 0 && (try? files.load()) == nil,

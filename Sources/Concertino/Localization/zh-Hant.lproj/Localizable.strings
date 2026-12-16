@@ -745,7 +745,7 @@
 "Import active Clash Verge profile?" = "要匯入 Clash Verge 目前的設定檔嗎？";
 "Import" = "匯入";
 "Copy the active nodes, rules and subscription to this Mac. Clash Verge stays in control." = "將目前節點、規則和訂閱複製到這部 Mac，仍由 Clash Verge 管理代理。";
-"Use + to add a subscription, a YAML file or the active Clash Verge profile." = "按一下「+」加入訂閱、YAML 檔案或 Clash Verge 目前的設定檔。";
+"Use + to add a subscription or import a YAML file." = "按一下「+」加入訂閱或匯入 YAML 檔案。";
 "%@ nodes" = "%@ 個節點";
 "%@ rules" = "%@ 條規則";
 "Expires %@" = "%@ 到期";
