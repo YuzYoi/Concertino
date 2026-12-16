@@ -238,6 +238,8 @@ import ConcertinoCore
             guard let hash = await Task.detached(operation: { MihomoFiles.fingerprint(files.binary) }).value else {
                 throw ProxyFailure.binary
             }
+            // A stale confirmation must never download or restart a same-version build.
+            if update, MihomoUpdate.resolve(fingerprint: hash) != .upgrade { throw ProxyFailure.changed }
             let candidate = update ? MihomoFiles(root: files.root.appendingPathComponent(UUID().uuidString, isDirectory: true)) : nil
             defer {
                 self.preparingUpdate = false

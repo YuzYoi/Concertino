@@ -736,7 +736,6 @@
 "Use different ports between 1024 and 65535." = "Use different ports between 1024 and 65535.";
 "Revert changes" = "Revert changes";
 "Additional local port" = "Additional local port";
-"Core version" = "Core version";
 "Mihomo settings" = "Mihomo settings";
 "HTTP and SOCKS port" = "HTTP and SOCKS port";
 "System proxy and TUN stay off until you enable them." = "System proxy and TUN stay off until you enable them.";
@@ -830,9 +829,13 @@
 "Auto-switch" = "Auto-switch";
 "Use Automatic for app traffic in Data sources." = "Use Automatic for app traffic in Data sources.";
 "Verifying update…" = "Verifying update…";
-"Mihomo v%@ is available. Tested versions come with Concertino." = "Mihomo v%@ is available. Tested versions come with Concertino.";
-"Install official build %@" = "Install official build %@";
-"Install and restart" = "Install and restart";
+"You have the latest Mihomo version supported by this Concertino release." = "You have the latest Mihomo version supported by this Concertino release.";
+"Mihomo v%@ is not yet supported by this Concertino release." = "Mihomo v%@ is not yet supported by this Concertino release.";
+"Start Mihomo to update to %@." = "Start Mihomo to update to %@.";
+"Installed version is newer than the supported version (%@)." = "Installed version is newer than the supported version (%@).";
+"No verified Mihomo core is installed." = "No verified Mihomo core is installed.";
+"Update to %@" = "Update to %@";
+"Update and restart" = "Update and restart";
 "Concertino will test the new core before restarting. Connections may pause briefly. If verification fails, the current core will be restored." = "Concertino will test the new core before restarting. Connections may pause briefly. If verification fails, the current core will be restored.";
 "The new core failed verification. The previous core is running." = "The new core failed verification. The previous core is running.";
 "The new core could not reach the test sites. Your running core is unchanged." = "The new core could not reach the test sites. Your running core is unchanged.";

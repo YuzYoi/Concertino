@@ -736,7 +736,6 @@
 "Use different ports between 1024 and 65535." = "1024〜65535 の範囲で、異なるポートを指定してください。";
 "Revert changes" = "変更を取り消す";
 "Additional local port" = "追加のローカルポート";
-"Core version" = "コアのバージョン";
 "Mihomo settings" = "Mihomo 設定";
 "HTTP and SOCKS port" = "HTTP と SOCKS のポート";
 "System proxy and TUN stay off until you enable them." = "システムプロキシと TUN は手動で有効にするまでオフです。";
@@ -830,9 +829,13 @@
 "Auto-switch" = "自動切替";
 "Use Automatic for app traffic in Data sources." = "「データソース」で「アプリの通信」を「自動」にしてください。";
 "Verifying update…" = "アップデートを検証中…";
-"Mihomo v%@ is available. Tested versions come with Concertino." = "Mihomo v%@ が公開されています。検証が完了すると Concertino で利用できます。";
-"Install official build %@" = "公式版 %@ をインストール";
-"Install and restart" = "インストールして再起動";
+"You have the latest Mihomo version supported by this Concertino release." = "このバージョンの Concertino が対応する最新の Mihomo です。";
+"Mihomo v%@ is not yet supported by this Concertino release." = "このバージョンの Concertino は、Mihomo v%@ にまだ対応していません。";
+"Start Mihomo to update to %@." = "Mihomo を起動すると %@ にアップデートできます。";
+"Installed version is newer than the supported version (%@)." = "インストール済みのバージョンは対応バージョン（%@）より新しいものです。";
+"No verified Mihomo core is installed." = "検証済みの Mihomo コアが見つかりません。";
+"Update to %@" = "%@ にアップデート";
+"Update and restart" = "アップデートして再起動";
 "Concertino will test the new core before restarting. Connections may pause briefly. If verification fails, the current core will be restored." = "新しいコアをテストしてから再起動します。接続が一時的に途切れることがあります。検証に失敗した場合は元のコアに戻します。";
 "The new core failed verification. The previous core is running." = "新しいコアの検証に失敗したため、元のコアに戻しました。";
 "The new core could not reach the test sites. Your running core is unchanged." = "新しいコアがテストサイトに接続できませんでした。現在のコアを引き続き使用します。";

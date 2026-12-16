@@ -736,7 +736,6 @@
 "Use different ports between 1024 and 65535." = "請輸入 1024 到 65535 之間的連接埠號碼，兩者不可相同。";
 "Revert changes" = "還原變更";
 "Additional local port" = "額外的本機連接埠";
-"Core version" = "核心版本";
 "Mihomo settings" = "Mihomo 設定";
 "HTTP and SOCKS port" = "HTTP 和 SOCKS 連接埠";
 "System proxy and TUN stay off until you enable them." = "系統代理和 TUN 需手動開啟。";
@@ -830,9 +829,13 @@
 "Auto-switch" = "自動切換";
 "Use Automatic for app traffic in Data sources." = "請在「資料來源」中將「應用程式流量」設為「自動」。";
 "Verifying update…" = "正在驗證更新…";
-"Mihomo v%@ is available. Tested versions come with Concertino." = "Mihomo 已發佈 v%@。驗證通過後，Concertino 會提供這個版本。";
-"Install official build %@" = "安裝官方版 %@";
-"Install and restart" = "安裝並重新啟動";
+"You have the latest Mihomo version supported by this Concertino release." = "已是目前 Concertino 支援的最新核心。";
+"Mihomo v%@ is not yet supported by this Concertino release." = "Mihomo v%@ 已發佈，目前版本的 Concertino 尚未支援。";
+"Start Mihomo to update to %@." = "啟動 Mihomo 後即可更新至 %@。";
+"Installed version is newer than the supported version (%@)." = "已安裝的核心高於目前支援的版本 %@。";
+"No verified Mihomo core is installed." = "未偵測到通過驗證的 Mihomo 核心。";
+"Update to %@" = "更新至 %@";
+"Update and restart" = "更新並重新啟動";
 "Concertino will test the new core before restarting. Connections may pause briefly. If verification fails, the current core will be restored." = "Concertino 會先測試新核心。重新啟動時連線可能短暫中斷，驗證失敗會自動還原目前的核心。";
 "The new core failed verification. The previous core is running." = "新核心未通過驗證，已還原原本的核心。";
 "The new core could not reach the test sites. Your running core is unchanged." = "新核心無法連線到測試網站。目前的核心仍在執行。";

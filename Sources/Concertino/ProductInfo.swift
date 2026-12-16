@@ -62,14 +62,9 @@ struct ProductPanel: View {
                         }
                     }
                     if page == .mihomo, let preferences = store.proxySettings {
-                        ViewThatFits(in: .vertical) {
-                            ProxySettingsView(draft: preferences).fixedSize(horizontal: false, vertical: true)
-                            DetailScrollView {
-                                ProxySettingsView(draft: preferences).padding(.trailing, 12)
-                            }.padding(.trailing, -12)
-                        }
-                        .frame(maxHeight: max(0, limit - 86))
-                        .fixedSize(horizontal: false, vertical: true)
+                        ProxySettingsView(draft: preferences)
+                            .frame(maxHeight: max(0, limit - 86))
+                            .fixedSize(horizontal: false, vertical: true)
                     } else {
                         ProductInfoView(page: page, hasServers: hasServers)
                             .id(page == .updates ? store.updateRequest : 0)

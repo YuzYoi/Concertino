@@ -216,12 +216,56 @@ struct ProxySettingsView: View {
     @ViewState private var check: ReleaseCheck?
     @ViewState private var confirm = false
     private var proxy: NetworkProxy { draft.proxy }
+    private var update: MihomoUpdate? {
+        check.map { MihomoUpdate.resolve(fingerprint: installed, upstream: $0) }
+    }
     private var canInstall: Bool {
-        proxy.running && !proxy.tunEnabled && !proxy.locked && (!proxy.ownsSystemProxy || proxy.systemMatches) &&
+        update == .upgrade && proxy.running && !proxy.tunEnabled && !proxy.locked &&
+            (!proxy.ownsSystemProxy || proxy.systemMatches) &&
             !draft.edited && !draft.saving
     }
 
     var body: some View {
+        // A check can add enough text to require scrolling. Keep its state
+        // and tasks above both layouts so the result survives the transition.
+        ViewThatFits(in: .vertical) {
+            preferences.fixedSize(horizontal: false, vertical: true)
+            DetailScrollView { preferences.padding(.trailing, 12) }
+                .padding(.trailing, -12)
+        }
+        .disabled(draft.saving)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            draft.refreshItems()
+        }
+        .task(id: proxy.revision) {
+            check = nil
+            confirm = false
+            checking = false
+            await refreshInstalledCore()
+        }
+        .task(id: checking) {
+            guard checking else { return }
+            let result = await ReleaseCheck.checkMihomo()
+            guard !Task.isCancelled else { return }
+            await refreshInstalledCore()
+            guard !Task.isCancelled else { return }
+            check = result
+            checking = false
+        }
+        .confirmationDialog(lang.text("Update to %@", MihomoFiles.version), isPresented: $confirm,
+                            titleVisibility: .visible) {
+            Button(lang.text("Update and restart")) {
+                guard canInstall else { return }
+                store.closeProductPage()
+                proxy.restart(update: true)
+            }
+            Button(lang.text("Cancel"), role: .cancel) {}
+        } message: {
+            Text(lang.text("Concertino will test the new core before restarting. Connections may pause briefly. If verification fails, the current core will be restored."))
+        }
+    }
+
+    private var preferences: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let error = draft.error {
                 HStack(spacing: 8) {
@@ -248,10 +292,6 @@ struct ProxySettingsView: View {
                 ports
                 updates
             }
-        }
-        .disabled(draft.saving)
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            draft.refreshItems()
         }
     }
 
@@ -308,69 +348,53 @@ struct ProxySettingsView: View {
         }
     }
 
-    private var releaseMessage: String {
-        switch check {
-        case .available(let version):
-            return lang.text("Mihomo v%@ is available. Tested versions come with Concertino.", version)
+    private var releaseMessage: String? {
+        switch update {
         case .current:
-            return installed.flatMap { MihomoFiles.builds[$0] } == MihomoFiles.version ?
-                lang.text("You’re up to date!") : lang.text("Update available")
+            return lang.text("You have the latest Mihomo version supported by this Concertino release.")
+        case .upstreamOnly(let version):
+            return lang.text("Mihomo v%@ is not yet supported by this Concertino release.", version)
+        case .upgrade:
+            if proxy.tunEnabled { return lang.text("Turn off TUN before restarting Mihomo.") }
+            return proxy.running ? nil : lang.text("Start Mihomo to update to %@.", MihomoFiles.version)
+        case .newerInstalled:
+            return lang.text("Installed version is newer than the supported version (%@).", MihomoFiles.version)
+        case .unverified: return lang.text("No verified Mihomo core is installed.")
         case .rateLimited: return lang.text("GitHub rate limit reached. Try again later.")
-        case .noPublicRelease, .failed: return lang.text("Couldn’t check for updates")
-        case nil: return ""
+        case .failed: return lang.text("Couldn’t check for updates")
+        case nil: return nil
         }
     }
 
     private var updates: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Text(lang.text("Core version"))
-                if let installed, let version = MihomoFiles.builds[installed] {
-                    Text(verbatim: version).foregroundStyle(.secondary)
-                } else {
-                    Text(verbatim: "–").foregroundStyle(.secondary)
-                }
+                Text(verbatim: "Mihomo")
+                Text(verbatim: installed.flatMap { MihomoFiles.builds[$0] } ?? "–")
+                    .foregroundStyle(.secondary)
                 Spacer(minLength: 5)
-                Button(lang.text(checking ? "Checking…" : "Check for Updates")) {
-                    checking = true
-                    check = nil
-                    Task {
-                        check = await ReleaseCheck.checkMihomo()
-                        checking = false
+                if update == .upgrade && proxy.running && !proxy.tunEnabled {
+                    Button(lang.text("Update to %@", MihomoFiles.version)) { confirm = true }
+                        .disabled(!canInstall)
+                } else {
+                    Button(lang.text(checking ? "Checking…" : "Check for Updates")) {
+                        check = nil
+                        checking = true
                     }
+                    .disabled(checking || proxy.locked)
                 }
-                .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
-                .disabled(checking || proxy.locked)
             }
-            if check != nil {
+            .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
+            if let releaseMessage {
                 Text(verbatim: releaseMessage).font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if let installed, installed != MihomoFiles.official {
-                    if proxy.tunEnabled {
-                        Text(lang.text("Turn off TUN before restarting Mihomo.")).font(.callout)
-                    } else if proxy.running {
-                        Button(lang.text("Install official build %@", MihomoFiles.version)) { confirm = true }
-                            .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
-                            .disabled(!canInstall)
-                    }
-                }
             }
         }
-        .task(id: proxy.revision) {
-            let file = proxy.files.binary
-            let hash = await Task.detached(priority: .utility) { MihomoFiles.fingerprint(file) }.value
-            if !Task.isCancelled { installed = hash }
-        }
-        .confirmationDialog(lang.text("Install official build %@", MihomoFiles.version), isPresented: $confirm,
-                            titleVisibility: .visible) {
-            Button(lang.text("Install and restart")) {
-                guard canInstall else { return }
-                store.closeProductPage()
-                proxy.restart(update: true)
-            }
-            Button(lang.text("Cancel"), role: .cancel) {}
-        } message: {
-            Text(lang.text("Concertino will test the new core before restarting. Connections may pause briefly. If verification fails, the current core will be restored."))
-        }
+    }
+
+    private func refreshInstalledCore() async {
+        let file = proxy.files.binary
+        let hash = await Task.detached(priority: .utility) { MihomoFiles.fingerprint(file) }.value
+        if !Task.isCancelled { installed = hash }
     }
 }

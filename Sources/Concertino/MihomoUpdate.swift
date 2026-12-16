@@ -41,7 +41,8 @@ extension MihomoFiles {
     func beginUpdate(_ candidate: MihomoFiles, replacing hash: String) throws {
         try prepare()
         try candidate.prepare()
-        guard candidate.root.deletingLastPathComponent().standardizedFileURL.path == root.standardizedFileURL.path,
+        guard MihomoUpdate.resolve(fingerprint: hash) == .upgrade,
+              candidate.root.deletingLastPathComponent().standardizedFileURL.path == root.standardizedFileURL.path,
               Self.fingerprint(binary) == hash, Self.fingerprint(candidate.binary) == Self.official,
               access(candidate.binary.path, X_OK) == 0 else { throw ProxyFailure.binary }
         guard link(binary.path, pending.path) == 0 else { throw ProxyFailure.save }
