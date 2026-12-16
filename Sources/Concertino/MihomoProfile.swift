@@ -99,6 +99,8 @@ struct ProxyProfile: Codable, Equatable, Identifiable, Sendable {
     var updated: Date
     var quota: ProxyQuota?
     var quotaUpdated: Date?
+    // Usage checks are independent of the profile's scheduled update.
+    var usageRefreshedAt: Date?
     var mode: ProxyMode
     var selected: [String: String]
     var keepRules: Bool
@@ -258,8 +260,9 @@ struct ProxyProfile: Codable, Equatable, Identifiable, Sendable {
         if let freshQuota = fresh.quota, freshQuota.reported {
             quota = freshQuota
             quotaUpdated = nil
+            usageRefreshedAt = nil
         } else if quota != nil, quotaUpdated == nil {
-            quotaUpdated = updated
+            quotaUpdated = usageRefreshedAt ?? updated
         }
         updated = fresh.updated
         payload = try JSONSerialization.data(withJSONObject: incoming, options: .sortedKeys)

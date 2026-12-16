@@ -755,6 +755,11 @@
 "Select" = "Select";
 "Selected" = "Selected";
 "Profile options" = "Profile options";
+"Refresh usage" = "Refresh usage";
+"Refreshed" = "Refreshed";
+"No usage data" = "No usage data";
+"Refresh failed" = "Refresh failed";
+"Refresh subscription usage without changing nodes or rules." = "Refresh subscription usage without changing nodes or rules.";
 "Update subscription" = "Update subscription";
 "Remove the local copy of this profile?" = "Remove the local copy of this profile?";
 "Edit profile" = "Edit profile";

@@ -17,6 +17,7 @@ import Darwin
         try profiles()
         try await connections()
         try usage()
+        try await refreshUsage(MihomoFiles(root: folder.appendingPathComponent("usage", isDirectory: true)))
         try hiddenGroups(files)
         try system()
         try ProxyBackgroundChecks.run(profile: profile("Background"))
@@ -130,6 +131,101 @@ import Darwin
         for key in ["proxy-providers", "rule-providers", "sub-rules"] {
             try expect((try? profile("Unsupported", changes: [key: ["x": "value"]])) == nil, "Incomplete route import")
         }
+    }
+
+    private static func refreshUsage(_ files: MihomoFiles) async throws {
+        let url = try ProxyProfile.subscriptionURL("https://example.org/usage")
+        var item = try profile("Subscription")
+        item.subscription = url
+        item.interval = 120
+        item.quota = ProxyQuota(header: "upload=2;download=6;total=100")
+        item.quotaUpdated = item.updated
+        item.overrides = ["DOMAIN,local.example,DIRECT"]
+        var saved = ProxyLibrary()
+        saved.update(item)
+        let other = try profile("Local")
+        saved.update(other)
+        try files.save(saved)
+        let proxy = NetworkProxy(files: files, script: files.root, advisor: RouteAdvisor()) { _ in
+            preconditionFailure("A usage check must not start, reconfigure or stop the core")
+        }
+        let fresh = ProxyQuota(header: "upload=20;download=30;total=100")
+        let didRefresh = try await proxy.refreshUsage(item.id) { requested in
+            try expect(requested == url && !proxy.locked && proxy.refreshingUsage == item.id,
+                       "Read only the active feed without blocking routing")
+            do {
+                _ = try await proxy.refreshUsage(item.id) { _ in throw AppCheckFailure("Duplicate usage request") }
+                throw AppCheckFailure("Unexpected duplicate refresh")
+            } catch ProxyFailure.changed {}
+            return fresh
+        }
+        guard let current = proxy.current, let timestamp = current.usageRefreshedAt else {
+            throw AppCheckFailure("Missing usage timestamp")
+        }
+        item.quota = fresh
+        item.quotaUpdated = nil
+        item.usageRefreshedAt = timestamp
+        saved.update(item)
+        try expect(didRefresh && current.quota?.remainingBytes == 50 && proxy.library == saved &&
+                   proxy.refreshingUsage == nil && !proxy.running && proxy.revision == 0,
+                   "Refreshing usage may only change the allowance and its timestamp")
+        try expect(try files.load() == saved && !FileManager.default.fileExists(atPath: files.config.path),
+                   "Refreshing usage must not write a runtime configuration")
+        let bytes = try Data(contentsOf: files.library)
+        for partial in [nil, ProxyQuota(header: "expire=1801353600"), ProxyQuota(header: "total=10;upload=5"),
+                        ProxyQuota(header: "upload=0;download=5"), ProxyQuota(header: "upload=9223372036854775807;download=2;total=5")] {
+            let reported = try await proxy.refreshUsage(item.id) { _ in partial }
+            try expect(!reported && proxy.library == saved, "Incomplete usage must not erase the cached balance")
+        }
+        do {
+            _ = try await proxy.refreshUsage(item.id) { _ in throw ProxyFailure.download }
+            throw AppCheckFailure("Network failure looked like a successful refresh")
+        } catch ProxyFailure.download {}
+        do {
+            _ = try await proxy.refreshUsage(other.id) { _ in throw AppCheckFailure("Local profile made a request") }
+            throw AppCheckFailure("Wrong profile accepted")
+        } catch ProxyFailure.changed {}
+        try expect(try Data(contentsOf: files.library) == bytes && proxy.refreshingUsage == nil,
+                   "A failed request must leave the saved profile untouched")
+        let id = item.id
+        let cancelled = Task {
+            try await proxy.refreshUsage(id) { _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+                return fresh
+            }
+        }
+        do {
+            _ = try await cancelled.value
+            throw AppCheckFailure("A cancelled usage request was committed")
+        } catch is CancellationError {}
+        try expect(try Data(contentsOf: files.library) == bytes && proxy.refreshingUsage == nil,
+                   "Leaving the card mid-request must not change the saved profile")
+        var changed = saved
+        changed.update(try profile("Added elsewhere"))
+        do {
+            _ = try await proxy.refreshUsage(id) { _ in
+                try files.save(changed)
+                return fresh
+            }
+            throw AppCheckFailure("A usage request overwrote changes on disk")
+        } catch ProxyFailure.changed {}
+        try expect(try files.load() == changed && proxy.library == saved && proxy.refreshingUsage == nil,
+                   "An external edit must survive a late usage response")
+        try files.save(saved)
+        try item.refresh(from: profile("No report"))
+        try expect(item.quota == fresh && item.quotaUpdated == timestamp,
+                   "A later subscription update must preserve the actual last usage report date")
+        let newURL = try ProxyProfile.subscriptionURL("https://example.org/new")
+        do {
+            _ = try await proxy.refreshUsage(item.id) { _ in
+                await proxy.edit(item.id, name: item.name, subscription: newURL, interval: 90, keepRules: false)?.value
+                return fresh
+            }
+            throw AppCheckFailure("A delayed reply overwrote the new subscription")
+        } catch ProxyFailure.changed {}
+        try expect(proxy.current?.subscription == newURL && proxy.current?.quota == nil &&
+                   proxy.current?.usageRefreshedAt == nil && proxy.refreshingUsage == nil,
+                   "Reports belong only to the subscription that supplied them")
     }
 
     private static func usage() throws {

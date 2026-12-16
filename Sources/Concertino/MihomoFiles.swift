@@ -194,11 +194,30 @@ struct MihomoFiles: Sendable {
         return URLSession(configuration: config, delegate: HTTPSOnly(), delegateQueue: nil)
     }
 
-    func fetch(_ url: URL, name: String, script: URL) async throws -> ProxyProfile {
+    private static func subscriptionRequest(_ url: URL) throws -> URLRequest {
         var request = URLRequest(url: try ProxyProfile.subscriptionURL(url.absoluteString))
         // Subscription services use Clash.Meta to select the Mihomo YAML
         // representation. A bare Mihomo user agent can return a URI list.
         request.setValue("Clash.Meta/\(Self.version) (Mihomo; Concertino)", forHTTPHeaderField: "User-Agent")
+        return request
+    }
+
+    /// Use the same GET as a profile update because some providers omit the
+    /// usage header on HEAD. Cancel the body without saving or importing it.
+    static func fetchUsage(_ url: URL) async throws -> ProxyQuota? {
+        let request = try subscriptionRequest(url)
+        let session = session(timeout: 15)
+        defer { session.invalidateAndCancel() }
+        do {
+            let (_, response) = try await session.bytes(for: request)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  http.url?.scheme == "https" else { throw ProxyFailure.download }
+            return http.value(forHTTPHeaderField: "subscription-userinfo").map(ProxyQuota.init(header:))
+        } catch { throw ProxyFailure.download }
+    }
+
+    func fetch(_ url: URL, name: String, script: URL) async throws -> ProxyProfile {
+        let request = try Self.subscriptionRequest(url)
         let session = Self.session(timeout: 45)
         let file = root.appendingPathComponent(UUID().uuidString)
         defer { session.invalidateAndCancel(); unlink(file.path) }

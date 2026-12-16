@@ -755,6 +755,11 @@
 "Select" = "選択";
 "Selected" = "選択中";
 "Profile options" = "プロファイルのオプション";
+"Refresh usage" = "使用量を更新";
+"Refreshed" = "更新しました";
+"No usage data" = "使用量なし";
+"Refresh failed" = "更新に失敗";
+"Refresh subscription usage without changing nodes or rules." = "ノードやルールを変更せず、サブスクリプションの使用量を更新します。";
 "Update subscription" = "サブスクリプションを更新";
 "Remove the local copy of this profile?" = "このプロファイルのローカルコピーを削除しますか？";
 "Edit profile" = "プロファイルを編集";

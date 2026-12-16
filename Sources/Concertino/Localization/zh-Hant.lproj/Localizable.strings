@@ -755,6 +755,11 @@
 "Select" = "選用";
 "Selected" = "已選用";
 "Profile options" = "設定檔選項";
+"Refresh usage" = "重新整理用量";
+"Refreshed" = "已更新";
+"No usage data" = "暫無用量";
+"Refresh failed" = "更新失敗";
+"Refresh subscription usage without changing nodes or rules." = "僅更新訂閱用量，保留節點和規則。";
 "Update subscription" = "更新訂閱";
 "Remove the local copy of this profile?" = "要移除此設定檔的本機副本嗎？";
 "Edit profile" = "編輯設定檔";

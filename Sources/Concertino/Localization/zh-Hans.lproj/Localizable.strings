@@ -755,6 +755,11 @@
 "Select" = "选用";
 "Selected" = "已选用";
 "Profile options" = "配置选项";
+"Refresh usage" = "刷新用量";
+"Refreshed" = "已刷新";
+"No usage data" = "暂无用量";
+"Refresh failed" = "刷新失败";
+"Refresh subscription usage without changing nodes or rules." = "仅刷新订阅用量，保留节点和规则。";
 "Update subscription" = "更新订阅";
 "Remove the local copy of this profile?" = "移除这份配置的本地副本？";
 "Edit profile" = "编辑配置";

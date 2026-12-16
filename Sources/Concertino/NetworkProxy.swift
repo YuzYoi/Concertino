@@ -17,6 +17,7 @@ import ConcertinoCore
     private(set) var damaged = false
     private(set) var busy = false
     private(set) var preparingUpdate = false
+    private(set) var refreshingUsage: UUID?
     private(set) var revision = 0
     var current: ProxyProfile? { library.current }
     var locked: Bool { busy || damaged || quitting || advisor.committing || (testing && !running) }
@@ -501,6 +502,7 @@ import ConcertinoCore
             if profile.subscription != subscription {
                 profile.quota = nil
                 profile.quotaUpdated = nil
+                profile.usageRefreshedAt = nil
             }
             profile.subscription = subscription
             profile.interval = subscription != nil ? interval : nil
@@ -519,6 +521,29 @@ import ConcertinoCore
             if next.profiles.isEmpty { next.additionalPort = nil; next.resumeService = nil }
             try await self.commit(next)
         }
+    }
+
+    /// A slow usage request must not lock the routing controls. Apply the
+    /// response to the latest selection only if the same feed is still active.
+    func refreshUsage(_ id: UUID, using read: (URL) async throws -> ProxyQuota? = MihomoFiles.fetchUsage) async throws -> Bool {
+        guard !locked, refreshingUsage == nil, let source = current, source.id == id,
+              let url = source.subscription else { throw ProxyFailure.changed }
+        refreshingUsage = id
+        defer { refreshingUsage = nil }
+        let report = try await read(url)
+        try Task.checkCancellation()
+        guard !locked, var profile = current, profile.id == id, profile.subscription == url,
+              profile.updated == source.updated, try files.load() == library else { throw ProxyFailure.changed }
+        guard let report, report.usedBytes != nil,
+              profile.quota?.fractionLeft == nil || report.fractionLeft != nil else { return false }
+        profile.quota = report
+        profile.quotaUpdated = nil
+        profile.usageRefreshedAt = Date()
+        var next = library
+        next.update(profile)
+        try files.save(next)
+        library = next
+        return true
     }
 
     @discardableResult

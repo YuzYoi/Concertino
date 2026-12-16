@@ -2,13 +2,12 @@ import SwiftUI
 import ConcertinoCore
 
 enum NetworkAccess: String, Identifiable {
-    case system, tun, restart, off
+    case system, tun, off
     var id: String { rawValue }
     @MainActor func apply(to proxy: NetworkProxy) {
         switch self {
         case .system: proxy.system(true)
         case .tun: proxy.tunnel(true)
-        case .restart: proxy.restart()
         case .off: proxy.disableBoth()
         }
     }
@@ -16,7 +15,6 @@ enum NetworkAccess: String, Identifiable {
     var buttonTitle: String {
         switch self {
         case .system, .tun: "Enable"
-        case .restart: "Restart core"
         case .off: "Turn off"
         }
     }
@@ -26,7 +24,6 @@ enum NetworkAccess: String, Identifiable {
         case .off: "Turn off proxy and TUN"
         case .system: "Use Concertino as the system proxy?"
         case .tun: "Enable TUN?"
-        case .restart: "Restart Mihomo?"
         }
     }
     var detail: String {
@@ -34,7 +31,6 @@ enum NetworkAccess: String, Identifiable {
         case .off: "Concertino will stop TUN and restore your previous system proxy settings. Mihomo will keep running."
         case .system: "Concertino will handle HTTP, HTTPS and SOCKS on this network. Turning it off restores the previous settings."
         case .tun: "macOS will request administrator access. TUN routes traffic from apps that ignore the system proxy. Turn off other tunnels first."
-        case .restart: "Connections may pause briefly. Your profile, mode and node selection will stay the same."
         }
     }
 }
@@ -88,7 +84,7 @@ struct ProxyDashboard: View {
         SectionCard(padding: wide ? DesignTokens.cardPadding : 12,
                     accentTint: proxy.running ? AppPalette.cobalt : nil) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 14) {
+                HStack(spacing: 12) {
                     if let quota = profile.quota, quota.fractionLeft != nil {
                         SubscriptionRing(quota: quota, previous: profile.quotaUpdated, diameter: 46)
                             .padding(.leading, 3)
@@ -116,24 +112,18 @@ struct ProxyDashboard: View {
                         if let quota = profile.quota, quota.reported {
                             SubscriptionUsage(quota: quota, previous: profile.quotaUpdated, compact: true)
                         }
-                        SummaryLabel(text: "Mihomo · " + lang.text(proxy.preparingUpdate ? "Verifying update…" :
-                                                                     proxy.running ? "Running" : "Stopped"),
-                                     dot: proxy.running ? AppPalette.emerald : .secondary)
+                        let state = lang.text(proxy.preparingUpdate ? "Verifying update…" :
+                                              proxy.running ? "Running" : "Stopped")
+                        let dot = proxy.running ? AppPalette.emerald : Color.secondary
+                        ViewThatFits(in: .horizontal) {
+                            SummaryLabel(text: "Mihomo · " + state, dot: dot).fixedSize()
+                            SummaryLabel(text: state, dot: dot)
+                        }
                     }
-                    Spacer(minLength: 0)
-                    Button {
-                        if proxy.ownsSystemProxy { confirm = .restart }
-                        else { proxy.restart() }
-                    } label: {
-                        Label(lang.text(proxy.running ? "Restart core" : "Start core"),
-                              systemImage: proxy.running ? "arrow.clockwise" : "play.fill")
-                            .font(.callout.weight(.medium)).lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if profile.subscription != nil {
+                        SubscriptionUsageButton(proxy: proxy, profileID: profile.id).id(profile.id)
                     }
-                    .buttonStyle(InlineActionStyle(inset: 12))
-                    .fixedSize()
-                    .disabled(proxy.locked || proxy.tunEnabled || (proxy.ownsSystemProxy && !proxy.systemMatches))
-                    .help(lang.text(proxy.tunEnabled ? "Turn off TUN before restarting Mihomo." :
-                        proxy.running ? "Restart core" : "Start Mihomo without changing system settings."))
                 }
                 .frame(minHeight: wide ? 74 : 58)
                 .padding(.bottom, wide ? 6 : 8)
@@ -439,5 +429,72 @@ struct NodeLatency: View {
         }
         .font((compact ? Font.system(size: 11.5) : .callout).monospacedDigit())
         .lineLimit(1).fixedSize()
+    }
+}
+
+private struct SubscriptionUsageButton: View {
+    @Environment(\.appLanguage) private var lang
+    let proxy: NetworkProxy
+    let profileID: UUID
+    @ViewState private var phase: Phase = .idle
+
+    private enum Phase {
+        case idle, loading, updated, unavailable, failed
+
+        var label: String {
+            switch self {
+            case .idle, .loading: "Refresh usage"
+            case .updated: "Refreshed"
+            case .unavailable: "No usage data"
+            case .failed: "Refresh failed"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .idle, .loading: "arrow.clockwise"
+            case .updated: "checkmark"
+            case .unavailable: "info.circle"
+            case .failed: "exclamationmark.triangle"
+            }
+        }
+    }
+
+    var body: some View {
+        Button { phase = .loading } label: {
+            Label {
+                ZStack {
+                    Text(lang.text("Refresh usage")).hidden()
+                    Text(lang.text(phase.label))
+                }
+                .lineLimit(1)
+            } icon: {
+                Group {
+                    if phase == .loading { ProgressView().controlSize(.mini) }
+                    else { Image(systemName: phase.symbol) }
+                }.frame(width: 14, height: 14)
+            }
+            .font(.callout.weight(.medium))
+        }
+        .buttonStyle(InlineActionStyle(inset: 8))
+        .fixedSize()
+        .disabled(proxy.locked || proxy.refreshingUsage != nil || phase == .loading)
+        .help(lang.text("Refresh subscription usage without changing nodes or rules."))
+        .task(id: phase) {
+            switch phase {
+            case .idle: break
+            case .loading:
+                do {
+                    let refreshed = try await proxy.refreshUsage(profileID)
+                    if !Task.isCancelled { phase = refreshed ? .updated : .unavailable }
+                } catch {
+                    if !Task.isCancelled { phase = .failed }
+                }
+            default:
+                try? await Task.sleep(for: .seconds(2))
+                if !Task.isCancelled { phase = .idle }
+            }
+        }
+        .onDisappear { phase = .idle }
     }
 }

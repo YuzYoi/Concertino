@@ -214,15 +214,19 @@ struct ProxySettingsView: View {
     @ViewState private var installed: String?
     @ViewState private var checking = false
     @ViewState private var check: ReleaseCheck?
-    @ViewState private var confirm = false
+    private enum CoreAction { case restart, update }
+    @ViewState private var confirm: CoreAction?
     private var proxy: NetworkProxy { draft.proxy }
     private var update: MihomoUpdate? {
         check.map { MihomoUpdate.resolve(fingerprint: installed, upstream: $0) }
     }
-    private var canInstall: Bool {
-        update == .upgrade && proxy.running && !proxy.tunEnabled && !proxy.locked &&
-            (!proxy.ownsSystemProxy || proxy.systemMatches) &&
-            !draft.edited && !draft.saving
+    private var canChangeCore: Bool {
+        proxy.current != nil && !proxy.locked && !proxy.tunEnabled &&
+            (!proxy.ownsSystemProxy || proxy.systemMatches) && !draft.edited && !draft.saving
+    }
+
+    private var confirmationTitle: String {
+        confirm == .update ? lang.text("Update to %@", MihomoFiles.version) : lang.text("Restart Mihomo?")
     }
 
     var body: some View {
@@ -239,7 +243,7 @@ struct ProxySettingsView: View {
         }
         .task(id: proxy.revision) {
             check = nil
-            confirm = false
+            confirm = nil
             checking = false
             await refreshInstalledCore()
         }
@@ -252,16 +256,20 @@ struct ProxySettingsView: View {
             check = result
             checking = false
         }
-        .confirmationDialog(lang.text("Update to %@", MihomoFiles.version), isPresented: $confirm,
-                            titleVisibility: .visible) {
-            Button(lang.text("Update and restart")) {
-                guard canInstall else { return }
+        .confirmationDialog(Text(confirmationTitle), isPresented: Binding(
+            get: { confirm != nil }, set: { if !$0 { confirm = nil } }
+        ), titleVisibility: .visible, presenting: confirm) { action in
+            Button(lang.text(action == .update ? "Update and restart" : "Restart core")) {
+                guard canChangeCore, proxy.running,
+                      action != .update || update == .upgrade else { return }
                 store.closeProductPage()
-                proxy.restart(update: true)
+                proxy.restart(update: action == .update)
             }
             Button(lang.text("Cancel"), role: .cancel) {}
-        } message: {
-            Text(lang.text("Concertino will test the new core before restarting. Connections may pause briefly. If verification fails, the current core will be restored."))
+        } message: { action in
+            Text(lang.text(action == .update
+                ? "Concertino will test the new core before restarting. Connections may pause briefly. If verification fails, the current core will be restored."
+                : "Connections may pause briefly. Your profile, mode and node selection will stay the same."))
         }
     }
 
@@ -368,28 +376,60 @@ struct ProxySettingsView: View {
 
     private var updates: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text(verbatim: "Mihomo")
-                Text(verbatim: installed.flatMap { MihomoFiles.builds[$0] } ?? "–")
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 5)
-                if update == .upgrade && proxy.running && !proxy.tunEnabled {
-                    Button(lang.text("Update to %@", MihomoFiles.version)) { confirm = true }
-                        .disabled(!canInstall)
-                } else {
-                    Button(lang.text(checking ? "Checking…" : "Check for Updates")) {
-                        check = nil
-                        checking = true
-                    }
-                    .disabled(checking || proxy.locked)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    coreVersion.fixedSize()
+                    Spacer(minLength: 5)
+                    coreActions.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    coreVersion
+                    coreActions
                 }
             }
-            .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
             if let releaseMessage {
                 Text(verbatim: releaseMessage).font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private var coreVersion: some View {
+        HStack(spacing: 6) {
+            Text(verbatim: "Mihomo")
+            Text(verbatim: installed.flatMap { MihomoFiles.builds[$0] } ?? "–")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var coreActions: some View {
+        HStack(spacing: 6) {
+            if proxy.current != nil {
+                Button(lang.text(proxy.running ? "Restart core" : "Start core")) {
+                    guard canChangeCore else { return }
+                    if proxy.running {
+                        confirm = .restart
+                    } else {
+                        store.closeProductPage()
+                        proxy.start()
+                    }
+                }
+                .disabled(!canChangeCore)
+                .help(lang.text(proxy.tunEnabled ? "Turn off TUN before restarting Mihomo." :
+                    proxy.running ? "Restart core" : "Start Mihomo without changing system settings."))
+            }
+            if update == .upgrade && proxy.running && !proxy.tunEnabled {
+                Button(lang.text("Update to %@", MihomoFiles.version)) { confirm = .update }
+                    .disabled(!canChangeCore)
+            } else {
+                Button(lang.text(checking ? "Checking…" : "Check for Updates")) {
+                    check = nil
+                    checking = true
+                }
+                .disabled(checking || proxy.locked)
+            }
+        }
+        .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
     }
 
     private func refreshInstalledCore() async {
