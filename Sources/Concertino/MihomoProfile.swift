@@ -315,7 +315,19 @@ struct ProxyLibrary: Codable, Equatable, Sendable {
     var port = 17897
     var startOnLaunch = true
     var existingProxy: ExistingProxy?
+    /// Explicit startup preference, scoped to one macOS network service.
+    var resumeService: String?
+    var compatibilityPort: Int? {
+        guard let old = existingProxy, old.keepLocal == true, old.parked == nil,
+              old.port != port, (1024...65535).contains(old.port) else { return nil }
+        return old.port
+    }
     var current: ProxyProfile? { profiles.first { $0.id == currentID } }
+
+    func canReclaim(_ record: SystemProxy.Receipt, settings: [String: Any], service: String?) -> Bool {
+        startOnLaunch && current != nil && resumeService == record.service && service == record.service &&
+            record.port == port && BackgroundProxyChange.eligible(record) && SystemProxy.matches(settings, port: port)
+    }
 
     mutating func update(_ profile: ProxyProfile) {
         if let index = profiles.firstIndex(where: { $0.id == profile.id }) { profiles[index] = profile }

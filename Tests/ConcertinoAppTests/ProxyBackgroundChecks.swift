@@ -1,0 +1,138 @@
+import Foundation
+#if !CONCERTINO_PORTABLE_TEST
+@testable import Concertino
+#endif
+
+/// Exercise the same requests the signed agent performs without registering
+/// anything, invoking networksetup or touching a live network service.
+enum ProxyBackgroundChecks {
+    final class Adapter {
+        let service = UUID().uuidString
+        let port = 18443
+        var otherNetwork = false
+        var settings = ["ExceptionsList": ["*.local"], "HTTPSPort": 0, "ProxyAutoConfigEnable": 0] as [String: Any]
+        var listener = true
+        var authenticated = false
+        var deny: Int?
+        var switched: Int?
+        var foreign: Int?
+        var writes = 0
+        var ignored = false
+
+        func capture() throws -> SystemProxy.Receipt {
+            try SystemProxy.capture(settings, service: service, enabled: true, port: port)
+        }
+
+        var agent: BackgroundProxyChange {
+            BackgroundProxyChange(read: { id in
+                guard id == self.service else { throw ProxyFailure.changed }
+                return .init(name: "USB & Wi-Fi", settings: self.settings)
+            }, primary: { self.otherNetwork ? nil : self.service }, tool: run, owns: { self.listener && $0 == self.port })
+        }
+
+        private func run(_ args: [String]) throws -> String {
+            guard args.count >= 2, args[1] == "USB & Wi-Fi" else { throw AppCheckFailure("Unexpected service") }
+            let state = args[0].hasSuffix("state")
+            let flag = String(args[0].dropFirst(4).dropLast(state ? 5 : 0))
+            let names = ["webproxy": "HTTP", "securewebproxy": "HTTPS", "socksfirewallproxy": "SOCKS"]
+            guard let kind = names[flag] else { throw AppCheckFailure("Unexpected networksetup command") }
+            if args[0].hasPrefix("-get") { return "Authenticated Proxy Enabled: \(authenticated ? 1 : 0)\n" }
+            writes += 1
+            if deny == writes { return "Permission denied" }
+            if ignored { return "" }
+            if state {
+                guard args.count == 3, ["on", "off"].contains(args[2]) else { throw AppCheckFailure("Bad state") }
+                settings[kind + "Enable"] = args[2] == "on" ? 1 : 0
+            } else {
+                guard Array(args.dropFirst(2)) == ["127.0.0.1", String(port), "off"] else {
+                    throw AppCheckFailure("Only a local endpoint is allowed")
+                }
+                settings[kind + "Proxy"] = "127.0.0.1"
+                settings[kind + "Port"] = port
+                settings[kind + "Enable"] = 1
+            }
+            if switched == writes { otherNetwork = true }
+            if foreign == writes { settings["HTTPPort"] = port + 2 }
+            return ""
+        }
+    }
+
+    static func run(profile: ProxyProfile) throws {
+        typealias Change = BackgroundProxyChange
+        let adapter = Adapter(), port = adapter.port, service = adapter.service
+        let record = try adapter.capture()
+        try expect(Change.eligible(record) && !Change.inactive(adapter.settings, port: port, requireEndpoint: true),
+                   "Blank settings are eligible only for an explicit first connection")
+        for key in SystemProxy.keys {
+            var other = adapter.settings
+            if key.hasSuffix("Proxy") { other[key] = "other.invalid" }
+            else { other[key] = key.hasSuffix("Port") ? port + 1 : 1 }
+            let invalid = try SystemProxy.capture(other, service: service, enabled: true, port: port)
+            try expect(!Change.eligible(invalid), "Reject active or unrelated endpoint \(key)")
+        }
+        for bad in [-1, 0, 53, 1023, 65536, Int.max] {
+            let invalid = try SystemProxy.capture([:], service: service, enabled: true, port: bad)
+            try expect(!Change.eligible(invalid), "Reject invalid or privileged ports")
+        }
+        var library = ProxyLibrary()
+        library.port = port
+        library.update(profile)
+        let settings = SystemProxy.applying(to: adapter.settings, port: port)
+        try expect(!library.canReclaim(record, settings: settings, service: service), "No implicit startup approval")
+        library.resumeService = service
+        try expect(library.canReclaim(record, settings: settings, service: service) &&
+                   !library.canReclaim(record, settings: settings, service: UUID().uuidString) &&
+                   !library.canReclaim(record, settings: adapter.settings, service: service),
+                   "Recover only an exact, recorded endpoint on the same service")
+        library.startOnLaunch = false
+        try expect(!library.canReclaim(record, settings: settings, service: service), "Respect startup opt-out")
+        var transfer = record
+        transfer.localPort = 17999
+        try expect(!Change.eligible(transfer), "A handoff needs its own restoration path")
+        adapter.authenticated = true
+        try expect(adapter.agent.perform(.enable, record: record) != .success && adapter.writes == 0, "No password changes")
+        adapter.authenticated = false
+        adapter.listener = false
+        try expect(adapter.agent.perform(.enable, record: record) == .changed && adapter.writes == 0, "Require listener ownership")
+        adapter.listener = true
+        adapter.otherNetwork = true
+        try expect(adapter.agent.perform(.enable, record: record) == .changed && adapter.writes == 0, "Do not follow a service switch")
+        adapter.otherNetwork = false
+        try expect(adapter.agent.perform(.verify, record: record) == .changed && adapter.writes == 0, "Verification cannot activate")
+        for _ in 0..<12 {
+            let next = try adapter.capture()
+            try expect(adapter.agent.perform(.enable, record: next) == .success &&
+                       SystemProxy.matches(adapter.settings, port: port), "Enable all three protocols")
+            try expect(adapter.agent.perform(.verify, record: next) == .success, "Verify without changing endpoints")
+            try expect(adapter.agent.perform(.disable, record: next) == .success &&
+                       Change.inactive(adapter.settings, port: port, requireEndpoint: true) &&
+                       adapter.settings["ExceptionsList"] as? [String] == ["*.local"], "Disable preserves unrelated preferences")
+        }
+        try expect(!(try adapter.capture().sameSettings(as: record)), "A stale release cannot authorize a new setup")
+        for failure in 1...3 {
+            for denied in [true, false] {
+                let test = Adapter()
+                if denied { test.deny = failure } else { test.switched = failure }
+                let result = test.agent.perform(.enable, record: try test.capture())
+                try expect(result != .success && Change.inactive(test.settings, port: port),
+                           "Recover on denial or service switch at step \(failure)")
+            }
+            let race = Adapter()
+            race.foreign = failure
+            try expect(race.agent.perform(.enable, record: try race.capture()) != .success &&
+                       race.settings["HTTPPort"] as? Int == port + 2 &&
+                       race.settings["HTTPEnable"] as? Int == 1, "Preserve a concurrent edit")
+        }
+        let ignored = Adapter()
+        ignored.ignored = true
+        try expect(ignored.agent.perform(.enable, record: try ignored.capture()) == .unavailable, "Read back after exit zero")
+        let partial = Adapter()
+        let before = try partial.capture()
+        partial.settings = settings
+        partial.deny = 2
+        try expect(partial.agent.perform(.disable, record: before) == .uncertain, "Do not stop a partially released listener")
+        partial.deny = nil
+        try expect(partial.agent.perform(.disable, record: before) == .success &&
+                   Change.inactive(partial.settings, port: port), "A later release can finish safely")
+    }
+}

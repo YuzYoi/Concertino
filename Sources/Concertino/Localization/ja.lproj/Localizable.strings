@@ -827,3 +827,13 @@
 "Concertino will test the new core before restarting. Connections may pause briefly. If verification fails, the current core will be restored." = "新しいコアをテストしてから再起動します。接続が一時的に途切れることがあります。検証に失敗した場合は元のコアに戻します。";
 "The new core failed verification. The previous core is running." = "新しいコアの検証に失敗したため、元のコアに戻しました。";
 "The new core could not reach the test sites. Your running core is unchanged." = "新しいコアがテストサイトに接続できませんでした。現在のコアを引き続き使用します。";
+"Open Concertino at login" = "ログイン時に Concertino を開く";
+"Background proxy service" = "プロキシのバックグラウンド実行";
+"Allow in Login Items & Extensions" = "「ログイン項目と機能拡張」で許可";
+"Check Concertino in Login Items & Extensions." = "「ログイン項目と機能拡張」で Concertino を確認してください。";
+"Uses your account’s network permissions. TUN always asks separately." = "現在のアカウントのネットワーク権限を使います。TUN には別途認証が必要です。";
+"Resume proxy on this network" = "起動時にこのネットワークのプロキシを復元";
+"Enable the system proxy first. Turning it off also cancels automatic resumption." = "先にシステムプロキシを有効にしてください。手動でオフにすると、自動復元も解除されます。";
+"Keep local port %@" = "ローカルポート %@ を維持";
+"For apps with a fixed proxy address. Only listens on this Mac." = "固定のプロキシアドレスを使うアプリ用です。この Mac 内からのみ接続できます。";
+"Port %@ is in use." = "ポート %@ は使用中です。";

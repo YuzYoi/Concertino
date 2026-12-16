@@ -17,6 +17,15 @@ struct SystemProxy {
         let enabled: Bool
         var localPort: Int?
         var standby: ProxyStandby?
+
+        func sameSettings(as other: Receipt) -> Bool {
+            guard service == other.service, port == other.port, enabled == other.enabled,
+                  localPort == other.localPort, standby == other.standby,
+                  let original = try? PropertyListSerialization.propertyList(from: previous, format: nil) as? NSDictionary,
+                  let current = try? PropertyListSerialization.propertyList(from: other.previous, format: nil) as? NSDictionary
+            else { return false }
+            return original.isEqual(current)
+        }
     }
 
     static func primary() -> Service? {
@@ -112,7 +121,80 @@ struct SystemProxy {
         throw ProxyFailure.authorization
     }
 
+    /// Ask an already approved, same-user agent first. On login we require
+    /// the inactive endpoint saved by a clean shutdown, not just a matching
+    /// adapter. Never display Authorization Services dialogs in that path.
+    static func enableInBackground(_ files: MihomoFiles, port: Int, resuming: String? = nil) throws -> Bool {
+        guard files.root.standardizedFileURL == MihomoFiles.shared.root.standardizedFileURL,
+              let service = primary(), resuming == nil || service.id == resuming,
+              let current = try? LocalProxyHandoff().read(service.id),
+              BackgroundProxyChange.inactive(current.settings, port: port, requireEndpoint: resuming != nil),
+              try receipt(files) == nil else { return false }
+        let record = try capture(current.settings, service: service.id, enabled: true, port: port)
+        if resuming != nil {
+            guard let saved = try? Data(contentsOf: files.resume),
+                  let prior = try? PropertyListDecoder().decode(Receipt.self, from: saved),
+                  prior.sameSettings(as: record) else { return false }
+        }
+        guard BackgroundProxyChange.eligible(record), ProxyBackground.request(.ping) == .success else { return false }
+        guard primary() == service, try receipt(files) == nil else { throw ProxyFailure.changed }
+        try files.write(PropertyListEncoder().encode(record), to: files.receipt)
+        switch ProxyBackground.request(.enable, record: record) {
+        case .success:
+            do { try confirm(service, port: port) }
+            catch {
+                if ProxyBackground.request(.disable, record: record) == .success { try remove(record, from: files) }
+                throw ProxyFailure.changed
+            }
+            try? FileManager.default.removeItem(at: files.resume)
+            return true
+        case .changed:
+            try remove(record, from: files)
+            throw ProxyFailure.changed
+        case .unavailable:
+            try remove(record, from: files)
+            // Never let a race or cancellation authorize a different network.
+            guard primary() == service, let latest = try? LocalProxyHandoff().read(service.id),
+                  try capture(latest.settings, service: service.id, enabled: true, port: port).sameSettings(as: record)
+            else { throw ProxyFailure.changed }
+            return false
+        case .uncertain:
+            throw ProxyFailure.restore
+        }
+    }
+
+    private static func remove(_ record: Receipt, from files: MihomoFiles) throws {
+        guard try receipt(files) == record else { throw ProxyFailure.changed }
+        try FileManager.default.removeItem(at: files.receipt)
+    }
+
+    static func rememberRelease(_ files: MihomoFiles, record: Receipt) {
+        guard BackgroundProxyChange.eligible(record), primary()?.id == record.service,
+              let current = try? LocalProxyHandoff().read(record.service),
+              BackgroundProxyChange.inactive(current.settings, port: record.port, requireEndpoint: true),
+              let saved = try? capture(current.settings, service: record.service, enabled: true, port: record.port) else {
+            return
+        }
+        try? files.write(PropertyListEncoder().encode(saved), to: files.resume)
+    }
+
+    /// A worker that outlives a crashed GUI must never open an authorization
+    /// dialog or consult any third-party process to restore the primary port.
+    static func releaseOnOwnerExit(_ files: MihomoFiles, record: Receipt) {
+        guard files.root.standardizedFileURL == MihomoFiles.shared.root.standardizedFileURL,
+              BackgroundProxyChange.eligible(record), ProxyBackground.request(.ping) == .success,
+              ProxyBackground.request(.disable, record: record) == .success else { return }
+        do {
+            try remove(record, from: files)
+            let library = try files.load()
+            if library.startOnLaunch, library.port == record.port, library.resumeService == record.service {
+                rememberRelease(files, record: record)
+            }
+        } catch { return }
+    }
+
     static func enable(_ files: MihomoFiles, port: Int) throws {
+        if try enableInBackground(files, port: port) { return }
         guard let service = primary(), try receipt(files) == nil else { throw ProxyFailure.restore }
         let local = LocalProxyHandoff()
         if let current = try? local.read(service.id), let old = current.commonPort, old != port,
@@ -215,6 +297,16 @@ struct SystemProxy {
                 try LocalProxyHandoff().transfer(record, restoring: true)
                 try FileManager.default.removeItem(at: files.receipt)
                 return
+            }
+            if files.root.standardizedFileURL == MihomoFiles.shared.root.standardizedFileURL,
+               BackgroundProxyChange.eligible(record), ProxyBackground.request(.ping) == .success {
+                switch ProxyBackground.request(.disable, record: record) {
+                case .success:
+                    try remove(record, from: files)
+                    return
+                case .unavailable: break
+                case .changed, .uncertain: throw ProxyFailure.restore
+                }
             }
             try transaction(record.service) { proto, config in
                 guard let previous = try restored(config, receipt: record) else { return false }

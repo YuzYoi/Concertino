@@ -197,8 +197,8 @@ struct SettingsModePicker<Mode: Hashable>: View {
         options
             .background { selectionTrack }
             .padding(mini ? 2 : 3)
-            .frame(width: symbol == nil ? nil : 106, height: mini ? 23 : 32)
-            .background(Color.primary.opacity(0.08), in: Capsule())
+            .frame(width: symbol == nil ? nil : 106, height: mini ? 21 : 32)
+            .background(Color.primary.opacity(mini ? 0.06 : 0.08), in: Capsule())
             .accessibilityElement(children: .contain)
             .accessibilityLabel(label)
             .accessibilityValue(title(selection))

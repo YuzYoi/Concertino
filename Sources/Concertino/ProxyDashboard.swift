@@ -1,4 +1,5 @@
 import SwiftUI
+import ServiceManagement
 import ConcertinoCore
 
 enum NetworkAccess: String, Identifiable {
@@ -163,7 +164,9 @@ struct ProxyDashboard: View {
                         .help(lang.text("Choose how Mihomo routes the traffic it receives."))
                 }.frame(height: 32)
                 access("System proxy", detail: externalProxy, enabled: proxy.systemMatches) {
-                    if $0 { confirm = .system } else { proxy.system(false) }
+                    if !$0 { proxy.system(false) }
+                    else if proxy.quickSystemSwitch { proxy.system(true) }
+                    else { confirm = .system }
                 }.disabled(proxy.ownsSystemProxy && !proxy.systemMatches)
                 access("TUN", detail: nil, enabled: proxy.tunEnabled) {
                     if $0 { confirm = .tun } else { proxy.tunnel(false) }
@@ -453,7 +456,7 @@ struct ProxySettingsButton: View {
             .disabled(proxy.locked)
             .popover(isPresented: $shown) {
                 EngineOptions(proxy: proxy, port: String(proxy.library.port), start: proxy.library.startOnLaunch,
-                              resume: proxy.library.existingProxy?.resume == true)
+                              resume: proxy.resumesProxy, keepLocal: proxy.library.compatibilityPort != nil)
             }
     }
 
@@ -464,6 +467,12 @@ struct ProxySettingsButton: View {
         @ViewState var port: String
         @ViewState var start: Bool
         @ViewState var resume: Bool
+        @ViewState var keepLocal: Bool
+        @ViewState private var loginStatus = ProxyBackground.Item.login.status
+        @ViewState private var agentStatus = ProxyBackground.Item.proxy.status
+        @ViewState private var serviceError = false
+        @ViewState private var connected = false
+        @ViewState private var checkingService = false
         @ViewState private var installed: String?
         @ViewState private var checking = false
         @ViewState private var check: ReleaseCheck?
@@ -472,7 +481,57 @@ struct ProxySettingsButton: View {
         private var canInstall: Bool {
             proxy.running && !proxy.tunEnabled && !proxy.locked && (!proxy.ownsSystemProxy || proxy.systemMatches) &&
                 port == String(proxy.library.port) && start == proxy.library.startOnLaunch &&
-                resume == (proxy.library.existingProxy?.resume == true)
+                resume == proxy.resumesProxy && keepLocal == (proxy.library.compatibilityPort != nil)
+        }
+
+        private func refreshService() {
+            loginStatus = ProxyBackground.Item.login.status
+            agentStatus = ProxyBackground.Item.proxy.status
+            connected = false
+            guard !checkingService, agentStatus == .enabled else { return }
+            checkingService = true
+            Task {
+                let ok = await Task.detached { ProxyBackground.request(.ping) == .success }.value
+                agentStatus = ProxyBackground.Item.proxy.status
+                connected = ok && agentStatus == .enabled
+                checkingService = false
+            }
+        }
+
+        private func systemOption(_ item: ProxyBackground.Item, title: String) -> some View {
+            let status = item == .login ? loginStatus : agentStatus
+            return Toggle(lang.text(title), isOn: Binding(get: {
+                status == .enabled || status == .requiresApproval
+            }, set: { enabled in
+                serviceError = false
+                do { try item.set(enabled) }
+                catch { serviceError = true }
+                refreshService()
+                if item == .proxy && agentStatus != .enabled && !proxy.legacyHandoff { resume = false }
+            }))
+            .toggleStyle(AppSwitchStyle(labeled: true))
+            .disabled(checkingService || proxy.locked)
+        }
+
+        private var backgroundOptions: some View {
+            VStack(alignment: .leading, spacing: 5) {
+                systemOption(.login, title: "Open Concertino at login")
+                systemOption(.proxy, title: "Background proxy service")
+                if loginStatus == .requiresApproval || agentStatus == .requiresApproval {
+                    Button(lang.text("Allow in Login Items & Extensions")) { SMAppService.openSystemSettingsLoginItems() }
+                        .buttonStyle(TextActionStyle(color: .accentColor))
+                } else if serviceError || (agentStatus == .enabled && !connected && !checkingService) {
+                    Text(lang.text("Check Concertino in Login Items & Extensions."))
+                        .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(lang.text("Uses your account’s network permissions. TUN always asks separately."))
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .onAppear(perform: refreshService)
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                refreshService()
+            }
         }
 
         private var releaseMessage: String {
@@ -556,16 +615,29 @@ struct ProxySettingsButton: View {
                 Toggle(lang.text("Start Mihomo with Concertino"), isOn: $start)
                     .toggleStyle(AppSwitchStyle(labeled: true))
                     .disabled(proxy.current == nil)
-                if let existing = proxy.library.existingProxy {
+                if proxy.legacyHandoff, let existing = proxy.library.existingProxy {
                     Toggle(lang.text("Resume system proxy on port %@", String(existing.port)), isOn: $resume)
                         .toggleStyle(AppSwitchStyle(labeled: true))
                         .disabled(!start || proxy.current == nil)
-                    Text(lang.text("Only on this network. TUN stays off at launch."))
-                        .foregroundStyle(.secondary).font(.caption).fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text(lang.text("System proxy and TUN stay off until you enable them."))
-                        .foregroundStyle(.secondary).font(.caption).fixedSize(horizontal: false, vertical: true)
+                    if connected || resume {
+                        Toggle(lang.text("Resume proxy on this network"), isOn: $resume)
+                            .toggleStyle(AppSwitchStyle(labeled: true))
+                            .disabled(!start || (!resume && (!connected || !proxy.systemMatches)))
+                            .help(lang.text("Enable the system proxy first. Turning it off also cancels automatic resumption."))
+                    }
+                    if let existing = proxy.library.existingProxy, existing.parked == nil {
+                        Toggle(lang.text("Keep local port %@", String(existing.port)), isOn: $keepLocal)
+                            .toggleStyle(AppSwitchStyle(labeled: true))
+                            .help(lang.text("For apps with a fixed proxy address. Only listens on this Mac."))
+                        if keepLocal && proxy.library.compatibilityPort != nil && proxy.running && proxy.listeningCompatibilityPort == nil {
+                            Text(lang.text("Port %@ is in use.", String(existing.port)))
+                                .font(.caption).foregroundStyle(.orange)
+                        }
+                    }
                 }
+                Divider()
+                backgroundOptions
                 HStack {
                     if proxy.running && !proxy.ownsSystemProxy && !proxy.tunEnabled {
                         Button(lang.text("Stop core")) {
@@ -577,7 +649,7 @@ struct ProxySettingsButton: View {
                     Spacer()
                     Button(lang.text("Save")) {
                         guard let value = Int(port) else { return }
-                        proxy.configure(port: value, startOnLaunch: start, resume: resume)
+                        proxy.configure(port: value, startOnLaunch: start, resume: resume, keepLocal: keepLocal)
                         dismiss()
                     }.keyboardShortcut(.defaultAction).disabled(proxy.locked || !(1024...65535).contains(Int(port) ?? 0))
                 }

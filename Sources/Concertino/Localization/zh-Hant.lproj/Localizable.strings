@@ -827,3 +827,13 @@
 "Concertino will test the new core before restarting. Connections may pause briefly. If verification fails, the current core will be restored." = "Concertino 會先測試新核心。重新啟動時連線可能短暫中斷，驗證失敗會自動還原目前的核心。";
 "The new core failed verification. The previous core is running." = "新核心未通過驗證，已還原原本的核心。";
 "The new core could not reach the test sites. Your running core is unchanged." = "新核心無法連線到測試網站。目前的核心仍在執行。";
+"Open Concertino at login" = "登入時開啟 Concertino";
+"Background proxy service" = "系統代理伺服器背景服務";
+"Allow in Login Items & Extensions" = "前往「登入項目與延伸功能」允許";
+"Check Concertino in Login Items & Extensions." = "請在「登入項目與延伸功能」中檢查 Concertino。";
+"Uses your account’s network permissions. TUN always asks separately." = "使用目前帳號的網路權限。開啟 TUN 仍需另外授權。";
+"Resume proxy on this network" = "啟動時恢復此網路的系統代理伺服器";
+"Enable the system proxy first. Turning it off also cancels automatic resumption." = "請先開啟系統代理伺服器。手動關閉後，下次啟動時不會自動恢復。";
+"Keep local port %@" = "保留本機連接埠 %@";
+"For apps with a fixed proxy address. Only listens on this Mac." = "供使用固定代理伺服器位址的 App 連線，僅限本機。";
+"Port %@ is in use." = "連接埠 %@ 已在使用中。";

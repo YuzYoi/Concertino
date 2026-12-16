@@ -333,23 +333,23 @@ struct AppSwitchStyle: ToggleStyle {
         let mini = size == .mini
         let on = configuration.isOn
         return Button { configuration.isOn.toggle() } label: {
-            HStack(spacing: mini ? 5 : 12) {
+            HStack(spacing: mini ? 4 : 12) {
                 if labeled {
                     configuration.label.fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
                 Capsule()
                     .fill(on ? Color(nsColor: .systemBlue) : Color.primary.opacity(contrast == .increased ? 0.38 : 0.16))
-                    .frame(width: mini ? 30 : 40, height: mini ? 16 : 20)
+                    .frame(width: mini ? 28 : 40, height: mini ? 16 : 20)
                     .overlay(alignment: on ? .trailing : .leading) {
                         Capsule().fill(.white)
-                            .frame(width: mini ? 15 : 21)
+                            .frame(width: mini ? 14 : 21)
                             .shadow(color: .black.opacity(0.18), radius: 1, y: 0.5)
                             .padding(mini ? 1.5 : 2)
                     }
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: on)
             }
-            .frame(minHeight: mini ? 24 : (labeled ? 30 : 26))
+            .frame(minHeight: mini ? 28 : (labeled ? 30 : 26))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

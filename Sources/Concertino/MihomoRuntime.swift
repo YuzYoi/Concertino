@@ -109,7 +109,7 @@ actor MihomoRuntime {
     }
 
     // This unprivileged worker owns the actual core. The kernel wakes it on
-    // GUI exit, even after a crash. No login item, PID file or polling daemon.
+    // GUI exit, even after a crash. The worker is never a login item.
     static func runWorker(_ arguments: [String]) -> Bool {
         guard arguments.first == "--network-worker" else { return false }
         guard arguments.count == 3, let owner = pid_t(arguments[1]), owner > 1, getppid() == owner,
@@ -146,8 +146,9 @@ actor MihomoRuntime {
             // before closing the listener. Never prompt or change other setups.
             lostOwner = event.filter == Int16(EVFILT_PROC) && event.ident == UInt(owner) &&
                 files.root.standardizedFileURL == MihomoFiles.shared.root.standardizedFileURL
-            if lostOwner, let record = try? SystemProxy.receipt(files), record.localPort != nil {
-                try? SystemProxy.restore(files)
+            if lostOwner, let record = try? SystemProxy.receipt(files) {
+                if record.localPort != nil { try? SystemProxy.restore(files) }
+                else if record.standby == nil { SystemProxy.releaseOnOwnerExit(files, record: record) }
             }
         }
         func alive() -> Bool {
@@ -237,6 +238,10 @@ actor MihomoRuntime {
         if !releasePort, let preference = value.existingProxy, let receipt = try SystemProxy.receipt(files),
            receipt.standby != nil, preference.service == receipt.service, preference.port == receipt.port {
             extraPort = receipt.port
+        } else if !releasePort, let alias = value.compatibilityPort {
+            // An optional local address must never displace another app or
+            // prevent the primary system proxy from starting.
+            if (running && managedPort == alias) || Self.portFree(alias) { extraPort = alias }
         }
         let data = try await check(profile, port: value.port, bridge: bridge, extraPort: extraPort)
         try Task.checkCancellation()
@@ -282,10 +287,10 @@ actor MihomoRuntime {
         guard !running, lock >= 0, library.port == port, library.current != nil,
               try files.load() == library, try SystemProxy.receipt(files) == receipt,
               !FileManager.default.fileExists(atPath: files.pending.path), MihomoFiles.trusted(files.binary),
-              Self.portFree(library.port), extraPort.map(Self.portFree) ?? true else { throw ProxyFailure.changed }
+              Self.portFree(library.port), receipt?.standby == nil || extraPort.map(Self.portFree) == true else { throw ProxyFailure.changed }
         await stop()
         try await apply(library, previous: library, persist: false)
-        guard extraPort == managedPort, running, live?.isCurrent == true else { throw ProxyFailure.start }
+        guard receipt?.standby == nil || extraPort == managedPort, running, live?.isCurrent == true else { throw ProxyFailure.start }
     }
 
     /// Validate before touching the working listener. Never release macOS
@@ -302,7 +307,10 @@ actor MihomoRuntime {
             try await apply(library, previous: library, persist: false)
             guard priorPort == managedPort else { throw ProxyFailure.changed }
             if update != nil {
-                guard await probe(managedPort ?? library.port), running, live?.isCurrent == true else {
+                guard await probe(library.port), running, live?.isCurrent == true else {
+                    throw ProxyFailure.connectivity
+                }
+                if let managedPort, !(await probe(managedPort)) {
                     throw ProxyFailure.connectivity
                 }
                 try files.finishUpdate()

@@ -163,7 +163,7 @@ struct MenuNetworkCard: View {
                 }
             }.frame(height: MenuQuotaGroup.rowHeight)
 
-            switches.padding(.top, 4)
+            switches
         }
     }
 
@@ -173,39 +173,44 @@ struct MenuNetworkCard: View {
         let hint = (active ?? selected).map { lang.text("Checks every 5 minutes for all apps in %@. Stops on quit.", $0) }
         // Keep the two left switches aligned to the widest localized label.
         // The label and control form one target, including in the shorter TUN row.
-        return HStack(alignment: .bottom, spacing: 10) {
+        return HStack(alignment: .bottom, spacing: 28) {
             VStack(alignment: .leading, spacing: 0) {
                 Toggle(lang.text("Auto-switch"), isOn: Binding(get: { proxy.automaticGroup != nil }, set: { on in
                     proxy.setAutomatic(on, in: group)
                 }))
+                .frame(height: MenuQuotaGroup.rowHeight)
                 .disabled(active == nil && !proxy.canStartAutomatic(group))
                 .help(!proxy.acceptsAutomatic ? lang.text("Use Automatic for app traffic in Data sources.") :
                       hint ?? lang.text("Choose a manual Mihomo group with at least two proxy nodes."))
                 if proxy.ownsSystemProxy && !proxy.systemMatches {
                     Button(lang.text("Restore proxy")) { command(.restore) }
-                        .frame(minHeight: 24).buttonStyle(TextActionStyle(color: .orange))
+                        .frame(height: MenuQuotaGroup.rowHeight).buttonStyle(TextActionStyle(color: .orange))
                         .help(lang.text("Restore previous proxy settings")).disabled(proxy.locked)
                 } else {
                     access("System proxy", active: proxy.systemMatches) { on in
-                        if on { show(.confirm(.system)) } else { command(.restore) }
+                        if !on { command(.restore) }
+                        else if proxy.quickSystemSwitch { command(.access(.system)) }
+                        else { show(.confirm(.system)) }
                     }
                 }
             }.fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .trailing, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
                 if let active, active != selected {
                     Text(verbatim: active).font(.caption).foregroundStyle(.secondary)
-                        .truncationMode(.middle).frame(height: 24)
+                        .truncationMode(.middle).frame(height: MenuQuotaGroup.rowHeight)
                 }
                 access("TUN", active: proxy.tunEnabled) { on in
                     if on { show(.confirm(.tun)) } else { proxy.tunnel(false) }
                 }.fixedSize()
-            }.frame(maxWidth: .infinity, alignment: .trailing)
+            }.frame(maxWidth: .infinity, alignment: .leading)
         }
+        .font(.system(size: 12))
         .toggleStyle(AppSwitchStyle(labeled: true)).controlSize(.mini)
     }
 
     private func label(_ key: String) -> some View {
-        Text(lang.text(key)).frame(width: MenuQuotaGroup.modelWidth, alignment: .leading)
+        Text(lang.text(key)).font(.system(size: 12)).foregroundStyle(.secondary)
+            .frame(width: MenuQuotaGroup.modelWidth, alignment: .leading)
     }
 
     private func modes(_ profile: ProxyProfile) -> some View {
@@ -218,6 +223,7 @@ struct MenuNetworkCard: View {
 
     private func access(_ key: String, active: Bool, action: @escaping (Bool) -> Void) -> some View {
         Toggle(lang.text(key), isOn: Binding(get: { active }, set: action))
+            .frame(height: MenuQuotaGroup.rowHeight)
             .disabled(proxy.locked)
             .help(lang.text(key == "TUN" ? "Route traffic through a virtual interface, including apps that ignore the system proxy." :
                              "Use Mihomo for apps that follow the macOS proxy settings."))

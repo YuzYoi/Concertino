@@ -827,3 +827,13 @@
 "Concertino will test the new core before restarting. Connections may pause briefly. If verification fails, the current core will be restored." = "Concertino will test the new core before restarting. Connections may pause briefly. If verification fails, the current core will be restored.";
 "The new core failed verification. The previous core is running." = "The new core failed verification. The previous core is running.";
 "The new core could not reach the test sites. Your running core is unchanged." = "The new core could not reach the test sites. Your running core is unchanged.";
+"Open Concertino at login" = "Open Concertino at login";
+"Background proxy service" = "Background proxy service";
+"Allow in Login Items & Extensions" = "Allow in Login Items & Extensions";
+"Check Concertino in Login Items & Extensions." = "Check Concertino in Login Items & Extensions.";
+"Uses your account’s network permissions. TUN always asks separately." = "Uses your account’s network permissions. TUN always asks separately.";
+"Resume proxy on this network" = "Resume proxy on this network";
+"Enable the system proxy first. Turning it off also cancels automatic resumption." = "Enable the system proxy first. Turning it off also cancels automatic resumption.";
+"Keep local port %@" = "Keep local port %@";
+"For apps with a fixed proxy address. Only listens on this Mac." = "For apps with a fixed proxy address. Only listens on this Mac.";
+"Port %@ is in use." = "Port %@ is in use.";

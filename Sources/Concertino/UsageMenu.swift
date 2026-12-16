@@ -37,11 +37,25 @@ final class UsageMenu: NSObject, NSWindowDelegate {
         return event?.paramDescriptor(forKeyword: AEKeyword(kAEApplicationActivationExpected))?.booleanValue ?? active
     }
 
+    /// The status button can be shorter than the menu bar on a display
+    /// with a camera housing. In full screen the bar may also be auto-hidden.
+    static func menuArea(visible: NSRect, displayTop: CGFloat, safeTop: CGFloat, barHeight: CGFloat) -> NSRect {
+        var area = visible
+        let barBottom = displayTop - max(safeTop, barHeight)
+        area.size.height = max(0, min(visible.maxY, barBottom) - visible.minY)
+        return area
+    }
+
+    private static func menuArea(on screen: NSScreen) -> NSRect {
+        menuArea(visible: screen.visibleFrame, displayTop: screen.frame.maxY,
+                 safeTop: screen.safeAreaInsets.top, barHeight: NSStatusBar.system.thickness)
+    }
+
     static func anchor(button: NSRect, menuWidth: CGFloat, screen: NSRect, rightToLeft: Bool) -> NSPoint {
         // AppKit anchors the leading corner of a popup, not its centre.
         let inset = min(6, max(0, (screen.width - menuWidth) / 2))
         let left = max(screen.minX + inset, min(button.midX - menuWidth / 2, screen.maxX - inset - menuWidth))
-        return NSPoint(x: rightToLeft ? left + menuWidth : left, y: button.minY - 1)
+        return NSPoint(x: rightToLeft ? left + menuWidth : left, y: min(button.minY, screen.maxY) - 2)
     }
 
     var usesControlsPanel: Bool { store.workspace.showNetworkMenu && network?.current != nil }
@@ -58,7 +72,7 @@ final class UsageMenu: NSObject, NSWindowDelegate {
             showControls(menu, from: button)
             return
         }
-        let point = Self.anchor(button: frame, menuWidth: menu.size.width, screen: screen.visibleFrame,
+        let point = Self.anchor(button: frame, menuWidth: menu.size.width, screen: Self.menuArea(on: screen),
                                 rightToLeft: NSApp.userInterfaceLayoutDirection == .rightToLeft)
         track(menu) {
             button.highlight(true)
@@ -74,7 +88,7 @@ final class UsageMenu: NSObject, NSWindowDelegate {
     func showControls(_ menu: NSMenu, from anchor: NSView) {
         guard trackingMenu == nil, let window = anchor.window else { return }
         let button = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
-        let panel = UsageControlsPanel(menu: menu, button: button, screen: window.screen?.visibleFrame)
+        let panel = UsageControlsPanel(menu: menu, button: button, screen: window.screen.map(Self.menuArea(on:)))
         panel.delegate = self
         trackingMenu = menu
         self.panel = panel
@@ -279,7 +293,8 @@ final class UsageMenu: NSObject, NSWindowDelegate {
         isExcludedFromWindowsMenu = true
         hidesOnDeactivate = false
         isMovable = false
-        level = .statusBar
+        // The panel shadow must not draw over any status items.
+        level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue - 1)
         animationBehavior = .none
         collectionBehavior = [.transient, .moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
         backgroundColor = .clear
@@ -300,7 +315,7 @@ final class UsageMenu: NSObject, NSWindowDelegate {
 }
 
 /// The menu remains the single source for row sizing, commands and shortcuts.
-final class UsageMenuContent: NSVisualEffectView {
+final class UsageMenuContent: NSView {
     private let commands: NSMenu
     private(set) var rows: [NSView] = []
     override var isFlipped: Bool { true }
@@ -308,13 +323,6 @@ final class UsageMenuContent: NSVisualEffectView {
     init(menu: NSMenu) {
         commands = menu
         super.init(frame: NSRect(x: 0, y: 0, width: MenuQuotaGroup.width, height: 1))
-        material = .menu
-        blendingMode = .behindWindow
-        state = .active
-        wantsLayer = true
-        layer?.cornerCurve = .continuous
-        layer?.cornerRadius = 13
-        layer?.masksToBounds = true
         for item in menu.items where !item.isHidden {
             let row: NSView
             if item.isSeparatorItem {
@@ -331,15 +339,34 @@ final class UsageMenuContent: NSVisualEffectView {
             addSubview(row)
         }
         setFrameSize(arrange())
+        let background = makeBackground()
+        background.autoresizingMask = [.width, .height]
+        addSubview(background, positioned: .below, relativeTo: nil)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    override func updateLayer() {
-        super.updateLayer()
-        layer?.borderColor = NSColor.separatorColor.cgColor
-        layer?.borderWidth = 1 / (window?.backingScaleFactor ?? 2)
+    /// Keep glass behind the menu rows. Putting the hosting views inside
+    /// glass changes their foreground vibrancy and keyboard event routing.
+    private func makeBackground() -> NSView {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            let glass = NSGlassEffectView(frame: bounds)
+            glass.cornerRadius = 13
+            glass.style = .regular
+            return glass
+        }
+        #endif
+        let surface = NSVisualEffectView(frame: bounds)
+        surface.material = .popover
+        surface.blendingMode = .behindWindow
+        surface.state = .active
+        surface.wantsLayer = true
+        surface.layer?.cornerCurve = .continuous
+        surface.layer?.cornerRadius = 13
+        surface.layer?.masksToBounds = true
+        return surface
     }
 
     func arrange() -> NSSize {
@@ -440,10 +467,11 @@ struct MenuQuotaGroup: Equatable {
     static let inset: CGFloat = 14
     static let modelWidth: CGFloat = 50
     static let labelWidth: CGFloat = 84
-    static let padding: CGFloat = 7
+    static let padding: CGFloat = 8
     static let headerHeight: CGFloat = 20
-    static let spacing: CGFloat = 5
-    static let rowHeight: CGFloat = 26
+    static let rowHeight: CGFloat = 30
+    // A compact title still shares the same baseline rhythm as each data row.
+    static let spacing: CGFloat = (rowHeight - headerHeight) / 2
     let agent: Agent
     let plan: String?
     let rows: [Row]

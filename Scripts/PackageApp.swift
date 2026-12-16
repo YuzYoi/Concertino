@@ -29,6 +29,10 @@ import Darwin
         let bundle = temporary.appendingPathComponent("Concertino.app")
         try fm.createDirectory(at: bundle.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: temporary) }
+        let agents = bundle.appendingPathComponent("Contents/Library/LaunchAgents")
+        let proxy = "io.github.idealstarry.concertino.proxy.plist"
+        try fm.createDirectory(at: agents, withIntermediateDirectories: true)
+        try fm.copyItem(at: URL(fileURLWithPath: "Resources/" + proxy), to: agents.appendingPathComponent(proxy))
         let resources = bundle.appendingPathComponent("Contents/Resources")
         try fm.createDirectory(at: resources, withIntermediateDirectories: true)
         try fm.copyItem(at: URL(fileURLWithPath: "Sources/Concertino/Marks"), to: resources.appendingPathComponent("Marks"))
@@ -56,7 +60,7 @@ import Darwin
             throw CocoaError(.fileReadCorruptFile)
         }
         try icon(at: resources.appendingPathComponent("AppIcon.icns"), mark: mark)
-        for flags in [["--force", "--sign", "-"], ["--verify", "--strict"]] {
+        for flags in [["--force", "--options", "runtime", "--timestamp=none", "--sign", "-"], ["--verify", "--strict"]] {
             let signer = Process()
             signer.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
             signer.arguments = flags + [bundle.path]

@@ -17,6 +17,7 @@ import Darwin
         try usage()
         try hiddenGroups(files)
         try system()
+        try ProxyBackgroundChecks.run(profile: profile("Background"))
         try existingPort(MihomoFiles(root: folder.appendingPathComponent("port-test", isDirectory: true)))
         try handoff()
         try await latency()
@@ -204,9 +205,22 @@ import Darwin
                    !ProxyStandby.canReturn(7897, actual: 27897, backup: 27897, listening: true) &&
                    !ProxyStandby.canReturn(7897, actual: 8899, backup: 27897, listening: false),
                    "An idle port can be returned even when the receiving UID cannot bind it yet")
+        library.existingProxy?.resume = false
+        try expect(library.compatibilityPort == nil, "Never open a second port merely because we migrated")
+        library.existingProxy?.keepLocal = true
+        library.resumeService = library.existingProxy?.service
+        try files.save(library)
+        let dual = try files.load()
+        try expect(dual.compatibilityPort == 7897 && dual.port == 17897 && dual == library,
+                   "Fixed-address clients can use a second loopback port without a running peer")
+        library.existingProxy?.resume = true
+        try files.save(library)
+        try expect((try? files.load()) == nil, "Two competing startup owners are invalid")
+        library.resumeService = nil
         let parked = try JSONDecoder().decode(ProxyStandby.self, from: Data(
             #"{"port":27897,"inode":82,"device":2}"#.utf8))
         library.existingProxy?.parked = parked
+        try expect(library.compatibilityPort == nil, "A parked client owns the address until handoff")
         try files.save(library)
         try expect(try files.load() == library, "A one-use local peer must retain the socket identity")
         library.existingProxy = ExistingProxy(service: UUID().uuidString, port: 27897, resume: true, parked: parked)
@@ -413,7 +427,7 @@ import Darwin
         try expect(MihomoFiles.canMigrate(from: source), "Recognize an available migration source")
         let empty = makeProxy()
         try expect(empty.library.startOnLaunch && empty.launchIfRequested() == nil && !empty.active && empty.current == nil &&
-            MenuNetworkCard(proxy: empty, lang: .english, command: { _ in }).height == 65, "Compact first-run menu")
+            MenuNetworkCard(proxy: empty, lang: .english, command: { _ in }).height == 71, "Compact first-run menu")
         var first = try profile("One")
         first.quota = ProxyQuota(header: "upload=2; download=4; total=100")
         first.quotaUpdated = first.updated
@@ -461,7 +475,7 @@ import Darwin
         guard visible.count == 5, visible[1].isSeparatorItem, visible[3].isSeparatorItem,
               let card = visible[2].view as? NSHostingView<MenuNetworkCard>,
               visible[4].view is NSHostingView<MenuFooter> else { throw AppCheckFailure("Missing in-menu controls") }
-        try expect(card.frame.width == 272 && card.frame.height == 143 && card.frame.height == card.rootView.height &&
+        try expect(card.frame.width == 272 && card.frame.height == 161 && card.frame.height == card.rootView.height &&
                    visible[2].submenu == nil, "Network is an in-place panel between quotas and the footer")
         try expect(menu.usesControlsPanel, "Avoid presenting a second NSMenu while the status menu is tracking")
         let raw = ["日本 | AnyTLS", "Tokyo 01｜VLESS", "A | B", "Tokyo | 01 | VLESS", "🇭🇰 Hong Kong · 02", "日本 |"]

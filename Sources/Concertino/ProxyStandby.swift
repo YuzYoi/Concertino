@@ -13,6 +13,9 @@ struct ExistingProxy: Codable, Equatable, Sendable {
     /// Only set when Concertino itself turned off its standalone endpoints.
     /// A user or another application disabling the proxy does not set this.
     var released: Bool? = nil
+    /// An independently selected loopback listener for apps which still
+    /// use this address. It never grants permission to edit system settings.
+    var keepLocal: Bool? = nil
 
     func canResume(_ settings: [String: Any], on current: String?) -> Bool {
         guard released == true, parked == nil, service == current, (1024...65535).contains(port),

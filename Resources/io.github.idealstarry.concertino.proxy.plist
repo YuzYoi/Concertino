@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>io.github.idealstarry.concertino.proxy</string>
+    <key>BundleProgram</key><string>Contents/MacOS/Concertino</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>Concertino</string>
+        <string>--proxy-agent</string>
+    </array>
+    <key>MachServices</key>
+    <dict>
+        <key>io.github.idealstarry.concertino.proxy</key><true/>
+    </dict>
+    <key>ProcessType</key><string>Background</string>
+    <key>LimitLoadToSessionType</key><string>Aqua</string>
+</dict>
+</plist>

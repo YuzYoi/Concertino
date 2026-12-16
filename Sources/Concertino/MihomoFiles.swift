@@ -14,6 +14,7 @@ struct MihomoFiles: Sendable {
     var library: URL { root.appendingPathComponent("profiles.json") }
     var config: URL { root.appendingPathComponent("active.json") }
     var binary: URL { root.appendingPathComponent("mihomo") }
+    var resume: URL { root.appendingPathComponent("resume.plist") }
     var receipt: URL { root.appendingPathComponent("system.plist") }
     var socket: String {
         let path = root.appendingPathComponent("m.sock").path
@@ -53,6 +54,9 @@ struct MihomoFiles: Sendable {
               Set(value.profiles.map(\.id)).count == value.profiles.count,
               value.profiles.isEmpty ? value.currentID == nil : value.current != nil,
               (1024...65535).contains(value.port) else { throw ProxyFailure.damaged }
+        if let service = value.resumeService {
+            guard UUID(uuidString: service) != nil, value.existingProxy?.resume != true else { throw ProxyFailure.damaged }
+        }
         if let existing = value.existingProxy {
             guard UUID(uuidString: existing.service) != nil, existing.port != value.port,
                   (1024...65535).contains(existing.port),

@@ -70,6 +70,7 @@ extension MihomoFiles {
         }) else { throw ProxyFailure.port }
         var isolated = library
         isolated.existingProxy = nil
+        isolated.resumeService = nil
         isolated.port = trialPort
         do {
             try await runtime.apply(isolated, previous: isolated, persist: false)

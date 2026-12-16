@@ -185,6 +185,21 @@ enum UsageChecks {
                        "Unexpected compact quota countdown at \(seconds) seconds")
         }
         let width = popup.size.width
+        // A 28 pt button can live inside a 33 pt menu bar. The whole
+        // window, including its rounded corners, belongs below that bar.
+        for origin: CGFloat in [0, 1440, -1920] {
+            let button = NSRect(x: 610, y: origin + 954, width: 42, height: 28)
+            for (hidden, safe, bar, height): (Bool, CGFloat, CGFloat, CGFloat) in [
+                (false, 32, 22, 33), (true, 32, 22, 32), (true, 0, 35, 35), (true, 0, 22, 28)
+            ] {
+                let visible = NSRect(x: 0, y: origin, width: 1512, height: hidden ? 982 : 949)
+                let bounds = UsageMenu.menuArea(visible: visible, displayTop: origin + 982,
+                                                safeTop: safe, barHeight: bar)
+                let point = UsageMenu.anchor(button: button, menuWidth: width, screen: bounds, rightToLeft: false)
+                try expect(point.y == origin + 982 - height - 2,
+                           "Allow a two-point gap below the entire menu bar on each display")
+            }
+        }
         try expect(width >= MenuQuotaGroup.width, "measure the entire native menu before placing it")
         for x in [0.0, -1920.0, 1440.0] {
             let screen = NSRect(x: x, y: -200, width: 1440, height: 840)
