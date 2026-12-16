@@ -57,7 +57,7 @@ enum ProxyBackground {
                   refreshBundle(), status() == .enabled else { return false }
             // A cold launch or transient XPC interruption can miss one reply.
             if ping() { return status() == .enabled }
-            guard status() == .enabled else { return false }
+            guard !Task.isCancelled, status() == .enabled else { return false }
             do {
                 try unregister()
                 let state = status()
@@ -82,15 +82,32 @@ enum ProxyBackground {
         return LSRegisterURL(url as CFURL, true) == noErr
     }
 
-    static func checkForUpdate() {
-        guard consoleUser, let signature = requirement,
-              UserDefaults.standard.string(forKey: verifiedAgentKey) != signature else { return }
-        _ = connect()
+    static func checkForUpdate() async {
+        let defaults = UserDefaults.standard
+        let previous = defaults.string(forKey: verifiedAgentKey)
+        guard consoleUser, let signature = requirement, previous != signature else { return }
+        await verifyUpgrade(known: previous != nil, eligible: {
+            consoleUser && Item.proxy.status == .enabled && requirement == signature &&
+                defaults.string(forKey: verifiedAgentKey) == previous
+        }, verify: { connect(.upgrade) }, wait: { try await Task.sleep(for: .seconds(12)) })
     }
+
+    /// macOS may invalidate a stale launch job *after* a successful register().
+    /// Give it time to settle outside the registration lock, then recheck once.
+    /// Re-read consent and identity after the delay. Never replay a proxy write.
+    static func verifyUpgrade(known: Bool, eligible: () -> Bool, verify: () -> Bool,
+                              wait: () async throws -> Void) async {
+        guard !Task.isCancelled, eligible(), !verify(), known, eligible() else { return }
+        do { try await wait() } catch { return }
+        guard !Task.isCancelled, eligible() else { return }
+        _ = verify()
+    }
+
+    enum Check { case probe, upgrade, install }
 
     /// Called off the main thread. Serialize login resumption, the settings
     /// toggle and launch checks so that only one check can replace a job.
-    static func connect(installing: Bool = false) -> Bool {
+    static func connect(_ check: Check = .probe) -> Bool {
         registrationLock.withLock {
             guard consoleUser, let signature = requirement else { return false }
             let defaults = UserDefaults.standard
@@ -99,7 +116,8 @@ enum ProxyBackground {
                                    refreshBundle: { refreshBundle(matching: signature) },
                                    unregister: { try Item.proxy.service.unregister() },
                                    register: { try Item.proxy.service.register() })
-            guard agent.connect(previous: previous, current: signature, installing: installing) else { return false }
+            guard agent.connect(previous: check == .probe ? nil : previous, current: signature,
+                                installing: check == .install) else { return false }
             if previous != signature { defaults.set(signature, forKey: verifiedAgentKey) }
             return true
         }
@@ -204,7 +222,7 @@ enum ProxyBackground {
             }
         }
         print("Signed", requirement != nil, "console", consoleUser)
-        let connected = install ? connect(installing: true) : request(.ping) == .success
+        let connected = install ? connect(.install) : request(.ping) == .success
         for item in Item.allCases { print(item, item.status.rawValue) }
         print("Proxy agent connected", connected)
         if install, connected, let record = try? SystemProxy.receipt(.shared),

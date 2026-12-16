@@ -19,6 +19,7 @@ import Darwin
         try hiddenGroups(files)
         try system()
         try ProxyBackgroundChecks.run(profile: profile("Background"))
+        try await ProxyBackgroundChecks.delayedChecks()
         try existingPort(MihomoFiles(root: folder.appendingPathComponent("port-test", isDirectory: true)))
         try handoff()
         try await latency()

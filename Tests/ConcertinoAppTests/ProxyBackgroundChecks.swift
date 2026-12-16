@@ -110,6 +110,28 @@ enum ProxyBackgroundChecks {
         try check([false, false, true], revokedAt: 6, expected: false, calls: "prp-+p")
     }
 
+    static func delayedChecks() async throws {
+        func run(known: Bool = true, ready: Bool = false, enabled: Bool = true,
+                 revoked: Bool = false, cancelled: Bool = false, _ expected: String) async throws {
+            var allowed = enabled, calls = ""
+            await ProxyBackground.verifyUpgrade(known: known, eligible: { allowed }, verify: {
+                calls += "p"
+                return ready
+            }, wait: {
+                calls += "w"
+                if revoked { allowed = false }
+                if cancelled { throw CancellationError() }
+            })
+            try expect(calls == expected, "Unexpected background retry sequence \(calls)")
+        }
+        try await run(enabled: false, "")
+        try await run(known: false, "p")
+        try await run(ready: true, "p")
+        try await run(revoked: true, "pw")
+        try await run(cancelled: true, "pw")
+        try await run("pwp")
+    }
+
     static func run(profile: ProxyProfile) throws {
         try upgrades()
         typealias Change = BackgroundProxyChange

@@ -65,8 +65,8 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         vps.advisor.didSelect = { [weak self] in
             Task { @MainActor in await self?.vps.network.syncChoices() }
         }
-        Task.detached(priority: .utility) { ProxyBackground.checkForUpdate() }
-        vps.network.launchIfRequested()
+        let agentCheck = Task.detached(priority: .utility) { await ProxyBackground.checkForUpdate() }
+        vps.network.launchIfRequested(agentCheck: agentCheck)
         appearanceObserver = store.$appearance.removeDuplicates().sink { NSApp.appearance = $0.native }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status = item

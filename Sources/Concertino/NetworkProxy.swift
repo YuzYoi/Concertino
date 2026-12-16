@@ -42,6 +42,7 @@ import ConcertinoCore
     @ObservationIgnored private let changed: (Bool) -> Void
     @ObservationIgnored private var operation: Task<Void, Never>?
     @ObservationIgnored private var monitor: Task<Void, Never>?
+    @ObservationIgnored private var agentCheck: Task<Void, Never>?
     @ObservationIgnored private var resumeDeadline: ContinuousClock.Instant?
     @ObservationIgnored private var lastRecovery: ContinuousClock.Instant?
     @ObservationIgnored private var latency: Task<Void, Never>?
@@ -82,8 +83,9 @@ import ConcertinoCore
     }
 
     @discardableResult
-    func launchIfRequested() -> Task<Void, Never>? {
+    func launchIfRequested(agentCheck: Task<Void, Never>? = nil) -> Task<Void, Never>? {
         guard !running else { return nil }
+        self.agentCheck = agentCheck
         // Relaunch after an interruption can reclaim an already configured
         // listener, but must never rewrite another app's settings.
         if ownsSystemProxy, !damaged, let record = try? SystemProxy.receipt(files),
@@ -116,6 +118,9 @@ import ConcertinoCore
     }
 
     private func resumeOnLogin(_ service: String) async throws {
+        // The local core starts immediately. Only restoring an inactive
+        // endpoint needs the updated agent. Recheck ownership after waiting.
+        await agentCheck?.value
         let files = files, port = library.port, access = access
         guard !quitting, !ownsSystemProxy, bridge == nil, api?.isCurrent == true, await engine.running,
               library.startOnLaunch, library.resumeService == service else { return }
@@ -378,6 +383,7 @@ import ConcertinoCore
 
     func shutdown() async -> Bool {
         quitting = true
+        agentCheck?.cancel()
         if preparingUpdate { operation?.cancel() }
         latency?.cancel()
         await latency?.value
