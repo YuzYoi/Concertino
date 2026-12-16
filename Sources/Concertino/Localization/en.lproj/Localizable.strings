@@ -480,7 +480,6 @@
 
 "App" = "App";
 
-"Version %@ (Build %@)" = "Version %@ (Build %@)";
 "What’s New" = "What’s New";
 "Open Source Licenses" = "Open Source Licenses";
 "Check for Updates" = "Check for Updates";
@@ -631,7 +630,6 @@
 "On busy days, pause for a few minutes each hour." = "On busy days, pause for a few minutes each hour.";
 "Local Mihomo Unix socket path" = "Local Mihomo Unix socket path";
 "macOS may omit app-managed tunnels." = "macOS may omit app-managed tunnels.";
-"Forecasts account for your usual work hours." = "Forecasts account for your usual work hours.";
 "%@ activity from %@ to %@" = "%@ activity from %@ to %@";
 "Session updated in %@" = "Session updated in %@";
 "Auto-switch to a faster route" = "Auto-switch to a faster route";
@@ -648,7 +646,6 @@
 "About" = "About";
 "Version %@" = "Version %@";
 "Released %@" = "Released %@";
-"See work summaries on the timeline and completed work by project." = "See work summaries on the timeline and completed work by project.";
 "Search" = "Search";
 "Waiting for the second check" = "Waiting for the second check";
 "Concertino tools are allowed in this project." = "Concertino tools are allowed in this project.";
@@ -788,7 +785,6 @@
 "Could not restore proxy settings. Keep Concertino open and retry." = "Could not restore proxy settings. Keep Concertino open and retry.";
 "Choose a unique profile name and subscription." = "Choose a unique profile name and subscription.";
 "Choose a profile first." = "Choose a profile first.";
-"Manage Mihomo, profiles, rules, IP and VPS together. Switch modes and nodes from the menu bar." = "Manage Mihomo, profiles, rules, IP and VPS together. Switch modes and nodes from the menu bar.";
 
 "Mode" = "Mode";
 "Node" = "Node";
@@ -816,6 +812,7 @@
 "Start core" = "Start core";
 "Stop core" = "Stop core";
 "Restart core" = "Restart core";
+"Close settings to save changes, then reopen to manage Mihomo." = "Close settings to save changes, then reopen to manage Mihomo.";
 "Turn off TUN before restarting Mihomo." = "Turn off TUN before restarting Mihomo.";
 "Turn off system proxy and TUN before stopping Mihomo." = "Turn off system proxy and TUN before stopping Mihomo.";
 "Timeout" = "Timeout";

@@ -1,6 +1,8 @@
 name: CI
 
 on:
+  push:
+    branches: [alpha]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -39,6 +41,12 @@ jobs:
 
       - name: Verify bundled resources and licenses
         run: |
+          info=build/Concertino.app/Contents/Info.plist
+          cmp Resources/Info.plist "$info"
+          if [ "${{ github.event.repository.private }}" = true ]; then
+            test "$(plutil -extract CFBundleShortVersionString raw "$info")" = 0.1.0
+            test "$(plutil -extract ConcertinoPublicUpdates raw "$info")" = false
+          fi
           resources=build/Concertino.app/Contents/Resources
           cmp LICENSE "$resources/LICENSE.txt"
           cmp NOTICE "$resources/NOTICE.txt"

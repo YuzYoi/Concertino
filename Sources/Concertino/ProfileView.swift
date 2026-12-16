@@ -41,7 +41,9 @@ struct ProfileView: View {
                     bentoRow {
                         tokenMetricsCard(now: now, tint: tint)
                     } right: {
-                        usageWindowsCard(tint: tint)
+                        TimelineView(.everyMinute) { _ in
+                            usageWindowsCard(tint: tint, now: Date())
+                        }
                     }
 
                     // Row 2: 52-Week Activity Heatmap
@@ -158,8 +160,7 @@ struct ProfileView: View {
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
-    private func usageWindowsCard(tint: Color) -> some View {
-        let now = Date()
+    private func usageWindowsCard(tint: Color, now: Date) -> some View {
         let quotas = store.readings(for: agent, at: now)
         let windows = agent.usageWindowMinutes(for: quotas)
         let cached = store.usesCachedQuota(for: agent)

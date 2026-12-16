@@ -3,6 +3,34 @@ import Observation
 import SystemConfiguration
 import ConcertinoCore
 
+/// An in-flight probe does not invalidate a completed reading. Only a new
+/// result or a different set of profile credentials can replace it.
+@MainActor @Observable final class NodeMeasurements {
+    private(set) var results: [String: MihomoController.Delay] = [:]
+    private(set) var pending = Set<String>()
+    private(set) var count = 0
+
+    func begin(_ nodes: [String]) {
+        pending = Set(nodes)
+        count = pending.count
+    }
+
+    func record(_ result: MihomoController.Delay, for node: String) {
+        guard pending.remove(node) != nil else { return }
+        results[node] = result
+    }
+
+    func finish() {
+        pending.removeAll()
+        count = 0
+    }
+
+    func invalidate() {
+        finish()
+        results.removeAll()
+    }
+}
+
 @MainActor @Observable final class NetworkProxy {
     private(set) var library = ProxyLibrary()
     private(set) var running = false
@@ -11,8 +39,11 @@ import ConcertinoCore
     private(set) var bridge: TunnelBridge?
     private(set) var api: MihomoController?
     private(set) var liveGroups: [MihomoController.Group] = []
-    private(set) var delays: [String: MihomoController.Delay] = [:]
-    private(set) var testing = false
+    let measurements = NodeMeasurements()
+    var delays: [String: MihomoController.Delay] { measurements.results }
+    var pendingTests: Set<String> { measurements.pending }
+    var testCount: Int { measurements.count }
+    var testing: Bool { testCount > 0 }
     private(set) var failure: ProxyFailure?
     private(set) var damaged = false
     private(set) var busy = false
@@ -162,8 +193,7 @@ import ConcertinoCore
         testID = UUID()
         latency?.cancel()
         latency = nil
-        pendingTests.removeAll()
-        testing = false
+        measurements.finish()
     }
 
     private func publish() async {
@@ -208,7 +238,7 @@ import ConcertinoCore
         }
         // Keep measured delays when merely starting, stopping or selecting
         // a route. Never attach a previous subscription's delays to new nodes.
-        if changedNodes { delays.removeAll() }
+        if changedNodes { measurements.invalidate() }
     }
 
     private func startIfNeeded() async throws {
@@ -668,9 +698,6 @@ import ConcertinoCore
         testNodes(only: node)
     }
 
-    private(set) var testCount = 0
-    private(set) var pendingTests = Set<String>()
-
     func cancelTests() { latency?.cancel() }
 
     /// The full profile is measured once, independent of the currently visible
@@ -682,18 +709,14 @@ import ConcertinoCore
         if let node {
             guard current.nodes.contains(node) else { return nil }
             names = [node]
-            delays[node] = nil
         } else {
             names = current.nodes
-            delays.removeAll()
         }
         let temporary = !running
         let token = UUID()
         testID = token
         failure = nil
-        testing = true
-        pendingTests = Set(names)
-        testCount = names.count
+        measurements.begin(names)
         latency = Task {
             do {
                 // The temporary listener is never published as the active core.
@@ -710,8 +733,7 @@ import ConcertinoCore
             }
             if temporary { await engine.stop() }
             guard token == testID else { return }
-            pendingTests.removeAll()
-            testing = false
+            measurements.finish()
             latency = nil
         }
         return latency
@@ -726,8 +748,7 @@ import ConcertinoCore
             }
             for await (key, delay) in tests {
                 guard !Task.isCancelled else { tests.cancelAll(); return }
-                delays[key] = delay
-                pendingTests.remove(key)
+                measurements.record(delay, for: key)
                 if let name = iterator.next() {
                     tests.addTask { (name, await controller.measure(route: name, target: .cloudflare)) }
                 }

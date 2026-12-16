@@ -2,6 +2,10 @@ import SwiftUI
 import ConcertinoCore
 
 extension Session {
+    fileprivate func statusLabels(in lang: AppLanguage) -> [String] {
+        [isChild ? lang.text("Subagent") : nil, archived ? lang.text("Archived") : nil].compactMap { $0 }
+    }
+
     func desktopDestination(in lang: AppLanguage) -> (url: URL, title: String)? {
         guard !isCodexCLI, !isHeadlessExec, agent == .codex || isAntigravityDesktop,
               let url = originalLink else { return nil }
@@ -25,8 +29,7 @@ struct SessionRow: View {
                     .lineLimit(1)
                 HStack(spacing: 6) {
                     if showAgent {
-                        Text([session.clientName, session.isChild ? lang.text("Subagent") : nil, session.archived ? lang.text("Archived") : nil]
-                            .compactMap { $0 }.joined(separator: " · "))
+                        Text(([session.clientName] + session.statusLabels(in: lang)).joined(separator: " · "))
                     }
                     if compact {
                         Spacer(minLength: 0)
@@ -361,6 +364,36 @@ struct UnlinkSessionButton: View {
     }
 }
 
+struct SessionMetadata: View {
+    @Environment(\.appLanguage) private var lang
+    let session: Session
+
+    var body: some View {
+        let status = session.statusLabels(in: lang)
+        let date = lang.timestamp(session.updated)
+        HStack(alignment: .top, spacing: 7) {
+            AgentIcon(agent: session.agent, size: 20)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 7) {
+                    Text(verbatim: ([session.clientName] + status).joined(separator: " · ")).fixedSize()
+                    Spacer(minLength: 0)
+                    Text(verbatim: date).fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 7) {
+                        Text(verbatim: session.clientName).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text(verbatim: date).fixedSize()
+                    }
+                    if !status.isEmpty { Text(verbatim: status.joined(separator: " · ")) }
+                }
+            }
+            .padding(.top, 2)
+        }
+        .font(.callout).foregroundStyle(.secondary)
+    }
+}
+
 struct SessionDetail: View {
     @Environment(\.appLanguage) private var lang
     let session: Session
@@ -389,14 +422,7 @@ struct SessionDetail: View {
 
     private var heading: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 7) {
-                AgentIcon(agent: session.agent, size: 20)
-                Text(session.clientName)
-                if session.isChild { Text("· " + lang.text("Subagent")) }
-                if session.archived { Text("· " + lang.text("Archived")) }
-                Spacer()
-                Text(lang.timestamp(session.updated))
-            }.font(.callout).foregroundStyle(.secondary)
+            SessionMetadata(session: session)
             Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title)
                 .font(.system(size: 22, weight: .medium)).textSelection(.enabled)
             HStack(alignment: .center, spacing: 10) {
@@ -447,7 +473,9 @@ struct SessionDetail: View {
                                 if index > 0 { Hairline() }
                                 HStack(spacing: 8) {
                                     if let other = session.agent == .codex ? pair.antigravity : pair.codex {
-                                        Button { store.showLinked(other, from: session) } label: { SessionRow(session: other) }.buttonStyle(.plain)
+                                        Button { store.showLinked(other, from: session) } label: {
+                                            SessionRow(session: other, compact: splitRoute != nil)
+                                        }.buttonStyle(.plain)
                                     } else {
                                         let codex = session.agent == .antigravity
                                         UnavailableLinkedSession(id: codex ? pair.codexID : pair.antigravityID,

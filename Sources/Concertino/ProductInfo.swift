@@ -8,7 +8,16 @@ enum ProductInfo: String {
     case settings = "Settings"
     case mihomo = "Mihomo settings"
 
-    static let menuPages: [Self] = [.about, .updates, .changes, .licenses, .settings]
+    static let menuPages = pages(for: PublicAppRelease.current)
+
+    static func pages(for release: PublicAppRelease?) -> [Self] {
+        var pages: [Self] = [.about]
+        if let release {
+            pages.append(.updates)
+            if release.notesKey != nil { pages.append(.changes) }
+        }
+        return pages + [.licenses, .settings]
+    }
 
     var panelTitle: String { self == .about ? "About" : rawValue }
 
@@ -110,7 +119,6 @@ private struct ProductInfoView: View {
     let page: ProductInfo
     let hasServers: Bool
     private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-    private let build = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String).flatMap(Int.init)
 
     var body: some View {
         switch page {
@@ -119,27 +127,13 @@ private struct ProductInfoView: View {
         case .settings: SettingsView(hasServers: hasServers)
         case .licenses: LicenseReader()
         case .changes:
-            VStack(alignment: .leading, spacing: 14) {
-                versionLabel
-                change("Insights", "See work summaries on the timeline and completed work by project.")
-                change("Remaining quota", "Forecasts account for your usual work hours.")
-                change("Network", "Manage Mihomo, profiles, rules, IP and VPS together. Switch modes and nodes from the menu bar.")
+            if let release = PublicAppRelease.current, let key = release.notesKey {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(verbatim: "v" + release.version).foregroundStyle(.secondary)
+                    Text(lang.text(key)).fixedSize(horizontal: false, vertical: true)
+                }
             }
-            .fixedSize(horizontal: false, vertical: true)
         case .updates: UpdateDialog(version: version)
-        }
-    }
-
-    @ViewBuilder private var versionLabel: some View {
-        if let version, let build {
-            Text(lang.text("Version %@ (Build %@)", version, String(build))).foregroundStyle(.secondary)
-        }
-    }
-
-    private func change(_ title: String, _ description: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(lang.text(title)).font(AppTypography.sectionTitle)
-            Text(lang.text(description)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -189,8 +183,7 @@ private struct UpdateDialog: View {
         }
         .task(id: result == nil) {
             guard result == nil else { return }
-            guard let version else { result = .failed; return }
-            let status = await ReleaseCheck.check(version: version)
+            let status = await ReleaseCheck.checkApp()
             if !Task.isCancelled { result = status }
         }
     }

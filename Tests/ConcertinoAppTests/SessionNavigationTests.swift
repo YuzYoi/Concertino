@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 @testable import ConcertinoCore
 #if !CONCERTINO_PORTABLE_TEST
 @testable import Concertino
@@ -22,8 +23,28 @@ import AppKit
         }
     }
 
+    private static func checkMetadata() throws {
+        let width = DesignTokens.splitDetailBreakpoint - DesignTokens.masterListWidth -
+            Hairline.thickness - 2 * DetailLayout.pageInset
+        let session = Session(agent: .antigravity, uuid: UUID().uuidString, title: "Archived child", roots: [],
+                              updated: Date(timeIntervalSince1970: 1_798_000_000), archived: true,
+                              isChild: true, isSideChat: false, projectID: nil,
+                              sourceFile: URL(fileURLWithPath: "/dev/null"), antigravityOrigin: .desktop)
+        for language in AppLanguage.allCases {
+            let header = SessionMetadata(session: session).environment(\.appLanguage, language)
+            let narrow = NSHostingView(rootView: header.frame(width: width)).fittingSize
+            let wide = NSHostingView(rootView: header.frame(width: 640)).fittingSize
+            try expect(wide.height <= 24 && narrow.height >= wide.height && narrow.height <= 44,
+                       "Session metadata fits one or two lines in \(language)")
+            if language == .japanese {
+                try expect(narrow.height > wide.height, "Keep the client and timestamp intact above long status labels")
+            }
+        }
+    }
+
     static func run() throws {
         try checkColumns()
+        try checkMetadata()
         let path = "/Projects/Example"
         let root = URL(fileURLWithPath: path)
         let project = UUID().uuidString.lowercased()
@@ -65,8 +86,8 @@ import AppKit
 
         try expect(Route.insights.sectionTitle == "Insights" && Route.profile(.codex).sectionTitle == "Usage"
                    && Route.overview.sectionTitle == "Overview", "Insights inherited the usage heading")
-        try expect(ProductInfo.menuPages == [.about, .updates, .changes, .licenses, .settings],
-                   "The application menu changed order")
+        try expect(ProductInfo.menuPages == [.about, .licenses, .settings],
+                   "Private builds must keep app update checks and release notes out of the menu")
         try expect(ProductInfo.about.panelTitle == "About" && ProductInfo.about.rawValue == "About Concertino",
                    "The About panel and application menu have different labels")
         let day = ISO8601DateFormatter().date(from: "2026-12-13T00:00:00Z")!
@@ -99,14 +120,15 @@ import AppKit
         }
         store.openSettings(.layout)
         store.openProductPage(.licenses)
-        store.openProductPage(.updates)
         let request = store.updateRequest
         store.openProductPage(.updates)
-        try expect(store.updateRequest > request, "The menu can't repeat an update check")
+        store.openProductPage(.changes)
+        try expect(store.updateRequest == request && store.productPage == .licenses,
+                   "A stale command cannot open a private release panel or start an update check")
         store.back()
         try expect(store.trail == savedTrail && store.productPage == nil && store.settingsTab == .layout,
                    "The product menu built a second history or reset Settings")
-        store.openProductPage(.changes)
+        store.openProductPage(.about)
         store.select(.overview)
         try expect(!store.canGoBack && store.contentVisible, "Sidebar navigation left the product page open")
         store.openSettings(.sources)

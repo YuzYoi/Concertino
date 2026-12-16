@@ -480,7 +480,6 @@
 
 "App" = "應用程式";
 
-"Version %@ (Build %@)" = "版本 %@（組建 %@）";
 "What’s New" = "更新內容";
 "Open Source Licenses" = "開源授權";
 "Check for Updates" = "檢查更新";
@@ -631,7 +630,6 @@
 "On busy days, pause for a few minutes each hour." = "忙碌時，每小時留幾分鐘休息。";
 "Local Mihomo Unix socket path" = "本機 Mihomo Unix 通訊端路徑";
 "macOS may omit app-managed tunnels." = "macOS 可能不顯示 App 自建的通道。";
-"Forecasts account for your usual work hours." = "依照平時的工作時段預測剩餘額度。";
 "%@ activity from %@ to %@" = "%@ 活動時段 %@ – %@";
 "Session updated in %@" = "%@ 工作階段有更新";
 "Auto-switch to a faster route" = "自動切換到更快的線路";
@@ -648,7 +646,6 @@
 "About" = "關於";
 "Version %@" = "版本 %@";
 "Released %@" = "發布於 %@";
-"See work summaries on the timeline and completed work by project." = "時間軸顯示工作摘要，週報按專案整理成果。";
 "Search" = "搜尋";
 "Waiting for the second check" = "等待複核";
 "Concertino tools are allowed in this project." = "此專案已授權 Concertino 工具。";
@@ -788,7 +785,6 @@
 "Could not restore proxy settings. Keep Concertino open and retry." = "無法還原代理設定，請保持 Concertino 開啟並重試。";
 "Choose a unique profile name and subscription." = "請使用未加入過的設定檔名稱和訂閱。";
 "Choose a profile first." = "請先選擇設定檔。";
-"Manage Mihomo, profiles, rules, IP and VPS together. Switch modes and nodes from the menu bar." = "集中管理 Mihomo、設定檔、規則、IP 和 VPS，在選單列切換代理模式和節點。";
 
 "Mode" = "模式";
 "Node" = "節點";
@@ -816,6 +812,7 @@
 "Start core" = "啟動核心";
 "Stop core" = "停止核心";
 "Restart core" = "重新啟動核心";
+"Close settings to save changes, then reopen to manage Mihomo." = "關閉設定會自動儲存變更，重新開啟後即可管理核心。";
 "Turn off TUN before restarting Mihomo." = "請先關閉 TUN，再重新啟動核心。";
 "Turn off system proxy and TUN before stopping Mihomo." = "請先關閉系統代理和 TUN，再停止核心。";
 "Timeout" = "逾時";

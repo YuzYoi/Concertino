@@ -1,5 +1,24 @@
 import Foundation
 
+/// Public distribution is an explicit release decision. A new local build
+/// number, an accessible GitHub endpoint or a version bump alone cannot opt in.
+struct PublicAppRelease {
+    static let current = PublicAppRelease(info: Bundle.main.infoDictionary ?? [:])
+    let version: String
+    let notesKey: String?
+
+    init?(info: [String: Any]) {
+        guard info["ConcertinoPublicUpdates"] as? Bool == true,
+              let version = info["CFBundleShortVersionString"] as? String,
+              let parts = ReleaseCheck.components(version),
+              [0, 1, 0].lexicographicallyPrecedes(parts) else { return nil }
+        self.version = version
+        let notes = info["ConcertinoReleaseNotes"] as? [String: String]
+        let key = notes?[version]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        notesKey = key?.isEmpty == false ? key : nil
+    }
+}
+
 /// A user-initiated check of the public release. No GitHub account or background agent.
 enum ReleaseCheck: Equatable {
     case available(version: String)
@@ -38,7 +57,10 @@ enum ReleaseCheck: Equatable {
         return .available(version: remote.map(String.init).joined(separator: "."))
     }
 
-    static func check(version: String) async -> Self { await check(version: version, at: endpoint) }
+    static func checkApp() async -> Self {
+        guard let release = PublicAppRelease.current else { return .noPublicRelease }
+        return await check(version: release.version, at: endpoint)
+    }
 
     static func checkMihomo() async -> Self {
         await check(version: MihomoFiles.version, at: URL(string: "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest")!)

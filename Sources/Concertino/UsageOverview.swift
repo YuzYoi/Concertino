@@ -28,7 +28,11 @@ struct UsageOverview: View {
                 let heroes = layout.agents(on: .overview)
                 if !heroes.isEmpty {
                     agents {
-                        ForEach(heroes, id: \.self) { agentHeroCard($0) }
+                        ForEach(heroes, id: \.self) { agent in
+                            TimelineView(.everyMinute) { _ in
+                                agentHeroCard(agent, now: Date())
+                            }
+                        }
                     }
                     .fixedSize(horizontal: false, vertical: true)
                 }
@@ -125,8 +129,7 @@ struct UsageOverview: View {
 
     // MARK: - Row 1: Hero Agent Bento Cards
 
-    private func agentHeroCard(_ agent: Agent) -> some View {
-        let now = Date()
+    private func agentHeroCard(_ agent: Agent, now: Date) -> some View {
         let quotas = store.readings(for: agent, at: now)
         let windows = agent.usageWindowMinutes(for: quotas)
         let cached = store.usesCachedQuota(for: agent)
@@ -346,8 +349,7 @@ struct UsageOverview: View {
         return SectionCard {
             VStack(alignment: .leading, spacing: 12) {
                 Button {
-                    store.networkTab = .proxy
-                    store.openDetail(.network)
+                    store.openNetwork(.proxy)
                 } label: {
                     HStack(spacing: 8) {
                         CardIcon(kind: .network, color: AppPalette.cobalt)
@@ -399,8 +401,7 @@ struct UsageOverview: View {
 
     private func reading(_ tab: NetworkTab, title: String, value: String) -> some View {
         Button {
-            store.networkTab = tab
-            store.openDetail(.network)
+            store.openNetwork(tab)
         } label: {
             VStack(alignment: .leading, spacing: 5) {
                 Text(verbatim: title).font(.callout).foregroundStyle(.secondary)

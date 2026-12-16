@@ -236,8 +236,7 @@ extension AppStore {
     }
 
     private func openInsightTab(_ tab: InsightTab) {
-        insightTab = tab
-        openDetail(.insights)
+        openDetail(.insights) { $0.insightTab = tab }
     }
 
     func insightTitle(_ project: UsageProject, in lang: AppLanguage) -> String {
@@ -462,8 +461,7 @@ private struct InsightEventRow: View {
             } label: { row }
         } else if case .network(let kind) = event.detail, store.layout(hasServers: hasServers).hasEntry(for: .network) {
             Button {
-                store.networkTab = kind.destination
-                store.select(.network, recordHistory: true)
+                store.openNetwork(kind.destination)
             } label: {
                 row
             }

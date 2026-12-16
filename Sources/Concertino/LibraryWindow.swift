@@ -273,7 +273,7 @@ private struct RailButton<Content: View>: View {
                 .overlay(alignment: .bottomTrailing) {
                     if connected {
                         Circle().fill(.green).frame(width: 6, height: 6)
-                            .background(Circle().stroke(Surface.paper, lineWidth: 2))
+                            .background(Circle().stroke(Surface.rail, lineWidth: 2))
                             .offset(x: 1, y: 1)
                     }
                 }
@@ -505,7 +505,7 @@ struct LibraryView: View {
                 LazyVStack(alignment: .leading, spacing: 3) {
                     if query.isEmpty {
                         RailButton(icon: .symbol(UsageOverview.symbol), connected: showActiveHandoff,
-                                   selected: store.route == .overview, action: { store.select(.overview) }) {
+                                   selected: store.route == .overview && store.trail.isEmpty, action: { store.select(.overview) }) {
                             HStack(spacing: 6) {
                                 Text(lang.text("Overview"))
                                 if showActiveHandoff {
@@ -548,7 +548,7 @@ struct LibraryView: View {
                             .accessibilityValue(connected ? lang.text("Connected") : "")
                     }
                     if showsChats {
-                        RailButton(icon: .symbol("bubble.left.and.bubble.right"), selected: store.route == .chats,
+                        RailButton(icon: .symbol("bubble.left.and.bubble.right"), selected: store.route == .chats && store.trail.isEmpty,
                                    action: { store.select(.chats) }) {
                             Text(lang.text("Standalone"))
                         }

@@ -4,6 +4,26 @@ import Foundation
 #endif
 
 func checkUpdates() throws {
+    let privatePages: [ProductInfo] = [.about, .licenses, .settings]
+    var info: [String: Any] = [
+        "CFBundleShortVersionString": "0.1.0", "CFBundleVersion": "999",
+        "ConcertinoReleaseNotes": ["0.1.0": "Old notes", "0.2.0": "New notes"]
+    ]
+    func pages() -> [ProductInfo] { ProductInfo.pages(for: PublicAppRelease(info: info)) }
+    try expect(pages() == privatePages, "Private builds have no app update check or release notes")
+    info["ConcertinoPublicUpdates"] = true
+    try expect(pages() == privatePages, "Publishing the repository alone does not change the baseline version")
+    info["CFBundleShortVersionString"] = "0.2.0"
+    info["ConcertinoPublicUpdates"] = false
+    try expect(pages() == privatePages, "A local version bump cannot enable public updates")
+    info["ConcertinoPublicUpdates"] = true
+    try expect(pages() == [.about, .updates, .changes, .licenses, .settings] &&
+               PublicAppRelease(info: info)?.notesKey == "New notes", "Show only this public version’s notes")
+    info["CFBundleShortVersionString"] = "0.2.1"
+    try expect(pages() == [.about, .updates, .licenses, .settings], "Do not reuse notes from the previous release")
+    info["ConcertinoReleaseNotes"] = ["0.2.1": "  "]
+    try expect(!pages().contains(.changes), "Do not present an empty panel")
+
     func check(_ tag: String = "0.1.0", name: String = "v0.1.0",
                status: Int = 200, draft: Bool = false, preview: Bool = false) -> ReleaseCheck {
         let data = try! JSONSerialization.data(withJSONObject: [

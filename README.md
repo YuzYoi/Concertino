@@ -121,7 +121,9 @@ Choose light or dark mode, or follow macOS. Set chart colors for each agent and 
 
 ### Updates
 
-Choose **Concertino → Check for Updates** to compare your version with the latest public GitHub release tag. Checks run only on request. If an update is available, open the release page to download the DMG. **What’s New** and **Open Source Licenses** work offline.
+The local app follows `alpha`. Each development build runs through macOS CI. The owner chooses when to merge a tested series into `main` and refresh the private **v0.1.0** release. Both branches remain available.
+
+App update checks and **What’s New** become available after public distribution begins and the version advances beyond 0.1.0. **What’s New** only appears when the installed version includes release notes. You can check for supported Mihomo updates separately in **Mihomo settings**.
 
 For local builds, set the optional environment variable `CONCERTINO_SIGN_IDENTITY` to an existing Apple code signing identity to keep a consistent identity across builds. Without a certificate, development builds use ad hoc signatures and macOS may request file access again after an update.
 

@@ -388,6 +388,8 @@ import Darwin
         store.closeProductPage()
         try expect(store.contentVisible && !FileManager.default.fileExists(atPath: files.library.path) && writes == 0,
                    "Opening and closing the panel must have no side effects")
+        store.select(.overview)
+        store.openNetwork(.vps)
         store.openProxySettings(draft)
         draft.login = true
         draft.background = true
@@ -398,6 +400,17 @@ import Darwin
             try expect(store.productPage == .mihomo && draft.port == bad && draft.error != nil && !draft.saving,
                        "An invalid port must keep changes available for correction")
         }
+        store.select(.overview)
+        store.openNetwork(.rules)
+        let session = Session(agent: .codex, uuid: UUID().uuidString, title: "Reader", roots: [],
+                              updated: Date(), archived: false, isChild: false, isSideChat: false,
+                              projectID: nil, sourceFile: files.root)
+        store.library.sessions = [session]
+        store.openInLibrary(session.id)
+        store.openSearchResult(session)
+        try expect(store.productPage == .mihomo && store.route == .network && store.networkTab == .vps &&
+                   store.routeHistory == [.overview] && store.trail.isEmpty && writes == 0,
+                   "Menus, links and searches cannot change the reader or back stack behind an invalid draft")
         draft.port = String(proxy.library.port)
         draft.additional = draft.port
         store.openProductPage(.about)
@@ -421,14 +434,17 @@ import Darwin
         store.openProxySettings(draft)
         draft.login = false
         reject = true
-        store.closeProductPage()
+        store.select(.profile(.codex))
         _ = await draft.saveTask?.value
-        try expect(store.productPage == .mihomo && draft.error != nil && !draft.login && writes == 3,
+        try expect(store.productPage == .mihomo && draft.error != nil && !draft.login && writes == 3 &&
+                   store.route == .network && store.routeHistory == [.overview],
                    "Keep a rejected system operation visible and retryable")
         reject = false
-        store.closeProductPage()
+        store.openNetwork(.rules)
+        try expect(draft.saving && store.networkTab == .vps, "Wait for the settings write before changing tabs")
         _ = await draft.saveTask?.value
-        try expect(login == .notRegistered && store.contentVisible && writes == 4, "Retry the rejected change only")
+        try expect(login == .notRegistered && store.contentVisible && writes == 4 && store.networkTab == .rules &&
+                   store.routeHistory == [.overview], "After retrying only the rejected change, follow the new destination")
         store.openProxySettings(draft)
         draft.startup = .manual
         guard let concurrent = proxy.configure(port: proxy.library.port, additionalPort: nil,
@@ -658,6 +674,55 @@ import Darwin
         try expect(normalSymbols.count == 4, "Every combination has its own symbol")
     }
 
+    private static func latencyMenu(_ proxy: NetworkProxy, group: ProxyGroup) throws {
+        // Pump just the mode used by a tracking NSMenu, without presenting a
+        // window or letting a deferred main-queue task hide a stale badge.
+        func track() {
+            let timer = Timer(timeInterval: 0.005, repeats: false) { _ in }
+            RunLoop.main.add(timer, forMode: .eventTracking)
+            _ = RunLoop.main.run(mode: .eventTracking, before: Date(timeIntervalSinceNow: 0.1))
+            timer.invalidate()
+        }
+        let readings = proxy.measurements
+        for language in AppLanguage.allCases {
+            readings.invalidate()
+            readings.begin(["Beta"])
+            readings.record(.milliseconds(61), for: "Beta")
+            readings.finish()
+            readings.begin(["Beta"])
+            let menu = MenuNetworkCard(proxy: proxy, lang: language, command: { _ in }).nodeMenu(group)
+            guard let row = menu.items.first(where: { $0.title == "Beta" }),
+                  let other = menu.items.first(where: { $0.title == "Alpha" }),
+                  let command = menu.items.last else { throw AppCheckFailure("Missing measurement entries") }
+            try expect(row.badge?.stringValue == "61 ms" && command.badge?.stringValue == "0/1",
+                       "Reopening the node picker during a retest keeps the last complete reading")
+            readings.record(.milliseconds(1061), for: "Beta")
+            readings.finish()
+            track()
+            try expect(row.badge?.stringValue == "1061 ms" && row.state == .on &&
+                       command.title == language.text("Test all") && command.badge == nil,
+                       "A result updates the already-open native menu, preserving the selection and units")
+            readings.begin(["Alpha", "Beta"])
+            track()
+            try expect(row.badge?.stringValue == "1061 ms" && other.badge?.stringValue == "…" &&
+                       command.title == language.text("Cancel"), "Only a first measurement needs a placeholder")
+            readings.record(.timeout, for: "Alpha")
+            track()
+            try expect(other.badge?.stringValue == language.text("Timeout") && command.badge?.stringValue == "1/2",
+                       "Partial batch measurements refresh progress and localized status")
+            readings.finish()
+            readings.record(.error, for: "Beta")
+            track()
+            try expect(row.badge?.stringValue == "1061 ms" && !proxy.testing && proxy.pendingTests.isEmpty,
+                       "Cancel preserves the previous measurement and ignores a late result")
+            readings.begin(["Beta"])
+            readings.record(.error, for: "Beta")
+            readings.finish()
+            track()
+            try expect(row.badge?.stringValue == language.text("Error"), "A failed probe replaces an old success")
+        }
+    }
+
     private static func menu(_ files: MihomoFiles) async throws {
         let suite = "io.github.idealstarry.concertino.network." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
@@ -727,6 +792,9 @@ import Darwin
         try expect(options.items.filter { $0.representedObject is String }.map(\.title) == raw,
                    "Preserve user names and punctuation in every dropdown option")
         let content = UsageMenuContent(menu: popup)
+        try expect(content.layer?.masksToBounds == true && content.layer?.cornerRadius == 13 &&
+                   content.layer?.cornerCurve == .continuous,
+                   "Clip the whole menu to its glass corners before AppKit computes the panel shadow")
         let rows = content.rows.map(\.frame)
         let separated = zip(rows, rows.dropFirst()).allSatisfy { $0.maxY <= $1.minY }
         try expect(rows.count == 5 && separated && rows[2].height == card.frame.height &&
@@ -781,11 +849,14 @@ import Darwin
         try expect(try files.load().current?.selected[group.name] == "Beta" && !proxy.active &&
                    card.rootView.nodeMenu(group).items.first(where: { $0.state == .on })?.title == "Beta",
                    "The pull-down commits the original node and moves the checkmark without changing system settings")
+        try latencyMenu(proxy, group: group)
         await proxy.edit(first.id, name: "Renamed", subscription: first.subscription, interval: 360, keepRules: true)?.value
+        try expect(!proxy.delays.isEmpty, "Renaming a profile preserves its measurements")
         try expect(proxy.current?.quota == first.quota && proxy.current?.quotaUpdated == first.updated,
                    "Renaming a profile preserves its balance")
         let newURL = try ProxyProfile.subscriptionURL("https://example.org/another")
         await proxy.edit(first.id, name: "Renamed", subscription: newURL, interval: nil, keepRules: true)?.value
+        try expect(proxy.delays.isEmpty, "Same-named nodes from a new source cannot inherit old measurements")
         try expect(proxy.current?.subscription == newURL && proxy.current?.quota == nil && proxy.current?.quotaUpdated == nil,
                    "A new subscription address cannot inherit another account's balance")
         store.workspace.showNetworkMenu = false

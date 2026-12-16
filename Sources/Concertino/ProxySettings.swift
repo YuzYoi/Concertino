@@ -391,6 +391,11 @@ struct ProxySettingsView: View {
                 Text(verbatim: releaseMessage).font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if draft.edited, !draft.saving, draft.error == nil, proxy.current != nil {
+                Text(lang.text("Close settings to save changes, then reopen to manage Mihomo."))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 

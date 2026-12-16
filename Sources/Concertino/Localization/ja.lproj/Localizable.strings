@@ -480,7 +480,6 @@
 
 "App" = "アプリ";
 
-"Version %@ (Build %@)" = "バージョン %@（ビルド %@）";
 "What’s New" = "アップデート履歴";
 "Open Source Licenses" = "オープンソースライセンス";
 "Check for Updates" = "アップデートを確認";
@@ -631,7 +630,6 @@
 "On busy days, pause for a few minutes each hour." = "忙しい日は1時間ごとに数分休みましょう。";
 "Local Mihomo Unix socket path" = "ローカルの Mihomo Unix ソケットのパス";
 "macOS may omit app-managed tunnels." = "アプリ独自のトンネルは macOS に表示されない場合があります。";
-"Forecasts account for your usual work hours." = "普段の作業時間帯を考慮して残りの利用枠を予測します。";
 "%@ activity from %@ to %@" = "%@ の記録　%@ 〜 %@";
 "Session updated in %@" = "%@ のセッションが更新されました";
 "Auto-switch to a faster route" = "より速い経路に自動で切り替える";
@@ -648,7 +646,6 @@
 "About" = "このアプリについて";
 "Version %@" = "バージョン %@";
 "Released %@" = "%@ リリース";
-"See work summaries on the timeline and completed work by project." = "タイムラインに作業の概要を、週報にプロジェクトごとの成果を表示。";
 "Search" = "検索";
 "Waiting for the second check" = "再確認を待っています";
 "Concertino tools are allowed in this project." = "このプロジェクトでは Concertino のツールが許可されています。";
@@ -788,7 +785,6 @@
 "Could not restore proxy settings. Keep Concertino open and retry." = "プロキシ設定を復元できません。Concertino を開いたままやり直してください。";
 "Choose a unique profile name and subscription." = "未使用のプロファイル名とサブスクリプションを選択してください。";
 "Choose a profile first." = "先にプロファイルを選択してください。";
-"Manage Mihomo, profiles, rules, IP and VPS together. Switch modes and nodes from the menu bar." = "Mihomo、プロファイル、ルール、IP、VPS を一か所で管理し、メニューバーでモードやノードを切り替えられます。";
 
 "Mode" = "モード";
 "Node" = "ノード";
@@ -816,6 +812,7 @@
 "Start core" = "コアを起動";
 "Stop core" = "コアを停止";
 "Restart core" = "コアを再起動";
+"Close settings to save changes, then reopen to manage Mihomo." = "設定を閉じると変更が保存されます。もう一度開くとコアを操作できます。";
 "Turn off TUN before restarting Mihomo." = "コアを再起動する前に TUN をオフにしてください。";
 "Turn off system proxy and TUN before stopping Mihomo." = "コアを停止する前にシステムプロキシと TUN をオフにしてください。";
 "Timeout" = "タイムアウト";

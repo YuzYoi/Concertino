@@ -464,7 +464,9 @@ private struct SubscriptionUsageButton: View {
         Button { phase = .loading } label: {
             Label {
                 ZStack {
-                    Text(lang.text("Refresh usage")).hidden()
+                    ForEach([Phase.idle, .updated, .unavailable, .failed], id: \.self) {
+                        Text(lang.text($0.label)).hidden()
+                    }
                     Text(lang.text(phase.label))
                 }
                 .lineLimit(1)

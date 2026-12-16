@@ -231,7 +231,7 @@ final class AppStore: ObservableObject {
 
     // Keep the reader and its history in place while a menu page is open.
     func openProductPage(_ page: ProductInfo) {
-        guard page != .mihomo else { return }
+        guard ProductInfo.menuPages.contains(page) else { return }
         finishProxySettings { [weak self] in
             guard let self else { return }
             if page == .updates { updateRequest += 1 }
@@ -258,12 +258,24 @@ final class AppStore: ObservableObject {
 
     func closeProductPage() {
         guard productPage != nil else { return }
-        finishProxySettings { [weak self] in self?.productPage = nil }
+        navigate { _ in }
+    }
+
+    // Closing Mihomo settings can fail or complete asynchronously. Keep the
+    // underlying tab, reader and back stack intact until the save succeeds.
+    private func navigate(_ action: @escaping @MainActor (AppStore) -> Void) {
+        finishProxySettings { [weak self] in
+            guard let self else { return }
+            if productPage != nil { productPage = nil }
+            action(self)
+        }
     }
 
     func openSettings(_ tab: SettingsTab) {
-        settingsTab = tab
-        openProductPage(.settings)
+        finishProxySettings { [weak self] in
+            self?.settingsTab = tab
+            self?.productPage = .settings
+        }
     }
 
     var detectedAgents: [Agent] {
@@ -679,17 +691,21 @@ final class AppStore: ObservableObject {
         }
     }
 
-    func openDetail(_ destination: Route) {
-        if route == destination, trail.isEmpty {
-            closeProductPage()
-        } else {
-            select(destination, recordHistory: true)
+    func openDetail(_ destination: Route, prepare: @escaping @MainActor (AppStore) -> Void = { _ in }) {
+        navigate { store in
+            prepare(store)
+            if store.route != destination || !store.trail.isEmpty {
+                store.setRoute(destination, recordHistory: true)
+            }
         }
     }
 
+    func openNetwork(_ tab: NetworkTab) {
+        openDetail(.network) { $0.networkTab = tab }
+    }
+
     func select(_ new: Route?, recordHistory: Bool = false) {
-        closeProductPage()
-        setRoute(new, recordHistory: recordHistory)
+        navigate { $0.setRoute(new, recordHistory: recordHistory) }
     }
 
     private func setRoute(_ new: Route?, recordHistory: Bool = false) {
@@ -996,25 +1012,29 @@ final class AppStore: ObservableObject {
         }
     }
     func openSearchResult(_ session: Session) {
-        closeProductPage()
-        if !trail.isEmpty {
-            show(session)
-        } else if splitLayout, let current = currentSplitSession {
-            if session.id != current.id { showLinked(session, from: current) }
-        } else {
-            openInLibrary(session.id, rememberRoute: true)
+        navigate { store in
+            if !store.trail.isEmpty {
+                store.show(session)
+            } else if store.splitLayout, let current = store.currentSplitSession {
+                if session.id != current.id { store.showLinked(session, from: current) }
+            } else {
+                store.showInLibrary(session.id, rememberRoute: true, reply: nil)
+            }
         }
     }
 
     func openInLibrary(_ id: String, rememberRoute: Bool = false, reply: SessionReply? = nil) {
+        navigate { $0.showInLibrary(id, rememberRoute: rememberRoute, reply: reply) }
+    }
+
+    private func showInLibrary(_ id: String, rememberRoute: Bool, reply: SessionReply?) {
         guard let session = sessionsByID[id] else {
             alert = Self.missingSession
             return
         }
-        closeProductPage()
         let owner = location(of: session)
         let remember = (rememberRoute || route == .overview) && trail.isEmpty && route != owner && route != nil
-        if owner != route || !rememberRoute { select(owner, recordHistory: remember) }
+        if owner != route || !rememberRoute { setRoute(owner, recordHistory: remember) }
         returnToRouteAfterTrail = remember
         show(session)
         pendingInsightReply = reply?.sessionID == session.id ? reply : nil

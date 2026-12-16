@@ -337,16 +337,6 @@ struct MenuNetworkCard: View {
             .accessibilityLabel(lang.text(key)).help(lang.text(key))
     }
 
-    @ViewBuilder private func delay(_ name: String) -> some View {
-        if let node = proxy.measuredNode(for: name) {
-            if let result = proxy.delays[node] {
-                NodeLatency(result: result, lang: lang, compact: true)
-            } else if proxy.pendingTests.contains(node) {
-                Text("…").foregroundStyle(.secondary).accessibilityLabel(lang.text("Testing…"))
-            }
-        }
-    }
-
     private func nodeField(_ group: ProxyGroup) -> some View {
         let choice = proxy.choice(group)
         let name = lang.proxyLabel(choice)
@@ -377,18 +367,25 @@ struct MenuNetworkCard: View {
                 }
                 .fixedSize()
                 .help(lang.text("Cancel")).accessibilityHint(lang.text("Cancel"))
-            } else if let node = proxy.measuredNode(for: choice), proxy.delays[node] != nil {
+            } else if let node = proxy.measuredNode(for: choice) {
+                let pending = proxy.pendingTests.contains(node)
                 Button { proxy.testNodes(only: node) } label: {
-                    delay(choice)
-                        .frame(minWidth: 34, minHeight: MenuQuotaGroup.rowHeight, alignment: .trailing)
-                        .contentShape(Rectangle())
+                    HStack(spacing: 4) {
+                        if pending { ProgressView().controlSize(.mini) }
+                        if let result = proxy.delays[node] {
+                            NodeLatency(result: result, lang: lang, compact: true)
+                        } else if !pending {
+                            Image(systemName: "waveform.path.ecg").foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(minWidth: 34, minHeight: MenuQuotaGroup.rowHeight, alignment: .trailing)
+                    .contentShape(Rectangle())
                 }
                 .fixedSize()
                 .disabled(!proxy.canTestNodes)
-                .help(lang.text("Test latency"))
-                .accessibilityHint(lang.text("Test latency"))
-            } else {
-                delay(choice).fixedSize()
+                .help(lang.text(pending ? "Testing…" : "Test latency"))
+                .accessibilityLabel(lang.text(pending ? "Testing…" : "Test latency"))
+                .accessibilityValue(proxy.delays[node]?.label(lang) ?? "")
             }
         }
         .onChange(of: choice, initial: true) { _, route in proxy.measureIfNeeded(route) }
@@ -455,6 +452,10 @@ struct MenuNetworkCard: View {
     // progress, update only the badges and the last command, preserving focus.
     private static func refreshMeasurements(in menu: NSMenu, proxy: NetworkProxy, lang: AppLanguage) {
         guard let test = menu.items.last else { return }
+        let refresh: @MainActor @Sendable () -> Void = { [weak menu, weak proxy] in
+            guard let menu, let proxy else { return }
+            refreshMeasurements(in: menu, proxy: proxy, lang: lang)
+        }
         withObservationTracking {
             let testing = proxy.testing
             test.title = testing ? lang.text("Cancel") : lang.text("Test all")
@@ -469,10 +470,11 @@ struct MenuNetworkCard: View {
                 option.badge = NSMenuItemBadge(string: text)
                 option.setAccessibilityLabel(lang.proxyLabel(name) + " " + text)
             }
-        } onChange: { [weak menu, weak proxy] in
-            Task { @MainActor in
-                guard let menu, let proxy else { return }
-                refreshMeasurements(in: menu, proxy: proxy, lang: lang)
+        } onChange: {
+            // Observation fires before the write. Read the committed value on
+            // the next turn, even inside NSMenu's nested tracking loop.
+            RunLoop.main.perform(inModes: [.eventTracking, .default]) {
+                MainActor.assumeIsolated { refresh() }
             }
         }
     }

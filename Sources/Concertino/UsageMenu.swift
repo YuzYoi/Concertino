@@ -169,11 +169,10 @@ final class UsageMenu: NSObject, NSWindowDelegate {
         case .network(let action):
             guard let network else { return }
             switch action {
-            case .open(let tab): store.networkTab = tab
+            case .open(let tab): store.openNetwork(tab)
             case .access(let change): change.apply(to: network); return
             case .restore: network.system(false); return
             }
-            store.openDetail(.network)
         case .settings: store.openProductPage(.settings)
         case .overview: store.select(.overview)
         }
@@ -316,6 +315,7 @@ final class UsageMenu: NSObject, NSWindowDelegate {
 
 /// The menu remains the single source for row sizing, commands and shortcuts.
 final class UsageMenuContent: NSView {
+    private static let cornerRadius: CGFloat = 13
     private let commands: NSMenu
     private(set) var rows: [NSView] = []
     override var isFlipped: Bool { true }
@@ -323,6 +323,12 @@ final class UsageMenuContent: NSView {
     init(menu: NSMenu) {
         commands = menu
         super.init(frame: NSRect(x: 0, y: 0, width: MenuQuotaGroup.width, height: 1))
+        // The window shadow follows the alpha of the whole panel. Glass
+        // alone leaves a faint rectangular edge outside its rounded surface.
+        wantsLayer = true
+        layer?.cornerCurve = .continuous
+        layer?.cornerRadius = Self.cornerRadius
+        layer?.masksToBounds = true
         for item in menu.items where !item.isHidden {
             let row: NSView
             if item.isSeparatorItem {
@@ -353,7 +359,7 @@ final class UsageMenuContent: NSView {
         #if compiler(>=6.2)
         if #available(macOS 26, *) {
             let glass = NSGlassEffectView(frame: bounds)
-            glass.cornerRadius = 13
+            glass.cornerRadius = Self.cornerRadius
             glass.style = .regular
             return glass
         }
@@ -364,7 +370,7 @@ final class UsageMenuContent: NSView {
         surface.state = .active
         surface.wantsLayer = true
         surface.layer?.cornerCurve = .continuous
-        surface.layer?.cornerRadius = 13
+        surface.layer?.cornerRadius = Self.cornerRadius
         surface.layer?.masksToBounds = true
         return surface
     }
