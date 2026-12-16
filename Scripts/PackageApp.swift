@@ -33,6 +33,10 @@ import Darwin
         let proxy = "io.github.idealstarry.concertino.proxy.plist"
         try fm.createDirectory(at: agents, withIntermediateDirectories: true)
         try fm.copyItem(at: URL(fileURLWithPath: "Resources/" + proxy), to: agents.appendingPathComponent(proxy))
+        let helpers = bundle.appendingPathComponent("Contents/Helpers")
+        try fm.createDirectory(at: helpers, withIntermediateDirectories: true)
+        let tunnel = helpers.appendingPathComponent("ConcertinoTUN")
+        try fm.copyItem(at: URL(fileURLWithPath: args[4]), to: tunnel)
         let resources = bundle.appendingPathComponent("Contents/Resources")
         try fm.createDirectory(at: resources, withIntermediateDirectories: true)
         try fm.copyItem(at: URL(fileURLWithPath: "Sources/Concertino/Marks"), to: resources.appendingPathComponent("Marks"))
@@ -64,14 +68,18 @@ import Darwin
         // identity. Never create a credential or change keychain trust here.
         let identity = ProcessInfo.processInfo.environment["CONCERTINO_SIGN_IDENTITY"] ?? "-"
         guard !identity.isEmpty else { throw CocoaError(.executableNotLoadable) }
-        for flags in [["--force", "--options", "runtime", "--timestamp=none", "--sign", identity], ["--verify", "--strict"]] {
+        func sign(_ file: URL, _ flags: [String]) throws {
             let signer = Process()
             signer.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
-            signer.arguments = flags + [bundle.path]
+            signer.arguments = flags + [file.path]
             try signer.run()
             signer.waitUntilExit()
             guard signer.terminationStatus == 0 else { throw CocoaError(.executableNotLoadable) }
         }
+        let flags = ["--force", "--options", "runtime", "--timestamp=none", "--sign", identity]
+        try sign(tunnel, flags + ["--identifier", "io.github.idealstarry.concertino.tun"])
+        try sign(bundle, flags)
+        try sign(bundle, ["--verify", "--strict", "--deep"])
         if fm.fileExists(atPath: output.path) {
             // Swap entire signed bundles so a running app never sees a partially copied executable.
             guard renameatx_np(AT_FDCWD, bundle.path, AT_FDCWD, output.path, UInt32(RENAME_SWAP)) == 0 else {

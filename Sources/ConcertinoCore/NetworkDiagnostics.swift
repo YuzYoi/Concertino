@@ -89,7 +89,8 @@ public enum NetworkDiagnostics {
         NetworkSite("gemini", "Gemini", host: "gemini.google.com", path: "/generate_204"),
         NetworkSite("x", "X", host: "x.com"),
         NetworkSite("facebook", "Facebook", host: "www.facebook.com"),
-        NetworkSite("threads", "Threads", host: "www.threads.com")
+        NetworkSite("threads", "Threads", host: "www.threads.com"),
+        NetworkSite("apple", "Apple", host: "apple.com")
     ]
 
     public static func session() -> URLSession {

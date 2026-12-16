@@ -27,6 +27,7 @@ import Darwin
         try handoff()
         try await latency()
         try tunnel(files)
+        try await TunnelServiceChecks.run(files)
         try socketRecovery(files)
         try updateGuards(MihomoFiles(root: folder.appendingPathComponent("updates", isDirectory: true)))
         try await menu(files)
@@ -553,9 +554,8 @@ import Darwin
             protocols?["TLS"]?["ports"] == [443, 8443] && protocols?["QUIC"]?["ports"] == [443, 8443] &&
             protocols?.count == 2 && local.contains("192.168.0.0/16") && local.contains("fc00::/7") &&
             user?["sniffer"] == nil, "Recover public TLS hostnames only in the tunnel without altering the main profile")
-        let script = try bridge.command(binary: files.binary, enginePID: 1234)
-        try expect(MihomoFiles.allowed.allSatisfy { script.contains($0) } && !script.contains("example.org"),
-                   "Verify the private copy of the executable before any privileged use")
+        try expect(bridge.parameters.index == 82 && bridge.parameters.port == 17897,
+                   "Forward only validated interface and port numbers to the TUN service")
     }
 
     private static func socketRecovery(_ files: MihomoFiles) throws {

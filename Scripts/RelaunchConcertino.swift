@@ -194,6 +194,12 @@ struct RelaunchConcertino {
             try await waitFor(library.port)
             guard NSDictionary(dictionary: try local.read(service.id).settings).isEqual(to: original)
             else { throw ProxyFailure.changed }
+            // Recovery hands back the same temporary listener as a normal
+            // update. Give clients time to finish on it in both paths.
+            await drain()
+            try confirm(library.port)
+            guard !app.isTerminated, ProxyBackground.listenerOwner(library.port) == app.processIdentifier
+            else { throw ProxyFailure.changed }
         }
 
         /// Allow clients that cached the temporary proxy to drain recent
@@ -221,6 +227,12 @@ struct RelaunchConcertino {
         var newApp: NSRunningApplication?
         let originalPID = old.processIdentifier
         let launch = Launch()
+        func verifyReplacement(_ app: NSRunningApplication) throws {
+            guard !app.isTerminated, app.processIdentifier != originalPID,
+                  try Package.read(installed) == next, try Package.read(staged) == before,
+                  apps().map(\.processIdentifier) == [app.processIdentifier],
+                  try files.load() == route.library else { throw ProxyFailure.changed }
+        }
         do {
             _ = NSWorkspace.shared
             try await route.redirect()
@@ -240,12 +252,9 @@ struct RelaunchConcertino {
             newApp = app
             print("Replacement started", exited.duration(to: .now), "after exit")
             try await waitUntilServing(app, library: route.library)
-            guard try Package.read(installed) == next, try Package.read(staged) == before,
-                  apps().map(\.processIdentifier) == [app.processIdentifier] else { throw ProxyFailure.changed }
+            try verifyReplacement(app)
             try await route.returnService(to: app)
             print("Running build", next.build, "on original ports. Verified both protocols in", start.duration(to: .now))
-            await route.drain()
-            try route.confirm(route.library.port)
         } catch {
             print("Rechecking local service before recovery.")
             // A failed transfer is not a failed launch. Never kill a working
@@ -253,6 +262,14 @@ struct RelaunchConcertino {
             if let app = apps().first, ProxyBackground.listenerOwner(route.library.port) == app.processIdentifier {
                 try await health(route.library, owner: app.processIdentifier)
                 try await route.returnService(to: app)
+                // A transient probe failure can clear on recheck. Only the
+                // exact replacement can turn that failure into a success.
+                if case ProxyFailure.connectivity = error, let newApp,
+                   newApp.processIdentifier == app.processIdentifier {
+                    try verifyReplacement(newApp)
+                    print("Running build", next.build, "on original ports. Both protocols verified on retry.")
+                    return
+                }
             } else if route.referenced {
                 if let newApp, !newApp.isTerminated { try await quit(newApp) }
                 guard apps().isEmpty, try files.load() == route.library else { throw ProxyFailure.changed }

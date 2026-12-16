@@ -9,15 +9,22 @@ export SWIFTPM_MODULECACHE_OVERRIDE := $(CURDIR)/.build/clang
 APP = build/Concertino.app
 APP_CHECK_DIR = .build/app-checks
 LOCAL_RELAUNCH = $(APP_CHECK_DIR)/RelaunchConcertino
+TUN_HELPER = $(APP_CHECK_DIR)/ConcertinoTUN
 APP_CHECK_SOURCES = $(filter-out Sources/Concertino/ConcertinoApp.swift,$(wildcard Sources/Concertino/*.swift))
 C_MODULES = -I Sources/CTOML/include -I Sources/CZstd/include
 APP_CHECK_FLAGS = -module-cache-path "$(CURDIR)/$(APP_CHECK_DIR)/clang" $(C_MODULES)
 
 .PHONY: app dmg test test-workflow test-app-state
+app: $(TUN_HELPER)
+
+$(TUN_HELPER): Scripts/ConcertinoTUN.swift Sources/Concertino/TunnelContract.swift Makefile
+	mkdir -p $(APP_CHECK_DIR)
+	swiftc -O -parse-as-library -target "$$(uname -m)-apple-macosx14.0" -module-cache-path "$(CLANG_MODULE_CACHE_PATH)" Scripts/ConcertinoTUN.swift Sources/Concertino/TunnelContract.swift -o $@
+
 app:
 	swift build $(SWIFT_FLAGS) -c release --product Concertino
 	swiftc -parse-as-library -module-cache-path "$(CLANG_MODULE_CACHE_PATH)" Scripts/PackageApp.swift Sources/Concertino/ScoreMark.swift -o .build/PackageApp
-	.build/PackageApp "$$(swift build $(SWIFT_FLAGS) -c release --show-bin-path)/Concertino" Resources/Info.plist "$(APP)"
+	.build/PackageApp "$$(swift build $(SWIFT_FLAGS) -c release --show-bin-path)/Concertino" Resources/Info.plist "$(APP)" "$(TUN_HELPER)"
 
 dmg: app
 	@set -eu; \
@@ -32,7 +39,7 @@ dmg: app
 	hdiutil verify "$$stage/image.dmg"; \
 	mv -f "$$stage/image.dmg" "build/Concertino-$$version-$$arch.dmg"
 
-test: test-app-state $(LOCAL_RELAUNCH)
+test: test-app-state $(LOCAL_RELAUNCH) $(TUN_HELPER)
 	mkdir -p .build/checks
 	$(CC) -O2 -std=c17 -I Sources/CTOML/include -c Sources/CTOML/tomlc17.c -o .build/checks/tomlc17.o
 	swiftc -O -parse-as-library -DCONCERTINO_PORTABLE_TEST -module-cache-path "$(CLANG_MODULE_CACHE_PATH)" $(C_MODULES) Sources/ConcertinoCore/*.swift Tests/ConcertinoCoreTests/*.swift .build/checks/tomlc17.o $(APP_CHECK_DIR)/zstd.o -o .build/checks/ConcertinoChecks

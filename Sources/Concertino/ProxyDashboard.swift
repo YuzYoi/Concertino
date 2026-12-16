@@ -7,14 +7,15 @@ enum NetworkAccess: String, Identifiable {
     @MainActor func apply(to proxy: NetworkProxy) {
         switch self {
         case .system: proxy.system(true)
-        case .tun: proxy.tunnel(true)
+        case .tun: proxy.tunnel(true, setup: true)
         case .off: proxy.disableBoth()
         }
     }
 
     var buttonTitle: String {
         switch self {
-        case .system, .tun: "Enable"
+        case .system: "Enable"
+        case .tun: "Set up and enable"
         case .off: "Turn off"
         }
     }
@@ -23,14 +24,14 @@ enum NetworkAccess: String, Identifiable {
         switch self {
         case .off: "Turn off proxy and TUN"
         case .system: "Use Concertino as the system proxy?"
-        case .tun: "Enable TUN?"
+        case .tun: "Set up TUN?"
         }
     }
     var detail: String {
         switch self {
         case .off: "Concertino will stop TUN and restore your previous system proxy settings. Mihomo will keep running."
         case .system: "Concertino will handle HTTP, HTTPS and SOCKS on this network. Turning it off restores the previous settings."
-        case .tun: "macOS will request administrator access. TUN routes traffic from apps that ignore the system proxy. Turn off other tunnels first."
+        case .tun: "Approve the TUN service to route traffic from apps that ignore the system proxy. TUN stays off at launch."
         }
     }
 }
@@ -169,7 +170,9 @@ struct ProxyDashboard: View {
                     else { confirm = .system }
                 }.disabled(proxy.ownsSystemProxy && !proxy.systemMatches)
                 access("TUN", detail: nil, enabled: proxy.tunEnabled) {
-                    if $0 { confirm = .tun } else { proxy.tunnel(false) }
+                    if !$0 { proxy.tunnel(false) }
+                    else if TunnelService.state() == .absent { confirm = .tun }
+                    else { proxy.tunnel(true) }
                 }
             }
         }

@@ -502,13 +502,15 @@ private enum LibraryChecks {
                   HTTPReading(milliseconds: 1000, status: 200).signal == .slow, "latency thresholds and HTTP error priority")
         try check(NetworkDiagnostics.sites.map(\.id) == [
             "google", "youtube", "bilibili", "github", "cloudflare", "chatgpt", "muse", "gemini",
-            "x", "facebook", "threads"
+            "x", "facebook", "threads", "apple"
         ], "only the selected sites are probed")
         let sites = NetworkDiagnostics.sites
+        try check(sites.last?.name == "Apple" && sites.last?.url.absoluteString == "https://apple.com/robots.txt",
+                  "Apple completes the second column with a lightweight probe on apple.com")
         let gemini = sites.first { $0.id == "gemini" }
         try check(gemini?.url.absoluteString == "https://gemini.google.com/generate_204" &&
                   sites.filter { $0.id != "gemini" }.allSatisfy { $0.url.path == "/robots.txt" },
-                  "ten robots.txt probes and the same-origin Gemini no-content endpoint")
+                  "every site except Gemini uses robots.txt")
         try check(Set(sites.map(\.id)).count == sites.count && sites.allSatisfy { $0.url.scheme == "https" },
                   "unique HTTPS site entries")
         let qualityAPI = URLSessionConfiguration.ephemeral

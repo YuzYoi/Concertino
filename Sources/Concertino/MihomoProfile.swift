@@ -10,6 +10,7 @@ enum ProxyMode: String, Codable, CaseIterable {
 
 enum ProxyFailure: Error, Equatable {
     case damaged, invalid, unsupported, source, download, binary, port, test, start, changed, save, authorization
+    case tunnelSetup, tunnelApproval, tunnelService
     case otherTunnel, tunnel, restore, missingProfile, duplicate, updateRolledBack, connectivity
 
     var message: String {
@@ -28,6 +29,9 @@ enum ProxyFailure: Error, Equatable {
         case .changed: "The current selection changed. Refresh and try again."
         case .save: "Could not save network preferences."
         case .authorization: "macOS did not apply the proxy settings. Check permissions."
+        case .tunnelSetup: "TUN service setup was cancelled or failed. Check administrator access and try again."
+        case .tunnelApproval: "Allow the TUN service in Login Items & Extensions."
+        case .tunnelService: "The TUN service is unavailable. Repair it in Mihomo settings."
         case .otherTunnel: "Turn off the other TUN connection first."
         case .tunnel: "TUN did not start or lost its network interface. Check authorization and reconnect."
         case .restore: "Could not restore proxy settings. Keep Concertino open and retry."

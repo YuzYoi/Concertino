@@ -38,6 +38,11 @@ enum IPMeasurementChecks {
         ])
         try expect(summary?.fast == 1 && summary?.median == 55 && summary?.total == NetworkDiagnostics.sites.count,
                    "A fast median alone should not count as a green signal")
+        let apple = SiteReport(samples: [90, 42, 40, 41].map { HTTPReading(milliseconds: $0, status: 301) })
+        let appleSummary = IPMeasurements.latencySummary(for: ["apple": apple])
+        try expect(appleSummary?.fast == 1 && appleSummary?.median == 41 && appleSummary?.total == 12 &&
+                   SiteCheck(["apple": apple]).attention.isEmpty,
+                   "Include the Apple origin’s redirect response in the 12-site summary without following it")
         for lang in AppLanguage.allCases {
             try expect(WebsiteResponseRow.context(for: slowStart, in: lang) == lang.text("First") + " 553 ms" &&
                        WebsiteResponseRow.context(for: variable, in: lang) == lang.text("Variable") &&

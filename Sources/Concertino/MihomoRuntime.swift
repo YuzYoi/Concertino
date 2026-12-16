@@ -167,34 +167,8 @@ actor MihomoRuntime {
     }
 
     private static func spawn(_ command: [String], files: MihomoFiles) throws -> pid_t {
-        var actions: posix_spawn_file_actions_t?
-        var attributes: posix_spawnattr_t?
-        guard posix_spawn_file_actions_init(&actions) == 0 else { throw ProxyFailure.start }
-        defer { posix_spawn_file_actions_destroy(&actions) }
-        guard posix_spawnattr_init(&attributes) == 0 else { throw ProxyFailure.start }
-        defer { posix_spawnattr_destroy(&attributes) }
-        var mask = sigset_t()
-        sigemptyset(&mask)
-        var defaults = sigset_t()
-        sigemptyset(&defaults)
-        sigaddset(&defaults, SIGTERM)
-        let flags = POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF
-        guard posix_spawnattr_setflags(&attributes, Int16(flags)) == 0,
-              posix_spawnattr_setsigdefault(&attributes, &defaults) == 0,
-              posix_spawnattr_setsigmask(&attributes, &mask) == 0,
-              posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0) == 0,
-              posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0) == 0,
-              posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0) == 0
-        else { throw ProxyFailure.start }
-        let environment: [String] = ["HOME=" + files.root.path, "PATH=/usr/bin:/bin:/usr/sbin:/sbin"]
-        var args = command.map { strdup($0) } + [nil]
-        var env = environment.map { strdup($0) } + [nil]
-        defer { for string in args + env { free(string) } }
-        guard !args.dropLast().contains(nil), !env.dropLast().contains(nil) else { throw ProxyFailure.start }
-        var pid: pid_t = 0
-        guard posix_spawn(&pid, command[0], &actions, &attributes, &args, &env) == 0, pid > 1
-        else { throw ProxyFailure.start }
-        return pid
+        do { return try CoreProcess.spawn(command, directory: files.root) }
+        catch { throw ProxyFailure.start }
     }
 
     private func ready(for profile: ProxyProfile, port: Int) async throws -> MihomoController {

@@ -308,7 +308,9 @@ struct MenuNetworkCard: View {
                     if proxy.quickSystemSwitch { command(.access(.system)) }
                     else { show(.confirm(.system)) }
                 case .restoreSystem: command(.restore)
-                case .enableTUN: show(.confirm(.tun))
+                case .enableTUN:
+                    if TunnelService.state() == .absent { show(.confirm(.tun)) }
+                    else { proxy.tunnel(true) }
                 case .disableTUN: proxy.tunnel(false)
                 case .confirmOff: show(.confirm(.off))
                 }

@@ -43,6 +43,8 @@ jobs:
         run: |
           info=build/Concertino.app/Contents/Info.plist
           cmp Resources/Info.plist "$info"
+          codesign --verify --deep --strict build/Concertino.app
+          build/Concertino.app/Contents/MacOS/Concertino --check-tun-package
           if [ "${{ github.event.repository.private }}" = true ]; then
             test "$(plutil -extract CFBundleShortVersionString raw "$info")" = 0.1.0
             test "$(plutil -extract ConcertinoPublicUpdates raw "$info")" = false

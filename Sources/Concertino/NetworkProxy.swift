@@ -419,11 +419,20 @@ import ConcertinoCore
     }
 
     @discardableResult
-    func tunnel(_ enabled: Bool) -> Task<Void, Never>? {
+    func tunnel(_ enabled: Bool, setup: Bool = false) -> Task<Void, Never>? {
         resumeDeadline = nil
         return perform {
             if !enabled { return try await self.stopTunnel() }
             guard self.bridge == nil else { return }
+            // Authenticate before changing the live core. No setup on launch,
+            // restore, profile refresh or a failed request to a registered job.
+            if setup { try await TunnelService.set(true) }
+            let state = TunnelService.state()
+            guard state != .disabled else { throw ProxyFailure.tunnelApproval }
+            guard state == .installed, await Task.detached(priority: .userInitiated, operation: {
+                TunnelService.ping()
+            }).value else { throw ProxyFailure.tunnelService }
+            guard !self.quitting else { return }
             let bridge = try await TunnelBridge.prepare(files: self.files, port: self.library.port)
             try await self.withCore {
                 self.interruptDiagnostics()

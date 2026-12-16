@@ -21,6 +21,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     static func main() {
         let arguments = Array(CommandLine.arguments.dropFirst())
+        if TunnelService.handle(arguments) { return }
         if ProxyBackground.handle(arguments) { return }
         if MihomoRuntime.runWorker(arguments) { return }
         if arguments.count == 3, arguments.first == "--codex-turn-worker" {

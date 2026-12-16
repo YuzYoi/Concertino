@@ -9,7 +9,7 @@ import SystemConfiguration
 }
 
 /// Both the login item and the on-demand LaunchAgent run as the user.
-/// No privileged daemon, password, authorization token or TUN right is stored.
+/// The optional, separately authorized TUN service has no role in system proxy changes.
 enum ProxyBackground {
     typealias Action = BackgroundProxyChange.Action
     typealias Result = BackgroundProxyChange.Result

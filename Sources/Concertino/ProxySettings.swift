@@ -35,12 +35,18 @@ struct ProxySettingsButton: View {
                 }
             }.value
         }
+        var tunnel: () -> TunnelService.State = TunnelService.state
+        var verifyTunnel: () async -> Bool = { await Task.detached { TunnelService.ping() }.value }
+        var changeTunnel: (Bool) async throws -> Void = { try await TunnelService.set($0, repair: true) }
     }
 
     let proxy: NetworkProxy
     private let items: SystemItems
     private(set) var loginStatus: SMAppService.Status
     private(set) var serviceStatus: SMAppService.Status
+    private(set) var tunnelStatus: TunnelService.State
+    private(set) var tunnelVerified = false
+    private var verification: UUID?
     private(set) var saving = false
     private(set) var error: String?
     private(set) var saveTask: Task<Bool, Never>?
@@ -80,6 +86,7 @@ struct ProxySettingsButton: View {
         let atLogin = items.read(.login), service = items.read(.proxy)
         loginStatus = atLogin
         serviceStatus = service
+        tunnelStatus = items.tunnel()
         login = Self.selected(atLogin)
         background = Self.selected(service)
     }
@@ -93,7 +100,8 @@ struct ProxySettingsButton: View {
     }
 
     var needsApproval: Bool {
-        (login && loginStatus == .requiresApproval) || (background && serviceStatus == .requiresApproval)
+        (login && loginStatus == .requiresApproval) || (background && serviceStatus == .requiresApproval) ||
+            tunnelStatus == .disabled
     }
 
     var editablePorts: Bool { !proxy.running && !proxy.ownsSystemProxy }
@@ -110,8 +118,47 @@ struct ProxySettingsButton: View {
         let keepBackground = background != Self.selected(serviceStatus)
         loginStatus = items.read(.login)
         serviceStatus = items.read(.proxy)
+        refreshTunnel()
         if !keepLogin { login = Self.selected(loginStatus) }
         if !keepBackground, background != Self.selected(serviceStatus) { background = Self.selected(serviceStatus) }
+    }
+
+    func refreshTunnel() {
+        let ticket = UUID()
+        verification = ticket
+        tunnelStatus = items.tunnel()
+        tunnelVerified = false
+        guard tunnelStatus == .installed else { return }
+        Task {
+            let connected = await items.verifyTunnel()
+            guard verification == ticket, !saving else { return }
+            if !connected { tunnelStatus = .update }
+            tunnelVerified = connected
+        }
+    }
+
+    /// Service installation and removal are explicit system actions. Closing
+    /// the draft, changing startup options or opening it never invokes them.
+    func changeTunnel(_ install: Bool) {
+        guard !saving, !edited, !proxy.locked, !proxy.tunEnabled,
+              install ? [.absent, .update].contains(tunnelStatus) : tunnelStatus.present else { return }
+        verification = nil
+        error = nil
+        saving = true
+        saveTask = Task {
+            defer {
+                saving = false
+                saveTask = nil
+                refreshTunnel()
+            }
+            do {
+                try await items.changeTunnel(install)
+                return true
+            } catch {
+                self.error = ((error as? ProxyFailure) ?? .tunnelSetup).message
+                return false
+            }
+        }
     }
 
     func revert() {
@@ -238,6 +285,7 @@ struct ProxySettingsView: View {
                 .padding(.trailing, -12)
         }
         .disabled(draft.saving)
+        .onAppear { draft.refreshTunnel() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             draft.refreshItems()
         }
@@ -288,7 +336,8 @@ struct ProxySettingsView: View {
                 startup
                 Toggle(lang.text("Open Concertino at login"), isOn: $draft.login)
                 Toggle(lang.text("Background proxy service"), isOn: $draft.background)
-                    .help(lang.text("Uses your account’s network permissions. TUN always asks separately."))
+                    .help(lang.text("Uses your account’s network permissions."))
+                tunnelService
                 if draft.needsApproval {
                     Button(lang.text("Allow in Login Items & Extensions")) { SMAppService.openSystemSettingsLoginItems() }
                         .buttonStyle(TextActionStyle(color: .accentColor))
@@ -301,6 +350,27 @@ struct ProxySettingsView: View {
                 updates
             }
         }
+    }
+
+    private var tunnelService: some View {
+        HStack(spacing: 8) {
+            Text(lang.text("TUN service"))
+            if draft.tunnelVerified {
+                Text(lang.text("Ready")).foregroundStyle(.secondary).font(.callout)
+            }
+            Spacer(minLength: 0)
+            if draft.tunnelStatus == .absent || draft.tunnelStatus == .update {
+                Button(lang.text(draft.tunnelStatus == .absent ? "Install" : "Repair")) { draft.changeTunnel(true) }
+            }
+            if draft.tunnelStatus.present {
+                Button(lang.text("Remove")) { draft.changeTunnel(false) }
+            }
+        }
+        .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: 25))
+        .frame(minHeight: 30)
+        .disabled(proxy.tunEnabled || proxy.locked || draft.edited)
+        .help(lang.text(proxy.tunEnabled ? "Turn off TUN before changing its service." :
+            "Administrator approval lets you switch TUN manually. TUN stays off at launch."))
     }
 
     private var startup: some View {

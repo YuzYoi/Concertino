@@ -6,6 +6,10 @@ enum SiteIcons {
         let monochrome: Set<String> = ["chatgpt", "github"]
         var images: [String: NSImage] = [:]
         for site in NetworkDiagnostics.sites {
+            if site.id == "apple" {
+                images[site.id] = NSImage(systemSymbolName: "apple.logo", accessibilityDescription: nil)
+                continue
+            }
             if let file = AppResources.bundle.url(forResource: site.id, withExtension: "png", subdirectory: "Marks/Sites"),
                let image = NSImage(contentsOf: file) {
                 image.isTemplate = monochrome.contains(site.id)

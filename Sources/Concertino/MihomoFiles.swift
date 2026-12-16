@@ -89,20 +89,11 @@ struct MihomoFiles: Sendable {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    static let version = "v1.19.35"
-    #if arch(arm64)
-    static let architecture = "arm64"
-    static let archiveDigest = "82964a173f0c8741e22cf361dd9b78da1e8840c02ec0a1af6b5aa849a684aed7"
-    static let official = "059cdc6ea7b10b4fdbf61be6541160a833a095f53ba1618aec3363a8c37c0f05"
-    // Also recognize previously verified installations for offline use and recovery.
-    static let builds = [official: version,
-                         "1242e5816e0a6d07459fe1f26d0c6ded8ed4b464cf120b818b9ef39c55f913c5": "v1.19.35"]
-    #else
-    static let architecture = "amd64-compatible"
-    static let archiveDigest = "59d6ff6d2e9d38ea5716e430edb400c3492eafb4e9e3eda6b3d933dd5f6f6147"
-    static let official = "fd30b232d11f0e3c7e5ac049bbf26bf84d9aeecca5de528eb739a84e2ddb18ed"
-    static let builds = [official: version]
-    #endif
+    static let version = VerifiedMihomo.version
+    static let architecture = VerifiedMihomo.architecture
+    static let archiveDigest = VerifiedMihomo.archiveDigest
+    static let official = VerifiedMihomo.official
+    static let builds = VerifiedMihomo.builds
     static var allowed: [String] { builds.keys.sorted() }
 
     static func fingerprint(_ url: URL) -> String? {
