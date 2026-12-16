@@ -108,7 +108,7 @@ struct SettingsView: View {
                 }
             }
             if !store.detectedAgents.isEmpty {
-                Divider()
+                Hairline()
                 VStack(alignment: .leading, spacing: 8) {
                     Text(lang.text("Colors")).font(AppTypography.sectionTitle)
                     ForEach(ProfileAccent.Target.allCases.filter(isDisplayed), id: \.self) { target in
@@ -118,7 +118,7 @@ struct SettingsView: View {
                         ), editingPalette: $editingPalette)
                     }
                 }
-                Divider()
+                Hairline()
                 MCPSettingsSection(agents: store.detectedAgents)
             }
         }

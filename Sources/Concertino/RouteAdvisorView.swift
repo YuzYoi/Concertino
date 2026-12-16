@@ -107,20 +107,12 @@ struct RouteAdvisorView: View {
         let automatic = lang.text("Screen %@ routes", String(advisor.group?.shortlist.count ?? 0))
         let display = binding.wrappedValue.isEmpty ? automatic : binding.wrappedValue
         let locked = advisor.busy || advisor.automatic
-        return Menu {
+        return InlineValueMenu(title: lang.text(key), value: display, locked: locked) {
             Picker(lang.text(key), selection: binding) {
                 if key == "Compare with" { Text(automatic).tag("") }
                 ForEach(options, id: \.self) { name in Text(verbatim: name).tag(name) }
             }.pickerStyle(.inline).labelsHidden()
-        } label: {
-            HStack(spacing: 5) {
-                Text(verbatim: display).lineLimit(1).truncationMode(.middle)
-                if !locked { Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary) }
-            }
-            .padding(.horizontal, 4).frame(minHeight: 26).contentShape(Rectangle())
         }
-        .menuStyle(.button).buttonStyle(TextActionStyle()).menuIndicator(.hidden)
-        .disabled(locked).accessibilityLabel(lang.text(key)).accessibilityValue(display)
         .help(lang.text(key) + " · " + display)
     }
 

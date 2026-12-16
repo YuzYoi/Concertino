@@ -298,8 +298,9 @@ struct ProxyRulesView: View {
                     }
                     LibrarySearchField(label: "Filter rules by domain, type or policy",
                                        prompt: "Filter rules by domain, type or policy", text: $filter, focused: $focused)
+                    let visible = indices.prefix(count)
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(indices.prefix(count), id: \.self) { index in
+                        ForEach(visible, id: \.self) { index in
                             HStack(alignment: .firstTextBaseline, spacing: 12) {
                                 Text(verbatim: "\(index + 1)").frame(width: 38, alignment: .trailing)
                                     .foregroundStyle(index < profile.overrides.count ? Color.accentColor : .secondary)
@@ -310,7 +311,7 @@ struct ProxyRulesView: View {
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             .font(.system(.callout, design: .monospaced)).padding(.vertical, 7)
-                            Hairline()
+                            if index != visible.last { Hairline() }
                         }
                     }
                     if indices.count > count {

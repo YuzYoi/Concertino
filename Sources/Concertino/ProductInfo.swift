@@ -110,7 +110,6 @@ private struct ProductInfoView: View {
         case .changes:
             VStack(alignment: .leading, spacing: 14) {
                 versionLabel
-                Hairline()
                 change("Insights", "See work summaries on the timeline and completed work by project.")
                 change("Remaining quota", "Forecasts account for your usual work hours.")
                 change("Network", "Manage Mihomo, profiles, rules, IP and VPS together. Switch modes and nodes from the menu bar.")

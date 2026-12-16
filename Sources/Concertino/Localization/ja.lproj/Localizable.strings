@@ -800,8 +800,6 @@
 "Other proxy active" = "ほかのプロキシが有効";
 "Reject" = "拒否";
 "Network diagnostics" = "ネットワーク診断";
-"Expanded" = "展開中";
-"Collapsed" = "折りたたみ中";
 "%@ of %@ used" = "%2$@ 中 %1$@ 使用済み";
 "%@ used" = "%@ 使用済み";
 "%@ total" = "合計 %@";
@@ -818,6 +816,14 @@
 "Only on this network. TUN stays off at launch." = "このネットワークでのみ有効です。起動時に TUN はオンになりません。";
 "Network changed. Run a new comparison." = "ネットワークが変わりました。もう一度経路を比較してください。";
 "Check the network connection and try again." = "ネットワーク接続を確認して、もう一度お試しください。";
+"Turn off proxy and TUN" = "システムプロキシと TUN をオフにする";
+"Turn off" = "オフにする";
+"Concertino will stop TUN and restore your previous system proxy settings. Mihomo will keep running." = "TUN を停止し、以前のシステムプロキシ設定に戻します。Mihomo は動作を続けます。";
+"Off" = "オフ";
+"Proxy off" = "プロキシオフ";
+"Proxy + TUN" = "プロキシ + TUN";
+"TUN · Restore" = "TUN · 復元";
+"Choose system proxy, TUN or both." = "システムプロキシと TUN は個別にも同時にも有効にできます。";
 "Auto-switch" = "自動切替";
 "Use Automatic for app traffic in Data sources." = "「データソース」で「アプリの通信」を「自動」にしてください。";
 "Verifying update…" = "アップデートを検証中…";

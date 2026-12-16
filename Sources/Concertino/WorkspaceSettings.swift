@@ -6,7 +6,6 @@ struct LayoutSettings: View {
     @Environment(\.appLanguage) private var lang
     let layout: WorkspaceLayout
     let compact: Bool
-    @ViewState private var editing: WorkspaceItem?
 
     var body: some View {
         let items = layout.items
@@ -19,12 +18,11 @@ struct LayoutSettings: View {
             .font(.callout).foregroundStyle(.secondary)
             .frame(minHeight: 24)
             .accessibilityAddTraits(.isHeader)
-            Divider().padding(.bottom, 4)
+            Hairline().padding(.bottom, 4)
             ForEach(items, id: \.self) { item in
-                placementMenu(item)
-                if item != items.last { Hairline() }
+                placementRow(item)
             }
-            Divider().padding(.top, 4)
+            Hairline().padding(.top, 4)
             Button(lang.text("Reset layout")) { store.workspace.resetLayout() }
                 .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12, minimumHeight: 28))
                 .disabled(store.workspace.isAutomaticLayout)
@@ -33,73 +31,54 @@ struct LayoutSettings: View {
         }
     }
 
-    @ViewBuilder private func placementMenu(_ item: WorkspaceItem) -> some View {
+    private func placementRow(_ item: WorkspaceItem) -> some View {
         let choices = item.surfaces
         let locations = choices.filter { layout.shows(item, on: $0) }
         let value = locations.isEmpty ? lang.text("Hidden") : locations.map { lang.text($0.title) }.joined(separator: " · ")
-        let label = HStack(spacing: 9) {
+        return HStack(spacing: 9) {
             OpticalIcon(source: icon(item), symbolSize: 13, agentSize: 16, weight: .regular, boxSize: 18)
                 .foregroundStyle(.secondary)
-            Text(verbatim: item.title(in: lang))
+            Text(verbatim: item.title(in: lang)).accessibilityHidden(true)
             Spacer(minLength: 6)
-            Text(verbatim: value).foregroundStyle(.secondary)
-            Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium))
-                .foregroundStyle(.secondary).frame(width: 10).accessibilityHidden(true)
-        }
-        .lineLimit(1)
-        .frame(minHeight: compact ? 30 : 35)
-        .padding(.horizontal, 6)
-        Group {
-            if choices.count == 1, let surface = choices.first {
-                Menu {
+            // Only the trailing value is a control. Keep the spacer and
+            // section name outside the menu's hit area and focus ring.
+            Menu {
+                if choices.count == 1, let surface = choices.first {
                     Picker(lang.text("Show in"), selection: binding(item, surface)) {
                         Text(lang.text(surface.title)).tag(true)
                         Text(lang.text("Hidden")).tag(false)
                     }
                     .pickerStyle(.inline).labelsHidden()
-                } label: { label }
-                .menuStyle(.button).menuIndicator(.hidden)
-            } else {
-                // Allow several independent changes without reopening a menu.
-                Button { editing = item } label: { label }
-                    .popover(isPresented: Binding(
-                        get: { editing == item },
-                        set: { if !$0 && editing == item { editing = nil } }
-                    ), attachmentAnchor: .point(UnitPoint(x: 0.83, y: 1)), arrowEdge: .top) {
-                        locationsPicker(item, choices: choices)
+                } else {
+                    ForEach(choices, id: \.self) { surface in
+                        Toggle(lang.text(surface.title), isOn: binding(item, surface))
                     }
+                    if item == .network {
+                        let available = layout.shows(.network, on: .overview)
+                        Divider()
+                        Toggle(lang.text("Check exit IP on Overview"), isOn: Binding(
+                            get: { available && store.workspace.lookupOverviewIP },
+                            set: { store.workspace.lookupOverviewIP = $0 }
+                        ))
+                        .disabled(!available)
+                        .help(lang.text(available ? "Check exit IP on Overview" : "Show Network on Overview to check the exit IP."))
+                    }
+                }
+            } label: {
+                HStack(spacing: 9) {
+                    Text(verbatim: value)
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium))
+                        .frame(width: 10).accessibilityHidden(true)
+                }
+                .frame(minHeight: compact ? 24 : 26)
             }
+            .menuStyle(.button).menuIndicator(.hidden)
+            .buttonStyle(TextActionStyle(color: .secondary))
+            .accessibilityLabel(item.title(in: lang))
+            .accessibilityValue(value)
         }
-        .buttonStyle(DetailRowStyle(selected: editing == item))
-        .padding(.horizontal, -6)
-        .accessibilityLabel(item.title(in: lang))
-        .accessibilityValue(value)
-    }
-
-    private func locationsPicker(_ item: WorkspaceItem, choices: [WorkspaceSurface]) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(choices, id: \.self) { surface in
-                Toggle(lang.text(surface.title), isOn: binding(item, surface))
-                    .frame(minHeight: 24)
-            }
-            if item == .network {
-                let available = layout.shows(.network, on: .overview)
-                Divider().padding(.vertical, 3)
-                Toggle(lang.text("Check exit IP on Overview"), isOn: Binding(
-                    get: { available && store.workspace.lookupOverviewIP },
-                    set: { store.workspace.lookupOverviewIP = $0 }
-                ))
-                .frame(minHeight: 24)
-                .disabled(!available)
-                .help(lang.text(available ? "Check exit IP on Overview" : "Show Network on Overview to check the exit IP."))
-            }
-        }
-        .toggleStyle(.checkbox)
-        .tint(Color(nsColor: .systemBlue))
-        .frame(minWidth: 124, alignment: .leading)
-        .fixedSize()
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .lineLimit(1)
+        .frame(minHeight: compact ? 30 : 35)
     }
 
     private func binding(_ item: WorkspaceItem, _ surface: WorkspaceSurface) -> Binding<Bool> {
@@ -130,7 +109,7 @@ struct SourceSettings: View {
     let compact: Bool
 
     private var sectionDivider: some View {
-        Divider().padding(.vertical, compact ? 10 : 14)
+        Hairline().padding(.vertical, compact ? 10 : 14)
     }
 
     var body: some View {

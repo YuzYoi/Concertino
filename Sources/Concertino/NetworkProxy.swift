@@ -414,21 +414,34 @@ import ConcertinoCore
         }
     }
 
+    private func disableSystemProxy() async throws {
+        try await releaseSystemProxy()
+        try? FileManager.default.removeItem(at: files.resume)
+        if library.existingProxy?.resume == true || library.resumeService != nil {
+            var next = library
+            next.existingProxy?.resume = false
+            next.resumeService = nil
+            try await commit(next)
+        }
+    }
+
+    /// Only a confirmed, still-current dual selection can take this path.
+    /// Keep the system listener intact if the tunnel cannot be stopped.
+    @discardableResult
+    func disableBoth() -> Task<Void, Never>? {
+        guard !locked, systemMatches, tunEnabled else { return nil }
+        resumeDeadline = nil
+        return perform {
+            try await self.stopTunnel()
+            try await self.disableSystemProxy()
+        }
+    }
+
     @discardableResult
     func system(_ enabled: Bool, automatic: ExistingProxy? = nil) -> Task<Void, Never>? {
         resumeDeadline = nil
         return perform {
-            if !enabled {
-                try await self.releaseSystemProxy()
-                try? FileManager.default.removeItem(at: self.files.resume)
-                if self.library.existingProxy?.resume == true || self.library.resumeService != nil {
-                    var next = self.library
-                    next.existingProxy?.resume = false
-                    next.resumeService = nil
-                    try await self.commit(next)
-                }
-                return
-            }
+            if !enabled { return try await self.disableSystemProxy() }
             guard !self.ownsSystemProxy else { throw ProxyFailure.restore }
             try await self.withCore {
                 let files = self.files, port = self.library.port, access = self.access

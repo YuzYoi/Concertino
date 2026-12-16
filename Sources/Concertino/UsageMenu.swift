@@ -83,7 +83,7 @@ final class UsageMenu: NSObject, NSWindowDelegate {
         }
     }
 
-    // The outer menu must not enter a tracking loop while its two native
+    // The outer menu must not enter a tracking loop while its native
     // selectors need to open. Keep its original position and rounded edges.
     func showControls(_ menu: NSMenu, from anchor: NSView) {
         guard trackingMenu == nil, let window = anchor.window else { return }
@@ -420,9 +420,9 @@ struct MenuFooter: View {
             refreshButton
             Divider().frame(height: 13)
             command("Quit", icon: "power", shortcut: "⌘Q", action: quit)
-                .buttonStyle(TextActionStyle(color: .secondary))
+                .buttonStyle(TextActionStyle(color: .secondary, labelInset: 10))
         }
-        .buttonStyle(TextActionStyle())
+        .buttonStyle(TextActionStyle(labelInset: 10))
         .font(.system(size: 12.5))
         .padding(.horizontal, MenuQuotaGroup.inset - 10)
         .frame(height: height)
@@ -442,6 +442,7 @@ struct MenuFooter: View {
             }
             .frame(width: 30, height: 30)
         }
+        .buttonStyle(TextActionStyle(labelInset: 9))
         .disabled(agents.isEmpty || refreshing)
         .accessibilityLabel(Text(refresh))
         .help(refresh + " (⌘R)")
@@ -578,6 +579,7 @@ struct MenuQuotaCard: View {
     let action: () -> Void
     @Environment(\.self) private var environment
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var hovering = false
 
     var body: some View {
         Button(action: action) {
@@ -590,6 +592,7 @@ struct MenuQuotaCard: View {
                     }
                 }
                 .frame(height: MenuQuotaGroup.headerHeight)
+                .background { TextActionHighlight(hovered: hovering) }
                 if data.rows.isEmpty {
                     Text(data.language.text("Usage unavailable")).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, minHeight: MenuQuotaGroup.rowHeight, alignment: .leading)
@@ -608,8 +611,10 @@ struct MenuQuotaCard: View {
             .lineLimit(1)
             .padding(.horizontal, MenuQuotaGroup.inset - 6)
             .padding(.vertical, MenuQuotaGroup.padding - 2)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(DetailRowStyle())
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
         .padding(.horizontal, 6).padding(.vertical, 2)
         .accessibilityLabel(Text(verbatim: data.accessibleSummary))
     }

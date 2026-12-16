@@ -360,19 +360,66 @@ struct AppSwitchStyle: ToggleStyle {
     }
 }
 
-/// Compact labels and indicators keep their full hit area without drawing
-/// a second background against the edges of the text.
+/// Paint only behind the label. Its existing hit target and alignment stay
+/// unchanged even when the button already includes padding, as in the footer.
+struct TextActionHighlight: View {
+    var hovered: Bool
+    var pressed = false
+    var labelInset: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let opacity = pressed ? 0.115 : hovered ? 0.065 : 0
+        RoundedRectangle(cornerRadius: DesignTokens.controlRadius, style: .continuous)
+            .fill(Color.primary.opacity(contrast == .increased ? opacity * 1.6 : opacity))
+            .frame(height: 24)
+            .padding(.horizontal, labelInset - 6)
+            .allowsHitTesting(false)
+            .animation(reduceMotion ? nil : AppMotion.hover, value: opacity)
+    }
+}
+
 struct TextActionStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @ViewState private var hovering = false
     var color: Color = .primary
+    var labelInset: CGFloat = 0
+    var presented = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .contentShape(Rectangle())
-            .foregroundStyle(enabled && hovering ? Color.accentColor : color)
-            .opacity(configuration.isPressed ? 0.58 : 1)
+            .foregroundStyle(color)
+            .background {
+                TextActionHighlight(hovered: enabled && (hovering || presented),
+                                    pressed: enabled && configuration.isPressed, labelInset: labelInset)
+            }
             .onHover { hovering = $0 }
+    }
+}
+
+/// The same in-place menu for a single value in a line of text or a toolbar.
+struct InlineValueMenu<Items: View>: View {
+    let title: String
+    let value: String
+    var locked = false
+    @ViewBuilder let items: () -> Items
+
+    var body: some View {
+        Menu(content: items) {
+            HStack(spacing: 5) {
+                Text(verbatim: value).lineLimit(1).truncationMode(.middle)
+                if !locked {
+                    Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
+                        .fixedSize().accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 4).frame(minHeight: 26)
+        }
+        .menuStyle(.button).menuIndicator(.hidden)
+        .buttonStyle(TextActionStyle(labelInset: 4))
+        .disabled(locked).accessibilityLabel(title).accessibilityValue(value)
     }
 }
 
@@ -387,9 +434,10 @@ struct InlineActionStyle: ButtonStyle {
     var appearance: Appearance = .plain
     var inset: CGFloat = 6
     var minimumHeight: CGFloat?
+    var presented = false
 
     func makeBody(configuration: Configuration) -> some View {
-        let active = enabled && (hovered || configuration.isPressed)
+        let active = enabled && (hovered || presented || configuration.isPressed)
         let prominent = appearance == .primary
         let resting = appearance == .tinted ? (contrast == .increased ? 0.12 : 0.055) : 0
         let feedback = active ? (configuration.isPressed ? 0.16 : 0.095) : resting

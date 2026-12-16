@@ -32,7 +32,6 @@ struct ResponsivenessCard: View {
                     metric("Downloading", report.download.milliseconds, scale: longest, impact: report.download.impact)
                     metric("Uploading", report.upload.milliseconds, scale: longest, impact: report.upload.impact)
                 }
-                Hairline()
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 16) {
                         Text(verbatim: summary(report)).fixedSize()

@@ -800,8 +800,6 @@
 "Other proxy active" = "其他代理已启用";
 "Reject" = "拒绝";
 "Network diagnostics" = "网络诊断";
-"Expanded" = "已展开";
-"Collapsed" = "已收起";
 "%@ of %@ used" = "已用 %@，共 %@";
 "%@ used" = "已用 %@";
 "%@ total" = "共 %@";
@@ -818,6 +816,14 @@
 "Only on this network. TUN stays off at launch." = "仅用于当前网络。启动时不会开启 TUN。";
 "Network changed. Run a new comparison." = "网络已变化，请重新对比线路。";
 "Check the network connection and try again." = "请检查网络连接后重试。";
+"Turn off proxy and TUN" = "关闭系统代理和 TUN";
+"Turn off" = "关闭";
+"Concertino will stop TUN and restore your previous system proxy settings. Mihomo will keep running." = "Concertino 将停止 TUN 并恢复之前的系统代理设置。Mihomo 会继续运行。";
+"Off" = "关闭";
+"Proxy off" = "代理已关闭";
+"Proxy + TUN" = "系统代理 + TUN";
+"TUN · Restore" = "TUN · 恢复代理";
+"Choose system proxy, TUN or both." = "系统代理和 TUN 可单独或同时开启。";
 "Auto-switch" = "自动切换";
 "Use Automatic for app traffic in Data sources." = "请在「数据源」中将「应用流量」设为「自动」。";
 "Verifying update…" = "正在验证更新…";

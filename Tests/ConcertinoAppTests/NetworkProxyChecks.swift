@@ -442,6 +442,52 @@ import Darwin
         } catch ProxyFailure.binary {}
     }
 
+    private static func accessControls() throws {
+        typealias Access = MenuProxyAccess
+        let states: [(Access.System, Bool, [Access.Control], Access.Action?, Access.Action)] = [
+            (.off, false, [.off], nil, .enableSystem),
+            (.on, false, [.system], .restoreSystem, .restoreSystem),
+            (.off, true, [.tun], .disableTUN, .enableSystem),
+            (.on, true, [.system, .tun], .confirmOff, .restoreSystem),
+            (.restore, false, [], nil, .restoreSystem),
+            (.restore, true, [.tun], nil, .restoreSystem)
+        ]
+        let reserved = Set(AppAppearance.allCases.map(\.symbol) + ["power"])
+        var normalSymbols = Set<String>()
+        for (system, tun, selection, offAction, systemAction) in states {
+            let status = Access(system: system, tun: tun)
+            try expect(Access.Control.allCases.filter(status.selected) == selection &&
+                       status.action(.off) == offAction && status.action(.system) == systemAction &&
+                       status.action(.tun) == (tun ? .disableTUN : .enableTUN),
+                       "Off must not take ownership or silently drop both paths")
+            let summary = status.summary
+            try expect(!reserved.contains(summary.symbol) &&
+                       NSImage(systemSymbolName: summary.symbol, accessibilityDescription: nil) != nil,
+                       "Use a network symbol distinct from appearance and quit")
+            if system != .restore { normalSymbols.insert(summary.symbol) }
+            for lang in AppLanguage.allCases {
+                var events: [Access.Action] = []
+                let menu = status.menu(in: lang) { events.append($0) }
+                try expect(menu.items.count == Access.Control.allCases.count && !lang.text(summary.title).isEmpty,
+                           "Each state has a readable label and three choices")
+                for (i, control) in Access.Control.allCases.enumerated() {
+                    let item = menu.items[i]
+                    let label = status.item(control)
+                    try expect(item.title == lang.text(label.title) && !item.title.isEmpty &&
+                               item.image != nil && !reserved.contains(label.symbol) &&
+                               (item.state == .on) == selection.contains(control) &&
+                               item.isEnabled == !(system == .restore && control == .off),
+                               "Pair each icon with its menu title and reflect both active paths")
+                    events.removeAll()
+                    if item.isEnabled { menu.performActionForItem(at: i) }
+                    try expect(events == (status.action(control).map { [$0] } ?? []),
+                               "Only the chosen access action should run")
+                }
+            }
+        }
+        try expect(normalSymbols.count == 4, "Every combination has its own symbol")
+    }
+
     private static func menu(_ files: MihomoFiles) async throws {
         let suite = "io.github.idealstarry.concertino.network." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
@@ -497,6 +543,8 @@ import Darwin
                    "Never start or update a stopped core from the Auto-switch row")
         try expect(proxy.automaticSelector(proxy.selector(named: "Linked")) == nil,
                    "A one-option wrapper must not be eligible for automatic switching")
+        try accessControls()
+        try expect(proxy.disableBoth() == nil && !proxy.busy, "A stale request to turn off both paths must do nothing")
         var destinations: [NetworkTab] = []
         let menu = UsageMenu(store: store, network: proxy) { destinations.append(store.networkTab) }
         var codex = Profile()
@@ -507,7 +555,7 @@ import Darwin
         guard visible.count == 5, visible[1].isSeparatorItem, visible[3].isSeparatorItem,
               let card = visible[2].view as? NSHostingView<MenuNetworkCard>,
               visible[4].view is NSHostingView<MenuFooter> else { throw AppCheckFailure("Missing in-menu controls") }
-        try expect(card.frame.width == 272 && card.frame.height == 161 && card.frame.height == card.rootView.height &&
+        try expect(card.frame.width == 272 && card.frame.height == 131 && card.frame.height == card.rootView.height &&
                    visible[2].submenu == nil, "Network is an in-place panel between quotas and the footer")
         try expect(menu.usesControlsPanel, "Avoid presenting a second NSMenu while the status menu is tracking")
         let raw = ["日本 | AnyTLS", "Tokyo 01｜VLESS", "A | B", "Tokyo | 01 | VLESS", "🇭🇰 Hong Kong · 02", "日本 |"]
@@ -542,12 +590,12 @@ import Darwin
                 try expect(size.width == width && size.height > 180 && size.height < 500,
                            "Keep the proxy controls and two nodes compact at width \(width) in \(language)")
             }
-            let screens: [MenuNetworkCard.Screen] = [.controls, .confirm(.system), .confirm(.tun)]
+            let screens: [MenuNetworkCard.Screen] = [.controls, .confirm(.system), .confirm(.tun), .confirm(.off)]
             for screen in screens {
                 let body = MenuNetworkCard(proxy: proxy, lang: language, command: { _ in }, screen: screen)
                 let size = NSHostingView(rootView: body.frame(width: MenuQuotaGroup.width)).fittingSize
                 try expect(size.width == MenuQuotaGroup.width && size.height == body.height && size.height == card.frame.height,
-                           "Keep all network controls at a fixed height in \(language)")
+                           "Use a single switch row and leave room for the full confirmation in \(language)")
                 if screen == .controls {
                     let nodes = body.nodeMenu(group)
                     let profiles = body.profileMenu(first)

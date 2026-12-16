@@ -219,8 +219,8 @@ private struct VPSPanel: View {
             if case .unavailable = diagramPlan {
                 Text(lang.text("Could not read the proxy route configuration.")).font(.caption).foregroundStyle(.secondary)
             }
-            Hairline()
             if testing || run != nil {
+                Hairline()
                 VPSResults(plan: testing ? store.currentRoutes : run?.routePlan, run: run, ping: ping, loss: loss,
                            server: server, history: history)
             } else {
@@ -284,7 +284,7 @@ private struct VPSTestHistory: View {
     private var readings: some View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(runs) { run in
-                Hairline()
+                if run.id != runs.first?.id { Hairline() }
                 VPSResults(plan: run.routePlan, run: run, ping: run.ping, loss: run.measuredPingLoss, historical: true)
             }
         }
@@ -389,7 +389,6 @@ struct VPSResults: View {
                     }
                 }
                 if !historical, let run, case .proxy(let routes, false) = run.routePlan, routes.count > 1 {
-                    Hairline()
                     TransferAdviceRow(sample: run)
                 }
                 if case .proxy(_, true) = plan {

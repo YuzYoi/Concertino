@@ -58,7 +58,7 @@ struct NetworkConnectionsSheet: View {
                 .font(.callout).foregroundStyle(.secondary)
                 .frame(height: 26)
                 .accessibilityAddTraits(.isHeader)
-                Divider()
+                Hairline()
                 if filtered.isEmpty {
                     emptyState.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {

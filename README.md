@@ -21,7 +21,7 @@ You can browse local history offline. For live quotas, sign in to the correspond
 
 ### Overview
 
-In **Settings → Layout**, each section appears once. Click a row to choose where it appears. You can show the same section in both the sidebar and Overview, or hide it. Concertino detects local Codex and Antigravity records. You can use either agent on its own, show just the network tools, or turn off individual scans in **Data sources**.
+In **Settings → Layout**, each section appears once. Use the menu to the right of a section to choose where it appears. You can show the same section in both the sidebar and Overview, or hide it. Concertino detects local Codex and Antigravity records. You can use either agent on its own, show just the network tools, or turn off individual scans in **Data sources**.
 
 See token usage for today and the last seven days. Switch between daily, weekly, and cumulative views. Expand Projects or Handoffs to see the full list.
 
@@ -31,7 +31,7 @@ Select the dollar amount to see the last 30 calendar days at API rates, includin
 
 Click the menu bar note to see each quota window (such as 5h or 7d), the percentage left, time until reset and available plan names. Select an agent for usage details.
 
-Use **Network** below the quotas to switch profiles, routing modes and nodes. The two menus open in place and preserve the names in your profile. Click the displayed latency to retest the selected node, or choose **Test all** from the node menu. Timeouts and other errors appear separately. **Auto-switch** monitors the selected group. System proxy and TUN have separate switches. Click the heading for the full page or click outside the panel to dismiss it. Hide this section in **Settings → Layout → Network → Menu bar**. Press **⌘,** to open Settings.
+Use **Network** below the quotas to switch profiles, routing modes and nodes. The profile and node menus open in place and preserve the names in your profile. Click the displayed latency to retest the selected node, or choose **Test all** from the node menu. Timeouts and other errors appear separately. **Auto-switch** monitors the selected group. The menu beside **Auto-switch** shows the current proxy status. Check **System proxy** and **TUN** independently. Both can run together. Choose **Off** to turn off both while keeping Mihomo running. Enabling TUN and turning off both paths together require confirmation. Click the heading for the full page or click outside the panel to dismiss it. Hide this section in **Settings → Layout → Network → Menu bar**. Press **⌘,** to open Settings.
 
 **Open** (⌘1) shows Overview. **Refresh** (⌘R) checks only the agents in the menu. **Quit** (⌘Q) exits Concertino.
 
@@ -103,7 +103,7 @@ Two checks within 15 minutes on the same verified exit can show a trend. Concert
 
 Network issues and verified route changes appear on the Timeline. Repeated checks of the same problem on the same verified exit appear as one incident. Turn on **Settings → Data sources → Keep network events for 7 days** to retain up to 48 events across app launches. This local history stores times, categories and counts without addresses, site names, route names or app names. Turning it off clears these records. VPS test history is separate.
 
-Expand **Network diagnostics** under **Proxy** to see which apps are using a route. Open **Connections** to search active proxy and direct connections by app, host, IP, outbound or rule. Each row shows the destination, app when known, route, transport, matched rule and duration. Pause updates to inspect the list without interrupting traffic. Concertino keeps these details in memory while the list is open and excludes them from network history.
+**Network diagnostics** on the **Proxy** page shows which apps are using a route. Open **Connections** to search active proxy and direct connections by app, host, IP, outbound or rule. Each row shows the destination, app when known, route, transport, matched rule and duration. Pause updates to inspect the list without interrupting traffic. Concertino keeps these details in memory while the list is open and excludes them from network history.
 
 Choose the source in **Settings → Data sources**. Automatic detection uses Concertino’s running core first and can fall back to a local Clash Verge instance. You can also select a local Mihomo Unix socket. **System only** skips app traffic queries.
 

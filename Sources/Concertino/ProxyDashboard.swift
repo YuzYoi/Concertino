@@ -3,18 +3,28 @@ import ServiceManagement
 import ConcertinoCore
 
 enum NetworkAccess: String, Identifiable {
-    case system, tun, restart
+    case system, tun, restart, off
     var id: String { rawValue }
     @MainActor func apply(to proxy: NetworkProxy) {
         switch self {
         case .system: proxy.system(true)
         case .tun: proxy.tunnel(true)
         case .restart: proxy.restart()
+        case .off: proxy.disableBoth()
+        }
+    }
+
+    var buttonTitle: String {
+        switch self {
+        case .system, .tun: "Enable"
+        case .restart: "Restart core"
+        case .off: "Turn off"
         }
     }
 
     var title: String {
         switch self {
+        case .off: "Turn off proxy and TUN"
         case .system: "Use Concertino as the system proxy?"
         case .tun: "Enable TUN?"
         case .restart: "Restart Mihomo?"
@@ -22,6 +32,7 @@ enum NetworkAccess: String, Identifiable {
     }
     var detail: String {
         switch self {
+        case .off: "Concertino will stop TUN and restore your previous system proxy settings. Mihomo will keep running."
         case .system: "Concertino will handle HTTP, HTTPS and SOCKS on this network. Turning it off restores the previous settings."
         case .tun: "macOS will request administrator access. TUN routes traffic from apps that ignore the system proxy. Turn off other tunnels first."
         case .restart: "Connections may pause briefly. Your profile, mode and node selection will stay the same."
@@ -69,7 +80,7 @@ struct ProxyDashboard: View {
         .confirmationDialog(Text(lang.text(confirm?.title ?? "Network")),
                             isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
                             titleVisibility: .visible, presenting: confirm) { operation in
-            Button(lang.text(operation == .restart ? "Restart core" : "Enable")) { operation.apply(to: proxy) }
+            Button(lang.text(operation.buttonTitle)) { operation.apply(to: proxy) }
             Button(lang.text("Cancel"), role: .cancel) {}
         } message: { operation in Text(lang.text(operation.detail)) }
     }
@@ -268,14 +279,13 @@ private struct ProxyNodes: View {
                 header(group, count: list.names.count)
                     .padding(.bottom, 8)
                 if let group, !list.policies.isEmpty {
-                    Hairline()
                     policyMenu(group, policies: list.policies, selected: selected)
+                    Hairline().padding(.bottom, expanded && canExpand ? 10 : 0)
                 }
                 if expanded && canExpand {
                     LibrarySearchField(label: "Filter nodes", prompt: "Filter nodes", text: $filter, focused: $focused)
                         .padding(.bottom, 10)
                 }
-                Hairline()
                 LazyVStack(spacing: 0) {
                     ForEach(rows, id: \.self) { name in
                         if name == firstOutside {
@@ -301,28 +311,24 @@ private struct ProxyNodes: View {
 
     private func policyMenu(_ group: ProxyGroup, policies: [String], selected: String?) -> some View {
         let active = selected.flatMap { policies.contains($0) ? $0 : nil }
-        return Menu {
-            ForEach(policies, id: \.self) { policy in
-                Button {
-                    if policy != active { proxy.choose(policy, in: group) }
-                } label: {
-                    if policy == active { Label(lang.proxyLabel(policy), systemImage: "checkmark") }
-                    else { Text(verbatim: lang.proxyLabel(policy)) }
+        let policy = active.map(lang.proxyLabel) ?? lang.text("Manual selection")
+        return HStack(spacing: 8) {
+            Image(systemName: "arrow.triangle.branch").frame(width: 18)
+            Text(lang.text("Routing policy"))
+            Spacer(minLength: 4)
+            InlineValueMenu(title: lang.text("Routing policy"), value: policy) {
+                ForEach(policies, id: \.self) { item in
+                    Button {
+                        if item != active { proxy.choose(item, in: group) }
+                    } label: {
+                        if item == active { Label(lang.proxyLabel(item), systemImage: "checkmark") }
+                        else { Text(verbatim: lang.proxyLabel(item)) }
+                    }
                 }
             }
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "arrow.triangle.branch").frame(width: 18)
-                Text(lang.text("Routing policy"))
-                Spacer(minLength: 4)
-                Text(verbatim: active.map(lang.proxyLabel) ?? lang.text("Manual selection"))
-                    .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
-                Image(systemName: "chevron.down").font(.caption2).frame(width: 18).foregroundStyle(.secondary)
-            }
-            .frame(minHeight: 38).contentShape(Rectangle())
+            .disabled(proxy.locked)
         }
-        .menuStyle(.button).buttonStyle(TextActionStyle()).menuIndicator(.hidden)
-        .disabled(proxy.locked)
+        .frame(minHeight: 38)
     }
 
     private func header(_ group: ProxyGroup?, count: Int) -> some View {
@@ -334,19 +340,11 @@ private struct ProxyNodes: View {
             }
             Spacer(minLength: 4)
             if proxy.selectors.count > 1, let group {
-                Menu {
+                InlineValueMenu(title: lang.text("Policy group"), value: group.name) {
                     Picker(lang.text("Policy group"), selection: Binding(get: { group.name }, set: { picked = $0 })) {
                         ForEach(proxy.selectors) { Text(verbatim: $0.name).tag($0.name) }
                     }.labelsHidden().pickerStyle(.inline)
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(verbatim: group.name).lineLimit(1).truncationMode(.middle)
-                        Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 7).frame(minHeight: 26)
                 }
-                .menuStyle(.button).buttonStyle(TextActionStyle()).menuIndicator(.hidden)
-                .accessibilityLabel(lang.text("Policy group")).accessibilityValue(group.name)
             }
             if proxy.testing {
                 ProgressView().controlSize(.small)
@@ -399,7 +397,7 @@ private struct ProxyNodes: View {
                 }
                 .padding(.horizontal, 4).frame(minWidth: 28, minHeight: 26)
             }
-            .buttonStyle(TextActionStyle())
+            .buttonStyle(TextActionStyle(labelInset: 4))
             .disabled(!proxy.canTestNodes)
             .help(lang.text("Test latency")).accessibilityLabel(lang.text("Test latency") + " · " + name)
         }
@@ -605,7 +603,7 @@ struct ProxySettingsButton: View {
         var body: some View {
             VStack(alignment: .leading, spacing: 10) {
                 updates
-                Divider()
+                Hairline()
                 HStack {
                     Text(lang.text("HTTP and SOCKS port"))
                     Spacer()
@@ -640,7 +638,7 @@ struct ProxySettingsButton: View {
                         }
                     }
                 }
-                Divider()
+                Hairline()
                 backgroundOptions
                 HStack {
                     if proxy.running && !proxy.ownsSystemProxy && !proxy.tunEnabled {

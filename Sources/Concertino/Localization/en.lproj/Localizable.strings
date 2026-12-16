@@ -800,8 +800,6 @@
 "Other proxy active" = "Other proxy active";
 "Reject" = "Reject";
 "Network diagnostics" = "Network diagnostics";
-"Expanded" = "Expanded";
-"Collapsed" = "Collapsed";
 "%@ of %@ used" = "%@ of %@ used";
 "%@ used" = "%@ used";
 "%@ total" = "%@ total";
@@ -818,6 +816,14 @@
 "Only on this network. TUN stays off at launch." = "Only on this network. TUN stays off at launch.";
 "Network changed. Run a new comparison." = "Network changed. Run a new comparison.";
 "Check the network connection and try again." = "Check the network connection and try again.";
+"Turn off proxy and TUN" = "Turn off proxy and TUN";
+"Turn off" = "Turn off";
+"Concertino will stop TUN and restore your previous system proxy settings. Mihomo will keep running." = "Concertino will stop TUN and restore your previous system proxy settings. Mihomo will keep running.";
+"Off" = "Off";
+"Proxy off" = "Proxy off";
+"Proxy + TUN" = "Proxy + TUN";
+"TUN · Restore" = "TUN · Restore";
+"Choose system proxy, TUN or both." = "Choose system proxy, TUN or both.";
 "Auto-switch" = "Auto-switch";
 "Use Automatic for app traffic in Data sources." = "Use Automatic for app traffic in Data sources.";
 "Verifying update…" = "Verifying update…";

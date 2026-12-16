@@ -13,7 +13,6 @@ struct NetworkVPNView: View {
     @ViewState private var status: VPNStatus?
     @ViewState private var routes: [VPNRoute]?
     @ViewState private var checking = true
-    @ViewState private var expanded = false
     @ViewState private var showingConnections = false
     @ViewState private var paused = false
     @ViewState private var connectionCount: Int?
@@ -24,7 +23,6 @@ struct NetworkVPNView: View {
         let visible: Bool
         let preferences: VPNPreferences
         let revision: Int
-        let expanded: Bool
         let managed: Bool
         let details: Bool
         let paused: Bool
@@ -53,24 +51,16 @@ struct NetworkVPNView: View {
             } else {
                 ProxyDashboard(proxy: proxy, status: status, availableWidth: availableWidth)
                 SectionCard(padding: 13) {
-                    Button { expanded.toggle() } label: {
-                        HStack(spacing: 8) {
-                            CardIcon(kind: .rhythm, color: AppPalette.ocean)
-                            Text(lang.text("Network diagnostics")).font(AppTypography.sectionTitle)
-                            Spacer(minLength: 0)
-                            if advisor.automatic {
-                                SummaryLabel(text: lang.text("Automatic"), dot: AppPalette.emerald)
-                            }
-                            Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                                .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                        }.contentShape(Rectangle()).frame(minHeight: 22)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityValue(lang.text(expanded ? "Expanded" : "Collapsed"))
-                    if expanded {
-                        Divider().padding(.vertical, 14)
-                        diagnostics
-                    }
+                    HStack(spacing: 8) {
+                        CardIcon(kind: .rhythm, color: AppPalette.ocean)
+                        Text(lang.text("Network diagnostics")).font(AppTypography.sectionTitle)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 0)
+                        if advisor.automatic {
+                            SummaryLabel(text: lang.text("Automatic"), dot: AppPalette.emerald)
+                        }
+                    }.frame(minHeight: 22).padding(.bottom, 12)
+                    diagnostics
                 }
             }
         }
@@ -85,9 +75,9 @@ struct NetworkVPNView: View {
             connections = nil
             paused = false
         }
-        .task(id: Poll(visible: visible, preferences: preferences, revision: proxy.revision, expanded: expanded,
+        .task(id: Poll(visible: visible, preferences: preferences, revision: proxy.revision,
                        managed: store.managed, details: showingConnections, paused: paused && showingConnections)) {
-            let details = visible && expanded && showingConnections && preferences.source != .system
+            let details = visible && showingConnections && preferences.source != .system
             guard !Task.isCancelled, !(details && paused) else { return }
             if !details {
                 paused = false
@@ -99,22 +89,24 @@ struct NetworkVPNView: View {
             guard visible else { return }
             var last: VPSApplicationSnapshot?
             var profile: VPSRouteProfileRevision?
-            if expanded, preferences.source == .mihomo {
+            if preferences.source == .mihomo {
                 do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
             }
-            if expanded, !details, preferences.source != .system && !advisor.automatic && !Task.isCancelled {
+            if !details, preferences.source != .system && !advisor.automatic && !Task.isCancelled {
                 advisor.load(preferences)
             }
             while !Task.isCancelled {
                 let network = await Task.detached(priority: .utility) { VPNStatus.read() }.value
                 guard !Task.isCancelled else { return }
                 if status != network { status = network }
-                if expanded, preferences.source == .automatic {
+                if preferences.source == .automatic {
                     profile = await VPSDiagnostics.routeProfileRevision(store.probe, after: profile)
                 }
                 guard !Task.isCancelled else { return }
-                if expanded, preferences.source != .system {
-                    let sockets = last == nil && !details ? nil : await VPSDiagnostics.connections(to: [])
+                if preferences.source != .system {
+                    // Skip a process scan only while discovering an external controller.
+                    let discovering = preferences.source == .automatic && !store.managed && last == nil && !details
+                    let sockets = discovering ? nil : await VPSDiagnostics.connections(to: [])
                     guard !Task.isCancelled else { return }
                     let sample = await preferences.applications(sockets: sockets, controller: profile?.controllerSocket,
                                                                managed: store.managed, includeDetails: details)
@@ -165,7 +157,7 @@ struct NetworkVPNView: View {
                 }
             }
             if !(store.managed && preferences.source == .automatic && proxy.current?.mode == .direct) {
-                Divider().padding(.vertical, 12)
+                Hairline().padding(.vertical, 12)
                 RouteAdvisorView(advisor: advisor, preferences: preferences)
                     .disabled(proxy.busy || proxy.testing)
                     .onDisappear { advisor.cancelRead() }
@@ -173,7 +165,7 @@ struct NetworkVPNView: View {
             }
         }
         if preferences.source == .system || status?.connected?.isEmpty == false {
-            if preferences.source != .system { Divider().padding(.vertical, 12) }
+            if preferences.source != .system { Hairline().padding(.vertical, 12) }
             statusRow("System VPN", status?.vpnLabel(in: lang))
                 .help(lang.text("macOS may omit app-managed tunnels."))
         }
