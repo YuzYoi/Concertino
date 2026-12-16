@@ -649,7 +649,13 @@
 "Completed work" = "今週の成果";
 "No completed work in the last 7 days." = "直近 7 日間に完了した作業はありません。";
 "About" = "このアプリについて";
-"WhatsNew.0.1.0-alpha.53" = "低遅延の回線でも、安定して速いノードに自動で切り替えられます。接続中のノードが応答しなくなった場合は、2 つのサイトで予備のノードを確認してから切り替えます。\n\nノードが多いグループは分割して順番にテストします。候補の順位には、最近の接続成功率とダウンロード・アップロード速度の実測値も反映されます。";
+"Version %@" = "バージョン %@";
+"WhatsNew.Version.title" = "バージョン表示";
+"WhatsNew.Version.detail" = "「このアプリについて」と「アップデート履歴」にアルファ版の完全なバージョン番号を表示します。";
+"WhatsNew.Entries.title" = "更新項目";
+"WhatsNew.Entries.detail" = "変更点ごとに見出しと短い説明を表示します。";
+"WhatsNew.Scrolling.title" = "小さなウインドウ";
+"WhatsNew.Scrolling.detail" = "長い更新履歴をスクロールしても、閉じるボタンは右上に残ります。";
 "Released %@" = "%@ リリース";
 "Search" = "検索";
 "Waiting for the second check" = "再確認を待っています";

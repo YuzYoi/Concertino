@@ -72,7 +72,7 @@ struct ProductPanel: View {
                             .frame(maxHeight: max(0, limit - 86))
                             .fixedSize(horizontal: false, vertical: true)
                     } else {
-                        ProductInfoView(page: page, hasServers: hasServers)
+                        ProductInfoView(page: page, hasServers: hasServers, notesHeight: max(0, limit - 86))
                             .id(page == .updates ? store.updateRequest : 0)
                             .id(page)
                     }
@@ -115,22 +115,46 @@ private struct ProductInfoView: View {
     @Environment(\.appLanguage) private var lang
     let page: ProductInfo
     let hasServers: Bool
+    let notesHeight: CGFloat
     private let release = AppRelease.current
 
     var body: some View {
         switch page {
-        case .about: AboutView(version: release?.label)
+        case .about: AboutView(version: release?.label(in: lang))
         case .mihomo: EmptyView()
         case .settings: SettingsView(hasServers: hasServers)
         case .licenses: LicenseReader()
         case .changes:
-            VStack(alignment: .leading, spacing: 12) {
-                if let release { Text(verbatim: release.label).foregroundStyle(.secondary) }
-                Text(verbatim: lang.text(release?.notesKey ?? "None")).lineSpacing(2)
+            VStack(alignment: .leading, spacing: 14) {
+                if let release { Text(verbatim: release.label(in: lang)).foregroundStyle(.secondary) }
+                ViewThatFits(in: .vertical) {
+                    changes.fixedSize(horizontal: false, vertical: true)
+                    DetailScrollView { changes.padding(.trailing, 12) }
+                        .padding(.trailing, -12)
+                }
             }
+            .frame(maxHeight: notesHeight, alignment: .topLeading)
             .fixedSize(horizontal: false, vertical: true)
         case .updates: UpdateDialog(version: release?.version)
         }
+    }
+
+    private var changes: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let notes = release?.notes, !notes.isEmpty {
+                ForEach(notes) { note in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: lang.text(note.titleKey)).font(AppTypography.sectionTitle)
+                        Text(verbatim: lang.text(note.detailKey)).foregroundStyle(.secondary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityElement(children: .combine)
+                }
+            } else {
+                Text(lang.text("None")).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

@@ -129,7 +129,7 @@ Choose light or dark mode, or follow macOS. Set chart colors for each agent and 
 
 The local app follows `alpha`. Each development build runs through macOS CI. The owner chooses when to merge a tested series into `main` and refresh the private **v0.1.0** release. Both branches remain available.
 
-**About** and **What’s New** show the same alpha version in every package, such as `v0.1.0-alpha.53`. The last number increases with each build. The Git tag stays at `0.1.0`. **What’s New** reads the installed version’s notes offline. App update checks become available after public distribution begins and the version advances beyond 0.1.0. You can check for supported Mihomo updates separately in **Mihomo settings**.
+**About** and **What’s New** show the same version in every package, such as `Version 0.1.0-alpha.54`. The last number increases with each build. The Git tag stays at `0.1.0`. **What’s New** lists each change with a short description and works offline. App update checks become available after public distribution begins and the version advances beyond 0.1.0. You can check for supported Mihomo updates separately in **Mihomo settings**.
 
 For local builds, set the optional environment variable `CONCERTINO_SIGN_IDENTITY` to an existing Apple code signing identity to keep a consistent identity across builds. Without a certificate, development builds use ad hoc signatures and macOS may request file access again after an update.
 

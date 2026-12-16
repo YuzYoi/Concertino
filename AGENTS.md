@@ -15,10 +15,14 @@ Check what would become visible before changing repository visibility.
   use GPL-3.0-only. Preserve third-party licenses and notices.
 - While private, keep the base version and existing tag `0.1.0`. For each
   new binary, increment `CFBundleVersion` and set `ConcertinoReleaseDate`
-  to that day at midnight UTC. About and What’s New show the same
-  `v0.1.0-alpha.N` in every package, where N is the build number.
-  Update `ConcertinoReleaseNotes` and its four localized strings for that
-  exact version in the same commit. Do not create alpha tags.
+  to that day at midnight UTC. About and What’s New use the localized
+  `Version %@` label, e.g. `Version 0.1.0-alpha.54` in English, in every
+  package. The last number is the build number. Do not create alpha tags.
+- For each version, set `ConcertinoReleaseNotes` to an ordered list of
+  changes under the exact version key. Give each change a short title and
+  one separate explanation in all four languages. Keep the old item layout
+  with a semibold heading above secondary text. Check wrapping and scrolling
+  in compact windows. Keep the version and close button visible.
 - Update the local app first. When it provides the system proxy, use the
   verified temporary listener in `make update-local` and check connectivity
   after the handoff. Verify the running app's build and bundled date before
@@ -33,6 +37,5 @@ Check what would become visible before changing repository visibility.
 - Always keep What’s New in the application menu. It uses bundled notes.
   Leave app update checks disabled while private.
   Enable `ConcertinoPublicUpdates` only after the repository is public
-  and the version increases beyond `0.1.0`. Supply a localized notes key
-  for that version in `ConcertinoReleaseNotes` when notes are available.
+  and the version increases beyond `0.1.0`.
   Mihomo's verified core updates remain independent.

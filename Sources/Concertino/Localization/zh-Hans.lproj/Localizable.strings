@@ -649,7 +649,13 @@
 "Completed work" = "本周成果";
 "No completed work in the last 7 days." = "近 7 天暂无已完成的工作。";
 "About" = "关于";
-"WhatsNew.0.1.0-alpha.53" = "低延迟线路也能自动切换到持续更快的节点。当前节点失联时，Concertino 会先用两个站点验证备用节点，再尝试切换。\n\n大节点组会分批轮测。近期的连接成功率和实测上下行速度也会影响候选节点的排序。";
+"Version %@" = "版本 %@";
+"WhatsNew.Version.title" = "版本号";
+"WhatsNew.Version.detail" = "「关于」和「更新内容」都显示完整的 Alpha 版本号。";
+"WhatsNew.Entries.title" = "更新条目";
+"WhatsNew.Entries.detail" = "每项改动都有独立的标题和简短说明。";
+"WhatsNew.Scrolling.title" = "小窗口阅读";
+"WhatsNew.Scrolling.detail" = "内容较长时可以滚动查看，关闭按钮始终在右上角。";
 "Released %@" = "发布于 %@";
 "Search" = "搜索";
 "Waiting for the second check" = "等待复核";

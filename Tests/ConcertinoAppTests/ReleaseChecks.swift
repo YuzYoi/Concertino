@@ -8,14 +8,18 @@ func checkUpdates() throws {
     let publicPages: [ProductInfo] = [.about, .updates, .changes, .licenses, .settings]
     var info: [String: Any] = [
         "CFBundleShortVersionString": "0.1.0", "CFBundleVersion": "52",
-        "ConcertinoReleaseNotes": ["0.1.0": "Old notes", "0.1.0-alpha.52": "Alpha notes", "0.2.0": "New notes"]
+        "ConcertinoReleaseNotes": ["0.1.0": ["Old"], "0.1.0-alpha.52": ["First", "Second"], "0.2.0": ["New"]]
     ]
     func release() -> AppRelease? { AppRelease(info: info) }
     func pages() -> [ProductInfo] { ProductInfo.pages(for: release()) }
-    try expect(pages() == privatePages && release()?.label == "v0.1.0-alpha.52" &&
-               release()?.notesKey == "Alpha notes", "Show bundled notes for this exact alpha without a network check")
+    try expect(pages() == privatePages && release()?.label(in: .english) == "Version 0.1.0-alpha.52" &&
+               release()?.notes.map(\.id) == ["First", "Second"], "Show ordered entries for this exact alpha offline")
     info["CFBundleVersion"] = "53"
-    try expect(release()?.label == "v0.1.0-alpha.53" && release()?.notesKey == nil && pages() == privatePages,
+    try expect(release()?.label(in: .english) == "Version 0.1.0-alpha.53" &&
+               release()?.label(in: .simplifiedChinese) == "版本 0.1.0-alpha.53" &&
+               release()?.label(in: .traditionalChinese) == "版本 0.1.0-alpha.53" &&
+               release()?.label(in: .japanese) == "バージョン 0.1.0-alpha.53" &&
+               release()?.notes.isEmpty == true && pages() == privatePages,
                "Increasing the build cannot reuse an older alpha’s notes or remove the menu")
     for value in ["0", "52.1", "-1", "052", ""] {
         info["CFBundleVersion"] = value
@@ -23,29 +27,39 @@ func checkUpdates() throws {
     }
     info["CFBundleVersion"] = "53"
     info["ConcertinoPublicUpdates"] = true
-    try expect(pages() == privatePages && release()?.label == "v0.1.0-alpha.53",
+    try expect(pages() == privatePages && release()?.label(in: .english) == "Version 0.1.0-alpha.53",
                "Publishing the repository alone does not change the baseline")
     info["CFBundleShortVersionString"] = "0.2.0"
     info["ConcertinoPublicUpdates"] = false
     try expect(pages() == privatePages, "A local version bump cannot enable public updates")
     info["ConcertinoPublicUpdates"] = true
-    try expect(pages() == publicPages && release()?.label == "v0.2.0" && release()?.notesKey == "New notes",
+    try expect(pages() == publicPages && release()?.label(in: .english) == "Version 0.2.0" &&
+               release()?.notes.map(\.id) == ["New"],
                "Show only this public version’s notes")
     info["CFBundleShortVersionString"] = "0.2.1"
-    info["ConcertinoReleaseNotes"] = ["0.2.1": "  "]
-    try expect(pages() == publicPages && release()?.notesKey == nil, "Keep the entry even without notes")
+    info["ConcertinoReleaseNotes"] = ["0.2.1": ["", " A ", "A", "B", "   "]]
+    try expect(release()?.notes.map(\.id) == ["A", "B"], "Avoid duplicate rows and empty note keys")
+    info["ConcertinoReleaseNotes"] = ["0.2.1": "Unstructured text"]
+    try expect(pages() == publicPages && release()?.notes.isEmpty == true, "Keep the entry even without notes")
 
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
     let plist = try Data(contentsOf: root.appendingPathComponent("Resources/Info.plist"))
     let package = try PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any]
-    guard let key = AppRelease(info: package ?? [:])?.notesKey else {
-        throw AppCheckFailure("Include the current version’s What’s New key in Info.plist")
+    guard let package, let bundled = AppRelease(info: package), !bundled.notes.isEmpty,
+          let releases = package["ConcertinoReleaseNotes"] as? [String: Any],
+          let keys = releases[bundled.version] as? [String], keys == bundled.notes.map(\.id) else {
+        throw AppCheckFailure("Include ordered, distinct What’s New entries for this version in Info.plist")
     }
     for language in AppLanguage.allCases {
-        let body = language.text(key)
-        try expect(body != key && !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                   "Missing localized What’s New text in " + language.rawValue)
+        for note in bundled.notes {
+            for key in [note.titleKey, note.detailKey] {
+                let value = language.text(key)
+                try expect(value != key && !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                           !value.contains(where: \.isNewline),
+                           "Use a localized title and a single description per change in " + language.rawValue)
+            }
+        }
     }
 
     func check(_ tag: String = "0.1.0", name: String = "v0.1.0",

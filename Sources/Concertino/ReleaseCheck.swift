@@ -6,8 +6,15 @@ struct AppRelease {
     static let current = AppRelease(info: Bundle.main.infoDictionary ?? [:])
     let version: String
     let canCheckForUpdates: Bool
-    let notesKey: String?
-    var label: String { "v" + version }
+    let notes: [Note]
+
+    func label(in language: AppLanguage) -> String { language.text("Version %@", version) }
+
+    struct Note: Identifiable, Equatable {
+        let id: String
+        var titleKey: String { id + ".title" }
+        var detailKey: String { id + ".detail" }
+    }
 
     init?(info: [String: Any]) {
         guard let base = info["CFBundleShortVersionString"] as? String,
@@ -21,9 +28,14 @@ struct AppRelease {
                   let number = Int(build), number > 0, String(number) == build else { return nil }
             version = base + "-alpha." + build
         }
-        let notes = info["ConcertinoReleaseNotes"] as? [String: String]
-        let key = notes?[version]?.trimmingCharacters(in: .whitespacesAndNewlines)
-        notesKey = key?.isEmpty == false ? key : nil
+        let releases = info["ConcertinoReleaseNotes"] as? [String: Any]
+        let ids = releases?[version] as? [String] ?? []
+        var seen = Set<String>()
+        notes = ids.compactMap { value in
+            let id = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty, seen.insert(id).inserted else { return nil }
+            return Note(id: id)
+        }
     }
 }
 

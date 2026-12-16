@@ -649,7 +649,13 @@
 "Completed work" = "Completed work";
 "No completed work in the last 7 days." = "No completed work in the last 7 days.";
 "About" = "About";
-"WhatsNew.0.1.0-alpha.53" = "Auto-switch can now pick a consistently faster node even on low-latency connections. If a node goes offline, Concertino checks a backup on two sites before switching.\n\nLarge groups are tested in rotating batches. Recent reliability and measured download and upload speeds help rank candidates.";
+"Version %@" = "Version %@";
+"WhatsNew.Version.title" = "Version numbers";
+"WhatsNew.Version.detail" = "About and What’s New now show the full alpha version.";
+"WhatsNew.Entries.title" = "Release notes";
+"WhatsNew.Entries.detail" = "Each change has its own heading and a short description.";
+"WhatsNew.Scrolling.title" = "Smaller windows";
+"WhatsNew.Scrolling.detail" = "Scroll through longer notes while the close button stays in view.";
 "Released %@" = "Released %@";
 "Search" = "Search";
 "Waiting for the second check" = "Waiting for the second check";
