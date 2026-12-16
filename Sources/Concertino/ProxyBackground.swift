@@ -1,3 +1,4 @@
+import CoreServices
 import Foundation
 import Security
 import ServiceManagement
@@ -45,13 +46,15 @@ enum ProxyBackground {
     struct AgentCheck {
         let status: () -> SMAppService.Status
         let ping: () -> Bool
+        let refreshBundle: () -> Bool
         let unregister: () throws -> Void
         let register: () throws -> Void
 
         func connect(previous: String?, current: String, installing: Bool) -> Bool {
             guard status() == .enabled else { return false }
             if ping() { return status() == .enabled }
-            guard installing || (previous != nil && previous != current), status() == .enabled else { return false }
+            guard installing || (previous != nil && previous != current), status() == .enabled,
+                  refreshBundle(), status() == .enabled else { return false }
             // A cold launch or transient XPC interruption can miss one reply.
             if ping() { return status() == .enabled }
             guard status() == .enabled else { return false }
@@ -63,6 +66,20 @@ enum ProxyBackground {
                 return status() == .enabled && ping() && status() == .enabled
             } catch { return false }
         }
+    }
+
+    /// Launch Services may still have the old app metadata after an in-place
+    /// upgrade. Verify the bundle on disk against this running binary before
+    /// refreshing its entry. Leave the agent untouched if the app moved again.
+    private static func refreshBundle(matching signature: String) -> Bool {
+        let url = Bundle.main.bundleURL
+        var code: SecStaticCode?
+        var rule: SecRequirement?
+        guard consoleUser, url.pathExtension == "app",
+              SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(signature as CFString, [], &rule) == errSecSuccess, let rule,
+              SecStaticCodeCheckValidity(code, [], rule) == errSecSuccess else { return false }
+        return LSRegisterURL(url as CFURL, true) == noErr
     }
 
     static func checkForUpdate() {
@@ -79,6 +96,7 @@ enum ProxyBackground {
             let defaults = UserDefaults.standard
             let previous = defaults.string(forKey: verifiedAgentKey)
             let agent = AgentCheck(status: { Item.proxy.status }, ping: { request(.ping) == .success },
+                                   refreshBundle: { refreshBundle(matching: signature) },
                                    unregister: { try Item.proxy.service.unregister() },
                                    register: { try Item.proxy.service.register() })
             guard agent.connect(previous: previous, current: signature, installing: installing) else { return false }

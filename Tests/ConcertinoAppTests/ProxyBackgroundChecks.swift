@@ -71,6 +71,10 @@ enum ProxyBackgroundChecks {
                 calls += "p"
                 if calls.count == revokedAt { state = .requiresApproval }
                 return replies.isEmpty ? false : replies.removeFirst()
+            }, refreshBundle: {
+                calls += "r"
+                if calls.count == revokedAt { state = .requiresApproval }
+                return failure != "r"
             }, unregister: {
                 calls += "-"
                 if failure == "-" { throw ProxyFailure.authorization }
@@ -91,17 +95,19 @@ enum ProxyBackgroundChecks {
         try check([false], previous: nil, expected: false, calls: "p")
         try check([false], previous: "current", expected: false, calls: "p")
         try check([true], expected: true, calls: "p")
-        try check([false, true], expected: true, calls: "pp")
-        try check([false, false, true], expected: true, calls: "pp-+p")
-        try check([false, false, true], previous: nil, installing: true, expected: true, calls: "pp-+p")
+        try check([false, true], expected: true, calls: "prp")
+        try check([false, false, true], expected: true, calls: "prp-+p")
+        try check([false, false, true], previous: nil, installing: true, expected: true, calls: "prp-+p")
         try check([false, false], revokedAt: 1, expected: false, calls: "p")
-        try check([false, false], revokedAt: 2, expected: false, calls: "pp")
-        try check([false, false], removed: .requiresApproval, expected: false, calls: "pp-")
-        try check([false, false], registered: .requiresApproval, expected: false, calls: "pp-+")
-        try check([false, false], failure: "-", expected: false, calls: "pp-")
-        try check([false, false], failure: "+", expected: false, calls: "pp-+")
-        try check([false, false, false], expected: false, calls: "pp-+p")
-        try check([false, false, true], revokedAt: 5, expected: false, calls: "pp-+p")
+        try check([false, false], revokedAt: 2, expected: false, calls: "pr")
+        try check([false, false], revokedAt: 3, expected: false, calls: "prp")
+        try check([false], failure: "r", expected: false, calls: "pr")
+        try check([false, false], removed: .requiresApproval, expected: false, calls: "prp-")
+        try check([false, false], registered: .requiresApproval, expected: false, calls: "prp-+")
+        try check([false, false], failure: "-", expected: false, calls: "prp-")
+        try check([false, false], failure: "+", expected: false, calls: "prp-+")
+        try check([false, false, false], expected: false, calls: "prp-+p")
+        try check([false, false, true], revokedAt: 6, expected: false, calls: "prp-+p")
     }
 
     static func run(profile: ProxyProfile) throws {
