@@ -160,8 +160,24 @@ enum ProxyBackgroundChecks {
                    !library.canReclaim(record, settings: settings, service: UUID().uuidString) &&
                    !library.canReclaim(record, settings: adapter.settings, service: service),
                    "Recover only an exact, recorded endpoint on the same service")
+        let saved = try PropertyListEncoder().encode(record)
+        let relay = UpdateRelay(port: port + 1, owner: 77, receipt: saved)
+        let temporary = SystemProxy.applying(to: adapter.settings, port: relay.port)
+        try expect(UpdateRelay.decode(relay.argument, receipt: saved)?.port == relay.port &&
+                   UpdateRelay.decode(relay.argument, receipt: Data()) == nil &&
+                   UpdateRelay.decode("0:1:bad", receipt: saved) == nil &&
+                   UpdateRelay.decode(relay.argument + ":", receipt: saved) == nil,
+                   "Bind a launch hint to the original proxy receipt")
+        try expect(relay.matches(temporary, record: record, listener: { $0 == relay.port ? 77 : nil }) &&
+                   !relay.matches(temporary, record: record, listener: { _ in 78 }) &&
+                   !relay.matches(settings, record: record, listener: { _ in 77 }) &&
+                   !library.canReclaim(record, settings: temporary, service: service) &&
+                   !library.canReclaim(record, settings: temporary, service: nil, relay: relay),
+                   "A different service, ordinary launch or unrelated worker cannot authorize a handoff")
         library.startOnLaunch = false
-        try expect(!library.canReclaim(record, settings: settings, service: service), "Respect startup opt-out")
+        try expect(!library.canReclaim(record, settings: settings, service: service) &&
+                   !library.canReclaim(record, settings: temporary, service: service, relay: relay),
+                   "Respect startup opt-out during upgrades too")
         var transfer = record
         transfer.localPort = 17999
         try expect(!Change.eligible(transfer), "A handoff needs its own restoration path")

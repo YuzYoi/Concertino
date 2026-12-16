@@ -83,14 +83,14 @@ import ConcertinoCore
     }
 
     @discardableResult
-    func launchIfRequested(agentCheck: Task<Void, Never>? = nil) -> Task<Void, Never>? {
+    func launchIfRequested(agentCheck: Task<Void, Never>? = nil, relay: UpdateRelay? = nil) -> Task<Void, Never>? {
         guard !running else { return nil }
         self.agentCheck = agentCheck
         // Relaunch after an interruption can reclaim an already configured
         // listener, but must never rewrite another app's settings.
         if ownsSystemProxy, !damaged, let record = try? SystemProxy.receipt(files),
            let live = SCDynamicStoreCopyProxies(nil) as? [String: Any],
-           library.canReclaim(record, settings: live, service: SystemProxy.primary()?.id),
+           library.canReclaim(record, settings: live, service: SystemProxy.primary()?.id, relay: relay),
            MihomoRuntime.portFree(library.port) { return start() }
         // The previous client may no longer be installed after migration. If a
         // crash left our endpoint unserved, reclaim only that recorded port.

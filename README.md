@@ -123,6 +123,8 @@ Choose light or dark mode, or follow macOS. Set chart colors for each agent and 
 
 Choose **Concertino → Check for Updates** to compare your version with the latest public GitHub release tag. Checks run only on request. If an update is available, open the release page to download the DMG. **What’s New** and **Open Source Licenses** work offline.
 
+For a running development copy in \`build/Concertino.app\`, use \`make update-local\` from this checkout. This command requires a newer local build, Concertino’s active system proxy on the saved network, automatic core startup, and TUN off. A separate local process verifies a temporary loopback proxy before asking the old app to quit. It opens the new app immediately on exit and checks HTTP and SOCKS before returning the network service to the original port. If startup fails, it attempts to reopen the previous build. Existing connections and apps with a fixed proxy port may need to reconnect.
+
 ## License
 
 Concertino is licensed under the [GNU General Public License v3.0 only](LICENSE). This covers the macOS app, interface, core library, scripts, documentation and original artwork. See [NOTICE](NOTICE) for third-party materials.

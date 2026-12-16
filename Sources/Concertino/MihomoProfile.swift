@@ -324,9 +324,14 @@ struct ProxyLibrary: Codable, Equatable, Sendable {
     }
     var current: ProxyProfile? { profiles.first { $0.id == currentID } }
 
-    func canReclaim(_ record: SystemProxy.Receipt, settings: [String: Any], service: String?) -> Bool {
-        startOnLaunch && current != nil && resumeService == record.service && service == record.service &&
-            record.port == port && BackgroundProxyChange.eligible(record) && SystemProxy.matches(settings, port: port)
+    func canReclaim(_ record: SystemProxy.Receipt, settings: [String: Any], service: String?,
+                    relay: UpdateRelay? = nil) -> Bool {
+        guard startOnLaunch, current != nil, resumeService == record.service, service == record.service,
+              record.port == port, BackgroundProxyChange.eligible(record) else { return false }
+        if SystemProxy.matches(settings, port: port) { return true }
+        // An update can start our normal listener behind an already serving
+        // relay. Only the updater can move the service back, after validation.
+        return relay?.matches(settings, record: record) == true
     }
 
     mutating func update(_ profile: ProxyProfile) {
