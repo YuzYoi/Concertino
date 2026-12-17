@@ -650,8 +650,8 @@
 "No completed work in the last 7 days." = "直近 7 日間に完了した作業はありません。";
 "About" = "このアプリについて";
 "Version %@" = "バージョン %@";
-"WhatsNew.MenuPanel.title" = "メニューバーのパネル";
-"WhatsNew.MenuPanel.detail" = "ガラス効果とぼかしをなくし、背景をわずかに透ける白に変更しました。macOS で「透明度を下げる」をオンにすると、不透明な白になります。";
+"WhatsNew.MenuPanel.title" = "メニューバーの外観";
+"WhatsNew.MenuPanel.detail" = "パネルの配色が Concertino の外観設定に合わせて切り替わります。背景はわずかに透け、ぼかしやガラス効果はありません。";
 "Released %@" = "%@ リリース";
 "Search" = "検索";
 "Waiting for the second check" = "再確認を待っています";

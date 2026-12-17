@@ -18,6 +18,7 @@ enum UsageChecks {
         try expect(presents() && !presents(visible: true), "An intentional reopen should present the menu only without a window")
         event.setParam(NSAppleEventDescriptor(boolean: false), forKeyword: AEKeyword(kAEApplicationActivationExpected))
         try expect(!presents(active: true), "An explicitly nonactivating reopen popped the menu")
+        try panelAppearance()
         try panelCommands()
         try quotaMenu()
     }
@@ -29,20 +30,53 @@ enum UsageChecks {
         let screen = NSRect(x: 0, y: 0, width: 1280, height: 800)
         guard let panel = menu.preparePanel(popup, button: button, screen: screen),
               let content = panel.contentView as? UsageMenuContent,
-              let layer = content.layer, let color = layer.backgroundColor,
-              let white = NSColor(cgColor: color)?.usingColorSpace(.genericGray) else {
+              let layer = content.layer else {
             throw AppCheckFailure("Missing menu panel or background")
         }
-        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        try expect(white.whiteComponent > 0.999 && abs(color.alpha - (reduced ? 1 : 0.96)) < 0.001 &&
-                   content.subviews == content.rows && panel.alphaValue == 1 && !panel.isOpaque &&
-                   panel.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua,
-                   "Use a flat white surface beneath legible, fully opaque controls and respect Reduce Transparency")
+        try checkPanelColors(content)
+        try expect(content.subviews == content.rows && panel.alphaValue == 1 && !panel.isOpaque,
+                   "Keep the menu rows opaque without a glass or blur layer behind them")
         try expect(layer.masksToBounds && layer.cornerRadius == 13 && layer.cornerCurve == .continuous &&
                    panel.frame.width == MenuQuotaGroup.width && panel.frame.maxY == 798,
                    "Keep the panel clipped to its rounded shadow and clear of the menu bar")
         try expect(menu.preparePanel(popup, button: button, screen: screen) == nil, "Avoid duplicate panels")
         return panel
+    }
+
+    @MainActor private static func checkPanelColors(_ content: UsageMenuContent) throws {
+        let styles: [NSAppearance.Name] = [.aqua, .darkAqua]
+        let expected = NSApp.effectiveAppearance.bestMatch(from: styles)
+        let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        guard let fill = content.layer?.backgroundColor,
+              let rgb = NSColor(cgColor: fill)?.usingColorSpace(.sRGB) else {
+            throw AppCheckFailure("Missing menu surface color")
+        }
+        let components = [rgb.redComponent, rgb.greenComponent, rgb.blueComponent]
+        try expect(content.effectiveAppearance.bestMatch(from: styles) == expected &&
+                   content.rows.flatMap(\.subviews).allSatisfy { $0.effectiveAppearance.bestMatch(from: styles) == expected } &&
+                   components.allSatisfy { expected == .darkAqua ? $0 < 0.2 : $0 > 0.99 } &&
+                   abs(fill.alpha - (opaque ? 1 : 0.96)) < 0.001,
+                   "The panel and its controls must follow the app appearance and respect Reduce Transparency")
+    }
+
+    @MainActor private static func panelAppearance() throws {
+        let app = NSApplication.shared
+        let original = app.appearance
+        defer { app.appearance = original }
+        app.appearance = AppAppearance.dark.native
+        let suite = "io.github.idealstarry.concertino.menu-appearance." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex())
+        let menu = UsageMenu(store: store) {}
+        let window = try panel(menu, menu.makeMenu())
+        defer { window.close() }
+        guard let content = window.contentView as? UsageMenuContent else { throw AppCheckFailure("Missing rows") }
+        for mode in [AppAppearance.light, .dark, .system] {
+            app.appearance = mode.native
+            window.displayIfNeeded()
+            try checkPanelColors(content)
+        }
     }
 
     @MainActor private static func panelCommands() throws {

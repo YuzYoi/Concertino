@@ -83,11 +83,12 @@ extension Surface {
             ? NSColor(srgbRed: 0.075, green: 0.078, blue: 0.090, alpha: 1)
             : NSColor(srgbRed: 0.953, green: 0.958, blue: 0.968, alpha: 1)
     })
-    static let card = Color(nsColor: NSColor(name: nil) {
-        $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    static func cardColor(for appearance: NSAppearance) -> NSColor {
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ? NSColor(srgbRed: 0.125, green: 0.130, blue: 0.148, alpha: 1)
-            : NSColor.white
-    })
+            : .white
+    }
+    static let card = Color(nsColor: NSColor(name: nil) { cardColor(for: $0) })
     static let cardBorder = Color.primary.opacity(0.08)
     static let innerTile = Color(nsColor: NSColor(name: nil) {
         $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua

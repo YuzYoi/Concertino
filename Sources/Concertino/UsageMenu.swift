@@ -261,9 +261,6 @@ final class UsageMenu: NSObject, NSWindowDelegate {
         level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue - 1)
         animationBehavior = .none
         collectionBehavior = [.transient, .moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
-        // Keep text and template icons legible on white regardless of the
-        // app's appearance. Only the background, never the controls, fades.
-        appearance = AppAppearance.light.native
         backgroundColor = .clear
         isOpaque = false
         hasShadow = true
@@ -320,9 +317,16 @@ final class UsageMenuContent: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        // The layer stores a resolved CGColor, so refresh it with the controls.
+        updateBackground()
+    }
+
     @objc private func updateBackground() {
         let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        layer?.backgroundColor = NSColor(white: 1, alpha: opaque ? 1 : 0.96).cgColor
+        let fill = Surface.cardColor(for: effectiveAppearance)
+        layer?.backgroundColor = fill.withAlphaComponent(opaque ? 1 : 0.96).cgColor
     }
 
     func arrange() -> NSSize {

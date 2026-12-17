@@ -650,8 +650,8 @@
 "No completed work in the last 7 days." = "近 7 天尚無已完成的工作。";
 "About" = "關於";
 "Version %@" = "版本 %@";
-"WhatsNew.MenuPanel.title" = "選單列面板";
-"WhatsNew.MenuPanel.detail" = "面板改用微透明的白色背景，移除了玻璃和模糊效果。開啟 macOS 的「減少透明度」後，背景會變為純白色。";
+"WhatsNew.MenuPanel.title" = "選單列外觀";
+"WhatsNew.MenuPanel.detail" = "面板現在會依照 Concertino 的外觀設定切換淺色和深色，也能跟隨系統。背景保留些微透明度，沒有模糊或玻璃效果。";
 "Released %@" = "發布於 %@";
 "Search" = "搜尋";
 "Waiting for the second check" = "等待複核";
