@@ -1,0 +1,14 @@
+#!/bin/bash
+set -euo pipefail
+
+while read -r local_ref commit remote_ref remote_commit; do
+    [[ $remote_ref == refs/heads/alpha && $local_ref != '(delete)' ]] || continue
+
+    # Test exactly what Git will send, even with uncommitted changes in the checkout.
+    echo "Running local macOS CI for alpha at ${commit:0:12}" >&2
+    snapshot=$(mktemp -d "${TMPDIR:-/tmp}/concertino-ci.XXXXXXXX")
+    trap 'rm -rf "$snapshot"' EXIT
+    git archive --format=tar "$commit" | tar -xf - -C "$snapshot"
+    make -C "$snapshot" ci </dev/null
+    break
+done

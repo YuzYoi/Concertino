@@ -14,7 +14,7 @@ APP_CHECK_SOURCES = $(filter-out Sources/Concertino/ConcertinoApp.swift,$(wildca
 C_MODULES = -I Sources/CTOML/include -I Sources/CZstd/include
 APP_CHECK_FLAGS = -module-cache-path "$(CURDIR)/$(APP_CHECK_DIR)/clang" $(C_MODULES)
 
-.PHONY: app dmg test test-workflow test-app-state
+.PHONY: app dmg test test-workflow test-app-state ci
 app: $(TUN_HELPER)
 
 $(TUN_HELPER): Scripts/ConcertinoTUN.swift Sources/Concertino/TunnelContract.swift Makefile
@@ -49,6 +49,11 @@ test: test-app-state $(LOCAL_RELAUNCH) $(TUN_HELPER)
 test-workflow: app
 	python3 -B Tests/AutoHandoffChecks.py "$(APP)"
 	python3 -B Tests/WorkflowChecks.py "$(APP)"
+
+# Keep checks separate from the running proxy and the update-local staging area.
+ci: override APP := .build/ci/Concertino.app
+ci: test test-workflow
+	bash Tests/BundleChecks.sh "$(APP)"
 
 test-app-state: $(APP_CHECK_DIR)/ConcertinoAppChecks
 	cp -R Sources/Concertino/Localization/*.lproj $(APP_CHECK_DIR)/

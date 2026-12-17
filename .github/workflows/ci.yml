@@ -1,11 +1,8 @@
 name: CI
 
 on:
-  push:
-    branches: [alpha]
   pull_request:
     branches: [main]
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,6 +14,7 @@ concurrency:
 jobs:
   macos:
     name: macOS build and tests
+    if: github.head_ref == 'alpha' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -33,32 +31,7 @@ jobs:
           python3 --version
           /usr/bin/ruby --version
 
-      - name: Test app state, core and probes
-        run: make test
-
-      - name: Build the app and test MCP handoffs with simulated clients
-        run: make test-workflow
-
-      - name: Verify bundled resources and licenses
-        run: |
-          info=build/Concertino.app/Contents/Info.plist
-          cmp Resources/Info.plist "$info"
-          codesign --verify --deep --strict build/Concertino.app
-          build/Concertino.app/Contents/MacOS/Concertino --check-tun-package
-          if [ "${{ github.event.repository.private }}" = true ]; then
-            test "$(plutil -extract CFBundleShortVersionString raw "$info")" = 0.1.0
-            test "$(plutil -extract ConcertinoPublicUpdates raw "$info")" = false
-          fi
-          resources=build/Concertino.app/Contents/Resources
-          cmp LICENSE "$resources/LICENSE.txt"
-          cmp NOTICE "$resources/NOTICE.txt"
-          cmp Sources/CTOML/LICENSE "$resources/tomlc17-LICENSE.txt"
-          cmp Sources/CZstd/LICENSE "$resources/zstd-LICENSE.txt"
-          cmp Scripts/ConfigureSessionHooks.py "$resources/ConfigureSessionHooks.py"
-          diff -r Sources/Concertino/Marks "$resources/Marks"
-          for script in Sources/Concertino/Probe/*.{py,rb}; do
-            cmp "$script" "$resources/Probe/${script##*/}"
-          done
-          for locale in Sources/Concertino/Localization/*.lproj; do
-            diff -r "$locale" "$resources/${locale##*/}"
-          done
+      - name: Test Concertino and verify the signed app bundle
+        env:
+          CONCERTINO_PRIVATE: ${{ github.event.repository.private }}
+        run: make ci

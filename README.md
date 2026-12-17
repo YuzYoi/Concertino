@@ -129,7 +129,9 @@ Choose light or dark mode, or follow macOS. Set chart colors for each agent and 
 
 ### Updates
 
-The local app follows `alpha`. Each development build runs through macOS CI. The owner chooses when to merge a tested series into `main` and refresh the private **v0.1.0** release. Both branches remain available.
+The local app follows `alpha`. Run `git config --local core.hooksPath .githooks` once in a fresh clone to enable local macOS checks. Each push to `alpha` runs `make ci` on a temporary copy of the outgoing commit. A failed check stops the push. To check your working copy directly, run `make ci`. The test app stays in `.build/ci`, separate from the running app.
+
+When the owner requests a release, open a pull request from `alpha` to `main`. GitHub runs the same checks on macOS for that pull request. Review the changes and wait for the latest checks to pass before merging and refreshing the private **v0.1.0** release. Both branches remain available.
 
 **About** and **What’s New** show the same version in every package, such as `Version 0.1.0-alpha.54`. The last number increases with each build. The Git tag stays at `0.1.0`. **What’s New** lists each change with a short description and works offline. App update checks become available after public distribution begins and the version advances beyond 0.1.0. You can check for supported Mihomo updates separately in **Mihomo settings**.
 
