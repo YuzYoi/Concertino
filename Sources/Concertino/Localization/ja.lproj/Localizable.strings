@@ -650,8 +650,8 @@
 "No completed work in the last 7 days." = "直近 7 日間に完了した作業はありません。";
 "About" = "このアプリについて";
 "Version %@" = "バージョン %@";
-"WhatsNew.MenuPanel.title" = "メニューバーの外観";
-"WhatsNew.MenuPanel.detail" = "パネルの配色が Concertino の外観設定に合わせて切り替わります。背景はわずかに透け、ぼかしやガラス効果はありません。";
+"WhatsNew.MenuPanel.title" = "メニューバーパネルの背景";
+"WhatsNew.MenuPanel.detail" = "背景が透けなくなりました。ライトとダークは引き続き Concertino の外観設定に合わせて切り替わります。";
 "Released %@" = "%@ リリース";
 "Search" = "検索";
 "Waiting for the second check" = "再確認を待っています";

@@ -650,8 +650,8 @@
 "No completed work in the last 7 days." = "No completed work in the last 7 days.";
 "About" = "About";
 "Version %@" = "Version %@";
-"WhatsNew.MenuPanel.title" = "Menu bar appearance";
-"WhatsNew.MenuPanel.detail" = "The panel follows Concertino’s Light, Dark, or Follow System setting. The background stays slightly transparent, with no blur or glass effects.";
+"WhatsNew.MenuPanel.title" = "Solid menu bar background";
+"WhatsNew.MenuPanel.detail" = "The menu bar panel is now fully opaque and follows Concertino’s appearance setting.";
 "Released %@" = "Released %@";
 "Search" = "Search";
 "Waiting for the second check" = "Waiting for the second check";

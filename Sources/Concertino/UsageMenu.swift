@@ -261,6 +261,7 @@ final class UsageMenu: NSObject, NSWindowDelegate {
         level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue - 1)
         animationBehavior = .none
         collectionBehavior = [.transient, .moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
+        // Only the area outside the rounded content should be transparent.
         backgroundColor = .clear
         isOpaque = false
         hasShadow = true
@@ -294,8 +295,6 @@ final class UsageMenuContent: NSView {
         layer?.cornerRadius = Self.cornerRadius
         layer?.masksToBounds = true
         updateBackground()
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(updateBackground),
-            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         for item in menu.items where !item.isHidden {
             let row: NSView
             if item.isSeparatorItem {
@@ -323,10 +322,8 @@ final class UsageMenuContent: NSView {
         updateBackground()
     }
 
-    @objc private func updateBackground() {
-        let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        let fill = Surface.cardColor(for: effectiveAppearance)
-        layer?.backgroundColor = fill.withAlphaComponent(opaque ? 1 : 0.96).cgColor
+    private func updateBackground() {
+        layer?.backgroundColor = Surface.cardColor(for: effectiveAppearance).cgColor
     }
 
     func arrange() -> NSSize {

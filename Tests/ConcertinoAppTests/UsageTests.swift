@@ -46,7 +46,6 @@ enum UsageChecks {
     @MainActor private static func checkPanelColors(_ content: UsageMenuContent) throws {
         let styles: [NSAppearance.Name] = [.aqua, .darkAqua]
         let expected = NSApp.effectiveAppearance.bestMatch(from: styles)
-        let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
         guard let fill = content.layer?.backgroundColor,
               let rgb = NSColor(cgColor: fill)?.usingColorSpace(.sRGB) else {
             throw AppCheckFailure("Missing menu surface color")
@@ -54,9 +53,9 @@ enum UsageChecks {
         let components = [rgb.redComponent, rgb.greenComponent, rgb.blueComponent]
         try expect(content.effectiveAppearance.bestMatch(from: styles) == expected &&
                    content.rows.flatMap(\.subviews).allSatisfy { $0.effectiveAppearance.bestMatch(from: styles) == expected } &&
-                   components.allSatisfy { expected == .darkAqua ? $0 < 0.2 : $0 > 0.99 } &&
-                   abs(fill.alpha - (opaque ? 1 : 0.96)) < 0.001,
-                   "The panel and its controls must follow the app appearance and respect Reduce Transparency")
+                   components.allSatisfy { expected == .darkAqua ? $0 < 0.2 : $0 > 0.99 },
+                   "The panel and its controls must follow the app appearance")
+        try expect(fill.alpha == 1, "The menu background must stay fully opaque in every appearance")
     }
 
     @MainActor private static func panelAppearance() throws {

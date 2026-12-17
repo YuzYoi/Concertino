@@ -650,8 +650,8 @@
 "No completed work in the last 7 days." = "近 7 天尚無已完成的工作。";
 "About" = "關於";
 "Version %@" = "版本 %@";
-"WhatsNew.MenuPanel.title" = "選單列外觀";
-"WhatsNew.MenuPanel.detail" = "面板現在會依照 Concertino 的外觀設定切換淺色和深色，也能跟隨系統。背景保留些微透明度，沒有模糊或玻璃效果。";
+"WhatsNew.MenuPanel.title" = "選單列面板改用純色背景";
+"WhatsNew.MenuPanel.detail" = "背景現在完全不透明，仍會依照 Concertino 的外觀設定切換淺色和深色。";
 "Released %@" = "發布於 %@";
 "Search" = "搜尋";
 "Waiting for the second check" = "等待複核";
