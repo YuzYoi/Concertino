@@ -786,27 +786,26 @@ import Darwin
               visible[4].view is NSHostingView<MenuFooter> else { throw AppCheckFailure("Missing in-menu controls") }
         try expect(card.frame.width == 272 && card.frame.height == 131 && card.frame.height == card.rootView.height &&
                    visible[2].submenu == nil, "Network is an in-place panel between quotas and the footer")
-        try expect(menu.usesControlsPanel, "Avoid presenting a second NSMenu while the status menu is tracking")
         let raw = ["日本 | AnyTLS", "Tokyo 01｜VLESS", "A | B", "Tokyo | 01 | VLESS", "🇭🇰 Hong Kong · 02", "日本 |"]
         let options = card.rootView.nodeMenu(ProxyGroup(name: "Routes", type: "select", proxies: raw))
         try expect(options.items.filter { $0.representedObject is String }.map(\.title) == raw,
                    "Preserve user names and punctuation in every dropdown option")
-        let content = UsageMenuContent(menu: popup)
-        try expect(content.layer?.masksToBounds == true && content.layer?.cornerRadius == 13 &&
-                   content.layer?.cornerCurve == .continuous,
-                   "Clip the whole menu to its glass corners before AppKit computes the panel shadow")
+        let panel = try UsageChecks.panel(menu, popup)
+        guard let content = panel.contentView as? UsageMenuContent else { throw AppCheckFailure("Missing menu rows") }
         let rows = content.rows.map(\.frame)
         let separated = zip(rows, rows.dropFirst()).allSatisfy { $0.maxY <= $1.minY }
         try expect(rows.count == 5 && separated && rows[2].height == card.frame.height &&
                    rows.last!.maxY <= content.bounds.height && card.superview?.frame == rows[2],
                    "A separate menu row keeps the footer from intercepting profile and node clicks")
         store.networkTab = .vps
-        menu.track(popup) {
-            card.rootView.command(.open(.proxy))
-            if store.networkTab != .vps { destinations.append(.vps) }
-        }
-        try expect(destinations == [.proxy] && store.route == .network && !proxy.active,
-                   "Defer navigation until after tracking without starting a core")
+        panel.selecting = true
+        let resign = Notification(name: NSWindow.didResignKeyNotification, object: panel)
+        menu.windowDidResignKey(resign)
+        try expect(menu.panel === panel, "Keep the panel open for a native selector")
+        panel.selecting = false
+        card.rootView.command(.open(.proxy))
+        try expect(menu.panel == nil && destinations == [.proxy] && store.route == .network && !proxy.active,
+                   "Dismiss before navigation without starting a core")
         let direct: [AppLanguage: String] = [.english: "Direct", .simplifiedChinese: "直连",
             .traditionalChinese: "直連", .japanese: "直接"]
         let latency: [AppLanguage: String] = [.english: "Test all nodes", .simplifiedChinese: "批量测延迟",
@@ -860,10 +859,13 @@ import Darwin
         try expect(proxy.current?.subscription == newURL && proxy.current?.quota == nil && proxy.current?.quotaUpdated == nil,
                    "A new subscription address cannot inherit another account's balance")
         store.workspace.showNetworkMenu = false
-        let remaining = menu.makeMenu().items.filter { !$0.isHidden }
-        try expect(!menu.usesControlsPanel && remaining.count == 3 && remaining[2].view is NSHostingView<MenuFooter> &&
+        let quotas = menu.makeMenu()
+        let remaining = quotas.items.filter { !$0.isHidden }
+        let compact = try UsageChecks.panel(menu, quotas)
+        menu.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: compact))
+        try expect(menu.panel == nil && remaining.count == 3 && remaining[2].view is NSHostingView<MenuFooter> &&
                    !WorkspacePreferences.load(from: defaults).showNetworkMenu && store.route == .network,
-                   "Hide just the menu panel, retain quota actions, sidebar and preferences")
+                   "Hide only Network, keep quota controls and dismiss the panel on focus loss")
         try expect(chmod(files.library.path, 0o644) == 0 && (try? files.load()) == nil,
                    "Do not silently use group-readable credentials")
         try files.write(Data("damaged".utf8), to: files.library)

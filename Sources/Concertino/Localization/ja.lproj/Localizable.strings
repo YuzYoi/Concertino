@@ -650,10 +650,8 @@
 "No completed work in the last 7 days." = "直近 7 日間に完了した作業はありません。";
 "About" = "このアプリについて";
 "Version %@" = "バージョン %@";
-"WhatsNew.TunnelService.title" = "TUN サービス";
-"WhatsNew.TunnelService.detail" = "「Mihomo 設定」でサービスをインストールすると、毎回パスワードを入力せずに TUN を切り替えられます。起動時はオフです。";
-"WhatsNew.Apple.title" = "Apple の応答時間";
-"WhatsNew.Apple.detail" = "HTTPS 応答時間の測定に apple.com を追加しました。2 列表示では左右に 6 サイトずつ並びます。";
+"WhatsNew.MenuPanel.title" = "メニューバーのパネル";
+"WhatsNew.MenuPanel.detail" = "ガラス効果とぼかしをなくし、背景をわずかに透ける白に変更しました。macOS で「透明度を下げる」をオンにすると、不透明な白になります。";
 "Released %@" = "%@ リリース";
 "Search" = "検索";
 "Waiting for the second check" = "再確認を待っています";

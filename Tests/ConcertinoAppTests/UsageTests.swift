@@ -18,46 +18,66 @@ enum UsageChecks {
         try expect(presents() && !presents(visible: true), "An intentional reopen should present the menu only without a window")
         event.setParam(NSAppleEventDescriptor(boolean: false), forKeyword: AEKeyword(kAEApplicationActivationExpected))
         try expect(!presents(active: true), "An explicitly nonactivating reopen popped the menu")
-        try trackingCommands()
+        try panelCommands()
         try quotaMenu()
     }
 
-    @MainActor private static func trackingCommands() throws {
+    // Exercise the real panel without putting a test window on the desktop.
+    @MainActor static func panel(_ menu: UsageMenu, _ popup: NSMenu) throws -> UsageControlsPanel {
+        _ = NSApplication.shared
+        let button = NSRect(x: 600, y: 800, width: 28, height: 28)
+        let screen = NSRect(x: 0, y: 0, width: 1280, height: 800)
+        guard let panel = menu.preparePanel(popup, button: button, screen: screen),
+              let content = panel.contentView as? UsageMenuContent,
+              let layer = content.layer, let color = layer.backgroundColor,
+              let white = NSColor(cgColor: color)?.usingColorSpace(.genericGray) else {
+            throw AppCheckFailure("Missing menu panel or background")
+        }
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        try expect(white.whiteComponent > 0.999 && abs(color.alpha - (reduced ? 1 : 0.96)) < 0.001 &&
+                   content.subviews == content.rows && panel.alphaValue == 1 && !panel.isOpaque &&
+                   panel.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua,
+                   "Use a flat white surface beneath legible, fully opaque controls and respect Reduce Transparency")
+        try expect(layer.masksToBounds && layer.cornerRadius == 13 && layer.cornerCurve == .continuous &&
+                   panel.frame.width == MenuQuotaGroup.width && panel.frame.maxY == 798,
+                   "Keep the panel clipped to its rounded shadow and clear of the menu bar")
+        try expect(menu.preparePanel(popup, button: button, screen: screen) == nil, "Avoid duplicate panels")
+        return panel
+    }
+
+    @MainActor private static func panelCommands() throws {
         let suite = "io.github.idealstarry.concertino.tracking." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = AppStore(defaults: defaults, localIndex: LocalIndex())
         var sheet = false
         var events: [String] = []
-        let menu = UsageMenu(store: store, canNavigate: { !sheet }, quit: { events.append("quit") }) {
-            events.append("window")
+        weak var active: UsageMenu?
+        let menu = UsageMenu(store: store, canNavigate: { !sheet }, quit: {
+            events.append(active?.panel == nil ? "quit" : "early quit")
+        }) {
+            events.append(active?.panel == nil ? "window" : "early navigation")
         }
-        let popup = menu.makeMenu()
-        guard let controls = popup.items.compactMap({ $0.view as? NSHostingView<MenuFooter> }).first?.rootView,
-              let settings = popup.items.firstIndex(where: { $0.keyEquivalent == "," }),
-              let quit = popup.items.firstIndex(where: { $0.keyEquivalent == "q" }) else {
-            throw AppCheckFailure("Missing menu commands")
+        active = menu
+        func command(_ key: String, _ code: UInt16) throws {
+            let window = try panel(menu, menu.makeMenu())
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: key,
+                charactersIgnoringModifiers: key, isARepeat: false, keyCode: code),
+                  window.contentView?.performKeyEquivalent(with: event) == true else {
+                throw AppCheckFailure("Missing panel shortcut")
+            }
         }
-        menu.track(popup) {
-            popup.performActionForItem(at: settings)
-            menu.track(popup) { events.append("nested") }
-            controls.openWindow()
-            if store.productPage != nil { events.append("early navigation") }
-            events.append("dismiss")
-        }
-        try expect(events == ["dismiss", "window"] && store.productPage == .settings,
-                   "Open exactly once after menu tracking finishes")
+        try command(",", 43)
+        try expect(events == ["window"] && store.productPage == .settings, "Open once after dismissing the panel")
         events.removeAll()
         store.closeProductPage()
         sheet = true
-        menu.track(popup) { popup.performActionForItem(at: settings) }
+        try command(",", 43)
         try expect(events == ["window"] && store.productPage == nil, "Keep the attached sheet and its page in place")
-        menu.track(popup) {
-            popup.performActionForItem(at: quit)
-            events.append("dismiss")
-        }
-        menu.track(popup) {}
-        try expect(events == ["window", "dismiss", "quit"], "Quit must wait for tracking and never replay on cancel")
+        try command("q", 12)
+        try panel(menu, menu.makeMenu()).cancelOperation(nil)
+        try expect(events == ["window", "quit"] && menu.panel == nil, "Escape must dismiss without replaying Quit")
     }
 
     @MainActor private static func quotaMenu() throws {
@@ -184,7 +204,7 @@ enum UsageChecks {
             try expect(MenuQuotaGroup.countdown(to: now.addingTimeInterval(seconds), now: now) == expected,
                        "Unexpected compact quota countdown at \(seconds) seconds")
         }
-        let width = popup.size.width
+        let width = MenuQuotaGroup.width
         // A 28 pt button can live inside a 33 pt menu bar. The whole
         // window, including its rounded corners, belongs below that bar.
         for origin: CGFloat in [0, 1440, -1920] {
@@ -195,24 +215,20 @@ enum UsageChecks {
                 let visible = NSRect(x: 0, y: origin, width: 1512, height: hidden ? 982 : 949)
                 let bounds = UsageMenu.menuArea(visible: visible, displayTop: origin + 982,
                                                 safeTop: safe, barHeight: bar)
-                let point = UsageMenu.anchor(button: button, menuWidth: width, screen: bounds, rightToLeft: false)
+                let point = UsageMenu.anchor(button: button, menuWidth: width, screen: bounds)
                 try expect(point.y == origin + 982 - height - 2,
                            "Allow a two-point gap below the entire menu bar on each display")
             }
         }
-        try expect(width >= MenuQuotaGroup.width, "measure the entire native menu before placing it")
         for x in [0.0, -1920.0, 1440.0] {
             let screen = NSRect(x: x, y: -200, width: 1440, height: 840)
             for relative in [0.0, 250.5, 1074.0, 1412.0] {
                 let button = NSRect(x: x + relative, y: 640, width: 28, height: 28)
-                for rtl in [false, true] {
-                    let point = UsageMenu.anchor(button: button, menuWidth: width, screen: screen, rightToLeft: rtl)
-                    let left = rtl ? point.x - width : point.x
-                    try expect(left >= screen.minX && left + width <= screen.maxX && point.y < button.minY,
-                               "stay on the status item's display at either edge")
-                    if relative > 0 && relative < 1200 {
-                        try expect(left + width / 2 == button.midX, "centre the menu below the note, including on a second monitor")
-                    }
+                let point = UsageMenu.anchor(button: button, menuWidth: width, screen: screen)
+                try expect(point.x >= screen.minX && point.x + width <= screen.maxX && point.y < button.minY,
+                           "stay on the status item's display at either edge")
+                if relative > 0 && relative < 1200 {
+                    try expect(point.x + width / 2 == button.midX, "centre the menu below the note, including on a second monitor")
                 }
             }
         }

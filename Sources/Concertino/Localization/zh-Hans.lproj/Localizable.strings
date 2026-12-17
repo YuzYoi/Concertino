@@ -650,10 +650,8 @@
 "No completed work in the last 7 days." = "近 7 天暂无已完成的工作。";
 "About" = "关于";
 "Version %@" = "版本 %@";
-"WhatsNew.TunnelService.title" = "TUN 服务";
-"WhatsNew.TunnelService.detail" = "在「Mihomo 设置」中安装服务后，手动开关 TUN 无需反复输入密码。启动时 TUN 保持关闭。";
-"WhatsNew.Apple.title" = "Apple 响应时间";
-"WhatsNew.Apple.detail" = "HTTPS 测速新增 apple.com，双栏视图每列显示 6 个站点。";
+"WhatsNew.MenuPanel.title" = "菜单栏面板";
+"WhatsNew.MenuPanel.detail" = "面板改用微透明白底，移除了玻璃和模糊效果。开启 macOS 的「减少透明度」后，背景为纯白色。";
 "Released %@" = "发布于 %@";
 "Search" = "搜索";
 "Waiting for the second check" = "等待复核";

@@ -650,10 +650,8 @@
 "No completed work in the last 7 days." = "No completed work in the last 7 days.";
 "About" = "About";
 "Version %@" = "Version %@";
-"WhatsNew.TunnelService.title" = "TUN service";
-"WhatsNew.TunnelService.detail" = "Install the service in Mihomo settings to switch TUN without repeated password prompts. TUN stays off at launch.";
-"WhatsNew.Apple.title" = "Apple response time";
-"WhatsNew.Apple.detail" = "HTTPS checks now include apple.com. The two-column view shows six sites on each side.";
+"WhatsNew.MenuPanel.title" = "Menu bar panel";
+"WhatsNew.MenuPanel.detail" = "The panel now has a slightly transparent white background without blur. Turn on Reduce Transparency in macOS for a solid white background.";
 "Released %@" = "Released %@";
 "Search" = "Search";
 "Waiting for the second check" = "Waiting for the second check";

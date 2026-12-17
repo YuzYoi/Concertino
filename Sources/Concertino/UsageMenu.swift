@@ -13,7 +13,6 @@ final class UsageMenu: NSObject, NSWindowDelegate {
     private let canNavigate: () -> Bool
     private let showWindow: () -> Void
     private let quit: @MainActor () -> Void
-    private var trackingMenu: NSMenu?
     private var pendingCommand: Command?
     private(set) var panel: UsageControlsPanel?
     private weak var source: NSStatusBarButton?
@@ -32,8 +31,7 @@ final class UsageMenu: NSObject, NSWindowDelegate {
 
     static func shouldOpenOnReopen(hasVisibleWindows: Bool, active: Bool, event: NSAppleEventDescriptor?) -> Bool {
         guard !hasVisibleWindows else { return false }
-        // Background reopens (e.g. open -g) omit the activation request. Starting
-        // a tracking loop here can leave an unattended menu blocking later events.
+        // A background reopen (e.g. open -g) must not display the panel.
         return event?.paramDescriptor(forKeyword: AEKeyword(kAEApplicationActivationExpected))?.booleanValue ?? active
     }
 
@@ -51,47 +49,20 @@ final class UsageMenu: NSObject, NSWindowDelegate {
                  safeTop: screen.safeAreaInsets.top, barHeight: NSStatusBar.system.thickness)
     }
 
-    static func anchor(button: NSRect, menuWidth: CGFloat, screen: NSRect, rightToLeft: Bool) -> NSPoint {
-        // AppKit anchors the leading corner of a popup, not its centre.
+    static func anchor(button: NSRect, menuWidth: CGFloat, screen: NSRect) -> NSPoint {
         let inset = min(6, max(0, (screen.width - menuWidth) / 2))
         let left = max(screen.minX + inset, min(button.midX - menuWidth / 2, screen.maxX - inset - menuWidth))
-        return NSPoint(x: rightToLeft ? left + menuWidth : left, y: min(button.minY, screen.maxY) - 2)
+        return NSPoint(x: left, y: min(button.minY, screen.maxY) - 2)
     }
-
-    var usesControlsPanel: Bool { store.workspace.showNetworkMenu && network?.current != nil }
 
     @objc func present(_ button: NSStatusBarButton) {
         if let panel { panel.close(); return }
-        guard trackingMenu == nil, let window = button.window, let screen = window.screen else { return }
+        guard let window = button.window, let screen = window.screen else { return }
         let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
-        let menu = makeMenu()
-        if usesControlsPanel {
-            source = button
-            button.highlight(true)
-            store.refreshMenuIfNeeded()
-            showControls(menu, from: button)
-            return
-        }
-        let point = Self.anchor(button: frame, menuWidth: menu.size.width, screen: Self.menuArea(on: screen),
-                                rightToLeft: NSApp.userInterfaceLayoutDirection == .rightToLeft)
-        track(menu) {
-            button.highlight(true)
-            store.refreshMenuIfNeeded()
-            menu.popUp(positioning: nil, at: point, in: nil)
-            button.highlight(false)
-            menu.removeAllItems()
-        }
-    }
-
-    // The outer menu must not enter a tracking loop while its native
-    // selectors need to open. Keep its original position and rounded edges.
-    func showControls(_ menu: NSMenu, from anchor: NSView) {
-        guard trackingMenu == nil, let window = anchor.window else { return }
-        let button = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
-        let panel = UsageControlsPanel(menu: menu, button: button, screen: window.screen.map(Self.menuArea(on:)))
-        panel.delegate = self
-        trackingMenu = menu
-        self.panel = panel
+        guard let panel = preparePanel(makeMenu(), button: frame, screen: Self.menuArea(on: screen)) else { return }
+        source = button
+        button.highlight(true)
+        store.refreshMenuIfNeeded()
         panel.makeKeyAndOrderFront(nil)
         // A non-activating panel can open while another app stays active.
         // Key-window notifications alone cannot see a click on that desktop.
@@ -99,14 +70,24 @@ final class UsageMenu: NSObject, NSWindowDelegate {
         outsideClick = NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak panel] _ in
             panel?.close()
         }
-        localClick = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self, weak panel, weak anchor] event in
+        localClick = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self, weak panel, weak button] event in
             guard let panel, self?.panel === panel, !panel.selecting, event.window !== panel,
                   event.window?.parent !== panel else { return event }
-            if let anchor, event.window === anchor.window,
-               anchor.bounds.contains(anchor.convert(event.locationInWindow, from: nil)) { return event }
+            if let button, event.window === button.window,
+               button.bounds.contains(button.convert(event.locationInWindow, from: nil)) { return event }
             panel.close()
             return event
         }
+    }
+
+    // Keep the same surface when Network is hidden or has no profiles.
+    // Only the individual selectors open native menus.
+    func preparePanel(_ menu: NSMenu, button: NSRect, screen: NSRect) -> UsageControlsPanel? {
+        guard panel == nil else { return nil }
+        let panel = UsageControlsPanel(menu: menu, button: button, screen: screen)
+        panel.delegate = self
+        self.panel = panel
+        return panel
     }
 
     func windowDidResignKey(_ notification: Notification) {
@@ -129,35 +110,19 @@ final class UsageMenu: NSObject, NSWindowDelegate {
         self.panel = nil
         source?.highlight(false)
         source = nil
-        trackingMenu?.removeAllItems()
-        finishTracking()
-    }
-
-    private func resizeControls() { panel?.fitRows() }
-
-    // cancelTracking() requests dismissal. Only change the frontmost app or
-    // terminate after popUp has actually returned and the button is unlit.
-    func track(_ menu: NSMenu, _ body: () -> Void) {
-        guard trackingMenu == nil else { return }
-        trackingMenu = menu
-        body()
-        finishTracking()
-    }
-
-    private func finishTracking() {
-        trackingMenu = nil
         if let command = pendingCommand {
             pendingCommand = nil
             perform(command)
         }
     }
 
+    private func resizeControls() { panel?.fitRows() }
+
     private func perform(_ command: Command) {
-        if let trackingMenu {
+        if let panel {
             guard pendingCommand == nil else { return }
             pendingCommand = command
-            if let panel { panel.close() }
-            else { trackingMenu.cancelTracking() }
+            panel.close()
             return
         }
         switch command {
@@ -225,7 +190,7 @@ final class UsageMenu: NSObject, NSWindowDelegate {
         view.autoresizingMask = [.width]
         footer.view = view
         menu.addItem(footer)
-        // AppKit handles key equivalents while the status menu is tracking.
+        // The panel forwards keyboard shortcuts to these hidden menu items.
         let shortcut = menu.addItem(withTitle: lang.text("Refresh"), action: #selector(refresh(_:)), keyEquivalent: "r")
         shortcut.target = self
         shortcut.representedObject = agents
@@ -282,10 +247,10 @@ final class UsageMenu: NSObject, NSWindowDelegate {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
-    init(menu: NSMenu, button: NSRect, screen: NSRect?) {
+    init(menu: NSMenu, button: NSRect, screen: NSRect) {
         rows = UsageMenuContent(menu: menu)
         let width = rows.frame.width
-        top = UsageMenu.anchor(button: button, menuWidth: width, screen: screen ?? button, rightToLeft: false)
+        top = UsageMenu.anchor(button: button, menuWidth: width, screen: screen)
         let frame = NSRect(x: top.x, y: top.y - rows.frame.height, width: width, height: rows.frame.height)
         super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isReleasedWhenClosed = false
@@ -296,6 +261,9 @@ final class UsageMenu: NSObject, NSWindowDelegate {
         level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue - 1)
         animationBehavior = .none
         collectionBehavior = [.transient, .moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
+        // Keep text and template icons legible on white regardless of the
+        // app's appearance. Only the background, never the controls, fades.
+        appearance = AppAppearance.light.native
         backgroundColor = .clear
         isOpaque = false
         hasShadow = true
@@ -323,12 +291,14 @@ final class UsageMenuContent: NSView {
     init(menu: NSMenu) {
         commands = menu
         super.init(frame: NSRect(x: 0, y: 0, width: MenuQuotaGroup.width, height: 1))
-        // The window shadow follows the alpha of the whole panel. Glass
-        // alone leaves a faint rectangular edge outside its rounded surface.
+        // Clip the whole surface so the window shadow follows the corners.
         wantsLayer = true
         layer?.cornerCurve = .continuous
         layer?.cornerRadius = Self.cornerRadius
         layer?.masksToBounds = true
+        updateBackground()
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(updateBackground),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         for item in menu.items where !item.isHidden {
             let row: NSView
             if item.isSeparatorItem {
@@ -345,34 +315,14 @@ final class UsageMenuContent: NSView {
             addSubview(row)
         }
         setFrameSize(arrange())
-        let background = makeBackground()
-        background.autoresizingMask = [.width, .height]
-        addSubview(background, positioned: .below, relativeTo: nil)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Keep glass behind the menu rows. Putting the hosting views inside
-    /// glass changes their foreground vibrancy and keyboard event routing.
-    private func makeBackground() -> NSView {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            let glass = NSGlassEffectView(frame: bounds)
-            glass.cornerRadius = Self.cornerRadius
-            glass.style = .regular
-            return glass
-        }
-        #endif
-        let surface = NSVisualEffectView(frame: bounds)
-        surface.material = .popover
-        surface.blendingMode = .behindWindow
-        surface.state = .active
-        surface.wantsLayer = true
-        surface.layer?.cornerCurve = .continuous
-        surface.layer?.cornerRadius = Self.cornerRadius
-        surface.layer?.masksToBounds = true
-        return surface
+    @objc private func updateBackground() {
+        let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        layer?.backgroundColor = NSColor(white: 1, alpha: opaque ? 1 : 0.96).cgColor
     }
 
     func arrange() -> NSSize {
