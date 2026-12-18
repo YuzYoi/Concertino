@@ -1143,20 +1143,20 @@ struct AgentIcon: View {
     let agent: Agent
     var size: CGFloat = 24
 
-    private static func mark(_ name: String) -> NSImage {
-        let url = AppResources.bundle.url(forResource: name, withExtension: "pdf", subdirectory: "Marks")
+    private static func mark(_ filename: String) -> NSImage {
+        let url = AppResources.bundle.url(forResource: filename, withExtension: nil, subdirectory: "Marks")
         return url.flatMap { NSImage(contentsOf: $0) } ?? NSImage()
     }
 
-    private static let codex = mark("ChatGPT")
-    private static let antigravity = mark("Antigravity")
+    private static let codex = mark("Codex.svg")
+    private static let antigravity = mark("Antigravity.pdf")
 
-    static func image(for agent: Agent) -> Image {
-        Image(nsImage: agent == .codex ? codex : antigravity).renderingMode(.template)
+    static func image(for agent: Agent) -> NSImage {
+        agent == .codex ? codex : antigravity
     }
 
     var body: some View {
-        Self.image(for: agent)
+        Image(nsImage: Self.image(for: agent)).renderingMode(.template)
             .resizable().interpolation(.high).scaledToFit().foregroundStyle(.primary)
             .padding(agent == .antigravity ? size * 0.06 : 0)
             .frame(width: size, height: size)

@@ -114,6 +114,12 @@ enum UsageChecks {
     }
 
     @MainActor private static func quotaMenu() throws {
+        let codex = AgentIcon.image(for: .codex)
+        try expect(Agent.codex.name == "Codex" && codex.isValid && codex.size == NSSize(width: 16, height: 16),
+                   "Show the bundled Codex mark with Codex usage")
+        try expect(AgentIcon.image(for: .antigravity).isValid && PersonalApp.chatGPT.name == "ChatGPT" &&
+                   SiteIcons.images["chatgpt"]?.isValid == true,
+                   "Keep the other agent, application and website identities independent")
         let now = Date()
         func sample(_ minutes: Int, _ used: Double, _ reset: TimeInterval?, group: String = "") -> Quota {
             Quota(minutes: minutes, usedPercent: used, resets: reset.map { now.addingTimeInterval($0) },

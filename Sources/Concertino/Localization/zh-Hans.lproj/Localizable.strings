@@ -650,8 +650,8 @@
 "No completed work in the last 7 days." = "近 7 天暂无已完成的工作。";
 "About" = "关于";
 "Version %@" = "版本 %@";
-"WhatsNew.MenuPanel.title" = "菜单栏面板改用纯色背景";
-"WhatsNew.MenuPanel.detail" = "背景现已完全不透明，浅色和深色仍随 Concertino 的外观设置切换。";
+"WhatsNew.CodexIcon.title" = "Codex 用量图标";
+"WhatsNew.CodexIcon.detail" = "侧边栏、用量卡片和菜单栏统一使用 Codex 图标。应用活动仍显示 ChatGPT 图标。";
 "Released %@" = "发布于 %@";
 "Search" = "搜索";
 "Waiting for the second check" = "等待复核";

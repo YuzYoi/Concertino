@@ -650,8 +650,8 @@
 "No completed work in the last 7 days." = "直近 7 日間に完了した作業はありません。";
 "About" = "このアプリについて";
 "Version %@" = "バージョン %@";
-"WhatsNew.MenuPanel.title" = "メニューバーパネルの背景";
-"WhatsNew.MenuPanel.detail" = "背景が透けなくなりました。ライトとダークは引き続き Concertino の外観設定に合わせて切り替わります。";
+"WhatsNew.CodexIcon.title" = "Codex の使用量アイコン";
+"WhatsNew.CodexIcon.detail" = "サイドバー、使用量カード、メニューバーのアイコンを Codex に統一しました。アプリの使用時間には引き続き ChatGPT のアイコンが表示されます。";
 "Released %@" = "%@ リリース";
 "Search" = "検索";
 "Waiting for the second check" = "再確認を待っています";

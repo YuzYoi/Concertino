@@ -24,6 +24,9 @@ Third-party materials
 * The optional Mihomo executable is installed separately on this Mac.
   It is not bundled with Concertino. The pinned release and its GNU GPL v3
   license are available at https://github.com/MetaCubeX/mihomo/tree/v1.19.35.
+* The Codex mark in Marks/Codex.svg is OpenAI's codex-icon-codex-light-16
+  symbol, packaged as a standalone SVG with the original paths and viewBox.
+  Source: https://chatgpt.com/cdn/assets/startup-v2/optimized/assets/icons-301d052732441640.svg
 * Third-party names, logos and site icons belong to their respective owners.
   Their use identifies the relevant products and services. This notice
   does not grant trademark rights or imply endorsement.
