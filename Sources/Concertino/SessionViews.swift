@@ -22,7 +22,7 @@ struct SessionRow: View {
     var selected = false
     var body: some View {
         HStack(spacing: 10) {
-            if showAgent { AgentIcon(agent: session.agent, size: compact ? 20 : 25) }
+            if showAgent { AgentIcon(agent: session.agent) }
             VStack(alignment: .leading, spacing: 3) {
                 Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title)
                     .font(compact ? .callout.weight(selected ? .medium : .regular) : .body)
@@ -131,7 +131,7 @@ struct SessionListView: View {
                     HStack(spacing: 8) {
                         OpticalIcon(
                             source: .symbol(project == nil ? "bubble.left.and.bubble.right" : "folder"),
-                            symbolSize: 15.5, agentSize: 16, weight: .medium, boxSize: 20
+                            symbolSize: 15.5, weight: .medium, boxSize: 20
                         ).foregroundStyle(.secondary)
                         Text(verbatim: project?.name ?? lang.text("Standalone"))
                             .font(.system(size: 18, weight: .medium)).lineLimit(1)
@@ -372,7 +372,7 @@ struct SessionMetadata: View {
         let status = session.statusLabels(in: lang)
         let date = lang.timestamp(session.updated)
         HStack(alignment: .top, spacing: 7) {
-            AgentIcon(agent: session.agent, size: 20)
+            AgentIcon(agent: session.agent)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 7) {
                     Text(verbatim: ([session.clientName] + status).joined(separator: " · ")).fixedSize()
@@ -388,7 +388,6 @@ struct SessionMetadata: View {
                     if !status.isEmpty { Text(verbatim: status.joined(separator: " · ")) }
                 }
             }
-            .padding(.top, 2)
         }
         .font(.callout).foregroundStyle(.secondary)
     }
@@ -705,7 +704,7 @@ private struct PairPicker: View {
                     let linked = store.pairs.contains(SessionPair(session.id, other.id))
                     Button { store.setLinked(!linked, between: session, and: other) } label: {
                         HStack {
-                            AgentIcon(agent: other.agent, size: 22)
+                            AgentIcon(agent: other.agent)
                             Text(other.title == "Untitled session" ? lang.text("Untitled session") : other.title).lineLimit(2)
                             if other.isAntigravityCLI { Text("CLI").font(.caption).foregroundStyle(.secondary) }
                             Spacer()
@@ -737,7 +736,7 @@ struct UnavailableLinkedSession: View {
         let shortID = id.split(separator: "/").last.map { String($0.prefix(8)) } ?? id
         return Label {
             Text(lang.text("Session unavailable · %@", shortID))
-        } icon: { AgentIcon(agent: agent, size: 12) }
+        } icon: { AgentIcon(agent: agent, size: .inline) }
         .font(.caption).foregroundStyle(.secondary)
         .frame(maxWidth: .infinity, alignment: .leading).help(id)
         .accessibilityLabel(agent.name + " · " + lang.text("Session unavailable · %@", shortID))

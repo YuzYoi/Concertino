@@ -49,7 +49,7 @@ struct DetailPageTitle: View {
             OpticalIcon(
                 source: icon,
                 symbolSize: DesignTokens.pageTitleSymbolSize,
-                agentSize: DesignTokens.pageTitleAgentSize,
+                agentSize: .title,
                 weight: .medium,
                 boxSize: 24
             )
@@ -180,7 +180,6 @@ private struct RailIconButton: View {
             OpticalIcon(
                 source: icon,
                 symbolSize: DesignTokens.railSymbolSize,
-                agentSize: DesignTokens.railAgentSize,
                 weight: .medium,
                 boxSize: 18
             )
@@ -265,7 +264,6 @@ private struct RailButton<Content: View>: View {
                 OpticalIcon(
                     source: icon,
                     symbolSize: DesignTokens.railSymbolSize,
-                    agentSize: DesignTokens.railAgentSize,
                     weight: .medium,
                     boxSize: 18
                 )
@@ -479,6 +477,15 @@ struct LibraryView: View {
         .accessibilityLabel(lang.text(sidebar ? "Hide sidebar" : "Show sidebar"))
         .frame(width: toggleWidth, height: headerHeight)
     }
+
+    private func sidebarMark(_ image: NSImage) -> some View {
+        Image(nsImage: image)
+            .renderingMode(.template)
+            .foregroundStyle(.primary)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
     private var rail: some View {
         let matchingProjects = layout.shows(.projects, on: .sidebar) ? projects : []
         let query = searchQuery
@@ -487,10 +494,7 @@ struct LibraryView: View {
 
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
-                Image(nsImage: ScoreMark.sidebarImage)
-                    .renderingMode(.template)
-                    .foregroundStyle(.primary)
-                    .accessibilityHidden(true)
+                sidebarMark(ScoreMark.sidebarImage)
                 Text("Concertino").font(.system(size: 16, weight: .medium))
             }
             .padding(.horizontal, 17)
@@ -600,10 +604,7 @@ struct LibraryView: View {
         return VStack(spacing: 4) {
             ScrollView(.vertical) {
                 VStack(spacing: 4) {
-                    if canSearch {
-                        RailIconButton(icon: .symbol("magnifyingglass"),
-                                       label: lang.text("Search all projects and sessions"), action: focusSearch)
-                    }
+                    sidebarMark(ScoreMark.menuBarImage).frame(width: 36, height: 32)
                     RailIconButton(icon: .symbol(UsageOverview.symbol),
                                    label: lang.text("Overview"),
                                    badgeColor: showActiveHandoff ? .green : nil,

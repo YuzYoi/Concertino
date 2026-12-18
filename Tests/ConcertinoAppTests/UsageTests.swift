@@ -20,6 +20,7 @@ enum UsageChecks {
         try expect(!presents(active: true), "An explicitly nonactivating reopen popped the menu")
         try panelAppearance()
         try panelCommands()
+        try agentIcons()
         try quotaMenu()
     }
 
@@ -113,13 +114,37 @@ enum UsageChecks {
         try expect(events == ["window", "quit"] && menu.panel == nil, "Escape must dismiss without replaying Quit")
     }
 
-    @MainActor private static func quotaMenu() throws {
+    @MainActor private static func agentIcons() throws {
         let codex = AgentIcon.image(for: .codex)
         try expect(Agent.codex.name == "Codex" && codex.isValid && codex.size == NSSize(width: 16, height: 16),
                    "Show the bundled Codex mark with Codex usage")
         try expect(AgentIcon.image(for: .antigravity).isValid && PersonalApp.chatGPT.name == "ChatGPT" &&
                    SiteIcons.images["chatgpt"]?.isValid == true,
                    "Keep the other agent, application and website identities independent")
+
+        // Compare the visible marks, including the whitespace inside each source asset.
+        for size in AgentIcon.Size.allCases {
+            let side = Int(size.rawValue * 2)
+            func inkWidth(_ agent: Agent) throws -> Int {
+                let renderer = ImageRenderer(content: AgentIcon(agent: agent, size: size))
+                renderer.scale = 2
+                guard let image = renderer.cgImage, image.width == side, image.height == side else {
+                    throw AppCheckFailure("Unexpected agent icon frame")
+                }
+                let pixels = NSBitmapImageRep(cgImage: image)
+                let columns = (0..<side).filter { x in
+                    (0..<side).contains { y in (pixels.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.25 }
+                }
+                guard let first = columns.first, let last = columns.last else { throw AppCheckFailure("Blank agent icon") }
+                try expect(abs(first + last + 1 - side) <= 1, "Center the agent mark in its frame")
+                return last - first + 1
+            }
+            let difference = try inkWidth(.codex) - inkWidth(.antigravity)
+            try expect(abs(difference) <= 2, "Keep visible agent widths within a point of each other")
+        }
+    }
+
+    @MainActor private static func quotaMenu() throws {
         let now = Date()
         func sample(_ minutes: Int, _ used: Double, _ reset: TimeInterval?, group: String = "") -> Quota {
             Quota(minutes: minutes, usedPercent: used, resets: reset.map { now.addingTimeInterval($0) },

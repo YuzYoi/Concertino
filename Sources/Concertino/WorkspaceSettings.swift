@@ -36,7 +36,7 @@ struct LayoutSettings: View {
         let locations = choices.filter { layout.shows(item, on: $0) }
         let value = locations.isEmpty ? lang.text("Hidden") : locations.map { lang.text($0.title) }.joined(separator: " · ")
         return HStack(spacing: 9) {
-            OpticalIcon(source: icon(item), symbolSize: 13, agentSize: 16, weight: .regular, boxSize: 18)
+            OpticalIcon(source: icon(item), symbolSize: 13, weight: .regular, boxSize: 18)
                 .foregroundStyle(.secondary)
             Text(verbatim: item.title(in: lang)).accessibilityHidden(true)
             Spacer(minLength: 6)
@@ -120,7 +120,7 @@ struct SourceSettings: View {
             ForEach(Agent.allCases, id: \.self) { agent in
                 row(agent.name, status: sourceStatus(agent),
                     enabled: enabled(agent)) {
-                    AgentIcon(agent: agent, size: 16)
+                    AgentIcon(agent: agent)
                 }
             }
             let apps = PersonalApp.allCases.filter {

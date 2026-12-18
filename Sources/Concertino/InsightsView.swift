@@ -389,10 +389,10 @@ private struct InsightEventRow: View {
             switch event.detail {
             case .session(let entry):
                 if let from = entry.handedOffBy {
-                    AgentIcon(agent: from, size: 14).accessibilityLabel(from.name)
+                    AgentIcon(agent: from, size: .inline).accessibilityLabel(from.name)
                     Image(systemName: "arrow.right").font(.caption2)
                 }
-                AgentIcon(agent: entry.agent, size: 14)
+                AgentIcon(agent: entry.agent, size: .inline)
                     .accessibilityLabel(entry.agent.name).help(entry.agent.name)
                 if entry.reply == nil {
                     Text(verbatim: entry.agent.name)
@@ -402,9 +402,9 @@ private struct InsightEventRow: View {
                     }
                 } else if store.insightProject != nil { Text(verbatim: entry.agent.name) }
             case .handoff(let from, let to, _, _):
-                AgentIcon(agent: from, size: 14)
+                AgentIcon(agent: from, size: .inline)
                 Image(systemName: "arrow.right").font(.caption2)
-                AgentIcon(agent: to, size: 14)
+                AgentIcon(agent: to, size: .inline)
             case .network(let kind):
                 Image(systemName: "waveform.path.ecg").foregroundStyle(kind.issue ? Color.orange : .secondary)
                 Text(lang.text("Network"))

@@ -46,7 +46,7 @@ struct ProfileAccentRow: View {
                 Group {
                     switch target {
                     case .agent(let agent):
-                        AgentIcon(agent: agent, size: 16)
+                        AgentIcon(agent: agent)
                     case .combinedActivity:
                         Image(systemName: UsageOverview.symbol).font(.system(size: 14))
                     }

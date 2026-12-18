@@ -227,7 +227,7 @@ struct APIEstimateDetails: View {
                 if entry.id != entries.first?.id { Hairline() }
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
-                        AgentIcon(agent: entry.id, size: 14)
+                        AgentIcon(agent: entry.id)
                         Text(verbatim: entry.id.name)
                         Spacer()
                         Text(verbatim: CombinedUsage.usd(entry.dollars)).monospacedDigit()

@@ -542,7 +542,7 @@ struct MenuQuotaCard: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: MenuQuotaGroup.spacing) {
                 HStack(spacing: 7) {
-                    AgentIcon(agent: data.agent, size: 16)
+                    AgentIcon(agent: data.agent)
                     Text(verbatim: data.agent.name).font(.system(size: 13.5, weight: .medium)).fixedSize()
                     if let plan = data.plan {
                         Text(verbatim: plan).font(.system(size: 11.5)).foregroundStyle(.secondary)

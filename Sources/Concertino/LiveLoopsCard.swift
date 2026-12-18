@@ -360,10 +360,10 @@ private struct HandoffRow: View {
 
     private var direction: some View {
         HStack(spacing: 4) {
-            AgentIcon(agent: record.direction.sourceAgent, size: 13)
+            AgentIcon(agent: record.direction.sourceAgent, size: .inline)
             Image(systemName: "arrow.right")
                 .font(.system(size: 8, weight: .bold)).foregroundStyle(.tertiary)
-            AgentIcon(agent: record.direction.targetAgent, size: 13)
+            AgentIcon(agent: record.direction.targetAgent, size: .inline)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(lang.text("From %@ to %@", record.direction.sourceAgent.name, record.direction.targetAgent.name))

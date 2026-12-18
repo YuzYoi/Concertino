@@ -23,9 +23,7 @@ enum DesignTokens {
     static let sessionMetadataHeight: CGFloat = 24
     static let headerIconSize: CGFloat = 13.5
     static let railSymbolSize: CGFloat = 14.5
-    static let railAgentSize: CGFloat = 15.5
     static let pageTitleSymbolSize: CGFloat = 20
-    static let pageTitleAgentSize: CGFloat = 22
     static let chevronSize: CGFloat = 10
 }
 
@@ -59,7 +57,7 @@ enum AppIconSource {
 struct OpticalIcon: View {
     let source: AppIconSource
     var symbolSize: CGFloat
-    var agentSize: CGFloat
+    var agentSize: AgentIcon.Size = .standard
     var weight: Font.Weight = .medium
     var boxSize: CGFloat
 
@@ -573,7 +571,7 @@ struct ProjectBentoTile: View {
                     if showAgents {
                         HStack(spacing: 4) {
                             ForEach(Agent.allCases.filter { project.agents.contains($0) }, id: \.self) { agent in
-                                AgentIcon(agent: agent, size: 12)
+                                AgentIcon(agent: agent, size: .inline)
                             }
                         }
                     } else {

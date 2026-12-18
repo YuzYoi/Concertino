@@ -9,7 +9,7 @@ struct SessionAgentBadges: View {
         HStack(spacing: 10) {
             ForEach(agents, id: \.self) { agent in
                 HStack(spacing: 5) {
-                    AgentIcon(agent: agent, size: 13.5)
+                    AgentIcon(agent: agent, size: .inline)
                     Text(agent.name)
                 }
             }

@@ -1140,8 +1140,12 @@ extension Quota {
 func displayPath(_ path: String) -> String { (path as NSString).abbreviatingWithTildeInPath }
 
 struct AgentIcon: View {
+    enum Size: CGFloat, CaseIterable {
+        case inline = 14, standard = 16, title = 22
+    }
+
     let agent: Agent
-    var size: CGFloat = 24
+    var size: Size = .standard
 
     private static func mark(_ filename: String) -> NSImage {
         let url = AppResources.bundle.url(forResource: filename, withExtension: nil, subdirectory: "Marks")
@@ -1156,10 +1160,12 @@ struct AgentIcon: View {
     }
 
     var body: some View {
+        let side = size.rawValue
         Image(nsImage: Self.image(for: agent)).renderingMode(.template)
             .resizable().interpolation(.high).scaledToFit().foregroundStyle(.primary)
-            .padding(agent == .antigravity ? size * 0.06 : 0)
-            .frame(width: size, height: size)
+            // Codex has an inset in its viewBox. Antigravity reaches the PDF edges.
+            .padding(agent == .antigravity ? side * 0.06 : 0)
+            .frame(width: side, height: side)
             .accessibilityHidden(true)
     }
 }

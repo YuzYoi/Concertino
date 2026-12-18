@@ -142,7 +142,7 @@ struct UsageOverview: View {
             VStack(alignment: .leading, spacing: 14) {
                 Button { store.select(.profile(agent), recordHistory: true) } label: {
                     HStack(spacing: 8) {
-                        AgentIcon(agent: agent, size: 16).frame(width: 18, height: 18)
+                        AgentIcon(agent: agent).frame(width: 18, height: 18)
                         Text(verbatim: agent.name).font(AppTypography.sectionTitle).lineLimit(1)
                         if (agent == .antigravity && store.refreshingGeminiQuota) || (agent == .codex && store.refreshingCodexQuota) {
                             ProgressView().controlSize(.mini)
@@ -262,7 +262,7 @@ struct UsageOverview: View {
         if let session = member {
             Button { store.openInLibrary(session.id) } label: {
                 HStack(spacing: 5) {
-                    AgentIcon(agent: session.agent, size: 14)
+                    AgentIcon(agent: session.agent, size: .inline)
                     Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title)
                         .font(.callout).foregroundStyle(.primary).lineLimit(1)
                     Spacer(minLength: 0)

@@ -123,7 +123,7 @@ private struct MCPClientRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            AgentIcon(agent: agent, size: 16)
+            AgentIcon(agent: agent)
             Text(verbatim: agent.name).lineLimit(1)
             Spacer()
             if let status = connectionStatus {

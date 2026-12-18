@@ -650,8 +650,10 @@
 "No completed work in the last 7 days." = "直近 7 日間に完了した作業はありません。";
 "About" = "このアプリについて";
 "Version %@" = "バージョン %@";
-"WhatsNew.CodexIcon.title" = "Codex の使用量アイコン";
-"WhatsNew.CodexIcon.detail" = "サイドバー、使用量カード、メニューバーのアイコンを Codex に統一しました。アプリの使用時間には引き続き ChatGPT のアイコンが表示されます。";
+"WhatsNew.UsageIcons.title" = "アイコンのサイズを統一";
+"WhatsNew.UsageIcons.detail" = "使用量やセッションの一覧で Codex と Antigravity のアイコンの大きさを揃えました。";
+"WhatsNew.CompactSidebar.title" = "コンパクトなサイドバー";
+"WhatsNew.CompactSidebar.detail" = "検索ボタンを Concertino のロゴに変更しました。⌘F で検索できます。";
 "Released %@" = "%@ リリース";
 "Search" = "検索";
 "Waiting for the second check" = "再確認を待っています";
