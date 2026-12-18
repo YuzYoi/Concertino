@@ -1147,25 +1147,31 @@ struct AgentIcon: View {
     let agent: Agent
     var size: Size = .standard
 
-    private static func mark(_ filename: String) -> NSImage {
-        let url = AppResources.bundle.url(forResource: filename, withExtension: nil, subdirectory: "Marks")
-        return url.flatMap { NSImage(contentsOf: $0) } ?? NSImage()
-    }
+    private static let codex = marks(named: "Codex")
+    private static let antigravity = marks(named: "Antigravity")
 
-    private static let codex = mark("Codex.svg")
-    private static let antigravity = mark("Antigravity.pdf")
+    private static func marks(named name: String) -> [Size: NSImage] {
+        guard let url = AppResources.bundle.url(forResource: name, withExtension: "svg", subdirectory: "Marks"),
+              let vector = NSImage(contentsOf: url)?.representations.first else { return [:] }
 
-    static func image(for agent: Agent) -> NSImage {
-        agent == .codex ? codex : antigravity
+        // Draw the SVG into the final backing scale. Resizing a 16 pt template
+        // after rasterization blurs the outline. The official Antigravity SVG
+        // has more padding, so its solid mark stays lighter in the same frame.
+        return Dictionary(uniqueKeysWithValues: Size.allCases.map { size in
+            let frame = NSSize(width: size.rawValue, height: size.rawValue)
+            let image = NSImage(size: frame, flipped: false) { bounds in
+                vector.draw(in: bounds.insetBy(dx: -0.5, dy: -0.5))
+            }
+            return (size, image)
+        })
     }
 
     var body: some View {
-        let side = size.rawValue
-        Image(nsImage: Self.image(for: agent)).renderingMode(.template)
-            .resizable().interpolation(.high).scaledToFit().foregroundStyle(.primary)
-            // Codex has an inset in its viewBox. Antigravity reaches the PDF edges.
-            .padding(agent == .antigravity ? side * 0.06 : 0)
-            .frame(width: side, height: side)
+        let marks = agent == .codex ? Self.codex : Self.antigravity
+        Image(nsImage: marks[size] ?? NSImage())
+            .renderingMode(.template)
+            .foregroundStyle(.primary)
+            .frame(width: size.rawValue, height: size.rawValue)
             .accessibilityHidden(true)
     }
 }

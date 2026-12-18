@@ -650,10 +650,8 @@
 "No completed work in the last 7 days." = "No completed work in the last 7 days.";
 "About" = "About";
 "Version %@" = "Version %@";
-"WhatsNew.UsageIcons.title" = "Consistent icon sizes";
-"WhatsNew.UsageIcons.detail" = "Codex and Antigravity icons now match in the sidebar, menu bar, usage cards, and session lists.";
-"WhatsNew.CompactSidebar.title" = "Concertino in the compact sidebar";
-"WhatsNew.CompactSidebar.detail" = "The Concertino logo replaces the search button. Press ⌘F to expand the sidebar and search.";
+"WhatsNew.IconBalance.title" = "Sharper usage icons";
+"WhatsNew.IconBalance.detail" = "Codex and Antigravity now use official vector icons drawn at the display’s resolution. The Codex outline is slightly larger and the solid Antigravity mark is smaller.";
 "Released %@" = "Released %@";
 "Search" = "Search";
 "Waiting for the second check" = "Waiting for the second check";

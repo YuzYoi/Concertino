@@ -650,10 +650,8 @@
 "No completed work in the last 7 days." = "近 7 天暂无已完成的工作。";
 "About" = "关于";
 "Version %@" = "版本 %@";
-"WhatsNew.UsageIcons.title" = "统一用量图标尺寸";
-"WhatsNew.UsageIcons.detail" = "侧边栏、菜单栏、用量卡片和会话列表中的 Codex 与 Antigravity 图标现在大小一致。";
-"WhatsNew.CompactSidebar.title" = "精简侧边栏";
-"WhatsNew.CompactSidebar.detail" = "收起侧边栏后，顶部显示 Concertino 标志。按 ⌘F 仍可展开侧边栏并搜索。";
+"WhatsNew.IconBalance.title" = "用量图标更清晰";
+"WhatsNew.IconBalance.detail" = "按屏幕分辨率直接绘制官方矢量图标。Codex 的线框略微放大，Antigravity 的实心图标略微缩小。";
 "Released %@" = "发布于 %@";
 "Search" = "搜索";
 "Waiting for the second check" = "等待复核";

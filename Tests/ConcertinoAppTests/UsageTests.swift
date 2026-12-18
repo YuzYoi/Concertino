@@ -115,32 +115,46 @@ enum UsageChecks {
     }
 
     @MainActor private static func agentIcons() throws {
-        let codex = AgentIcon.image(for: .codex)
-        try expect(Agent.codex.name == "Codex" && codex.isValid && codex.size == NSSize(width: 16, height: 16),
-                   "Show the bundled Codex mark with Codex usage")
-        try expect(AgentIcon.image(for: .antigravity).isValid && PersonalApp.chatGPT.name == "ChatGPT" &&
+        try expect(Agent.codex.name == "Codex" && PersonalApp.chatGPT.name == "ChatGPT" &&
                    SiteIcons.images["chatgpt"]?.isValid == true,
-                   "Keep the other agent, application and website identities independent")
+                   "Keep Codex usage, the ChatGPT app and website identities independent")
 
-        // Compare the visible marks, including the whitespace inside each source asset.
+        // Equal widths make the solid mark look heavier. Include antialiased edges
+        // when comparing how much of each identically sized frame is painted.
         for size in AgentIcon.Size.allCases {
             let side = Int(size.rawValue * 2)
-            func inkWidth(_ agent: Agent) throws -> Int {
+            func measure(_ agent: Agent) throws -> (width: Int, area: CGFloat) {
                 let renderer = ImageRenderer(content: AgentIcon(agent: agent, size: size))
                 renderer.scale = 2
                 guard let image = renderer.cgImage, image.width == side, image.height == side else {
                     throw AppCheckFailure("Unexpected agent icon frame")
                 }
                 let pixels = NSBitmapImageRep(cgImage: image)
-                let columns = (0..<side).filter { x in
-                    (0..<side).contains { y in (pixels.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.25 }
+                var area: CGFloat = 0, squaredAlpha: CGFloat = 0, peak: CGFloat = 0
+                var first = side, last = -1
+                for x in 0..<side {
+                    for y in 0..<side {
+                        let alpha = pixels.colorAt(x: x, y: y)?.alphaComponent ?? 0
+                        area += alpha
+                        squaredAlpha += alpha * alpha
+                        peak = max(peak, alpha)
+                        if alpha > 0.25 {
+                            first = min(first, x)
+                            last = max(last, x)
+                        }
+                    }
                 }
-                guard let first = columns.first, let last = columns.last else { throw AppCheckFailure("Blank agent icon") }
+                try expect(first <= last && first > 0 && last < side - 1, "Keep the complete agent mark visible")
                 try expect(abs(first + last + 1 - side) <= 1, "Center the agent mark in its frame")
-                return last - first + 1
+                // Normalize by the template tint. A second resize spreads ink into
+                // translucent pixels, especially along the thin Codex outline.
+                try expect(squaredAlpha > 0.76 * area * peak, "Avoid resampling the \(agent) outline at \(size) size")
+                return (last - first + 1, area)
             }
-            let difference = try inkWidth(.codex) - inkWidth(.antigravity)
-            try expect(abs(difference) <= 2, "Keep visible agent widths within a point of each other")
+            let outline = try measure(.codex)
+            let solid = try measure(.antigravity)
+            try expect(solid.width < outline.width && (0.85...1.15).contains(solid.area / outline.area),
+                       "Keep Antigravity slightly narrower and balance the painted area at \(size) size")
         }
     }
 

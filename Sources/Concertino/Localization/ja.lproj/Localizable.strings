@@ -650,10 +650,8 @@
 "No completed work in the last 7 days." = "直近 7 日間に完了した作業はありません。";
 "About" = "このアプリについて";
 "Version %@" = "バージョン %@";
-"WhatsNew.UsageIcons.title" = "アイコンのサイズを統一";
-"WhatsNew.UsageIcons.detail" = "使用量やセッションの一覧で Codex と Antigravity のアイコンの大きさを揃えました。";
-"WhatsNew.CompactSidebar.title" = "コンパクトなサイドバー";
-"WhatsNew.CompactSidebar.detail" = "検索ボタンを Concertino のロゴに変更しました。⌘F で検索できます。";
+"WhatsNew.IconBalance.title" = "使用量のアイコンをより鮮明に";
+"WhatsNew.IconBalance.detail" = "画面の解像度に合わせて公式のベクター画像を描画します。Codex の線画を少し大きく、Antigravity の塗りつぶしアイコンを少し小さくしました。";
 "Released %@" = "%@ リリース";
 "Search" = "検索";
 "Waiting for the second check" = "再確認を待っています";
