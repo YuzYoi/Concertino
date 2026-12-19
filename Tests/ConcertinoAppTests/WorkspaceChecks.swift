@@ -36,7 +36,7 @@ import SystemConfiguration
         for scheme in [ColorScheme.light, .dark] {
             let rail = DesignTokens.railCompactWidth
             let sample = VStack(spacing: 0) {
-                LibraryPanes(railWidth: rail, headerHeight: 40) { Color.clear } detail: { Color.clear }
+                LibraryPanes(railWidth: rail, headerHeight: 40) { Color.clear } header: { Color.clear } detail: { Color.clear }
                     .frame(height: 100)
                 SectionCard(padding: 0) { Color.clear.frame(height: 60) }
                     .padding(10)
@@ -62,6 +62,11 @@ import SystemConfiguration
             try expect(try (x - 1...x + 1).allSatisfy { try color($0, 40) == canvas } &&
                        color(x - 1, 130) == canvas && color(x + 1, 130) == canvas && color(x, 130) != canvas,
                        "Use one title bar color and start the one-pixel sidebar divider below the controls")
+            let divider = try color(x, 130)
+            try expect(try [0, x - 1, x, x + 1, bitmap.pixelsWide - 1].allSatisfy {
+                try color($0, 80) == divider && color($0, 79) == canvas &&
+                color($0, 81) == ($0 == x ? divider : canvas)
+            }, "The title bar rule must reach both window edges without a gap or double stroke at the junction")
             let edge = try color(20, 280)
             let inside = try color(21, 280)
             try expect(try color(19, 280) == canvas && edge != inside && inside == color(280, 280),

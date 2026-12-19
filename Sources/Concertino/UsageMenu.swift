@@ -394,12 +394,12 @@ struct MenuFooter: View {
                 if refreshing {
                     ProgressView().controlSize(.small)
                 } else {
-                    Image(systemName: "arrow.clockwise").foregroundStyle(.secondary)
+                    RefreshGlyph(placement: .menu)
                 }
             }
-            .frame(width: 30, height: 30)
+            .frame(width: DesignTokens.iconButtonSize, height: DesignTokens.iconButtonSize)
         }
-        .buttonStyle(TextActionStyle(labelInset: 9))
+        .buttonStyle(DetailIconStyle())
         .disabled(agents.isEmpty || refreshing)
         .accessibilityLabel(Text(refresh))
         .help(refresh + " (⌘R)")

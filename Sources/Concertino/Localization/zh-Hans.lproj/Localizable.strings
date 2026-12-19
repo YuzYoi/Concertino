@@ -915,3 +915,9 @@
 "WhatsNew.UnifiedWindow.detail" = "浅色模式下，侧边栏和内容区统一为白底。深浅两种模式下，分隔线都从窗口按钮下方开始。";
 "WhatsNew.FlatCards.title" = "更清晰的卡片边缘";
 "WhatsNew.FlatCards.detail" = "卡片和项目小块改用细灰线勾边，去掉彩色底光和投影，保留图表、图标和状态点的颜色。";
+"WhatsNew.SmoothSidebar.title" = "侧边栏收展更平滑";
+"WhatsNew.SmoothSidebar.detail" = "总览卡片跟随侧边栏同步伸缩，收展时保持原有列数，避免卡片突然跳位。";
+"WhatsNew.TitleDivider.title" = "贯通的标题栏分隔线";
+"WhatsNew.TitleDivider.detail" = "标题栏下方的细线延伸到窗口左边缘。侧边栏竖线从横线下方开始，避开三个窗口按钮。";
+"WhatsNew.MenuRefresh.title" = "刷新图标居中";
+"WhatsNew.MenuRefresh.detail" = "主窗口右上角和菜单栏面板的刷新箭头略微上移，与各自的圆形悬停背景对齐。";

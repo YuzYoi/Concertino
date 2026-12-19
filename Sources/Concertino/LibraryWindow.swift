@@ -337,12 +337,6 @@ struct LibraryColumns {
         return (railWidth - labelThreshold) / (end - labelThreshold)
     }
 
-    // Cards get the extra space in one layout pass. The session list can
-    // expand continuously because its rows have single-line titles.
-    var pageWidth: CGFloat {
-        railWidth == DesignTokens.railCompactWidth ? detailWidth : readingWidth
-    }
-
     // Keep the moving control clear of the traffic lights, the mark in full
     // screen and the leading edge of the breadcrumb throughout the transition.
     func toggleLeading(fullScreen: Bool) -> CGFloat {
@@ -372,17 +366,26 @@ struct LibraryColumns {
 
 /// The native traffic lights span both panes when the sidebar is compact.
 /// Give the entire title bar one uninterrupted, opaque background.
-struct LibraryPanes<Sidebar: View, Detail: View>: View {
+struct LibraryPanes<Sidebar: View, Header: View, Detail: View>: View {
+    @Environment(\.pixelLength) private var pixel
     let railWidth: CGFloat
     let headerHeight: CGFloat
     @ViewBuilder let sidebar: () -> Sidebar
+    @ViewBuilder let header: () -> Header
     @ViewBuilder let detail: () -> Detail
 
     var body: some View {
         HStack(spacing: 0) {
             sidebar().frame(width: railWidth, alignment: .topLeading).clipped()
-            Hairline(axis: .vertical).padding(.top, headerHeight)
-            detail().frame(minWidth: 0, maxWidth: .infinity).clipped()
+            Hairline(axis: .vertical).padding(.top, headerHeight + pixel)
+            VStack(spacing: 0) {
+                header().frame(height: headerHeight).padding(.bottom, pixel)
+                detail().frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+            }
+            .frame(minWidth: 0, maxWidth: .infinity).clipped()
+        }
+        .overlay(alignment: .top) {
+            Hairline().padding(.top, headerHeight).allowsHitTesting(false)
         }
         .background(Surface.canvas)
     }
@@ -503,11 +506,7 @@ struct LibraryView: View {
     }
 
     private var refreshGlyph: some View {
-        Image(systemName: "arrow.clockwise")
-            .font(.system(size: DesignTokens.headerIconSize, weight: .medium))
-            // Center the circular stroke inside the button before rotating it.
-            .offset(y: -1)
-            .frame(width: 18, height: 18)
+        RefreshGlyph(placement: .toolbar)
             .keyframeAnimator(initialValue: 0.0, trigger: refreshSpinStart) { arrow, angle in
                 arrow.rotationEffect(.degrees(angle))
             } keyframes: { _ in
@@ -803,7 +802,6 @@ struct LibraryView: View {
         }
         .padding(.leading, leadingInset)
         .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2)
-        .frame(height: headerHeight)
     }
 
     private func columns(_ sizes: LibraryColumns) -> some View {
@@ -814,7 +812,7 @@ struct LibraryView: View {
             VStack(alignment: .leading, spacing: 0) {
                 sidebarBrand(sizes)
                 Group {
-                    if sizes.showsLabels { rail } else { compactRail }
+                    if sizes.showsLabels { rail.frame(width: railWidth) } else { compactRail }
                 }
                 .frame(width: sizes.railWidth, alignment: .leading)
                 .frame(maxHeight: .infinity, alignment: .topLeading)
@@ -822,14 +820,10 @@ struct LibraryView: View {
                 .allowsHitTesting(sizes.showsLabels == sidebar)
                 .transition(.identity)
             }
+        } header: {
+            topHeaderBar(leadingInset: headerLeading)
         } detail: {
-            VStack(spacing: 0) {
-                topHeaderBar(leadingInset: headerLeading)
-                Hairline()
-                detailPane(sizes)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
-            }
+            detailPane(sizes)
         }
         .overlay(alignment: .topLeading) { sidebarToggle.offset(x: toggleX) }
     }
@@ -979,7 +973,9 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private func rootPage(_ route: Route?, sizes: LibraryColumns) -> some View {
-        let width = sizes.pageWidth
+        // Reconsider column counts when the window resizes, not on each
+        // animation frame. The cards still fill the entire moving pane.
+        let layoutWidth = sizes.readingWidth
         switch route {
         case .chats: SessionListView(project: nil, chatWidth: sizes.chatWidth)
         case .project(let path):
@@ -996,20 +992,20 @@ struct LibraryView: View {
                 case .ip:
                     NetworkIPView(measurements: ipMeasurements, journal: store.networkJournal,
                                   revision: ipRevision, visible: store.contentVisible,
-                                  servers: vps.servers, availableWidth: width)
+                                  servers: vps.servers, availableWidth: layoutWidth)
                 case .vps:
-                    NetworkVPSView(store: vps, traffic: vps.traffic, visible: store.contentVisible, availableWidth: width)
+                    NetworkVPSView(store: vps, traffic: vps.traffic, visible: store.contentVisible, availableWidth: layoutWidth)
                 case .proxy, .profiles, .rules:
                     NetworkVPNView(store: vps, preferences: store.workspace.vpn,
-                                   visible: store.contentVisible, availableWidth: width)
+                                   visible: store.contentVisible, availableWidth: layoutWidth)
                 }
             }
-            .frame(width: width)
+            .frame(width: sizes.detailWidth)
         case .overview:
-            UsageOverview(availableWidth: width, overviewIP: overviewIP, revision: overviewRevision, vps: vps)
-                .frame(width: width)
-        case .insights: InsightsView(vps: vps).frame(width: width)
-        case .profile(let agent): ProfileView(agent: agent, availableWidth: width).frame(width: width)
+            UsageOverview(availableWidth: layoutWidth, overviewIP: overviewIP, revision: overviewRevision, vps: vps)
+                .frame(width: sizes.detailWidth)
+        case .insights: InsightsView(vps: vps).frame(width: sizes.detailWidth)
+        case .profile(let agent): ProfileView(agent: agent, availableWidth: layoutWidth).frame(width: sizes.detailWidth)
         case nil: ContentUnavailableView(lang.text("Select an agent or project"), systemImage: "sidebar.left")
         }
     }

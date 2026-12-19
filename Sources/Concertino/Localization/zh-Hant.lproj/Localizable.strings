@@ -915,3 +915,9 @@
 "WhatsNew.UnifiedWindow.detail" = "淺色模式下，側邊欄和內容區統一為白底。深淺兩種模式下，分隔線都從視窗按鈕下方開始。";
 "WhatsNew.FlatCards.title" = "更清楚的卡片邊緣";
 "WhatsNew.FlatCards.detail" = "卡片和專案區塊改用細灰色外框，移除彩色漸層和陰影，保留圖表、圖示和狀態點的顏色。";
+"WhatsNew.SmoothSidebar.title" = "側邊欄收合更流暢";
+"WhatsNew.SmoothSidebar.detail" = "總覽卡片會隨側邊欄一起伸縮，展開或收合時維持原本的欄數，避免卡片突然移位。";
+"WhatsNew.TitleDivider.title" = "連貫的標題列分隔線";
+"WhatsNew.TitleDivider.detail" = "標題列下方的細線延伸到視窗左緣。側邊欄的直線從橫線下方開始，避開三個視窗按鈕。";
+"WhatsNew.MenuRefresh.title" = "重新整理圖示置中";
+"WhatsNew.MenuRefresh.detail" = "主視窗右上角與選單列面板的重新整理箭頭稍微上移，對齊各自的圓形背景。";

@@ -17,14 +17,14 @@ import SwiftUI
                            open.navigationOpacity == 1 && closed.navigationOpacity == 1,
                            "Both navigation layouts should finish fully visible")
                 try expect((open.chatWidth != nil) == (width >= threshold) && open.readingWidth == open.detailWidth &&
-                           closed.pageWidth == closed.detailWidth, "Split and page widths must match the usable window")
+                           closed.detailWidth == open.detailWidth + wide - narrow, "Split and page widths must match the usable window")
                 if let chat = open.chatWidth {
                     let list = open.detailWidth - pixel - chat
                     try expect((DesignTokens.masterListWidth...340).contains(list) &&
                                list.truncatingRemainder(dividingBy: pixel) == 0 && closed.detailWidth - pixel - chat == list + wide - narrow,
                                "Only the session list should absorb the change in sidebar width")
                 }
-                // Fractional spring values include reversals and overshoot at both ends.
+                // Include fractional widths, reversals and out-of-bounds inputs.
                 for rail in [wide + 1, wide - 0.2, 184.91, 166.23, 81.19, narrow - 0.3, 96.8, 208.12, wide] {
                     let frame = LibraryColumns(windowWidth: width, rail: rail, pixel: pixel)
                     try expect((narrow...wide).contains(frame.railWidth) &&
@@ -32,8 +32,8 @@ import SwiftUI
                                frame.railWidth + pixel + frame.detailWidth == width,
                                "The session list must meet the divider at a physical pixel on every frame")
                     try expect(frame.chatWidth == open.chatWidth && frame.readingWidth == open.readingWidth &&
-                               (frame.pageWidth == open.pageWidth || frame.pageWidth == closed.pageWidth) &&
-                               frame.pageWidth <= frame.detailWidth, "Do not reflow text or clip pages during a toggle")
+                               frame.detailWidth == open.detailWidth + (wide - frame.railWidth),
+                               "Keep transcript line lengths fixed while the dashboard tracks the divider")
                     try expect((0...1).contains(frame.navigationOpacity), "Invalid sidebar fade during a reversal")
                 }
             }

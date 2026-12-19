@@ -915,3 +915,9 @@
 "WhatsNew.UnifiedWindow.detail" = "The sidebar and content share a white background in light mode. The divider starts below the window controls in both appearances.";
 "WhatsNew.FlatCards.title" = "Clearer card edges";
 "WhatsNew.FlatCards.detail" = "A fine gray outline separates cards and project tiles. Color stays on charts, icons and status dots.";
+"WhatsNew.SmoothSidebar.title" = "Smoother sidebar transitions";
+"WhatsNew.SmoothSidebar.detail" = "Overview cards resize with the sidebar and stay in the same columns as it opens and closes.";
+"WhatsNew.TitleDivider.title" = "A continuous title bar";
+"WhatsNew.TitleDivider.detail" = "A fine line now runs across the window below the title bar. The sidebar divider meets it below the window controls.";
+"WhatsNew.MenuRefresh.title" = "Centered refresh arrows";
+"WhatsNew.MenuRefresh.detail" = "The refresh arrows in the toolbar and menu bar panel sit slightly higher, centered in their circular highlights.";

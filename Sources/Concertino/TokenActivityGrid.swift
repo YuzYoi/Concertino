@@ -33,7 +33,8 @@ struct TokenActivityGrid: View {
                          navigate: { page = $0 })
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { newWidth in
-                if abs(newWidth - width) > 0.5 { width = newWidth }
+                // Include the final backing pixel as the sidebar settles.
+                if abs(newWidth - width) >= environment.pixelLength { width = newWidth }
             }
             .onChange(of: lastPage) { _, maximum in page = min(page, maximum) }
             .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)) { _ in
@@ -196,25 +197,34 @@ private struct ActivityCalendar: View {
     private var plot: some View {
         let empty = Color(nsColor: .quaternaryLabelColor).opacity(contrast == .increased ? 0.8 : 0.44)
         return Canvas { context, _ in
+            // The grid resizes with the sidebar. Batch cells of the same shade
+            // so even a full year only needs five fills per frame.
+            let opacities = [0.0, 0.25, 0.47, 0.72, 1.0]
+            let radius = CGSize(width: layout.radius, height: layout.radius)
+            var fills = opacities.map { _ in Path() }
+            var edges = fills
             for week in 0..<layout.weeks {
                 let levels = mode == .daily ? 0 : series.filledRows(at: week)
                 for row in 0..<7 {
-                    let alpha: Double
+                    let shade: Int
                     if mode == .daily {
                         let index = week * 7 + row
                         let count = series.samples.indices.contains(index) ? series.samples[index].count : 0
-                        let level = thresholds.filter { count >= $0 }.count
-                        alpha = count > 0 ? [0.25, 0.47, 0.72, 1][level] : 0
+                        shade = count > 0 ? 1 + thresholds.prefix { count >= $0 }.count : 0
                     } else {
-                        alpha = row >= 7 - levels ? 1 : 0
+                        shade = row >= 7 - levels ? opacities.count - 1 : 0
                     }
                     let rect = layout.cell(column: week, row: row)
-                    let path = Path(roundedRect: rect, cornerRadius: layout.radius)
-                    context.fill(path, with: .color(alpha > 0 ? tint.opacity(alpha) : empty))
-                    if alpha > 0 && borderStrength > 0 {
-                        let inset = Path(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: layout.radius)
-                        context.stroke(inset, with: .color(Color.black.opacity(borderStrength * alpha)), lineWidth: 1)
+                    fills[shade].addRoundedRect(in: rect, cornerSize: radius)
+                    if shade > 0 && borderStrength > 0 {
+                        edges[shade].addRoundedRect(in: rect.insetBy(dx: 0.5, dy: 0.5), cornerSize: radius)
                     }
+                }
+            }
+            for (shade, alpha) in opacities.enumerated() where !fills[shade].isEmpty {
+                context.fill(fills[shade], with: .color(alpha > 0 ? tint.opacity(alpha) : empty))
+                if !edges[shade].isEmpty {
+                    context.stroke(edges[shade], with: .color(Color.black.opacity(borderStrength * alpha)), lineWidth: 1)
                 }
             }
         }

@@ -915,3 +915,9 @@
 "WhatsNew.UnifiedWindow.detail" = "ライトモードではサイドバーと本文の背景を白に統一しました。どちらのモードでも区切り線はウインドウボタンの下から始まります。";
 "WhatsNew.FlatCards.title" = "カードの境界をくっきりと";
 "WhatsNew.FlatCards.detail" = "カードとプロジェクトのタイルを細いグレーの線で囲みました。グラフ、アイコン、状態を示す点には色を残しています。";
+"WhatsNew.SmoothSidebar.title" = "サイドバーの開閉を滑らかに";
+"WhatsNew.SmoothSidebar.detail" = "サイドバーを開閉しても概要の列数は変わらず、カードの幅がサイドバーの動きに合わせて変わります。";
+"WhatsNew.TitleDivider.title" = "タイトルバーの区切り線";
+"WhatsNew.TitleDivider.detail" = "タイトルバーの下の横線をウインドウの左端まで延ばしました。サイドバーの縦線は横線の下から始まるため、ウインドウボタンに重なりません。";
+"WhatsNew.MenuRefresh.title" = "更新アイコンの位置を調整";
+"WhatsNew.MenuRefresh.detail" = "ウインドウ右上とメニューバーのパネルで、更新ボタンの矢印が円の中央に見えるよう、位置を少し上げました。";

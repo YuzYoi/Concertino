@@ -40,7 +40,7 @@ enum AppMotion {
     static let pageOut = Animation.easeOut(duration: 0.045)
     static let pageIn = Animation.easeOut(duration: 0.12).delay(0.025)
     static let branch = Animation.smooth(duration: 0.22)
-    static let sidebar = Animation.spring(response: 0.28, dampingFraction: 0.88)
+    static let sidebar = Animation.easeInOut(duration: 0.23)
     static let interactive = Animation.spring(response: 0.22, dampingFraction: 0.84)
     static let gauge = Animation.smooth(duration: 0.36)
     static let hover = Animation.easeOut(duration: 0.12)
@@ -472,6 +472,21 @@ struct InfoButton<Details: View>: View {
         .help(label)
         .popover(isPresented: $presented, content: details)
         .onChange(of: enabled) { _, value in if !value { presented = false } }
+    }
+}
+
+/// Align the curved stroke of the refresh symbol before rotating it.
+/// The heavier toolbar symbol needs a little more lift than the menu glyph.
+struct RefreshGlyph: View {
+    enum Placement { case menu, toolbar }
+    let placement: Placement
+    @Environment(\.pixelLength) private var pixel
+
+    var body: some View {
+        let lift: CGFloat = placement == .toolbar ? 1.5 : 1
+        Image(systemName: "arrow.clockwise")
+            .offset(y: -(lift / pixel).rounded() * pixel)
+            .frame(width: 18, height: 18)
     }
 }
 
