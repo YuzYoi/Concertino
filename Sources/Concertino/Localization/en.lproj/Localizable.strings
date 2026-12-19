@@ -907,3 +907,9 @@
 "WhatsNew.UpdateChannels.detail" = "Choose Stable or Beta in Settings → General. Check for Updates follows official releases or the latest build on the alpha branch.";
 "WhatsNew.CheckedRestart.title" = "Proxy checks before restart";
 "WhatsNew.CheckedRestart.detail" = "Concertino verifies the new signature before restarting. When the system proxy is on, a temporary proxy must also pass its connection tests first.";
+"WhatsNew.ReadingPosition.title" = "Keep your place";
+"WhatsNew.ReadingPosition.detail" = "Collapse the sidebar to see more of each session title. The text stays sharp and your conversation keeps the same line breaks and scroll position.";
+"WhatsNew.SteadySidebar.title" = "A steadier sidebar";
+"WhatsNew.SteadySidebar.detail" = "The Concertino logo stays in place as the sidebar moves. In the compact sidebar, Settings and Quit have matching circular highlights.";
+"WhatsNew.LibraryColors.title" = "A lighter workspace";
+"WhatsNew.LibraryColors.detail" = "A subtle tint shows through the sidebar. The list and conversation now have a white background in light mode.";

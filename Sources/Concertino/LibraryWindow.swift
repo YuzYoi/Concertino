@@ -10,15 +10,6 @@ enum DetailLayout {
     static let trailingControlCenter: CGFloat = 28
     static let networkControlSize = DesignTokens.iconButtonSize
 
-    // Inset the open side of the back chevron a little for optical balance.
-    // With the compact rail, leave the toggle its own independent hit area.
-    static func titleLeading(back: Bool, toggleLeading: CGFloat?) -> CGFloat {
-        let edge = pageInset - (back ? DesignTokens.iconButtonSize / 2 - 4 : 0)
-        guard let toggleLeading else { return edge }
-        let toggleEnd = toggleLeading + DesignTokens.iconButtonSize
-        return max(edge, toggleEnd + (back ? 8 : 12) - DesignTokens.railCompactWidth - Hairline.thickness)
-    }
-
     // Center the divider and controls around the native traffic lights. In full
     // screen the native toolbar retracts, so use the compact window height.
     static func titleBarHeight(controlsCenterY: CGFloat, fullScreen: Bool) -> CGFloat {
@@ -67,6 +58,34 @@ enum Surface {
     static let rail = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.095, alpha: 1) : NSColor(white: 0.972, alpha: 1) })
     static let selection = Color.primary.opacity(0.072)
     static let rule = Color.primary.opacity(0.06)
+}
+
+/// Only the navigation rail samples the area behind the window.
+private struct SidebarBackground: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        if reduceTransparency {
+            Surface.rail
+        } else {
+            MaterialView()
+                .overlay(Surface.rail.opacity(0.25))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private struct MaterialView: NSViewRepresentable {
+        func makeNSView(context: Context) -> NSVisualEffectView {
+            let view = NSVisualEffectView()
+            view.material = .sidebar
+            view.blendingMode = .behindWindow
+            view.state = .followsWindowActiveState
+            return view
+        }
+
+        func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+    }
 }
 
 struct HeaderIconButton<Label: View>: View {
@@ -310,9 +329,13 @@ struct SidebarFooter: View {
             // Keep Settings at its familiar bottom position when the rail collapses.
             VStack(spacing: 8) {
                 quit
-                RailIconButton(icon: .symbol("gearshape"), label: lang.text("Settings"), action: openSettings)
+                HeaderIconButton(action: openSettings) {
+                    Image(systemName: "gearshape")
+                }
+                .help(lang.text("Settings"))
+                .accessibilityLabel(lang.text("Settings"))
             }
-            .padding(.bottom, 10)
+            .padding(.bottom, 11)
         } else {
             HStack(spacing: 12) {
                 RailButton(icon: .symbol("gearshape"), action: openSettings) {
@@ -328,21 +351,74 @@ struct SidebarFooter: View {
 }
 
 struct LibraryColumns {
+    private let pixel: CGFloat
     let railWidth: CGFloat
     let detailWidth: CGFloat
+    let readingWidth: CGFloat
     let chatWidth: CGFloat?
 
-    init(windowWidth: CGFloat, sidebar: Bool) {
-        let divider = Hairline.thickness
-        railWidth = sidebar ? DesignTokens.railExpandedWidth : DesignTokens.railCompactWidth
-        detailWidth = max(0, windowWidth - railWidth - divider)
+    // Change navigation content only after the other layout has faded away.
+    // The mark stays outside both layouts, including when a toggle reverses.
+    private var labelThreshold: CGFloat { DesignTokens.railExpandedWidth * 0.8 }
+    var showsLabels: Bool { railWidth >= labelThreshold }
+    var navigationOpacity: Double {
+        let end = showsLabels ? DesignTokens.railExpandedWidth : DesignTokens.railCompactWidth
+        return (railWidth - labelThreshold) / (end - labelThreshold)
+    }
+
+    // Cards get the extra space in one layout pass. The session list can
+    // expand continuously because its rows have single-line titles.
+    var pageWidth: CGFloat {
+        railWidth == DesignTokens.railCompactWidth ? detailWidth : readingWidth
+    }
+
+    // Keep the moving control clear of the traffic lights, the mark in full
+    // screen and the leading edge of the breadcrumb throughout the transition.
+    func toggleLeading(fullScreen: Bool) -> CGFloat {
+        let minimum = fullScreen ? DesignTokens.railCompactWidth + 12 : 84
+        return max(minimum, railWidth - DetailLayout.trailingControlCenter - DesignTokens.iconButtonSize / 2)
+    }
+
+    func titleLeading(back: Bool, toggleLeading: CGFloat) -> CGFloat {
+        let edge = DetailLayout.pageInset - (back ? DesignTokens.iconButtonSize / 2 - 4 : 0)
+        let toggleEnd = toggleLeading + DesignTokens.iconButtonSize
+        return max(edge, toggleEnd + (back ? 8 : 12) - railWidth - pixel)
+    }
+
+    init(windowWidth: CGFloat, rail: CGFloat, pixel: CGFloat) {
+        func aligned(_ width: CGFloat) -> CGFloat { (width / pixel).rounded() * pixel }
+        self.pixel = pixel
+        railWidth = min(DesignTokens.railExpandedWidth, max(DesignTokens.railCompactWidth, aligned(rail)))
+        detailWidth = max(0, windowWidth - railWidth - pixel)
 
         // Keep the transcript and split navigation independent of sidebar animation.
         // Only the middle list absorbs the space freed on the left.
-        let expanded = windowWidth - DesignTokens.railExpandedWidth - divider
-        let list = min(340, max(DesignTokens.masterListWidth, expanded * 0.27))
-        chatWidth = expanded >= DesignTokens.splitDetailBreakpoint ? expanded - list - divider : nil
+        readingWidth = max(0, windowWidth - DesignTokens.railExpandedWidth - pixel)
+        let list = aligned(min(340, max(DesignTokens.masterListWidth, readingWidth * 0.27)))
+        chatWidth = readingWidth >= DesignTokens.splitDetailBreakpoint ? readingWidth - list - pixel : nil
     }
+}
+
+/// Interpolate a single width. An independently animated scroll document can
+/// otherwise settle between backing pixels even when its clip view is aligned.
+private struct LibrarySplit<Content: View>: View, Animatable {
+    var animatableData: CGFloat
+    let windowWidth: CGFloat
+    @ViewBuilder let content: (LibraryColumns) -> Content
+    @Environment(\.pixelLength) private var pixel
+
+    var body: some View {
+        content(LibraryColumns(windowWidth: windowWidth, rail: animatableData, pixel: pixel))
+            .animation(nil, value: animatableData)
+    }
+}
+
+// Keep the stateful transcript out of the per-frame layout calculation.
+// Recreating its initial reading state makes the lazy stack re-estimate rows.
+private struct SingleSessionPage: View {
+    let session: Session
+
+    var body: some View { SessionDetail(session: session) }
 }
 
 struct LibraryView: View {
@@ -382,7 +458,6 @@ struct LibraryView: View {
     private let railWidth = DesignTokens.railExpandedWidth
     private let compactRailWidth = DesignTokens.railCompactWidth
     private let toggleWidth = DesignTokens.iconButtonSize
-    private var collapsedToggleLeading: CGFloat { store.isFullScreen ? 14 : 84 }
     private var headerHeight: CGFloat {
         DetailLayout.titleBarHeight(controlsCenterY: windowControlsCenterY, fullScreen: store.isFullScreen)
     }
@@ -478,12 +553,23 @@ struct LibraryView: View {
         .frame(width: toggleWidth, height: headerHeight)
     }
 
-    private var sidebarMark: some View {
-        Image(nsImage: ScoreMark.sidebarImage)
-            .renderingMode(.template)
-            .foregroundStyle(.primary)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+    // Keep a single mark outside both the scrolling content and its transition.
+    private func sidebarBrand(_ sizes: LibraryColumns) -> some View {
+        HStack(spacing: 4) {
+            Image(nsImage: ScoreMark.sidebarImage)
+                .renderingMode(.template)
+                .foregroundStyle(.primary)
+                .accessibilityHidden(true)
+            Text("Concertino").font(.system(size: 16, weight: .medium))
+                .opacity(sizes.showsLabels ? sizes.navigationOpacity : 0)
+                .accessibilityHidden(!sizes.showsLabels)
+        }
+        .fixedSize()
+        .padding(.leading, 17)
+        .frame(height: store.isFullScreen ? headerHeight : nil)
+        .padding(.top, store.isFullScreen ? 0 : headerHeight + 12)
+        .padding(.bottom, 12)
+        .allowsHitTesting(false)
     }
 
     private var rail: some View {
@@ -493,14 +579,6 @@ struct LibraryView: View {
         let showsChats = layout.shows(.chats, on: .sidebar) && (query.isEmpty || lang.text("Standalone").localizedCaseInsensitiveContains(query))
 
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 4) {
-                sidebarMark
-                Text("Concertino").font(.system(size: 16, weight: .medium))
-            }
-            .padding(.horizontal, 17)
-            .frame(height: store.isFullScreen ? headerHeight : nil)
-            .padding(.top, store.isFullScreen ? 0 : headerHeight + 12)
-            .padding(.bottom, 12)
             if canSearch {
                 LibrarySearchField(label: "Search all projects and sessions", prompt: "Search", text: $searching, focused: $searchFocus)
                     .padding(.horizontal, 11).padding(.bottom, 10)
@@ -569,13 +647,10 @@ struct LibraryView: View {
                     }
                 }.padding(.horizontal, 8).padding(.bottom, 14)
             }
-            .overlay(alignment: .bottom) {
-                LinearGradient(colors: [Surface.rail.opacity(0), Surface.rail], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 14).allowsHitTesting(false).accessibilityHidden(true)
-            }
+            .padding(.bottom, 6)
             Hairline().padding(.horizontal, 14)
             SidebarFooter(compact: false) { store.openProductPage(.settings) }
-        }.frame(width: railWidth)
+        }
     }
 
     private func searchResultRow(_ session: Session) -> some View {
@@ -604,7 +679,6 @@ struct LibraryView: View {
         return VStack(spacing: 4) {
             ScrollView(.vertical) {
                 VStack(spacing: 4) {
-                    sidebarMark.frame(width: 36, height: 32)
                     RailIconButton(icon: .symbol(UsageOverview.symbol),
                                    label: lang.text("Overview"),
                                    badgeColor: showActiveHandoff ? .green : nil,
@@ -652,7 +726,6 @@ struct LibraryView: View {
                         }
                     }
                 }
-                .padding(.top, 10)
                 .padding(.horizontal, 6)
             }
             .scrollIndicators(.never)
@@ -744,36 +817,28 @@ struct LibraryView: View {
         .frame(height: headerHeight)
     }
 
-    private func columns(windowWidth: CGFloat) -> some View {
-        let sizes = LibraryColumns(windowWidth: windowWidth, sidebar: sidebar)
-        let headerLeading = DetailLayout.titleLeading(back: store.canGoBack, toggleLeading: sidebar ? nil : collapsedToggleLeading)
+    private func columns(_ sizes: LibraryColumns) -> some View {
+        let toggleX = sizes.toggleLeading(fullScreen: store.isFullScreen)
+        let headerLeading = sizes.titleLeading(back: store.canGoBack, toggleLeading: toggleX)
 
         return HStack(spacing: 0) {
-            ZStack(alignment: .topLeading) {
-                if sidebar {
-                    rail
-                        .frame(width: railWidth, alignment: .leading)
-                        .frame(maxHeight: .infinity, alignment: .topLeading)
-                        .transition(reduceMotion ? .identity : .opacity)
-                } else {
-                    VStack(spacing: 0) {
-                        Color.clear.frame(height: headerHeight)
-                        Hairline()
-                        compactRail
-                            .frame(maxHeight: .infinity, alignment: .top)
-                            .background(Color.primary.opacity(0.015))
-                    }
-                    .frame(width: compactRailWidth)
-                    .background(Surface.canvas)
-                    .transition(reduceMotion ? .identity : .opacity)
+            VStack(alignment: .leading, spacing: 0) {
+                sidebarBrand(sizes)
+                Group {
+                    if sizes.showsLabels { rail } else { compactRail }
                 }
+                .frame(width: sizes.railWidth, alignment: .leading)
+                .frame(maxHeight: .infinity, alignment: .topLeading)
+                .opacity(sizes.navigationOpacity)
+                .allowsHitTesting(sizes.showsLabels == sidebar)
+                .transition(.identity)
             }
-            .frame(width: sizes.railWidth)
+            .frame(width: sizes.railWidth, alignment: .topLeading)
             .clipped()
+            .background { SidebarBackground() }
 
-            Hairline(axis: .vertical, opacity: sidebar ? 1 : 0.75)
-                .padding(.top, sidebar ? 0 : headerHeight)
-                .background(sidebar ? Color.clear : Surface.canvas)
+            Hairline(axis: .vertical)
+                .background(Surface.canvas)
 
             VStack(spacing: 0) {
                 topHeaderBar(leadingInset: headerLeading)
@@ -782,18 +847,19 @@ struct LibraryView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
             }
-            .frame(width: sizes.detailWidth)
+            .frame(minWidth: 0, maxWidth: .infinity)
             .background(Surface.canvas)
             .clipped()
         }
+        .overlay(alignment: .topLeading) { sidebarToggle.offset(x: toggleX) }
     }
 
     var body: some View {
-        GeometryReader { window in columns(windowWidth: window.size.width) }
-        .overlay(alignment: .topLeading) {
-            sidebarToggle.offset(x: sidebar ? railWidth - DetailLayout.trailingControlCenter - toggleWidth / 2 : collapsedToggleLeading)
+        GeometryReader { window in
+            LibrarySplit(animatableData: sidebar ? railWidth : compactRailWidth, windowWidth: window.size.width) { sizes in
+                columns(sizes)
+            }
         }
-        .background(Surface.rail)
         .disabled(store.productPage != nil)
         .allowsHitTesting(store.productPage == nil)
         .accessibilityHidden(store.productPage != nil)
@@ -925,7 +991,7 @@ struct LibraryView: View {
             switch layer {
             case .session(let id, _):
                 if let session = store.sessionsByID[id] {
-                    SessionDetail(session: session)
+                    SingleSessionPage(session: session).frame(width: sizes.readingWidth)
                 } else { rootPage(store.route, sizes: sizes) }
             case .root(let route): rootPage(route, sizes: sizes)
             }
@@ -933,8 +999,15 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private func rootPage(_ route: Route?, sizes: LibraryColumns) -> some View {
-        let width = sizes.detailWidth
+        let width = sizes.pageWidth
         switch route {
+        case .chats: SessionListView(project: nil, chatWidth: sizes.chatWidth)
+        case .project(let path):
+            if let project = store.projectsByPath[path] {
+                SessionListView(project: project, chatWidth: sizes.chatWidth)
+            } else {
+                ContentUnavailableView(lang.text("Select an agent or project"), systemImage: "sidebar.left")
+            }
         case .network:
             let loading = store.networkTab == .ip ? ipMeasurements.checking :
                 store.networkTab.section == .proxy && vps.network.busy
@@ -951,16 +1024,12 @@ struct LibraryView: View {
                                    visible: store.contentVisible, availableWidth: width)
                 }
             }
-        case .overview: UsageOverview(availableWidth: width, overviewIP: overviewIP, revision: overviewRevision, vps: vps)
-        case .insights: InsightsView(vps: vps)
-        case .profile(let agent): ProfileView(agent: agent, availableWidth: width)
-        case .chats: SessionListView(project: nil, chatWidth: sizes.chatWidth)
-        case .project(let path):
-            if let project = store.projectsByPath[path] {
-                SessionListView(project: project, chatWidth: sizes.chatWidth)
-            } else {
-                ContentUnavailableView(lang.text("Select an agent or project"), systemImage: "sidebar.left")
-            }
+            .frame(width: width)
+        case .overview:
+            UsageOverview(availableWidth: width, overviewIP: overviewIP, revision: overviewRevision, vps: vps)
+                .frame(width: width)
+        case .insights: InsightsView(vps: vps).frame(width: width)
+        case .profile(let agent): ProfileView(agent: agent, availableWidth: width).frame(width: width)
         case nil: ContentUnavailableView(lang.text("Select an agent or project"), systemImage: "sidebar.left")
         }
     }

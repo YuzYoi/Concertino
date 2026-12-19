@@ -252,7 +252,11 @@ struct SessionListView: View {
                             } label: { SessionRow(session: session) }
                                 .buttonStyle(.plain)
                                 .contextMenu { sessionMenu(session) }
-                            if session.id != rows.last?.id { Hairline() }
+                                // A separate, much shorter lazy row skews scroll
+                                // estimates when the available width changes.
+                                .overlay(alignment: .bottom) {
+                                    if session.id != rows.last?.id { Hairline() }
+                                }
                         }
                     }
                 }

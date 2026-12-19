@@ -907,3 +907,9 @@
 "WhatsNew.UpdateChannels.detail" = "「設定 → 一般」で安定版かベータ版を選べます。「アップデートを確認」で正式リリースまたは alpha ブランチの最新版を確認できます。";
 "WhatsNew.CheckedRestart.title" = "更新中のプロキシ接続";
 "WhatsNew.CheckedRestart.detail" = "署名を検証し、システムプロキシの使用中は一時プロキシの接続テストに成功してから Concertino を再起動します。";
+"WhatsNew.ReadingPosition.title" = "読みかけの位置を維持";
+"WhatsNew.ReadingPosition.detail" = "サイドバーを閉じると、セッションのタイトルがより長く、鮮明に表示されます。会話の改行位置とスクロール位置は変わりません。";
+"WhatsNew.SteadySidebar.title" = "ロゴの位置を固定";
+"WhatsNew.SteadySidebar.detail" = "サイドバーを開閉しても、Concertino のロゴは動きません。閉じた状態で設定と終了のボタンにポインタを合わせると、どちらも背景が円形になります。";
+"WhatsNew.LibraryColors.title" = "ライトモードの背景を白に";
+"WhatsNew.LibraryColors.detail" = "サイドバーには背後の色がほのかに透けます。ライトモードでは一覧と会話の背景を白にしました。";

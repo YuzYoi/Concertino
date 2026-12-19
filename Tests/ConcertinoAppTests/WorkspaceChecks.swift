@@ -37,15 +37,24 @@ import SystemConfiguration
         try expect(DetailLayout.titleBarHeight(controlsCenterY: 0, fullScreen: false) == 40 &&
                    DetailLayout.titleBarHeight(controlsCenterY: 24, fullScreen: true) == 40,
                    "Hidden native controls must leave a usable title bar")
-        let backStart = DetailLayout.titleLeading(back: true, toggleLeading: nil)
+        let open = LibraryColumns(windowWidth: 1080, rail: DesignTokens.railExpandedWidth, pixel: 0.5)
+        let toggle = open.toggleLeading(fullScreen: false)
+        let backStart = open.titleLeading(back: true, toggleLeading: toggle)
         try expect(backStart + DesignTokens.iconButtonSize / 2 == DetailLayout.pageInset + 4 &&
                    backStart + DesignTokens.iconButtonSize == DetailLayout.pageInset + DesignTokens.cardPadding + 4 &&
-                   DetailLayout.titleLeading(back: false, toggleLeading: nil) == DetailLayout.pageInset,
+                   open.titleLeading(back: false, toggleLeading: toggle) == DetailLayout.pageInset,
                    "Inset the back arrow and breadcrumb together, leaving single page titles on the grid")
-        for offset: CGFloat in [14, 84] {
-            let start = DetailLayout.titleLeading(back: true, toggleLeading: offset)
-            try expect(DesignTokens.railCompactWidth + Hairline.thickness + start >= offset + DesignTokens.iconButtonSize + 8,
-                       "Compact sidebar toggle and back button must not overlap")
+        for fullScreen in [false, true] {
+            for rail in [DesignTokens.railCompactWidth, 78.2, 110.7, 163, DesignTokens.railExpandedWidth] {
+                let columns = LibraryColumns(windowWidth: 780, rail: rail, pixel: 0.5)
+                let x = columns.toggleLeading(fullScreen: fullScreen)
+                let origin = columns.railWidth + 0.5
+                let end = x + DesignTokens.iconButtonSize
+                try expect(x >= (fullScreen ? DesignTokens.railCompactWidth + 12 : 84) &&
+                           origin + columns.titleLeading(back: true, toggleLeading: x) >= end + 8 &&
+                           origin + columns.titleLeading(back: false, toggleLeading: x) >= end + 12,
+                           "Keep the toggle clear of the mark, window controls, back button and title")
+            }
         }
         let standalone: [AppLanguage: String] = [
             .english: "Standalone", .simplifiedChinese: "独立会话",
@@ -57,8 +66,8 @@ import SystemConfiguration
             let compact = NSHostingView(rootView: SidebarFooter(compact: true) {}
                 .environment(\.appLanguage, language)).fittingSize
             try expect(expanded.width <= DesignTokens.railExpandedWidth && expanded.height <= 50 &&
-                       compact.width <= DesignTokens.railCompactWidth && compact.height >= 2 * DesignTokens.iconButtonSize,
-                       "Settings and Quit must fit side by side or stack as separate controls in \(language)")
+                       compact.width == DesignTokens.iconButtonSize && compact.height == 2 * DesignTokens.iconButtonSize + 8 + 11,
+                       "Settings and Quit must stack with identical icon buttons in \(language)")
             try expect(WorkspaceItem.chats.title(in: language) == standalone[language] &&
                        language.text(Route.chats.sectionTitle) == standalone[language] && WorkspaceItem.chats.key == "chats",
                        "Make projectless sessions explicit while preserving saved visibility preferences")

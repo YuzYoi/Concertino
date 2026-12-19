@@ -907,3 +907,9 @@
 "WhatsNew.UpdateChannels.detail" = "在「设置 → 通用」选择稳定版或测试版。打开「检查更新」可查看正式发布或 alpha 分支的最新版本。";
 "WhatsNew.CheckedRestart.title" = "更新时保持代理连接";
 "WhatsNew.CheckedRestart.detail" = "本机更新会先验证签名。系统代理开启时，备用代理通过连接测试后，Concertino 才会重启。";
+"WhatsNew.ReadingPosition.title" = "保持阅读位置";
+"WhatsNew.ReadingPosition.detail" = "收起侧边栏后，会话列表能显示更长的标题，文字依然清晰。对话正文的换行和阅读位置保持不变。";
+"WhatsNew.SteadySidebar.title" = "更平稳的侧边栏";
+"WhatsNew.SteadySidebar.detail" = "收起或展开时，Concertino 标志固定在原位。收起后，设置和退出按钮都使用圆形悬停背景。";
+"WhatsNew.LibraryColors.title" = "浅色模式下的白色背景";
+"WhatsNew.LibraryColors.detail" = "侧边栏微微透出背后的颜色。浅色模式下，列表和对话区域改用白色背景。";

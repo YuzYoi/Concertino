@@ -79,7 +79,7 @@ extension Surface {
     static let canvas = Color(nsColor: NSColor(name: nil) {
         $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ? NSColor(srgbRed: 0.075, green: 0.078, blue: 0.090, alpha: 1)
-            : NSColor(srgbRed: 0.953, green: 0.958, blue: 0.968, alpha: 1)
+            : .white
     })
     static func cardColor(for appearance: NSAppearance) -> NSColor {
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -164,9 +164,10 @@ extension Color {
     }
 }
 
-/// Crisp 0.5pt hairline separator that keeps chrome and cards whisper-clean.
+/// One physical pixel on both Retina and standard displays.
 struct Hairline: View {
     static let thickness: CGFloat = 0.5
+    @Environment(\.pixelLength) private var pixel
     enum Axis { case horizontal, vertical }
     var axis: Axis = .horizontal
     var opacity: Double = 1.0
@@ -175,8 +176,8 @@ struct Hairline: View {
         Rectangle()
             .fill(Surface.rule.opacity(opacity))
             .frame(
-                width: axis == .vertical ? Self.thickness : nil,
-                height: axis == .horizontal ? Self.thickness : nil
+                width: axis == .vertical ? pixel : nil,
+                height: axis == .horizontal ? pixel : nil
             )
     }
 }

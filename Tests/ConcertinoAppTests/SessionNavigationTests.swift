@@ -7,30 +7,57 @@ import SwiftUI
 
 @MainActor enum SessionNavigationChecks {
     private static func checkColumns() throws {
-        let gap = Hairline.thickness
-        let threshold = DesignTokens.railExpandedWidth + gap + DesignTokens.splitDetailBreakpoint
-        for width in [DesignTokens.minimumWindowSize.width, threshold - 0.5, threshold, 963, 1080, 1400, 1920] {
-            let open = LibraryColumns(windowWidth: width, sidebar: true)
-            let closed = LibraryColumns(windowWidth: width, sidebar: false)
-            try expect(open.chatWidth == closed.chatWidth && (open.chatWidth != nil) == (width >= threshold),
-                       "Sidebar toggle changed transcript width or split navigation")
-            guard let chat = open.chatWidth else { continue }
-            let list = open.detailWidth - gap - chat
-            let growth = closed.detailWidth - gap - chat - list
-            try expect(list >= DesignTokens.masterListWidth && list <= 340 &&
-                       abs(growth - (open.railWidth - closed.railWidth)) < 0.001,
-                       "The session list did not absorb the change in sidebar width")
+        let wide = DesignTokens.railExpandedWidth, narrow = DesignTokens.railCompactWidth
+        for pixel: CGFloat in [0.5, 1] {
+            let threshold = wide + pixel + DesignTokens.splitDetailBreakpoint
+            for width in [DesignTokens.minimumWindowSize.width, threshold - pixel, threshold, 963, 1080, 1377, 1920] {
+                let open = LibraryColumns(windowWidth: width, rail: wide, pixel: pixel)
+                let closed = LibraryColumns(windowWidth: width, rail: narrow, pixel: pixel)
+                try expect(open.showsLabels && !closed.showsLabels &&
+                           open.navigationOpacity == 1 && closed.navigationOpacity == 1,
+                           "Both navigation layouts should finish fully visible")
+                try expect((open.chatWidth != nil) == (width >= threshold) && open.readingWidth == open.detailWidth &&
+                           closed.pageWidth == closed.detailWidth, "Split and page widths must match the usable window")
+                if let chat = open.chatWidth {
+                    let list = open.detailWidth - pixel - chat
+                    try expect((DesignTokens.masterListWidth...340).contains(list) &&
+                               list.truncatingRemainder(dividingBy: pixel) == 0 && closed.detailWidth - pixel - chat == list + wide - narrow,
+                               "Only the session list should absorb the change in sidebar width")
+                }
+                // Fractional spring values include reversals and overshoot at both ends.
+                for rail in [wide + 1, wide - 0.2, 184.91, 166.23, 81.19, narrow - 0.3, 96.8, 208.12, wide] {
+                    let frame = LibraryColumns(windowWidth: width, rail: rail, pixel: pixel)
+                    try expect((narrow...wide).contains(frame.railWidth) &&
+                               frame.railWidth.truncatingRemainder(dividingBy: pixel) == 0 &&
+                               frame.railWidth + pixel + frame.detailWidth == width,
+                               "The session list must meet the divider at a physical pixel on every frame")
+                    try expect(frame.chatWidth == open.chatWidth && frame.readingWidth == open.readingWidth &&
+                               (frame.pageWidth == open.pageWidth || frame.pageWidth == closed.pageWidth) &&
+                               frame.pageWidth <= frame.detailWidth, "Do not reflow text or clip pages during a toggle")
+                    try expect((0...1).contains(frame.navigationOpacity), "Invalid sidebar fade during a reversal")
+                }
+            }
         }
     }
 
     private static func checkMetadata() throws {
         let width = DesignTokens.splitDetailBreakpoint - DesignTokens.masterListWidth -
             Hairline.thickness - 2 * DetailLayout.pageInset
-        let session = Session(agent: .antigravity, uuid: UUID().uuidString, title: "Archived child", roots: [],
+        let session = Session(agent: .antigravity, uuid: UUID().uuidString,
+                              title: String(repeating: "Archived child • 子会话 ", count: 10), roots: [],
                               updated: Date(timeIntervalSince1970: 1_798_000_000), archived: true,
                               isChild: true, isSideChat: false, projectID: nil,
                               sourceFile: URL(fileURLWithPath: "/dev/null"), antigravityOrigin: .desktop)
         for language in AppLanguage.allCases {
+            for compact in [false, true] {
+                let row = SessionRow(session: session, compact: compact).environment(\.appLanguage, language)
+                let base = compact ? DesignTokens.masterListWidth - 32 : 510
+                let closed = base + DesignTokens.railExpandedWidth - DesignTokens.railCompactWidth
+                let before = NSHostingView(rootView: row.frame(width: base)).fittingSize
+                let after = NSHostingView(rootView: row.frame(width: closed)).fittingSize
+                try expect(before.height == after.height && before.height > 0,
+                           "Long session titles must keep a stable row height in \(language)")
+            }
             let header = SessionMetadata(session: session).environment(\.appLanguage, language)
             let narrow = NSHostingView(rootView: header.frame(width: width)).fittingSize
             let wide = NSHostingView(rootView: header.frame(width: 640)).fittingSize

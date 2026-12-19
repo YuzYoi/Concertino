@@ -907,3 +907,9 @@
 "WhatsNew.UpdateChannels.detail" = "在「設定 → 一般」選擇穩定版或測試版。開啟「檢查更新」即可查看正式發佈或 alpha 分支的最新版本。";
 "WhatsNew.CheckedRestart.title" = "更新時保持代理連線";
 "WhatsNew.CheckedRestart.detail" = "本機更新會先驗證簽章。系統代理開啟時，備用代理通過連線測試後，Concertino 才會重新啟動。";
+"WhatsNew.ReadingPosition.title" = "保留閱讀位置";
+"WhatsNew.ReadingPosition.detail" = "收合側邊欄後，對話列表能顯示更長的標題，文字依然清晰。對話內容的換行和閱讀位置維持不變。";
+"WhatsNew.SteadySidebar.title" = "更平穩的側邊欄";
+"WhatsNew.SteadySidebar.detail" = "收合或展開時，Concertino 標誌固定在原位。收合後，將游標移到設定或結束按鈕上時，都會顯示圓形背景。";
+"WhatsNew.LibraryColors.title" = "淺色模式下的白色背景";
+"WhatsNew.LibraryColors.detail" = "側邊欄微微透出後方的顏色。淺色模式下，列表和對話區域改用白色背景。";
