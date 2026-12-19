@@ -30,7 +30,7 @@ private struct VPSEditor: View {
                 field("SSH user", $login, lang.text("SSH configuration"))
                 field("Port", $port, lang.text("SSH configuration or 22"))
             }
-            Text(lang.text("Ping loss and four 4 MiB transfers per direction on each route."))
+            Text(lang.text("Measure VPS packet loss and route speeds. Each route downloads and uploads 4 MiB four times."))
                 .font(.caption).foregroundStyle(.secondary)
             if let error { Text(lang.text(error)).foregroundStyle(.red).font(.caption) }
             HStack {
@@ -194,7 +194,7 @@ private struct VPSPanel: View {
                         VPSAction(title: lang.text("Test")) {
                             store.refresh(.server(server))
                         }
-                        .help(lang.text("Test this server"))
+                        .help(lang.text("Measure VPS packet loss and route speeds. Each route downloads and uploads 4 MiB four times."))
                         .accessibilityLabel(lang.text("Test this server"))
                         .accessibilityHint(server.name)
                     }

@@ -47,7 +47,7 @@ Browse both agents’ chats by folder or open **Standalone** for sessions outsid
 
 ### Insights
 
-**Statistics** compares foreground time for ChatGPT (including Codex), Antigravity, Muse and Gemini on this Mac. Choose 5 hours, 7 days or 30 days. Select a bar to see each app’s time, share and switches. The **Time** card on Overview opens Statistics.
+**Statistics** compares foreground time for ChatGPT (including Codex), Antigravity, Muse and Gemini on this Mac. Choose 5 hours, 7 days or 30 days. Select a bar to see each app’s time, share and switches. The **Time** card on Overview opens Statistics. In **Settings → Layout → Insights**, choose **Sidebar** and **Overview (Time)** independently. The Overview option appears when you track at least one app.
 
 Choose apps under **Settings → Data sources → Time**. Tracking is off by default and independent of **Sessions**. While Concertino runs, it keeps local totals by minute for five hours and by day for 30 calendar days. Recent patterns can suggest a short break below the chart.
 
@@ -101,7 +101,7 @@ The **Network** card checks your public IPv4 address while Overview is open. Tur
 
 Two checks within 15 minutes on the same verified exit can show a trend. Concertino compares each site’s median follow-up time with its own previous result. It needs at least five comparable sites and a consistent shift across at least two thirds of them, beyond normal variation.
 
-**Test under load** compares idle response times with an 8 MiB download and an 8 MiB upload via Cloudflare. It also measures IPv4 and IPv6 response times when available.
+**Latency under load** measures how transfers affect HTTPS response times on this Mac’s current network route. It compares idle latency to Cloudflare with latency during an 8 MiB download and an 8 MiB upload. It checks IPv4 and IPv6 response times separately via ipify. To compare packet loss and transfer speeds for a specific server, use **VPS**.
 
 Network issues and verified route changes appear on the Timeline. Repeated checks of the same problem on the same verified exit appear as one incident. Turn on **Settings → Data sources → Keep network events for 7 days** to retain up to 48 events across app launches. This local history stores times, categories and counts without addresses, site names, route names or app names. Turning it off clears these records. VPS test history is separate.
 

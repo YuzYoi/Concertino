@@ -35,6 +35,7 @@
 "OK" = "OK";
 "Usage" = "Usage";
 "Overview" = "Overview";
+"Overview (Time)" = "Overview (Time)";
 "Projects" = "Projects";
 "Sessions" = "Sessions";
 "Hide sidebar" = "Hide sidebar";
@@ -500,7 +501,7 @@
 "Balanced" = "Balanced";
 "Both directions" = "Both directions";
 "Both transfers slowed responses. Try limiting background transfers." = "Both transfers slowed responses. Try limiting background transfers.";
-"Checking IPv4, IPv6 and response times during transfers…" = "Checking IPv4, IPv6 and response times during transfers…";
+"Checking IPv4 and IPv6 and measuring latency to Cloudflare…" = "Checking IPv4 and IPv6 and measuring latency to Cloudflare…";
 "Choose a manual Mihomo group with at least two proxy nodes." = "Choose a manual Mihomo group with at least two proxy nodes.";
 "Compare" = "Compare";
 "Compare routes" = "Compare routes";
@@ -520,6 +521,7 @@
 "Disconnected" = "Disconnected";
 "Downloading" = "Downloading";
 "Exit check via ipify" = "Exit check via ipify";
+"HTTPS response time to %@ using this Mac’s network settings." = "HTTPS response time to %@ using this Mac’s network settings.";
 "Failed checks · %@" = "Failed checks · %@";
 "First" = "First";
 "First byte" = "First byte";
@@ -549,7 +551,7 @@
 "Response variation" = "Response variation";
 "Responses slowed during download. Try limiting large downloads and retest." = "Responses slowed during download. Try limiting large downloads and retest.";
 "Responses slowed during upload. Try pausing cloud backups and retest." = "Responses slowed during upload. Try pausing cloud backups and retest.";
-"Responsiveness" = "Responsiveness";
+"Latency under load" = "Latency under load";
 "Restore %@ in %@" = "Restore %@ in %@";
 "Restored" = "Restored";
 "Restoring…" = "Restoring…";
@@ -569,8 +571,8 @@
 "TLS" = "TLS";
 "TLS failed" = "TLS failed";
 "Test site" = "Test site";
-"Test under load" = "Test under load";
-"Tests both exits via ipify. Downloads and uploads 8 MiB each via Cloudflare." = "Tests both exits via ipify. Downloads and uploads 8 MiB each via Cloudflare.";
+"Run test" = "Run test";
+"Compare latency to Cloudflare on your current connection while idle, downloading and uploading. Each transfer uses 8 MiB. ipify checks IPv4 and IPv6." = "Compare latency to Cloudflare on your current connection while idle, downloading and uploading. Each transfer uses 8 MiB. ipify checks IPv4 and IPv6.";
 "The first request took longer." = "The first request took longer.";
 "The group changed or is unavailable. Reload the routes." = "The group changed or is unavailable. Reload the routes.";
 "The site returned HTTP %@." = "The site returned HTTP %@.";
@@ -620,7 +622,7 @@
 "Response times varied. Retest on a quiet connection." = "Response times varied. Retest on a quiet connection.";
 "Speeds varied too much to pick a route." = "Speeds varied too much to pick a route.";
 "Faster route · %@" = "Faster route · %@";
-"Ping loss and four 4 MiB transfers per direction on each route." = "Ping loss and four 4 MiB transfers per direction on each route.";
+"Measure VPS packet loss and route speeds. Each route downloads and uploads 4 MiB four times." = "Measure VPS packet loss and route speeds. Each route downloads and uploads 4 MiB four times.";
 "Enter a hostname, IP address or SSH alias." = "Enter a hostname, IP address or SSH alias.";
 "Share the title and link with the other agent." = "Share the title and link with the other agent.";
 "No active sessions to link in this project." = "No active sessions to link in this project.";
@@ -650,8 +652,12 @@
 "No completed work in the last 7 days." = "No completed work in the last 7 days.";
 "About" = "About";
 "Version %@" = "Version %@";
-"WhatsNew.IconBalance.title" = "Sharper usage icons";
-"WhatsNew.IconBalance.detail" = "Codex and Antigravity now use official vector icons drawn at the display’s resolution. The Codex outline is slightly larger and the solid Antigravity mark is smaller.";
+"WhatsNew.InsightsLayout.title" = "One menu for Insights";
+"WhatsNew.InsightsLayout.detail" = "Choose the sidebar entry and the Time card on Overview separately in Layout → Insights.";
+"WhatsNew.NetworkTests.title" = "Clearer network tests";
+"WhatsNew.NetworkTests.detail" = "Compare latency during transfers on your current connection, or use VPS to check a server’s packet loss and route speeds.";
+"WhatsNew.MenuDelay.title" = "Menu bar spacing";
+"WhatsNew.MenuDelay.detail" = "The latency reading sits a little closer to the node name. Click it to test again.";
 "Released %@" = "Released %@";
 "Search" = "Search";
 "Waiting for the second check" = "Waiting for the second check";
@@ -679,7 +685,7 @@
 "Check the system clock and proxy settings." = "Check the system clock and proxy settings.";
 "Check the certificate in a browser." = "Check the certificate in a browser.";
 "Check the connection and proxy, then retry." = "Check the connection and proxy, then retry.";
-"Test under load to see if transfers slow responses." = "Test under load to see if transfers slow responses.";
+"Check latency under load below to see if transfers slow responses." = "Check latency under load below to see if transfers slow responses.";
 "Repeat the check before changing routes." = "Repeat the check before changing routes.";
 "Subsequent requests were faster. Check the first request for details." = "Subsequent requests were faster. Check the first request for details.";
 "Too many requests. Wait before retrying." = "Too many requests. Wait before retrying.";

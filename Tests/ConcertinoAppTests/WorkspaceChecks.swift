@@ -68,7 +68,7 @@ import SystemConfiguration
             WorkspaceLayout(preferences: prefs, agents: agents, hasProjects: !agents.isEmpty, hasServers: servers)
         }
         let empty = presentation([])
-        try expect(prefs.recordedApps.isEmpty && !empty.items.contains(.appActivity),
+        try expect(prefs.recordedApps.isEmpty && !empty.items.contains(.insights),
                    "A fresh workspace must not start personal app tracking")
         var timeOnly = WorkspacePreferences()
         timeOnly.disabledAgents = Set(Agent.allCases)
@@ -78,10 +78,25 @@ import SystemConfiguration
                    && timeLayout.hasEntry(for: .insights) && !timeLayout.shows(.activity, on: .overview)
                    && !timeLayout.hasEntry(for: .profile(.antigravity)) && !empty.hasEntry(for: .insights),
                    "Time and Sessions must be independent, even for the same app")
-        try expect(timeLayout.shows(.insights, on: .sidebar) && timeLayout.shows(.appActivity, on: .overview)
-                   && !timeLayout.shows(.insights, on: .overview) && !timeLayout.shows(.appActivity, on: .sidebar)
-                   && timeLayout.items.contains(.insights) && timeLayout.items.contains(.appActivity),
-                   "Time-only workspaces need one sidebar entry and a separate Overview card")
+        try expect(timeLayout.shows(.insights, on: .sidebar) && timeLayout.shows(.insights, on: .overview)
+                   && WorkspaceItem.insights.surfaces(in: timeOnly) == [.sidebar, .overview]
+                   && timeLayout.items == [.insights, .network],
+                   "One Insights row controls the sidebar and the Time card")
+        for sidebar in [true, false] {
+            for overview in [true, false] {
+                var edited = timeOnly
+                edited.set(.insights, on: .sidebar, visible: sidebar)
+                edited.set(.insights, on: .overview, visible: overview)
+                edited.save(in: defaults)
+                let restored = WorkspacePreferences.load(from: defaults)
+                let layout = WorkspaceLayout(preferences: restored, agents: [], hasProjects: false, hasServers: false)
+                try expect(layout.shows(.insights, on: .sidebar) == sidebar
+                           && layout.shows(.insights, on: .overview) == overview
+                           && layout.hasEntry(for: .insights) == (sidebar || overview)
+                           && restored.recordedApps == timeOnly.recordedApps,
+                           "Keep both Insights placements independent after relaunch without changing tracking")
+            }
+        }
         try expect(empty.agents(on: .sidebar).isEmpty && empty.shows(.network, on: .sidebar) &&
                    !empty.shows(.activity, on: .overview) && !empty.shows(.chats, on: .sidebar),
                    "A new Mac should show network tools without dummy agents or a server")
@@ -94,11 +109,13 @@ import SystemConfiguration
         let owner = presentation(Agent.allCases, servers: true)
         for layout in [empty, timeLayout, presentation([.codex]), owner] {
             try expect(Set(layout.items).count == layout.items.count &&
-                       layout.items.allSatisfy { !$0.surfaces.isEmpty }, "Each item has one row with available locations")
+                       layout.items.allSatisfy { !$0.surfaces(in: layout.preferences).isEmpty },
+                       "Each item has one row with available locations")
         }
-        try expect(WorkspaceItem.network.surfaces == [.sidebar, .overview, .menu] &&
-                   WorkspaceItem.agent(.codex).surfaces == [.sidebar, .overview] &&
-                   WorkspaceItem.insights.surfaces == [.sidebar] && WorkspaceItem.linked.surfaces == [.overview],
+        try expect(WorkspaceItem.network.surfaces(in: prefs) == [.sidebar, .overview, .menu] &&
+                   WorkspaceItem.agent(.codex).surfaces(in: prefs) == [.sidebar, .overview] &&
+                   WorkspaceItem.insights.surfaces(in: prefs) == [.sidebar] && !owner.shows(.insights, on: .overview)
+                   && WorkspaceItem.linked.surfaces(in: prefs) == [.overview],
                    "Only offer locations supported by the item")
         var custom = prefs
         custom.set(.network, on: .menu, visible: false)
@@ -163,10 +180,19 @@ import SystemConfiguration
         }
         let upgraded = WorkspaceLayout(preferences: legacy, agents: [.codex], hasProjects: true, hasServers: false)
         try expect(legacy.recordedApps == prefs.recordedApps && legacy.disabledAgents == prefs.disabledAgents
-                   && legacy.choice(.appActivity, on: .sidebar) == nil && legacy.choice(.insights, on: .overview) == nil
-                   && !upgraded.shows(.insights, on: .sidebar) && upgraded.shows(.appActivity, on: .overview)
+                   && !upgraded.shows(.insights, on: .sidebar) && upgraded.shows(.insights, on: .overview)
                    && upgraded.hasEntry(for: .insights),
                    "Keep the Time card usable without restoring either discarded layout option")
+        var hidden = try loading {
+            $0["visibility"] = ["overview.insights": true, "overview.appActivity": false]
+        }
+        hidden.recordedApps = []
+        hidden.set(.insights, on: .overview, visible: true)
+        hidden.recordedApps = [.chatGPT]
+        let restored = WorkspaceLayout(preferences: hidden, agents: [.codex], hasProjects: true, hasServers: false)
+        try expect(restored.shows(.insights, on: .sidebar) && !restored.shows(.insights, on: .overview)
+                   && restored.items == [.agent(.codex), .insights, .network, .projects, .chats, .activity],
+                   "Do not resurrect a hidden Time card when recording resumes or an older Insights key is present")
         var merged = try loading {
             $0["visibility"] = ["overview.network.IP": false, "overview.network.VPS": true,
                                 "sidebar.network.IP": false, "sidebar.network.VPN": false,

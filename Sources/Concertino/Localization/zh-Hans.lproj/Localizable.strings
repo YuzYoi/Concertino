@@ -35,6 +35,7 @@
 "OK" = "好";
 "Usage" = "用量";
 "Overview" = "总览";
+"Overview (Time)" = "总览（使用时间）";
 "Projects" = "项目";
 "Sessions" = "会话";
 "Hide sidebar" = "收起侧栏";
@@ -500,7 +501,7 @@
 "Balanced" = "均衡";
 "Both directions" = "上传与下载";
 "Both transfers slowed responses. Try limiting background transfers." = "上传和下载时响应都变慢了。可以限制后台传输速度后复测。";
-"Checking IPv4, IPv6 and response times during transfers…" = "正在检查 IPv4、IPv6 和传输时的响应速度…";
+"Checking IPv4 and IPv6 and measuring latency to Cloudflare…" = "正在检查 IPv4 和 IPv6，并测量到 Cloudflare 的延迟…";
 "Choose a manual Mihomo group with at least two proxy nodes." = "未找到可用的手动策略组。请选择至少有两个节点、且当前选中具体节点的 Mihomo 组。";
 "Compare" = "比较";
 "Compare routes" = "对比线路";
@@ -520,6 +521,7 @@
 "Disconnected" = "连接中断";
 "Downloading" = "下载时";
 "Exit check via ipify" = "通过 ipify 检测出口";
+"HTTPS response time to %@ using this Mac’s network settings." = "按本机网络设置访问 %@ 时的 HTTPS 响应时间。";
 "Failed checks · %@" = "检测失败 · %@";
 "First" = "首次";
 "First byte" = "等待首字节";
@@ -549,7 +551,7 @@
 "Response variation" = "响应波动";
 "Responses slowed during download. Try limiting large downloads and retest." = "下载时响应变慢了。可以限制大文件下载速度后复测。";
 "Responses slowed during upload. Try pausing cloud backups and retest." = "上传时响应变慢了。可以暂停云备份后复测。";
-"Responsiveness" = "负载与响应";
+"Latency under load" = "传输时的延迟";
 "Restore %@ in %@" = "恢复 %@ · %@";
 "Restored" = "已恢复";
 "Restoring…" = "正在恢复…";
@@ -569,8 +571,8 @@
 "TLS" = "TLS";
 "TLS failed" = "TLS 握手失败";
 "Test site" = "测试站点";
-"Test under load" = "负载测试";
-"Tests both exits via ipify. Downloads and uploads 8 MiB each via Cloudflare." = "通过 ipify 检测两个出口，在 Cloudflare 下载和上传各 8 MiB。";
+"Run test" = "开始测试";
+"Compare latency to Cloudflare on your current connection while idle, downloading and uploading. Each transfer uses 8 MiB. ipify checks IPv4 and IPv6." = "比较当前网络在空闲、下载和上传时到 Cloudflare 的延迟。上下行各 8 MiB，另用 ipify 检查 IPv4 和 IPv6。";
 "The first request took longer." = "首次请求耗时较长。";
 "The group changed or is unavailable. Reload the routes." = "策略组已变更或不可用，请重新载入线路。";
 "The site returned HTTP %@." = "站点返回 HTTP %@。";
@@ -620,7 +622,7 @@
 "Response times varied. Retest on a quiet connection." = "延迟波动较大，网络空闲时再测一次。";
 "Speeds varied too much to pick a route." = "网速波动较大，暂不推荐线路。";
 "Faster route · %@" = "较快线路 · %@";
-"Ping loss and four 4 MiB transfers per direction on each route." = "测量丢包率，每条线路各上传、下载 4 次，每次 4 MiB。";
+"Measure VPS packet loss and route speeds. Each route downloads and uploads 4 MiB four times." = "测量到这台 VPS 的丢包率和各条线路的上下行速度。每条线路下载、上传各 4 次，每次 4 MiB。";
 "Enter a hostname, IP address or SSH alias." = "输入主机名、IP 地址或 SSH 别名。";
 "Share the title and link with the other agent." = "向另一位 Agent 分享会话标题和链接。";
 "No active sessions to link in this project." = "项目中没有可关联的活跃会话。";
@@ -650,8 +652,12 @@
 "No completed work in the last 7 days." = "近 7 天暂无已完成的工作。";
 "About" = "关于";
 "Version %@" = "版本 %@";
-"WhatsNew.IconBalance.title" = "用量图标更清晰";
-"WhatsNew.IconBalance.detail" = "按屏幕分辨率直接绘制官方矢量图标。Codex 的线框略微放大，Antigravity 的实心图标略微缩小。";
+"WhatsNew.InsightsLayout.title" = "洞察布局";
+"WhatsNew.InsightsLayout.detail" = "在「布局 → 洞察」中分别设置侧边栏入口和总览的「使用时间」卡片。";
+"WhatsNew.NetworkTests.title" = "区分两种网络测试";
+"WhatsNew.NetworkTests.detail" = "在 IP 页查看传输是否拖慢当前网络的响应。在 VPS 页比较指定服务器的丢包率和线路速度。";
+"WhatsNew.MenuDelay.title" = "菜单栏间距";
+"WhatsNew.MenuDelay.detail" = "节点延迟稍向左移，点击数值仍可重新测速。";
 "Released %@" = "发布于 %@";
 "Search" = "搜索";
 "Waiting for the second check" = "等待复核";
@@ -679,7 +685,7 @@
 "Check the system clock and proxy settings." = "检查系统时间和代理设置。";
 "Check the certificate in a browser." = "在浏览器中检查站点证书。";
 "Check the connection and proxy, then retry." = "检查网络连接和代理后复测。";
-"Test under load to see if transfers slow responses." = "用下方的负载测试检查上传或下载是否影响响应。";
+"Check latency under load below to see if transfers slow responses." = "在下方测试传输时的延迟，看看下载或上传是否拖慢响应。";
 "Repeat the check before changing routes." = "先复测，确认延迟是否持续。";
 "Subsequent requests were faster. Check the first request for details." = "后续请求更快。点按站点查看首次耗时。";
 "Too many requests. Wait before retrying." = "请求过于频繁，请稍后再试。";

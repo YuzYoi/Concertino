@@ -241,7 +241,7 @@ extension SiteCheck.Focus {
         case .dns: widespread ? "Check the DNS resolver, then retry." : "Retry before changing DNS settings."
         case .tls: widespread ? "Check the system clock and proxy settings." : "Check the certificate in a browser."
         case .interrupted: widespread ? "Check the connection and proxy, then retry." : "Retry and check the site’s proxy rule if needed."
-        case .slow, .variable: widespread ? "Test under load to see if transfers slow responses." : "Repeat the check before changing routes."
+        case .slow, .variable: widespread ? "Check latency under load below to see if transfers slow responses." : "Repeat the check before changing routes."
         case .setup, .firstRequest: "Subsequent requests were faster. Check the first request for details."
         case .http:
             switch status ?? 0 {

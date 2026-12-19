@@ -365,6 +365,7 @@ struct MenuNetworkCard: View {
                         Image(systemName: "xmark.circle")
                     }
                     .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .padding(.trailing, 8)
                     .frame(minHeight: MenuQuotaGroup.rowHeight).contentShape(Rectangle())
                 }
                 .fixedSize()
@@ -381,6 +382,7 @@ struct MenuNetworkCard: View {
                         }
                     }
                     .frame(minWidth: 34, minHeight: MenuQuotaGroup.rowHeight, alignment: .trailing)
+                    .padding(.trailing, 8)
                     .contentShape(Rectangle())
                 }
                 .fixedSize()

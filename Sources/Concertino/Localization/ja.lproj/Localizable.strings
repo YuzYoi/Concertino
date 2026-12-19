@@ -35,6 +35,7 @@
 "OK" = "OK";
 "Usage" = "使用状況";
 "Overview" = "概要";
+"Overview (Time)" = "概要（利用時間）";
 "Projects" = "プロジェクト";
 "Sessions" = "セッション";
 "Hide sidebar" = "サイドバーを閉じる";
@@ -500,7 +501,7 @@
 "Balanced" = "バランス";
 "Both directions" = "上り・下り";
 "Both transfers slowed responses. Try limiting background transfers." = "送受信中に応答が遅くなりました。バックグラウンド転送を制限して再測定してください。";
-"Checking IPv4, IPv6 and response times during transfers…" = "IPv4、IPv6 と転送中の応答を測定中…";
+"Checking IPv4 and IPv6 and measuring latency to Cloudflare…" = "IPv4 と IPv6 を確認し、Cloudflare への遅延を測定中…";
 "Choose a manual Mihomo group with at least two proxy nodes." = "手動選択グループが見つかりません。Mihomo で2つ以上のノードがあるグループからノードを選択してください。";
 "Compare" = "比較";
 "Compare routes" = "経路を比較";
@@ -520,6 +521,7 @@
 "Disconnected" = "接続が切断されました";
 "Downloading" = "ダウンロード中";
 "Exit check via ipify" = "ipify で出口を確認";
+"HTTPS response time to %@ using this Mac’s network settings." = "この Mac のネットワーク設定で %@ に接続したときの HTTPS 応答時間です。";
 "Failed checks · %@" = "失敗 · %@";
 "First" = "初回";
 "First byte" = "初期応答";
@@ -549,7 +551,7 @@
 "Response variation" = "応答のばらつき";
 "Responses slowed during download. Try limiting large downloads and retest." = "ダウンロード中に応答が遅くなりました。大きなファイルのダウンロードを制限して再測定してください。";
 "Responses slowed during upload. Try pausing cloud backups and retest." = "アップロード中に応答が遅くなりました。クラウドのバックアップを一時停止して再測定してください。";
-"Responsiveness" = "負荷と応答";
+"Latency under load" = "通信中の遅延";
 "Restore %@ in %@" = "%@ に戻す · %@";
 "Restored" = "復元済み";
 "Restoring…" = "復元中…";
@@ -569,8 +571,8 @@
 "TLS" = "TLS";
 "TLS failed" = "TLS 接続失敗";
 "Test site" = "測定サイト";
-"Test under load" = "負荷テスト";
-"Tests both exits via ipify. Downloads and uploads 8 MiB each via Cloudflare." = "ipify で両方の出口を確認し、Cloudflare と上下各 8 MiB を送受信します。";
+"Run test" = "測定を開始";
+"Compare latency to Cloudflare on your current connection while idle, downloading and uploading. Each transfer uses 8 MiB. ipify checks IPv4 and IPv6." = "現在の回線で、待機時とダウンロード・アップロード中の Cloudflare への遅延を比較します。送受信は各 8 MiB で、IPv4 と IPv6 は ipify で確認します。";
 "The first request took longer." = "初回の応答に時間がかかりました。";
 "The group changed or is unavailable. Reload the routes." = "グループが変更されたか利用できません。経路を再読み込みしてください。";
 "The site returned HTTP %@." = "サイトから HTTP %@ が返されました。";
@@ -620,7 +622,7 @@
 "Response times varied. Retest on a quiet connection." = "応答時間が不安定です。通信量が少ないときに再テストしてください。";
 "Speeds varied too much to pick a route." = "速度が不安定なため経路を選べません。";
 "Faster route · %@" = "速い経路 · %@";
-"Ping loss and four 4 MiB transfers per direction on each route." = "パケット損失率を測定し、各経路で 4 MiB を上り・下り各4回転送します。";
+"Measure VPS packet loss and route speeds. Each route downloads and uploads 4 MiB four times." = "この VPS へのパケット損失率と経路別の通信速度を測定します。経路ごとに 4 MiB のダウンロードとアップロードを各 4 回行います。";
 "Enter a hostname, IP address or SSH alias." = "ホスト名、IP アドレス、SSH エイリアスのいずれかを入力します。";
 "Share the title and link with the other agent." = "相手のエージェントとタイトルとリンクを共有します。";
 "No active sessions to link in this project." = "このプロジェクトに連携できるセッションがありません。";
@@ -650,8 +652,12 @@
 "No completed work in the last 7 days." = "直近 7 日間に完了した作業はありません。";
 "About" = "このアプリについて";
 "Version %@" = "バージョン %@";
-"WhatsNew.IconBalance.title" = "使用量のアイコンをより鮮明に";
-"WhatsNew.IconBalance.detail" = "画面の解像度に合わせて公式のベクター画像を描画します。Codex の線画を少し大きく、Antigravity の塗りつぶしアイコンを少し小さくしました。";
+"WhatsNew.InsightsLayout.title" = "インサイトの表示設定";
+"WhatsNew.InsightsLayout.detail" = "「レイアウト → インサイト」で、サイドバーの項目と概要の「利用時間」カードを個別に設定できます。";
+"WhatsNew.NetworkTests.title" = "ネットワーク測定の違い";
+"WhatsNew.NetworkTests.detail" = "「IP」では通信中の遅延を、「VPS」では指定したサーバーのパケット損失率と経路別の速度を確認できます。";
+"WhatsNew.MenuDelay.title" = "メニューバーの余白";
+"WhatsNew.MenuDelay.detail" = "遅延の表示をノード名に少し近づけました。数値をクリックすると再測定できます。";
 "Released %@" = "%@ リリース";
 "Search" = "検索";
 "Waiting for the second check" = "再確認を待っています";
@@ -679,7 +685,7 @@
 "Check the system clock and proxy settings." = "システム時刻とプロキシ設定を確認してください。";
 "Check the certificate in a browser." = "ブラウザで証明書を確認してください。";
 "Check the connection and proxy, then retry." = "接続とプロキシを確認して再テストしてください。";
-"Test under load to see if transfers slow responses." = "下の負荷テストで転送中の応答を確認してください。";
+"Check latency under load below to see if transfers slow responses." = "下の「通信中の遅延」で、転送中に応答が遅くなるか確認してください。";
 "Repeat the check before changing routes." = "再テストで遅延が続くか確認してください。";
 "Subsequent requests were faster. Check the first request for details." = "後続の応答は速くなりました。サイトを選ぶと初回の内訳を確認できます。";
 "Too many requests. Wait before retrying." = "リクエストが多すぎます。しばらくしてからお試しください。";

@@ -8,11 +8,11 @@ struct ResponsivenessCard: View {
     let action: () -> Void
 
     var body: some View {
-        let transfer = lang.text("Tests both exits via ipify. Downloads and uploads 8 MiB each via Cloudflare.")
+        let transfer = lang.text("Compare latency to Cloudflare on your current connection while idle, downloading and uploading. Each transfer uses 8 MiB. ipify checks IPv4 and IPv6.")
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 CardIcon(kind: .rhythm, color: AppPalette.cobalt)
-                Text(lang.text("Responsiveness")).font(AppTypography.sectionTitle)
+                Text(lang.text("Latency under load")).font(AppTypography.sectionTitle)
                 Spacer(minLength: 0)
                 if let report, !running {
                     Text(verbatim: report.measuredAt.formatted(.dateTime.hour().minute().locale(lang.locale)))
@@ -20,7 +20,7 @@ struct ResponsivenessCard: View {
                         .help(lang.text("Last checked %@", lang.timestamp(report.measuredAt)))
                 }
                 if running { ProgressView().controlSize(.small) }
-                Button(lang.text(running ? "Cancel" : "Test under load"), action: action)
+                Button(lang.text(running ? "Cancel" : "Run test"), action: action)
                     .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
                     .disabled(checking && !running)
                     .help(running ? lang.text("Cancel") : transfer)
@@ -32,6 +32,7 @@ struct ResponsivenessCard: View {
                     metric("Downloading", report.download.milliseconds, scale: longest, impact: report.download.impact)
                     metric("Uploading", report.upload.milliseconds, scale: longest, impact: report.upload.impact)
                 }
+                .help(lang.text("HTTPS response time to %@ using this Mac’s network settings.", VPSTestTarget.host))
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 16) {
                         Text(verbatim: summary(report)).fixedSize()
@@ -44,7 +45,7 @@ struct ResponsivenessCard: View {
                     }
                 }
             } else {
-                Text(verbatim: running ? lang.text("Checking IPv4, IPv6 and response times during transfers…") : transfer)
+                Text(verbatim: running ? lang.text("Checking IPv4 and IPv6 and measuring latency to Cloudflare…") : transfer)
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }

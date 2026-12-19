@@ -45,7 +45,7 @@ struct UsageOverview: View {
                     }
                     .font(.callout).foregroundStyle(.secondary)
                 } else {
-                    if shows(.appActivity) { AppActivityView(monitor: store.appActivity, compact: true) }
+                    if shows(.insights) { AppActivityView(monitor: store.appActivity, compact: true) }
                     if layout.agents.isEmpty && !layout.hasServers && store.workspace.recordedApps.isEmpty
                         && !store.workspace.enabledAgents.isEmpty
                         && store.workspace.isAutomaticLayout {

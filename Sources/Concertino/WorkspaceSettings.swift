@@ -32,7 +32,7 @@ struct LayoutSettings: View {
     }
 
     private func placementRow(_ item: WorkspaceItem) -> some View {
-        let choices = item.surfaces
+        let choices = item.surfaces(in: layout.preferences)
         let locations = choices.filter { layout.shows(item, on: $0) }
         let value = locations.isEmpty ? lang.text("Hidden") : locations.map { lang.text($0.title) }.joined(separator: " · ")
         return HStack(spacing: 9) {
@@ -51,7 +51,8 @@ struct LayoutSettings: View {
                     .pickerStyle(.inline).labelsHidden()
                 } else {
                     ForEach(choices, id: \.self) { surface in
-                        Toggle(lang.text(surface.title), isOn: binding(item, surface))
+                        let title = item == .insights && surface == .overview ? "Overview (Time)" : surface.title
+                        Toggle(lang.text(title), isOn: binding(item, surface))
                     }
                     if item == .network {
                         let available = layout.shows(.network, on: .overview)
@@ -94,7 +95,6 @@ struct LayoutSettings: View {
         case .projects: .symbol(CardIcon.Kind.projects.symbolName)
         case .chats: .symbol("bubble.left.and.bubble.right")
         case .activity: .symbol("calendar")
-        case .appActivity: .symbol("clock")
         case .handoffs: .symbol(CardIcon.Kind.handoffs.symbolName)
         case .linked: .symbol(CardIcon.Kind.links.symbolName)
         }

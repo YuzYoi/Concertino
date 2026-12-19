@@ -19,7 +19,7 @@ enum WorkspaceSurface: String, CaseIterable {
 
 /// Preferences contain explicit choices only. Unchanged rows follow the local setup.
 enum WorkspaceItem: Hashable {
-    case agent(Agent), projects, chats, handoffs, linked, activity, appActivity, insights
+    case agent(Agent), projects, chats, handoffs, linked, activity, insights
     case network
 
     var key: String {
@@ -29,7 +29,6 @@ enum WorkspaceItem: Hashable {
         case .projects: "projects"
         case .chats: "chats"
         case .activity: "activity"
-        case .appActivity: "appActivity"
         case .insights: "insights"
         case .handoffs: "handoffs"
         case .linked: "linked"
@@ -43,22 +42,27 @@ enum WorkspaceItem: Hashable {
         case .projects: lang.text("Projects")
         case .chats: lang.text("Standalone")
         case .activity: lang.text("Token activity")
-        case .appActivity: lang.text("Time")
         case .insights: lang.text("Insights")
         case .handoffs: lang.text("Handoffs")
         case .linked: lang.text("Linked sessions")
         }
     }
 
-    var surfaces: [WorkspaceSurface] { WorkspaceSurface.allCases.filter(supports) }
-
-    func supports(_ surface: WorkspaceSurface) -> Bool {
-        if surface == .menu { return self == .network }
-        return switch self {
-        case .chats, .insights: surface == .sidebar
-        case .handoffs, .activity, .appActivity, .linked: surface == .overview
-        default: true
+    func surfaces(in preferences: WorkspacePreferences) -> [WorkspaceSurface] {
+        switch self {
+        case .network: WorkspaceSurface.allCases
+        case .chats: [.sidebar]
+        case .insights: preferences.recordedApps.isEmpty ? [.sidebar] : [.sidebar, .overview]
+        case .handoffs, .activity, .linked: [.overview]
+        case .agent, .projects: [.sidebar, .overview]
         }
+    }
+
+    func visibilityKey(on surface: WorkspaceSurface) -> String {
+        // The Overview placement still controls the existing Time card. Keep
+        // its saved choice independent of the sidebar and retired Insights card.
+        if self == .insights && surface == .overview { return "overview.appActivity" }
+        return surface.rawValue + "." + key
     }
 }
 
@@ -136,13 +140,13 @@ struct WorkspacePreferences: Equatable, Codable {
     }
 
     mutating func set(_ item: WorkspaceItem, on surface: WorkspaceSurface, visible: Bool) {
-        guard item.supports(surface) else { return }
+        guard item.surfaces(in: self).contains(surface) else { return }
         if surface == .menu {
             // Keep using menu.network, including its default-on encoding.
             showNetworkMenu = visible
             return
         }
-        visibility[surface.rawValue + "." + item.key] = visible
+        visibility[item.visibilityKey(on: surface)] = visible
     }
 
     var showNetworkMenu: Bool {
@@ -162,7 +166,7 @@ struct WorkspacePreferences: Equatable, Codable {
     var isAutomaticLayout: Bool { visibility.isEmpty }
 
     func choice(_ item: WorkspaceItem, on surface: WorkspaceSurface) -> Bool? {
-        visibility[surface.rawValue + "." + item.key]
+        visibility[item.visibilityKey(on: surface)]
     }
 }
 
@@ -177,17 +181,15 @@ struct WorkspaceLayout {
         var result = agents.map(WorkspaceItem.agent)
         if !agents.isEmpty || !preferences.recordedApps.isEmpty { result.append(.insights) }
         result.append(.network)
-        if !preferences.recordedApps.isEmpty { result.append(.appActivity) }
         if !agents.isEmpty { result += [.projects, .chats, .activity] }
         if agents.count > 1 { result += [.handoffs, .linked] }
         return result
     }
 
     func shows(_ item: WorkspaceItem, on surface: WorkspaceSurface) -> Bool {
-        guard item.supports(surface) else { return false }
+        guard item.surfaces(in: preferences).contains(surface) else { return false }
         switch item {
         case .agent(let agent): guard agents.contains(agent) else { return false }
-        case .appActivity: guard !preferences.recordedApps.isEmpty else { return false }
         case .insights: guard !agents.isEmpty || !preferences.recordedApps.isEmpty else { return false }
         case .projects, .chats, .activity: guard !agents.isEmpty else { return false }
         case .handoffs, .linked: guard agents.count > 1 else { return false }
@@ -206,8 +208,7 @@ struct WorkspaceLayout {
         switch route {
         case .overview, nil: return true
         case .profile(let agent): item = .agent(agent)
-        case .insights:
-            return shows(.insights, on: .sidebar) || shows(.appActivity, on: .overview)
+        case .insights: item = .insights
         case .project: item = .projects
         case .chats: item = .chats
         case .network:
