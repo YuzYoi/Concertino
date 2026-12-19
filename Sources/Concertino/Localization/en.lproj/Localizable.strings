@@ -911,5 +911,7 @@
 "WhatsNew.ReadingPosition.detail" = "Collapse the sidebar to see more of each session title. The text stays sharp and your conversation keeps the same line breaks and scroll position.";
 "WhatsNew.SteadySidebar.title" = "A steadier sidebar";
 "WhatsNew.SteadySidebar.detail" = "The Concertino logo stays in place as the sidebar moves. In the compact sidebar, Settings and Quit have matching circular highlights.";
-"WhatsNew.LibraryColors.title" = "A lighter workspace";
-"WhatsNew.LibraryColors.detail" = "A subtle tint shows through the sidebar. The list and conversation now have a white background in light mode.";
+"WhatsNew.UnifiedWindow.title" = "One continuous background";
+"WhatsNew.UnifiedWindow.detail" = "The sidebar and content share a white background in light mode. The divider starts below the window controls in both appearances.";
+"WhatsNew.FlatCards.title" = "Clearer card edges";
+"WhatsNew.FlatCards.detail" = "A fine gray outline separates cards and project tiles. Color stays on charts, icons and status dots.";

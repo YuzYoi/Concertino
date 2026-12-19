@@ -119,7 +119,7 @@ struct ProfileView: View {
     @ViewState private var showEstimate = false
 
     private func tokenMetricsCard(now: Date, tint: Color) -> some View {
-        SectionCard(accentTint: tint) {
+        SectionCard {
             let entry = store.combinedUsage.entries.first { $0.id == agent }
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 18) {
@@ -167,7 +167,7 @@ struct ProfileView: View {
         let refreshing = (agent == .antigravity && store.refreshingGeminiQuota) || (agent == .codex && store.refreshingCodexQuota)
         let displayed = windows.compactMap { minutes in quotas.first { $0.minutes == minutes } }
 
-        return SectionCard(accentTint: tint) {
+        return SectionCard {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
                     CardIcon(kind: .windows, color: tint)

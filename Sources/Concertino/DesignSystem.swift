@@ -76,11 +76,12 @@ struct OpticalIcon: View {
 }
 
 extension Surface {
-    static let canvas = Color(nsColor: NSColor(name: nil) {
+    static let windowColor = NSColor(name: nil) {
         $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ? NSColor(srgbRed: 0.075, green: 0.078, blue: 0.090, alpha: 1)
             : .white
-    })
+    }
+    static let canvas = Color(nsColor: windowColor)
     static func cardColor(for appearance: NSAppearance) -> NSColor {
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ? NSColor(srgbRed: 0.125, green: 0.130, blue: 0.148, alpha: 1)
@@ -182,45 +183,32 @@ struct Hairline: View {
     }
 }
 
-/// Keep content on a quiet, opaque surface. Only controls float above it.
+/// Keep color on the data and state indicators. A single inset line
+/// separates the cards even when both the page and the card are white.
+struct CardSurface: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.pixelLength) private var pixel
+    var nested = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: nested ? 10 : DesignTokens.cardRadius, style: .continuous)
+        let ink: Color = scheme == .dark ? .white : .black
+        let opacity = contrast == .increased ? 0.35 : (nested ? 0.09 : 0.14)
+        shape.fill(nested ? ink.opacity(0.022) : Surface.card)
+            .overlay { shape.strokeBorder(ink.opacity(opacity), lineWidth: pixel) }
+    }
+}
+
 struct SectionCard<Content: View>: View {
-    @Environment(\.colorScheme) private var colorScheme
     var padding: CGFloat = DesignTokens.cardPadding
-    var accentTint: Color? = nil
-    var castsShadow = true
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        let dark = colorScheme == .dark
-        let shape = RoundedRectangle(cornerRadius: DesignTokens.cardRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) { content() }
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                ZStack {
-                    shape.fill(Surface.card)
-                        .shadow(color: castsShadow ? .black.opacity(dark ? 0.08 : 0.024) : .clear, radius: 4, y: 1)
-                    if let accentTint {
-                        shape.fill(
-                            LinearGradient(
-                                colors: [
-                                    accentTint.opacity(dark ? 0.048 : 0.023),
-                                    accentTint.opacity(dark ? 0.009 : 0.003),
-                                    .clear
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                    }
-                }
-            }
-            .overlay {
-                shape.strokeBorder(
-                    dark ? Color.white.opacity(0.085) : Color.black.opacity(0.048),
-                    lineWidth: 0.5
-                )
-            }
+            .background { CardSurface() }
     }
 }
 
@@ -590,16 +578,7 @@ struct ProjectBentoTile: View {
             }
             .padding(.horizontal, 11).padding(.vertical, 13.5)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(connected ? AppPalette.emerald.opacity(0.06) : Surface.innerTile)
-            )
-            .overlay {
-                if connected {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(AppPalette.emerald.opacity(0.18), lineWidth: 0.5)
-                }
-            }
+            .background { CardSurface(nested: true) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

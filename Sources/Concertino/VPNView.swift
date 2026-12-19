@@ -243,7 +243,7 @@ private struct ActiveVPNCard: View {
                     }
                 }
                 .padding(10)
-                .background(Surface.innerTile, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background { CardSurface(nested: true) }
             }
         }
     }

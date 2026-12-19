@@ -911,5 +911,7 @@
 "WhatsNew.ReadingPosition.detail" = "收合側邊欄後，對話列表能顯示更長的標題，文字依然清晰。對話內容的換行和閱讀位置維持不變。";
 "WhatsNew.SteadySidebar.title" = "更平穩的側邊欄";
 "WhatsNew.SteadySidebar.detail" = "收合或展開時，Concertino 標誌固定在原位。收合後，將游標移到設定或結束按鈕上時，都會顯示圓形背景。";
-"WhatsNew.LibraryColors.title" = "淺色模式下的白色背景";
-"WhatsNew.LibraryColors.detail" = "側邊欄微微透出後方的顏色。淺色模式下，列表和對話區域改用白色背景。";
+"WhatsNew.UnifiedWindow.title" = "統一視窗底色";
+"WhatsNew.UnifiedWindow.detail" = "淺色模式下，側邊欄和內容區統一為白底。深淺兩種模式下，分隔線都從視窗按鈕下方開始。";
+"WhatsNew.FlatCards.title" = "更清楚的卡片邊緣";
+"WhatsNew.FlatCards.detail" = "卡片和專案區塊改用細灰色外框，移除彩色漸層和陰影，保留圖表、圖示和狀態點的顏色。";

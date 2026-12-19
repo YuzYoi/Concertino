@@ -55,37 +55,8 @@ struct DetailPageTitle: View {
 
 enum Surface {
     static let paper = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.13, alpha: 1) : .white })
-    static let rail = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.095, alpha: 1) : NSColor(white: 0.972, alpha: 1) })
     static let selection = Color.primary.opacity(0.072)
     static let rule = Color.primary.opacity(0.06)
-}
-
-/// Only the navigation rail samples the area behind the window.
-private struct SidebarBackground: View {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    var body: some View {
-        if reduceTransparency {
-            Surface.rail
-        } else {
-            MaterialView()
-                .overlay(Surface.rail.opacity(0.25))
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-    }
-
-    private struct MaterialView: NSViewRepresentable {
-        func makeNSView(context: Context) -> NSVisualEffectView {
-            let view = NSVisualEffectView()
-            view.material = .sidebar
-            view.blendingMode = .behindWindow
-            view.state = .followsWindowActiveState
-            return view
-        }
-
-        func updateNSView(_ view: NSVisualEffectView, context: Context) {}
-    }
 }
 
 struct HeaderIconButton<Label: View>: View {
@@ -290,7 +261,7 @@ private struct RailButton<Content: View>: View {
                 .overlay(alignment: .bottomTrailing) {
                     if connected {
                         Circle().fill(.green).frame(width: 6, height: 6)
-                            .background(Circle().stroke(Surface.rail, lineWidth: 2))
+                            .background(Circle().stroke(Surface.canvas, lineWidth: 2))
                             .offset(x: 1, y: 1)
                     }
                 }
@@ -396,6 +367,24 @@ struct LibraryColumns {
         readingWidth = max(0, windowWidth - DesignTokens.railExpandedWidth - pixel)
         let list = aligned(min(340, max(DesignTokens.masterListWidth, readingWidth * 0.27)))
         chatWidth = readingWidth >= DesignTokens.splitDetailBreakpoint ? readingWidth - list - pixel : nil
+    }
+}
+
+/// The native traffic lights span both panes when the sidebar is compact.
+/// Give the entire title bar one uninterrupted, opaque background.
+struct LibraryPanes<Sidebar: View, Detail: View>: View {
+    let railWidth: CGFloat
+    let headerHeight: CGFloat
+    @ViewBuilder let sidebar: () -> Sidebar
+    @ViewBuilder let detail: () -> Detail
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar().frame(width: railWidth, alignment: .topLeading).clipped()
+            Hairline(axis: .vertical).padding(.top, headerHeight)
+            detail().frame(minWidth: 0, maxWidth: .infinity).clipped()
+        }
+        .background(Surface.canvas)
     }
 }
 
@@ -821,7 +810,7 @@ struct LibraryView: View {
         let toggleX = sizes.toggleLeading(fullScreen: store.isFullScreen)
         let headerLeading = sizes.titleLeading(back: store.canGoBack, toggleLeading: toggleX)
 
-        return HStack(spacing: 0) {
+        return LibraryPanes(railWidth: sizes.railWidth, headerHeight: headerHeight) {
             VStack(alignment: .leading, spacing: 0) {
                 sidebarBrand(sizes)
                 Group {
@@ -833,13 +822,7 @@ struct LibraryView: View {
                 .allowsHitTesting(sizes.showsLabels == sidebar)
                 .transition(.identity)
             }
-            .frame(width: sizes.railWidth, alignment: .topLeading)
-            .clipped()
-            .background { SidebarBackground() }
-
-            Hairline(axis: .vertical)
-                .background(Surface.canvas)
-
+        } detail: {
             VStack(spacing: 0) {
                 topHeaderBar(leadingInset: headerLeading)
                 Hairline()
@@ -847,9 +830,6 @@ struct LibraryView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
             }
-            .frame(minWidth: 0, maxWidth: .infinity)
-            .background(Surface.canvas)
-            .clipped()
         }
         .overlay(alignment: .topLeading) { sidebarToggle.offset(x: toggleX) }
     }

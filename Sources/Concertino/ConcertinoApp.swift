@@ -141,6 +141,8 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.title = "Concertino"
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
+            window.isOpaque = true
+            window.backgroundColor = Surface.windowColor
             applyWindowStyle(window, fullScreen: false)
             window.acceptsMouseMovedEvents = true
             window.isReleasedWhenClosed = false
@@ -252,8 +254,6 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.toolbar = NSToolbar(identifier: "LibraryToolbar")
             window.titlebarSeparatorStyle = .none
         }
-        window.isOpaque = fullScreen
-        window.backgroundColor = fullScreen ? .windowBackgroundColor : .clear
         if store.isFullScreen != fullScreen { store.isFullScreen = fullScreen }
     }
 

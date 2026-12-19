@@ -17,6 +17,7 @@ import SystemConfiguration
             try? FileManager.default.removeItem(at: home)
         }
         try layout(defaults)
+        try windowSurfaces()
         try expect(NetworkTab.sections == [.proxy, .ip, .vps] &&
                    NetworkTab.profiles.section == .proxy && NetworkTab.rules.section == .proxy &&
                    NetworkTab.sections.allSatisfy { $0 == $0.section } &&
@@ -27,6 +28,50 @@ import SystemConfiguration
         try recoverPreferences(defaults)
         try foreground(defaults)
         try await vpn(home)
+    }
+
+    // The collapsed divider used to cross the native traffic lights at x = 54 pt.
+    // Render at a known scale so the test also catches a divider or card edge wider than one pixel.
+    private static func windowSurfaces() throws {
+        for scheme in [ColorScheme.light, .dark] {
+            let rail = DesignTokens.railCompactWidth
+            let sample = VStack(spacing: 0) {
+                LibraryPanes(railWidth: rail, headerHeight: 40) { Color.clear } detail: { Color.clear }
+                    .frame(height: 100)
+                SectionCard(padding: 0) { Color.clear.frame(height: 60) }
+                    .padding(10)
+                    .background(Surface.canvas)
+            }
+            .frame(width: 300)
+            .environment(\.colorScheme, scheme)
+            .environment(\.displayScale, 2)
+            let renderer = ImageRenderer(content: sample)
+            renderer.scale = 2
+            guard let image = renderer.cgImage else { throw AppCheckFailure("Missing library surface image") }
+            let bitmap = NSBitmapImageRep(cgImage: image)
+            func color(_ x: Int, _ y: Int) throws -> NSColor {
+                guard let rgb = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else {
+                    throw AppCheckFailure("Missing surface pixel")
+                }
+                return rgb
+            }
+            let x = Int(rail * 2)
+            let canvas = try color(20, 40)
+            try expect(canvas.alphaComponent == 1 && (scheme == .light ? canvas.redComponent > 0.99 : canvas.redComponent < 0.2),
+                       "The main window needs an opaque canvas matching the selected appearance")
+            try expect(try (x - 1...x + 1).allSatisfy { try color($0, 40) == canvas } &&
+                       color(x - 1, 130) == canvas && color(x + 1, 130) == canvas && color(x, 130) != canvas,
+                       "Use one title bar color and start the one-pixel sidebar divider below the controls")
+            let edge = try color(20, 280)
+            let inside = try color(21, 280)
+            try expect(try color(19, 280) == canvas && edge != inside && inside == color(280, 280),
+                       "Keep the card fill flat and its border one pixel wide, without an outside shadow")
+            if scheme == .light {
+                try expect(inside == canvas && abs(edge.redComponent - edge.greenComponent) < 0.01 &&
+                           abs(edge.blueComponent - edge.greenComponent) < 0.01,
+                           "White cards need a neutral outline without an accent wash")
+            }
+        }
     }
 
     private static func layout(_ defaults: UserDefaults) throws {

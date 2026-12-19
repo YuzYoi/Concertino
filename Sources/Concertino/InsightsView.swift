@@ -131,7 +131,7 @@ private struct WorkHistory: View {
     let readingReplies: Bool
 
     var body: some View {
-        SectionCard(padding: 20, castsShadow: false) {
+        SectionCard(padding: 20) {
             filters.padding(.bottom, 12)
             Hairline()
             if tab == .timeline {

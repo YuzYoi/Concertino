@@ -138,7 +138,7 @@ struct LiveLoopsCard: View {
         let available = projects.filter { $0.target != nil || activeCount == 0 }
         let singleProject = available.count == 1 ? available.first?.project.path : nil
         let hasDetails = available.count > 1 || !items.isEmpty
-        return SectionCard(accentTint: tint) {
+        return SectionCard {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     CardIcon(kind: .handoffs, color: tint)

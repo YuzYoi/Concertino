@@ -911,5 +911,7 @@
 "WhatsNew.ReadingPosition.detail" = "收起侧边栏后，会话列表能显示更长的标题，文字依然清晰。对话正文的换行和阅读位置保持不变。";
 "WhatsNew.SteadySidebar.title" = "更平稳的侧边栏";
 "WhatsNew.SteadySidebar.detail" = "收起或展开时，Concertino 标志固定在原位。收起后，设置和退出按钮都使用圆形悬停背景。";
-"WhatsNew.LibraryColors.title" = "浅色模式下的白色背景";
-"WhatsNew.LibraryColors.detail" = "侧边栏微微透出背后的颜色。浅色模式下，列表和对话区域改用白色背景。";
+"WhatsNew.UnifiedWindow.title" = "统一窗口底色";
+"WhatsNew.UnifiedWindow.detail" = "浅色模式下，侧边栏和内容区统一为白底。深浅两种模式下，分隔线都从窗口按钮下方开始。";
+"WhatsNew.FlatCards.title" = "更清晰的卡片边缘";
+"WhatsNew.FlatCards.detail" = "卡片和项目小块改用细灰线勾边，去掉彩色底光和投影，保留图表、图标和状态点的颜色。";

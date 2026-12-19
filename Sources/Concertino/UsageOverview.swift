@@ -138,7 +138,7 @@ struct UsageOverview: View {
         let today = entry?.today ?? WindowUsage(combining: [])
         let week = entry?.week ?? WindowUsage(combining: [])
 
-        return SectionCard(accentTint: tint) {
+        return SectionCard {
             VStack(alignment: .leading, spacing: 14) {
                 Button { store.select(.profile(agent), recordHistory: true) } label: {
                     HStack(spacing: 8) {
@@ -208,7 +208,7 @@ struct UsageOverview: View {
         let pairs = pairsExpanded ? allPairs : Array(allPairs.prefix(2))
         let hiddenCount = max(0, allPairs.count - pairs.count)
 
-        return SectionCard(accentTint: AppPalette.cobalt) {
+        return SectionCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     CardIcon(kind: .links, color: AppPalette.cobalt)
@@ -244,7 +244,7 @@ struct UsageOverview: View {
                                 }
                             }
                             .padding(.horizontal, 9).padding(.vertical, 6)
-                            .background(Surface.innerTile, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .background { CardSurface(nested: true) }
                             .contextMenu {
                                 Button(lang.text("Unlink session")) { store.unlink(pair.id) }
                             }
@@ -291,7 +291,7 @@ struct UsageOverview: View {
         let shown = projectsExpanded ? sortedProjects : Array(sortedProjects.prefix(previewLimit))
         let columns = min(max(1, shown.count), projectsExpanded && twoColumns ? 4 : 2)
         let rows = (shown.count + columns - 1) / columns
-        return SectionCard(accentTint: AppPalette.emerald) {
+        return SectionCard {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     CardIcon(kind: .projects, color: AppPalette.emerald)

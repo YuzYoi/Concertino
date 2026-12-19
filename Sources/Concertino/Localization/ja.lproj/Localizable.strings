@@ -911,5 +911,7 @@
 "WhatsNew.ReadingPosition.detail" = "サイドバーを閉じると、セッションのタイトルがより長く、鮮明に表示されます。会話の改行位置とスクロール位置は変わりません。";
 "WhatsNew.SteadySidebar.title" = "ロゴの位置を固定";
 "WhatsNew.SteadySidebar.detail" = "サイドバーを開閉しても、Concertino のロゴは動きません。閉じた状態で設定と終了のボタンにポインタを合わせると、どちらも背景が円形になります。";
-"WhatsNew.LibraryColors.title" = "ライトモードの背景を白に";
-"WhatsNew.LibraryColors.detail" = "サイドバーには背後の色がほのかに透けます。ライトモードでは一覧と会話の背景を白にしました。";
+"WhatsNew.UnifiedWindow.title" = "ウインドウの背景を統一";
+"WhatsNew.UnifiedWindow.detail" = "ライトモードではサイドバーと本文の背景を白に統一しました。どちらのモードでも区切り線はウインドウボタンの下から始まります。";
+"WhatsNew.FlatCards.title" = "カードの境界をくっきりと";
+"WhatsNew.FlatCards.detail" = "カードとプロジェクトのタイルを細いグレーの線で囲みました。グラフ、アイコン、状態を示す点には色を残しています。";

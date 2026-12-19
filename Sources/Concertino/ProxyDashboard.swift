@@ -82,8 +82,7 @@ struct ProxyDashboard: View {
     }
 
     private func connection(_ profile: ProxyProfile) -> some View {
-        SectionCard(padding: wide ? DesignTokens.cardPadding : 12,
-                    accentTint: proxy.running ? AppPalette.cobalt : nil) {
+        SectionCard(padding: wide ? DesignTokens.cardPadding : 12) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 12) {
                     if let quota = profile.quota, quota.fractionLeft != nil {
