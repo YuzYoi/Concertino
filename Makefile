@@ -67,9 +67,9 @@ $(APP_CHECK_DIR)/zstd.o: Sources/CZstd/Decoder.c Sources/CZstd/zstddeclib.inc So
 	mkdir -p $(APP_CHECK_DIR)
 	$(CC) -O2 -std=c17 -I Sources/CZstd/include -c Sources/CZstd/Decoder.c -o $@
 
-$(APP_CHECK_DIR)/ConcertinoAppChecks: $(APP_CHECK_DIR)/libConcertinoCore.a $(APP_CHECK_DIR)/zstd.o $(APP_CHECK_SOURCES) $(wildcard Tests/ConcertinoAppTests/*.swift) Sources/CTOML/tomlc17.c
+$(APP_CHECK_DIR)/ConcertinoAppChecks: $(APP_CHECK_DIR)/libConcertinoCore.a $(APP_CHECK_DIR)/zstd.o $(APP_CHECK_SOURCES) Scripts/RelaunchConcertino.swift $(wildcard Tests/ConcertinoAppTests/*.swift) Sources/CTOML/tomlc17.c
 	$(CC) -O2 -std=c17 -I Sources/CTOML/include -c Sources/CTOML/tomlc17.c -o $(APP_CHECK_DIR)/tomlc17.o
-	swiftc -parse-as-library -DCONCERTINO_PORTABLE_TEST $(APP_CHECK_FLAGS) -I $(APP_CHECK_DIR) $(APP_CHECK_SOURCES) Tests/ConcertinoAppTests/*.swift $(APP_CHECK_DIR)/libConcertinoCore.a $(APP_CHECK_DIR)/tomlc17.o $(APP_CHECK_DIR)/zstd.o -lsqlite3 -o $@
+	swiftc -parse-as-library -DCONCERTINO_PORTABLE_TEST $(APP_CHECK_FLAGS) -I $(APP_CHECK_DIR) $(APP_CHECK_SOURCES) Scripts/RelaunchConcertino.swift Tests/ConcertinoAppTests/*.swift $(APP_CHECK_DIR)/libConcertinoCore.a $(APP_CHECK_DIR)/tomlc17.o $(APP_CHECK_DIR)/zstd.o -lsqlite3 -o $@
 
 # Upgrade an active local development build without overwriting the running
 # app during compilation. The launcher also owns the temporary proxy.

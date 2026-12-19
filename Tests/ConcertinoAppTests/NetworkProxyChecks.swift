@@ -26,6 +26,10 @@ import Darwin
         try await settings(MihomoFiles(root: folder.appendingPathComponent("settings", isDirectory: true)))
         try handoff()
         try updateTransfer(MihomoFiles(root: folder.appendingPathComponent("relay", isDirectory: true)))
+        #if CONCERTINO_PORTABLE_TEST
+        try await updateReadiness()
+        try relayExitRecord(MihomoFiles(root: folder.appendingPathComponent("recovery", isDirectory: true)))
+        #endif
         try await latency()
         try tunnel(files)
         try await TunnelServiceChecks.run(files)
@@ -607,6 +611,111 @@ import Darwin
         try expect(writes == 1 && recovery.attempted && SystemProxy.matches(settings, port: relay.port),
                    "A timed-out return must keep the relay live without queuing more writes")
     }
+
+    #if CONCERTINO_PORTABLE_TEST
+    private static func relayExitRecord(_ files: MihomoFiles) throws {
+        let service = SystemProxy.Service(id: UUID().uuidString, interface: "test")
+        let library = ProxyLibrary()
+        let original = try SystemProxy.capture([:], service: service.id, enabled: true, port: library.port)
+        let bytes = try PropertyListEncoder().encode(original)
+        let saved = files.root.appendingPathComponent("original")
+        try files.write(bytes, to: saved)
+        let relay = UpdateRelay(port: 37100, owner: 42, receipt: bytes)
+        let active = SystemProxy.applying(to: [:], port: library.port)
+        let temporary = SystemProxy.applying(to: [:], port: relay.port)
+        let transfer = try SystemProxy.capture(active, service: service.id, enabled: true, port: relay.port)
+        let route = RelaunchConcertino.Route(service: service, library: library, relay: relay, transfer: transfer,
+                                             saved: saved, original: active)
+        func store(_ settings: [String: Any], serviceID: String = service.id) throws {
+            let record = try SystemProxy.capture(settings, service: serviceID, enabled: true, port: library.port)
+            try files.write(PropertyListEncoder().encode(record), to: files.receipt)
+        }
+        func repair() throws -> Bool {
+            try route.protectExitReceipt(in: files, verifyOwner: {})
+        }
+        try expect(try !repair(), "Never recreate a removed exit record")
+        try store(temporary)
+        try expect(try repair() && Data(contentsOf: files.receipt) == bytes && !repair(),
+                   "A re-enable during transfer must preserve the original inactive exit settings exactly once")
+        var partial = temporary
+        partial["SOCKSPort"] = 9999
+        for settings in [partial, SystemProxy.applying(to: [:], port: 7897), [:]] {
+            try store(settings)
+            let current = try Data(contentsOf: files.receipt)
+            try expect(try !repair() && Data(contentsOf: files.receipt) == current, "Do not touch an unrelated endpoint")
+        }
+        try store(temporary, serviceID: UUID().uuidString)
+        try expect(try !repair(), "Do not touch another service")
+        try store(temporary)
+        let pending = try Data(contentsOf: files.receipt)
+        do {
+            _ = try route.protectExitReceipt(in: files) { throw ProxyFailure.changed }
+            throw AppCheckFailure("Required a verified listener owner")
+        } catch ProxyFailure.changed {}
+        try expect(try Data(contentsOf: files.receipt) == pending, "A failed owner check changed the receipt")
+        do {
+            _ = try route.protectExitReceipt(in: files) { try store(partial) }
+            throw AppCheckFailure("Ignored a concurrent edit")
+        } catch ProxyFailure.changed {}
+        try expect(try !repair() && Data(contentsOf: files.receipt) != pending, "Lost a concurrent edit")
+        try store(temporary)
+        try files.write(pending, to: saved)
+        do {
+            _ = try repair()
+            throw AppCheckFailure("Accepted a replaced backup")
+        } catch ProxyFailure.changed {}
+        try expect(try Data(contentsOf: files.receipt) == pending, "A changed backup must never be restored")
+    }
+
+    // The development launcher is compiled by the Makefile, outside the app.
+    private static func updateReadiness() async throws {
+        var reads = 0, writes = 0
+        let handback = UpdateRelay.Handback()
+        try await RelaunchConcertino.waitForHealth(running: { true }) {
+            reads += 1
+            try expect(!handback.attempted, "Keep the relay until all readiness checks pass")
+            if reads <= 2 { throw ProxyFailure.start }
+            if reads == 3 { throw ProxyFailure.connectivity }
+        }
+        try handback.run(owner: 42) { writes += 1 }
+        try expect(reads == 4 && writes == 1, "Delayed selectors and a transient probe need one handback")
+
+        for failure in [ProxyFailure.changed, .port, .authorization, .restore, .connectivity] {
+            reads = 0
+            do {
+                try await RelaunchConcertino.waitForHealth(running: { true }) {
+                    reads += 1
+                    throw failure
+                }
+                throw AppCheckFailure("Accepted an unverified listener")
+            } catch let error as ProxyFailure {
+                try expect(error == failure && reads == (failure == .connectivity ? 2 : 1),
+                           "Only a transient network failure can repeat a completed health check")
+            }
+        }
+        var running = true
+        do {
+            try await RelaunchConcertino.waitForHealth(running: { running }) { running = false }
+            throw AppCheckFailure("Handed back to a terminated application")
+        } catch ProxyFailure.start {}
+        do {
+            try await RelaunchConcertino.waitForHealth(running: { true }, timeout: .zero) {
+                throw AppCheckFailure("Started a probe after the deadline")
+            }
+            throw AppCheckFailure("Ignored the launch deadline")
+        } catch ProxyFailure.start {}
+        let waiting = Task { @MainActor in
+            try await RelaunchConcertino.waitForHealth(running: { true }) {
+                throw AppCheckFailure("Probed after cancellation")
+            }
+        }
+        waiting.cancel()
+        do {
+            try await waiting.value
+            throw AppCheckFailure("Ignored cancellation")
+        } catch is CancellationError {}
+    }
+    #endif
 
     private static func tunnel(_ files: MihomoFiles) throws {
         let bridge = TunnelBridge(interface: "en0", device: "utun82", port: 17897,

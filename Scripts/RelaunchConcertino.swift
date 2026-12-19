@@ -40,7 +40,10 @@ private final class SystemRouteProbe: NSObject, URLSessionTaskDelegate, @uncheck
 
 /// Local development only. Run from the checkout, independently of both
 /// menu apps. No remote commands, login item or authorization dialog.
-@main @MainActor
+#if !CONCERTINO_PORTABLE_TEST
+@main
+#endif
+@MainActor
 struct RelaunchConcertino {
     static let files = MihomoFiles.shared
     static let bundleID = "io.github.idealstarry.concertino"
@@ -71,7 +74,13 @@ struct RelaunchConcertino {
         Task {
             do { try await run(install: args != ["--check"]); exit(0) }
             catch {
-                print("Update stopped:", (error as? ProxyFailure)?.message ?? "Local verification failed.")
+                // A probe can fail after the replacement has started. The core
+                // updater's “unchanged” message would be misleading here.
+                if case ProxyFailure.connectivity = error {
+                    print("Update stopped: Could not verify connectivity through the proxy.")
+                } else {
+                    print("Update stopped:", (error as? ProxyFailure)?.message ?? "Local verification failed.")
+                }
                 exit(1)
             }
         }
@@ -175,30 +184,66 @@ struct RelaunchConcertino {
     }
 
     static func health(_ library: ProxyLibrary, owner: pid_t) async throws {
-        guard let profile = library.current, let api = MihomoController.local(configured: files.socket),
-              ProxyBackground.listenerOwner(library.port) == owner,
-              library.additionalPort.map({ ProxyBackground.listenerOwner($0) == owner }) ?? true
-        else { throw ProxyFailure.port }
-        let state = try await api.state()
-        let groups = try await api.groups()
+        func checkOwner() throws {
+            guard try files.load() == library else { throw ProxyFailure.changed }
+            guard ProxyBackground.listenerOwner(library.port) == owner,
+                  library.additionalPort.map({ ProxyBackground.listenerOwner($0) == owner }) ?? true
+            else { throw ProxyFailure.port }
+        }
+        try checkOwner()
+        guard let profile = library.current else { throw ProxyFailure.missingProfile }
+        guard let api = MihomoController.local(configured: files.socket),
+              let state = try? await api.state(), let groups = try? await api.groups()
+        else { throw ProxyFailure.start }
         guard api.isCurrent, state.port == library.port, !state.allowLAN, state.tun?.enable != true,
-              state.mode == profile.mode.rawValue, groups.allSatisfy({ profile.selected[$0.name] == nil ||
-                profile.selected[$0.name] == $0.selected }),
-              try files.load() == library, await MihomoFiles.reachable(port: library.port)
-        else { throw ProxyFailure.connectivity }
+              state.mode == profile.mode.rawValue else { throw ProxyFailure.changed }
+        // Mihomo binds its ports before MihomoRuntime.ready has restored the
+        // user's selectors. Never test or hand back a different route.
+        guard groups.allSatisfy({ profile.selected[$0.name] == nil || profile.selected[$0.name] == $0.selected })
+        else { throw ProxyFailure.start }
+        let reachable = await MihomoFiles.reachable(port: library.port)
+        try Task.checkCancellation()
+        try checkOwner()
+        guard api.isCurrent else { throw ProxyFailure.changed }
+        guard reachable else {
+            print("The local listener is ready but its HTTP/SOCKS probe failed.")
+            throw ProxyFailure.connectivity
+        }
+    }
+
+    /// Retry only read-only checks. Launch, quit and system settings writes
+    /// stay outside this loop, even when the network is temporarily offline.
+    static func waitForHealth(running: () -> Bool, timeout: Duration = .seconds(15),
+                              check: () async throws -> Void) async throws {
+        let limit = ContinuousClock.now.advanced(by: timeout)
+        var lastFailure = ProxyFailure.start
+        var retriedNetwork = false
+        while running(), ContinuousClock.now < limit {
+            try Task.checkCancellation()
+            do {
+                try await check()
+                try Task.checkCancellation()
+                guard running() else { break }
+                return
+            } catch ProxyFailure.start {
+                lastFailure = .start
+                try await Task.sleep(for: .milliseconds(100))
+            } catch ProxyFailure.connectivity where !retriedNetwork {
+                lastFailure = .connectivity
+                retriedNetwork = true
+                try await Task.sleep(for: .seconds(1))
+            }
+        }
+        throw running() ? lastFailure : ProxyFailure.start
     }
 
     static func waitUntilServing(_ app: NSRunningApplication, library: ProxyLibrary) async throws {
-        let limit = ContinuousClock.now.advanced(by: .seconds(15))
-        while !app.isTerminated && ContinuousClock.now < limit {
-            if LocalProxyHandoff().listening(library.port),
-               library.additionalPort.map(LocalProxyHandoff().listening) ?? true {
-                try await health(library, owner: app.processIdentifier)
-                return
-            }
-            try await Task.sleep(for: .milliseconds(40))
+        let local = LocalProxyHandoff()
+        try await waitForHealth(running: { !app.isTerminated }) {
+            guard local.listening(library.port), library.additionalPort.map(local.listening) ?? true
+            else { throw ProxyFailure.start }
+            try await health(library, owner: app.processIdentifier)
         }
-        throw ProxyFailure.start
     }
 
     /// Hold a private local listener until the service has actually moved
@@ -237,6 +282,44 @@ struct RelaunchConcertino {
 
         func receipt() throws {
             try relay.restoreReceipt(files.receipt, backup: saved)
+        }
+
+        /// If the app is switched back on during a stalled handoff, it can
+        /// record the temporary listener as the proxy to restore on quit.
+        /// Only replace that exact snapshot, never a different client's edit.
+        func protectExitReceipt(in store: MihomoFiles, verifyOwner: () throws -> Void) throws -> Bool {
+            guard let current = try SystemProxy.receipt(store),
+                  current.port == library.port, current.service == service.id,
+                  let prior = try PropertyListSerialization.propertyList(from: current.previous,
+                        format: nil) as? [String: Any], SystemProxy.matches(prior, port: relay.port)
+            else { return false }
+            var temporary = original
+            for kind in SystemProxy.protocols { temporary[kind + "Port"] = relay.port }
+            let expected = try SystemProxy.capture(temporary, service: service.id, enabled: true, port: library.port)
+            let bytes = try Data(contentsOf: saved)
+            let old = try PropertyListDecoder().decode(SystemProxy.Receipt.self, from: bytes)
+            guard relay.port != library.port, current.sameSettings(as: expected),
+                  relay.receiptHash == MihomoFiles.digest(bytes), old.service == service.id,
+                  old.port == library.port, BackgroundProxyChange.eligible(old)
+            else { throw ProxyFailure.changed }
+            try verifyOwner()
+            guard try SystemProxy.receipt(store) == current else { throw ProxyFailure.changed }
+            // Swap, don't truncate. If a competing write won, put it back.
+            let other = store.root.appendingPathComponent("relaunch-" + UUID().uuidString + ".plist")
+            guard link(saved.path, other.path) == 0 else { throw ProxyFailure.save }
+            func exchange() throws {
+                guard renameatx_np(AT_FDCWD, other.path, AT_FDCWD, store.receipt.path, UInt32(RENAME_SWAP)) == 0
+                else { throw ProxyFailure.save }
+            }
+            try exchange()
+            guard let moved = try? Data(contentsOf: other),
+                  (try? PropertyListDecoder().decode(SystemProxy.Receipt.self, from: moved)) == current
+            else {
+                if try Data(contentsOf: store.receipt) == bytes { try exchange() }
+                throw ProxyFailure.changed
+            }
+            try fm.removeItem(at: other)
+            return true
         }
 
         func redirect() async throws {
@@ -336,16 +419,22 @@ struct RelaunchConcertino {
             try await route.returnService(to: app)
             print("Running build", next.build, "on original ports. Verified both protocols in", start.duration(to: .now))
         } catch {
+            // A timed-out system writer can still finish after its caller
+            // exits. Leave both listeners in place without a second request.
+            guard !route.handback.attempted, (error as? ProxyFailure) != .authorization else { throw error }
             print("Rechecking local service before recovery.")
-            guard !route.handback.attempted else { throw error }
             // A failed transfer is not a failed launch. Never kill a working
             // GUI or overwrite a concurrent edit simply to attempt rollback.
             if let app = apps().first, ProxyBackground.listenerOwner(route.library.port) == app.processIdentifier {
+                if let newApp {
+                    guard newApp.processIdentifier == app.processIdentifier else { throw ProxyFailure.changed }
+                    try verifyReplacement(newApp)
+                }
                 try await health(route.library, owner: app.processIdentifier)
                 try await route.returnService(to: app)
                 // A transient probe failure can clear on recheck. Only the
                 // exact replacement can turn that failure into a success.
-                if case ProxyFailure.connectivity = error, let newApp,
+                if let failure = error as? ProxyFailure, failure == .connectivity || failure == .start, let newApp,
                    newApp.processIdentifier == app.processIdentifier {
                     try verifyReplacement(newApp)
                     print("Running build", next.build, "on original ports. Both protocols verified on retry.")
@@ -457,7 +546,9 @@ struct RelaunchConcertino {
               library.canReclaim(record, settings: live, service: service.id),
               let port = (37100...37200).first(where: { $0 != library.port && $0 != library.additionalPort &&
                   MihomoRuntime.portFree($0) }) else { throw ProxyFailure.changed }
-        try await health(library, owner: old.processIdentifier)
+        try await waitForHealth(running: { !old.isTerminated }) {
+            try await health(library, owner: old.processIdentifier)
+        }
         let original = try local.read(service.id)
         guard original.commonPort == library.port else { throw ProxyFailure.changed }
         try await SystemRouteProbe.verify(port: library.port)
@@ -499,6 +590,29 @@ struct RelaunchConcertino {
                 // macOS, even if its command-line process has already exited.
                 while route.referenced { try? await Task.sleep(for: .seconds(3)) }
                 await route.drain()
+            }
+            if attempted {
+                do {
+                    if try route.protectExitReceipt(in: files, verifyOwner: {
+                        try route.confirm(library.port)
+                        guard let app = apps().first, apps().count == 1,
+                              app.bundleURL?.standardizedFileURL == installed.standardizedFileURL,
+                              app.isFinishedLaunching, !app.isTerminated,
+                              ProxyBackground.listenerOwner(port) == relay.owner,
+                              ProxyBackground.listenerOwner(library.port) == app.processIdentifier,
+                              [before, next].contains(try Package.read(installed))
+                        else { throw ProxyFailure.changed }
+                    }) {
+                        print("Restored the original exit record. No system proxy settings changed.")
+                    }
+                } catch {
+                    // Preserve only the original private receipt, not the
+                    // scratch profile, if a concurrent edit prevented repair.
+                    let backup = files.root.appendingPathComponent("relaunch-" + UUID().uuidString + ".plist")
+                    if link(scratch.receipt.path, backup.path) == 0 {
+                        print("Exit record changed. Kept a private backup for recovery.")
+                    }
+                }
             }
             await runtime.stop()
             throw error
