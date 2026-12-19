@@ -86,8 +86,8 @@ import SwiftUI
 
         try expect(Route.insights.sectionTitle == "Insights" && Route.profile(.codex).sectionTitle == "Usage"
                    && Route.overview.sectionTitle == "Overview", "Insights inherited the usage heading")
-        try expect(ProductInfo.menuPages == [.about, .changes, .licenses, .settings],
-                   "Private builds keep What’s New available without enabling app update checks")
+        try expect(ProductInfo.menuPages == [.about, .updates, .changes, .licenses, .settings],
+                   "Manual update checks coexist with offline release notes")
         try expect(ProductInfo.about.panelTitle == "About" && ProductInfo.about.rawValue == "About Concertino",
                    "The About panel and application menu have different labels")
         let day = ISO8601DateFormatter().date(from: "2026-12-13T00:00:00Z")!
@@ -121,11 +121,16 @@ import SwiftUI
         store.openSettings(.layout)
         store.openProductPage(.licenses)
         let request = store.updateRequest
+        store.updateChannel = .stable
+        try expect(UpdateChannel.load(defaults, checkout: true) == .stable && store.updateRequest == request,
+                   "Channel selection persists without fetching, switching branches or starting an update")
+        store.updateChannel = .beta
+        try expect(UpdateChannel.load(defaults, checkout: false) == .beta, "Keep the chosen Beta channel")
         store.openProductPage(.updates)
-        try expect(store.updateRequest == request && store.productPage == .licenses,
-                   "A stale command cannot start a private app update check")
+        try expect(store.updateRequest == request + 1 && store.productPage == .updates,
+                   "An explicit menu command starts exactly one check")
         store.openProductPage(.changes)
-        try expect(store.productPage == .changes && store.updateRequest == request,
+        try expect(store.productPage == .changes && store.updateRequest == request + 1,
                    "Opening What’s New reads the bundled notes without checking for updates")
         store.back()
         try expect(store.trail == savedTrail && store.productPage == nil && store.settingsTab == .layout,

@@ -77,7 +77,9 @@ $(LOCAL_RELAUNCH): $(APP_CHECK_DIR)/libConcertinoCore.a $(APP_CHECK_DIR)/zstd.o 
 	$(CC) -O2 -std=c17 -I Sources/CTOML/include -c Sources/CTOML/tomlc17.c -o $(APP_CHECK_DIR)/tomlc-relaunch.o
 	swiftc -j 4 -parse-as-library $(APP_CHECK_FLAGS) -I $(APP_CHECK_DIR) $(APP_CHECK_SOURCES) Scripts/RelaunchConcertino.swift $(APP_CHECK_DIR)/libConcertinoCore.a $(APP_CHECK_DIR)/tomlc-relaunch.o $(APP_CHECK_DIR)/zstd.o -lsqlite3 -o $@
 
-.PHONY: update-local
-update-local: $(LOCAL_RELAUNCH)
+.PHONY: prepare-local update-local
+prepare-local: $(LOCAL_RELAUNCH)
 	$(MAKE) app APP=.build/local-update/Concertino.app
+
+update-local: prepare-local
 	$(LOCAL_RELAUNCH) --install

@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import Foundation
+import Security
 import SystemConfiguration
 import ConcertinoCore
 
@@ -45,13 +46,22 @@ struct RelaunchConcertino {
     static let bundleID = "io.github.idealstarry.concertino"
     static let fm = FileManager.default
     static let root = URL(fileURLWithPath: fm.currentDirectoryPath, isDirectory: true)
-    static let installed = root.appendingPathComponent("build/Concertino.app")
+    static var installed = root.appendingPathComponent("build/Concertino.app")
+    static var requestingPID: pid_t?
     static let staged = root.appendingPathComponent(".build/local-update/Concertino.app")
 
     static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
         if MihomoRuntime.runWorker(args) { return }
-        guard args == ["--check"] || args == ["--install"] else { exit(64) }
+        if args.count == 3, args[0] == "--install-from-menu", let pid = pid_t(args[1]), pid > 1 {
+            let target = URL(fileURLWithPath: args[2]).standardizedFileURL
+            let build = target.deletingLastPathComponent()
+            guard target.lastPathComponent == "Concertino.app", build.lastPathComponent == "build",
+                  fm.fileExists(atPath: build.deletingLastPathComponent().appendingPathComponent(".git").path)
+            else { exit(64) }
+            installed = target
+            requestingPID = pid
+        } else if args != ["--check"] && args != ["--install"] { exit(64) }
         _ = umask(0o077)
         signal(SIGHUP, SIG_IGN)
         signal(SIGPIPE, SIG_IGN)
@@ -59,7 +69,7 @@ struct RelaunchConcertino {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         Task {
-            do { try await run(install: args == ["--install"]); exit(0) }
+            do { try await run(install: args != ["--check"]); exit(0) }
             catch {
                 print("Update stopped:", (error as? ProxyFailure)?.message ?? "Local verification failed.")
                 exit(1)
@@ -72,6 +82,20 @@ struct RelaunchConcertino {
         let build: Int
         let digest: String
         let info: Data
+        let team: String?
+
+        static func signingTeam(_ url: URL) throws -> String? {
+            var code: SecStaticCode?, info: CFDictionary?
+            guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
+                  SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+                  let fields = info as? [String: Any] else { throw ProxyFailure.invalid }
+            guard let team = fields[kSecCodeInfoTeamIdentifier as String] as? String else { return nil }
+            var rule: SecRequirement?
+            guard team.utf8.count == 10, let registration = TunnelRegistration(uid: getuid(), client: team),
+                  SecRequirementCreateWithString(registration.requirement as CFString, [], &rule) == errSecSuccess,
+                  SecStaticCodeCheckValidity(code, [], rule) == errSecSuccess else { throw ProxyFailure.invalid }
+            return team
+        }
         static func read(_ url: URL) throws -> Self {
             for directory in [url.deletingLastPathComponent(), url, url.appendingPathComponent("Contents")] {
                 var s = stat()
@@ -85,7 +109,8 @@ struct RelaunchConcertino {
                   let number = info["CFBundleVersion"] as? String, let build = Int(number),
                   info["ConcertinoReleaseDate"] is Date else { throw ProxyFailure.invalid }
             _ = try LocalProxyHandoff.run("/usr/bin/codesign", ["--verify", "--strict", "--deep", url.path])
-            return Self(build: build, digest: MihomoFiles.digest(try Data(contentsOf: executable)), info: data)
+            return Self(build: build, digest: MihomoFiles.digest(try Data(contentsOf: executable)), info: data,
+                        team: try signingTeam(url))
         }
     }
 
@@ -127,12 +152,12 @@ struct RelaunchConcertino {
         var result: NSRunningApplication?
         var failed = false
 
-        func open(_ url: URL, relay: UpdateRelay) async throws -> NSRunningApplication {
+        func open(_ url: URL, relay: UpdateRelay? = nil) async throws -> NSRunningApplication {
             let options = NSWorkspace.OpenConfiguration()
             options.activates = false
             options.addsToRecentItems = false
             options.createsNewApplicationInstance = true
-            options.environment = [UpdateRelay.key: relay.argument]
+            if let relay { options.environment = [UpdateRelay.key: relay.argument] }
             NSWorkspace.shared.openApplication(at: url, configuration: options) { app, error in
                 Task { @MainActor in
                     self.result = app
@@ -362,6 +387,43 @@ struct RelaunchConcertino {
         print("Prior build reopened on its original ports.")
     }
 
+    /// A user who has stopped Concertino's core can update without first
+    /// turning on the proxy. Never take this path for an active listener.
+    static func replaceIdle(old: NSRunningApplication, before: Package, next: Package,
+                            library: ProxyLibrary) async throws {
+        let local = LocalProxyHandoff()
+        guard !fm.fileExists(atPath: files.config.path),
+              !local.listening(library.port),
+              library.additionalPort.map({ !local.listening($0) }) ?? true,
+              let settings = SCDynamicStoreCopyProxies(nil) as? [String: Any],
+              let service = SystemProxy.primary() else { throw ProxyFailure.changed }
+        let saved = try local.read(service.id)
+        let live = LocalProxyHandoff.Snapshot(name: "", settings: settings)
+        for kind in SystemProxy.protocols {
+            for snapshot in [saved, live] {
+                if let p = snapshot.port(kind), p == library.port || p == library.additionalPort {
+                    throw ProxyFailure.changed
+                }
+            }
+        }
+        guard try Package.read(installed) == before, try Package.read(staged) == next,
+              try files.load() == library, try SystemProxy.receipt(files) == nil,
+              !fm.fileExists(atPath: files.config.path) else { throw ProxyFailure.changed }
+        try await quit(old, handback: UpdateRelay.Handback())
+        var exchanged = false
+        do {
+            try swap()
+            exchanged = true
+            _ = try await Launch().open(installed)
+        } catch {
+            if apps().isEmpty {
+                if exchanged { try swap() }
+                _ = try await Launch().open(installed)
+            }
+            throw error
+        }
+    }
+
     static func run(install: Bool) async throws {
         let local = LocalProxyHandoff()
         let before = try Package.read(installed), next = try Package.read(staged)
@@ -369,6 +431,11 @@ struct RelaunchConcertino {
         guard stat(staged.path, &source) == 0, stat(installed.path, &destination) == 0,
               source.st_dev == destination.st_dev, source.st_ino != destination.st_ino
         else { throw ProxyFailure.save }
+        // A console build must not silently replace an Apple-signed app with
+        // an ad hoc build. Menu installs always require a matching team.
+        guard (before.team == nil && requestingPID == nil) ||
+              (before.team != nil && before.team == next.team) else { throw ProxyFailure.invalid }
+        try files.prepare()
         let library = try files.load()
         let flag = files.root.appendingPathComponent("relaunch.lock")
         let fd = open(flag.path, O_WRONLY | O_CLOEXEC | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0o600)
@@ -379,7 +446,13 @@ struct RelaunchConcertino {
               !fm.fileExists(atPath: files.pending.path), !fm.fileExists(atPath: files.resume.path),
               try !fm.contentsOfDirectory(atPath: files.root.path).contains(where: { $0.hasPrefix("tun-") }),
               let old = apps().first, apps().count == 1, old.bundleURL?.standardizedFileURL == installed.standardizedFileURL,
-              old.isFinishedLaunching, let service = SystemProxy.primary(), let record = try SystemProxy.receipt(files),
+              requestingPID == nil || old.processIdentifier == requestingPID,
+              old.isFinishedLaunching else { throw ProxyFailure.changed }
+        if requestingPID != nil, try SystemProxy.receipt(files) == nil {
+            try await replaceIdle(old: old, before: before, next: next, library: library)
+            return
+        }
+        guard let service = SystemProxy.primary(), let record = try SystemProxy.receipt(files),
               let live = SCDynamicStoreCopyProxies(nil) as? [String: Any],
               library.canReclaim(record, settings: live, service: service.id),
               let port = (37100...37200).first(where: { $0 != library.port && $0 != library.additionalPort &&

@@ -800,6 +800,7 @@ struct LibraryView: View {
         .overlay {
             if let info = store.productPage {
                 ProductPanel(page: info, hasServers: !vps.servers.isEmpty)
+                    .environment(vps.network)
                     .transition(.opacity)
             }
         }

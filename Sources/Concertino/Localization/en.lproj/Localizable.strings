@@ -884,3 +884,26 @@
 "Show Network on Overview to check the exit IP." = "Show Network on Overview to check the exit IP.";
 "Section" = "Section";
 "Hidden" = "Hidden";
+
+"Update channel" = "Update channel";
+"Stable" = "Stable";
+"Beta" = "Beta";
+"Preparing update…" = "Preparing update…";
+"Version %@ is available" = "Version %@ is available";
+"Your build is newer than this channel." = "Your build is newer than this channel.";
+"Update paused" = "Update paused";
+"Install Beta updates from a local Concertino checkout." = "Install Beta updates from a local Concertino checkout.";
+"Turn off TUN before updating. Your system proxy can stay on." = "Turn off TUN before updating. Your system proxy can stay on.";
+"Wait for the network operation to finish." = "Wait for the network operation to finish.";
+"Enable proxy resumption on this network before updating." = "Enable proxy resumption on this network before updating.";
+"You can close this window. Concertino will restart after verification." = "You can close this window. Concertino will restart after verification.";
+"Build this version locally and verify the proxy before restarting." = "Build this version locally and verify the proxy before restarting.";
+"Sign in to GitHub CLI with an account that can read the Concertino repository." = "Sign in to GitHub CLI with an account that can read the Concertino repository.";
+"The selected build changed. Check again before installing." = "The selected build changed. Check again before installing.";
+"Check the Apple Development signing identity in Keychain Access." = "Check the Apple Development signing identity in Keychain Access.";
+"The new build could not be verified. The current version is still running." = "The new build could not be verified. The current version is still running.";
+"Check the active proxy and TUN settings before trying again." = "Check the active proxy and TUN settings before trying again.";
+"WhatsNew.UpdateChannels.title" = "Choose an update channel";
+"WhatsNew.UpdateChannels.detail" = "Choose Stable or Beta in Settings → General. Check for Updates follows official releases or the latest build on the alpha branch.";
+"WhatsNew.CheckedRestart.title" = "Proxy checks before restart";
+"WhatsNew.CheckedRestart.detail" = "Concertino verifies the new signature before restarting. When the system proxy is on, a temporary proxy must also pass its connection tests first.";

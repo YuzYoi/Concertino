@@ -12,15 +12,14 @@
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>63</string>
+    <key>CFBundleVersion</key><string>64</string>
     <key>ConcertinoPublicUpdates</key><false/>
     <key>ConcertinoReleaseNotes</key>
     <dict>
-        <key>0.1.0-alpha.63</key>
+        <key>0.1.0-alpha.64</key>
         <array>
-            <string>WhatsNew.ProxyHandoff</string>
-            <string>WhatsNew.ProxyMark</string>
-            <string>WhatsNew.LatencyHighlight</string>
+            <string>WhatsNew.UpdateChannels</string>
+            <string>WhatsNew.CheckedRestart</string>
         </array>
     </dict>
     <key>ConcertinoReleaseDate</key><date>2026-12-19T00:00:00Z</date>

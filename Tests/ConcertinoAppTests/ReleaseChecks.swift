@@ -4,43 +4,52 @@ import Foundation
 #endif
 
 func checkUpdates() throws {
-    let privatePages: [ProductInfo] = [.about, .changes, .licenses, .settings]
-    let publicPages: [ProductInfo] = [.about, .updates, .changes, .licenses, .settings]
+    let suite = "Concertino.UpdateChecks." + UUID().uuidString
+    let prefs = UserDefaults(suiteName: suite)!
+    defer { prefs.removePersistentDomain(forName: suite) }
+    try expect(UpdateChannel.load(prefs, checkout: true) == .beta &&
+               UpdateChannel.load(prefs, checkout: false) == .stable, "Source builds follow alpha by default")
+    prefs.set("stable", forKey: UpdateChannel.key)
+    try expect(UpdateChannel.load(prefs, checkout: true) == .stable, "Respect a saved Stable choice")
+    prefs.set("bogus", forKey: UpdateChannel.key)
+    try expect(UpdateChannel.load(prefs, checkout: true) == .beta, "Ignore corrupt channel names")
+    try expect(AppUpdate.validCommit(String(repeating: "a", count: 40)) &&
+               !AppUpdate.validCommit("alpha") && !AppUpdate.validCommit(String(repeating: "-", count: 40)),
+               "Only a pinned commit can start an installation")
     var info: [String: Any] = [
         "CFBundleShortVersionString": "0.1.0", "CFBundleVersion": "52",
         "ConcertinoReleaseNotes": ["0.1.0": ["Old"], "0.1.0-alpha.52": ["First", "Second"], "0.2.0": ["New"]]
     ]
     func release() -> AppRelease? { AppRelease(info: info) }
-    func pages() -> [ProductInfo] { ProductInfo.pages(for: release()) }
-    try expect(pages() == privatePages && release()?.label(in: .english) == "Version 0.1.0-alpha.52" &&
+    try expect(release()?.publicUpdates == false && release()?.label(in: .english) == "Version 0.1.0-alpha.52" &&
                release()?.notes.map(\.id) == ["First", "Second"], "Show ordered entries for this exact alpha offline")
     info["CFBundleVersion"] = "53"
     try expect(release()?.label(in: .english) == "Version 0.1.0-alpha.53" &&
                release()?.label(in: .simplifiedChinese) == "版本 0.1.0-alpha.53" &&
                release()?.label(in: .traditionalChinese) == "版本 0.1.0-alpha.53" &&
                release()?.label(in: .japanese) == "バージョン 0.1.0-alpha.53" &&
-               release()?.notes.isEmpty == true && pages() == privatePages,
+               release()?.notes.isEmpty == true && release()?.publicUpdates == false,
                "Increasing the build cannot reuse an older alpha’s notes or remove the menu")
     for value in ["0", "52.1", "-1", "052", ""] {
         info["CFBundleVersion"] = value
-        try expect(release() == nil && pages() == privatePages, "An invalid build must not enable updates")
+        try expect(release() == nil, "An invalid build must not enable updates")
     }
     info["CFBundleVersion"] = "53"
     info["ConcertinoPublicUpdates"] = true
-    try expect(pages() == privatePages && release()?.label(in: .english) == "Version 0.1.0-alpha.53",
+    try expect(release()?.publicUpdates == false && release()?.label(in: .english) == "Version 0.1.0-alpha.53",
                "Publishing the repository alone does not change the baseline")
     info["CFBundleShortVersionString"] = "0.2.0"
     info["ConcertinoPublicUpdates"] = false
-    try expect(pages() == privatePages, "A local version bump cannot enable public updates")
+    try expect(release()?.publicUpdates == false, "A local version bump cannot enable public updates")
     info["ConcertinoPublicUpdates"] = true
-    try expect(pages() == publicPages && release()?.label(in: .english) == "Version 0.2.0" &&
+    try expect(release()?.publicUpdates == true && release()?.label(in: .english) == "Version 0.2.0" &&
                release()?.notes.map(\.id) == ["New"],
                "Show only this public version’s notes")
     info["CFBundleShortVersionString"] = "0.2.1"
     info["ConcertinoReleaseNotes"] = ["0.2.1": ["", " A ", "A", "B", "   "]]
     try expect(release()?.notes.map(\.id) == ["A", "B"], "Avoid duplicate rows and empty note keys")
     info["ConcertinoReleaseNotes"] = ["0.2.1": "Unstructured text"]
-    try expect(pages() == publicPages && release()?.notes.isEmpty == true, "Keep the entry even without notes")
+    try expect(release()?.publicUpdates == true && release()?.notes.isEmpty == true, "Keep the entry even without notes")
 
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()

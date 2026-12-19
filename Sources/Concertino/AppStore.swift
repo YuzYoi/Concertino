@@ -141,6 +141,13 @@ final class AppStore: ObservableObject {
     @Published private(set) var productPage: ProductInfo?
     private(set) var proxySettings: ProxySettingsDraft?
     private(set) var updateRequest = 0
+    @Published var updateChannel: UpdateChannel {
+        didSet {
+            defaults.set(updateChannel.rawValue, forKey: UpdateChannel.key)
+            if installation?.status != .preparing { installation = nil }
+        }
+    }
+    @Published private(set) var installation: AppUpdate?
     var contentVisible: Bool { libraryVisible && productPage == nil }
     @Published var settingsTab: SettingsTab = .general
     let appActivity: AppActivityMonitor
@@ -199,6 +206,7 @@ final class AppStore: ObservableObject {
     init(defaults: UserDefaults = SessionLinks.preferences, localIndex: LocalIndex? = nil) {
         self.defaults = defaults
         networkJournal = NetworkJournal(defaults: defaults)
+        updateChannel = UpdateChannel.load(defaults)
         workspace = WorkspacePreferences.load(from: defaults)
         appActivity = AppActivityMonitor(defaults: defaults)
         linkPreferences = SessionLinkPreferences(defaults: defaults)
@@ -234,8 +242,19 @@ final class AppStore: ObservableObject {
         guard ProductInfo.menuPages.contains(page) else { return }
         finishProxySettings { [weak self] in
             guard let self else { return }
-            if page == .updates { updateRequest += 1 }
+            if page == .updates {
+                if installation?.status != .preparing { installation = nil }
+                updateRequest += 1
+            }
             productPage = page
+        }
+    }
+
+    func installUpdate(_ update: AppUpdate) {
+        guard update.status == .available, let commit = update.commit, installation == nil else { return }
+        installation = AppUpdate(status: .preparing, version: update.version)
+        Task { [channel = updateChannel] in
+            installation = await AppUpdate.install(channel, commit: commit)
         }
     }
 

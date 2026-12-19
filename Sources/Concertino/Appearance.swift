@@ -106,6 +106,24 @@ struct SettingsView: View {
                     .accessibilityLabel(lang.text("Language"))
                     .accessibilityValue(store.language.name)
                 }
+                HStack {
+                    Text(lang.text("Update channel"))
+                    Spacer()
+                    Menu {
+                        Picker(lang.text("Update channel"), selection: $store.updateChannel) {
+                            ForEach(UpdateChannel.allCases, id: \.self) { channel in
+                                Text(lang.text(channel.title)).tag(channel)
+                            }
+                        }.labelsHidden().pickerStyle(.inline)
+                    } label: {
+                        SettingsMenuLabel(title: lang.text(store.updateChannel.title),
+                                          width: SettingsMenuLabel.languageWidth, height: 30)
+                    }
+                    .menuStyle(.button).buttonStyle(InlineActionStyle(appearance: .tinted, inset: 0)).menuIndicator(.hidden)
+                    .accessibilityLabel(lang.text("Update channel"))
+                    .accessibilityValue(lang.text(store.updateChannel.title))
+                    .disabled(store.installation?.status == .preparing)
+                }
             }
             if !store.detectedAgents.isEmpty {
                 Hairline()

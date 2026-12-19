@@ -135,7 +135,11 @@ The local app follows `alpha`. Run `git config --local core.hooksPath .githooks`
 
 When the owner requests a release, open a pull request from `alpha` to `main`. GitHub runs the same checks on macOS for that pull request. Review the changes and wait for the latest checks to pass before merging and refreshing the private **v0.1.0** release. Both branches remain available.
 
-**About** and **What’s New** show the same version in every package, such as `Version 0.1.0-alpha.54`. The last number increases with each build. The Git tag stays at `0.1.0`. **What’s New** lists each change with a short description and works offline. App update checks become available after public distribution begins and the version advances beyond 0.1.0. You can check for supported Mihomo updates separately in **Mihomo settings**.
+**About** and **What’s New** show the same version in every package, such as `Version 0.1.0-alpha.54`. The last number increases with each build. The Git tag stays at `0.1.0`. **What’s New** lists each change with a short description and works offline.
+
+Choose **Settings → General → Update channel**. Local builds in this checkout default to **Beta**, which tracks the `alpha` branch. **Stable** follows the latest published GitHub release and its tagged commit. Changing channels only saves your preference. Choose **Concertino → Check for Updates** to compare builds, including builds with the same version tag. A newer local build stays installed. Private checks use GitHub CLI signed in to an account with access to this repository. Public update checks stay disabled until public distribution starts above 0.1.0. Check for supported Mihomo updates separately in **Mihomo settings**.
+
+In the signed local checkout, **Update and restart** builds the exact commit you checked in a temporary directory. It requires the command line build tools and the installed app’s Apple Development identity. It leaves your working files and Git branches untouched. With the system proxy on, enable automatic startup and proxy resumption for this network. Turn off TUN before installing. The menu uses the same verified handoff as `make update-local`. With the core stopped and no active proxy to transfer, it can restart without changing network settings.
 
 For local builds, set the optional environment variable `CONCERTINO_SIGN_IDENTITY` to an existing Apple code signing identity to keep a consistent identity across builds. Without a certificate, development builds use ad hoc signatures and macOS may request file access again after an update.
 

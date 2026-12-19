@@ -39,8 +39,14 @@ Check what would become visible before changing repository visibility.
 - Keep the GitHub release title `v0.1.0`. Describe the current features only.
   Omit changelogs and build numbers. Keep the DMG and source in sync with
   `main`. Track development builds locally and in the Git history.
-- Always keep What’s New in the application menu. It uses bundled notes.
-  Leave app update checks disabled while private.
+- Always keep What’s New and Check for Updates in the application menu.
+  Use bundled notes. While private, check only on explicit request using
+  the user's authenticated GitHub CLI. Local source builds default to Beta
+  (the alpha branch). Stable tracks the latest published release tag.
+  Check the numeric build even when tags match. Never downgrade on a
+  channel change. Install only the requested commit after verification.
+  Keep an existing Apple signing team across local builds. Never pass a
+  personal signing identity to CI or store credentials in this repo.
   Enable `ConcertinoPublicUpdates` only after the repository is public
   and the version increases beyond `0.1.0`.
   Mihomo's verified core updates remain independent.

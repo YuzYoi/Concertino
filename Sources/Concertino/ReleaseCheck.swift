@@ -5,7 +5,7 @@ import Foundation
 struct AppRelease {
     static let current = AppRelease(info: Bundle.main.infoDictionary ?? [:])
     let version: String
-    let canCheckForUpdates: Bool
+    let publicUpdates: Bool
     let notes: [Note]
 
     func label(in language: AppLanguage) -> String { language.text("Version %@", version) }
@@ -19,9 +19,9 @@ struct AppRelease {
     init?(info: [String: Any]) {
         guard let base = info["CFBundleShortVersionString"] as? String,
               !base.hasPrefix("v"), let parts = ReleaseCheck.components(base) else { return nil }
-        canCheckForUpdates = info["ConcertinoPublicUpdates"] as? Bool == true &&
+        publicUpdates = info["ConcertinoPublicUpdates"] as? Bool == true &&
             [0, 1, 0].lexicographicallyPrecedes(parts)
-        if canCheckForUpdates {
+        if publicUpdates {
             version = base
         } else {
             guard let build = info["CFBundleVersion"] as? String,
@@ -78,7 +78,7 @@ enum ReleaseCheck: Equatable {
     }
 
     static func checkApp() async -> Self {
-        guard let release = AppRelease.current, release.canCheckForUpdates else { return .noPublicRelease }
+        guard let release = AppRelease.current, release.publicUpdates else { return .noPublicRelease }
         return await check(version: release.version, at: endpoint)
     }
 

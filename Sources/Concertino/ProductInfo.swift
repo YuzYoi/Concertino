@@ -8,13 +8,7 @@ enum ProductInfo: String {
     case settings = "Settings"
     case mihomo = "Mihomo settings"
 
-    static let menuPages = pages(for: AppRelease.current)
-
-    static func pages(for release: AppRelease?) -> [Self] {
-        var pages: [Self] = [.about]
-        if release?.canCheckForUpdates == true { pages.append(.updates) }
-        return pages + [.changes, .licenses, .settings]
-    }
+    static let menuPages: [Self] = [.about, .updates, .changes, .licenses, .settings]
 
     var panelTitle: String { self == .about ? "About" : rawValue }
 
@@ -41,7 +35,7 @@ struct ProductPanel: View {
     private var idealWidth: CGFloat {
         switch page {
         case .about: 334
-        case .updates: 276
+        case .updates: 388
         case .changes: 468
         case .settings: 476
         case .mihomo: 438
@@ -53,19 +47,17 @@ struct ProductPanel: View {
         GeometryReader { bounds in
             let width = max(0, min(idealWidth, bounds.size.width - 48))
             let limit = max(0, bounds.size.height - (page == .settings ? 36 : 56))
-            let shape = RoundedRectangle(cornerRadius: page == .updates ? 26 : 18, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
             ZStack {
                 Color.black.opacity(scheme == .dark ? 0.40 : 0.17)
                     .onTapGesture(perform: store.closeProductPage)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 14) {
-                    if page != .updates {
-                        HStack {
-                            Text(lang.text(page.panelTitle)).font(AppTypography.dialogTitle)
-                                .accessibilityAddTraits(.isHeader)
-                            Spacer()
-                            closeButton
-                        }
+                    HStack {
+                        Text(lang.text(page.panelTitle)).font(AppTypography.dialogTitle)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        closeButton
                     }
                     if page == .mihomo, let preferences = store.proxySettings {
                         ProxySettingsView(draft: preferences)
@@ -77,7 +69,7 @@ struct ProductPanel: View {
                             .id(page)
                     }
                 }
-                .padding(page == .updates ? 16 : 22)
+                .padding(22)
                 .frame(width: width, height: panelHeight(limit: limit), alignment: .topLeading)
                 .background(Surface.paper, in: shape)
                 .clipShape(shape)
@@ -161,94 +153,112 @@ private struct ProductInfoView: View {
 private struct UpdateDialog: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.openURL) private var openURL
+    @Environment(NetworkProxy.self) private var network
     @EnvironmentObject private var store: AppStore
     let version: String?
-    @ViewState private var result: ReleaseCheck?
+    @ViewState private var check: AppUpdate?
+
+    private var result: AppUpdate? { store.installation ?? check }
+    private var busy: Bool { result == nil || result?.status == .preparing }
+    private var offer: Bool { result?.status == .available }
+    private var local: Bool { result?.commit != nil && AppUpdate.isCheckout }
+    private var blocked: String? {
+        guard offer else { return nil }
+        guard local else { return store.updateChannel == .beta ? "Install Beta updates from a local Concertino checkout." : nil }
+        if network.tunEnabled { return "Turn off TUN before updating. Your system proxy can stay on." }
+        if network.locked || network.preparingUpdate { return "Wait for the network operation to finish." }
+        if network.active && !(network.running && network.systemMatches && network.ownsSystemProxy &&
+                               network.library.startOnLaunch && network.library.resumeService != nil) {
+            return "Enable proxy resumption on this network before updating."
+        }
+        return nil
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().interpolation(.high)
-                    .frame(width: 64, height: 64).accessibilityHidden(true)
-                    .padding(.bottom, 4)
+                    .frame(width: 44, height: 44).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Concertino").font(AppTypography.sectionTitle)
+                    if let version { Text(verbatim: lang.text("Version %@", version)).foregroundStyle(.secondary) }
+                }
+                Spacer(minLength: 4)
+                Text(lang.text(store.updateChannel.title)).foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
-                    if result == nil { ProgressView().controlSize(.small) }
-                    Text(lang.text(title)).font(.headline).accessibilityAddTraits(.isHeader)
+                    if busy { ProgressView().controlSize(.small) }
+                    Text(verbatim: title).font(AppTypography.sectionTitle)
                 }
-                Text(verbatim: detail).lineSpacing(1)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 6)
-
-            VStack(spacing: 6) {
-                Button(action: performAction) {
-                    Text(lang.text(actionLabel))
-                        .font(.body.weight(result == nil ? .regular : .medium))
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(InlineActionStyle(appearance: result == nil ? .tinted : .primary, inset: 10))
-                .accentColor(.blue)
-                .keyboardShortcut(result == nil ? .cancelAction : .defaultAction)
-                if offersAction {
-                    Button(lang.text("Cancel"), action: store.closeProductPage)
-                        .buttonStyle(InlineActionStyle()).keyboardShortcut(.cancelAction)
+                if let detail {
+                    Text(lang.text(detail)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .frame(maxWidth: .infinity)
-        }
-        .background {
-            if result != nil && !offersAction {
-                Button("", action: store.closeProductPage).keyboardShortcut(.cancelAction).hidden()
+            .accessibilityElement(children: .combine)
+            if !busy {
+                HStack {
+                    Spacer()
+                    Button(lang.text(button), action: performAction)
+                        .buttonStyle(InlineActionStyle(appearance: .primary, inset: 12))
+                        .keyboardShortcut(.defaultAction)
+                }
             }
         }
-        .task(id: result == nil) {
-            guard result == nil else { return }
-            let status = await ReleaseCheck.checkApp()
-            if !Task.isCancelled { result = status }
+        .task(id: store.updateChannel) {
+            guard store.installation == nil else { return }
+            check = nil
+            let value = await AppUpdate.check(store.updateChannel)
+            if !Task.isCancelled { check = value }
         }
     }
 
     private var title: String {
-        switch result {
-        case .none: "Checking…"
-        case .available: "Update available"
-        case .current: "You’re up to date!"
-        case .noPublicRelease: "No public updates available"
-        case .rateLimited, .failed: "Couldn’t check for updates"
+        switch result?.status {
+        case nil: lang.text("Checking…")
+        case .preparing: lang.text("Preparing update…")
+        case .available: lang.text("Version %@ is available", result?.version ?? "")
+        case .current: lang.text("You’re up to date!")
+        case .ahead: lang.text("Your build is newer than this channel.")
+        case .noPublicRelease: lang.text("No public updates available")
+        case .changed, .signing, .buildFailed, .stopped: lang.text("Update paused")
+        case .rateLimited, .failed, .needsLogin: lang.text("Couldn’t check for updates")
         }
     }
 
-    private var detail: String {
-        switch result {
-        case .available(let version): return "Concertino v\(version)"
-        case .rateLimited: return lang.text("GitHub rate limit reached. Try again later.")
-        case .failed: return lang.text("Try again in a moment.")
-        case .none, .current, .noPublicRelease:
-            return version.map { "Concertino v\($0)" } ?? ""
+    private var detail: String? {
+        if let blocked { return blocked }
+        switch result?.status {
+        case .preparing: return "You can close this window. Concertino will restart after verification."
+        case .available: return local ? "Build this version locally and verify the proxy before restarting." : nil
+        case .needsLogin: return "Sign in to GitHub CLI with an account that can read the Concertino repository."
+        case .rateLimited: return "GitHub rate limit reached. Try again later."
+        case .changed: return "The selected build changed. Check again before installing."
+        case .signing: return "Check the Apple Development signing identity in Keychain Access."
+        case .buildFailed: return "The new build could not be verified. The current version is still running."
+        case .stopped: return "Check the active proxy and TUN settings before trying again."
+        case .failed: return "Try again in a moment."
+        default: return nil
         }
     }
 
-    private var offersAction: Bool {
-        if case .available = result { return true }
-        return result == .failed
-    }
-
-    private var actionLabel: String {
-        switch result {
-        case .none: "Cancel"
-        case .available: "View release"
-        case .failed: "Retry"
-        default: "OK"
+    private var button: String {
+        if offer && blocked == nil { return local ? "Update and restart" : "View release" }
+        switch result?.status {
+        case .failed, .needsLogin, .changed, .stopped, .buildFailed, .signing: return "Retry"
+        default: return "OK"
         }
     }
 
     private func performAction() {
-        switch result {
-        case .available:
+        guard let result else { return }
+        if offer && blocked == nil {
+            if local { store.installUpdate(result) }
+            else { openURL(ReleaseCheck.page) }
+        } else if button == "Retry" {
+            store.openProductPage(.updates)
+        } else {
             store.closeProductPage()
-            openURL(ReleaseCheck.page)
-        case .failed: result = nil
-        default: store.closeProductPage()
         }
     }
 }
