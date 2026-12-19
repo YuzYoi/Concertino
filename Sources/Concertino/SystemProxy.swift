@@ -139,7 +139,8 @@ struct SystemProxy {
                   let prior = try? PropertyListDecoder().decode(Receipt.self, from: saved),
                   prior.sameSettings(as: record) else { return false }
         }
-        guard BackgroundProxyChange.eligible(record), ProxyBackground.connect() else { return false }
+        guard BackgroundProxyChange.eligible(record), ProxyBackground.Item.proxy.status == .enabled else { return false }
+        guard ProxyBackground.connect() else { throw ProxyFailure.authorization }
         guard primary() == service, try receipt(files) == nil else { throw ProxyFailure.changed }
         try files.write(PropertyListEncoder().encode(record), to: files.receipt)
         switch ProxyBackground.request(.enable, record: record) {
@@ -160,7 +161,7 @@ struct SystemProxy {
             guard primary() == service, let latest = try? LocalProxyHandoff().read(service.id),
                   try capture(latest.settings, service: service.id, enabled: true, port: port).sameSettings(as: record)
             else { throw ProxyFailure.changed }
-            return false
+            throw ProxyFailure.authorization
         case .uncertain:
             throw ProxyFailure.restore
         }
@@ -236,13 +237,14 @@ struct SystemProxy {
                 return
             }
             if files.root.standardizedFileURL == MihomoFiles.shared.root.standardizedFileURL,
-               BackgroundProxyChange.eligible(record), ProxyBackground.connect() {
+               BackgroundProxyChange.eligible(record), ProxyBackground.Item.proxy.status == .enabled {
+                // Never turn an agent timeout into an interactive request on quit.
+                guard ProxyBackground.connect() else { throw ProxyFailure.restore }
                 switch ProxyBackground.request(.disable, record: record) {
                 case .success:
                     try remove(record, from: files)
                     return
-                case .unavailable: break
-                case .changed, .uncertain: throw ProxyFailure.restore
+                case .unavailable, .changed, .uncertain: throw ProxyFailure.restore
                 }
             }
             try transaction(record.service) { proto, config in

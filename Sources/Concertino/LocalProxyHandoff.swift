@@ -27,6 +27,15 @@ struct LocalProxyHandoff {
     var primary: () -> String? = { SystemProxy.primary()?.id }
     var listening: (Int) -> Bool = isListening
 
+    /// During an update the old app can quit without a settings transaction
+    /// only once both the stored service and the live route have moved.
+    func hasMoved(from receipt: SystemProxy.Receipt, live: [String: Any]) -> Bool {
+        guard receipt.standby == nil, receipt.localPort == nil, primary() == receipt.service,
+              let port = try? read(receipt.service).commonPort, port != receipt.port,
+              SystemProxy.matches(live, port: port), listening(port) else { return false }
+        return true
+    }
+
     private static func isListening(_ port: Int) -> Bool {
         guard (1024...65535).contains(port) else { return false }
         let fd = socket(AF_INET, SOCK_STREAM, 0)

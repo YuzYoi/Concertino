@@ -99,7 +99,6 @@ import ConcertinoCore
         do {
             ownsSystemProxy = FileManager.default.fileExists(atPath: files.receipt.path)
             library = try files.load()
-            if ownsSystemProxy { failure = .restore }
         } catch { damaged = true; failure = .damaged }
     }
 
@@ -124,7 +123,12 @@ import ConcertinoCore
            let live = SCDynamicStoreCopyProxies(nil) as? [String: Any],
            library.canReclaim(record, settings: live, service: SystemProxy.primary()?.id, relay: relay),
            MihomoRuntime.portFree(library.port) { return start() }
-        guard shouldLaunch else { return nil }
+        guard shouldLaunch else {
+            // An existing receipt is expected on a relay launch. Report a
+            // problem only after attempting to reclaim the saved listener.
+            if ownsSystemProxy && !damaged { failure = .restore }
+            return nil
+        }
         if let service = library.resumeService, FileManager.default.fileExists(atPath: files.resume.path) {
             return perform {
                 try await self.startIfNeeded()
@@ -183,8 +187,12 @@ import ConcertinoCore
         }
         let port = library.port
         guard record?.standby == nil, port == record?.port, api?.isCurrent == true else { systemMatches = false; return }
-        systemMatches = ownsSystemProxy && running && record?.service == SystemProxy.primary()?.id &&
+        let matches = ownsSystemProxy && running && record?.service == SystemProxy.primary()?.id &&
             SystemProxy.matches(current, port: port)
+        // A failed attempt to switch *off* can still have a working proxy.
+        // Only clear a stale warning on an actual return to our live route.
+        if matches && !systemMatches && failure == .restore && bridge == nil { failure = nil }
+        systemMatches = matches
     }
 
     private func interruptDiagnostics() {

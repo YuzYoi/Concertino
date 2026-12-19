@@ -69,12 +69,10 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let agentCheck = Task.detached(priority: .utility) { await ProxyBackground.checkForUpdate() }
         vps.network.launchIfRequested(agentCheck: agentCheck, relay: UpdateRelay.fromLaunch())
         appearanceObserver = store.$appearance.removeDuplicates().sink { NSApp.appearance = $0.native }
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         status = item
-        item.button?.image = ScoreMark.menuBarImage
         item.button?.imagePosition = .imageOnly
-        item.button?.toolTip = "Concertino"
-        item.button?.setAccessibilityLabel("Concertino")
+        observeProxyStatus()
         usageMenu = UsageMenu(store: store, network: vps.network, canNavigate: { [weak self] in
             self?.libraryWindow?.attachedSheet == nil
         }) { [weak self] in self?.openLibrary() }
@@ -83,6 +81,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
         languageObserver = store.$language.removeDuplicates().sink { [weak self] language in
             self?.installMenus(language)
+            if let self { updateStatusDescription(.current(vps.network), language: language) }
         }
         let center = NotificationCenter.default
         calendarObserver = center.publisher(for: .NSCalendarDayChanged)
@@ -102,6 +101,22 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             pendingOpenURL = nil
             handleOpenURL(url)
         }
+    }
+
+    private func observeProxyStatus() {
+        let access = withObservationTracking {
+            MenuProxyAccess.current(vps.network)
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeProxyStatus() }
+        }
+        status?.button?.image = ScoreMark.shared.menuBarImage(badge: access.badge)
+        updateStatusDescription(access, language: store.language)
+    }
+
+    private func updateStatusDescription(_ access: MenuProxyAccess, language: AppLanguage) {
+        let title = "Concertino · " + language.text(access.summary.title)
+        status?.button?.toolTip = title
+        status?.button?.setAccessibilityLabel(title)
     }
 
     private func scheduleMenu() {

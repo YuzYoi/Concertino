@@ -25,6 +25,7 @@ import Darwin
         try existingPort(MihomoFiles(root: folder.appendingPathComponent("port-test", isDirectory: true)))
         try await settings(MihomoFiles(root: folder.appendingPathComponent("settings", isDirectory: true)))
         try handoff()
+        try updateTransfer(MihomoFiles(root: folder.appendingPathComponent("relay", isDirectory: true)))
         try await latency()
         try tunnel(files)
         try await TunnelServiceChecks.run(files)
@@ -525,10 +526,86 @@ import Darwin
         current = old
         try local.transfer(receipt, restoring: false)
         try expect(SystemProxy.matches(current, port: receipt.port), "Local handoff changes all three ports")
+        let original = try SystemProxy.capture([:], service: service, enabled: true, port: 7897)
+        let relay = current
+        try expect(local.hasMoved(from: original, live: relay) &&
+                   !local.hasMoved(from: original, live: old) &&
+                   !local.hasMoved(from: receipt, live: relay),
+                   "Skip authorization only for a completed transfer away from the old listener")
+        listener = false
+        try expect(!local.hasMoved(from: original, live: relay), "A dead relay cannot take over")
+        listener = true
+        service = "another"
+        try expect(!local.hasMoved(from: original, live: relay), "Do not retire another network's receipt")
+        service = original.service
+        for kind in SystemProxy.protocols {
+            var partial = relay
+            partial[kind + "Port"] = original.port
+            current = partial
+            try expect(!local.hasMoved(from: original, live: relay), "Stored \(kind) still uses the old listener")
+            current = relay
+            try expect(!local.hasMoved(from: original, live: partial), "Live \(kind) still uses the old listener")
+        }
         current["SOCKSPort"] = 9999
         try local.transfer(receipt, restoring: true)
         try expect(current["SOCKSPort"] as? Int == 9999 && current["HTTPPort"] as? Int == 7897 &&
             current["HTTPSPort"] as? Int == 7897, "Local restore preserves other clients' edits")
+    }
+
+    private static func updateTransfer(_ files: MihomoFiles) throws {
+        let record = try SystemProxy.capture([:], service: "test", enabled: true, port: 17897)
+        let original = SystemProxy.applying(to: [:], port: record.port)
+        let bytes = try PropertyListEncoder().encode(record)
+        let relay = UpdateRelay(port: 37100, owner: 123, receipt: bytes)
+        let active = SystemProxy.applying(to: [:], port: relay.port)
+        let backup = files.root.appendingPathComponent("backup")
+        try files.write(bytes, to: backup)
+        try files.write(bytes, to: files.receipt)
+        var writes = 0
+        var settings = active
+        let local = LocalProxyHandoff(read: { _ in .init(name: "test", settings: settings) },
+            change: { _, _, _, _ in writes += 1; throw ProxyFailure.authorization },
+            primary: { record.service }, listening: { $0 == relay.port || $0 == record.port })
+        func hold(owner: pid_t = 123) throws {
+            try relay.holdReceipt(files.receipt, backup: backup, live: active, local: local, listener: { _ in owner })
+        }
+        let proxy = NetworkProxy(files: files, script: files.root, advisor: RouteAdvisor()) { _ in }
+        try expect(proxy.failure == nil && proxy.ownsSystemProxy, "A launch receipt alone is not a restore failure")
+        try expect(proxy.launchIfRequested() == nil && proxy.failure == .restore, "Report a real unclaimed receipt")
+        settings = original
+        do { try hold(); throw AppCheckFailure("Do not release before the service moves") } catch ProxyFailure.changed {}
+        settings = active
+        do { try hold(owner: 456); throw AppCheckFailure("Reject another relay owner") } catch ProxyFailure.changed {}
+        try expect(try Data(contentsOf: files.receipt) == bytes, "Failed preflight retains recovery data")
+        try hold()
+        try expect(try SystemProxy.receipt(files) == nil, "The outgoing app has no proxy changes left to make")
+        try SystemProxy.restore(files)
+        // A cancelled or delayed quit must recover exactly the same receipt.
+        try relay.restoreReceipt(files.receipt, backup: backup)
+        try relay.restoreReceipt(files.receipt, backup: backup)
+        try expect(try Data(contentsOf: files.receipt) == bytes && writes == 0, "Quit recovery uses no network writes")
+        let changed = Data("another owner".utf8)
+        try files.write(changed, to: files.receipt)
+        do {
+            try relay.restoreReceipt(files.receipt, backup: backup)
+            throw AppCheckFailure("Replaced a newer receipt")
+        } catch ProxyFailure.changed {}
+        try expect(try Data(contentsOf: files.receipt) == changed, "Concurrent changes must survive")
+        var transfer = try SystemProxy.capture(original, service: "test", enabled: true, port: relay.port)
+        transfer.localPort = record.port
+        let recovery = UpdateRelay.Handback()
+        recovery.requestedQuit(of: 41)
+        do {
+            try recovery.run(owner: 41) { writes += 1 }
+            throw AppCheckFailure("An app awaiting termination cannot take back the route")
+        } catch ProxyFailure.restore {}
+        try expect(!recovery.attempted && writes == 0, "A slow quit leaves the relay and recovery attempt intact")
+        for _ in 0..<50 {
+            do { try recovery.run(owner: 42) { try local.transfer(transfer, restoring: true) } }
+            catch ProxyFailure.authorization {} catch ProxyFailure.restore {}
+        }
+        try expect(writes == 1 && recovery.attempted && SystemProxy.matches(settings, port: relay.port),
+                   "A timed-out return must keep the relay live without queuing more writes")
     }
 
     private static func tunnel(_ files: MihomoFiles) throws {
@@ -640,8 +717,13 @@ import Darwin
         ]
         let reserved = Set(AppAppearance.allCases.map(\.symbol) + ["power"])
         var normalSymbols = Set<String>()
+        let plain = ScoreMark.shared.menuBarImage(badge: nil)
         for (system, tun, selection, offAction, systemAction) in states {
             let status = Access(system: system, tun: tun)
+            let expectedBadge: ScoreMark.Badge? = tun ? .tun : selection.contains(.system) ? .system : nil
+            try expect(status.badge == expectedBadge, "The status mark shows T for both routes and S for system alone")
+            let icon = ScoreMark.shared.menuBarImage(badge: status.badge)
+            try expect(icon.isTemplate && icon.size == plain.size, "Proxy changes preserve status item size and tint")
             try expect(Access.Control.allCases.filter(status.selected) == selection &&
                        status.action(.off) == offAction && status.action(.system) == systemAction &&
                        status.action(.tun) == (tun ? .disableTUN : .enableTUN),

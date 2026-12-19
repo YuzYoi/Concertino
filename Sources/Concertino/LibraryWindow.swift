@@ -478,8 +478,8 @@ struct LibraryView: View {
         .frame(width: toggleWidth, height: headerHeight)
     }
 
-    private func sidebarMark(_ image: NSImage) -> some View {
-        Image(nsImage: image)
+    private var sidebarMark: some View {
+        Image(nsImage: ScoreMark.sidebarImage)
             .renderingMode(.template)
             .foregroundStyle(.primary)
             .allowsHitTesting(false)
@@ -494,7 +494,7 @@ struct LibraryView: View {
 
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
-                sidebarMark(ScoreMark.sidebarImage)
+                sidebarMark
                 Text("Concertino").font(.system(size: 16, weight: .medium))
             }
             .padding(.horizontal, 17)
@@ -604,7 +604,7 @@ struct LibraryView: View {
         return VStack(spacing: 4) {
             ScrollView(.vertical) {
                 VStack(spacing: 4) {
-                    sidebarMark(ScoreMark.menuBarImage).frame(width: 36, height: 32)
+                    sidebarMark.frame(width: 36, height: 32)
                     RailIconButton(icon: .symbol(UsageOverview.symbol),
                                    label: lang.text("Overview"),
                                    badgeColor: showActiveHandoff ? .green : nil,

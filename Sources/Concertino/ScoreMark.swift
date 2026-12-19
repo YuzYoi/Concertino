@@ -18,8 +18,7 @@ struct ScoreMark {
 
         var viewport: CGRect {
             switch self {
-            case .sidebar: CGRect(x: 16, y: 3, width: 64, height: 74)
-            case .menuBar: CGRect(x: 14, y: 1, width: 68, height: 78)
+            case .sidebar, .menuBar: CGRect(x: 16, y: 3, width: 64, height: 74)
             // The static pair has a different optical center than the full orbit.
             case .appIcon: CGRect(x: -2, y: -4, width: 88, height: 88)
             }
@@ -126,10 +125,7 @@ struct ScoreMark {
     func draw(in rect: CGRect, context: CGContext, ink: CGColor, placement: Placement = .sidebar, time: TimeInterval = 0) {
         context.saveGState()
         defer { context.restoreGState() }
-        if placement == .menuBar {
-            drawStatusGlyph(in: rect, context: context, ink: ink)
-            return
-        }
+        let compact = placement == .menuBar
         var canvas = rect
         if placement == .appIcon {
             let side = min(rect.width, rect.height)
@@ -156,11 +152,11 @@ struct ScoreMark {
         context.setLineJoin(.round)
         context.beginTransparencyLayer(auxiliaryInfo: nil)
         for v in voices where v.opacity > 0 {
-            context.setAlpha(0.34 * v.opacity)
-            context.setLineWidth(2)
+            context.setAlpha((compact ? 0.54 : 0.34) * v.opacity)
+            context.setLineWidth(compact ? 3.6 : 2)
             Self.trail(in: context, angle: v.angle, from: 1.55, to: 1.16)
-            context.setAlpha(0.55 * v.opacity)
-            context.setLineWidth(2.2)
+            context.setAlpha((compact ? 0.75 : 0.55) * v.opacity)
+            context.setLineWidth(compact ? 3.8 : 2.2)
             Self.trail(in: context, angle: v.angle, from: 0.99, to: 0.55)
         }
         // Cut a small clearance in the trails around each note, including its fading silhouette.
@@ -173,34 +169,61 @@ struct ScoreMark {
         }
         context.endTransparencyLayer()
         for v in voices where v.opacity > 0 {
-            context.setAlpha(v.opacity)
+            context.setAlpha(compact ? sqrt(v.opacity) : v.opacity)
+            if compact { context.setLineWidth(0.38 / fit) }
             context.addPath(v.path)
-            context.fillPath()
+            context.drawPath(using: compact ? .fillStroke : .fill)
         }
     }
 
-    // The small monochrome template needs stronger stems and no orbital trails.
-    // Fit the ink, not the animated canvas, to the system status item.
-    private func drawStatusGlyph(in rect: CGRect, context: CGContext, ink: CGColor) {
-        let front = voice(0, time: 0).path
-        let back = voice(1, time: 0).path
-        let bounds = front.boundingBoxOfPath.union(back.boundingBoxOfPath)
-        let fit = min((rect.width - 2) / bounds.width, (rect.height - 2) / bounds.height)
-        guard fit > 0 else { return }
-        context.translateBy(x: rect.midX, y: rect.midY)
-        context.scaleBy(x: fit, y: -fit)
-        context.translateBy(x: -bounds.midX, y: -bounds.midY)
-        context.setLineJoin(.round)
-        context.setLineWidth(0.55 / fit)
-        context.setFillColor(ink)
-        context.setStrokeColor(ink)
-        context.addPath(back)
-        context.drawPath(using: .fillStroke)
-        context.addPath(front)
-        context.drawPath(using: .fillStroke)
+    enum Badge: String {
+        case system = "S", tun = "T"
+
+        fileprivate var outline: CGPath? {
+            let font = NSFont.systemFont(ofSize: 8, weight: .bold) as CTFont
+            var character = rawValue.utf16.first!, glyph = CGGlyph()
+            guard CTFontGetGlyphsForCharacters(font, &character, &glyph, 1) else { return nil }
+            return CTFontCreatePathForGlyph(font, glyph, nil)
+        }
     }
 
-    @MainActor static let menuBarImage = shared.image(size: NSSize(width: 18, height: 18), placement: .menuBar)
+    // Keep the status item a constant width. Knock out the letter and a
+    // narrow clearance so AppKit can tint the entire template in either theme.
+    func menuBarImage(badge: Badge?) -> NSImage {
+        let letter = badge?.outline
+        let image = NSImage(size: NSSize(width: 24, height: 18), flipped: false) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            let ink = CGColor(gray: 0, alpha: 1)
+            context.saveGState()
+            defer { context.restoreGState() }
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+            defer { context.endTransparencyLayer() }
+            let center = letter == nil ? rect.midX + 1.5 : rect.minX + 8.75
+            let mark = CGRect(x: center - 10, y: rect.midY - 10, width: 20, height: 20)
+            draw(in: mark, context: context, ink: ink, placement: .menuBar)
+            if let letter {
+                let box = CGRect(x: rect.maxX - 10, y: rect.minY, width: 10, height: 9)
+                let shape = CGPath(roundedRect: box, cornerWidth: 2.5, cornerHeight: 2.5, transform: nil)
+                context.setBlendMode(.clear)
+                context.setLineWidth(2)
+                context.addPath(shape)
+                context.strokePath()
+                context.setBlendMode(.normal)
+                context.setFillColor(ink)
+                context.addPath(shape)
+                context.fillPath()
+                let bounds = letter.boundingBoxOfPath
+                context.translateBy(x: box.midX - bounds.midX, y: box.midY - bounds.midY)
+                context.setBlendMode(.clear)
+                context.addPath(letter)
+                context.fillPath()
+            }
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
     @MainActor static let sidebarImage = shared.image(size: NSSize(width: 26, height: 26), placement: .sidebar)
 
     private func image(size: NSSize, placement: Placement) -> NSImage {

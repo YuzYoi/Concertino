@@ -82,6 +82,16 @@ struct MenuProxyAccess: Equatable {
     let system: System
     let tun: Bool
 
+    @MainActor static func current(_ proxy: NetworkProxy) -> Self {
+        let system: System = proxy.systemMatches ? .on : proxy.ownsSystemProxy ? .restore : .off
+        return Self(system: system, tun: proxy.tunEnabled)
+    }
+
+    var badge: ScoreMark.Badge? {
+        if tun { return .tun }
+        return system == .on ? .system : nil
+    }
+
     func selected(_ control: Control) -> Bool {
         switch control {
         case .off: system == .off && !tun
@@ -279,8 +289,7 @@ struct MenuNetworkCard: View {
     }
 
     private var access: MenuProxyAccess {
-        let system: MenuProxyAccess.System = proxy.systemMatches ? .on : proxy.ownsSystemProxy ? .restore : .off
-        return MenuProxyAccess(system: system, tun: proxy.tunEnabled)
+        .current(proxy)
     }
 
     private var switches: some View {
@@ -339,6 +348,18 @@ struct MenuNetworkCard: View {
             .accessibilityLabel(lang.text(key)).help(lang.text(key))
     }
 
+    private func latencyButton<Label: View>(action: @escaping () -> Void, @ViewBuilder label: () -> Label) -> some View {
+        Button(action: action) {
+            label()
+                .padding(.horizontal, 8)
+                .frame(minWidth: 42, minHeight: MenuQuotaGroup.rowHeight)
+        }
+        // The label already has space on both sides. Keep the highlight inside
+        // the same trailing edge as the mode picker and proxy control.
+        .buttonStyle(TextActionStyle(labelInset: 6))
+        .fixedSize()
+    }
+
     private func nodeField(_ group: ProxyGroup) -> some View {
         let choice = proxy.choice(group)
         let name = lang.proxyLabel(choice)
@@ -359,20 +380,17 @@ struct MenuNetworkCard: View {
             Spacer(minLength: 8)
 
             if proxy.testing, proxy.testCount > 1 {
-                Button { proxy.cancelTests() } label: {
+                latencyButton(action: { proxy.cancelTests() }) {
                     HStack(spacing: 3) {
                         Text(verbatim: "\(proxy.testCount - proxy.pendingTests.count)/\(proxy.testCount)").monospacedDigit()
                         Image(systemName: "xmark.circle")
                     }
                     .font(.system(size: 11)).foregroundStyle(.secondary)
-                    .padding(.trailing, 8)
-                    .frame(minHeight: MenuQuotaGroup.rowHeight).contentShape(Rectangle())
                 }
-                .fixedSize()
                 .help(lang.text("Cancel")).accessibilityHint(lang.text("Cancel"))
             } else if let node = proxy.measuredNode(for: choice) {
                 let pending = proxy.pendingTests.contains(node)
-                Button { proxy.testNodes(only: node) } label: {
+                latencyButton(action: { proxy.testNodes(only: node) }) {
                     HStack(spacing: 4) {
                         if pending { ProgressView().controlSize(.mini) }
                         if let result = proxy.delays[node] {
@@ -381,11 +399,7 @@ struct MenuNetworkCard: View {
                             Image(systemName: "waveform.path.ecg").foregroundStyle(.secondary)
                         }
                     }
-                    .frame(minWidth: 34, minHeight: MenuQuotaGroup.rowHeight, alignment: .trailing)
-                    .padding(.trailing, 8)
-                    .contentShape(Rectangle())
                 }
-                .fixedSize()
                 .disabled(!proxy.canTestNodes)
                 .help(lang.text(pending ? "Testing…" : "Test latency"))
                 .accessibilityLabel(lang.text(pending ? "Testing…" : "Test latency"))

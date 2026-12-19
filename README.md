@@ -84,6 +84,8 @@ Use your installation path if it differs. Trust **Check Concertino session links
 
 Open **Network** below Insights. It opens on **Proxy**, with **IP** and **VPS** alongside it. Select **Profiles** or **Rules** in the current profile card for details.
 
+The menu bar icon shows **S** for the system proxy alone and **T** whenever TUN is active, including when both are on. With both off, it shows the plain Concertino mark.
+
 - The profile card shows the remaining subscription allowance and percentage when the provider reports them. **Profiles** shows usage, total allowance and expiration when available. For a subscription, **Refresh usage** reads the provider’s usage header without changing nodes, rules or the scheduled profile update. If no usable report is available, the previous figures keep their original timestamp. To refresh nodes and rules as well, use **Update subscription** in **Profiles**.
 - In **Profiles**, choose **+** to add an HTTPS subscription or import a local Clash YAML file. The importer reads inline nodes and rules and skips external scripts. It rejects external providers. Addresses and credentials stay in private files under the current user’s Application Support directory. Select **Edit** to set the refresh interval while Mihomo is running or keep local rules on refresh.
 - With a profile configured, Concertino starts its own [Mihomo core](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.35) by default. The default listener is `127.0.0.1:17897`. Starting the core alone leaves system routing unchanged. In **Proxy**, choose Rule, Global or Direct and select a policy group and node. **Restart core** in **Mihomo settings** keeps these choices. If the worker unexpectedly exits with TUN off, Concertino can retry locally once per minute while the configuration and proxy ownership still match.
@@ -138,6 +140,8 @@ When the owner requests a release, open a pull request from `alpha` to `main`. G
 For local builds, set the optional environment variable `CONCERTINO_SIGN_IDENTITY` to an existing Apple code signing identity to keep a consistent identity across builds. Without a certificate, development builds use ad hoc signatures and macOS may request file access again after an update.
 
 For a running development copy in `build/Concertino.app`, use `make update-local` from this checkout. This command requires a newer local build, Concertino’s active system proxy on the saved network, automatic core startup, and TUN off. A separate local process verifies a temporary loopback proxy before asking the old app to quit. It opens the new app immediately on exit and checks HTTP and SOCKS before returning the network service to the original port. If startup fails, it attempts to reopen the previous build. Existing connections and apps with a fixed proxy port may need to reconnect.
+
+Before asking the old app to quit, the updater checks all three protocols and verifies that a fresh HTTPS request uses the temporary port through macOS. It holds the original proxy receipt during quit and restores it before launching the new app. If returning to the original port fails, the updater keeps the temporary listener available while macOS still references it and stops writing network settings. Local updates leave TUN authorization alone.
 
 ## License
 

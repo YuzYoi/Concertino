@@ -4,6 +4,39 @@ import Foundation
 import SystemConfiguration
 import ConcertinoCore
 
+/// Direct HTTP and SOCKS probes check the listener. A separate request with
+/// no proxy override checks which endpoint a new macOS client actually uses.
+private final class SystemRouteProbe: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var port: Int?
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        guard metrics.transactionMetrics.count == 1, let hop = metrics.transactionMetrics.first,
+              hop.isProxyConnection, hop.remoteAddress == "127.0.0.1" || hop.remoteAddress == "::1"
+        else { return }
+        lock.withLock { port = hop.remotePort }
+    }
+
+    static func verify(port: Int) async throws {
+        for host in ["www.gstatic.com", "cp.cloudflare.com"] {
+            try Task.checkCancellation()
+            let config = URLSessionConfiguration.ephemeral
+            config.urlCache = nil
+            config.httpCookieStorage = nil
+            config.urlCredentialStorage = nil
+            config.timeoutIntervalForResource = 6
+            let probe = SystemRouteProbe()
+            let client = URLSession(configuration: config, delegate: probe, delegateQueue: nil)
+            defer { client.invalidateAndCancel() }
+            let url = URL(string: "https://\(host)/generate_204")!
+            if let (_, response) = try? await client.data(from: url),
+               (response as? HTTPURLResponse)?.statusCode == 204,
+               probe.lock.withLock({ probe.port == port }) { return }
+        }
+        throw ProxyFailure.connectivity
+    }
+}
+
 /// Local development only. Run from the checkout, independently of both
 /// menu apps. No remote commands, login item or authorization dialog.
 @main @MainActor
@@ -70,7 +103,7 @@ struct RelaunchConcertino {
 
     /// Subscribe before requesting quit. AppKit can lag behind the process
     /// exit event. No polling of an NSRunningApplication cache gates launch.
-    static func quit(_ old: NSRunningApplication) async throws {
+    static func quit(_ old: NSRunningApplication, handback: UpdateRelay.Handback) async throws {
         let queue = kqueue()
         guard queue >= 0 else { throw ProxyFailure.start }
         defer { close(queue) }
@@ -78,6 +111,7 @@ struct RelaunchConcertino {
                            flags: UInt16(EV_ADD | EV_ONESHOT), fflags: UInt32(NOTE_EXIT), data: 0, udata: nil)
         guard kevent(queue, &event, 1, nil, 0, nil) == 0, !old.isTerminated, old.terminate()
         else { throw ProxyFailure.changed }
+        handback.requestedQuit(of: old.processIdentifier)
         let end = ContinuousClock.now.advanced(by: .seconds(18))
         var timeout = timespec()
         repeat {
@@ -152,6 +186,7 @@ struct RelaunchConcertino {
         let saved: URL
         let original: [String: Any]
         let local = LocalProxyHandoff()
+        let handback = UpdateRelay.Handback()
 
         func confirm(_ port: Int) throws {
             guard SystemProxy.primary() == service, try local.read(service.id).commonPort == port,
@@ -167,11 +202,16 @@ struct RelaunchConcertino {
             throw ProxyFailure.changed
         }
 
+        func holdForQuit() throws {
+            try confirm(relay.port)
+            guard let live = SCDynamicStoreCopyProxies(nil) as? [String: Any],
+                  try !fm.contentsOfDirectory(atPath: files.root.path).contains(where: { $0.hasPrefix("tun-") })
+            else { throw ProxyFailure.changed }
+            try relay.holdReceipt(files.receipt, backup: saved, live: live, local: local)
+        }
+
         func receipt() throws {
-            // A normal quit can remove the old receipt. Reinstall exactly
-            // those bytes, without clobbering another client's changes.
-            if link(saved.path, files.receipt.path) < 0 && errno != EEXIST { throw ProxyFailure.save }
-            guard try Data(contentsOf: files.receipt) == Data(contentsOf: saved) else { throw ProxyFailure.changed }
+            try relay.restoreReceipt(files.receipt, backup: saved)
         }
 
         func redirect() async throws {
@@ -184,13 +224,15 @@ struct RelaunchConcertino {
             try await waitFor(relay.port)
             guard ProxyBackground.listenerOwner(relay.port) == getpid(),
                   await MihomoFiles.reachable(port: relay.port) else { throw ProxyFailure.connectivity }
+            try await SystemRouteProbe.verify(port: relay.port)
+            try confirm(relay.port)
         }
 
         func returnService(to app: NSRunningApplication) async throws {
             guard !app.isTerminated, SystemProxy.primary() == service,
                   ProxyBackground.listenerOwner(library.port) == app.processIdentifier else { throw ProxyFailure.changed }
             try receipt()
-            try local.transfer(transfer, restoring: true)
+            try handback.run(owner: app.processIdentifier) { try local.transfer(transfer, restoring: true) }
             try await waitFor(library.port)
             guard NSDictionary(dictionary: try local.read(service.id).settings).isEqual(to: original)
             else { throw ProxyFailure.changed }
@@ -216,7 +258,7 @@ struct RelaunchConcertino {
 
         var referenced: Bool {
             guard let snapshot = try? local.read(service.id) else { return true }
-            let live = SCDynamicStoreCopyProxies(nil) as? [String: Any] ?? [:]
+            guard let live = SCDynamicStoreCopyProxies(nil) as? [String: Any] else { return true }
             let current = LocalProxyHandoff.Snapshot(name: "", settings: live)
             return SystemProxy.protocols.contains { snapshot.port($0) == relay.port || current.port($0) == relay.port }
         }
@@ -241,7 +283,20 @@ struct RelaunchConcertino {
                   try Package.read(staged) == next, try Package.read(installed) == before,
                   try files.load() == route.library else { throw ProxyFailure.changed }
             let start = ContinuousClock.now
-            try await quit(old)
+            try route.holdForQuit()
+            do { try await quit(old, handback: route.handback) }
+            catch {
+                // A timed-out .terminateLater may still complete. Do not
+                // point the system back at an app that is about to exit.
+                if route.handback.quitting == originalPID {
+                    print("Quit not confirmed. Keeping the relay active without further quit or settings requests.")
+                    while !old.isTerminated && route.referenced {
+                        try await Task.sleep(for: .seconds(1))
+                    }
+                }
+                try route.receipt()
+                throw error
+            }
             let exited = ContinuousClock.now
             // No remote call, network probe or Launch Services lookup between
             // exit and dispatching the launch of the already verified binary.
@@ -257,6 +312,7 @@ struct RelaunchConcertino {
             print("Running build", next.build, "on original ports. Verified both protocols in", start.duration(to: .now))
         } catch {
             print("Rechecking local service before recovery.")
+            guard !route.handback.attempted else { throw error }
             // A failed transfer is not a failed launch. Never kill a working
             // GUI or overwrite a concurrent edit simply to attempt rollback.
             if let app = apps().first, ProxyBackground.listenerOwner(route.library.port) == app.processIdentifier {
@@ -271,7 +327,12 @@ struct RelaunchConcertino {
                     return
                 }
             } else if route.referenced {
-                if let newApp, !newApp.isTerminated { try await quit(newApp) }
+                if let newApp, !newApp.isTerminated {
+                    try route.holdForQuit()
+                    do { try await quit(newApp, handback: route.handback) }
+                    catch { try route.receipt(); throw error }
+                    try route.receipt()
+                }
                 guard apps().isEmpty, try files.load() == route.library else { throw ProxyFailure.changed }
                 if exchanged {
                     guard try Package.read(installed) == next, try Package.read(staged) == before else { throw ProxyFailure.changed }
@@ -326,6 +387,7 @@ struct RelaunchConcertino {
         try await health(library, owner: old.processIdentifier)
         let original = try local.read(service.id)
         guard original.commonPort == library.port else { throw ProxyFailure.changed }
+        try await SystemRouteProbe.verify(port: library.port)
         let bytes = try Data(contentsOf: files.receipt)
         guard try PropertyListDecoder().decode(SystemProxy.Receipt.self, from: bytes) == record else {
             throw ProxyFailure.changed
@@ -359,14 +421,11 @@ struct RelaunchConcertino {
             }
         } catch {
             if attempted && route.referenced {
-                print("The service still needs the local relay. Keeping it online until the route is restored.")
-                while route.referenced {
-                    if let app = apps().first, ProxyBackground.listenerOwner(library.port) == app.processIdentifier,
-                       (try? await health(library, owner: app.processIdentifier)) != nil {
-                        try? await route.returnService(to: app)
-                    }
-                    try await Task.sleep(for: .seconds(2))
-                }
+                print("Keeping the proxy online on port", relay.port, "while it is referenced. No further settings writes.")
+                // Observe only. A timed-out writer may still be waiting for
+                // macOS, even if its command-line process has already exited.
+                while route.referenced { try? await Task.sleep(for: .seconds(3)) }
+                await route.drain()
             }
             await runtime.stop()
             throw error
