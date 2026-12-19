@@ -337,6 +337,8 @@
 "Token breakdown unavailable" = "無可用的 Token 分類明細";
 "Window ended" = "週期已結束";
 "Updated %@" = "更新於 %@";
+"Usage updated %@" = "用量更新於 %@";
+"Profile updated %@" = "設定檔更新於 %@";
 "Last recorded %@" = "上次記錄於 %@";
 "Live" = "傳輸中";
 "Testing…" = "測速中…";
@@ -514,6 +516,8 @@
 "Consistently faster" = "候選線路持續較快";
 "Could not confirm the active route. Check your proxy client." = "無法確認目前線路，請在代理用戶端查看。";
 "Could not confirm the gain. Original route is active." = "重測未確認改善，目前仍使用原線路。";
+"Test complete. Verifying the exit IP…" = "測試完成，正在核對出口 IP…";
+"The test could not be matched to this exit. Run it again on the current connection." = "測試結果與目前的出口無法比對。請在目前的網路下重新測試。";
 "Could not measure idle response time." = "未測得閒置時的回應時間。";
 "DNS" = "DNS";
 "DNS failed" = "DNS 解析失敗";
@@ -884,6 +888,18 @@
 "WhatsNew.CompareNodes.detail" = "在「設定 → 網路」選擇測試網站，之後在代理頁面按一下「比較節點」即可。";
 "WhatsNew.LoadPriority.title" = "優先執行手動測試";
 "WhatsNew.LoadPriority.detail" = "檢查 IP 時也能啟動負載測試。測試結束或取消後，背景檢查會繼續。";
+"WhatsNew.UsageSync.title" = "訂閱用量同步";
+"WhatsNew.UsageSync.detail" = "重新整理時切到「設定檔」也能查看進度。訂閱資訊不完整時，保留上次有效的剩餘流量和時間。";
+"WhatsNew.FasterSearch.title" = "搜尋與重新整理更順暢";
+"WhatsNew.FasterSearch.detail" = "篩選大量規則或搜尋對話時仍可繼續輸入。重新整理較長的 Antigravity 對話時，會沿用未變更的摘要。";
+"WhatsNew.ReadingPosition.title" = "保留閱讀位置";
+"WhatsNew.ReadingPosition.detail" = "閱讀較早的訊息時，收到新回覆後會保留捲動位置與已選取的文字。";
+"WhatsNew.LoadReport.title" = "負載報告與出口相符";
+"WhatsNew.LoadReport.detail" = "切換網路後，只有確認出口位址與測試時一致，才會顯示對應的負載報告。";
+"WhatsNew.CardEdges.title" = "卡片底色更一致";
+"WhatsNew.CardEdges.detail" = "專案與應用程式流量沿用外層卡片底色，以細框線區分內容。";
+"WhatsNew.UpdateRecovery.title" = "更新與復原";
+"WhatsNew.UpdateRecovery.detail" = "更新中斷時，會先等網路程序結束再嘗試還原舊版。若 TUN 輔助程式的程式碼和簽署憑證未變，會沿用原簽章。";
 "Allow in Login Items & Extensions" = "前往「登入項目與延伸功能」允許";
 "Check Concertino in Login Items & Extensions." = "請在「登入項目與延伸功能」中檢查 Concertino。";
 "Resume proxy on this network" = "恢復此網路的系統代理";
@@ -925,8 +941,6 @@
 "WhatsNew.UpdateChannels.detail" = "在「設定 → 一般」選擇穩定版或測試版。開啟「檢查更新」即可查看正式發佈或 alpha 分支的最新版本。";
 "WhatsNew.CheckedRestart.title" = "更新時保持代理連線";
 "WhatsNew.CheckedRestart.detail" = "本機更新會先驗證簽章。系統代理開啟時，備用代理通過連線測試後，Concertino 才會重新啟動。";
-"WhatsNew.ReadingPosition.title" = "保留閱讀位置";
-"WhatsNew.ReadingPosition.detail" = "收合側邊欄後，對話列表能顯示更長的標題，文字依然清晰。對話內容的換行和閱讀位置維持不變。";
 "WhatsNew.SteadySidebar.title" = "更平穩的側邊欄";
 "WhatsNew.SteadySidebar.detail" = "收合或展開時，Concertino 標誌固定在原位。收合後，將游標移到設定或結束按鈕上時，都會顯示圓形背景。";
 "WhatsNew.UnifiedWindow.title" = "統一視窗底色";

@@ -32,7 +32,7 @@ struct ProxyProfilesView: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            if proxy.library.profiles.isEmpty {
+            if proxy.library.profiles.isEmpty && !proxy.damaged {
                 SectionCard {
                     VStack(alignment: .leading, spacing: 10) {
                         Label(lang.text("Use + to add a subscription or import a YAML file."),
@@ -87,7 +87,7 @@ struct ProxyProfilesView: View {
                     .help(profile.name)
                 HStack(spacing: 9) {
                     Text(lang.text("%@ nodes", lang.number(profile.nodes.count)))
-                    Text(lang.text("%@ rules", lang.number(profile.effectiveRules.count)))
+                    Text(lang.text("%@ rules", lang.number(profile.ruleCount)))
                 }.font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
         }
@@ -100,8 +100,22 @@ struct ProxyProfilesView: View {
     }
 
     private func timestamp(_ profile: ProxyProfile) -> some View {
-        Text(lang.text("Updated %@", lang.timestamp(profile.updated)))
-            .font(.callout).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.88)
+        let phase = proxy.usagePhase(for: profile.id)
+        return Group {
+            switch phase {
+            case .loading:
+                HStack(spacing: 5) {
+                    ProgressView().controlSize(.mini)
+                    Text(lang.text("Checking…"))
+                }
+            case .failed, .unavailable:
+                Text(lang.text(phase.label))
+            case .idle, .updated:
+                Text(verbatim: profile.updateLabel(in: lang, now: .now))
+            }
+        }
+        .font(.callout).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.88)
+        .help(profile.updateDetails(in: lang))
     }
 
     private func actions(_ profile: ProxyProfile) -> some View {
@@ -116,6 +130,7 @@ struct ProxyProfilesView: View {
             if profile.subscription != nil {
                 HeaderIconButton { proxy.refresh(profile.id) } label: { Image(systemName: "arrow.clockwise") }
                     .accessibilityLabel(lang.text("Update subscription")).help(lang.text("Update subscription"))
+                    .disabled(proxy.refreshingUsage != nil)
             }
             HeaderIconMenu {
                 Button(lang.text("Edit")) { editing = profile }
@@ -126,6 +141,22 @@ struct ProxyProfilesView: View {
         }.disabled(proxy.locked)
     }
 
+}
+
+extension ProxyProfile {
+    // A balance check must not advance the scheduled subscription update.
+    func updateLabel(in lang: AppLanguage, now: Date) -> String {
+        if let usageRefreshedAt, quotaUpdated == nil {
+            return lang.text("Usage updated %@", lang.compactDateOrTime(usageRefreshedAt, relativeTo: now))
+        }
+        return lang.text("Updated %@", lang.timestamp(updated))
+    }
+
+    func updateDetails(in lang: AppLanguage) -> String {
+        let profile = lang.text("Profile updated %@", lang.timestamp(updated))
+        guard let reported = quotaUpdated ?? usageRefreshedAt else { return profile }
+        return lang.text("Usage updated %@", lang.timestamp(reported)) + "\n" + profile
+    }
 }
 
 struct SubscriptionRing: View {
@@ -263,53 +294,106 @@ private struct ProfileEditor: View {
     }
 }
 
+/// Keep a copy-on-write snapshot of just the two rule lists. A subscription
+/// refresh can replace the rules without changing the profile identifier.
+struct ProxyRuleQuery: Equatable, Sendable {
+    let filter: String
+    private let profileID: UUID
+    private let priority: [String]
+    private let rules: [String]
+
+    init(_ profile: ProxyProfile, filter: String) {
+        self.filter = filter
+        profileID = profile.id
+        priority = profile.overrides
+        rules = profile.rules
+    }
+
+    var count: Int { priority.count + rules.count }
+
+    subscript(index: Int) -> String {
+        index < priority.count ? priority[index] : rules[index - priority.count]
+    }
+
+    // An unfiltered page needs only its visible range, even with 100,000 rules.
+    func filteredIndices() async -> [Int]? {
+        guard !filter.isEmpty, !Task.isCancelled else { return nil }
+        let worker = Task.detached(priority: .userInitiated) { () -> [Int]? in
+            var matches: [Int] = []
+            for index in 0..<count {
+                if index.isMultiple(of: 64), Task.isCancelled { return nil }
+                if self[index].localizedCaseInsensitiveContains(filter) { matches.append(index) }
+            }
+            return matches
+        }
+        return await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+    }
+}
+
 struct ProxyRulesView: View {
     @Environment(\.appLanguage) private var lang
     let proxy: NetworkProxy
     @ViewState private var filter = ""
     @ViewState private var editing: ProxyProfile?
     @ViewState private var count = 60
+    @ViewState private var result: (query: ProxyRuleQuery, indices: [Int])?
     @FocusState private var focused: Bool
 
     var body: some View {
         if let profile = proxy.current {
-            let rules = profile.effectiveRules
-            let indices = rules.indices.filter { filter.isEmpty || rules[$0].localizedCaseInsensitiveContains(filter) }
+            let query = ProxyRuleQuery(profile, filter: filter)
+            let matches = result?.query == query ? result?.indices : nil
+            let total = filter.isEmpty ? query.count : matches?.count
             SectionCard {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         Text(verbatim: profile.name).font(AppTypography.sectionTitle).lineLimit(1)
-                        Text(lang.text("%@ rules", lang.number(indices.count))).foregroundStyle(.secondary)
+                            .truncationMode(.middle).help(profile.name)
+                        if let total {
+                            Text(lang.text("%@ rules", lang.number(total))).foregroundStyle(.secondary).fixedSize()
+                        } else {
+                            ProgressView().controlSize(.small)
+                        }
                         Spacer(minLength: 4)
                         Button(lang.text("Edit priority rules")) { editing = profile }
                             .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).disabled(proxy.locked)
                     }
                     LibrarySearchField(label: "Filter rules by domain, type or policy",
                                        prompt: "Filter rules by domain, type or policy", text: $filter, focused: $focused)
-                    let visible = indices.prefix(count)
+                    let visible = matches.map { Array($0.prefix(count)) } ?? Array(0..<min(count, total ?? 0))
+                    if total == 0 {
+                        Text(lang.text("No matching results")).foregroundStyle(.secondary).padding(.vertical, 12)
+                    }
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(visible, id: \.self) { index in
                             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                                Text(verbatim: "\(index + 1)").frame(width: 38, alignment: .trailing)
+                                Text(verbatim: "\(index + 1)").frame(width: query.count >= 100_000 ? 48 : 38, alignment: .trailing)
                                     .foregroundStyle(index < profile.overrides.count ? Color.accentColor : .secondary)
                                 if index < profile.overrides.count {
                                     Text(lang.text("Priority")).font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
                                 }
-                                Text(verbatim: rules[index]).textSelection(.enabled)
+                                Text(verbatim: query[index]).textSelection(.enabled)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             .font(.system(.callout, design: .monospaced)).padding(.vertical, 7)
-                            if index != visible.last { Hairline() }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .overlay(alignment: .bottom) { if index != visible.last { Hairline() } }
                         }
                     }
-                    if indices.count > count {
+                    if let total, total > count {
                         Button(lang.text("Show more")) { count += 100 }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
                     }
                 }
             }
-            .onChange(of: filter) { _, _ in count = 60 }
+            .onChange(of: query) { _, _ in count = 60 }
+            .task(id: query) {
+                guard result?.query != query else { return }
+                result = nil
+                guard let indices = await query.filteredIndices(), !Task.isCancelled else { return }
+                result = (query, indices)
+            }
             .sheet(item: $editing) { RuleEditor(proxy: proxy, profile: $0) }
-        } else {
+        } else if !proxy.damaged {
             SectionCard { Text(lang.text("Choose a profile first.")).foregroundStyle(.secondary) }
         }
     }

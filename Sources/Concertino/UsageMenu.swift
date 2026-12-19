@@ -470,8 +470,7 @@ struct MenuQuotaGroup: Equatable {
         }
         func row(_ q: Quota, model: String) -> Row {
             let period = Self.compactTime(minutes: q.minutes)
-            let percentage = q.remainingPercent > 0 && q.remainingPercent < 1
-                ? "<" + language.percent(1) : language.percent(q.remainingPercent)
+            let percentage = language.quotaPercent(q.remainingPercent)
             let stale = q.isLastKnown(at: now, cached: cached)
             let countdown = Self.countdown(to: q.resets, now: now)
             let fullLabel = (model.isEmpty ? "" : q.displayGroup + " · ") + language.text(period)

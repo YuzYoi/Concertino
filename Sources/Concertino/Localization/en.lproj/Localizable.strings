@@ -337,6 +337,8 @@
 "Token breakdown unavailable" = "Token breakdown unavailable";
 "Window ended" = "Ended";
 "Updated %@" = "Updated %@";
+"Usage updated %@" = "Usage updated %@";
+"Profile updated %@" = "Profile updated %@";
 "Last recorded %@" = "Last recorded %@";
 "Live" = "Live";
 "Testing…" = "Testing…";
@@ -514,6 +516,8 @@
 "Consistently faster" = "Consistently faster";
 "Could not confirm the active route. Check your proxy client." = "Could not confirm the active route. Check your proxy client.";
 "Could not confirm the gain. Original route is active." = "Could not confirm the gain. Original route is active.";
+"Test complete. Verifying the exit IP…" = "Test complete. Verifying the exit IP…";
+"The test could not be matched to this exit. Run it again on the current connection." = "The test could not be matched to this exit. Run it again on the current connection.";
 "Could not measure idle response time." = "Could not measure idle response time.";
 "DNS" = "DNS";
 "DNS failed" = "DNS failed";
@@ -884,6 +888,18 @@
 "WhatsNew.CompareNodes.detail" = "Choose a test site in Settings → Network. Compare nodes in one click from Proxy.";
 "WhatsNew.LoadPriority.title" = "Load tests start on demand";
 "WhatsNew.LoadPriority.detail" = "Run a load test even during an IP check. Background checks pause until the test finishes or you cancel it.";
+"WhatsNew.UsageSync.title" = "Subscription usage stays in sync";
+"WhatsNew.UsageSync.detail" = "Switch to Profiles during a refresh to follow its progress. Incomplete reports keep the last known balance and time.";
+"WhatsNew.FasterSearch.title" = "Smoother search and refresh";
+"WhatsNew.FasterSearch.detail" = "Filter large rule lists and search sessions while typing. Refreshing long Antigravity conversations now reuses unchanged summaries.";
+"WhatsNew.ReadingPosition.title" = "Keep your place in a conversation";
+"WhatsNew.ReadingPosition.detail" = "New replies no longer reset the text selection or scroll position while you read earlier messages.";
+"WhatsNew.LoadReport.title" = "Load tests follow the connection";
+"WhatsNew.LoadReport.detail" = "After a network change, a load test report appears only for the verified exit address it measured.";
+"WhatsNew.CardEdges.title" = "Consistent card backgrounds";
+"WhatsNew.CardEdges.detail" = "Projects and app traffic use fine borders on the same background as the surrounding card.";
+"WhatsNew.UpdateRecovery.title" = "Safer app updates";
+"WhatsNew.UpdateRecovery.detail" = "If an update fails, Concertino waits for network processes to exit before recovery. An unchanged TUN helper keeps its signature when the certificate matches.";
 "Allow in Login Items & Extensions" = "Allow in Login Items & Extensions";
 "Check Concertino in Login Items & Extensions." = "Check Concertino in Login Items & Extensions.";
 "Resume proxy on this network" = "Resume proxy on this network";
@@ -925,8 +941,6 @@
 "WhatsNew.UpdateChannels.detail" = "Choose Stable or Beta in Settings → General. Check for Updates follows official releases or the latest build on the alpha branch.";
 "WhatsNew.CheckedRestart.title" = "Proxy checks before restart";
 "WhatsNew.CheckedRestart.detail" = "Concertino verifies the new signature before restarting. When the system proxy is on, a temporary proxy must also pass its connection tests first.";
-"WhatsNew.ReadingPosition.title" = "Keep your place";
-"WhatsNew.ReadingPosition.detail" = "Collapse the sidebar to see more of each session title. The text stays sharp and your conversation keeps the same line breaks and scroll position.";
 "WhatsNew.SteadySidebar.title" = "A steadier sidebar";
 "WhatsNew.SteadySidebar.detail" = "The Concertino logo stays in place as the sidebar moves. In the compact sidebar, Settings and Quit have matching circular highlights.";
 "WhatsNew.UnifiedWindow.title" = "One continuous background";

@@ -20,6 +20,10 @@ struct LocalProxyHandoff {
             guard let port = port("HTTP"), SystemProxy.matches(settings, port: port) else { return nil }
             return port
         }
+
+        func references(_ endpoint: Int) -> Bool {
+            SystemProxy.protocols.contains { port($0) == endpoint }
+        }
     }
 
     var read: (String) throws -> Snapshot = snapshot

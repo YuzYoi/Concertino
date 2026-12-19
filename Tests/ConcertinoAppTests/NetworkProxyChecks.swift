@@ -15,6 +15,7 @@ import Darwin
         let files = MihomoFiles(root: folder)
         defer { try? FileManager.default.removeItem(at: folder) }
         try profiles()
+        try await ruleSearch()
         try await connections()
         try usage()
         try await refreshUsage(MihomoFiles(root: folder.appendingPathComponent("usage", isDirectory: true)))
@@ -28,6 +29,7 @@ import Darwin
         try updateTransfer(MihomoFiles(root: folder.appendingPathComponent("relay", isDirectory: true)))
         #if CONCERTINO_PORTABLE_TEST
         try await updateReadiness()
+        try await updateCrash(MihomoFiles(root: folder.appendingPathComponent("crash", isDirectory: true)))
         try relayExitRecord(MihomoFiles(root: folder.appendingPathComponent("recovery", isDirectory: true)))
         #endif
         try await latency()
@@ -59,6 +61,34 @@ import Darwin
             ] as [String: Any]
         }
         return try ProxyProfile(imported: JSONSerialization.data(withJSONObject: value), name: name)
+    }
+
+    private static func ruleSearch() async throws {
+        let duplicate = "DOMAIN-SUFFIX,docs.example.org,Routes"
+        var source = try profile("Rules", changes: ["rules": [duplicate, "MATCH,Linked"]])
+        source.overrides = ["DOMAIN,例子.test,DIRECT", duplicate]
+        let all = ProxyRuleQuery(source, filter: "")
+        try expect(all.count == source.ruleCount && (0..<all.count).map { all[$0] } == source.effectiveRules,
+                   "Displayed indices must match Mihomo's exact priority and base rule order")
+        try expect(await all.filteredIndices() == nil, "Unfiltered pages must not scan the entire profile")
+        let query = ProxyRuleQuery(source, filter: "DoCs")
+        try expect(await query.filteredIndices() == [1, 2], "Duplicate priority and base rules keep their original numbers")
+        try expect(await ProxyRuleQuery(source, filter: "例子").filteredIndices() == [0],
+                   "Priority rule search supports non-Latin text")
+        source.keepRules = false
+        try source.refresh(from: profile("Fresh"))
+        let refreshed = ProxyRuleQuery(source, filter: "DoCs")
+        try expect(refreshed != query, "Changed rules under the same profile ID must invalidate the search")
+        try expect(await refreshed.filteredIndices() == [1], "Results from a previous subscription must not be reused")
+        source.overrides = []
+        let edited = ProxyRuleQuery(source, filter: "DoCs")
+        try expect(edited != refreshed, "Editing priority rules must invalidate the search")
+        try expect(await edited.filteredIndices() == [], "An empty result must not be mistaken for a pending search")
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await query.filteredIndices()
+        }
+        try expect(await cancelled.value == nil, "A cancelled filter must not publish partial results")
     }
 
     private static func connections() async throws {
@@ -144,6 +174,7 @@ import Darwin
         var item = try profile("Subscription")
         item.subscription = url
         item.interval = 120
+        item.updated = Date(timeIntervalSince1970: 1_700_000_000)
         item.quota = ProxyQuota(header: "upload=2;download=6;total=100")
         item.quotaUpdated = item.updated
         item.overrides = ["DOMAIN,local.example,DIRECT"]
@@ -155,16 +186,29 @@ import Darwin
         let proxy = NetworkProxy(files: files, script: files.root, advisor: RouteAdvisor()) { _ in
             preconditionFailure("A usage check must not start, reconfigure or stop the core")
         }
-        let fresh = ProxyQuota(header: "upload=20;download=30;total=100")
-        let didRefresh = try await proxy.refreshUsage(item.id) { requested in
-            try expect(requested == url && !proxy.locked && proxy.refreshingUsage == item.id,
-                       "Read only the active feed without blocking routing")
-            do {
-                _ = try await proxy.refreshUsage(item.id) { _ in throw AppCheckFailure("Duplicate usage request") }
-                throw AppCheckFailure("Unexpected duplicate refresh")
-            } catch ProxyFailure.changed {}
-            return fresh
+        func check(_ id: UUID, _ read: @escaping (URL) async throws -> ProxyQuota?) async throws -> Bool {
+            guard let work = proxy.refreshUsage(id, using: read) else { throw ProxyFailure.changed }
+            return try await work.value
         }
+        let originalUpdate = item.updated
+        let fresh = ProxyQuota(header: "upload=20;download=30;total=100")
+        let openingProfiles = Task {
+            let request = proxy.refreshUsage(item.id) { requested in
+                try expect(requested == url && !proxy.locked && proxy.refreshingUsage == item.id,
+                           "Read only the active feed without blocking routing")
+                try expect(proxy.refreshUsage(item.id) { _ in throw AppCheckFailure("Duplicate usage request") } == nil,
+                           "A second click during refresh must not issue another request")
+                try expect(proxy.refresh(item.id) == nil && proxy.refresh(other.id) == nil && !proxy.busy,
+                           "Scheduled and manual node refreshes must wait for a pending usage response")
+                return fresh
+            }
+            try expect(proxy.usagePhase(for: item.id) == .loading, "A newly opened Profiles page must see pending usage")
+            // SwiftUI cancels the outgoing page as soon as Profiles opens.
+            withUnsafeCurrentTask { $0?.cancel() }
+            return request
+        }
+        guard let request = try await openingProfiles.value else { throw AppCheckFailure("Usage refresh did not start") }
+        let didRefresh = try await request.value
         guard let current = proxy.current, let timestamp = current.usageRefreshedAt else {
             throw AppCheckFailure("Missing usage timestamp")
         }
@@ -175,27 +219,48 @@ import Darwin
         try expect(didRefresh && current.quota?.remainingBytes == 50 && proxy.library == saved &&
                    proxy.refreshingUsage == nil && !proxy.running && proxy.revision == 0,
                    "Refreshing usage may only change the allowance and its timestamp")
+        try expect(proxy.usagePhase(for: item.id) == .updated && proxy.usagePhase(for: other.id) == .idle &&
+                   proxy.library.profiles.first?.quota == current.quota && current.updated == originalUpdate,
+                   "Profiles and Proxy must share the same balance without delaying the next subscription update")
+        for lang in AppLanguage.allCases {
+            let reported = lang.compactDateOrTime(timestamp, relativeTo: timestamp)
+            let details = current.updateDetails(in: lang)
+            try expect(current.updateLabel(in: lang, now: timestamp) == lang.text("Usage updated %@", reported) &&
+                       details.contains(lang.timestamp(timestamp)) && details.contains(lang.timestamp(originalUpdate)),
+                       "The card must show the usage refresh time and distinguish the profile date")
+        }
         try expect(try files.load() == saved && !FileManager.default.fileExists(atPath: files.config.path),
                    "Refreshing usage must not write a runtime configuration")
         let bytes = try Data(contentsOf: files.library)
         for partial in [nil, ProxyQuota(header: "expire=1801353600"), ProxyQuota(header: "total=10;upload=5"),
                         ProxyQuota(header: "upload=0;download=5"), ProxyQuota(header: "upload=9223372036854775807;download=2;total=5")] {
-            let reported = try await proxy.refreshUsage(item.id) { _ in partial }
-            try expect(!reported && proxy.library == saved, "Incomplete usage must not erase the cached balance")
+            let reported = try await check(item.id) { _ in partial }
+            try expect(!reported && proxy.library == saved && proxy.usagePhase(for: item.id) == .unavailable, "Incomplete usage must not erase the cached balance")
+            var incoming = try profile("Replacement", imported: false)
+            incoming.quota = partial
+            incoming.updated = timestamp.addingTimeInterval(30)
+            var refreshed = item
+            try refreshed.refresh(from: incoming)
+            let copy = try JSONDecoder().decode(ProxyProfile.self, from: JSONEncoder().encode(refreshed))
+            try expect(copy.quota == fresh && copy.quotaUpdated == timestamp &&
+                       copy.nodes == incoming.nodes && copy.updated == incoming.updated,
+                       "An automatic node refresh may update nodes but not replace valid usage with incomplete headers")
         }
         do {
-            _ = try await proxy.refreshUsage(item.id) { _ in throw ProxyFailure.download }
+            _ = try await check(item.id) { _ in throw ProxyFailure.download }
             throw AppCheckFailure("Network failure looked like a successful refresh")
         } catch ProxyFailure.download {}
+        try expect(proxy.usagePhase(for: item.id) == .failed && proxy.current?.usageRefreshedAt == timestamp,
+                   "Failed refreshes must preserve the last real report and show that the attempt failed")
         do {
-            _ = try await proxy.refreshUsage(other.id) { _ in throw AppCheckFailure("Local profile made a request") }
+            _ = try await check(other.id) { _ in throw AppCheckFailure("Local profile made a request") }
             throw AppCheckFailure("Wrong profile accepted")
         } catch ProxyFailure.changed {}
         try expect(try Data(contentsOf: files.library) == bytes && proxy.refreshingUsage == nil,
                    "A failed request must leave the saved profile untouched")
         let id = item.id
         let cancelled = Task {
-            try await proxy.refreshUsage(id) { _ in
+            try await check(id) { _ in
                 withUnsafeCurrentTask { $0?.cancel() }
                 return fresh
             }
@@ -205,11 +270,11 @@ import Darwin
             throw AppCheckFailure("A cancelled usage request was committed")
         } catch is CancellationError {}
         try expect(try Data(contentsOf: files.library) == bytes && proxy.refreshingUsage == nil,
-                   "Leaving the card mid-request must not change the saved profile")
+                   "Explicit cancellation must not change the saved profile")
         var changed = saved
         changed.update(try profile("Added elsewhere"))
         do {
-            _ = try await proxy.refreshUsage(id) { _ in
+            _ = try await check(id) { _ in
                 try files.save(changed)
                 return fresh
             }
@@ -218,20 +283,84 @@ import Darwin
         try expect(try files.load() == changed && proxy.library == saved && proxy.refreshingUsage == nil,
                    "An external edit must survive a late usage response")
         try files.save(saved)
+        try await stagedUsage(files, saved: saved, changed: changed)
         try item.refresh(from: profile("No report"))
         try expect(item.quota == fresh && item.quotaUpdated == timestamp,
                    "A later subscription update must preserve the actual last usage report date")
+        try expect(item.updateLabel(in: .english, now: timestamp) == AppLanguage.english.text("Updated %@", AppLanguage.english.timestamp(item.updated)),
+                   "A newer profile with no new counters must not appear as a fresh usage reading")
         let newURL = try ProxyProfile.subscriptionURL("https://example.org/new")
         do {
-            _ = try await proxy.refreshUsage(item.id) { _ in
+            _ = try await check(item.id) { _ in
                 await proxy.edit(item.id, name: item.name, subscription: newURL, interval: 90, keepRules: false)?.value
                 return fresh
             }
             throw AppCheckFailure("A delayed reply overwrote the new subscription")
         } catch ProxyFailure.changed {}
-        try expect(proxy.current?.subscription == newURL && proxy.current?.quota == nil &&
+        try expect(proxy.current?.subscription == newURL && proxy.current?.quota == nil && proxy.usagePhase(for: id) == .idle &&
                    proxy.current?.usageRefreshedAt == nil && proxy.refreshingUsage == nil,
                    "Reports belong only to the subscription that supplied them")
+        _ = try await check(id) { _ in fresh }
+        await proxy.edit(id, name: item.name, subscription: url, interval: 90, keepRules: false)?.value
+        try expect(proxy.usagePhase(for: id) == .idle && proxy.current?.quota == nil,
+                   "Do not show the success notice for an old feed after changing its address")
+        guard let group = proxy.selectors.first(where: { $0.name == "Routes" }) else {
+            throw AppCheckFailure("Missing adjustable group")
+        }
+        let concurrent = try await check(id) { _ in
+            try expect(proxy.choose("Alpha", in: group) != nil && proxy.busy,
+                       "A user choice can start while the usage response is in flight")
+            return fresh
+        }
+        try expect(try concurrent && proxy.current?.selected[group.name] == "Alpha" &&
+                   proxy.usagePhase(for: id) == .updated && files.load() == proxy.library,
+                   "Keep both the user's new node and the response, without reporting a failure")
+        let shuttingDown = proxy.refreshUsage(id) { _ in
+            try await Task.sleep(for: .seconds(30))
+            return fresh
+        }
+        try expect(shuttingDown != nil && !proxy.active && proxy.needsShutdown,
+                   "An idle core must not let the app exit mid-save")
+        let ready = await proxy.shutdown()
+        try expect(ready && !proxy.needsShutdown && proxy.usagePhase(for: id) == .idle,
+                   "Wait for usage cancellation and clear notices before ending the app")
+        do {
+            _ = try await shuttingDown?.value
+            throw AppCheckFailure("Usage request survived shutdown")
+        } catch is CancellationError {}
+    }
+
+    private static func stagedUsage(_ files: MihomoFiles, saved: ProxyLibrary, changed: ProxyLibrary) async throws {
+        func contents() throws -> Set<String> {
+            Set(try FileManager.default.contentsOfDirectory(atPath: files.root.path))
+        }
+        let original = try contents()
+        func replaceWhileSaving() async throws {
+            let commit = try await files.prepareUsageSave(changed, replacing: saved)
+            let temporary = try contents().subtracting(original)
+            guard temporary.count == 1, let file = temporary.first else { throw AppCheckFailure("Missing staged usage") }
+            var info = stat()
+            try expect(lstat(files.root.appendingPathComponent(file).path, &info) == 0 &&
+                       info.st_mode & 0o777 == 0o600, "Staged subscriptions must be private")
+            // A newer writer can restore the same data. The stale commit must still lose.
+            try files.save(saved)
+            do {
+                try commit()
+                throw AppCheckFailure("Staged usage overwrote a newer on-disk revision")
+            } catch ProxyFailure.changed {}
+        }
+        try await replaceWhileSaving()
+        try expect(try contents() == original && files.load() == saved, "Discard superseded staging files")
+        let cancelled = Task {
+            let commit = try await files.prepareUsageSave(changed, replacing: saved)
+            withUnsafeCurrentTask { $0?.cancel() }
+            try commit()
+        }
+        do {
+            try await cancelled.value
+            throw AppCheckFailure("Staged usage ignored cancellation")
+        } catch is CancellationError {}
+        try expect(try contents() == original && files.load() == saved, "Discard cancelled staging files")
     }
 
     private static func usage() throws {
@@ -259,6 +388,10 @@ import Darwin
         fresh.quota = over
         try saved.refresh(from: fresh)
         try expect(saved.quota == over && saved.quotaUpdated == nil, "A new provider report replaces the cached balance")
+        let metered = ProxyQuota(header: "upload=2;download=4")
+        try expect(!incomplete.canReplace(metered) && !invalid.canReplace(metered) && metered.canReplace(nil)
+                   && !metered.canReplace(over) && over.canReplace(metered),
+                   "Accept measured usage without a cap only when it does not erase a known balance")
     }
 
     private static func hiddenGroups(_ files: MihomoFiles) throws {
@@ -551,6 +684,8 @@ import Darwin
         try expect(SystemProxy.matches(current, port: receipt.port), "Local handoff changes all three ports")
         let original = try SystemProxy.capture([:], service: service, enabled: true, port: 7897)
         let relay = current
+        try expect(try !local.read(service).references(original.port),
+                   "A crashed worker must leave the relay's receipt alone")
         try expect(local.hasMoved(from: original, live: relay) &&
                    !local.hasMoved(from: original, live: old) &&
                    !local.hasMoved(from: receipt, live: relay),
@@ -565,6 +700,7 @@ import Darwin
             var partial = relay
             partial[kind + "Port"] = original.port
             current = partial
+            try expect(try local.read(service).references(original.port), "A single protocol still needs cleanup")
             try expect(!local.hasMoved(from: original, live: relay), "Stored \(kind) still uses the old listener")
             current = relay
             try expect(!local.hasMoved(from: original, live: partial), "Live \(kind) still uses the old listener")
@@ -632,6 +768,102 @@ import Darwin
     }
 
     #if CONCERTINO_PORTABLE_TEST
+    private static func updateCrash(_ files: MihomoFiles) async throws {
+        try files.prepare()
+        var library = ProxyLibrary()
+        let source = try profile("Rollback")
+        library.update(source)
+        library.additionalPort = 17899
+        let bytes = try source.render(port: library.port, socket: files.socket, extraPort: library.additionalPort)
+        func available(_ busy: Int? = nil) throws -> Bool {
+            try RelaunchConcertino.runtimeReleased(in: files, library: library, portFree: { $0 != busy })
+        }
+        func rejected() throws {
+            do {
+                _ = try available()
+                throw AppCheckFailure("Accepted another runtime's configuration")
+            } catch ProxyFailure.changed {}
+        }
+        try expect(try available(), "No stale file is needed for a normal rollback")
+        try files.write(bytes, to: files.config)
+        let lock = open(files.root.appendingPathComponent("core.lock").path, O_WRONLY | O_CREAT | O_NOFOLLOW, 0o600)
+        guard lock >= 0 else { throw AppCheckFailure("Cannot make a test lock") }
+        defer { close(lock) }
+        try expect(flock(lock, LOCK_EX | LOCK_NB) == 0, "Own the synthetic core lock")
+        try expect(try !available(), "Do not open a second core")
+        try expect(flock(lock, LOCK_UN) == 0, "Release the synthetic core lock")
+        let worker = try MihomoRuntime.claim(.worker, in: files)
+        try expect(try !available(), "A worker can outlive its owner before binding a port")
+        close(worker)
+        try expect(try available(), "Recovery can proceed only after worker cleanup")
+        try expect(try !available(library.port) && !available(library.additionalPort),
+                   "Wait for the child to release both listeners")
+        var attempts = 0
+        try await RelaunchConcertino.waitForHealth(running: { true }) {
+            attempts += 1
+            if try !available(attempts < 3 ? library.port : nil) { throw ProxyFailure.start }
+        }
+        try expect(try attempts == 3 && Data(contentsOf: files.config) == bytes,
+                   "Recognize a stale private config without deleting or rewriting it")
+        try files.write(Data(bytes.reversed()), to: files.config)
+        try rejected()
+        try files.write(bytes, to: files.config)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: files.config.path)
+        try rejected()
+        try files.write(bytes, to: files.config)
+        let other = files.root.appendingPathComponent("unrelated")
+        try FileManager.default.linkItem(at: files.config, to: other)
+        try rejected()
+        try FileManager.default.removeItem(at: files.config)
+        try FileManager.default.createSymbolicLink(at: files.config, withDestinationURL: other)
+        try rejected()
+        try expect(try Data(contentsOf: other) == bytes, "Leave unrelated files untouched")
+        try await delayedQuit()
+    }
+
+    private static func delayedQuit() async throws {
+        let handback = UpdateRelay.Handback()
+        for pid in [pid_t(41), pid_t(42)] {
+            var requested = 0, ticks = 0, restored = 0
+            let onTime = try await RelaunchConcertino.finishQuit(pid: pid, handback: handback, request: {
+                requested += 1
+                handback.requestedQuit(of: pid)
+                throw ProxyFailure.changed
+            }, terminated: { ticks == 3 }, referenced: { true }, restore: {
+                try expect(ticks == 3, "Keep the receipt hidden through a delayed shutdown")
+                restored += 1
+            }, pause: { ticks += 1 })
+            try expect(!onTime && requested == 1 && restored == 1 && !handback.attempted,
+                       "Only one quit request, no proxy writes and exactly one restore after exit")
+        }
+        var restores = 0
+        do {
+            _ = try await RelaunchConcertino.finishQuit(pid: 43, handback: handback, request: {
+                handback.requestedQuit(of: 43)
+                throw ProxyFailure.changed
+            }, terminated: { false }, referenced: { false }, restore: { restores += 1 })
+            throw AppCheckFailure("A manual switch while waiting must stop recovery")
+        } catch ProxyFailure.changed {}
+        try expect(restores == 0, "Never expose the receipt to a late exit after a different service takes over")
+        do {
+            _ = try await RelaunchConcertino.finishQuit(pid: 44, handback: handback, request: {
+                throw ProxyFailure.changed
+            }, terminated: { false }, referenced: { true }, restore: { restores += 1 })
+            throw AppCheckFailure("Rejected quit must not look like an exit")
+        } catch ProxyFailure.changed {}
+        try expect(restores == 1, "Put the receipt back when AppKit never accepted the request")
+        var reads = 0
+        try await RelaunchConcertino.waitForRemoval(of: 42) {
+            reads += 1
+            return reads == 1 ? [42] : []
+        }
+        try expect(reads == 2, "Wait through cached information about the exiting instance")
+        do {
+            try await RelaunchConcertino.waitForRemoval(of: 42) { [100] }
+            throw AppCheckFailure("Do not roll back across an intervening launch")
+        } catch ProxyFailure.changed {}
+    }
+
     private static func relayExitRecord(_ files: MihomoFiles) throws {
         let service = SystemProxy.Service(id: UUID().uuidString, interface: "test")
         let library = ProxyLibrary()

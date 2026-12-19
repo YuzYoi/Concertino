@@ -157,9 +157,11 @@ private struct UpdateDialog: View {
         guard offer else { return nil }
         guard local else { return store.updateChannel == .beta ? "Install Beta updates from a local Concertino checkout." : nil }
         if network.tunEnabled { return "Turn off TUN before updating. Your system proxy can stay on." }
-        if network.locked || network.preparingUpdate { return "Wait for the network operation to finish." }
+        if network.locked || network.preparingUpdate || network.refreshingUsage != nil {
+            return "Wait for the network operation to finish."
+        }
         if network.active && !(network.running && network.systemMatches && network.ownsSystemProxy &&
-                               network.library.startOnLaunch && network.library.resumeService != nil) {
+                               network.library.resumes(on: SystemProxy.primary()?.id)) {
             return "Enable proxy resumption on this network before updating."
         }
         return nil

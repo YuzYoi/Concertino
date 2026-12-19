@@ -29,7 +29,11 @@ enum RouteChecks {
         var preflight = false
         var hold = false
         let mode: Mode
-        init(_ mode: Mode = .stable) { self.mode = mode }
+        let didWrite: (@MainActor @Sendable () -> Void)?
+        init(_ mode: Mode = .stable, didWrite: (@MainActor @Sendable () -> Void)? = nil) {
+            self.mode = mode
+            self.didWrite = didWrite
+        }
         func selectors() async -> [RouteSelector] {
             if mode == .slowPreflight && reads.count == 56 && writes.isEmpty {
                 if preflight { hold = true; try? await Task.sleep(for: .seconds(2)) }
@@ -41,6 +45,7 @@ enum RouteChecks {
             try expect(group == current.name && current.routes.contains(route), "A different group was modified")
             writes.append(route)
             current = current.selecting(route)
+            await didWrite?()
             if mode == .slowWrite && route == "B" { try await Task.sleep(for: .milliseconds(120)) }
             if mode == .writeTimeout && route == "B" { throw URLError(.timedOut) }
         }
@@ -269,10 +274,26 @@ enum RouteChecks {
         for _ in 0..<6 { policy.missed() }
         try expect(policy.retryInterval == 1200, "Controller retries must back off with an upper bound")
 
+        let resumed = Self.advisor(), saved = Mock()
+        resumed.configure(saved, groups: [manual])
+        resumed.selectTarget(.github)
+        await resumed.startAutomatic(resuming: .google)?.value
+        resumed.selectTarget(.chatgpt)
+        try expect(resumed.awaitingConfirmation && resumed.target == .google && resumed.comparison?.target == .google,
+                   "A pending confirmation must stay on the saved group's site")
+        resumed.stopAutomatic()
+        try expect(resumed.target == .github && resumed.nextCheck == nil && resumed.monitor.contender == nil &&
+                   resumed.comparison == nil && resumed.applyConfirmed() == nil,
+                   "Stopping must restore the manual site without reusing another site's evidence")
+        await resumed.compare()?.value
+        try expect(resumed.comparison?.target == .github, "Resuming a group overwrote the manual comparison site")
+        try expect(await saved.writes.isEmpty, "Stopping before confirmation must not switch nodes")
+
         let live = Self.advisor(timing: .init(interval: 0.25, confirmation: 0.12, cooldown: 60))
         let stable = Mock(.pauseDuringCheck)
         live.configure(stable, groups: [manual])
-        let checking = live.startAutomatic()
+        live.selectTarget(.chatgpt)
+        let checking = live.startAutomatic(resuming: .google)
         try expect(live.automatic && live.busy && live.compare() == nil && live.startAutomatic() == nil,
                    "Starting the switch must schedule one and only one immediate diagnostic")
         live.cancelRead() // The page disappeared.
@@ -286,20 +307,35 @@ enum RouteChecks {
         live.acceptCatalog(stable, groups: [manual], sameSource: true)
         try expect(live.nextCheck == next && live.comparison != nil, "Reload discarded evidence or changed the timer")
         for _ in 0..<300 where live.undo == nil { try await Task.sleep(for: .milliseconds(5)) }
-        try expect(live.automatic && live.group?.selected == "B" && live.verification != nil && live.nextCheck != nil,
+        try expect(live.automatic && live.group?.selected == "B" && live.verification?.target == .google && live.nextCheck != nil,
                    "A second background pass should switch, verify and reschedule")
         try expect(await stable.writes == ["B"], "An autonomous switch ran more than once")
         guard case .check(.switched) = live.journal.entries.last?.kind else {
             throw AppCheckFailure("Only a verified switch should be logged")
         }
         await live.restore()?.value
-        try expect(!live.automatic && live.nextCheck == nil && live.group?.selected == "A", "Undo must also stop monitoring")
+        try expect(!live.automatic && live.nextCheck == nil && live.group?.selected == "A" &&
+                   live.target == .chatgpt && live.verification == nil, "Undo must stop monitoring and restore the manual site")
         guard case .check(.restored) = live.journal.entries.last?.kind else {
             throw AppCheckFailure("A manual undo should be logged as a restoration")
         }
         let count = await stable.reads.count
         try await Task.sleep(for: .milliseconds(310))
         try expect(await stable.reads.count == count, "A delayed task fired after undo")
+
+        let finishing = Self.advisor(timing: .init(interval: 10, confirmation: 0.01))
+        let writing = Mock { [weak finishing] in
+            if let finishing, finishing.automatic { finishing.stopAutomatic() }
+        }
+        finishing.configure(writing, groups: [manual])
+        finishing.selectTarget(.github)
+        finishing.candidate = "B"
+        await finishing.startAutomatic(resuming: .google)?.value
+        for _ in 0..<300 where finishing.automatic || finishing.busy { try await Task.sleep(for: .milliseconds(5)) }
+        try expect(finishing.target == .github && finishing.verification == nil && finishing.undo?.target == .google,
+                   "A late verification must preserve undo without displaying it under the manual site")
+        await finishing.restore()?.value
+        try expect(await writing.writes == ["B", "A"], "Stopping during verification broke undo")
 
         let changed = Self.advisor(timing: .init(interval: 10, confirmation: 0.08)), external = Mock()
         changed.configure(external, groups: [manual])

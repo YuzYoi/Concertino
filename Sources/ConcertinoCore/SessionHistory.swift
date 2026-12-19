@@ -54,6 +54,11 @@ public struct SessionReply: Identifiable, Sendable {
         length = 0
     }
 
+    func matchesCompletedStep(sessionID: String, date: Date, step: Int, text: String) -> Bool {
+        !isSummary && !isProgress && self.sessionID == sessionID && self.step == step && self.date == date &&
+            length == text.count && fingerprint == ReplyReference.hash(text)
+    }
+
     public func messageID(in messages: [Message]) -> Int? {
         guard !isSummary else { return nil }
         // Matching a sentence fragment or title can jump into a different turn.
@@ -322,20 +327,21 @@ public actor SessionHistory {
     private var generation = 0
 
     private nonisolated static func decode(_ session: Session, version: TranscriptVersion, start: Date,
-                                           retryOnChange: Bool = true) -> Entry? {
+                                           previous: [SessionReply], retryOnChange: Bool = true) -> Entry? {
         guard !Task.isCancelled else { return nil }
         do {
             let replies = try autoreleasepool {
                 switch session.agent {
                 case .codex: return try CodexSource.history(in: session, since: start)
-                case .antigravity: return try AntigravitySource.history(in: session, since: start)
+                case .antigravity: return try AntigravitySource.history(in: session, since: start, reusing: previous)
                 }
             }
             guard !Task.isCancelled, let current = TranscriptVersion(session) else { return nil }
             if current != version {
                 // Active chats can receive a final answer while an older snapshot
                 // is being read. Retry once and only cache a stable read.
-                return retryOnChange ? decode(session, version: current, start: start, retryOnChange: false) : nil
+                return retryOnChange ? decode(session, version: current, start: start,
+                                              previous: previous, retryOnChange: false) : nil
             }
             return Entry(version: version, start: start, replies: replies)
         } catch { return nil }
@@ -354,7 +360,8 @@ public actor SessionHistory {
                 guard !Task.isCancelled, request == generation else { group.cancelAll(); return }
                 guard let version = TranscriptVersion(session),
                       max(version.lastWrite, session.updated) >= period.lowerBound else { continue }
-                if let hit = cache[session.id], hit.version == version, hit.start <= period.lowerBound {
+                let prior = cache[session.id]
+                if let hit = prior, hit.version == version, hit.start <= period.lowerBound {
                     entries[index] = hit
                     continue
                 }
@@ -363,8 +370,9 @@ public actor SessionHistory {
                     pending -= 1
                 }
                 pending += 1
+                let previous = session.agent == .antigravity ? prior?.replies ?? [] : []
                 group.addTask(priority: .utility) {
-                    (index, Self.decode(session, version: version, start: period.lowerBound))
+                    (index, Self.decode(session, version: version, start: period.lowerBound, previous: previous))
                 }
             }
             for await (slot, response) in group { entries[slot] = response }

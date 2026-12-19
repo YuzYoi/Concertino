@@ -274,7 +274,12 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if let draft = store.proxySettings, draft.edited || draft.saving {
             store.closeProductPage()
-            guard let pending = draft.saveTask else { return .terminateCancel }
+            guard let pending = draft.saveTask else {
+                // Synchronous validation can fail while the window is minimized.
+                // Bring the draft and its error back just as we do on a failed save.
+                openLibrary()
+                return .terminateCancel
+            }
             Task {
                 guard await pending.value else {
                     sender.reply(toApplicationShouldTerminate: false)
@@ -286,7 +291,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return .terminateLater
         }
         let cleanup = vps.advisor.shutdown()
-        guard cleanup != nil || vps.network.active else {
+        guard cleanup != nil || vps.network.needsShutdown else {
             lifecycle.terminate()
             return .terminateNow
         }

@@ -148,12 +148,27 @@ struct IPPrefix {
     }
 }
 
+// Read only the next record so cancellation can stop a multi-megabyte feed
+// before allocating or scanning the rest of its lines.
+func parseIPFeedLines<Input: Collection>(_ input: Input, separator: Input.Element,
+                                         consume: (Input.SubSequence) -> Bool) -> Bool where Input.Element: Equatable {
+    var remaining = input[...]
+    while !remaining.isEmpty {
+        guard !Task.isCancelled else { return false }
+        let end = remaining.firstIndex(of: separator) ?? remaining.endIndex
+        if end != remaining.startIndex, !consume(remaining[..<end]) { return false }
+        if end == remaining.endIndex { break }
+        remaining = remaining[remaining.index(after: end)...]
+    }
+    return !Task.isCancelled
+}
+
 struct ReputationIndex {
     let counts: [String: Int]
     let published: Date
 
     init?(data: Data) {
-        guard let text = String(data: data, encoding: .utf8), text.hasPrefix("# IPsum"),
+        guard !Task.isCancelled, let text = String(data: data, encoding: .utf8), text.hasPrefix("# IPsum"),
               text.hasSuffix("\n") else { return nil }
         let datePrefix = "# Last update: "
         let formatter = DateFormatter()
@@ -161,18 +176,19 @@ struct ReputationIndex {
         formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
         var date: Date?
         var counts: [String: Int] = [:]
-        for line in text.split(separator: "\n") {
+        let complete = parseIPFeedLines(text, separator: "\n") { line in
             if line.hasPrefix("#") {
                 if line.hasPrefix(datePrefix) { date = formatter.date(from: String(line.dropFirst(datePrefix.count))) }
-                continue
+                return true
             }
             let fields = line.split(whereSeparator: \.isWhitespace)
-            guard fields.count == 2, let hits = Int(fields[1]), hits > 0 else { return nil }
+            guard fields.count == 2, let hits = Int(fields[1]), hits > 0 else { return false }
             let ip = String(fields[0])
             if IPv4Address(ip) != nil { counts[ip] = hits }
-            else if IPv6Address(ip) == nil { return nil }
+            else if IPv6Address(ip) == nil { return false }
+            return true
         }
-        guard let date, !counts.isEmpty else { return nil }
+        guard complete, let date, !counts.isEmpty else { return nil }
         published = date
         self.counts = counts
     }
@@ -195,57 +211,80 @@ private struct DropIndex {
         var ranges: [IPPrefix] = []
         var published: Date?
         var copyright: String?
-        for line in data.split(separator: 10) {
-            guard published == nil, let row = try? decoder.decode(Record.self, from: line) else { return nil }
+        let complete = parseIPFeedLines(data, separator: 10) { line in
+            guard published == nil, let row = try? decoder.decode(Record.self, from: line) else { return false }
             if let cidr = row.cidr, let range = IPPrefix(cidr), range.network.count == 4 {
                 ranges.append(range)
             } else if row.type == "metadata", row.records == ranges.count, let stamp = row.timestamp {
                 published = Date(timeIntervalSince1970: stamp)
                 copyright = row.copyright
-            } else { return nil }
+            } else { return false }
+            return true
         }
-        guard let published, !ranges.isEmpty else { return nil }
+        guard complete, let published, !ranges.isEmpty else { return nil }
         self.published = published
         self.copyright = copyright
         self.ranges = ranges
     }
 }
 
+private protocol CloudPrefixRow: Decodable {
+    var cidr: String? { get }
+}
+
 // Positive matches only. An unpublished range says nothing about residential use.
-private actor CloudHostingRanges {
-    private struct AWS: Decodable {
-        struct Prefix: Decodable { let ip_prefix: String; let service: String }
-        let prefixes: [Prefix]
+actor CloudHostingRanges {
+    private struct AWS: CloudPrefixRow {
+        let ip_prefix: String
+        let service: String
+        var cidr: String? { service == "EC2" ? ip_prefix : nil }
     }
-    private struct Google: Decodable {
-        struct Prefix: Decodable { let ipv4Prefix: String?; let service: String }
-        let prefixes: [Prefix]
+    private struct Google: CloudPrefixRow {
+        let ipv4Prefix: String?
+        let service: String
+        var cidr: String? { service == "Google Cloud" ? ipv4Prefix : nil }
+    }
+    private struct Feed<Row: CloudPrefixRow>: Decodable {
+        private enum Keys: CodingKey { case prefixes }
+        var ranges: [IPPrefix] = []
+
+        init(from decoder: Decoder) throws {
+            let feed = try decoder.container(keyedBy: Keys.self)
+            var rows = try feed.nestedUnkeyedContainer(forKey: .prefixes)
+            while !rows.isAtEnd {
+                try Task.checkCancellation()
+                if let cidr = try rows.decode(Row.self).cidr, let prefix = IPPrefix(cidr) { ranges.append(prefix) }
+            }
+        }
     }
     private var cache: [String: (ranges: [IPPrefix], expires: Date)] = [:]
     private var inFlight: [String: Task<[IPPrefix], Never>] = [:]
 
-    private func ranges(_ provider: String, session: URLSession) async -> [IPPrefix] {
+    func ranges(_ provider: String, session: URLSession) async -> [IPPrefix] {
         guard !Task.isCancelled else { return [] }
+        while let pending = inFlight[provider] {
+            let ranges = await pending.value
+            guard !Task.isCancelled else { return [] }
+            // A cancelled owner's empty result cannot answer a new lookup.
+            if !pending.isCancelled { return ranges }
+        }
         if let entry = cache[provider], entry.expires > Date() { return entry.ranges }
-        if let pending = inFlight[provider] { return await pending.value }
         let task = Task<[IPPrefix], Never> {
-            let prefixes: [String]?
+            defer { inFlight[provider] = nil }
+            let ranges: [IPPrefix]
             if provider == "Amazon EC2" {
-                let aws = await json(AWS.self, URL(string: "https://ip-ranges.amazonaws.com/ip-ranges.json")!, session, limit: 8_000_000)
-                prefixes = aws?.prefixes.filter { $0.service == "EC2" }.map(\.ip_prefix)
+                let url = URL(string: "https://ip-ranges.amazonaws.com/ip-ranges.json")!
+                ranges = await json(Feed<AWS>.self, url, session, limit: 8_000_000)?.ranges ?? []
             } else {
-                let cloud = await json(Google.self, URL(string: "https://www.gstatic.com/ipranges/cloud.json")!, session)
-                prefixes = cloud?.prefixes.filter { $0.service == "Google Cloud" }.compactMap(\.ipv4Prefix)
+                let url = URL(string: "https://www.gstatic.com/ipranges/cloud.json")!
+                ranges = await json(Feed<Google>.self, url, session)?.ranges ?? []
             }
-            return prefixes?.compactMap(IPPrefix.init) ?? []
+            guard !Task.isCancelled else { return [] }
+            cache[provider] = (ranges, Date().addingTimeInterval(ranges.isEmpty ? 300 : 86400))
+            return ranges
         }
         inFlight[provider] = task
-        let ranges = await ownedLookupResult(task)
-        inFlight[provider] = nil
-        if !Task.isCancelled {
-            cache[provider] = (ranges, Date().addingTimeInterval(ranges.isEmpty ? 300 : 86400))
-        }
-        return ranges
+        return await ownedLookupResult(task)
     }
 
     func match(_ address: Data, using session: URLSession) async -> String? {
@@ -284,9 +323,10 @@ public actor IPQualityService {
     }
 
     private func refreshReputation(using session: URLSession) async {
-        if let reputationRefresh {
-            await reputationRefresh.value
-            return
+        while let pending = reputationRefresh {
+            await pending.value
+            // A new caller can arrive before the cancelled owner has drained.
+            guard pending.isCancelled, !Task.isCancelled else { return }
         }
         guard reputationClock() >= reputationCheckAt, !Task.isCancelled else { return }
         let refresh = Task {
@@ -295,7 +335,7 @@ public actor IPQualityService {
             let data = await fetch(url, with: session, limit: 32_000_000)
             let parsed: ReputationIndex?
             if let data {
-                parsed = await Task.detached(priority: .utility) { ReputationIndex(data: data) }.value
+                parsed = await ownedLookupResult(Task.detached(priority: .utility) { ReputationIndex(data: data) })
             } else {
                 parsed = nil
             }
@@ -315,31 +355,34 @@ public actor IPQualityService {
         await ownedLookupResult(refresh)
     }
 
+    private func refreshDrop(using session: URLSession) async {
+        while let pending = dropRefresh {
+            await pending.value
+            guard pending.isCancelled, !Task.isCancelled else { return }
+        }
+        let now = reputationClock()
+        guard !Task.isCancelled, !fresh(dropFetchedAt, seconds: 86400, now: now)
+            || !fresh(drop?.published, seconds: Self.reputationMaxAge, now: now) else { return }
+        let task = Task {
+            defer { dropRefresh = nil }
+            let url = URL(string: "https://www.spamhaus.org/drop/drop_v4.json")!
+            guard let data = await fetch(url, with: session, limit: 4_000_000) else { return }
+            let index = await ownedLookupResult(Task.detached(priority: .utility) { DropIndex(data: data) })
+            if !Task.isCancelled, let index, fresh(index.published, seconds: Self.reputationMaxAge, now: reputationClock()) {
+                drop = index
+                dropFetchedAt = reputationClock()
+            }
+        }
+        dropRefresh = task
+        await ownedLookupResult(task)
+    }
+
     private func risk(_ ip: String, session: URLSession) async -> IPRisk {
         // Download the public lists as a whole. The feed maintainers never receive the lookup address.
         async let observed = iscReport(ip, session: session)
         await refreshReputation(using: session)
         guard !Task.isCancelled else { return IPRisk(listings: nil, dropped: nil) }
-        let now = reputationClock()
-        if !fresh(dropFetchedAt, seconds: 86400, now: now)
-            || !fresh(drop?.published, seconds: Self.reputationMaxAge, now: now) {
-            if let pending = dropRefresh {
-                await pending.value
-            } else {
-                let task = Task {
-                    defer { dropRefresh = nil }
-                    let url = URL(string: "https://www.spamhaus.org/drop/drop_v4.json")!
-                    guard let data = await fetch(url, with: session, limit: 4_000_000) else { return }
-                    let index = await Task.detached(priority: .utility) { DropIndex(data: data) }.value
-                    if let index, fresh(index.published, seconds: Self.reputationMaxAge, now: reputationClock()) {
-                        drop = index
-                        dropFetchedAt = reputationClock()
-                    }
-                }
-                dropRefresh = task
-                await ownedLookupResult(task)
-            }
-        }
+        await refreshDrop(using: session)
         let report = await observed
         let checkedAt = reputationClock()
         let counts = fresh(reputation?.published, seconds: Self.reputationMaxAge, now: checkedAt) ? reputation?.counts : nil

@@ -153,6 +153,108 @@ enum IPMeasurementChecks {
             try expect(model.isFresh(within: 60) && model.responsiveness != nil,
                        "Finishing the interrupted refresh must preserve the test report")
         }
+
+        // Start once with only the previous grid available and once after a
+        // fresh address has arrived but the last website is still pending.
+        for fixture in [PendingOverview.self, PartialSites.self] as [URLProtocol.Type] {
+            let model = IPMeasurements()
+            await model.measure(using: URLSession(configuration: config(SecondExit.self)))
+            PendingOverview.started.withLock { $0 = false }
+            let background = Task {
+                await model.measure(using: URLSession(configuration: config(fixture)))
+            }
+            defer { background.cancel(); model.cancelLoad() }
+            func ready() -> Bool {
+                if fixture == PendingOverview.self { return PendingOverview.started.withLock { $0 } }
+                return model.addresses?.first?.ip == FirstExit.address
+            }
+            for _ in 0..<200 {
+                if ready() { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try expect(model.checking && ready(), "Missing interrupted exit check")
+            model.testLoad(configuration: config(FirstExit.self))
+            await model.loadTest?.value
+            await background.value
+            try expect(model.addresses?.first?.ip == SecondExit.address && model.responsiveness == nil &&
+                       model.needsMeasurement(revision: 0), "Do not show a new report beside the restored old address")
+            await model.measure(using: URLSession(configuration: config(UnavailableExit.self)))
+            try expect(model.responsiveness == nil && model.loadStatus(in: .english) == nil,
+                       "An unavailable exit can neither confirm nor contradict a new report")
+            await model.measure(using: URLSession(configuration: config(FirstExit.self)))
+            let report = model.responsiveness
+            try expect(report?.observedIPv4 == FirstExit.address && report?.ipv4 != nil && report?.ipv6 == nil,
+                       "Match the load test's own IPv4 even when IPv6 is unavailable")
+            await model.measure(using: URLSession(configuration: config(UnavailableExit.self)))
+            try expect(model.responsiveness == nil && model.loadStatus(in: .english) == nil,
+                       "An unavailable exit must not turn a verified report into a failed test")
+            await model.measure(using: URLSession(configuration: config(FirstExit.self)))
+            try expect(model.responsiveness?.measuredAt == report?.measuredAt,
+                       "A transient exit verification failure must not erase the report")
+            await model.measure(using: URLSession(configuration: config(SecondExit.self)))
+            try expect(model.responsiveness == nil && model.loadStatus(in: .english) == nil,
+                       "A genuine exit change must quietly drop the old verified report")
+            await model.measure(using: URLSession(configuration: config(FirstExit.self)))
+            try expect(model.responsiveness == nil, "Returning to a previous IP must not resurrect an obsolete test")
+        }
+
+        let firstVisit = IPMeasurements()
+        firstVisit.testLoad(configuration: config(FirstExit.self))
+        await firstVisit.loadTest?.value
+        await firstVisit.measure(using: URLSession(configuration: config(UnavailableExit.self)))
+        try expect(firstVisit.responsiveness?.ipv4 != nil, "Keep a first-visit report until an exit is known")
+        await firstVisit.measure(using: URLSession(configuration: config(FirstExit.self)))
+        try expect(firstVisit.responsiveness != nil, "The first verified exit must retain the report")
+        await firstVisit.measure(using: URLSession(configuration: config(SecondExit.self)))
+        try expect(firstVisit.responsiveness == nil, "Do not carry a first-visit report across exit changes")
+
+        let mismatch = IPMeasurements()
+        mismatch.testLoad(configuration: config(FirstExit.self))
+        await mismatch.loadTest?.value
+        await mismatch.measure(using: URLSession(configuration: config(SecondExit.self)))
+        try expect(mismatch.responsiveness == nil && mismatch.loadStatus(in: .english) ==
+                   AppLanguage.english.text("The test could not be matched to this exit. Run it again on the current connection."),
+                   "Explain why a report can't be shown after the exit changes")
+        await mismatch.measure(using: URLSession(configuration: config(SecondExit.self)))
+        try expect(mismatch.loadStatus(in: .english) == nil && mismatch.responsiveness == nil,
+                   "A mismatch notice only belongs to the check that rejected the test")
+
+        let recentlyChanged = IPMeasurements()
+        await recentlyChanged.measure(using: URLSession(configuration: config(SecondExit.self)))
+        try expect(!recentlyChanged.needsMeasurement(revision: 0), "Expected a recently verified exit")
+        recentlyChanged.testLoad(configuration: config(FirstExit.self))
+        await recentlyChanged.loadTest?.value
+        try expect(recentlyChanged.responsiveness == nil && recentlyChanged.needsMeasurement(revision: 0) &&
+                   recentlyChanged.loadStatus(in: .english) == AppLanguage.english.text("Test complete. Verifying the exit IP…"),
+                   "A different measured IPv4 requires immediate verification even if the displayed IP is fresh")
+        await recentlyChanged.measure(using: URLSession(configuration: config(FirstExit.self)))
+        try expect(recentlyChanged.responsiveness != nil && recentlyChanged.loadStatus(in: .english) == nil,
+                   "Show the report and remove its notice when the measured exit is verified")
+        await recentlyChanged.measure(using: URLSession(configuration: config(SecondExit.self)))
+        try expect(recentlyChanged.responsiveness == nil && recentlyChanged.loadStatus(in: .english) == nil,
+                   "A report verified after the test must also expire quietly")
+
+        let address = "203.0.113.7"
+        for samples in [[address, address, address], [address, "203.0.113.8", address], [address], []] {
+            LoadSamples.replies.withLock { $0 = (samples, 0, 0) }
+            let model = IPMeasurements()
+            model.testLoad(configuration: config(LoadSamples.self))
+            await model.loadTest?.value
+            let calls = LoadSamples.replies.withLock { $0 }
+            let stable = samples.count == 3 && Set(samples).count == 1
+            try expect(calls.v4 == min(samples.count + 1, 3) && calls.v6 == 3 &&
+                       model.responsiveness?.ipv6 != nil && (model.responsiveness?.ipv4 != nil) == (samples.count == 3),
+                       "Reuse the original family checks without extra requests or lost timings")
+            await model.measure(using: URLSession(configuration: config(FirstExit.self)))
+            try expect((model.responsiveness != nil) == stable && (model.loadStatus(in: .english) == nil) == stable,
+                       "Partial, conflicting or IPv6-only observations must not identify an IPv4 exit")
+            model.testLoad(configuration: config(PendingOverview.self))
+            let retry = model.loadTest
+            model.cancelLoad()
+            await retry?.value
+            try expect(model.loadStatus(in: .english) == nil && (model.responsiveness != nil) == stable,
+                       "Cancelling a retry must clear the old notice and keep an already verified report")
+        }
     }
 
     @MainActor private static func assessSites() throws {
@@ -345,7 +447,7 @@ private class ExitFixture: URLProtocol, @unchecked Sendable {
         var code = 503, body = Data()
         if request.httpMethod == "HEAD" {
             code = Self.headStatus
-        } else if url.host == "api-ipv4.ip.sb", let address = Self.address {
+        } else if url.host == "api-ipv4.ip.sb" || url.host == "api.ipify.org", let address = Self.address {
             code = 200
             body = Data(#"{"ip":"\#(address)","city":"Tokyo","country_code":"JP"}"#.utf8)
         }
@@ -358,6 +460,26 @@ private class ExitFixture: URLProtocol, @unchecked Sendable {
 }
 private final class RejectedSites: ExitFixture, @unchecked Sendable { override class var headStatus: Int { 429 } }
 private final class FirstExit: ExitFixture, @unchecked Sendable { override class var address: String? { "203.0.113.7" } }
+private final class LoadSamples: ExitFixture, @unchecked Sendable {
+    static let replies = OSAllocatedUnfairLock(initialState: (addresses: [String](), v4: 0, v6: 0))
+    override func startLoading() {
+        let url = request.url!
+        let ip: String? = Self.replies.withLock { state in
+            if url.host == "api6.ipify.org" {
+                state.v6 += 1
+                return "2001:db8::7"
+            }
+            guard url.host == "api.ipify.org" else { return nil }
+            state.v4 += 1
+            return state.addresses.isEmpty ? nil : state.addresses.removeFirst()
+        }
+        guard let ip else { return super.startLoading() }
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [:])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(#"{"ip":"\#(ip)"}"#.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
 private final class PendingOverview: ExitFixture, @unchecked Sendable {
     static let started = OSAllocatedUnfairLock(initialState: false)
     override func startLoading() { Self.started.withLock { $0 = true } }
@@ -375,7 +497,7 @@ private final class OverviewFallback: ExitFixture, @unchecked Sendable {
     }
 }
 private final class PartialSites: ExitFixture, @unchecked Sendable {
-    override class var address: String? { "203.0.113.9" }
+    override class var address: String? { FirstExit.address }
     override func startLoading() {
         guard request.httpMethod == "HEAD" else { return super.startLoading() }
         guard let url = request.url, url.host != NetworkDiagnostics.sites[0].url.host else { return }

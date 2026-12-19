@@ -156,6 +156,9 @@ enum ProxyBackgroundChecks {
         let settings = SystemProxy.applying(to: adapter.settings, port: port)
         try expect(!library.canReclaim(record, settings: settings, service: service), "No implicit startup approval")
         library.resumeService = service
+        try expect(library.resumes(on: service) && !library.resumes(on: nil) &&
+                   !library.resumes(on: UUID().uuidString),
+                   "The updater must not start building on a different primary service")
         try expect(library.canReclaim(record, settings: settings, service: service) &&
                    !library.canReclaim(record, settings: settings, service: UUID().uuidString) &&
                    !library.canReclaim(record, settings: adapter.settings, service: service),
@@ -175,6 +178,7 @@ enum ProxyBackgroundChecks {
                    !library.canReclaim(record, settings: temporary, service: nil, relay: relay),
                    "A different service, ordinary launch or unrelated worker cannot authorize a handoff")
         library.startOnLaunch = false
+        try expect(!library.resumes(on: service), "A saved service alone cannot authorize an update")
         try expect(!library.canReclaim(record, settings: settings, service: service) &&
                    !library.canReclaim(record, settings: temporary, service: service, relay: relay),
                    "Respect startup opt-out during upgrades too")

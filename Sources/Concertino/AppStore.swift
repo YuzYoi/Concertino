@@ -64,12 +64,17 @@ final class AppStore: ObservableObject {
     }
     private struct CachedList {
         let criteria: SessionFilter
-        let query: String
+        let query: SessionQuery
         let locale: Locale
         let list: SessionList
     }
     private var lists: [ListKey: CachedList] = [:]
-    private var lastSearch: (query: String, locale: Locale, rows: [Session])?
+    struct SessionSearch: Equatable, Sendable {
+        let query: SessionQuery
+        let revision: Int
+        let locale: Locale
+    }
+    private var lastSearch: (request: SessionSearch, rows: [Session]?)?
     @Published var route: Route? = .overview
     @Published var networkTab: NetworkTab = .proxy
     @Published private var selectedInsightTab: InsightTab?
@@ -859,7 +864,7 @@ final class AppStore: ObservableObject {
     }
 
     func splitSelection(for route: Route, in rows: [Session]) -> Session? {
-        let id = selectedSessions[route]
+        guard let id = selectedSessions[route] else { return rows.first }
         return rows.first(where: { $0.id == id }) ?? rows.first
     }
 
@@ -909,13 +914,34 @@ final class AppStore: ObservableObject {
         }
     }
 
-    func searchSessions(_ query: String) -> [Session] {
-        guard !query.isEmpty else { return [] }
-        let locale = Locale.current
-        if let lastSearch, lastSearch.query == query, lastSearch.locale == locale { return lastSearch.rows }
-        let rows = library.searchSessions(query)
-        lastSearch = (query, locale, rows)
-        return rows
+    func searchSessions(_ query: String) -> (rows: [Session], pending: SessionSearch?) {
+        guard !query.isEmpty else {
+            lastSearch = nil
+            return ([], nil)
+        }
+        let request = SessionSearch(query: SessionQuery(query, in: language), revision: libraryRevision, locale: .current)
+        if lastSearch?.request != request {
+            // Small libraries can answer in the same frame. Leave larger scans to the sidebar's task.
+            lastSearch = (request, library.sessions.count <= 1_000 ? library.searchSessions(request.query) : nil)
+        }
+        if let rows = lastSearch?.rows { return (rows, nil) }
+        return ([], request)
+    }
+
+    func loadSessionSearch(_ request: SessionSearch) async {
+        guard lastSearch?.request == request, !Task.isCancelled else { return }
+        let worker = Task.detached(priority: .userInitiated) { [library] in
+            library.searchSessions(request.query, isCancelled: { Task.isCancelled })
+        }
+        let rows = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+        guard !Task.isCancelled, let rows else { return }
+        finishSessionSearch(request, rows: rows)
+    }
+
+    func finishSessionSearch(_ request: SessionSearch, rows: [Session]) {
+        guard lastSearch?.request == request, lastSearch?.rows == nil else { return }
+        objectWillChange.send()
+        lastSearch?.rows = rows
     }
 
     func sessionList(for route: Route, overview: Bool = false) -> SessionList {
@@ -932,14 +958,13 @@ final class AppStore: ObservableObject {
         }
         // Searches and filters belong to the list, not the project's Overview tile.
         let criteria = overview ? SessionFilter() : sessionFilter(for: route)
-        let query = overview ? "" : listQuery(for: route)
+        let query = SessionQuery(overview ? "" : listQuery(for: route), in: language)
         let key = ListKey(route: route, overview: overview)
         let locale = Locale.current
         if let hit = lists[key], hit.query == query, hit.criteria == criteria, hit.locale == locale { return hit.list }
         for s in project?.sessions ?? library.sessions where project != nil || s.isProjectless {
             list.total += 1
-            guard query.isEmpty || s.title.localizedCaseInsensitiveContains(query)
-                    || s.uuid.localizedCaseInsensitiveContains(query) else { continue }
+            guard query.matches(s) else { continue }
             list.matching += 1
             if criteria.matches(s) { list.rows.append(s) }
         }
@@ -1141,10 +1166,20 @@ extension Agent {
     }
 }
 
+extension AppLanguage {
+    // Reserve 0% and 100% for truly exhausted and untouched allowances.
+    func quotaPercent(_ remaining: Double) -> String {
+        guard (0...100).contains(remaining) else { return "–" }
+        if remaining > 0 && remaining < 1 { return "<" + percent(1) }
+        if remaining > 99 && remaining < 100 { return ">" + percent(99) }
+        return percent(remaining)
+    }
+}
+
 extension Quota {
     func remainingLabel(in lang: AppLanguage, at date: Date, cached: Bool) -> String {
         let format = hasEnded(at: date) ? "%@ left (previous window)" : (cached ? "%@ left (last recorded)" : "%@ left")
-        return lang.text(format, lang.percent(remainingPercent))
+        return lang.text(format, lang.quotaPercent(remainingPercent))
     }
 
     func observationLabel(in lang: AppLanguage) -> String {

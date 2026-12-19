@@ -41,7 +41,8 @@ struct RoutePath: Equatable, Sendable {
     }
     private(set) var message: String?
     private(set) var round = 0
-    private(set) var automatic = false
+    private var automaticTarget: RouteTarget?
+    var automatic: Bool { automaticTarget != nil }
     /// Keep the opt-out available while a saved choice is waiting for the
     /// network and a fresh, matching controller catalog. This never authorizes a write.
     private(set) var pendingGroup: String?
@@ -50,7 +51,12 @@ struct RoutePath: Equatable, Sendable {
     private(set) var monitor: RouteMonitor
     var groupName = "" { didSet { if groupName != oldValue { resetPair() } } }
     var candidate = "" { didSet { if candidate != oldValue { scopeChanged() } } }
-    private(set) var target: RouteTarget { didSet { if target != oldValue { scopeChanged() } } }
+    private var preferredTarget: RouteTarget
+    var target: RouteTarget {
+        if let automaticTarget { return automaticTarget }
+        if pendingGroup != nil, let intent = history.intent, let site = RouteTarget(rawValue: intent.target) { return site }
+        return preferredTarget
+    }
     private static let targetKey = "network.comparison.site"
     private let defaults: UserDefaults?
     var group: RouteSelector? { groups.first { $0.name == groupName } }
@@ -59,6 +65,7 @@ struct RoutePath: Equatable, Sendable {
     // The timer clears nextCheck before starting its own measurement.
     var awaitingConfirmation: Bool { automatic && monitor.contender != nil && nextCheck != nil }
     var committing: Bool { phase == .applying || phase == .undoing }
+    var pendingCommit: Task<Void, Never>? { committing ? work : nil }
     private var controller: (any RouteController)?
     private var work: Task<Void, Never>?
     private var timer: Task<Void, Never>?
@@ -101,7 +108,7 @@ struct RoutePath: Equatable, Sendable {
          readPath: @escaping @Sendable () -> RoutePath? = { RoutePath.current() }) {
         self.readPath = readPath
         self.defaults = defaults
-        self.target = defaults?.string(forKey: Self.targetKey).flatMap(RouteTarget.init(rawValue:)) ?? .cloudflare
+        preferredTarget = defaults?.string(forKey: Self.targetKey).flatMap(RouteTarget.init(rawValue:)) ?? .cloudflare
         self.history = RouteHistory(defaults: defaults)
         self.journal = journal ?? NetworkJournal()
         monitor = RouteMonitor(timing: timing)
@@ -109,8 +116,9 @@ struct RoutePath: Equatable, Sendable {
 
     // Resuming a saved group uses its own target without rewriting this preference.
     func selectTarget(_ site: RouteTarget) {
-        guard !busy, !automaticRequested, !terminating else { return }
-        target = site
+        guard !busy, !automaticRequested, !terminating, site != preferredTarget else { return }
+        preferredTarget = site
+        clearResult()
         defaults?.set(site.rawValue, forKey: Self.targetKey)
     }
 
@@ -170,8 +178,9 @@ struct RoutePath: Equatable, Sendable {
     }
 
     @discardableResult
-    func startAutomatic() -> Task<Void, Never>? {
-        guard !terminating, !automatic, !busy, controller != nil, !choices.isEmpty,
+    func startAutomatic(resuming site: RouteTarget? = nil) -> Task<Void, Never>? {
+        guard !terminating, !automatic, !busy, pendingGroup == nil || site != nil,
+              controller != nil, !choices.isEmpty,
               candidate.isEmpty || choices.contains(candidate) else { return nil }
         guard canMeasure(), let path = readPath() else {
             message = "Check the network connection and try again."
@@ -179,7 +188,8 @@ struct RoutePath: Equatable, Sendable {
         }
         automaticPath = path
         monitor.reset()
-        automatic = true
+        if let site, site != target { clearResult() }
+        automaticTarget = site ?? preferredTarget
         pendingGroup = nil
         if let profile = managedProfile, let group, monitors(managedAPI), acceptsManagedSource {
             let pause = history.intent?.profile == profile ? history.intent?.pauseUntil : nil
@@ -248,8 +258,7 @@ struct RoutePath: Equatable, Sendable {
             configure(api, groups: catalog)
             groupName = match.group.name
             candidate = match.candidate
-            target = site
-            await startAutomatic()?.value
+            await startAutomatic(resuming: site)?.value
         }
     }
 
@@ -330,7 +339,7 @@ struct RoutePath: Equatable, Sendable {
         suspendAutomatic()
         cancelRead()
         if phase == .applying { work?.cancel() }
-        return committing ? work : nil
+        return pendingCommit
     }
 
     func updateSource(_ preferences: VPNPreferences) {
@@ -421,7 +430,9 @@ struct RoutePath: Equatable, Sendable {
         }
         heartbeat?.cancel()
         heartbeat = nil
-        automatic = false
+        let previous = automaticTarget
+        automaticTarget = nil
+        if let previous, previous != target { clearResult() }
         automaticPath = nil
         cancelTimer()
         monitor.reset()
@@ -582,8 +593,11 @@ struct RoutePath: Equatable, Sendable {
                 lastSwitch = result
                 groups = groups.map { $0 == result.group ? result.group.selecting(result.candidate) : $0 }
                 if !candidate.isEmpty { candidate = result.group.selected }
-                if case .verified(let confirmed) = change { verification = confirmed }
-                else { message = "Switched to a verified backup." }
+                if case .verified(let confirmed) = change {
+                    // The protected write can finish after monitoring has been
+                    // turned off. Keep undo, but never relabel the samples.
+                    verification = confirmed.target == target ? confirmed : nil
+                } else { message = "Switched to a verified backup." }
                 if automatic, let group, let profile = managedProfile, monitors(managedAPI) {
                     history.intent = RouteHistory.Intent(profile: profile, group: group, target: target, candidate: candidate,
                                                          pauseUntil: Date().addingTimeInterval(monitor.timing.cooldown))

@@ -157,6 +157,39 @@ struct RelaunchConcertino {
         throw ProxyFailure.changed
     }
 
+    /// A timeout does not cancel AppKit's .terminateLater. Keep the receipt
+    /// out of reach of both the outgoing and the replacement app until their
+    /// shutdown has finished. Never send a second quit or settings request.
+    static func finishQuit(pid: pid_t, handback: UpdateRelay.Handback, request: () async throws -> Void,
+                           terminated: () -> Bool, referenced: () -> Bool, restore: () throws -> Void,
+                           pause: () async throws -> Void = { try await Task.sleep(for: .seconds(1)) }) async throws -> Bool {
+        do { try await request() }
+        catch {
+            guard handback.quitting == pid else {
+                try restore()
+                throw error
+            }
+            print("Quit not confirmed. Keeping the relay active without further quit or settings requests.")
+            while !terminated() && referenced() { try await pause() }
+            guard terminated() else { throw error }
+            try restore()
+            guard referenced() else { throw error }
+            return false
+        }
+        try restore()
+        return true
+    }
+
+    /// After NOTE_EXIT, AppKit can still report the exiting PID briefly.
+    /// Never wait through an unexpected app taking over the same bundle.
+    static func waitForRemoval(of pid: pid_t, owners: () -> [pid_t]) async throws {
+        try await waitForHealth(running: { true }, timeout: .seconds(2)) {
+            let current = owners()
+            if current == [pid] { throw ProxyFailure.start }
+            if !current.isEmpty { throw ProxyFailure.changed }
+        }
+    }
+
     @MainActor final class Launch {
         var result: NSRunningApplication?
         var failed = false
@@ -284,6 +317,27 @@ struct RelaunchConcertino {
             try relay.restoreReceipt(files.receipt, backup: saved)
         }
 
+        func retire(_ app: NSRunningApplication) async throws -> Bool {
+            try holdForQuit()
+            do {
+                return try await finishQuit(pid: app.processIdentifier, handback: handback,
+                    request: { try await quit(app, handback: handback) },
+                    terminated: { app.isTerminated }, referenced: { referenced }, restore: receipt)
+            } catch {
+                // If the user moved away from the relay during a delayed quit,
+                // the app may still read its receipt. Keep a private copy only.
+                if !fm.fileExists(atPath: files.receipt.path) { preserveBackup() }
+                throw error
+            }
+        }
+
+        func preserveBackup() {
+            let backup = files.root.appendingPathComponent("relaunch-" + UUID().uuidString + ".plist")
+            if link(saved.path, backup.path) == 0 {
+                print("Exit record changed. Kept a private backup for recovery.")
+            }
+        }
+
         /// If the app is switched back on during a stalled handoff, it can
         /// record the temporary listener as the proxy to restore on quit.
         /// Only replace that exact snapshot, never a different client's edit.
@@ -368,7 +422,7 @@ struct RelaunchConcertino {
             guard let snapshot = try? local.read(service.id) else { return true }
             guard let live = SCDynamicStoreCopyProxies(nil) as? [String: Any] else { return true }
             let current = LocalProxyHandoff.Snapshot(name: "", settings: live)
-            return SystemProxy.protocols.contains { snapshot.port($0) == relay.port || current.port($0) == relay.port }
+            return snapshot.references(relay.port) || current.references(relay.port)
         }
     }
 
@@ -391,24 +445,10 @@ struct RelaunchConcertino {
                   try Package.read(staged) == next, try Package.read(installed) == before,
                   try files.load() == route.library else { throw ProxyFailure.changed }
             let start = ContinuousClock.now
-            try route.holdForQuit()
-            do { try await quit(old, handback: route.handback) }
-            catch {
-                // A timed-out .terminateLater may still complete. Do not
-                // point the system back at an app that is about to exit.
-                if route.handback.quitting == originalPID {
-                    print("Quit not confirmed. Keeping the relay active without further quit or settings requests.")
-                    while !old.isTerminated && route.referenced {
-                        try await Task.sleep(for: .seconds(1))
-                    }
-                }
-                try route.receipt()
-                throw error
-            }
+            guard try await route.retire(old) else { throw ProxyFailure.changed }
             let exited = ContinuousClock.now
             // No remote call, network probe or Launch Services lookup between
             // exit and dispatching the launch of the already verified binary.
-            try route.receipt()
             try swap()
             exchanged = true
             let app = try await launch.open(installed, relay: route.relay)
@@ -442,36 +482,84 @@ struct RelaunchConcertino {
                 }
             } else if route.referenced {
                 if let newApp, !newApp.isTerminated {
-                    try route.holdForQuit()
-                    do { try await quit(newApp, handback: route.handback) }
-                    catch { try route.receipt(); throw error }
-                    try route.receipt()
+                    _ = try await route.retire(newApp)
                 }
+                try await waitForRemoval(of: newApp?.processIdentifier ?? originalPID) { apps().map(\.processIdentifier) }
                 guard apps().isEmpty, try files.load() == route.library else { throw ProxyFailure.changed }
                 if exchanged {
                     guard try Package.read(installed) == next, try Package.read(staged) == before else { throw ProxyFailure.changed }
                     try swap()
                 }
-                guard try Package.read(installed) == before else { throw ProxyFailure.changed }
-                try await recoverLegacy(route: route)
+                try await recoverPrevious(route: route, before: before)
             }
             throw error
         }
     }
 
-    /// Earlier builds have no relay hint. Start their local core with the
-    /// normal auto-start preference, then reinstate the original receipt.
-    static func recoverLegacy(route: Route) async throws {
+    /// After a crash the worker reaps the core but cannot delete active.json
+    /// on the GUI's behalf. Never remove a file or signal a process here.
+    /// Only accept our exact, private render once the lock and ports are free.
+    static func runtimeReleased(in store: MihomoFiles, library: ProxyLibrary,
+                                portFree: (Int) -> Bool = MihomoRuntime.portFree) throws -> Bool {
+        var held = [Int32]()
+        defer { for fd in held { close(fd) } }
+        do {
+            for lease in [MihomoRuntime.Lease.app, .worker] {
+                let fd = try MihomoRuntime.claim(lease, in: store, create: false)
+                if fd >= 0 { held.append(fd) }
+            }
+        } catch ProxyFailure.port { return false }
+        catch { throw ProxyFailure.changed }
+        guard portFree(library.port), library.additionalPort.map(portFree) ?? true else { return false }
+        let fd = open(store.config.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        if fd < 0, errno == ENOENT { return true }
+        guard fd >= 0 else { throw ProxyFailure.changed }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              info.st_uid == getuid(), info.st_mode & 0o077 == 0, info.st_nlink == 1,
+              let profile = library.current else { throw ProxyFailure.changed }
+        let expected = try profile.render(port: library.port, socket: store.socket, extraPort: library.additionalPort)
+        var now = stat()
+        guard info.st_size == expected.count, try file.read(upToCount: expected.count + 1) == expected,
+              lstat(store.config.path, &now) == 0, now.st_dev == info.st_dev, now.st_ino == info.st_ino,
+              now.st_size == info.st_size, now.st_mode == info.st_mode, now.st_nlink == 1
+        else { throw ProxyFailure.changed }
+        return true
+    }
+
+    static func recoverPrevious(route: Route, before: Package) async throws {
+        // A worker finishing an in-flight service request can outlive the GUI.
+        // The temporary listener stays available throughout the wait.
+        try await waitForHealth(running: { apps().isEmpty }, timeout: .seconds(40)) {
+            guard try runtimeReleased(in: files, library: route.library) else { throw ProxyFailure.start }
+        }
+        guard apps().isEmpty, try Package.read(installed) == before, try files.load() == route.library,
+              try !fm.contentsOfDirectory(atPath: files.root.path).contains(where: { $0.hasPrefix("tun-") }),
+              ProxyBackground.listenerOwner(route.relay.port) == getpid() else { throw ProxyFailure.changed }
         try route.confirm(route.relay.port)
         try route.receipt()
-        guard !fm.fileExists(atPath: files.config.path), unlink(files.receipt.path) == 0 else { throw ProxyFailure.changed }
-        defer { try? route.receipt() }
-        let app = try await Launch().open(installed, relay: route.relay)
-        for _ in 0..<250 where !fm.fileExists(atPath: files.config.path) && !app.isTerminated {
-            try await Task.sleep(for: .milliseconds(10))
+        // Builds with UpdateRelay require the original receipt at launch.
+        // Only older ones need it held aside while they start their core.
+        let legacy = before.build < 47
+        if legacy {
+            guard !fm.fileExists(atPath: files.config.path), unlink(files.receipt.path) == 0
+            else { throw ProxyFailure.changed }
         }
-        try route.receipt()
+        defer { if legacy { try? route.receipt() } }
+        let app = try await Launch().open(installed, relay: route.relay)
+        if legacy {
+            for _ in 0..<250 {
+                if fm.fileExists(atPath: files.config.path) || app.isTerminated { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try route.receipt()
+        }
         try await waitUntilServing(app, library: route.library)
+        guard apps().map(\.processIdentifier) == [app.processIdentifier],
+              try Package.read(installed) == before, try files.load() == route.library
+        else { throw ProxyFailure.changed }
         try await route.returnService(to: app)
         print("Prior build reopened on its original ports.")
     }
@@ -481,7 +569,7 @@ struct RelaunchConcertino {
     static func replaceIdle(old: NSRunningApplication, before: Package, next: Package,
                             library: ProxyLibrary) async throws {
         let local = LocalProxyHandoff()
-        guard !fm.fileExists(atPath: files.config.path),
+        guard try runtimeReleased(in: files, library: library),
               !local.listening(library.port),
               library.additionalPort.map({ !local.listening($0) }) ?? true,
               let settings = SCDynamicStoreCopyProxies(nil) as? [String: Any],
@@ -497,7 +585,7 @@ struct RelaunchConcertino {
         }
         guard try Package.read(installed) == before, try Package.read(staged) == next,
               try files.load() == library, try SystemProxy.receipt(files) == nil,
-              !fm.fileExists(atPath: files.config.path) else { throw ProxyFailure.changed }
+              try runtimeReleased(in: files, library: library) else { throw ProxyFailure.changed }
         try await quit(old, handback: UpdateRelay.Handback())
         var exchanged = false
         do {
@@ -608,10 +696,7 @@ struct RelaunchConcertino {
                 } catch {
                     // Preserve only the original private receipt, not the
                     // scratch profile, if a concurrent edit prevented repair.
-                    let backup = files.root.appendingPathComponent("relaunch-" + UUID().uuidString + ".plist")
-                    if link(scratch.receipt.path, backup.path) == 0 {
-                        print("Exit record changed. Kept a private backup for recovery.")
-                    }
+                    route.preserveBackup()
                 }
             }
             await runtime.stop()

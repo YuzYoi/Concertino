@@ -72,6 +72,13 @@ struct ProxyQuota: Codable, Equatable, Sendable {
         (total ?? 0) > 0 || usedBytes != nil || expiration != nil
     }
 
+    // A provider can return only a renewal date or plan size on a later
+    // request. Never discard a measured balance or combine different reports.
+    func canReplace(_ previous: Self?) -> Bool {
+        reported && (previous?.usedBytes == nil || usedBytes != nil)
+            && (previous?.remainingBytes == nil || remainingBytes != nil)
+    }
+
     init(header: String) {
         for part in header.split(separator: ";") {
             let field = part.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
@@ -115,6 +122,7 @@ struct ProxyProfile: Codable, Equatable, Identifiable, Sendable {
     private var extraGroups: Set<String>
     // Protocol-specific credentials never enter UserDefaults, the journal or the UI.
     private var payload: Data
+    var ruleCount: Int { overrides.count + rules.count }
     var effectiveRules: [String] { overrides + rules }
     var manual: [ProxyGroup] { groups.filter { $0.type == "select" && $0.hidden != true } }
 
@@ -267,7 +275,7 @@ struct ProxyProfile: Codable, Equatable, Identifiable, Sendable {
         }
         groups = try Self.decodeGroups(incoming)
         nodes = fresh.nodes
-        if let freshQuota = fresh.quota, freshQuota.reported {
+        if let freshQuota = fresh.quota, freshQuota.canReplace(quota) {
             quota = freshQuota
             quotaUpdated = nil
             usageRefreshedAt = nil
@@ -333,9 +341,14 @@ struct ProxyLibrary: Codable, Equatable, Sendable {
     var resumeService: String?
     var current: ProxyProfile? { profiles.first { $0.id == currentID } }
 
+    func resumes(on service: String?) -> Bool {
+        guard let service else { return false }
+        return startOnLaunch && current != nil && resumeService == service
+    }
+
     func canReclaim(_ record: SystemProxy.Receipt, settings: [String: Any], service: String?,
                     relay: UpdateRelay? = nil) -> Bool {
-        guard startOnLaunch, current != nil, resumeService == record.service, service == record.service,
+        guard resumes(on: service), service == record.service,
               record.port == port, BackgroundProxyChange.eligible(record) else { return false }
         if SystemProxy.matches(settings, port: port) { return true }
         // An update can start our normal listener behind an already serving

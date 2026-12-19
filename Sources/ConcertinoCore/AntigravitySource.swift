@@ -70,6 +70,10 @@ struct WireMessage {
         guard let bytes = message(field)?.data else { return nil }
         return String(data: bytes, encoding: .utf8)
     }
+    func nonemptyText(_ field: Int) -> String? {
+        guard let value = text(field), !value.isEmpty else { return nil }
+        return value
+    }
     var timestamp: Date? {
         guard let seconds = integer(1), seconds > 0 else { return nil }
         return Date(timeIntervalSince1970: Double(seconds) + Double(integer(2) ?? 0) / 1e9)
@@ -144,6 +148,21 @@ enum AntigravitySource {
     }
 
     static func index(at root: URL, conversation: UUID? = nil) -> SourceIndex {
+        index(at: root, conversation: conversation, reusing: nil).0
+    }
+
+    // Retain only which database covered the other. Never cache dialogue or
+    // summary fields here, and revalidate both files and their WALs on every scan.
+    struct MirrorChoice: Sendable {
+        let preferred: TranscriptVersion
+        let alternate: TranscriptVersion
+        let origin: Origin?
+        let useAlternate: Bool
+        let keepPreferredUsage: Bool
+    }
+
+    static func index(at root: URL, conversation: UUID? = nil, reusing previous: [String: MirrorChoice]?)
+        -> (SourceIndex, [String: MirrorChoice]) {
         let projectPaths = projectPaths(at: root)
         let cli = root.deletingLastPathComponent().appendingPathComponent("antigravity-cli")
         var index = SourceIndex()
@@ -168,8 +187,11 @@ enum AntigravitySource {
                 sessions[session.uuid] = session
             }
         }
-        index.sessions = sessions.values.map { selectBody(for: $0, at: root, readsUsage: conversation == nil) }
-        return index
+        var choices: [String: MirrorChoice] = [:]
+        index.sessions = sessions.values.map {
+            selectBody(for: $0, at: root, readsUsage: conversation == nil, previous: previous, choices: &choices)
+        }
+        return (index, choices)
     }
 
     static func nativeBody(for origin: Origin, conversation: String, at root: URL) -> URL {
@@ -184,7 +206,8 @@ enum AntigravitySource {
         return FileManager.default.fileExists(atPath: candidate.path) ? candidate : nil
     }
 
-    private static func selectBody(for item: Session, at root: URL, readsUsage: Bool) -> Session {
+    private static func selectBody(for item: Session, at root: URL, readsUsage: Bool,
+                                   previous: [String: MirrorChoice]?, choices: inout [String: MirrorChoice]) -> Session {
         var preferred = item
         if let origin = item.antigravityOrigin {
             preferred.sourceFile = nativeBody(for: origin, conversation: item.uuid, at: root)
@@ -193,23 +216,44 @@ enum AntigravitySource {
         var mirror = preferred
         mirror.sourceFile = alternate
         if !FileManager.default.fileExists(atPath: preferred.sourceFile.path) { return mirror }
-        let newer = bodyRank(alternate) > bodyRank(preferred.sourceFile)
-        if !newer && item.antigravityOrigin != nil { return preferred }
-        guard let mirrorMessages = try? messages(in: mirror) else { return preferred }
-        guard let preferredMessages = try? messages(in: preferred) else { return mirror }
-
-        // A higher step number can belong to a partial mirror. Require the
-        // original dialogue in order, allowing inserted messages and renumbering.
-        let preservesDialogue = preserves(preferredMessages, in: mirrorMessages)
-        if preservesDialogue && (newer || mirrorMessages.count > preferredMessages.count) {
+        let cacheable = readsUsage && previous != nil
+        let first = cacheable ? TranscriptVersion(preferred) : nil
+        let second = cacheable ? TranscriptVersion(mirror) : nil
+        if let choice = previous?[item.uuid], choice.preferred == first, choice.alternate == second,
+           choice.origin == item.antigravityOrigin {
+            choices[item.uuid] = choice
+            if choice.keepPreferredUsage { mirror.antigravityMeteringFile = preferred.sourceFile }
+            return choice.useAlternate ? mirror : preferred
+        }
+        let mirrorRank = bodyRank(alternate), preferredRank = bodyRank(preferred.sourceFile)
+        let newer = mirrorRank > preferredRank
+        let useAlternate: Bool
+        if !newer && item.antigravityOrigin != nil {
+            // A native lead or tie needs no dialogue read, but still cache
+            // the decision after validating both databases and their WALs.
+            useAlternate = false
+        } else {
+            guard let mirrorMessages = try? messages(in: mirror) else { return preferred }
+            guard let preferredMessages = try? messages(in: preferred) else { return mirror }
+            // A higher step number can belong to a partial mirror. Require the
+            // original dialogue in order, allowing inserted messages and renumbering.
+            useAlternate = (newer || mirrorMessages.count > preferredMessages.count)
+                && preserves(preferredMessages, in: mirrorMessages)
+        }
+        var reliable = mirrorRank.0 >= -1 && preferredRank.0 >= -1
+        if useAlternate && readsUsage {
             // Transcript sync and usage sync can finish independently. Read one
             // metering stream to avoid adding replicated events without request IDs.
-            if readsUsage && !preservesUsage(from: preferred.sourceFile, in: alternate) {
+            if !preservesUsage(from: preferred.sourceFile, in: alternate, reliable: &reliable) {
                 mirror.antigravityMeteringFile = preferred.sourceFile
             }
-            return mirror
         }
-        return preferred
+        if reliable, let first, let second,
+           first == TranscriptVersion(preferred), second == TranscriptVersion(mirror) {
+            choices[item.uuid] = MirrorChoice(preferred: first, alternate: second, origin: item.antigravityOrigin,
+                useAlternate: useAlternate, keepPreferredUsage: mirror.antigravityMeteringFile != nil)
+        }
+        return useAlternate ? mirror : preferred
     }
 
     private static func preserves(_ original: [Message], in candidate: [Message]) -> Bool {
@@ -220,9 +264,11 @@ enum AntigravitySource {
         return next == original.count
     }
 
-    private static func preservesUsage(from original: URL, in candidate: URL) -> Bool {
-        guard let known = try? usage(in: ReadDatabase(original)), !known.events.isEmpty || known.unattributed > 0 else { return true }
-        guard let mirrored = try? usage(in: ReadDatabase(candidate)), mirrored.unattributed >= known.unattributed else { return false }
+    private static func preservesUsage(from original: URL, in candidate: URL, reliable: inout Bool) -> Bool {
+        guard let known = try? usage(in: ReadDatabase(original)) else { reliable = false; return true }
+        guard !known.events.isEmpty || known.unattributed > 0 else { return true }
+        guard let mirrored = try? usage(in: ReadDatabase(candidate)) else { reliable = false; return false }
+        guard mirrored.unattributed >= known.unattributed else { return false }
         var counts: [UsageEvent: Int] = [:]
         for event in mirrored.events { counts[event, default: 0] += 1 }
         for event in known.events {
@@ -371,11 +417,12 @@ enum AntigravitySource {
                 meter.unattributed += tokens
                 return
             }
-            let key = [11, 12, 7].compactMap(usage.text).first { !$0.isEmpty }
+            let modelRequest = usage.nonemptyText(11)
+            let key = modelRequest ?? usage.nonemptyText(12) ?? usage.nonemptyText(7)
             meter.events.append(UsageEvent(
                 date: date, tokens: tokens, requestID: key,
                 inputTokens: rawInput + cacheWrite, cachedTokens: cacheRead, outputTokens: output,
-                cacheWriteTokens: cacheWrite, model: usage.text(11).flatMap { models[$0] }
+                cacheWriteTokens: cacheWrite, model: modelRequest.flatMap { models[$0] }
             ))
         }
         return meter
@@ -423,7 +470,7 @@ enum AntigravitySource {
                 text = parts.isEmpty ? input.text(1) ?? input.text(2) : parts
                 isUser = true
             } else if let response {
-                text = [response.text(8), response.text(1)].compactMap { $0 }.first { !$0.isEmpty }
+                text = response.nonemptyText(8) ?? response.nonemptyText(1)
                 isUser = false
             } else if let envelope = systemMessage?.message(4),
                       let project = session.projectID,
@@ -443,7 +490,7 @@ enum AntigravitySource {
 }
 
 extension AntigravitySource {
-    static func history(in session: Session, since start: Date) throws -> [SessionReply] {
+    static func history(in session: Session, since start: Date, reusing previous: [SessionReply] = []) throws -> [SessionReply] {
         let db = try ReadDatabase(session.sourceFile)
         guard try db.columns("steps").isSuperset(of: ["idx", "step_type", "status", "step_payload", "metadata"]) else {
             return []
@@ -452,10 +499,16 @@ extension AntigravitySource {
         var pending: (date: Date, step: Int, text: String)?
         let id = session.id
         func finish() {
-            if let pending, let reply = SessionReply(sessionID: id, date: pending.date, text: pending.text, step: pending.step) {
+            guard let turn = pending else { return }
+            pending = nil
+            // An append usually leaves earlier replies in place. Treat the
+            // position as a hint and revalidate each completed turn in full.
+            if let prior = previous.dropFirst(replies.count).first,
+               prior.matchesCompletedStep(sessionID: id, date: turn.date, step: turn.step, text: turn.text) {
+                replies.append(prior)
+            } else if let reply = SessionReply(sessionID: id, date: turn.date, text: turn.text, step: turn.step) {
                 replies.append(reply)
             }
-            pending = nil
         }
 
         // Tool calls and failures invalidate intermediate planner messages.
@@ -475,7 +528,7 @@ extension AntigravitySource {
                 let meta = WireMessage(row.bytes(4))
                 guard let date = meta.message(8)?.timestamp ?? meta.message(7)?.timestamp ?? meta.message(1)?.timestamp,
                       date >= start, let answer = WireMessage(row.bytes(3)).message(20),
-                      let text = [answer.text(8), answer.text(1)].compactMap({ $0 }).first(where: { !$0.isEmpty }) else { return }
+                      let text = answer.nonemptyText(8) ?? answer.nonemptyText(1) else { return }
                 pending = (date, Int(row.number(0)), text)
             default: pending = nil
             }

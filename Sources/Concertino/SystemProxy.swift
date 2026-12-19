@@ -185,8 +185,12 @@ struct SystemProxy {
     /// A worker that outlives a crashed GUI must never open an authorization
     /// dialog or consult any third-party process to restore the primary port.
     static func releaseOnOwnerExit(_ files: MihomoFiles, record: Receipt) {
+        // During an update the relay already serves all three protocols.
+        // A no-op disable would otherwise consume the relauncher's receipt.
         guard files.root.standardizedFileURL == MihomoFiles.shared.root.standardizedFileURL,
-              BackgroundProxyChange.eligible(record), ProxyBackground.request(.ping) == .success,
+              BackgroundProxyChange.eligible(record),
+              let service = try? LocalProxyHandoff().read(record.service), service.references(record.port),
+              ProxyBackground.request(.ping) == .success,
               ProxyBackground.request(.disable, record: record) == .success else { return }
         do {
             try remove(record, from: files)

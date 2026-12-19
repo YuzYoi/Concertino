@@ -1,7 +1,17 @@
 import SwiftUI
 import ConcertinoCore
 
+extension SessionQuery {
+    init(_ text: String, in lang: AppLanguage) {
+        self.init(text, localizedUntitled: text.isEmpty ? nil : lang.text(Session.untitledTitle))
+    }
+}
+
 extension Session {
+    func displayTitle(in lang: AppLanguage) -> String {
+        title == Self.untitledTitle ? lang.text(Self.untitledTitle) : title
+    }
+
     fileprivate func statusLabels(in lang: AppLanguage) -> [String] {
         [isChild ? lang.text("Subagent") : nil, archived ? lang.text("Archived") : nil].compactMap { $0 }
     }
@@ -24,7 +34,7 @@ struct SessionRow: View {
         HStack(spacing: 10) {
             if showAgent { AgentIcon(agent: session.agent) }
             VStack(alignment: .leading, spacing: 3) {
-                Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title)
+                Text(session.displayTitle(in: lang))
                     .font(compact ? .callout.weight(selected ? .medium : .regular) : .body)
                     .lineLimit(1)
                 HStack(spacing: 6) {
@@ -296,6 +306,21 @@ final class SessionReading {
 struct SessionTranscriptState {
     static let previewCount = 20
     let reading: SessionReading
+
+    // These belong to the mounted reader, never to the cached transcript.
+    @MainActor final class Position {
+        weak var clip: NSClipView?
+        var pin: SessionReading.Anchor?
+        var clipY: CGFloat = 0
+        var rowY: CGFloat = 0
+
+        // Ignore intermediate geometry while the stack refines its estimates.
+        var holding: Bool { pin != nil && clip?.bounds.minY == clipY }
+    }
+    private(set) var alignment = Position()
+    private(set) var pinnedID: Int?
+    var restoring: SessionReading.Anchor?
+
     struct Entry {
         let readAt: Date
         let messages: [Message]
@@ -325,10 +350,48 @@ struct SessionTranscriptState {
         let cached = Self.entries[sessionID]
         entry = cached
         reading = cached?.reading ?? SessionReading()
+        restoring = reading.anchor
+        pinnedID = reading.anchor?.messageID
     }
 
-    mutating func didRead(_ messages: [Message], snapshot: TranscriptSnapshot? = nil) {
+    // Keep the first rendered row stable while this view is open. On reopening,
+    // the cached bookmark can still expand the latest preview if necessary.
+    private var firstRow: Int?
+    var earlierCount: Int {
+        firstRow ?? (reading.expanded ? 0 : max(0, (entry?.messages.count ?? 0) - Self.previewCount))
+    }
+
+    mutating func showEarlier() {
+        reading.expanded = true
+        firstRow = 0
+    }
+
+    nonisolated static func appends(_ messages: [Message], to previous: [Message]?) -> Bool {
+        guard let previous, !previous.isEmpty, messages.count > previous.count else { return false }
+        return messages.starts(with: previous) { $0.id == $1.id && $0.isUser == $1.isUser && $0.text == $1.text }
+    }
+
+    mutating func didRead(_ messages: [Message], snapshot: TranscriptSnapshot? = nil,
+                          appended: Bool = false, jumpTo: Int? = nil) {
+        let realign = jumpTo != nil || readError != nil ||
+            (entry?.messages.count != messages.count && (!appended || firstRow == nil))
+        if let jumpTo { reading.anchor = .init(messageID: jumpTo, fraction: 0) }
         reading.reconcile(messages)
+        if realign || firstRow == nil {
+            firstRow = reading.expanded ? 0 : max(0, messages.count - Self.previewCount)
+        }
+        // Repinning changes the scroll view's identity and clears native text selection.
+        if realign, let anchor = reading.anchor {
+            pinnedID = anchor.messageID
+            restoring = anchor
+        } else if reading.anchor == nil {
+            restoring = nil
+            if let pinnedID, !appended, !messages.contains(where: { $0.id == pinnedID }) {
+                // A removed marker can no longer release its pin on the next scroll.
+                self.pinnedID = nil
+                alignment = Position()
+            }
+        }
         let bytes = snapshot?.byteCost ?? messages.reduce(0) { $0 + $1.text.utf8.count + MemoryLayout<Message>.stride }
         entry = Entry(readAt: Date(), messages: messages, reading: reading, snapshot: snapshot, byteCost: bytes)
         readError = nil
@@ -409,24 +472,18 @@ struct SessionDetail: View {
         let retryCount: Int
     }
     @ViewState private var choosing = false
-    @ViewState private var showingAll: Bool
-    @ViewState private var restoring: SessionReading.Anchor?
-    @ViewState private var pinnedID: Int?
+    @ViewState private var headingVisit = 0
 
     init(session: Session, splitRoute: Route? = nil) {
         self.session = session
         self.splitRoute = splitRoute
-        let state = SessionTranscriptState(sessionID: session.id)
-        _transcript = ViewState(initialValue: state)
-        _showingAll = ViewState(initialValue: state.reading.expanded)
-        _restoring = ViewState(initialValue: state.reading.anchor)
-        _pinnedID = ViewState(initialValue: state.reading.anchor?.messageID)
+        _transcript = ViewState(initialValue: SessionTranscriptState(sessionID: session.id))
     }
 
     private var heading: some View {
         VStack(alignment: .leading, spacing: 14) {
             SessionMetadata(session: session)
-            Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title)
+            Text(session.displayTitle(in: lang))
                 .font(.system(size: 22, weight: .medium)).textSelection(.enabled)
             HStack(alignment: .center, spacing: 10) {
                 if !session.roots.isEmpty {
@@ -530,20 +587,26 @@ struct SessionDetail: View {
     // The outgoing page still receives geometry events as it animates out.
     // Those coordinates must not replace the user's last reading position.
     private var tracksReading: Bool {
-        guard restoring == nil else { return false }
+        guard transcript.restoring == nil, !transcript.alignment.holding else { return false }
         if let splitRoute { return store.trail.isEmpty && store.route == splitRoute }
         return store.trail.last == session.id
     }
 
+    private struct ReadingOffset: Equatable {
+        let fraction: CGFloat
+        let visit: Int
+    }
+
     private func trackedBubble(_ message: Message) -> some View {
-        bubble(message)
-            .onGeometryChange(for: CGFloat?.self, of: { proxy in
+        let visit = headingVisit
+        return bubble(message)
+            .onGeometryChange(for: ReadingOffset?.self, of: { proxy in
                 let rect = proxy.frame(in: .scrollView)
                 guard rect.minY <= 14, rect.maxY > 0, rect.height > 0 else { return nil }
-                return max(0, -rect.minY / rect.height)
-            }) { fraction in
-                if let fraction, tracksReading {
-                    transcript.reading.anchor = .init(messageID: message.id, fraction: fraction)
+                return ReadingOffset(fraction: max(0, -rect.minY / rect.height), visit: visit)
+            }) { offset in
+                if let offset, tracksReading {
+                    transcript.reading.anchor = .init(messageID: message.id, fraction: offset.fraction)
                 }
             }
     }
@@ -559,14 +622,15 @@ struct SessionDetail: View {
     // Let only the bookmarked row participate in eager layout. A lazy stack
     // estimates unmeasured row heights and can otherwise mount the wrong reply.
     @ViewBuilder private func rows(_ messages: ArraySlice<Message>) -> some View {
-        if let pinnedID, let index = messages.firstIndex(where: { $0.id == pinnedID }) {
+        if let pinnedID = transcript.pinnedID, let index = messages.firstIndex(where: { $0.id == pinnedID }) {
             lazyRows(messages[..<index])
             trackedBubble(messages[index])
                 .background {
                     // Keep the marker mounted. Removing it after the scroll
                     // would invalidate the neighboring stacks' height estimates.
                     GeometryReader { proxy in
-                        ReadingAlignment(top: proxy.frame(in: .scrollView).minY, pending: $restoring)
+                        ReadingAlignment(top: proxy.frame(in: .scrollView).minY, messageID: pinnedID,
+                                         position: transcript.alignment, pending: $transcript.restoring)
                     }
                     .allowsHitTesting(false).accessibilityHidden(true)
                 }
@@ -581,19 +645,21 @@ struct SessionDetail: View {
             VStack(alignment: .leading, spacing: 14) {
                 heading
                     .onGeometryChange(for: Bool.self, of: { $0.frame(in: .scrollView).maxY >= 0 }) { visible in
-                        if visible && tracksReading { transcript.reading.anchor = nil }
+                        if visible && tracksReading && transcript.reading.anchor != nil {
+                            // A lazy row can reappear at exactly its last offset after a jump to the heading.
+                            headingVisit += 1
+                            transcript.reading.anchor = nil
+                        }
                     }
                 if let messages = transcript.entry?.messages {
-                    let count = SessionTranscriptState.previewCount
+                    let earlier = transcript.earlierCount
                     if messages.isEmpty { Text(lang.text("No local messages to display.")).foregroundStyle(.secondary) }
-                    if !showingAll && messages.count > count {
-                        let earlier = messages.count - count
+                    if earlier > 0 {
                         Button(lang.text(earlier == 1 ? "Show %@ earlier message" : "Show %@ earlier messages", lang.number(earlier))) {
-                            transcript.reading.expanded = true
-                            showingAll = true
+                            transcript.showEarlier()
                         }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).font(.callout)
                     }
-                    rows(showingAll ? messages[...] : messages.suffix(count))
+                    rows(messages.dropFirst(earlier))
                 } else if transcript.readError == nil { DetailLoadingIndicator() }
             }
             .frame(maxWidth: 960, alignment: .leading)
@@ -606,7 +672,7 @@ struct SessionDetail: View {
         conversation
         // A newly pinned row changes the two lazy stacks' boundaries. Avoid
         // reusing the old preview's estimates when more history is revealed.
-        .id(pinnedID)
+        .id(transcript.pinnedID)
         .sheet(isPresented: $choosing) { PairPicker(session: session) }
         // Validate on navigation and each scan. A retry after a failed read always goes to disk.
         .task(id: ReadRequest(refreshed: store.library.refreshed, retryCount: retryCount)) {
@@ -614,23 +680,17 @@ struct SessionDetail: View {
             do {
                 let target = store.pendingInsightReply
                 let cached = transcript.readError == nil ? transcript.entry?.snapshot : nil
-                let (result, messageID) = try await Task.detached(priority: .userInitiated) {
+                let (result, messageID, appended) = try await Task.detached(priority: .userInitiated) {
                     let result = try TranscriptSnapshot.load(session, cached: cached)
-                    return (result, target?.sessionID == session.id ? target?.messageID(in: result.messages) : nil)
+                    let jump = target?.sessionID == session.id ? target?.messageID(in: result.messages) : nil
+                    let appended = result.sourceFile == cached?.sourceFile &&
+                        SessionTranscriptState.appends(result.messages, to: cached?.messages)
+                    return (result, jump, appended)
                 }.value
                 guard !Task.isCancelled, store.sourceGeneration == generation,
                       store.sessionsByID[session.id]?.sourceFile == session.sourceFile else { return }
-                if let messageID { transcript.reading.anchor = .init(messageID: messageID, fraction: 0) }
                 if store.pendingInsightReply?.id == target?.id { store.pendingInsightReply = nil }
-                let changed = messageID != nil || transcript.entry?.messages.count != result.messages.count || transcript.readError != nil
-                transcript.didRead(result.messages, snapshot: result)
-                showingAll = transcript.reading.expanded
-                if changed, let anchor = transcript.reading.anchor {
-                    pinnedID = anchor.messageID
-                    restoring = anchor
-                } else if transcript.reading.anchor == nil {
-                    restoring = nil
-                }
+                transcript.didRead(result.messages, snapshot: result, appended: appended, jumpTo: messageID)
             } catch {
                 guard !Task.isCancelled, store.sourceGeneration == generation else { return }
                 transcript.didFail(error)
@@ -643,41 +703,46 @@ struct SessionDetail: View {
 /// Anchor the selected message until the user moves the viewport. A lazy
 /// stack can refine the heights of earlier messages well after the first layout.
 private struct ReadingAlignment: NSViewRepresentable {
-    final class Marker: NSView {
-        var pin: (anchor: SessionReading.Anchor, y: CGFloat)?
-    }
-
     // Reading the row position here invalidates the marker on a later reflow.
     let top: CGFloat
+    let messageID: Int
+    let position: SessionTranscriptState.Position
     @Binding var pending: SessionReading.Anchor?
 
-    func makeNSView(context: Context) -> Marker { Marker() }
+    func makeNSView(context: Context) -> NSView { NSView() }
 
-    func updateNSView(_ view: Marker, context: Context) {
-        guard top.isFinite, pending != nil || view.pin != nil else { return }
+    func updateNSView(_ view: NSView, context: Context) {
+        guard top.isFinite else { return }
         DispatchQueue.main.async { [weak view] in
             guard let view, let scroll = view.enclosingScrollView, let document = scroll.documentView else { return }
             let clip = scroll.contentView
-            let anchor: SessionReading.Anchor
-            if let pending {
-                anchor = pending
-            } else if let pin = view.pin, clip.bounds.minY == pin.y {
-                anchor = pin.anchor
-            } else {
-                // A new scroll position belongs to the reader.
-                view.pin = nil
-                return
-            }
             let frame = view.convert(view.bounds, to: document)
             guard frame.height > 0 else { return }
+            if let pending {
+                // A previous marker may still have a queued callback during a jump.
+                guard pending.messageID == messageID else { return }
+                position.clip = clip
+                position.pin = pending
+            } else {
+                guard position.clip === clip else { return }
+                if position.clipY != clip.bounds.minY { position.pin = nil }
+            }
+            defer {
+                position.clipY = clip.bounds.minY
+                position.rowY = frame.minY
+            }
             var bounds = clip.bounds
-            bounds.origin.y = frame.minY + frame.height * anchor.fraction
+            if let anchor = position.pin {
+                bounds.origin.y = frame.minY + frame.height * anchor.fraction
+            } else if position.clipY == bounds.minY, position.rowY < bounds.minY {
+                // Below the bookmark, a remeasured prefix shifts every visible row equally.
+                bounds.origin.y += frame.minY - position.rowY
+            } else { return }
             let origin = clip.constrainBoundsRect(bounds).origin
             if abs(origin.y - clip.bounds.minY) > 0.25 {
                 clip.scroll(to: origin)
                 scroll.reflectScrolledClipView(clip)
             }
-            view.pin = (anchor, clip.bounds.minY)
             if pending != nil { pending = nil }
         }
     }
@@ -692,10 +757,8 @@ private struct PairPicker: View {
     @FocusState private var searchFocused: Bool
     var body: some View {
         let searchLabel = "Search the other agent’s sessions"
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let options = store.library.linkCandidates(for: session.id).filter {
-            query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.uuid.localizedCaseInsensitiveContains(query)
-        }
+        let query = SessionQuery(search.trimmingCharacters(in: .whitespacesAndNewlines), in: lang)
+        let options = store.library.linkCandidates(for: session.id).filter(query.matches)
         VStack(alignment: .leading, spacing: 12) {
             Text(lang.text("Link sessions in this project")).font(AppTypography.dialogTitle)
             LibrarySearchField(label: searchLabel, prompt: searchLabel,
@@ -709,7 +772,7 @@ private struct PairPicker: View {
                     Button { store.setLinked(!linked, between: session, and: other) } label: {
                         HStack {
                             AgentIcon(agent: other.agent)
-                            Text(other.title == "Untitled session" ? lang.text("Untitled session") : other.title).lineLimit(2)
+                            Text(other.displayTitle(in: lang)).lineLimit(2)
                             if other.isAntigravityCLI { Text("CLI").font(.caption).foregroundStyle(.secondary) }
                             Spacer()
                             Image(systemName: linked ? "checkmark.circle.fill" : "circle")

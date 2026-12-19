@@ -69,9 +69,156 @@ import SwiftUI
         }
     }
 
+    private static func checkLocalizedSearch(_ store: AppStore, source: Session) throws {
+        let library = store.library, original = store.language
+        let path = source.roots[0], route = Route.project(path)
+        let target = Session(agent: .antigravity, uuid: UUID().uuidString, title: Session.untitledTitle,
+                             roots: [path], updated: source.updated, archived: false, isChild: false,
+                             isSideChat: false, projectID: nil, sourceFile: source.sourceFile)
+        let chat = Session(agent: .codex, uuid: UUID().uuidString, title: Session.untitledTitle,
+                           roots: [], updated: source.updated, archived: false, isChild: false,
+                           isSideChat: false, projectID: nil, sourceFile: source.sourceFile, isProjectless: true)
+        var sample = Library()
+        sample.sessions = [source, target, chat]
+        sample.projects = [Project(path: path, agents: [.codex, .antigravity], sessions: [source, target])]
+        store.library = sample
+        defer {
+            store.sessionSearches[route] = nil
+            store.sessionSearches[.chats] = nil
+            store.language = original
+            store.library = library
+        }
+        for language in AppLanguage.allCases {
+            store.language = language
+            let title = language.text("Untitled session")
+            let query = SessionQuery(String(title.prefix(3)), in: language)
+            store.sessionSearches[route] = title
+            store.sessionSearches[.chats] = title
+            try expect(target.displayTitle(in: language) == title && source.displayTitle(in: language) == source.title &&
+                       store.searchSessions("untitled session").rows == [target, chat] &&
+                       store.searchSessions(title).rows == [target, chat] && store.visibleSessions(for: route) == [target] &&
+                       store.visibleSessions(for: .chats) == [chat] && sample.linkCandidates(for: source.id).filter(query.matches) == [target],
+                       "The displayed name and original title must work across search surfaces in \(language)")
+            if language != .english {
+                store.language = .english
+                try expect(title != Session.untitledTitle && store.searchSessions(title).rows.isEmpty &&
+                           store.visibleSessions(for: route).isEmpty && store.visibleSessions(for: .chats).isEmpty,
+                           "Changing the app language must invalidate translated matches even if the system locale is unchanged")
+            }
+        }
+    }
+
+    private static func checkLargeSearch(_ store: AppStore, library: Library, first: Session, second: Session) throws {
+        var large = library
+        // An orphan with the other agent's UUID must not inherit project membership.
+        let orphan = Session(agent: first.agent, uuid: second.uuid, title: "Peer", roots: [],
+                             updated: first.updated, archived: false, isChild: false, isSideChat: false,
+                             projectID: nil, sourceFile: first.sourceFile)
+        large.sessions.insert(orphan, at: 0)
+        for index in 0..<1_000 {
+            large.sessions.append(Session(agent: .codex, uuid: UUID().uuidString, title: "归档 \(index)", roots: [],
+                                          updated: first.updated, archived: true, isChild: false, isSideChat: false,
+                                          projectID: nil, sourceFile: first.sourceFile, isProjectless: true))
+        }
+        store.library = large
+        defer { store.library = library }
+        try expect(store.recentSessionsByAgent[first.agent] == [first] && large.searchSessions("peer") == [first],
+                   "A shared UUID must not give another agent's orphan a place in the sidebar or recent sessions")
+        let firstSearch = store.searchSessions("peer")
+        let secondSearch = store.searchSessions("归档")
+        guard let a = firstSearch.pending, let b = secondSearch.pending else {
+            throw AppCheckFailure("A large sidebar search should leave the main thread")
+        }
+        store.finishSessionSearch(a, rows: [first])
+        try expect(store.searchSessions("归档").pending == b && secondSearch.rows.isEmpty,
+                   "A previous search must not replace the current request")
+        let rows = large.searchSessions("归档")
+        store.finishSessionSearch(b, rows: rows)
+        try expect(rows == Array(large.sessions.suffix(1_000)) && store.searchSessions("归档").rows == rows &&
+                   store.searchSessions("归档").pending == nil, "Preserve library order and archived matches")
+        var checks = 0
+        let cancelled = large.searchSessions(SessionQuery("归档"), isCancelled: { checks += 1; return checks > 100 })
+        try expect(cancelled == nil, "A cancelled search must discard partial results")
+        _ = store.searchSessions("peer")
+        _ = store.searchSessions("")
+        store.finishSessionSearch(a, rows: [first])
+        try expect(store.searchSessions("peer").pending == a, "Clearing the query must discard late results")
+        store.library = large
+        let refreshed = store.searchSessions("peer")
+        store.finishSessionSearch(a, rows: [first])
+        try expect(refreshed.pending != a && store.searchSessions("peer").pending == refreshed.pending,
+                   "A rescan with the same date must reject results from the old library")
+    }
+
+    private static func checkReadingDuringUpdates() throws {
+        let id = UUID().uuidString
+        var state = SessionTranscriptState(sessionID: id)
+        let messages = (0..<72).map { Message(id: $0 * 3, isUser: $0.isMultiple(of: 2), text: String($0)) }
+        let initial = Array(messages.prefix(40))
+        state.didRead(initial)
+        let earlier = initial.count - SessionTranscriptState.previewCount
+        try expect(state.earlierCount == earlier, "The first read should show the normal preview")
+
+        for (count, row) in [(41, 23), (43, 30), (70, 33)] {
+            let bookmark = SessionReading.Anchor(messageID: messages[row].id, fraction: 0.42)
+            state.reading.anchor = bookmark
+            let next = Array(messages.prefix(count))
+            let appended = SessionTranscriptState.appends(next, to: state.entry?.messages)
+            state.didRead(next, appended: appended)
+            try expect(appended && state.pinnedID == nil && state.restoring == nil && state.earlierCount == earlier &&
+                       state.reading.anchor == bookmark && state.entry?.messages.count == count,
+                       "New replies must preserve the scroll view, first visible batch and current bookmark")
+            state.didRead(next)
+            try expect(state.pinnedID == nil && state.restoring == nil && state.earlierCount == earlier,
+                       "An unchanged scan dropped earlier rows from the live preview")
+        }
+
+        var reopened = SessionTranscriptState(sessionID: id)
+        try expect(reopened.earlierCount == 0 && reopened.reading.anchor == state.reading.anchor,
+                   "Reopening must include a bookmark pushed outside the latest preview")
+        let reply = messages[5].id
+        reopened.didRead(messages, appended: true, jumpTo: reply)
+        try expect(reopened.pinnedID == reply && reopened.restoring == .init(messageID: reply, fraction: 0) &&
+                   reopened.reading.anchor == reopened.restoring,
+                   "An explicit reply jump takes priority over preserving the viewport")
+        var replaced = messages
+        replaced[2] = Message(id: messages[2].id, isUser: true, text: "Rewritten")
+        try expect(!SessionTranscriptState.appends(replaced, to: initial) &&
+                   !SessionTranscriptState.appends(initial, to: messages) &&
+                   !SessionTranscriptState.appends(messages, to: []),
+                   "Rewrites, truncations and first reads require a fresh layout")
+        reopened.restoring = nil
+        reopened.didRead(initial)
+        try expect(reopened.restoring?.messageID == reply && reopened.earlierCount == 0,
+                   "A shorter snapshot must still restore the surviving bookmark")
+        reopened.restoring = nil
+        reopened.didFail(CocoaError(.fileReadNoPermission))
+        reopened.didRead(initial)
+        try expect(reopened.restoring?.messageID == reply, "Retrying after an error must restore the reading position")
+
+        let clip = NSClipView()
+        let previous = reopened.alignment
+        previous.clip = clip
+        previous.clipY = clip.bounds.minY
+        previous.pin = reopened.restoring
+        reopened.restoring = nil
+        try expect(previous.holding, "The restored position should be held until the reader moves")
+        var rewritten = initial
+        rewritten[5] = Message(id: 1000, isUser: false, text: "Replacement")
+        reopened.didRead(rewritten)
+        try expect(reopened.reading.anchor == nil && reopened.pinnedID == nil && reopened.restoring == nil &&
+                   reopened.alignment !== previous && !reopened.alignment.holding && reopened.alignment.pin == nil,
+                   "A deleted bookmark must release its clip even when the transcript length is unchanged")
+        let fresh = SessionReading.Anchor(messageID: rewritten[8].id, fraction: 0.6)
+        reopened.reading.anchor = fresh
+        try expect(SessionTranscriptState(sessionID: id).restoring == fresh,
+                   "The next bookmark must survive reopening after a rewrite")
+    }
+
     static func run() throws {
         try checkColumns()
         try checkMetadata()
+        try checkReadingDuringUpdates()
         let path = "/Projects/Example"
         let root = URL(fileURLWithPath: path)
         let project = UUID().uuidString.lowercased()
@@ -94,12 +241,14 @@ import SwiftUI
         library.projects = [Project(path: path, agents: [.codex, .antigravity], sessions: library.sessions)]
         store.library = library
         let route = Route.project(path)
-        try expect(store.searchSessions("Peer").map(\.id) == [other.id] && store.searchSessions("Peer").count == 1
-                   && store.searchSessions("Source").map(\.id) == [codex.id] && store.searchSessions("").isEmpty,
+        try expect(store.searchSessions("Peer").rows.map(\.id) == [other.id] && store.searchSessions("Peer").pending == nil
+                   && store.searchSessions("Source").rows.map(\.id) == [codex.id] && store.searchSessions("").rows.isEmpty,
                    "Sidebar search must follow the current query")
+        try checkLocalizedSearch(store, source: codex)
+        try checkLargeSearch(store, library: library, first: other, second: codex)
         try expect(store.sessionList(for: route).rows.count == 2, "Initial project list")
         store.library = Library(refreshed: library.refreshed)
-        try expect(store.searchSessions("Source").isEmpty && store.sessionList(for: route).rows.isEmpty,
+        try expect(store.searchSessions("Source").rows.isEmpty && store.sessionList(for: route).rows.isEmpty,
                    "A replacement library must invalidate lists and search even at the same timestamp")
         store.library = library
         try expect(LibraryView.Page.root(.overview).quotaAgents == Set(Agent.allCases)

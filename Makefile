@@ -51,6 +51,12 @@ test-workflow: app
 	python3 -B Tests/WorkflowChecks.py "$(APP)"
 
 # Keep checks separate from the running proxy and the update-local staging area.
+# A developer's shell may still carry local install settings. CI must never
+# ask Keychain for that identity or copy a helper from the live app.
+ifneq ($(filter ci,$(MAKECMDGOALS)),)
+unexport CONCERTINO_SIGN_IDENTITY
+unexport CONCERTINO_SIGNED_APP
+endif
 ci: override APP := .build/ci/Concertino.app
 ci: test test-workflow
 	bash Tests/BundleChecks.sh "$(APP)"

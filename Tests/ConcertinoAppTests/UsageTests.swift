@@ -21,7 +21,33 @@ enum UsageChecks {
         try panelAppearance()
         try panelCommands()
         try agentIcons()
+        try compactQuotaRing()
         try quotaMenu()
+    }
+
+    @MainActor private static func compactQuotaRing() throws {
+        // The subscription list uses the smallest ring. A transparent tint leaves
+        // the label distinguishable from the track by alpha in both appearances.
+        let diameter: CGFloat = 42, lineWidth: CGFloat = 4, scale: CGFloat = 2
+        let center = diameter * scale / 2
+        for language in AppLanguage.allCases {
+            for percent in [99.9, 100, 99, 0.1] {
+                let ring = QuotaRing(percent: percent, tint: .clear, diameter: diameter, lineWidth: lineWidth)
+                    .environment(\.appLanguage, language)
+                let renderer = ImageRenderer(content: ring)
+                renderer.scale = scale
+                guard let image = renderer.cgImage else { throw AppCheckFailure("Missing compact quota ring") }
+                let pixels = NSBitmapImageRep(cgImage: image)
+                var radius: CGFloat = 0
+                for x in 0..<image.width {
+                    for y in 0..<image.height where (pixels.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.3 {
+                        radius = max(radius, hypot(CGFloat(x) + 0.5 - center, CGFloat(y) + 0.5 - center) / scale)
+                    }
+                }
+                try expect(radius > 0 && radius <= (diameter - lineWidth) / 2 - 2,
+                           "Keep the compact quota label visible and clear of the stroke in \(language)")
+            }
+        }
     }
 
     // Exercise the real panel without putting a test window on the desktop.
@@ -320,9 +346,23 @@ enum UsageChecks {
                        "Commands fit the menu footer in \(lang)")
             let data = MenuQuotaGroup(agent: .codex, quotas: [monthly, weekly, recent], now: now, cached: false, language: lang)
             let short = MenuQuotaGroup(agent: .codex, quotas: [weekly, expired], now: now, cached: true, language: lang)
-            let almost = MenuQuotaGroup(agent: .codex, quotas: [sample(10080, 99.9, 300)], now: now, cached: false, language: lang)
-            try expect(almost.rows.first?.percentage == "<" + lang.percent(1) && data.rows.last?.percentage == lang.percent(0),
-                       "distinguish a fraction of remaining quota from exhaustion")
+            let boundaries: [(Double, String)] = [
+                (0, lang.percent(100)), (0.1, ">" + lang.percent(99)), (0.9, ">" + lang.percent(99)),
+                (1, lang.percent(99)), (99, lang.percent(1)), (99.1, "<" + lang.percent(1)),
+                (99.9, "<" + lang.percent(1)), (100, lang.percent(0))
+            ]
+            for (used, label) in boundaries {
+                let quota = sample(10080, used, 300)
+                let group = MenuQuotaGroup(agent: .codex, quotas: [quota], now: now, cached: false, language: lang)
+                try expect(group.rows.first?.percentage == label && group.rows.first?.fraction == quota.remainingPercent / 100 &&
+                           quota.remainingLabel(in: lang, at: now, cached: false) == lang.text("%@ left", label) &&
+                           quota.remainingLabel(in: lang, at: now, cached: true) == lang.text("%@ left (last recorded)", label),
+                           "Keep fractional quota distinct from empty and full without rounding the gauge in \(lang)")
+            }
+            let invalid = MenuQuotaGroup(agent: .codex, quotas: [sample(300, -1, 300), sample(10080, 101, 300)],
+                                         now: now, cached: false, language: lang)
+            try expect(invalid.rows.isEmpty && lang.quotaPercent(-1) == "–" && lang.quotaPercent(101) == "–",
+                       "Invalid quota readings must not appear as empty or full")
             try expect(data.rows.map(\.id.minutes) == [300, 10080, 43200] && data.rows.map(\.fraction) == [1, 0.93, 0] &&
                        data.rows.map(\.countdown) == ["1m", "2d 12h", ""],
                        "keep a real zero, omit unknown resets, and round a final second up to a minute")

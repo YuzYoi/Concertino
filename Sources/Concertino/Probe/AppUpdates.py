@@ -153,6 +153,7 @@ def install(app, pid, ref, commit, expected):
             checkout(root, ref, commit, expected)
             env = environment()
             env["CONCERTINO_SIGN_IDENTITY"] = fingerprint
+            env["CONCERTINO_SIGNED_APP"] = str(app)
             run(["/usr/bin/make", "prepare-local"], cwd=root, env=env, timeout=1200, discard=True)
             candidate = root / ".build/local-update/Concertino.app"
             verify_package(candidate, fingerprint, expected)

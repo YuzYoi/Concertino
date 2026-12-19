@@ -98,6 +98,7 @@ class AppUpdatesTests(unittest.TestCase):
                 handoff.return_value.__enter__.return_value.wait.return_value = 0
                 updates.install(app, os.getppid(), "refs/heads/alpha", SHA, package())
                 self.assertEqual(build.call_args.args[0], ["/usr/bin/make", "prepare-local"])
+                self.assertEqual(build.call_args.kwargs["env"]["CONCERTINO_SIGNED_APP"], str(app))
                 verify.assert_called_once()
                 self.assertEqual(handoff.call_args.args[0][1:], ["--install-from-menu", str(os.getppid()), str(app)])
                 self.assertTrue(handoff.call_args.kwargs["start_new_session"])

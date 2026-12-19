@@ -29,25 +29,69 @@ struct MihomoFiles: Sendable {
               info.st_uid == getuid(), info.st_mode & 0o077 == 0 else { throw ProxyFailure.save }
     }
 
-    func write(_ data: Data, to url: URL, mode: mode_t = 0o600) throws {
+    /// A cancelled or superseded save must also discard the private staging file.
+    private final class PendingFile: Sendable {
+        let url: URL
+        init(_ url: URL) { self.url = url }
+        deinit { unlink(url.path) }
+
+        func replace(_ destination: URL) throws {
+            guard rename(url.path, destination.path) == 0 else { throw ProxyFailure.save }
+        }
+    }
+
+    private func stage(_ data: Data, mode: mode_t = 0o600) throws -> PendingFile {
         try prepare()
         let temporary = root.appendingPathComponent(UUID().uuidString)
         let fd = open(temporary.path, O_EXCL | O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, mode)
         guard fd >= 0 else { throw ProxyFailure.save }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        defer { try? file.close(); unlink(temporary.path) }
+        let pending = PendingFile(temporary)
+        defer { try? file.close() }
         try file.write(contentsOf: data)
         try file.synchronize()
-        guard rename(temporary.path, url.path) == 0 else { throw ProxyFailure.save }
+        return pending
+    }
+
+    func write(_ data: Data, to url: URL, mode: mode_t = 0o600) throws {
+        try stage(data, mode: mode).replace(url)
+    }
+
+    private func libraryInfo() throws -> stat {
+        try prepare()
+        var info = stat()
+        guard lstat(library.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              info.st_uid == getuid(), info.st_mode & 0o077 == 0 else { throw ProxyFailure.damaged }
+        return info
+    }
+
+    /// Decode, encode and synchronize potentially large subscriptions off the main actor.
+    /// The caller checks its in-memory copy before committing the file.
+    func prepareUsageSave(_ next: ProxyLibrary, replacing previous: ProxyLibrary) async throws
+        -> @Sendable () throws -> Void {
+        let (saved, original) = try readLibrary()
+        guard saved == previous else { throw ProxyFailure.changed }
+        try Task.checkCancellation()
+        let pending = try stage(JSONEncoder().encode(next))
+        return {
+            try Task.checkCancellation()
+            let current = try libraryInfo()
+            guard current.st_dev == original.st_dev, current.st_ino == original.st_ino,
+                  current.st_size == original.st_size,
+                  current.st_ctimespec.tv_sec == original.st_ctimespec.tv_sec,
+                  current.st_ctimespec.tv_nsec == original.st_ctimespec.tv_nsec else { throw ProxyFailure.changed }
+            try pending.replace(library)
+        }
     }
 
     func load() throws -> ProxyLibrary {
         guard FileManager.default.fileExists(atPath: library.path) else { return ProxyLibrary() }
-        try prepare()
-        var info = stat()
-        guard lstat(library.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-              info.st_uid == getuid(), info.st_mode & 0o077 == 0,
-              let data = try? Data(contentsOf: library),
+        return try readLibrary().0
+    }
+
+    private func readLibrary() throws -> (ProxyLibrary, stat) {
+        let info = try libraryInfo()
+        guard let data = try? Data(contentsOf: library),
               var value = try? JSONDecoder().decode(ProxyLibrary.self, from: data),
               Set(value.profiles.map(\.id)).count == value.profiles.count,
               value.profiles.isEmpty ? value.currentID == nil : value.current != nil,
@@ -78,7 +122,7 @@ struct MihomoFiles: Sendable {
         do {
             for index in value.profiles.indices { try value.profiles[index].restoreGroupVisibility() }
         } catch { throw ProxyFailure.damaged }
-        return value
+        return (value, info)
     }
 
     func save(_ value: ProxyLibrary) throws {

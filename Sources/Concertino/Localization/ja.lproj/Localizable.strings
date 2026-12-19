@@ -337,6 +337,8 @@
 "Token breakdown unavailable" = "トークンの内訳を取得できません";
 "Window ended" = "期間終了";
 "Updated %@" = "%@ に更新";
+"Usage updated %@" = "%@ に使用量を更新";
+"Profile updated %@" = "%@ にプロファイルを更新";
 "Last recorded %@" = "前回の記録 %@";
 "Live" = "通信中";
 "Testing…" = "測定中…";
@@ -514,6 +516,8 @@
 "Consistently faster" = "候補の方が安定して高速です";
 "Could not confirm the active route. Check your proxy client." = "現在の経路を確認できません。プロキシアプリで確認してください。";
 "Could not confirm the gain. Original route is active." = "改善を確認できなかったため、元の経路を使用しています。";
+"Test complete. Verifying the exit IP…" = "テストが完了しました。出口 IP アドレスを確認中…";
+"The test could not be matched to this exit. Run it again on the current connection." = "このテスト結果と現在の出口 IP アドレスの一致を確認できません。現在の接続でもう一度テストしてください。";
 "Could not measure idle response time." = "待機時の応答時間を測定できませんでした。";
 "DNS" = "DNS";
 "DNS failed" = "DNS 解決失敗";
@@ -884,6 +888,18 @@
 "WhatsNew.CompareNodes.detail" = "「設定 → ネットワーク」で測定サイトを選ぶと、プロキシ画面で「ノードを比較」をクリックするだけで比較できます。";
 "WhatsNew.LoadPriority.title" = "手動テストを優先";
 "WhatsNew.LoadPriority.detail" = "IP の確認中でも負荷テストを開始できます。テストの終了またはキャンセル後に、バックグラウンドの確認を再開します。";
+"WhatsNew.UsageSync.title" = "サブスクリプションの使用量を同期";
+"WhatsNew.UsageSync.detail" = "更新中に「プロファイル」に移動しても進み具合を確認できます。情報が不足している場合は前回の残量と時刻を保持します。";
+"WhatsNew.FasterSearch.title" = "検索と更新をスムーズに";
+"WhatsNew.FasterSearch.detail" = "大量のルールやセッションを検索中も入力を続けられます。長い Antigravity の会話を更新する際は、変更のない要約を再利用します。";
+"WhatsNew.ReadingPosition.title" = "会話の表示位置を維持";
+"WhatsNew.ReadingPosition.detail" = "以前のメッセージを読んでいるときに新しい返信が届いても、スクロール位置とテキストの選択範囲を維持します。";
+"WhatsNew.LoadReport.title" = "接続先に応じた負荷テスト結果";
+"WhatsNew.LoadReport.detail" = "ネットワークの切り替え後は、出口 IP アドレスが測定時と一致することを確認してから結果を表示します。";
+"WhatsNew.CardEdges.title" = "カードの背景色を統一";
+"WhatsNew.CardEdges.detail" = "プロジェクトとアプリの通信量は、外側のカードと背景色をそろえ、細い枠線で区切りました。";
+"WhatsNew.UpdateRecovery.title" = "アップデートと復旧";
+"WhatsNew.UpdateRecovery.detail" = "更新に失敗した場合、通信プロセスの終了を待ってから旧版の復旧を試みます。TUN ヘルパーのコードと証明書が同じなら、既存の署名を使います。";
 "Allow in Login Items & Extensions" = "「ログイン項目と機能拡張」で許可";
 "Check Concertino in Login Items & Extensions." = "「ログイン項目と機能拡張」で Concertino を確認してください。";
 "Resume proxy on this network" = "このネットワークでプロキシを復元";
@@ -925,8 +941,6 @@
 "WhatsNew.UpdateChannels.detail" = "「設定 → 一般」で安定版かベータ版を選べます。「アップデートを確認」で正式リリースまたは alpha ブランチの最新版を確認できます。";
 "WhatsNew.CheckedRestart.title" = "更新中のプロキシ接続";
 "WhatsNew.CheckedRestart.detail" = "署名を検証し、システムプロキシの使用中は一時プロキシの接続テストに成功してから Concertino を再起動します。";
-"WhatsNew.ReadingPosition.title" = "読みかけの位置を維持";
-"WhatsNew.ReadingPosition.detail" = "サイドバーを閉じると、セッションのタイトルがより長く、鮮明に表示されます。会話の改行位置とスクロール位置は変わりません。";
 "WhatsNew.SteadySidebar.title" = "ロゴの位置を固定";
 "WhatsNew.SteadySidebar.detail" = "サイドバーを開閉しても、Concertino のロゴは動きません。閉じた状態で設定と終了のボタンにポインタを合わせると、どちらも背景が円形になります。";
 "WhatsNew.UnifiedWindow.title" = "ウインドウの背景を統一";

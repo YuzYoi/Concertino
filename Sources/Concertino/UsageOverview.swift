@@ -258,10 +258,11 @@ struct UsageOverview: View {
 
     @ViewBuilder private func pairChip(_ member: Session?, id: String, agent: Agent) -> some View {
         if let session = member {
+            let title = session.displayTitle(in: lang)
             Button { store.openInLibrary(session.id) } label: {
                 HStack(spacing: 5) {
                     AgentIcon(agent: session.agent, size: .inline)
-                    Text(session.title == "Untitled session" ? lang.text("Untitled session") : session.title)
+                    Text(title)
                         .font(.callout).foregroundStyle(.primary).lineLimit(1)
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.forward").font(.subheadline).foregroundStyle(.secondary).accessibilityHidden(true)
@@ -270,7 +271,7 @@ struct UsageOverview: View {
                 .padding(.horizontal, 8).padding(.vertical, 6)
             }
             .buttonStyle(DetailRowStyle())
-            .help(session.title)
+            .help(title)
         } else {
             UnavailableLinkedSession(id: id, agent: agent)
         }

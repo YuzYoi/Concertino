@@ -37,6 +37,96 @@ enum IPReputationChecks {
         try await verify(at: 182, listings: 3, requests: 4)
 
         try await dropCacheExpiry()
+        try await dropCancellation()
+        try await cancellation()
+        try await cloudRetry()
+    }
+
+    private static func cloudRetry() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [CloudRangeFixture.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let clouds = CloudHostingRanges()
+        for (provider, ip) in [("Amazon EC2", "198.51.100.8"), ("Google Cloud", "203.0.113.8")] {
+            let (events, started) = AsyncStream<Void>.makeStream()
+            CloudRangeFixture.reset { started.yield(()) }
+            defer { CloudRangeFixture.reset() }
+            let owner = Task {
+                defer { started.finish() }
+                return await clouds.ranges(provider, session: session)
+            }
+            for await _ in events { break }
+            let retry = await clouds.retryNow(provider, session: session, cancelling: owner)
+            let cancelled = await owner.value
+            let cached = await clouds.ranges(provider, session: session)
+            guard let address = IPPrefix(ip + "/32")?.network, cancelled.isEmpty,
+                  retry.count == 1, retry.first?.contains(address) == true,
+                  cached.count == 1, cached.first?.contains(address) == true, CloudRangeFixture.requests == 2 else {
+                throw Failure("A cancelled \(provider) lookup must not supply or cache an empty result for its retry")
+            }
+        }
+    }
+
+    private static func cancellation() async throws {
+        // Cancel from inside the consumer so the assertion never depends on
+        // the machine's parsing speed or the size of the fixture.
+        let stopped = await Task {
+            var count = 0
+            let complete = parseIPFeedLines("first\n\nsecond\nthird\n", separator: "\n") { _ in
+                count += 1
+                if count == 2 { withUnsafeCurrentTask { $0?.cancel() } }
+                return true
+            }
+            return !complete && count == 2
+        }.value
+        guard stopped else { throw Failure("Cancelled feed parsing consumed more rows or reported success") }
+
+        let (events, signal) = AsyncStream<Void>.makeStream()
+        IPReputationFixture.reset(holdFirst: { signal.yield(()) })
+        defer { IPReputationFixture.reset() }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [IPReputationFixture.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let service = IPQualityService(reputationClock: { IPReputationFixture.now })
+        let owner = Task {
+            defer { signal.finish() }
+            _ = await service.lookup(ip: "203.0.113.8", using: session)
+        }
+        for await _ in events { break }
+        owner.cancel()
+        let retry = await service.lookup(ip: "203.0.113.8", using: session)
+        await owner.value
+        let cached = await service.lookup(ip: "203.0.113.8", using: session)
+        guard retry.risk.listings == 2, cached.risk.listings == 2, IPReputationFixture.requests == 2 else {
+            throw Failure("Cancellation must allow immediate retry and cache only the completed feed")
+        }
+    }
+
+    private static func dropCancellation() async throws {
+        let (events, signal) = AsyncStream<Void>.makeStream()
+        IPDropCacheFixture.reset(holdFirst: { signal.yield(()) })
+        defer { IPDropCacheFixture.reset() }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [IPDropCacheFixture.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let service = IPQualityService(reputationClock: { IPDropCacheFixture.now })
+        let ip = "203.0.113.8"
+        let owner = Task {
+            defer { signal.finish() }
+            _ = await service.lookup(ip: ip, using: session)
+        }
+        for await _ in events { break }
+        owner.cancel()
+        let retry = await service.lookup(ip: ip, using: session)
+        await owner.value
+        let cached = await service.lookup(ip: ip, using: session)
+        guard retry.risk.dropped == true, cached.risk.dropped == true,
+              retry.risk.sourcesChecked == 3, IPDropCacheFixture.requests == 2 else {
+            throw Failure("Retrying a cancelled DROP lookup must fetch and cache the new result")
+        }
     }
 
     private static func dropCacheExpiry() async throws {
@@ -77,17 +167,59 @@ enum IPReputationChecks {
     }
 }
 
+private extension CloudHostingRanges {
+    // Run both operations in one actor turn, before the cancelled owner can
+    // clear the shared task. This does not rely on the URL loading queue's speed.
+    func retryNow(_ provider: String, session: URLSession, cancelling owner: Task<[IPPrefix], Never>) async -> [IPPrefix] {
+        owner.cancel()
+        return await ranges(provider, session: session)
+    }
+}
+
+private final class CloudRangeFixture: URLProtocol {
+    private static let lock = NSLock()
+    private static var attempts = 0
+    private static var started: (@Sendable () -> Void)?
+    static var requests: Int { lock.withLock { attempts } }
+    static func reset(_ signal: (@Sendable () -> Void)? = nil) {
+        lock.withLock { attempts = 0; started = signal }
+    }
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let signal = Self.lock.withLock {
+            Self.attempts += 1
+            return Self.attempts == 1 ? Self.started : nil
+        }
+        if let signal { signal(); return }
+        let url = request.url!
+        let body = url.host == "ip-ranges.amazonaws.com"
+            ? #"{"prefixes":[{"service":"EC2","ip_prefix":"198.51.100.0/24"},{"service":"S3","ip_prefix":"192.0.2.0/24"}]}"#
+            : #"{"prefixes":[{"service":"Google Cloud","ipv4Prefix":"203.0.113.0/24"},{"service":"Google Cloud","ipv6Prefix":"2001:db8::/32"}]}"#
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
 private final class IPDropCacheFixture: URLProtocol {
     private static let lock = NSLock()
     private static let start = Date(timeIntervalSince1970: 1_800_000_000)
     private static var offset = 0
     private static var attempts = 0
+    private static var holdFirst: (@Sendable () -> Void)?
 
     static var now: Date { lock.withLock { start.addingTimeInterval(Double(offset)) } }
     static var requests: Int { lock.withLock { attempts } }
 
-    static func reset() {
-        lock.withLock { offset = 0; attempts = 0 }
+    static func reset(holdFirst: (@Sendable () -> Void)? = nil) {
+        lock.withLock {
+            offset = 0
+            attempts = 0
+            Self.holdFirst = holdFirst
+        }
     }
 
     static func setOffset(_ seconds: Int) {
@@ -100,14 +232,14 @@ private final class IPDropCacheFixture: URLProtocol {
 
     override func startLoading() {
         guard let url = request.url else { return }
-        let (code, body) = response(for: url)
+        guard let (code, body) = response(for: url) else { return }
         let response = HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(body.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
 
-    private func response(for url: URL) -> (Int, String) {
+    private func response(for url: URL) -> (Int, String)? {
         switch (url.host, url.path) {
         case ("ipinfo.io", _):
             return (200, #"{"ip":"203.0.113.8","country":"US","city":"Fixture","anycast":false}"#)
@@ -128,7 +260,15 @@ private final class IPDropCacheFixture: URLProtocol {
             formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
             return (200, "# IPsum\n# Last update: \(formatter.string(from: Self.start))\n203.0.113.8\t1\n")
         case ("www.spamhaus.org", _):
-            let attempt = Self.lock.withLock { Self.attempts += 1; return Self.attempts }
+            let (requestNumber, hold) = Self.lock.withLock {
+                Self.attempts += 1
+                return (Self.attempts, Self.holdFirst)
+            }
+            if requestNumber == 1, let hold {
+                hold()
+                return nil
+            }
+            let attempt = hold == nil ? requestNumber : requestNumber - 1
             if attempt == 2 { return (503, "") }
             let (range, published) = attempt == 1 ? ("203.0.113.0/24", Self.start.addingTimeInterval(-3 * 86400 + 120))
                 : ("198.51.100.0/24", Self.now)
@@ -146,14 +286,16 @@ private final class IPReputationFixture: URLProtocol {
     private static let start = Date(timeIntervalSince1970: 1_800_000_000)
     private static var offset: Int = 0
     private static var attempts: Int = 0
+    private static var holdFirst: (@Sendable () -> Void)?
 
     static var now: Date { lock.withLock { start.addingTimeInterval(Double(offset)) } }
     static var requests: Int { lock.withLock { attempts } }
 
-    static func reset() {
+    static func reset(holdFirst: (@Sendable () -> Void)? = nil) {
         lock.withLock {
             offset = 0
             attempts = 0
+            Self.holdFirst = holdFirst
         }
     }
 
@@ -174,6 +316,10 @@ private final class IPReputationFixture: URLProtocol {
             let attempt = Self.lock.withLock {
                 Self.attempts += 1
                 return Self.attempts
+            }
+            if attempt == 1, let hold = Self.lock.withLock({ Self.holdFirst }) {
+                hold()
+                return
             }
             let (date, hits): (Date, Int)
             switch attempt {

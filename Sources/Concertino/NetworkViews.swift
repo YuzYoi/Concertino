@@ -292,11 +292,17 @@ struct IPAddressBlock: View {
     private struct Results {
         var addresses: [IPObservation]?
         var addressVerifiedAt: Date?
+        var addressGeneration: Int?
         var addressCheckFailed = false
         var language: AppLanguage?
         var sites: [String: SiteReport] = [:]
         var sitesCheckedAt: Date?
         var trend: SiteTrend?
+
+        var verifiedIPs: Set<String>? {
+            guard !addressCheckFailed, let addresses, !addresses.isEmpty else { return nil }
+            return Set(addresses.map(\.ip))
+        }
     }
     private var lastResults = Results()
     private var pendingResults: Results?
@@ -309,7 +315,45 @@ struct IPAddressBlock: View {
     var trend: SiteTrend? { results.trend }
     private let intelligence = IPQualityService()
     private(set) var quality: [String: IPQuality] = [:]
-    private(set) var responsiveness: Responsiveness?
+    private struct LoadReport {
+        let result: Responsiveness
+        var exits: Set<String>?
+
+        init(_ result: Responsiveness, verified: Set<String>?) {
+            self.result = result
+            if let verified, matches(verified) { exits = verified }
+        }
+
+        func matches(_ current: Set<String>) -> Bool {
+            if let exits { return exits == current }
+            // Only IPv4 is checked on the IP page. The load test's IPv6
+            // timing cannot identify the IPv4 exit even when it succeeds.
+            if let ip = result.observedIPv4 { return current.contains(ip) }
+            // Keep a failed attempt's message when there are no readings at all.
+            return result.ipv4 == nil && result.ipv6 == nil && result.idle == nil
+        }
+    }
+    private var loadReport: LoadReport?
+    // Only a new test awaiting its first confirmation can need an explanation.
+    // An already verified report simply expires when the exit changes.
+    private var showLoadNotice = false
+    var responsiveness: Responsiveness? {
+        guard let loadReport else { return nil }
+        // A first visit can show the test on its own. Never put the report
+        // next to a different exit or a previous address after a failed check.
+        guard let exits = results.verifiedIPs else { return addressVerifiedAt == nil ? loadReport.result : nil }
+        return loadReport.matches(exits) ? loadReport.result : nil
+    }
+    func loadStatus(in lang: AppLanguage) -> String? {
+        guard loadTest == nil, showLoadNotice, responsiveness == nil else { return nil }
+        if let loadReport {
+            if !checking && addressCheckFailed { return nil }
+            if checking || loadReport.result.observedIPv4 != nil {
+                return lang.text("Test complete. Verifying the exit IP…")
+            }
+        }
+        return lang.text("The test could not be matched to this exit. Run it again on the current connection.")
+    }
     private(set) var loadTest: Task<Void, Never>?
     private var loadGeneration = 0
     private var refreshTask: Task<Void, Never>?
@@ -319,11 +363,15 @@ struct IPAddressBlock: View {
         loadGeneration &+= 1
         loadTest?.cancel()
         loadTest = nil
+        showLoadNotice = false
     }
 
     func testLoad(configuration: URLSessionConfiguration = NetworkDiagnostics.probeConfiguration(),
                   journal: NetworkJournal? = nil) {
         guard loadTest == nil else { return }
+        // A refresh initially displays the previous grid. Only take the full
+        // set of exits if this generation has already verified it.
+        let exits = results.addressGeneration == measurementGeneration ? results.verifiedIPs : nil
         // A manual test takes priority. Drain the old requests before measuring
         // idle latency, including shared reputation feeds that outlive a caller.
         let generation = loadGeneration, refresh = refreshTask
@@ -333,7 +381,13 @@ struct IPAddressBlock: View {
             guard !Task.isCancelled, generation == loadGeneration else { return }
             let result = try? await Responsiveness.check(configuration: configuration)
             guard !Task.isCancelled, generation == loadGeneration else { return }
-            self.responsiveness = result
+            self.loadReport = result.map { LoadReport($0, verified: exits) }
+            self.showLoadNotice = result != nil && self.loadReport?.exits == nil
+            if let address = result?.observedIPv4, self.results.verifiedIPs?.contains(address) == false {
+                // A cached IP can be recent yet belong to the previous network.
+                // Let the normal post-test refresh confirm the new exit now.
+                self.completedGeneration = nil
+            }
             if let result {
                 let down = result.download.impact == .elevated
                 let up = result.upload.impact == .elevated
@@ -381,6 +435,7 @@ struct IPAddressBlock: View {
                  revision: Int = 0, journal: NetworkJournal? = nil) async {
         guard !Task.isCancelled, loadTest == nil else { session.invalidateAndCancel(); return }
         refreshTask?.cancel()
+        if loadReport == nil { showLoadNotice = false }
         lastRevision = revision
         measurementGeneration &+= 1
         let generation = measurementGeneration
@@ -429,6 +484,7 @@ struct IPAddressBlock: View {
                     if !observations.isEmpty {
                         pendingResults?.addresses = observations
                         pendingResults?.addressVerifiedAt = Date()
+                        pendingResults?.addressGeneration = generation
                         pendingResults?.language = language
                     } else if addresses == nil {
                         pendingResults?.addresses = []
@@ -448,9 +504,14 @@ struct IPAddressBlock: View {
         journal?.record(completed.sites, at: checkedAt, sameExit: sameExit)
         if let lastCheck = lastResults.sitesCheckedAt, sameExit {
             completed.trend = SiteTrend(from: lastResults.sites, at: lastCheck, to: completed.sites, at: checkedAt)
-        } else if lastResults.addressVerifiedAt != nil {
-            // The first exit check may have been interrupted by this very test.
-            responsiveness = nil
+        }
+        if let report = loadReport, let exits = completed.verifiedIPs {
+            // An unavailable exit is inconclusive. Keep the report until a
+            // successful check confirms or contradicts its original exit.
+            if report.matches(exits) {
+                loadReport?.exits = exits
+                showLoadNotice = false
+            } else { loadReport = nil }
         }
         lastResults = completed
         pendingResults = nil
@@ -569,7 +630,7 @@ struct NetworkIPView: View {
             SectionCard {
                 let running = measurements.loadTest != nil
                 ResponsivenessCard(report: measurements.responsiveness, running: running,
-                                   checking: measurements.checking) {
+                                   checking: measurements.checking, notice: measurements.loadStatus(in: lang)) {
                     if running { measurements.cancelLoad() }
                     else { measurements.testLoad(journal: journal) }
                 }

@@ -7,6 +7,7 @@ public enum Agent: String, CaseIterable, Codable, Sendable {
 }
 
 public struct Session: Identifiable, Hashable, Sendable {
+    public static let untitledTitle = "Untitled session"
     public let agent: Agent
     public let uuid: String
     public let title: String
@@ -62,6 +63,22 @@ public struct Session: Identifiable, Hashable, Sendable {
               let agent = Agent(rawValue: parts[0]), let uuid = UUID(uuidString: parts[1])
         else { return nil }
         return "\(agent.rawValue)/\(uuid.uuidString.lowercased())"
+    }
+}
+
+/// Resolve the translated fallback once per query, before a search moves off the UI thread.
+public struct SessionQuery: Equatable, Sendable {
+    let text: String
+    private let matchesUntitled: Bool
+
+    public init(_ text: String, localizedUntitled: String? = nil) {
+        self.text = text
+        matchesUntitled = localizedUntitled?.localizedCaseInsensitiveContains(text) == true
+    }
+
+    public func matches(_ session: Session) -> Bool {
+        text.isEmpty || (matchesUntitled && session.title == Session.untitledTitle)
+            || session.title.localizedCaseInsensitiveContains(text) || session.uuid.localizedCaseInsensitiveContains(text)
     }
 }
 
@@ -257,19 +274,37 @@ public struct Library: Sendable {
     public init(refreshed: Date = Date()) { self.refreshed = refreshed }
 
     public func searchSessions(_ query: String) -> [Session] {
-        guard !query.isEmpty else { return [] }
-        let projectIDs = Set(projects.flatMap { $0.sessions.map(\.id) })
-        return sessions.filter {
-            ($0.isProjectless || projectIDs.contains($0.id))
-                && ($0.title.localizedCaseInsensitiveContains(query) || $0.uuid.localizedCaseInsensitiveContains(query))
+        searchSessions(SessionQuery(query)) ?? []
+    }
+
+    /// Cancellation never returns a partial list of matches.
+    public func searchSessions(_ query: SessionQuery, isCancelled: () -> Bool = { false }) -> [Session]? {
+        guard !query.text.isEmpty else { return [] }
+        // Keep each agent's UUIDs separate without formatting an ID for each lookup.
+        var projectUUIDs = [Agent: Set<String>]()
+        for project in projects {
+            for session in project.sessions {
+                guard !isCancelled() else { return nil }
+                projectUUIDs[session.agent, default: []].insert(session.uuid)
+            }
         }
+        var rows: [Session] = []
+        for session in sessions {
+            guard !isCancelled() else { return nil }
+            guard session.isProjectless || projectUUIDs[session.agent]?.contains(session.uuid) == true else { continue }
+            if query.matches(session) { rows.append(session) }
+        }
+        return rows
     }
 
     public func recentSessions(for agent: Agent) -> [Session] {
-        let projectIDs = Set(projects.lazy.filter { $0.agents.contains(agent) }.flatMap { $0.sessions.map(\.id) })
+        var projectUUIDs = Set<String>()
+        for project in projects where project.agents.contains(agent) {
+            for session in project.sessions where session.agent == agent { projectUUIDs.insert(session.uuid) }
+        }
         let active = SessionFilter()
         return Array(sessions.lazy.filter {
-            $0.agent == agent && active.matches($0) && ($0.isProjectless || projectIDs.contains($0.id))
+            $0.agent == agent && active.matches($0) && ($0.isProjectless || projectUUIDs.contains($0.uuid))
         }.prefix(4))
     }
 

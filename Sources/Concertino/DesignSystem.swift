@@ -195,7 +195,7 @@ struct CardSurface: View {
         let shape = RoundedRectangle(cornerRadius: nested ? 10 : DesignTokens.cardRadius, style: .continuous)
         let ink: Color = scheme == .dark ? .white : .black
         let opacity = contrast == .increased ? 0.35 : (nested ? 0.09 : 0.14)
-        shape.fill(nested ? ink.opacity(0.022) : Surface.card)
+        shape.fill(Surface.card)
             .overlay { shape.strokeBorder(ink.opacity(opacity), lineWidth: pixel) }
     }
 }
@@ -630,7 +630,7 @@ struct QuotaRing: View {
                     .rotationEffect(.degrees(-90))
                     .animation(reduceMotion ? nil : AppMotion.gauge, value: fraction)
             }
-            Text(verbatim: percent.map(lang.percent) ?? "–")
+            Text(verbatim: percent.map(lang.quotaPercent) ?? "–")
                 .contentTransition(reduceMotion || percent == nil ? .identity : .numericText(value: percent ?? 0))
                 .animation(reduceMotion ? nil : AppMotion.gauge, value: percent)
                 .font(.system(size: diameter * 0.25, weight: .medium, design: .rounded)).monospacedDigit()

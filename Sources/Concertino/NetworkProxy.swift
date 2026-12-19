@@ -48,11 +48,16 @@ import ConcertinoCore
     private(set) var damaged = false
     private(set) var busy = false
     private(set) var preparingUpdate = false
+    enum UsagePhase { case idle, loading, updated, unavailable, failed }
     private(set) var refreshingUsage: UUID?
+    @ObservationIgnored private var usageRequest: Task<Bool, Error>?
+    @ObservationIgnored private var noticeReset: Task<Void, Never>?
+    private var usageNotice: (id: UUID, phase: UsagePhase)?
     private(set) var revision = 0
     var current: ProxyProfile? { library.current }
     var locked: Bool { busy || damaged || quitting || advisor.committing || (testing && !running) }
     var active: Bool { running || busy || testing || bridge != nil || ownsSystemProxy }
+    var needsShutdown: Bool { active || refreshingUsage != nil }
     var tunEnabled: Bool { bridge != nil }
     var comparisonSite: RouteTarget { advisor.target }
     var canSelectComparisonSite: Bool { !locked && !advisor.busy && !advisor.automaticRequested }
@@ -243,6 +248,8 @@ import ConcertinoCore
         guard !damaged else { throw ProxyFailure.damaged }
         let sameRouting = current.flatMap { original in value.current?.sameRouting(as: original) } == true
         let changedNodes = current.flatMap { original in value.current?.sameNodes(as: original) } != true
+        let changedFeed = current?.id != value.currentID || current?.subscription != value.current?.subscription ||
+            current?.updated != value.current?.updated
         if running && (!sameRouting || value.port != library.port || value.additionalPort != library.additionalPort) {
             interruptDiagnostics()
             do { try await engine.apply(value, previous: library, bridge: bridge) }
@@ -262,6 +269,11 @@ import ConcertinoCore
         // Keep measured delays when merely starting, stopping or selecting
         // a route. Never attach a previous subscription's delays to new nodes.
         if changedNodes { measurements.invalidate() }
+        if changedFeed {
+            usageRequest?.cancel()
+            noticeReset?.cancel()
+            usageNotice = nil
+        }
     }
 
     private func startIfNeeded() async throws {
@@ -373,10 +385,19 @@ import ConcertinoCore
     func shutdown() async -> Bool {
         quitting = true
         agentCheck?.cancel()
+        let usage = usageRequest
+        let usageOnly = usage != nil && !active
+        usage?.cancel()
+        noticeReset?.cancel()
+        usageNotice = nil
         if preparingUpdate { operation?.cancel() }
         latency?.cancel()
+        // A profile-only refresh can still hold a private staging file. Let
+        // its cancellation unwind before AppKit completes termination.
+        _ = await usage?.result
         await latency?.value
         await operation?.value
+        if usageOnly && !active { return true }
         do { try await disconnect(); return true }
         catch {
             failure = .restore
@@ -589,32 +610,80 @@ import ConcertinoCore
         }
     }
 
-    /// A slow usage request must not lock the routing controls. Apply the
-    /// response to the latest selection only if the same feed is still active.
-    func refreshUsage(_ id: UUID, using read: (URL) async throws -> ProxyQuota? = MihomoFiles.fetchUsage) async throws -> Bool {
+    func usagePhase(for id: UUID) -> UsagePhase {
+        if refreshingUsage == id { return .loading }
+        if let notice = usageNotice, notice.id == id { return notice.phase }
+        return .idle
+    }
+
+    private func showUsageNotice(_ phase: UsagePhase, for id: UUID) {
+        usageNotice = (id, phase)
+        noticeReset = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            self?.usageNotice = nil
+        }
+    }
+
+    // The request belongs to the profile, so navigating to Profiles must not
+    // cancel it. The server reports usage independently from the node list.
+    @discardableResult
+    func refreshUsage(_ id: UUID, using read: @escaping (URL) async throws -> ProxyQuota? = MihomoFiles.fetchUsage)
+        -> Task<Bool, Error>? {
         guard !locked, refreshingUsage == nil, let source = current, source.id == id,
-              let url = source.subscription else { throw ProxyFailure.changed }
+              let url = source.subscription else { return nil }
+        noticeReset?.cancel()
+        usageNotice = nil
         refreshingUsage = id
-        defer { refreshingUsage = nil }
-        let report = try await read(url)
-        try Task.checkCancellation()
-        guard !locked, var profile = current, profile.id == id, profile.subscription == url,
-              profile.updated == source.updated, try files.load() == library else { throw ProxyFailure.changed }
-        guard let report, report.usedBytes != nil,
-              profile.quota?.fractionLeft == nil || report.fractionLeft != nil else { return false }
-        profile.quota = report
-        profile.quotaUpdated = nil
-        profile.usageRefreshedAt = Date()
-        var next = library
-        next.update(profile)
-        try files.save(next)
-        library = next
-        return true
+        let updated = source.updated
+        let request = Task {
+            var phase = UsagePhase.failed
+            defer {
+                self.refreshingUsage = nil
+                self.usageRequest = nil
+                if phase != .idle, !Task.isCancelled, !self.quitting, self.current?.id == id,
+                   self.current?.subscription == url, self.current?.updated == updated {
+                    self.showUsageNotice(phase, for: id)
+                }
+            }
+            try Task.checkCancellation()
+            let report = try await read(url)
+            // Let a concurrent route selection finish first. A superseded
+            // response is not a failed network request.
+            phase = .idle
+            await operation?.value
+            await advisor.pendingCommit?.value
+            guard !locked, var profile = current, profile.id == id, profile.subscription == url,
+                  profile.updated == updated else { throw ProxyFailure.changed }
+            try Task.checkCancellation()
+            guard let report, report.usedBytes != nil, report.canReplace(profile.quota) else {
+                phase = .unavailable
+                return false
+            }
+            let original = library
+            profile.quota = report
+            profile.quotaUpdated = nil
+            profile.usageRefreshedAt = Date()
+            var next = original
+            next.update(profile)
+            phase = .failed
+            let save = try await files.prepareUsageSave(next, replacing: original)
+            guard !locked, library == original else {
+                phase = .idle
+                throw ProxyFailure.changed
+            }
+            try save()
+            library = next
+            phase = .updated
+            return true
+        }
+        usageRequest = request
+        return request
     }
 
     @discardableResult
     func refresh(_ id: UUID) -> Task<Void, Never>? {
-        perform {
+        guard refreshingUsage == nil else { return nil }
+        return perform {
             var next = self.library
             guard var profile = next.profiles.first(where: { $0.id == id }),
                   let url = profile.subscription else { throw ProxyFailure.source }
@@ -860,6 +929,7 @@ import ConcertinoCore
                         throw ProxyFailure.tunnel
                     }
                 } else if !self.advisor.busy && !self.advisor.awaitingConfirmation && !self.testing,
+                          self.refreshingUsage == nil,
                           let stale = self.library.profiles.first(where: {
                               guard let minutes = $0.interval, minutes >= 15, $0.subscription != nil else { return false }
                               return $0.updated.timeIntervalSinceNow <= -Double(minutes) * 60 &&

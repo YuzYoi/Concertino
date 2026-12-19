@@ -150,7 +150,8 @@ struct LibrarySearchField: View {
             .background { FieldSurface() }
             .overlay {
                 if focused {
-                    Capsule().strokeBorder(Color.accentColor, lineWidth: 1.5).allowsHitTesting(false)
+                    RoundedRectangle(cornerRadius: DesignTokens.iconButtonSize / 2, style: .circular)
+                        .strokeBorder(Color.accentColor, lineWidth: 1.5).allowsHitTesting(false)
                 }
             }
     }
@@ -563,7 +564,7 @@ struct LibraryView: View {
     private var rail: some View {
         let matchingProjects = layout.shows(.projects, on: .sidebar) ? projects : []
         let query = searchQuery
-        let matchingSessions = store.searchSessions(query)
+        let search = store.searchSessions(query)
         let showsChats = layout.shows(.chats, on: .sidebar) && (query.isEmpty || lang.text("Standalone").localizedCaseInsensitiveContains(query))
 
         return VStack(alignment: .leading, spacing: 0) {
@@ -623,13 +624,15 @@ struct LibraryView: View {
                             Text(lang.text("Standalone"))
                         }
                     }
-                    if !matchingSessions.isEmpty {
+                    if !search.rows.isEmpty {
                         section("Sessions")
-                        ForEach(matchingSessions) { session in
+                        ForEach(search.rows) { session in
                             searchResultRow(session)
                         }
                     }
-                    if !query.isEmpty && !showsChats && matchingProjects.isEmpty && matchingSessions.isEmpty {
+                    if search.pending != nil {
+                        DetailLoadingIndicator().padding(.horizontal, 10).padding(.top, 21)
+                    } else if !query.isEmpty && !showsChats && matchingProjects.isEmpty && search.rows.isEmpty {
                         Text(lang.text("No matching results")).font(.caption).foregroundStyle(.secondary)
                             .padding(.horizontal, 10).padding(.top, 21)
                     }
@@ -639,10 +642,13 @@ struct LibraryView: View {
             Hairline().padding(.horizontal, 14)
             SidebarFooter(compact: false) { store.openProductPage(.settings) }
         }
+        .task(id: search.pending) {
+            if let request = search.pending { await store.loadSessionSearch(request) }
+        }
     }
 
     private func searchResultRow(_ session: Session) -> some View {
-        let title = session.title == "Untitled session" ? lang.text("Untitled session") : session.title
+        let title = session.displayTitle(in: lang)
         let context = store.searchResultContext(for: session, in: lang)
         let tooltip = "\(title)\n\(session.clientName) · \(context)\n\(lang.timestamp(session.updated))"
         return RailButton(icon: .agent(session.agent), action: { store.openSearchResult(session) }) {

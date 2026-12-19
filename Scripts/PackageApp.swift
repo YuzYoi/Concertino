@@ -1,7 +1,64 @@
 import AppKit
 import Darwin
+import Security
 
 @main enum Packager {
+    private static let helperID = "io.github.idealstarry.concertino.tun"
+
+    private static func sign(_ file: URL, _ flags: [String]) throws {
+        let signer = Process()
+        signer.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        signer.arguments = flags + [file.path]
+        try signer.run()
+        signer.waitUntilExit()
+        guard signer.terminationStatus == 0 else { throw CocoaError(.executableNotLoadable) }
+    }
+
+    private static func signature(_ url: URL, matching requirement: String? = nil) -> [String: Any]? {
+        var code: SecStaticCode?, rule: SecRequirement?, info: CFDictionary?
+        if let requirement {
+            guard SecRequirementCreateWithString(requirement as CFString, [], &rule) == errSecSuccess,
+                  rule != nil else { return nil }
+        }
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
+              SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSStrictValidate), rule) == errSecSuccess,
+              SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess
+        else { return nil }
+        return info as? [String: Any]
+    }
+
+    /// Avoid a second private-key operation for an unchanged TUN helper.
+    /// Compare only thin executables, using the same ad hoc options on two
+    /// disposable copies. Only the original verified Apple signature is reused.
+    static func reuseHelper(from app: URL, identity: String, built: URL, scratch: URL) throws -> Bool {
+        guard identity.count == 40, identity.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return false }
+        let anchor = "anchor apple generic and certificate leaf = H\"\(identity)\""
+        guard signature(app, matching: "identifier \"io.github.idealstarry.concertino\" and " + anchor) != nil
+        else { return false }
+        let previous = app.appendingPathComponent("Contents/Helpers/ConcertinoTUN")
+        let saved = scratch.appendingPathComponent("signed-helper")
+        var attributes = stat()
+        guard lstat(previous.path, &attributes) == 0, attributes.st_mode & S_IFMT == S_IFREG,
+              (1..<10_000_000).contains(attributes.st_size) else { return false }
+        try FileManager.default.copyItem(at: previous, to: saved)
+        guard let fields = signature(saved, matching: "identifier \"\(helperID)\" and " + anchor),
+              fields[kSecCodeInfoFlags as String] as? UInt32 == SecCodeSignatureFlags.runtime.rawValue,
+              fields[kSecCodeInfoEntitlementsDict as String] == nil else { return false }
+        func normalizedHash(_ file: URL) throws -> Data? {
+            let bytes = try Data(contentsOf: file)
+            guard bytes.starts(with: [0xcf, 0xfa, 0xed, 0xfe]) else { return nil } // MH_MAGIC_64
+            let copy = scratch.appendingPathComponent(UUID().uuidString)
+            try bytes.write(to: copy, options: .withoutOverwriting)
+            try sign(copy, ["--force", "--options", "runtime", "--timestamp=none", "--sign", "-",
+                            "--identifier", helperID])
+            return signature(copy)?[kSecCodeInfoUnique as String] as? Data
+        }
+        guard let expected = try normalizedHash(built), expected.count == 20,
+              try normalizedHash(saved) == expected else { return false }
+        guard rename(saved.path, built.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        return true
+    }
+
     static func chunk(_ type: String, _ payload: Data) -> Data {
         var data = Data(type.utf8), size = UInt32(payload.count + 8).bigEndian
         withUnsafeBytes(of: &size) { data.append(contentsOf: $0) }
@@ -68,16 +125,11 @@ import Darwin
         // identity. Never create a credential or change keychain trust here.
         let identity = ProcessInfo.processInfo.environment["CONCERTINO_SIGN_IDENTITY"] ?? "-"
         guard !identity.isEmpty else { throw CocoaError(.executableNotLoadable) }
-        func sign(_ file: URL, _ flags: [String]) throws {
-            let signer = Process()
-            signer.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
-            signer.arguments = flags + [file.path]
-            try signer.run()
-            signer.waitUntilExit()
-            guard signer.terminationStatus == 0 else { throw CocoaError(.executableNotLoadable) }
-        }
         let flags = ["--force", "--options", "runtime", "--timestamp=none", "--sign", identity]
-        try sign(tunnel, flags + ["--identifier", "io.github.idealstarry.concertino.tun"])
+        let previous = ProcessInfo.processInfo.environment["CONCERTINO_SIGNED_APP"] ?? "build/Concertino.app"
+        if try !reuseHelper(from: URL(fileURLWithPath: previous), identity: identity, built: tunnel, scratch: temporary) {
+            try sign(tunnel, flags + ["--identifier", helperID])
+        }
         try sign(bundle, flags)
         try sign(bundle, ["--verify", "--strict", "--deep"])
         if fm.fileExists(atPath: output.path) {

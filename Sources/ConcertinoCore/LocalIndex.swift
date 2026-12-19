@@ -2,6 +2,21 @@ import Darwin
 import Foundation
 
 struct UsageFileStamp: Codable, Equatable, Sendable {
+    // A SQLite file can be replaced, or its WAL recycled, without changing
+    // size or mtime. Optional fields keep older non-SQLite caches readable.
+    private struct SQLiteIdentity: Codable, Equatable, Sendable {
+        let device: dev_t
+        let inode: ino_t
+        let changed, nanos: Int
+
+        init(_ info: stat) {
+            device = info.st_dev
+            inode = info.st_ino
+            changed = info.st_ctimespec.tv_sec
+            nanos = info.st_ctimespec.tv_nsec
+        }
+    }
+    private let databaseID, walID: SQLiteIdentity?
     let file: Date
     let size: Int
     let wal: Date?
@@ -9,7 +24,8 @@ struct UsageFileStamp: Codable, Equatable, Sendable {
     var lastWrite: Date { max(file, wal ?? .distantPast) }
 
     init?(_ url: URL) {
-        func stamp(_ path: String) -> (date: Date, size: Int)? {
+        let database = url.pathExtension == "db"
+        func stamp(_ path: String) -> (date: Date, size: Int, identity: SQLiteIdentity?)? {
             var info = stat()
             // A cache hit must still respect a later change in read access.
             guard stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, access(path, R_OK) == 0 else {
@@ -18,17 +34,18 @@ struct UsageFileStamp: Codable, Equatable, Sendable {
             // Match URLResourceValues' precision so existing caches stay valid.
             let t = info.st_mtimespec
             let seconds = Double(t.tv_sec) - Date.timeIntervalBetween1970AndReferenceDate
-            return (Date(timeIntervalSinceReferenceDate: seconds + Double(t.tv_nsec) / 1e9), Int(info.st_size))
+            return (Date(timeIntervalSinceReferenceDate: seconds + Double(t.tv_nsec) / 1e9),
+                    Int(info.st_size), database ? SQLiteIdentity(info) : nil)
         }
         // stat follows links. SQLite keeps its WAL beside the resolved database.
-        let database = url.pathExtension == "db"
         let path = database ? url.resolvingSymlinksInPath().path : url.path
         guard let main = stamp(path) else { return nil }
-        (file, size) = main
+        (file, size, databaseID) = main
         let sidecar = database ? stamp(path + "-wal") : nil
         if database, sidecar == nil, access(path + "-wal", F_OK) == 0 { return nil }
         wal = sidecar?.date
         walSize = sidecar?.size
+        walID = sidecar?.identity
     }
 }
 
@@ -44,6 +61,7 @@ public actor LocalIndex {
         }
     }
     private var cache: [URL: Entry] = [:]
+    private var mirrorChoices: [String: AntigravitySource.MirrorChoice] = [:]
     private let codex: URL
     private let antigravity: URL
     private let quotaHistory: URL
@@ -139,13 +157,16 @@ public actor LocalIndex {
         async let codexScan = Task.detached(priority: .utility) {
             agents.contains(.codex) ? CodexSource.index(at: codexDir) : SourceIndex()
         }.value
-        async let antigravityScan = Task.detached(priority: .utility) {
-            agents.contains(.antigravity) ? AntigravitySource.index(at: antigravityDir) : SourceIndex()
+        async let antigravityScan = Task.detached(priority: .utility) { [mirrorChoices] in
+            agents.contains(.antigravity)
+                ? AntigravitySource.index(at: antigravityDir, reusing: mirrorChoices) : (SourceIndex(), [:])
         }.value
         async let antigravityQuotas = Task.detached(priority: .utility) {
             agents.contains(.antigravity) ? QuotaHistory.read(quotaFile, through: now) : []
         }.value
-        let indexes: [Agent: SourceIndex] = [.codex: await codexScan, .antigravity: await antigravityScan]
+        let (antigravityIndex, choices) = await antigravityScan
+        mirrorChoices = choices
+        let indexes: [Agent: SourceIndex] = [.codex: await codexScan, .antigravity: antigravityIndex]
         let loadedAGQuotas = await antigravityQuotas
 
         var library = Library(refreshed: now), registered: [String: Set<Agent>] = [:]

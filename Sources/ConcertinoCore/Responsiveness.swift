@@ -4,6 +4,8 @@ import Foundation
 public struct Responsiveness: Sendable {
     public let measuredAt: Date
     public let ipv4, ipv6: Int?
+    /// For in-memory comparison with the IP page when all IPv4 samples agree.
+    public let observedIPv4: String?
     public let idle: Int?
     public let download, upload: Measurement
 
@@ -42,11 +44,12 @@ public struct Responsiveness: Sendable {
         }
     }
 
-    init(measuredAt: Date, ipv4: Int?, ipv6: Int?,
+    init(measuredAt: Date, ipv4: Int?, ipv6: Int?, observedIPv4: String? = nil,
          before: [Int], downloading: [Int], between: [Int], uploading: [Int], after: [Int]) {
         self.measuredAt = measuredAt
         self.ipv4 = ipv4
         self.ipv6 = ipv6
+        self.observedIPv4 = observedIPv4
         idle = before.count >= 3 ? LatencySeries(before).median : nil
         download = Measurement(before: before, during: downloading, after: between)
         upload = Measurement(before: between, during: uploading, after: after)
@@ -78,7 +81,8 @@ public struct Responsiveness: Sendable {
             }
         }
         try Task.checkCancellation()
-        return Self(measuredAt: Date(), ipv4: addresses.0, ipv6: addresses.1,
+        return Self(measuredAt: Date(), ipv4: addresses.0?.milliseconds, ipv6: addresses.1?.milliseconds,
+                    observedIPv4: addresses.0?.address,
                     before: before, downloading: down, between: between, uploading: up, after: after)
     }
 
@@ -93,12 +97,14 @@ public struct Responsiveness: Sendable {
     }
 
     // These measure the two family-specific exit endpoints, not the user's LAN.
-    private static func checkFamily(_ family: IPFamily, _ configuration: URLSessionConfiguration) async -> Int? {
+    private static func checkFamily(_ family: IPFamily, _ configuration: URLSessionConfiguration) async
+        -> (milliseconds: Int, address: String?)? {
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
         let host = family == .v4 ? "api.ipify.org" : "api6.ipify.org"
         let url = URL(string: "https://" + host + "?format=json")!
         var times: [Int] = []
+        var exits: Set<String> = []
         for _ in 0..<3 {
             let start = ContinuousClock.now
             guard !Task.isCancelled, let (data, response) = try? await session.data(from: url, delegate: ProbeDelegate()),
@@ -106,8 +112,9 @@ public struct Responsiveness: Sendable {
                   let address = try? JSONDecoder().decode(ExitAddress.self, from: data),
                   family.accepts(address.ip) else { return nil }
             times.append(NetworkDiagnostics.milliseconds(since: start))
+            if family == .v4 { exits.insert(address.ip) }
         }
-        return times.sorted()[1]
+        return (times.sorted()[1], exits.count == 1 ? exits.first : nil)
     }
 
     private struct Ping: Sendable {

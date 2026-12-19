@@ -57,7 +57,7 @@ struct ProxyDashboard: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 ProxyNodes(proxy: proxy, profile: profile).id(profile.id)
-            } else {
+            } else if !proxy.damaged {
                 SectionCard {
                     HStack(spacing: 10) {
                         CardIcon(kind: .profiles, color: AppPalette.cobalt)
@@ -131,7 +131,7 @@ struct ProxyDashboard: View {
                 HStack(spacing: 14) {
                     destination(.profiles, proxy.library.profiles.count)
                     Hairline(axis: .vertical).frame(height: 14)
-                    destination(.rules, profile.effectiveRules.count)
+                    destination(.rules, profile.ruleCount)
                 }.frame(height: 32).padding(.top, wide ? 6 : 2)
             }
             .frame(minHeight: wide ? 119 : 0)
@@ -434,36 +434,35 @@ struct NodeLatency: View {
     }
 }
 
+extension NetworkProxy.UsagePhase {
+    var label: String {
+        switch self {
+        case .idle, .loading: "Refresh usage"
+        case .updated: "Refreshed"
+        case .unavailable: "No usage data"
+        case .failed: "Refresh failed"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .idle, .loading: "arrow.clockwise"
+        case .updated: "checkmark"
+        case .unavailable: "info.circle"
+        case .failed: "exclamationmark.triangle"
+        }
+    }
+}
+
 private struct SubscriptionUsageButton: View {
     @Environment(\.appLanguage) private var lang
     let proxy: NetworkProxy
     let profileID: UUID
-    @ViewState private var phase: Phase = .idle
-
-    private enum Phase {
-        case idle, loading, updated, unavailable, failed
-
-        var label: String {
-            switch self {
-            case .idle, .loading: "Refresh usage"
-            case .updated: "Refreshed"
-            case .unavailable: "No usage data"
-            case .failed: "Refresh failed"
-            }
-        }
-
-        var symbol: String {
-            switch self {
-            case .idle, .loading: "arrow.clockwise"
-            case .updated: "checkmark"
-            case .unavailable: "info.circle"
-            case .failed: "exclamationmark.triangle"
-            }
-        }
-    }
+    private typealias Phase = NetworkProxy.UsagePhase
 
     var body: some View {
-        Button { phase = .loading } label: {
+        let phase = proxy.usagePhase(for: profileID)
+        Button { proxy.refreshUsage(profileID) } label: {
             Label {
                 ZStack {
                     ForEach([Phase.idle, .updated, .unavailable, .failed], id: \.self) {
@@ -482,23 +481,7 @@ private struct SubscriptionUsageButton: View {
         }
         .buttonStyle(InlineActionStyle(inset: 8))
         .fixedSize()
-        .disabled(proxy.locked || proxy.refreshingUsage != nil || phase == .loading)
+        .disabled(proxy.locked || proxy.refreshingUsage != nil)
         .help(lang.text("Refresh subscription usage without changing nodes or rules."))
-        .task(id: phase) {
-            switch phase {
-            case .idle: break
-            case .loading:
-                do {
-                    let refreshed = try await proxy.refreshUsage(profileID)
-                    if !Task.isCancelled { phase = refreshed ? .updated : .unavailable }
-                } catch {
-                    if !Task.isCancelled { phase = .failed }
-                }
-            default:
-                try? await Task.sleep(for: .seconds(2))
-                if !Task.isCancelled { phase = .idle }
-            }
-        }
-        .onDisappear { phase = .idle }
     }
 }

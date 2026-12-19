@@ -5,6 +5,7 @@ struct ResponsivenessCard: View {
     @Environment(\.appLanguage) private var lang
     let report: Responsiveness?
     let running, checking: Bool
+    var notice: String? = nil
     let action: () -> Void
 
     var body: some View {
@@ -45,7 +46,7 @@ struct ResponsivenessCard: View {
                 }
             } else {
                 Text(verbatim: running ? lang.text(checking ? "Pausing IP checks…" :
-                    "Checking IPv4 and IPv6 and measuring latency to Cloudflare…") : transfer)
+                    "Checking IPv4 and IPv6 and measuring latency to Cloudflare…") : notice ?? transfer)
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }

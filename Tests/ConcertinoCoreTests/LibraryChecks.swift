@@ -735,7 +735,7 @@ private enum LibraryChecks {
                          roots: [], updated: now, archived: false, isChild: false,
                          isSideChat: false, projectID: nil, sourceFile: db)
         let time = blob(field(8, integer(1, Int(now.timeIntervalSince1970))))
-        func answer(_ text: String) -> String { blob(field(20, string(8, text))) }
+        func answer(_ text: String) -> String { blob(field(20, string(8, text) + string(1, "Ignored fallback."))) }
         try database(db, """
             CREATE TABLE steps(idx INTEGER, step_type INTEGER, status INTEGER, step_payload BLOB, metadata BLOB);
             INSERT INTO steps VALUES
@@ -762,6 +762,38 @@ private enum LibraryChecks {
         let restored = await history.read([ag], agents: [.antigravity], during: interval)
         try check(original.messages.last?.text != freshBody && refreshed.messages.last?.text == freshBody &&
                   restored.last?.preview == freshBody, "a WAL commit must invalidate both views")
+
+        func afterCommit(_ changes: String) async throws -> [SessionReply] {
+            try check(sqlite3_exec(writer, changes, nil, nil, nil) == SQLITE_OK, "edit a live transcript")
+            let rows = await history.read([ag], agents: [.antigravity], during: interval)
+            let fresh = try AntigravitySource.history(in: ag, since: interval.lowerBound)
+            try check(rows.map(\.id) == fresh.map(\.id) && rows.map(\.preview) == fresh.map(\.preview),
+                      "reusing earlier replies must match a fresh scan after edits")
+            return rows
+        }
+        let editedText = "Updated the release cards."
+        let edited = try await afterCommit("UPDATE steps SET step_payload=\(answer(editedText)) WHERE idx=4")
+        try check(edited.first?.preview == editedText && edited.last?.id == restored.last?.id,
+                  "a same-length edit at the same step and timestamp must replace the old excerpt")
+        let peer = Session(agent: .antigravity, uuid: UUID().uuidString, title: "Peer", roots: [],
+                           updated: now, archived: false, isChild: false, isSideChat: false, projectID: nil, sourceFile: db)
+        let separate = try AntigravitySource.history(in: peer, since: interval.lowerBound, reusing: edited)
+        try check(separate.count == edited.count && separate.allSatisfy { $0.sessionID == peer.id },
+                  "identical steps in another conversation retain their own identity")
+        let earlier = blob(field(8, integer(1, Int(now.timeIntervalSince1970) - 2)))
+        let retimed = try await afterCommit("UPDATE steps SET metadata=\(earlier) WHERE idx=4")
+        try check(retimed.first?.date == now.addingTimeInterval(-2), "timestamps survive a metadata-only change")
+        let recentHistory = SessionHistory()
+        let recent = await recentHistory.read([ag], agents: [.antigravity], during: now.addingTimeInterval(-1)...now)
+        let expanded = await recentHistory.read([ag], agents: [.antigravity], during: interval)
+        try check(recent.map(\.preview) == [freshBody] && expanded.map(\.id) == retimed.map(\.id),
+                  "expanding a cached history window restores earlier turns without duplicating the recent reply")
+        let moved = try await afterCommit("UPDATE steps SET idx=idx+20 WHERE idx<=5")
+        try check(moved.map(\.preview) == [freshBody, editedText], "reordered inputs must reorder their final answers")
+        let removed = try await afterCommit("DELETE FROM steps WHERE idx=10")
+        try check(removed.map(\.preview) == [editedText], "a removed turn must disappear from the timeline")
+        let interrupted = try await afterCommit("UPDATE steps SET status=6 WHERE idx=24")
+        try check(interrupted.isEmpty, "a cancelled generation must invalidate the previous final answer")
     }
 
     static func apiEstimates() throws {
@@ -1254,10 +1286,13 @@ private enum LibraryChecks {
             INSERT INTO conversations_fts VALUES ('\(two)',1,'first chunk'), ('\(two)',1,'second chunk');
             """)
         let agFile = agFiles.appendingPathComponent(two + ".db")
-        let usage = integer(2, 100) + integer(3, 20) + integer(4, 5) + integer(5, 30) + integer(9, 10) + string(11, "synthetic-response")
-        let metadata = field(1, integer(1, sqlNow - 3600)) + field(8, integer(1, sqlNow - 3500)) + field(9, usage)
+        func stepMetadata(input: Int) -> Data {
+            let usage = integer(2, input) + integer(3, 20) + integer(4, 5) + integer(5, 30) + integer(9, 10) + string(11, "synthetic-response")
+            return field(1, integer(1, sqlNow - 3600)) + field(8, integer(1, sqlNow - 3500)) + field(9, usage)
+        }
+        let metadata = stepMetadata(input: 100)
         let user = field(19, field(3, string(1, "prompt text")))
-        let response = field(20, string(1, "reply") + string(3, "internal fixture value"))
+        let response = field(20, string(8, "") + string(1, "reply") + string(3, "internal fixture value"))
         try database(agFile, """
             CREATE TABLE steps (idx INTEGER PRIMARY KEY, metadata BLOB, step_payload BLOB);
             INSERT INTO steps VALUES (0,\(blob(metadata)),\(blob(user)));
@@ -1287,6 +1322,29 @@ private enum LibraryChecks {
             try database(summary, "ALTER TABLE conversation_summaries ADD COLUMN app_data_dir TEXT DEFAULT 'antigravity';")
         }
         let mirrorTail = field(20, string(1, "Unrelated mirror tail"))
+        do {
+            for file in [agFile, cliBody] { try fm.setAttributes([.modificationDate: now], ofItemAtPath: file.path) }
+            let (tied, tie) = AntigravitySource.index(at: ag, reusing: [:])
+            try check(tied.sessions.first?.sourceFile == agFile && tie[two]?.useAlternate == false,
+                      "cache the native body when both step and timestamp tie")
+            try database(cliBody, "DELETE FROM steps WHERE idx=1")
+            let (leading, lead) = AntigravitySource.index(at: ag, reusing: tie)
+            try check(leading.sessions.first?.sourceFile == agFile && lead[two]?.useAlternate == false &&
+                      lead[two]?.alternate != tie[two]?.alternate, "cache a native lead against the revised mirror")
+            let (_, unchanged) = AntigravitySource.index(at: ag, reusing: lead)
+            try database(cliBody, """
+                INSERT INTO steps VALUES (1,NULL,\(blob(response))), (2,NULL,\(blob(mirrorTail)));
+                """)
+            let (synced, advanced) = AntigravitySource.index(at: ag, reusing: unchanged)
+            try check(unchanged[two]?.useAlternate == false && advanced[two]?.useAlternate == true &&
+                      synced.sessions.first?.sourceFile == cliBody && synced.sessions.first?.meteringFile == agFile,
+                      "an advancing mirror invalidates a cached native lead while retaining complete usage")
+            try database(cliBody, "ALTER TABLE steps RENAME TO unavailable")
+            let (fallback, failed) = AntigravitySource.index(at: ag, reusing: advanced)
+            try check(fallback.sessions.first?.sourceFile == agFile && failed[two] == nil,
+                      "a failed rank lookup must never cache a native lead")
+            try database(cliBody, "ALTER TABLE unavailable RENAME TO steps")
+        }
         try database(cliBody, "DELETE FROM steps; INSERT INTO steps VALUES (500,NULL,\(blob(mirrorTail))); ")
         let partialMirrorIndex = LocalIndex(home: home)
         let partialMirrorLibrary = await partialMirrorIndex.scan(now: now)
@@ -1300,15 +1358,48 @@ private enum LibraryChecks {
                   "a partial higher-ranked mirror leaves the original transcript, reply reference and usage intact")
 
         try database(cliBody, "INSERT INTO steps VALUES (100,NULL,\(blob(user))), (101,NULL,\(blob(response))); ")
-        let completeMirrorIndex = LocalIndex(home: home)
-        let completeMirrorLibrary = await completeMirrorIndex.scan(now: now)
+        for file in [agFile, cliBody] { try fm.setAttributes([.modificationDate: now], ofItemAtPath: file.path) }
+        let completeMirrorLibrary = await partialMirrorIndex.scan(now: now)
         let expanded = try SessionLinkReader.read(linkedURI, home: home)
         let completeMirrorCalendar = await LocalIndex(home: home, activityCacheDirectory: home.appendingPathComponent("mirror-cache"))
             .tokenActivity(for: .antigravity, in: completeMirrorLibrary)
         try check(expanded.messages.map(\.text) == ["prompt text", "reply", "Unrelated mirror tail"] &&
+                  completeMirrorLibrary.sessions.first { $0.uuid == two }?.sourceFile == cliBody &&
                   completeMirrorLibrary.profiles[.antigravity]?.events.map(\.tokens) == [155] &&
                   completeMirrorCalendar.tokens.values.reduce(0, +) == 155,
                   "a complete advanced mirror can add text while metering still uses the covered source")
+        let reused = await partialMirrorIndex.scan(now: now, agents: [.antigravity])
+        try check(reused.sessions.first?.sourceFile == cliBody && reused.sessions.first?.meteringFile == agFile,
+                  "a repeated scan must retain separate transcript and metering choices")
+        let before = UsageFileStamp(agFile)
+        let changedReply = field(20, string(8, "") + string(1, "Reply") + string(3, "internal fixture value"))
+        let changedUsage = stepMetadata(input: 101)
+        try database(cliBody, "UPDATE steps SET step_payload=\(blob(changedReply)) WHERE idx=101")
+        try database(agFile, "UPDATE steps SET metadata=\(blob(changedUsage))")
+        for file in [agFile, cliBody] { try fm.setAttributes([.modificationDate: now], ofItemAtPath: file.path) }
+        let after = UsageFileStamp(agFile)
+        let revised = await partialMirrorIndex.scan(now: now, agents: [.antigravity])
+        try check(before?.file == after?.file && before?.size == after?.size && before != after &&
+                  revised.sessions.first?.sourceFile == agFile && revised.profiles[.antigravity]?.events.map(\.tokens) == [156],
+                  "same-size, same-mtime edits must invalidate both the mirror choice and its usage")
+        do {
+            var writer: OpaquePointer?
+            try check(sqlite3_open(cliBody.path, &writer) == SQLITE_OK, "open the mirror WAL")
+            defer { sqlite3_close(writer) }
+            try check(sqlite3_exec(writer, "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;", nil, nil, nil) == SQLITE_OK,
+                      "start a live mirror WAL")
+            _ = await partialMirrorIndex.scan(now: now, agents: [.antigravity])
+            let repair = """
+                UPDATE steps SET step_payload=\(blob(response)) WHERE idx=101;
+                UPDATE steps SET metadata=\(blob(changedUsage)) WHERE idx IN (100,101);
+                """
+            try check(sqlite3_exec(writer, repair, nil, nil, nil) == SQLITE_OK, "finish dialogue and usage sync in the WAL")
+            let recovered = await partialMirrorIndex.scan(now: now, agents: [.antigravity])
+            try check(recovered.sessions.first?.sourceFile == cliBody && recovered.sessions.first?.meteringFile == cliBody &&
+                      recovered.profiles[.antigravity]?.events.map(\.tokens) == [156],
+                      "a WAL commit alone can restore a complete mirrored dialogue and usage stream")
+        }
+        try database(agFile, "UPDATE steps SET metadata=\(blob(metadata))")
         try fm.removeItem(at: cliRoot)
         try database(agIndex, "ALTER TABLE conversation_summaries DROP COLUMN app_data_dir")
         func sidecarTurn(_ sender: String) -> Data {
