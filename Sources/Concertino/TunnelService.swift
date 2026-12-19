@@ -2,6 +2,7 @@ import Foundation
 import Darwin
 import Security
 import ServiceManagement
+import os
 import ConcertinoCore
 
 /// Administrative authorization is confined to explicit installation, repair
@@ -83,7 +84,18 @@ enum TunnelService {
         return payload
     }
 
+    // Settings and the menu can initiate setup independently. Never queue a
+    // second authorization behind one the user may be about to cancel.
+    private static let settingUp = OSAllocatedUnfairLock(initialState: false)
+
     static func set(_ enabled: Bool, repair: Bool = false) async throws {
+        let acquired = settingUp.withLock { active in
+            guard !active else { return false }
+            active = true
+            return true
+        }
+        guard acquired else { throw ProxyFailure.tunnelSetup }
+        defer { settingUp.withLock { $0 = false } }
         guard let registration, ProxyBackground.consoleUser else { throw ProxyFailure.authorization }
         let current = state()
         if !enabled && !current.present { return }
@@ -142,6 +154,12 @@ enum TunnelService {
     }
 
     static func ping() -> Bool { request(seconds: 5) { $0.ping(reply: $1) } }
+
+    static func requireConnection() async throws {
+        if !ping() {
+            throw state() == .disabled ? ProxyFailure.tunnelApproval : ProxyFailure.tunnelService
+        }
+    }
 
     private static func openFile(_ url: URL, lease: Bool) throws -> FileHandle {
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)

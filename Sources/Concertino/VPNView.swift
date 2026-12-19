@@ -36,7 +36,12 @@ struct NetworkVPNView: View {
                     HStack(spacing: 10) {
                         Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
                         Text(lang.text(failure.message)).fixedSize(horizontal: false, vertical: true)
-                        Spacer()
+                        Spacer(minLength: 0)
+                        if let recovery = TunnelRecovery(failure) {
+                            Button(lang.text(recovery.actionTitle)) { recovery.apply(to: proxy) }
+                                .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: 25))
+                                .fixedSize().disabled(proxy.locked)
+                        }
                         if !proxy.damaged {
                             Button { proxy.clearFailure() } label: { Image(systemName: "xmark") }
                                 .buttonStyle(.plain).accessibilityLabel(lang.text("Close"))

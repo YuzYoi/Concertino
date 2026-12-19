@@ -136,6 +136,8 @@ final class UsageMenu: NSObject, NSWindowDelegate {
             switch action {
             case .open(let tab): store.openNetwork(tab)
             case .access(let change): change.apply(to: network); return
+            case .enableTUN: TunnelRecovery.enable(network, in: store.language); return
+            case .recoverTUN(let recovery): recovery.apply(to: network); return
             case .restore: network.system(false); return
             }
         case .settings: store.openProductPage(.settings)

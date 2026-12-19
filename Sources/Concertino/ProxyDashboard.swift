@@ -171,7 +171,7 @@ struct ProxyDashboard: View {
                 access("TUN", detail: nil, enabled: proxy.tunEnabled) {
                     if !$0 { proxy.tunnel(false) }
                     else if TunnelService.state() == .absent { confirm = .tun }
-                    else { proxy.tunnel(true) }
+                    else { TunnelRecovery.enable(proxy, in: lang) }
                 }
             }
         }

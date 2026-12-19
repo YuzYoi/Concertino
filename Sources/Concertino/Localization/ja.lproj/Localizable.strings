@@ -865,7 +865,16 @@
 "Turn off TUN before changing its service." = "サービスを変更する前に TUN をオフにしてください。";
 "TUN service setup was cancelled or failed. Check administrator access and try again." = "TUN サービスの設定が完了しませんでした。管理者権限を確認してから再試行してください。";
 "Allow the TUN service in Login Items & Extensions." = "「ログイン項目と機能拡張」で TUN サービスを許可してください。";
-"The TUN service is unavailable. Repair it in Mihomo settings." = "TUN サービスを利用できません。「Mihomo 設定」で修復してください。";
+"Concertino couldn’t connect to the TUN service." = "TUN サービスに接続できませんでした。";
+"Repair the TUN service?" = "TUN サービスを修復しますか？";
+"Repair TUN" = "TUN を修復";
+"Concertino couldn’t connect to the TUN service. Approve the repair in macOS, then turn on TUN when you’re ready. Your system proxy won’t change." = "TUN サービスに接続できませんでした。macOS で修復を承認すると、手動で TUN をオンにできます。システムプロキシの設定は変わりません。";
+"Allow the TUN service" = "TUN サービスを許可";
+"Open System Settings" = "システム設定を開く";
+"WhatsNew.TunnelRepair.title" = "その場で TUN サービスを修復";
+"WhatsNew.TunnelRepair.detail" = "メニューバーや「ネットワーク」で TUN をオンにしたときにサービスに接続できない場合は、ダイアログで「修復」を選べます。";
+"WhatsNew.TunnelRetry.title" = "あとで再試行";
+"WhatsNew.TunnelRetry.detail" = "キャンセルした場合は警告から再試行できます。修復してもシステムプロキシの設定は変わらず、TUN は手動でオンにできます。";
 "Allow in Login Items & Extensions" = "「ログイン項目と機能拡張」で許可";
 "Check Concertino in Login Items & Extensions." = "「ログイン項目と機能拡張」で Concertino を確認してください。";
 "Resume proxy on this network" = "このネットワークでプロキシを復元";

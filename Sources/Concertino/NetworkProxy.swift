@@ -67,6 +67,8 @@ import ConcertinoCore
             try SystemProxy.enableInBackground($0, port: $1, resuming: $2)
         }
         var restore: @Sendable (MihomoFiles) throws -> Void = { try SystemProxy.restore($0) }
+        var checkTunnel: @Sendable () async throws -> Void = { try await TunnelService.requireConnection() }
+        var installTunnel: @Sendable () async throws -> Void = { try await TunnelService.set(true) }
         var startTunnel: @Sendable (TunnelBridge, MihomoFiles, Int32) async throws -> Void = {
             try await $0.start(files: $1, enginePID: $2)
         }
@@ -156,6 +158,10 @@ import ConcertinoCore
     }
 
     func clearFailure() { if !damaged { failure = nil } }
+
+    func clearTunnelServiceFailure() {
+        if failure == .tunnelService || failure == .tunnelSetup || failure == .tunnelApproval { clearFailure() }
+    }
 
     @discardableResult
     private func perform(_ task: @escaping @MainActor () async throws -> Void) -> Task<Void, Never>? {
@@ -426,6 +432,14 @@ import ConcertinoCore
         }
     }
 
+    /// Only a user action may install or repair the service. Leave both
+    /// routing switches alone, even if the original request was to enable TUN.
+    @discardableResult
+    func repairTunnelService() -> Task<Void, Never>? {
+        guard !locked, !tunEnabled, failure == .tunnelService || failure == .tunnelSetup else { return nil }
+        return perform { try await self.access.installTunnel() }
+    }
+
     @discardableResult
     func tunnel(_ enabled: Bool, setup: Bool = false) -> Task<Void, Never>? {
         resumeDeadline = nil
@@ -434,12 +448,8 @@ import ConcertinoCore
             guard self.bridge == nil else { return }
             // Authenticate before changing the live core. No setup on launch,
             // restore, profile refresh or a failed request to a registered job.
-            if setup { try await TunnelService.set(true) }
-            let state = TunnelService.state()
-            guard state != .disabled else { throw ProxyFailure.tunnelApproval }
-            guard state == .installed, await Task.detached(priority: .userInitiated, operation: {
-                TunnelService.ping()
-            }).value else { throw ProxyFailure.tunnelService }
+            if setup { try await self.access.installTunnel() }
+            try await self.access.checkTunnel()
             guard !self.quitting else { return }
             let bridge = try await TunnelBridge.prepare(files: self.files, port: self.library.port)
             try await self.withCore {

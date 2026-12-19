@@ -70,7 +70,7 @@ private final class NetworkOption: NSMenuItem {
 /// Only navigation and changes that can trigger a macOS permission dialog
 /// are deferred until AppKit has left the menu tracking loop.
 enum NetworkCommand: Equatable {
-    case open(NetworkTab), access(NetworkAccess), restore
+    case open(NetworkTab), access(NetworkAccess), restore, enableTUN, recoverTUN(TunnelRecovery)
 }
 
 /// System proxy and TUN can be active together. Restoration is a separate
@@ -247,7 +247,12 @@ struct MenuNetworkCard: View {
         HStack(spacing: 3) {
             title
             Spacer(minLength: 5)
-            if let failure = proxy.failure {
+            if let recovery = TunnelRecovery(proxy.failure) {
+                Button(lang.text(recovery == .repair ? "Repair TUN" : "Settings")) { command(.recoverTUN(recovery)) }
+                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 8, minimumHeight: 22))
+                    .fixedSize().disabled(proxy.locked)
+                    .help(lang.text(proxy.failure?.message ?? "TUN service"))
+            } else if let failure = proxy.failure {
                 icon("exclamationmark.triangle.fill", failure.message) { command(.open(.proxy)) }
                     .foregroundStyle(.orange)
             }
@@ -319,7 +324,7 @@ struct MenuNetworkCard: View {
                 case .restoreSystem: command(.restore)
                 case .enableTUN:
                     if TunnelService.state() == .absent { show(.confirm(.tun)) }
-                    else { proxy.tunnel(true) }
+                    else { command(.enableTUN) }
                 case .disableTUN: proxy.tunnel(false)
                 case .confirmOff: show(.confirm(.off))
                 }

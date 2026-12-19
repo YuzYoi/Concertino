@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Darwin
 import Security
 #if !CONCERTINO_PORTABLE_TEST
@@ -11,6 +11,7 @@ import Security
         try contract()
         try descriptors(files)
         try await settings(files)
+        try await recovery(files)
     }
 
     private static func contract() throws {
@@ -130,5 +131,71 @@ import Security
         _ = await draft.saveTask?.value
         try expect(tunnelWrites == 3 && draft.tunnelStatus == .absent && !proxy.tunEnabled && systemWrites == 0,
                    "Removing the TUN service leaves proxy and login registrations alone")
+    }
+
+    @MainActor private final class Service {
+        var issue = ProxyFailure.tunnelService
+        var cancel = false
+        var installs = 0
+
+        func check() throws { throw issue }
+        func repair() throws {
+            installs += 1
+            if cancel { throw ProxyFailure.tunnelSetup }
+        }
+    }
+
+    private static func recovery(_ files: MihomoFiles) async throws {
+        let service = Service()
+        let access = NetworkProxy.Access(
+            checkTunnel: { try await service.check() },
+            installTunnel: { try await service.repair() },
+            startTunnel: { _, _, _ in throw AppCheckFailure("Repair must never open a tunnel") })
+        let proxy = NetworkProxy(files: files, script: files.root, advisor: RouteAdvisor(), access: access) { _ in }
+        let original = proxy.library
+        var dialogs = 0
+        for lang in AppLanguage.allCases {
+            var labels: [String] = []
+            await TunnelRecovery.enable(proxy, in: lang) { alert in
+                dialogs += 1
+                labels = alert.buttons.map(\.title)
+                return false
+            }?.value
+            try expect(labels == [lang.text("Repair"), lang.text("Cancel")] && proxy.failure == .tunnelService &&
+                       service.installs == 0, "A failed TUN request offers a localized repair and respects Cancel")
+        }
+        let pending = TunnelRecovery.repair.apply(to: proxy)
+        let duplicate = proxy.repairTunnelService()
+        await pending?.value
+        try expect(pending != nil && duplicate == nil && service.installs == 1 && proxy.failure == nil &&
+                   proxy.repairTunnelService() == nil, "Coalesce clicks and ignore a stale Repair button")
+
+        service.cancel = true
+        await TunnelRecovery.enable(proxy, in: .english) { _ in dialogs += 1; return true }?.value
+        try expect(proxy.failure == .tunnelSetup && service.installs == 2 &&
+                   dialogs == AppLanguage.allCases.count + 1, "Cancelling administrator approval must not reopen the dialog")
+        service.cancel = false
+        await TunnelRecovery.enable(proxy, in: .english) { _ in dialogs += 1; return true }?.value
+        try expect(proxy.failure == nil && service.installs == 3 && !proxy.tunEnabled && !proxy.running &&
+                   proxy.library == original, "Repair directly from the dialog without changing proxy settings")
+
+        service.issue = .tunnelApproval
+        var action = ""
+        await TunnelRecovery.enable(proxy, in: .english) { alert in
+            action = alert.buttons.first?.title ?? ""
+            return false
+        }?.value
+        try expect(action == "Open System Settings" && service.installs == 3 && proxy.repairTunnelService() == nil,
+                   "A disabled service needs system approval, never reinstallation")
+        let draft = ProxySettingsDraft(proxy: proxy, items: .init(read: { _ in .notRegistered },
+            tunnel: { .installed }, verifyTunnel: { true }))
+        draft.refreshTunnel()
+        for _ in 0..<20 where !draft.tunnelVerified { await Task.yield() }
+        try expect(proxy.failure == nil, "Verified recovery in settings clears the stale warning")
+        service.issue = .restore
+        await TunnelRecovery.enable(proxy, in: .english) { _ in dialogs += 1; return true }?.value
+        proxy.clearTunnelServiceFailure()
+        try expect(proxy.failure == .restore && dialogs == AppLanguage.allCases.count + 2 && service.installs == 3,
+                   "A proxy restoration error cannot prompt for TUN repair or be cleared by it")
     }
 }

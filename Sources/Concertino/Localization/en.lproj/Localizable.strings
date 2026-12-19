@@ -865,7 +865,16 @@
 "Turn off TUN before changing its service." = "Turn off TUN before changing its service.";
 "TUN service setup was cancelled or failed. Check administrator access and try again." = "TUN service setup was cancelled or failed. Check administrator access and try again.";
 "Allow the TUN service in Login Items & Extensions." = "Allow the TUN service in Login Items & Extensions.";
-"The TUN service is unavailable. Repair it in Mihomo settings." = "The TUN service is unavailable. Repair it in Mihomo settings.";
+"Concertino couldn’t connect to the TUN service." = "Concertino couldn’t connect to the TUN service.";
+"Repair the TUN service?" = "Repair the TUN service?";
+"Repair TUN" = "Repair TUN";
+"Concertino couldn’t connect to the TUN service. Approve the repair in macOS, then turn on TUN when you’re ready. Your system proxy won’t change." = "Concertino couldn’t connect to the TUN service. Approve the repair in macOS, then turn on TUN when you’re ready. Your system proxy won’t change.";
+"Allow the TUN service" = "Allow the TUN service";
+"Open System Settings" = "Open System Settings";
+"WhatsNew.TunnelRepair.title" = "Repair TUN in place";
+"WhatsNew.TunnelRepair.detail" = "If the TUN service is unavailable when you turn on TUN from Network or the menu bar, choose Repair in the dialog.";
+"WhatsNew.TunnelRetry.title" = "Retry when ready";
+"WhatsNew.TunnelRetry.detail" = "If you cancel, you can retry from the warning. Repair leaves your system proxy unchanged and TUN off until you turn it on.";
 "Allow in Login Items & Extensions" = "Allow in Login Items & Extensions";
 "Check Concertino in Login Items & Extensions." = "Check Concertino in Login Items & Extensions.";
 "Resume proxy on this network" = "Resume proxy on this network";

@@ -133,6 +133,7 @@ struct ProxySettingsButton: View {
             let connected = await items.verifyTunnel()
             guard verification == ticket, !saving else { return }
             if !connected { tunnelStatus = .update }
+            if connected { proxy.clearTunnelServiceFailure() }
             tunnelVerified = connected
         }
     }

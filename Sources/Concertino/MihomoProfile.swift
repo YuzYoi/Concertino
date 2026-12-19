@@ -31,7 +31,7 @@ enum ProxyFailure: Error, Equatable {
         case .authorization: "macOS did not apply the proxy settings. Check permissions."
         case .tunnelSetup: "TUN service setup was cancelled or failed. Check administrator access and try again."
         case .tunnelApproval: "Allow the TUN service in Login Items & Extensions."
-        case .tunnelService: "The TUN service is unavailable. Repair it in Mihomo settings."
+        case .tunnelService: "Concertino couldn’t connect to the TUN service."
         case .otherTunnel: "Turn off the other TUN connection first."
         case .tunnel: "TUN did not start or lost its network interface. Check authorization and reconnect."
         case .restore: "Could not restore proxy settings. Keep Concertino open and retry."
