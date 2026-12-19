@@ -504,7 +504,6 @@
 "Checking IPv4 and IPv6 and measuring latency to Cloudflare…" = "IPv4 と IPv6 を確認し、Cloudflare への遅延を測定中…";
 "Choose a manual Mihomo group with at least two proxy nodes." = "手動選択グループが見つかりません。Mihomo で2つ以上のノードがあるグループからノードを選択してください。";
 "Compare" = "比較";
-"Compare routes" = "経路を比較";
 "Compare two nodes in a manual Mihomo group. Comparing alone keeps the current route." = "Mihomo の手動選択グループから2つのノードを選びます。比較だけでは経路は変わりません。";
 "Compare with" = "比較する経路";
 "Comparison expired or group changed. Reload and compare again." = "結果が期限切れか、グループが変更されました。再読み込みして比較してください。";
@@ -570,7 +569,6 @@
 "Switching and verifying…" = "切り替えて再測定中…";
 "TLS" = "TLS";
 "TLS failed" = "TLS 接続失敗";
-"Test site" = "測定サイト";
 "Run test" = "測定を開始";
 "Compare latency to Cloudflare on your current connection while idle, downloading and uploading. Each transfer uses 8 MiB. ipify checks IPv4 and IPv6." = "現在の回線で、待機時とダウンロード・アップロード中の Cloudflare への遅延を比較します。送受信は各 8 MiB で、IPv4 と IPv6 は ipify で確認します。";
 "The first request took longer." = "初回の応答に時間がかかりました。";
@@ -746,7 +744,6 @@
 "Use different ports between 1024 and 65535." = "1024〜65535 の範囲で、異なるポートを指定してください。";
 "Revert changes" = "変更を取り消す";
 "Additional local port" = "追加のローカルポート";
-"Mihomo settings" = "Mihomo 設定";
 "HTTP and SOCKS port" = "HTTP と SOCKS のポート";
 "System proxy and TUN stay off until you enable them." = "システムプロキシと TUN は手動で有効にするまでオフです。";
 "Use Concertino as the system proxy?" = "Concertino をシステムプロキシにしますか？";
@@ -823,7 +820,6 @@
 "Start core" = "コアを起動";
 "Stop core" = "コアを停止";
 "Restart core" = "コアを再起動";
-"Close settings to save changes, then reopen to manage Mihomo." = "設定を閉じると変更が保存されます。もう一度開くとコアを操作できます。";
 "Turn off TUN before restarting Mihomo." = "コアを再起動する前に TUN をオフにしてください。";
 "Turn off system proxy and TUN before stopping Mihomo." = "コアを停止する前にシステムプロキシと TUN をオフにしてください。";
 "Timeout" = "タイムアウト";
@@ -875,6 +871,19 @@
 "WhatsNew.TunnelRepair.detail" = "メニューバーや「ネットワーク」で TUN をオンにしたときにサービスに接続できない場合は、ダイアログで「修復」を選べます。";
 "WhatsNew.TunnelRetry.title" = "あとで再試行";
 "WhatsNew.TunnelRetry.detail" = "キャンセルした場合は警告から再試行できます。修復してもシステムプロキシの設定は変わらず、TUN は手動でオンにできます。";
+"Compare nodes" = "ノードを比較";
+"Compare nodes on %@ and %@." = "%@ と %@ でノードを比較します。";
+"Node comparison site" = "ノード比較の測定サイト";
+"Compare nodes on this site and a second reference site." = "このサイトともう一つの参照サイトでノードを比較します。";
+"Wait for the comparison to finish and turn off auto-switch to change sites." = "比較が終わり、自動切り替えがオフのときにサイトを変更できます。";
+"Switch tabs or close Settings to save changes before managing Mihomo." = "タブを切り替えるか設定を閉じると、変更が保存され、Mihomo を管理できます。";
+"Pausing IP checks…" = "IP の確認を一時停止しています…";
+"WhatsNew.NetworkSettings.title" = "ネットワーク設定を一か所に";
+"WhatsNew.NetworkSettings.detail" = "プロキシの起動、TUN、Mihomo は「設定 → ネットワーク」で管理できます。概要の表示項目は「設定 → レイアウト」で選べます。";
+"WhatsNew.CompareNodes.title" = "ノード比較をシンプルに";
+"WhatsNew.CompareNodes.detail" = "「設定 → ネットワーク」で測定サイトを選ぶと、プロキシ画面で「ノードを比較」をクリックするだけで比較できます。";
+"WhatsNew.LoadPriority.title" = "手動テストを優先";
+"WhatsNew.LoadPriority.detail" = "IP の確認中でも負荷テストを開始できます。テストの終了またはキャンセル後に、バックグラウンドの確認を再開します。";
 "Allow in Login Items & Extensions" = "「ログイン項目と機能拡張」で許可";
 "Check Concertino in Login Items & Extensions." = "「ログイン項目と機能拡張」で Concertino を確認してください。";
 "Resume proxy on this network" = "このネットワークでプロキシを復元";

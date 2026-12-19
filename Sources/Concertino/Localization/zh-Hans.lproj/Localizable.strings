@@ -504,7 +504,6 @@
 "Checking IPv4 and IPv6 and measuring latency to Cloudflare…" = "正在检查 IPv4 和 IPv6，并测量到 Cloudflare 的延迟…";
 "Choose a manual Mihomo group with at least two proxy nodes." = "未找到可用的手动策略组。请选择至少有两个节点、且当前选中具体节点的 Mihomo 组。";
 "Compare" = "比较";
-"Compare routes" = "对比线路";
 "Compare two nodes in a manual Mihomo group. Comparing alone keeps the current route." = "在 Mihomo 手动策略组中选两个节点。只比较不会切换线路。";
 "Compare with" = "候选线路";
 "Comparison expired or group changed. Reload and compare again." = "结果已过期或策略组已变更，请重新载入线路再比较。";
@@ -570,7 +569,6 @@
 "Switching and verifying…" = "正在切换并复测…";
 "TLS" = "TLS";
 "TLS failed" = "TLS 握手失败";
-"Test site" = "测试站点";
 "Run test" = "开始测试";
 "Compare latency to Cloudflare on your current connection while idle, downloading and uploading. Each transfer uses 8 MiB. ipify checks IPv4 and IPv6." = "比较当前网络在空闲、下载和上传时到 Cloudflare 的延迟。上下行各 8 MiB，另用 ipify 检查 IPv4 和 IPv6。";
 "The first request took longer." = "首次请求耗时较长。";
@@ -746,7 +744,6 @@
 "Use different ports between 1024 and 65535." = "请输入 1024 到 65535 之间的端口号，两个端口不能相同。";
 "Revert changes" = "撤销更改";
 "Additional local port" = "附加本机端口";
-"Mihomo settings" = "Mihomo 设置";
 "HTTP and SOCKS port" = "HTTP 和 SOCKS 端口";
 "System proxy and TUN stay off until you enable them." = "系统代理和 TUN 需手动开启。";
 "Use Concertino as the system proxy?" = "让 Concertino 接管系统代理？";
@@ -823,7 +820,6 @@
 "Start core" = "启动内核";
 "Stop core" = "停止内核";
 "Restart core" = "重启内核";
-"Close settings to save changes, then reopen to manage Mihomo." = "关闭设置会自动保存更改，重新打开后即可管理内核。";
 "Turn off TUN before restarting Mihomo." = "请先关闭 TUN，再重启内核。";
 "Turn off system proxy and TUN before stopping Mihomo." = "请先关闭系统代理和 TUN，再停止内核。";
 "Timeout" = "超时";
@@ -875,6 +871,19 @@
 "WhatsNew.TunnelRepair.detail" = "从菜单栏或网络页开启 TUN 时，如果无法连接服务，可以直接在弹窗中点「修复」。";
 "WhatsNew.TunnelRetry.title" = "稍后再试";
 "WhatsNew.TunnelRetry.detail" = "取消后可从提示旁重试。修复不会改变系统代理，TUN 仍由你手动开启。";
+"Compare nodes" = "对比节点";
+"Compare nodes on %@ and %@." = "通过 %@ 和 %@ 对比节点。";
+"Node comparison site" = "节点对比站点";
+"Compare nodes on this site and a second reference site." = "通过此站点和另一个参考站点对比节点。";
+"Wait for the comparison to finish and turn off auto-switch to change sites." = "请在节点对比结束且自动切换已关闭时更换站点。";
+"Switch tabs or close Settings to save changes before managing Mihomo." = "切换标签页或关闭设置即可保存更改，之后可管理 Mihomo。";
+"Pausing IP checks…" = "正在暂停 IP 检查…";
+"WhatsNew.NetworkSettings.title" = "网络选项移入设置";
+"WhatsNew.NetworkSettings.detail" = "在「设置 → 网络」管理代理启动、TUN 和 Mihomo。总览内容仍可在「设置 → 布局」中调整。";
+"WhatsNew.CompareNodes.title" = "精简节点对比";
+"WhatsNew.CompareNodes.detail" = "在「设置 → 网络」选择测试站点，之后在代理页点「对比节点」即可。";
+"WhatsNew.LoadPriority.title" = "手动测试优先";
+"WhatsNew.LoadPriority.detail" = "IP 检查期间也能启动负载测试。测试结束或取消后，后台检查会继续。";
 "Allow in Login Items & Extensions" = "前往「登录项与扩展」允许";
 "Check Concertino in Login Items & Extensions." = "请在「登录项与扩展」中检查 Concertino。";
 "Resume proxy on this network" = "恢复此网络的系统代理";

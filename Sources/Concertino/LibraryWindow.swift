@@ -789,10 +789,9 @@ struct LibraryView: View {
             Spacer()
             if page == .root(.network), store.networkTab != .ip {
                 switch store.networkTab {
-                case .proxy: ProxySettingsButton(proxy: vps.network)
                 case .profiles: AddProfileMenu(proxy: vps.network)
                 case .vps: VPSToolbar(store: vps)
-                case .rules, .ip: EmptyView()
+                case .proxy, .rules, .ip: EmptyView()
                 }
             } else {
                 HeaderIconButton(action: refresh) { refreshGlyph }

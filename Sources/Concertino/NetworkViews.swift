@@ -312,6 +312,8 @@ struct IPAddressBlock: View {
     private(set) var responsiveness: Responsiveness?
     private(set) var loadTest: Task<Void, Never>?
     private var loadGeneration = 0
+    private var refreshTask: Task<Void, Never>?
+    var checking: Bool { refreshTask != nil }
 
     func cancelLoad() {
         loadGeneration &+= 1
@@ -321,9 +323,14 @@ struct IPAddressBlock: View {
 
     func testLoad(configuration: URLSessionConfiguration = NetworkDiagnostics.probeConfiguration(),
                   journal: NetworkJournal? = nil) {
-        guard loadTest == nil, !checking else { return }
-        let generation = loadGeneration
+        guard loadTest == nil else { return }
+        // A manual test takes priority. Drain the old requests before measuring
+        // idle latency, including shared reputation feeds that outlive a caller.
+        let generation = loadGeneration, refresh = refreshTask
+        refresh?.cancel()
         loadTest = Task {
+            await refresh?.value
+            guard !Task.isCancelled, generation == loadGeneration else { return }
             let result = try? await Responsiveness.check(configuration: configuration)
             guard !Task.isCancelled, generation == loadGeneration else { return }
             self.responsiveness = result
@@ -339,12 +346,11 @@ struct IPAddressBlock: View {
     private var measurementGeneration = 0
     private var completedGeneration: Int?
     private var lastRevision = 0
-    private(set) var checking = false
 
     func localizePlaces(for language: AppLanguage, using session: URLSession = NetworkDiagnostics.session()) async {
         defer { session.invalidateAndCancel() }
         let generation = measurementGeneration
-        guard !checking, let snapshot = addresses, !snapshot.isEmpty else { return }
+        guard !checking, loadTest == nil, let snapshot = addresses, !snapshot.isEmpty else { return }
         var localizedByIP: [String: IPPlace] = [:]
         for entry in snapshot {
             if let place = entry.place, place.language == language, place.city?.isEmpty == false { continue }
@@ -373,18 +379,30 @@ struct IPAddressBlock: View {
 
     func measure(using session: URLSession = NetworkDiagnostics.session(), language: AppLanguage = .english,
                  revision: Int = 0, journal: NetworkJournal? = nil) async {
-        cancelLoad()
+        guard !Task.isCancelled, loadTest == nil else { session.invalidateAndCancel(); return }
+        refreshTask?.cancel()
         lastRevision = revision
         measurementGeneration &+= 1
         let generation = measurementGeneration
+        let refresh = Task {
+            await collect(using: session, language: language, generation: generation, journal: journal)
+        }
+        refreshTask = refresh
+        await withTaskCancellationHandler {
+            await refresh.value
+        } onCancel: {
+            refresh.cancel()
+        }
+        if generation == measurementGeneration { refreshTask = nil }
+    }
+
+    private func collect(using session: URLSession, language: AppLanguage, generation: Int,
+                         journal: NetworkJournal?) async {
         defer {
             session.invalidateAndCancel()
-            if generation == measurementGeneration {
-                pendingResults = nil
-                checking = false
-            }
+            if generation == measurementGeneration { pendingResults = nil }
         }
-        checking = true
+        guard !Task.isCancelled, generation == measurementGeneration else { return }
         pendingResults = Results(addresses: lastResults.addresses, addressVerifiedAt: lastResults.addressVerifiedAt,
                                  addressCheckFailed: lastResults.addressCheckFailed, language: lastResults.language)
         var verifiedExits: [IPObservation] = []
@@ -430,7 +448,8 @@ struct IPAddressBlock: View {
         journal?.record(completed.sites, at: checkedAt, sameExit: sameExit)
         if let lastCheck = lastResults.sitesCheckedAt, sameExit {
             completed.trend = SiteTrend(from: lastResults.sites, at: lastCheck, to: completed.sites, at: checkedAt)
-        } else {
+        } else if lastResults.addressVerifiedAt != nil {
+            // The first exit check may have been interrupted by this very test.
             responsiveness = nil
         }
         lastResults = completed
@@ -548,23 +567,19 @@ struct NetworkIPView: View {
                 }
             }
             SectionCard {
-                ResponsivenessCard(report: measurements.responsiveness, running: measurements.loadTest != nil,
+                let running = measurements.loadTest != nil
+                ResponsivenessCard(report: measurements.responsiveness, running: running,
                                    checking: measurements.checking) {
-                    if measurements.loadTest != nil { measurements.cancelLoad() }
+                    if running { measurements.cancelLoad() }
                     else { measurements.testLoad(journal: journal) }
                 }
             }
         }
         .onDisappear { measurements.cancelLoad() }
         .onChange(of: visible) { _, visible in if !visible { measurements.cancelLoad() } }
-        .task(id: visible ? revision : -1) {
-            guard visible else { return }
+        .task(id: visible && measurements.loadTest == nil ? revision : nil) {
+            guard visible, measurements.loadTest == nil else { return }
             while !Task.isCancelled {
-                // A scheduled refresh must not abort a measurement the user just started.
-                while let transfer = measurements.loadTest {
-                    await transfer.value
-                    guard !Task.isCancelled else { return }
-                }
                 if measurements.needsMeasurement(revision: revision) {
                     await measurements.measure(language: lang, revision: revision, journal: journal)
                     guard !Task.isCancelled else { return }
@@ -572,8 +587,9 @@ struct NetworkIPView: View {
                 do { try await Task.sleep(for: .seconds(300)) } catch { return }
             }
         }
-        .task(id: visible && !measurements.checking ? lang : nil) {
-            guard visible, !measurements.checking, measurements.needsPlaceLocalization(for: lang) else { return }
+        .task(id: visible && !measurements.checking && measurements.loadTest == nil ? lang : nil) {
+            guard visible, !measurements.checking, measurements.loadTest == nil,
+                  measurements.needsPlaceLocalization(for: lang) else { return }
             await measurements.localizePlaces(for: lang)
         }
     }

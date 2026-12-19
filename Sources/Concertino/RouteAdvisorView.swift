@@ -8,9 +8,6 @@ struct RouteAdvisorView: View {
     @ViewState private var pending: RouteComparison?
 
     private var result: RouteComparison? { advisor.verification ?? advisor.comparison }
-    private var service: Binding<String> {
-        Binding(get: { advisor.target.rawValue }, set: { if let site = RouteTarget(rawValue: $0) { advisor.target = site } })
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -64,11 +61,11 @@ struct RouteAdvisorView: View {
             HStack(spacing: 12) {
                 automatic(group).fixedSize()
                 Spacer(minLength: 0)
-                actions.fixedSize()
+                compare
             }
             VStack(alignment: .leading, spacing: 8) {
                 automatic(group)
-                HStack { Spacer(minLength: 0); actions }
+                HStack { Spacer(minLength: 0); compare }
             }
         }
     }
@@ -86,14 +83,12 @@ struct RouteAdvisorView: View {
         .help(lang.text("Checks all apps in %@. Concertino remembers this choice for its own profiles.", group.name))
     }
 
-    private var actions: some View {
-        HStack(spacing: 12) {
-            selection("Test site", service, RouteTarget.allCases.map(\.rawValue))
-            Button(lang.text("Compare routes")) { advisor.compare() }
-                .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).fixedSize()
-                .disabled(advisor.busy || advisor.pendingGroup != nil || advisor.awaitingConfirmation || advisor.choices.isEmpty)
-                .help(lang.text(advisor.awaitingConfirmation ? "Waiting for the second check" : "Run diagnostics"))
-        }
+    private var compare: some View {
+        Button(lang.text("Compare nodes")) { advisor.compare() }
+            .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).fixedSize()
+            .disabled(advisor.busy || advisor.pendingGroup != nil || advisor.awaitingConfirmation || advisor.choices.isEmpty)
+            .help(advisor.awaitingConfirmation ? lang.text("Waiting for the second check") :
+                lang.text("Compare nodes on %@ and %@.", advisor.target.rawValue, advisor.target.reference.rawValue))
     }
 
     private func field(_ title: String, _ value: Binding<String>, _ options: [String]) -> some View {

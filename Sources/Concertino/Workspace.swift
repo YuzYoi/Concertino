@@ -2,7 +2,7 @@ import Foundation
 import ConcertinoCore
 
 enum SettingsTab: String, CaseIterable {
-    case general = "General", layout = "Layout", sources = "Data sources"
+    case general = "General", layout = "Layout", sources = "Data sources", network = "Network"
 }
 
 enum WorkspaceSurface: String, CaseIterable {

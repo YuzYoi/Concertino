@@ -139,6 +139,7 @@ final class AppStore: ObservableObject {
     private static let desktopHelper = AppResources.bundle.url(forResource: "DesktopSidecar", withExtension: "py", subdirectory: "Probe")
     private static let helperRevision = DesktopProjectConnection.revision(of: desktopHelper)
     @Published private(set) var productPage: ProductInfo?
+    var makeProxySettings: (() -> ProxySettingsDraft)?
     private(set) var proxySettings: ProxySettingsDraft?
     private(set) var updateRequest = 0
     @Published var updateChannel: UpdateChannel {
@@ -149,7 +150,7 @@ final class AppStore: ObservableObject {
     }
     @Published private(set) var installation: AppUpdate?
     var contentVisible: Bool { libraryVisible && productPage == nil }
-    @Published var settingsTab: SettingsTab = .general
+    @Published private(set) var settingsTab: SettingsTab = .general
     let appActivity: AppActivityMonitor
     @Published var workspace: WorkspacePreferences {
         didSet {
@@ -239,7 +240,7 @@ final class AppStore: ObservableObject {
 
     // Keep the reader and its history in place while a menu page is open.
     func openProductPage(_ page: ProductInfo) {
-        guard ProductInfo.menuPages.contains(page) else { return }
+        if page == .settings { return openSettings(settingsTab) }
         finishProxySettings { [weak self] in
             guard let self else { return }
             if page == .updates {
@@ -258,14 +259,8 @@ final class AppStore: ObservableObject {
         }
     }
 
-    func openProxySettings(_ draft: ProxySettingsDraft) {
-        guard productPage == nil else { return }
-        proxySettings = draft
-        productPage = .mihomo
-    }
-
-    /// All dismissal routes (including Escape, outside click, Cmd-W and
-    /// switching to a different panel) share the same validation and save.
+    /// Tab changes, panel changes, Escape, outside click and Cmd-W all
+    /// validate the same draft before changing the visible destination.
     private func finishProxySettings(then next: @escaping @MainActor () -> Void) {
         guard let draft = proxySettings else { return next() }
         draft.finish { [weak self, weak draft] in
@@ -291,9 +286,15 @@ final class AppStore: ObservableObject {
     }
 
     func openSettings(_ tab: SettingsTab) {
+        guard productPage != .settings || settingsTab != tab else { return }
         finishProxySettings { [weak self] in
-            self?.settingsTab = tab
-            self?.productPage = .settings
+            guard let self else { return }
+            if tab == .network {
+                guard let makeProxySettings else { return }
+                proxySettings = makeProxySettings()
+            }
+            settingsTab = tab
+            if productPage != .settings { productPage = .settings }
         }
     }
 

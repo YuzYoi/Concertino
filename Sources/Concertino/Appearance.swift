@@ -53,7 +53,7 @@ struct SettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             SettingsModePicker(
-                selection: $store.settingsTab, modes: SettingsTab.allCases,
+                selection: Binding(get: { store.settingsTab }, set: store.openSettings), modes: SettingsTab.allCases,
                 label: lang.text("Settings"), symbol: nil, title: { lang.text($0.rawValue) }
             )
             GeometryReader { space in
@@ -75,6 +75,8 @@ struct SettingsView: View {
         case .general: general
         case .layout: LayoutSettings(layout: store.layout(hasServers: hasServers), compact: compact)
         case .sources: SourceSettings(compact: compact)
+        case .network:
+            if let draft = store.proxySettings { ProxySettingsView(draft: draft) }
         }
     }
 

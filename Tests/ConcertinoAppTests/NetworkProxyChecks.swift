@@ -376,7 +376,7 @@ import Darwin
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = AppStore(defaults: defaults, localIndex: LocalIndex())
-        let proxy = NetworkProxy(files: files, script: files.root, advisor: RouteAdvisor()) { _ in }
+        let proxy = NetworkProxy(files: files, script: files.root, advisor: RouteAdvisor(defaults: defaults)) { _ in }
         var login = SMAppService.Status.notRegistered
         var service = SMAppService.Status.notRegistered
         var writes = 0
@@ -389,21 +389,36 @@ import Darwin
         })
         let draft = ProxySettingsDraft(proxy: proxy, items: items)
         store.libraryVisible = true
-        store.openProxySettings(draft)
-        try expect(store.productPage == .mihomo && !store.contentVisible && !draft.canResume, "Modal settings")
+        var visits = 0
+        store.makeProxySettings = { visits += 1; return draft }
+        store.openProductPage(.settings)
+        store.openSettings(.layout)
+        try expect(store.productPage == .settings && store.settingsTab == .layout && visits == 0,
+                   "Overview layout shares Settings without touching network services")
+        store.openSettings(.network)
+        try expect(store.productPage == .settings && store.settingsTab == .network && !store.contentVisible && !draft.canResume &&
+                   visits == 1 && store.proxySettings === draft, "Use the Network tab inside the standard panel")
+        try expect(proxy.comparisonSite == .cloudflare, "Keep the default comparison site")
+        proxy.selectComparisonSite(.github)
+        try expect(proxy.comparisonSite == .github && RouteAdvisor(defaults: defaults).target == .github &&
+                   !draft.edited && writes == 0, "Remember only the preferred site without starting any network operation")
         store.closeProductPage()
         try expect(store.contentVisible && !FileManager.default.fileExists(atPath: files.library.path) && writes == 0,
                    "Opening and closing the panel must have no side effects")
         store.select(.overview)
         store.openNetwork(.vps)
-        store.openProxySettings(draft)
+        store.openProductPage(.settings)
+        store.openSettings(.network)
+        try expect(store.settingsTab == .network && visits == 2 && store.proxySettings === draft,
+                   "Reopen the last tab once, even when selecting it again")
         draft.login = true
         draft.background = true
         draft.startup = .manual
         for bad in ["", "53", "65536", "-1", " 1234", "12xx", "+1899"] {
             draft.port = bad
+            store.openSettings(.sources)
             store.closeProductPage()
-            try expect(store.productPage == .mihomo && draft.port == bad && draft.error != nil && !draft.saving,
+            try expect(store.productPage == .settings && store.settingsTab == .network && draft.port == bad && draft.error != nil && !draft.saving,
                        "An invalid port must keep changes available for correction")
         }
         store.select(.overview)
@@ -414,13 +429,13 @@ import Darwin
         store.library.sessions = [session]
         store.openInLibrary(session.id)
         store.openSearchResult(session)
-        try expect(store.productPage == .mihomo && store.route == .network && store.networkTab == .vps &&
+        try expect(store.productPage == .settings && store.settingsTab == .network && store.route == .network && store.networkTab == .vps &&
                    store.routeHistory == [.overview] && store.trail.isEmpty && writes == 0,
                    "Menus, links and searches cannot change the reader or back stack behind an invalid draft")
         draft.port = String(proxy.library.port)
         draft.additional = draft.port
         store.openProductPage(.about)
-        try expect(store.productPage == .mihomo && draft.error != nil && writes == 0,
+        try expect(store.productPage == .settings && store.settingsTab == .network && draft.error != nil && writes == 0,
                    "Changing panels cannot silently discard invalid edits")
         draft.additional = ""
         try expect(!FileManager.default.fileExists(atPath: files.library.path), "Toggling only modifies the draft")
@@ -430,19 +445,22 @@ import Darwin
         try expect(saved == true && store.contentVisible && store.proxySettings == nil && login == .enabled &&
                    service == .enabled && writes == 2, "Coalesce close requests and apply each registration once")
         try expect(try !files.load().startOnLaunch && !proxy.running, "Save startup without starting a live core")
-        store.openProxySettings(draft)
+        store.openSettings(.network)
         draft.startup = .core
-        store.openProductPage(.settings)
+        store.openSettings(.layout)
+        store.openSettings(.sources)
+        try expect(draft.saving && store.settingsTab == .network, "Network stays visible while saving")
         _ = await draft.saveTask?.value
-        try expect(try files.load().startOnLaunch && store.productPage == .settings && writes == 2,
+        try expect(try files.load().startOnLaunch && store.productPage == .settings && store.settingsTab == .layout &&
+                   store.proxySettings == nil && writes == 2,
                    "Switching to another settings page waits for the draft")
         store.closeProductPage()
-        store.openProxySettings(draft)
+        store.openSettings(.network)
         draft.login = false
         reject = true
         store.select(.profile(.codex))
         _ = await draft.saveTask?.value
-        try expect(store.productPage == .mihomo && draft.error != nil && !draft.login && writes == 3 &&
+        try expect(store.productPage == .settings && store.settingsTab == .network && draft.error != nil && !draft.login && writes == 3 &&
                    store.route == .network && store.routeHistory == [.overview],
                    "Keep a rejected system operation visible and retryable")
         reject = false
@@ -451,7 +469,7 @@ import Darwin
         _ = await draft.saveTask?.value
         try expect(login == .notRegistered && store.contentVisible && writes == 4 && store.networkTab == .rules &&
                    store.routeHistory == [.overview], "After retrying only the rejected change, follow the new destination")
-        store.openProxySettings(draft)
+        store.openSettings(.network)
         draft.startup = .manual
         guard let concurrent = proxy.configure(port: proxy.library.port, additionalPort: nil,
                                                 startOnLaunch: false, resume: false) else {
@@ -459,7 +477,7 @@ import Darwin
         }
         await concurrent.value
         store.closeProductPage()
-        try expect(draft.error == ProxyFailure.changed.message && store.productPage == .mihomo,
+        try expect(draft.error == ProxyFailure.changed.message && store.productPage == .settings && store.settingsTab == .network,
                    "Reject stale settings from an old panel")
         draft.revert()
         store.closeProductPage()
@@ -467,13 +485,14 @@ import Darwin
 
         let invalidRoot = files.root.appendingPathComponent("not-a-directory")
         try Data().write(to: invalidRoot)
-        let notWritable = NetworkProxy(files: MihomoFiles(root: invalidRoot), script: files.root, advisor: RouteAdvisor()) { _ in }
+        let notWritable = NetworkProxy(files: MihomoFiles(root: invalidRoot), script: files.root, advisor: RouteAdvisor(defaults: defaults)) { _ in }
         let failed = ProxySettingsDraft(proxy: notWritable, items: items)
-        store.openProxySettings(failed)
+        store.makeProxySettings = { failed }
+        store.openSettings(.network)
         failed.startup = .manual
         store.closeProductPage()
         _ = await failed.saveTask?.value
-        try expect(store.productPage == .mihomo && failed.error != nil && failed.startup == .manual &&
+        try expect(store.productPage == .settings && store.settingsTab == .network && failed.error != nil && failed.startup == .manual &&
                    notWritable.library.startOnLaunch, "A disk failure must not imply that changes were saved")
         failed.revert()
         store.closeProductPage()

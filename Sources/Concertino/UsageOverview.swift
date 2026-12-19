@@ -121,8 +121,6 @@ struct UsageOverview: View {
                     }
                 }
             }
-            HeaderIconButton { store.openSettings(.layout) } label: { Image(systemName: "slider.horizontal.3") }
-                .accessibilityLabel(lang.text("Customize")).help(lang.text("Customize"))
         }
         .frame(height: DetailLayout.pageTitleHeight)
     }

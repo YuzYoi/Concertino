@@ -6,7 +6,6 @@ enum ProductInfo: String {
     case changes = "What’s New"
     case licenses = "Open Source Licenses"
     case settings = "Settings"
-    case mihomo = "Mihomo settings"
 
     static let menuPages: [Self] = [.about, .updates, .changes, .licenses, .settings]
 
@@ -38,7 +37,6 @@ struct ProductPanel: View {
         case .updates: 388
         case .changes: 468
         case .settings: 476
-        case .mihomo: 438
         case .licenses: 648
         }
     }
@@ -59,15 +57,9 @@ struct ProductPanel: View {
                         Spacer()
                         closeButton
                     }
-                    if page == .mihomo, let preferences = store.proxySettings {
-                        ProxySettingsView(draft: preferences)
-                            .frame(maxHeight: max(0, limit - 86))
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        ProductInfoView(page: page, hasServers: hasServers, notesHeight: max(0, limit - 86))
-                            .id(page == .updates ? store.updateRequest : 0)
-                            .id(page)
-                    }
+                    ProductInfoView(page: page, hasServers: hasServers, notesHeight: max(0, limit - 86))
+                        .id(page == .updates ? store.updateRequest : 0)
+                        .id(page)
                 }
                 .padding(22)
                 .frame(width: width, height: panelHeight(limit: limit), alignment: .topLeading)
@@ -90,7 +82,7 @@ struct ProductPanel: View {
         switch page {
         case .licenses: min(572, limit)
         case .settings: min(580, limit)
-        case .about, .updates, .changes, .mihomo: nil
+        case .about, .updates, .changes: nil
         }
     }
 
@@ -113,7 +105,6 @@ private struct ProductInfoView: View {
     var body: some View {
         switch page {
         case .about: AboutView(version: release?.label(in: lang))
-        case .mihomo: EmptyView()
         case .settings: SettingsView(hasServers: hasServers)
         case .licenses: LicenseReader()
         case .changes:

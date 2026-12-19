@@ -63,6 +63,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         store.appActivity.configure(store.workspace.recordedApps)
+        store.makeProxySettings = { [network = vps.network] in ProxySettingsDraft(proxy: network) }
         vps.advisor.didSelect = { [weak self] in
             Task { @MainActor in await self?.vps.network.syncChoices() }
         }

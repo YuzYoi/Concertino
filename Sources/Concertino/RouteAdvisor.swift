@@ -50,7 +50,9 @@ struct RoutePath: Equatable, Sendable {
     private(set) var monitor: RouteMonitor
     var groupName = "" { didSet { if groupName != oldValue { resetPair() } } }
     var candidate = "" { didSet { if candidate != oldValue { scopeChanged() } } }
-    var target = RouteTarget.cloudflare { didSet { if target != oldValue { scopeChanged() } } }
+    private(set) var target: RouteTarget { didSet { if target != oldValue { scopeChanged() } } }
+    private static let targetKey = "network.comparison.site"
+    private let defaults: UserDefaults?
     var group: RouteSelector? { groups.first { $0.name == groupName } }
     var choices: [String] { group.map { value in value.routes.filter { $0 != value.selected } } ?? [] }
     var busy: Bool { phase != .idle }
@@ -98,9 +100,18 @@ struct RoutePath: Equatable, Sendable {
     init(timing: RouteMonitor.Timing = .init(), journal: NetworkJournal? = nil, defaults: UserDefaults? = nil,
          readPath: @escaping @Sendable () -> RoutePath? = { RoutePath.current() }) {
         self.readPath = readPath
+        self.defaults = defaults
+        self.target = defaults?.string(forKey: Self.targetKey).flatMap(RouteTarget.init(rawValue:)) ?? .cloudflare
         self.history = RouteHistory(defaults: defaults)
         self.journal = journal ?? NetworkJournal()
         monitor = RouteMonitor(timing: timing)
+    }
+
+    // Resuming a saved group uses its own target without rewriting this preference.
+    func selectTarget(_ site: RouteTarget) {
+        guard !busy, !automaticRequested, !terminating else { return }
+        target = site
+        defaults?.set(site.rawValue, forKey: Self.targetKey)
     }
 
     private func clearResult() {

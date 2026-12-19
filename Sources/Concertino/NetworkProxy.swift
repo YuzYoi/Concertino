@@ -54,6 +54,13 @@ import ConcertinoCore
     var locked: Bool { busy || damaged || quitting || advisor.committing || (testing && !running) }
     var active: Bool { running || busy || testing || bridge != nil || ownsSystemProxy }
     var tunEnabled: Bool { bridge != nil }
+    var comparisonSite: RouteTarget { advisor.target }
+    var canSelectComparisonSite: Bool { !locked && !advisor.busy && !advisor.automaticRequested }
+
+    func selectComparisonSite(_ site: RouteTarget) {
+        guard canSelectComparisonSite else { return }
+        advisor.selectTarget(site)
+    }
 
     let files: MihomoFiles
     private let script: URL

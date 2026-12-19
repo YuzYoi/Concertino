@@ -98,6 +98,61 @@ enum IPMeasurementChecks {
         await pending?.value
         try expect(pending != nil && model.loadTest == nil && model.responsiveness == nil,
                    "A cancelled transfer published an invalid result")
+        try await manualLoadPriority()
+    }
+
+    @MainActor private static func manualLoadPriority() async throws {
+        func config(_ fixture: URLProtocol.Type) -> URLSessionConfiguration {
+            let configuration = NetworkDiagnostics.probeConfiguration()
+            configuration.protocolClasses = [fixture]
+            return configuration
+        }
+        // A visit starts website probes and then reputation checks. Run test
+        // must respond in both phases, even with a hanging request.
+        for fixture in [PartialSites.self, InterruptedExit.self, PendingFeed.self] as [URLProtocol.Type] {
+            let model = IPMeasurements()
+            InterruptedExit.started.withLock { $0 = false }
+            PendingFeed.started.withLock { $0 = false }
+            func blocked() -> Bool {
+                if fixture == InterruptedExit.self { return InterruptedExit.started.withLock { $0 } }
+                if fixture == PendingFeed.self { return PendingFeed.started.withLock { $0 } }
+                return !model.sites.isEmpty
+            }
+            let background = Task {
+                await model.measure(using: URLSession(configuration: config(fixture)))
+            }
+            defer { background.cancel(); model.cancelLoad() }
+            for _ in 0..<200 {
+                if blocked() { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try expect(model.checking && blocked(),
+                       "A background probe must be pending before clicking Run test")
+            PendingOverview.started.withLock { $0 = false }
+            model.testLoad(configuration: config(PendingOverview.self))
+            let first = model.loadTest
+            model.testLoad(configuration: config(UnavailableExit.self))
+            try expect(first != nil && model.loadTest == first, "One click starts immediately and coalesces duplicate starts")
+            for _ in 0..<200 {
+                if !model.checking && PendingOverview.started.withLock({ $0 }) { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try expect(!model.checking && PendingOverview.started.withLock({ $0 }),
+                       "Manual load test never took over from a pending IP lookup")
+            await background.value
+            await model.measure(using: URLSession(configuration: config(FirstExit.self)))
+            try expect(model.loadTest == first && model.needsMeasurement(revision: 0),
+                       "Automatic refresh interrupted the manual test")
+            model.cancelLoad()
+            model.testLoad(configuration: config(UnavailableExit.self))
+            await first?.value
+            await model.loadTest?.value
+            try expect(model.loadTest == nil && model.responsiveness != nil,
+                       "A cancelled test must not hide the retry result")
+            await model.measure(using: URLSession(configuration: config(FirstExit.self)))
+            try expect(model.isFresh(within: 60) && model.responsiveness != nil,
+                       "Finishing the interrupted refresh must preserve the test report")
+        }
     }
 
     @MainActor private static func assessSites() throws {
@@ -327,6 +382,17 @@ private final class PartialSites: ExitFixture, @unchecked Sendable {
         let response = HTTPURLResponse(url: url, statusCode: 403, httpVersion: "HTTP/1.1", headerFields: [:])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocolDidFinishLoading(self)
+    }
+}
+private final class PendingFeed: ExitFixture, @unchecked Sendable {
+    static let started = OSAllocatedUnfairLock(initialState: false)
+    override class var address: String? { "203.0.113.7" }
+    override func startLoading() {
+        if request.url?.host == "raw.githubusercontent.com" {
+            Self.started.withLock { $0 = true }
+            return
+        }
+        super.startLoading()
     }
 }
 private final class InterruptedExit: ExitFixture, @unchecked Sendable {

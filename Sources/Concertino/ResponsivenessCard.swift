@@ -22,7 +22,6 @@ struct ResponsivenessCard: View {
                 if running { ProgressView().controlSize(.small) }
                 Button(lang.text(running ? "Cancel" : "Run test"), action: action)
                     .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
-                    .disabled(checking && !running)
                     .help(running ? lang.text("Cancel") : transfer)
             }
             if let report, !running {
@@ -45,7 +44,8 @@ struct ResponsivenessCard: View {
                     }
                 }
             } else {
-                Text(verbatim: running ? lang.text("Checking IPv4 and IPv6 and measuring latency to Cloudflare…") : transfer)
+                Text(verbatim: running ? lang.text(checking ? "Pausing IP checks…" :
+                    "Checking IPv4 and IPv6 and measuring latency to Cloudflare…") : transfer)
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }

@@ -2,22 +2,7 @@ import SwiftUI
 import ServiceManagement
 import ConcertinoCore
 
-struct ProxySettingsButton: View {
-    @Environment(\.appLanguage) private var lang
-    @EnvironmentObject private var store: AppStore
-    let proxy: NetworkProxy
-
-    var body: some View {
-        HeaderIconButton {
-            store.openProxySettings(ProxySettingsDraft(proxy: proxy))
-        } label: { Image(systemName: "slider.horizontal.3") }
-            .help(lang.text("Mihomo settings")).accessibilityLabel(lang.text("Mihomo settings"))
-            .disabled(proxy.locked)
-    }
-}
-
-/// A single draft lives for the entire panel, including when a resize
-/// changes the scrolling layout. Opening the panel never registers a service.
+/// One draft per visit to Settings → Network. Opening it never registers a service.
 @MainActor @Observable final class ProxySettingsDraft {
     enum Startup: String, CaseIterable {
         case manual = "On demand"
@@ -278,13 +263,8 @@ struct ProxySettingsView: View {
     }
 
     var body: some View {
-        // A check can add enough text to require scrolling. Keep its state
-        // and tasks above both layouts so the result survives the transition.
-        ViewThatFits(in: .vertical) {
-            preferences.fixedSize(horizontal: false, vertical: true)
-            DetailScrollView { preferences.padding(.trailing, 12) }
-                .padding(.trailing, -12)
-        }
+        // Settings owns the scroll view and keeps the tab bar visible.
+        preferences
         .disabled(draft.saving)
         .onAppear { draft.refreshTunnel() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -323,7 +303,7 @@ struct ProxySettingsView: View {
     }
 
     private var preferences: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             if let error = draft.error {
                 HStack(spacing: 8) {
                     Text(lang.text(error)).font(.callout).foregroundStyle(.red)
@@ -333,7 +313,7 @@ struct ProxySettingsView: View {
                         .buttonStyle(TextActionStyle()).fixedSize()
                 }
             }
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 startup
                 Toggle(lang.text("Open Concertino at login"), isOn: $draft.login)
                 Toggle(lang.text("Background proxy service"), isOn: $draft.background)
@@ -346,11 +326,30 @@ struct ProxySettingsView: View {
             }
             .toggleStyle(AppSwitchStyle(labeled: true))
             Hairline()
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
+                comparisonSite
                 ports
                 updates
             }
         }
+    }
+
+    private var comparisonSite: some View {
+        let title = lang.text("Node comparison site")
+        let target = proxy.comparisonSite
+        return HStack {
+            Text(title)
+            Spacer(minLength: 6)
+            InlineValueMenu(title: title, value: target.rawValue, locked: !proxy.canSelectComparisonSite) {
+                Picker(title, selection: Binding(get: { proxy.comparisonSite }, set: proxy.selectComparisonSite)) {
+                    ForEach(RouteTarget.allCases, id: \.self) { site in Text(verbatim: site.rawValue).tag(site) }
+                }.pickerStyle(.inline).labelsHidden()
+            }
+        }
+        .frame(minHeight: 30)
+        .help(lang.text(proxy.canSelectComparisonSite
+            ? "Compare nodes on this site and a second reference site."
+            : "Wait for the comparison to finish and turn off auto-switch to change sites."))
     }
 
     private var tunnelService: some View {
@@ -463,7 +462,7 @@ struct ProxySettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if draft.edited, !draft.saving, draft.error == nil, proxy.current != nil {
-                Text(lang.text("Close settings to save changes, then reopen to manage Mihomo."))
+                Text(lang.text("Switch tabs or close Settings to save changes before managing Mihomo."))
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

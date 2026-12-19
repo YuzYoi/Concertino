@@ -76,6 +76,16 @@ public struct IPQuality: Sendable {
     }
 }
 
+// A shared lookup borrows its creator's URLSession. Only the creator cancels
+// the request. Other callers can wait without cancelling someone else's work.
+private func ownedLookupResult<Value: Sendable>(_ task: Task<Value, Never>) async -> Value {
+    await withTaskCancellationHandler {
+        await task.value
+    } onCancel: {
+        task.cancel()
+    }
+}
+
 private func fetch(_ url: URL, with session: URLSession, limit: Int) async -> Data? {
     guard !Task.isCancelled, let (data, response) = try? await session.data(from: url),
           let http = response as? HTTPURLResponse, http.statusCode == 200,
@@ -215,6 +225,7 @@ private actor CloudHostingRanges {
     private var inFlight: [String: Task<[IPPrefix], Never>] = [:]
 
     private func ranges(_ provider: String, session: URLSession) async -> [IPPrefix] {
+        guard !Task.isCancelled else { return [] }
         if let entry = cache[provider], entry.expires > Date() { return entry.ranges }
         if let pending = inFlight[provider] { return await pending.value }
         let task = Task<[IPPrefix], Never> {
@@ -229,7 +240,7 @@ private actor CloudHostingRanges {
             return prefixes?.compactMap(IPPrefix.init) ?? []
         }
         inFlight[provider] = task
-        let ranges = await task.value
+        let ranges = await ownedLookupResult(task)
         inFlight[provider] = nil
         if !Task.isCancelled {
             cache[provider] = (ranges, Date().addingTimeInterval(ranges.isEmpty ? 300 : 86400))
@@ -288,6 +299,7 @@ public actor IPQualityService {
             } else {
                 parsed = nil
             }
+            guard !Task.isCancelled else { return }
             let now = reputationClock()
             guard let index = parsed,
                   fresh(index.published, seconds: Self.reputationMaxAge, now: now),
@@ -300,13 +312,14 @@ public actor IPQualityService {
                                     index.published.addingTimeInterval(Self.reputationMaxAge))
         }
         reputationRefresh = refresh
-        await refresh.value
+        await ownedLookupResult(refresh)
     }
 
     private func risk(_ ip: String, session: URLSession) async -> IPRisk {
         // Download the public lists as a whole. The feed maintainers never receive the lookup address.
         async let observed = iscReport(ip, session: session)
         await refreshReputation(using: session)
+        guard !Task.isCancelled else { return IPRisk(listings: nil, dropped: nil) }
         let now = reputationClock()
         if !fresh(dropFetchedAt, seconds: 86400, now: now)
             || !fresh(drop?.published, seconds: Self.reputationMaxAge, now: now) {
@@ -324,7 +337,7 @@ public actor IPQualityService {
                     }
                 }
                 dropRefresh = task
-                await task.value
+                await ownedLookupResult(task)
             }
         }
         let report = await observed
@@ -529,6 +542,7 @@ public actor IPQualityService {
             description = ([reg.name ?? ""] + remarks).joined(separator: " ")
         }
         // Let the short address lookups finish before transferring the larger public feeds.
+        guard !Task.isCancelled else { return empty }
         async let cloud = cloudRanges.match(address, using: session)
         async let risk = self.risk(ip, session: session)
         if let provider = await cloud {

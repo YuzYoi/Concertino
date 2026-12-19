@@ -504,7 +504,6 @@
 "Checking IPv4 and IPv6 and measuring latency to Cloudflare…" = "Checking IPv4 and IPv6 and measuring latency to Cloudflare…";
 "Choose a manual Mihomo group with at least two proxy nodes." = "Choose a manual Mihomo group with at least two proxy nodes.";
 "Compare" = "Compare";
-"Compare routes" = "Compare routes";
 "Compare two nodes in a manual Mihomo group. Comparing alone keeps the current route." = "Compare two nodes in a manual Mihomo group. Comparing alone keeps the current route.";
 "Compare with" = "Compare with";
 "Comparison expired or group changed. Reload and compare again." = "Comparison expired or group changed. Reload and compare again.";
@@ -570,7 +569,6 @@
 "Switching and verifying…" = "Switching and verifying…";
 "TLS" = "TLS";
 "TLS failed" = "TLS failed";
-"Test site" = "Test site";
 "Run test" = "Run test";
 "Compare latency to Cloudflare on your current connection while idle, downloading and uploading. Each transfer uses 8 MiB. ipify checks IPv4 and IPv6." = "Compare latency to Cloudflare on your current connection while idle, downloading and uploading. Each transfer uses 8 MiB. ipify checks IPv4 and IPv6.";
 "The first request took longer." = "The first request took longer.";
@@ -746,7 +744,6 @@
 "Use different ports between 1024 and 65535." = "Use different ports between 1024 and 65535.";
 "Revert changes" = "Revert changes";
 "Additional local port" = "Additional local port";
-"Mihomo settings" = "Mihomo settings";
 "HTTP and SOCKS port" = "HTTP and SOCKS port";
 "System proxy and TUN stay off until you enable them." = "System proxy and TUN stay off until you enable them.";
 "Use Concertino as the system proxy?" = "Use Concertino as the system proxy?";
@@ -823,7 +820,6 @@
 "Start core" = "Start core";
 "Stop core" = "Stop core";
 "Restart core" = "Restart core";
-"Close settings to save changes, then reopen to manage Mihomo." = "Close settings to save changes, then reopen to manage Mihomo.";
 "Turn off TUN before restarting Mihomo." = "Turn off TUN before restarting Mihomo.";
 "Turn off system proxy and TUN before stopping Mihomo." = "Turn off system proxy and TUN before stopping Mihomo.";
 "Timeout" = "Timeout";
@@ -875,6 +871,19 @@
 "WhatsNew.TunnelRepair.detail" = "If the TUN service is unavailable when you turn on TUN from Network or the menu bar, choose Repair in the dialog.";
 "WhatsNew.TunnelRetry.title" = "Retry when ready";
 "WhatsNew.TunnelRetry.detail" = "If you cancel, you can retry from the warning. Repair leaves your system proxy unchanged and TUN off until you turn it on.";
+"Compare nodes" = "Compare nodes";
+"Compare nodes on %@ and %@." = "Compare nodes on %@ and %@.";
+"Node comparison site" = "Node comparison site";
+"Compare nodes on this site and a second reference site." = "Compare nodes on this site and a second reference site.";
+"Wait for the comparison to finish and turn off auto-switch to change sites." = "Wait for the comparison to finish and turn off auto-switch to change sites.";
+"Switch tabs or close Settings to save changes before managing Mihomo." = "Switch tabs or close Settings to save changes before managing Mihomo.";
+"Pausing IP checks…" = "Pausing IP checks…";
+"WhatsNew.NetworkSettings.title" = "Network preferences in Settings";
+"WhatsNew.NetworkSettings.detail" = "Open Settings → Network for proxy startup, TUN and Mihomo. Customize Overview in Settings → Layout.";
+"WhatsNew.CompareNodes.title" = "Simpler node comparisons";
+"WhatsNew.CompareNodes.detail" = "Choose a test site in Settings → Network. Compare nodes in one click from Proxy.";
+"WhatsNew.LoadPriority.title" = "Load tests start on demand";
+"WhatsNew.LoadPriority.detail" = "Run a load test even during an IP check. Background checks pause until the test finishes or you cancel it.";
 "Allow in Login Items & Extensions" = "Allow in Login Items & Extensions";
 "Check Concertino in Login Items & Extensions." = "Check Concertino in Login Items & Extensions.";
 "Resume proxy on this network" = "Resume proxy on this network";
