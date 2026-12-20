@@ -82,7 +82,11 @@ struct ProxyDashboard: View {
     }
 
     private func connection(_ profile: ProxyProfile) -> some View {
-        SectionCard(padding: wide ? DesignTokens.cardPadding : 12) {
+        let showStatus = proxy.preparingUpdate || !proxy.running
+        let state = lang.text(proxy.preparingUpdate ? "Verifying update…" : proxy.running ? "Running" : "Stopped")
+        let status = "Mihomo · " + state
+        let description = showStatus ? profile.name : profile.name + "\n" + status
+        return SectionCard(padding: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 12) {
                     if let quota = profile.quota, quota.fractionLeft != nil {
@@ -107,17 +111,16 @@ struct ProxyDashboard: View {
                             }
                         }
                         .menuStyle(.button).buttonStyle(TextActionStyle()).menuIndicator(.hidden)
-                        .accessibilityLabel(lang.text("Profiles")).accessibilityValue(profile.name)
-                        .help(profile.name).disabled(proxy.locked)
+                        .accessibilityLabel(lang.text("Profiles")).accessibilityValue(description)
+                        .help(description).disabled(proxy.locked)
                         if let quota = profile.quota, quota.reported {
                             SubscriptionUsage(quota: quota, previous: profile.quotaUpdated, compact: true)
                         }
-                        let state = lang.text(proxy.preparingUpdate ? "Verifying update…" :
-                                              proxy.running ? "Running" : "Stopped")
-                        let dot = proxy.running ? AppPalette.emerald : Color.secondary
-                        ViewThatFits(in: .horizontal) {
-                            SummaryLabel(text: "Mihomo · " + state, dot: dot).fixedSize()
-                            SummaryLabel(text: state, dot: dot)
+                        if showStatus {
+                            ViewThatFits(in: .horizontal) {
+                                SummaryLabel(text: status, dot: .secondary).fixedSize()
+                                SummaryLabel(text: state, dot: .secondary)
+                            }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -125,16 +128,17 @@ struct ProxyDashboard: View {
                         SubscriptionUsageButton(proxy: proxy, profileID: profile.id).id(profile.id)
                     }
                 }
-                .frame(minHeight: wide ? 74 : 58)
-                .padding(.bottom, wide ? 6 : 8)
-                Hairline()
+                .frame(minHeight: wide ? 95 : 78)
                 HStack(spacing: 14) {
                     destination(.profiles, proxy.library.profiles.count)
                     Hairline(axis: .vertical).frame(height: 14)
                     destination(.rules, profile.ruleCount)
-                }.frame(height: 32).padding(.top, wide ? 6 : 2)
+                }
+                // Center both destinations between the divider and the card edge.
+                .frame(height: wide ? 54 : 46)
+                .overlay(alignment: .top) { Hairline() }
             }
-            .frame(minHeight: wide ? 119 : 0)
+            .padding(.horizontal, wide ? DesignTokens.cardPadding : 12)
         }
     }
 
