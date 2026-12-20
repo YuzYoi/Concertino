@@ -92,6 +92,11 @@ struct MenuProxyAccess: Equatable {
         return system == .on ? .system : nil
     }
 
+    /// A selected profile or a pending restore alone does not carry traffic.
+    func activeProfileName(_ name: String?, running: Bool) -> String? {
+        running && (system == .on || tun) ? name : nil
+    }
+
     func selected(_ control: Control) -> Bool {
         switch control {
         case .off: system == .off && !tun

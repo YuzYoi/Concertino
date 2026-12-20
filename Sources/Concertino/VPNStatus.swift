@@ -9,14 +9,14 @@ struct VPNStatus: Equatable, Sendable {
     let proxies: [String]?
     var localPort: Int?
 
-    static func read() -> Self {
+    static func read(includingVPN: Bool = true) -> Self {
         let settings = SCDynamicStoreCopyProxies(nil) as? [String: Any]
         let port = SystemProxy.protocols.compactMap { kind -> Int? in
             guard (settings?[kind + "Enable"] as? NSNumber)?.boolValue == true,
                   settings?[kind + "Proxy"] as? String == "127.0.0.1" else { return nil }
             return settings?[kind + "Port"] as? Int
         }.first
-        return Self(connected: connectedServices(), proxies: settings.map(proxyTypes), localPort: port)
+        return Self(connected: includingVPN ? connectedServices() : nil, proxies: settings.map(proxyTypes), localPort: port)
     }
 
     static func proxyTypes(_ settings: [String: Any]) -> [String] {

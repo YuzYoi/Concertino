@@ -579,6 +579,10 @@ import SystemConfiguration
         let system = VPNStatus(connected: [], proxies: types)
         try expect(types == ["HTTP", "SOCKS"] && system.vpnLabel(in: .english) == "None reported",
                    "A system proxy was mislabeled as an active VPN")
+        let concurrent = VPNStatus(connected: ["Campus VPN", "Office VPN"], proxies: types)
+        try expect(concurrent.proxyLabel(in: .english) == "HTTP · SOCKS" &&
+                   concurrent.vpnLabel(in: .english) == "Campus VPN, Office VPN",
+                   "System VPN names must stay separate from system proxy protocols")
         let systemOnly = VPNPreferences(source: .system)
         let result = await systemOnly.applications(sockets: nil, controller: nil)
         try expect(result == nil, "System mode accessed a traffic controller")

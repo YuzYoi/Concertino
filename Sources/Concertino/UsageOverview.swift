@@ -14,7 +14,7 @@ struct UsageOverview: View {
     @ViewState private var projectsExpanded = false
     @ViewState private var handoffsExpanded = false
 
-    @ViewState private var vpnStatus: VPNStatus?
+    @ViewState private var proxyStatus: VPNStatus?
     private var layout: WorkspaceLayout { store.layout(hasServers: !vps.servers.isEmpty) }
     private func shows(_ item: WorkspaceItem) -> Bool { layout.shows(item, on: .overview) }
     private var twoColumns: Bool { availableWidth >= DesignTokens.twoColumnBreakpoint }
@@ -341,6 +341,8 @@ struct UsageOverview: View {
     }
 
     private var networkSummary: some View {
+        let proxy = vps.network
+        let access = MenuProxyAccess.current(proxy)
         let lookup = store.workspace.lookupOverviewIP
         let address = lookup ? overviewIP.address : nil
         let server = vps.overviewServer
@@ -352,18 +354,20 @@ struct UsageOverview: View {
                 } label: {
                     HStack(spacing: 8) {
                         CardIcon(kind: .network, color: AppPalette.cobalt)
-                        Text(lang.text("Network")).font(AppTypography.sectionTitle)
+                        Text(lang.text("Network")).font(AppTypography.sectionTitle).fixedSize()
                         if lookup && overviewIP.checking { ProgressView().controlSize(.mini) }
                         Spacer(minLength: 8)
-                        if let status = vpnStatus, status.connected?.isEmpty == false {
-                            Text(verbatim: status.vpnLabel(in: lang)).font(.callout).foregroundStyle(.secondary)
+                        if let name = access.activeProfileName(proxy.current?.name, running: proxy.running) {
+                            Text(verbatim: name).font(.callout).foregroundStyle(.secondary)
+                                .lineLimit(1).truncationMode(.middle)
+                                .help(lang.text("Profiles") + " · " + name)
                         }
                         Image(systemName: "chevron.forward").font(.caption).foregroundStyle(.secondary)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 HStack(spacing: 16) {
                     reading(.proxy, title: lang.text("System proxy"),
-                            value: vpnStatus?.proxyLabel(in: lang) ?? "—")
+                            value: proxyStatus?.proxyLabel(in: lang) ?? "—")
                     if lookup {
                         Divider()
                         reading(.ip, title: address?.location(in: lang, quality: nil)?.name ?? "IPv4",
@@ -390,9 +394,9 @@ struct UsageOverview: View {
         .task(id: store.isShowing(.overview)) {
             guard store.isShowing(.overview) else { return }
             while !Task.isCancelled {
-                let reading = await Task.detached(priority: .utility) { VPNStatus.read() }.value
+                let reading = await Task.detached(priority: .utility) { VPNStatus.read(includingVPN: false) }.value
                 guard !Task.isCancelled else { return }
-                if reading != vpnStatus { vpnStatus = reading }
+                if reading != proxyStatus { proxyStatus = reading }
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
             }
         }

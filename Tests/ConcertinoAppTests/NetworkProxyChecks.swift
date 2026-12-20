@@ -1082,6 +1082,12 @@ import Darwin
             let status = Access(system: system, tun: tun)
             let expectedBadge: ScoreMark.Badge? = tun ? .tun : selection.contains(.system) ? .system : nil
             try expect(status.badge == expectedBadge, "The status mark shows T for both routes and S for system alone")
+            let profile = "Work · 東京 02"
+            let expectedProfile = selection.contains(.system) || selection.contains(.tun) ? profile : nil
+            try expect(status.activeProfileName(profile, running: true) == expectedProfile &&
+                       status.activeProfileName(profile, running: false) == nil &&
+                       status.activeProfileName(nil, running: true) == nil,
+                       "Overview must only name the profile carrying the system proxy or TUN")
             let icon = ScoreMark.shared.menuBarImage(badge: status.badge)
             try expect(icon.isTemplate && icon.size == plain.size, "Proxy changes preserve status item size and tint")
             try expect(Access.Control.allCases.filter(status.selected) == selection &&
