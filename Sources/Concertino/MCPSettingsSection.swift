@@ -3,11 +3,12 @@ import ConcertinoCore
 
 struct MCPSettingsSection: View {
     let agents: [Agent]
+    let metrics: SettingsMetrics
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(verbatim: "Concertino MCP").font(AppTypography.sectionTitle)
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsHeading("Concertino MCP")
             ForEach(agents, id: \.self) { agent in
-                MCPClientRow(agent: agent)
+                MCPClientRow(agent: agent).frame(minHeight: metrics.rowHeight)
             }
         }
     }
@@ -122,8 +123,8 @@ private struct MCPClientRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            AgentIcon(agent: agent)
+        HStack(spacing: 9) {
+            AgentIcon(agent: agent).frame(width: 18)
             Text(verbatim: agent.name).lineLimit(1)
             Spacer()
             if let status = connectionStatus {
@@ -159,7 +160,6 @@ private struct MCPClientRow: View {
             }
         }
         .font(.body)
-        .frame(minHeight: DesignTokens.iconButtonSize)
         .task(id: "\(revision)|\(agent == .codex ? hookFolder : "")") {
             var recheck = true
             while !Task.isCancelled {

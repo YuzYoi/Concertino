@@ -5,29 +5,23 @@ struct LayoutSettings: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
     let layout: WorkspaceLayout
-    let compact: Bool
+    let metrics: SettingsMetrics
 
     var body: some View {
         let items = layout.items
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(lang.text("Section"))
-                Spacer()
-                Text(lang.text("Show in")).padding(.trailing, 18)
+            SettingsHeading(lang.text("Section")) {
+                Text(lang.text("Show in")).font(AppTypography.sectionTitle)
+                    .padding(.trailing, 19).accessibilityAddTraits(.isHeader)
             }
-            .font(.callout).foregroundStyle(.secondary)
-            .frame(minHeight: 24)
-            .accessibilityAddTraits(.isHeader)
-            Hairline().padding(.bottom, 4)
             ForEach(items, id: \.self) { item in
                 placementRow(item)
             }
-            Hairline().padding(.top, 4)
+            metrics.divider
             Button(lang.text("Reset layout")) { store.workspace.resetLayout() }
                 .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12, minimumHeight: 28))
                 .disabled(store.workspace.isAutomaticLayout)
                 .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.top, 12)
         }
     }
 
@@ -71,7 +65,7 @@ struct LayoutSettings: View {
                     Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium))
                         .frame(width: 10).accessibilityHidden(true)
                 }
-                .frame(minHeight: compact ? 24 : 26)
+                .frame(minHeight: 26)
             }
             .menuStyle(.button).menuIndicator(.hidden)
             .buttonStyle(TextActionStyle(color: .secondary))
@@ -79,7 +73,7 @@ struct LayoutSettings: View {
             .accessibilityValue(value)
         }
         .lineLimit(1)
-        .frame(minHeight: compact ? 30 : 35)
+        .frame(minHeight: metrics.rowHeight)
     }
 
     private func binding(_ item: WorkspaceItem, _ surface: WorkspaceSurface) -> Binding<Bool> {
@@ -106,17 +100,11 @@ struct SourceSettings: View {
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var monitor: AppActivityMonitor
     @ViewState private var clearing = false
-    let compact: Bool
-
-    private var sectionDivider: some View {
-        Hairline().padding(.vertical, compact ? 10 : 14)
-    }
+    let metrics: SettingsMetrics
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(lang.text("Sessions")).font(AppTypography.sectionTitle)
-                .frame(minHeight: 22)
-                .padding(.bottom, 4)
+            SettingsHeading(lang.text("Sessions"))
             ForEach(Agent.allCases, id: \.self) { agent in
                 row(agent.name, status: sourceStatus(agent),
                     enabled: enabled(agent)) {
@@ -127,10 +115,8 @@ struct SourceSettings: View {
                 store.workspace.recordedApps.contains($0) || monitor.history[$0] != nil || $0.installation != nil
             }
             if !apps.isEmpty {
-                sectionDivider
-                HStack {
-                    Text(lang.text("Time")).font(AppTypography.sectionTitle)
-                    Spacer()
+                metrics.divider
+                SettingsHeading(lang.text("Time")) {
                     if !monitor.history.isEmpty {
                         Button(lang.text("Clear activity…")) { clearing = true }
                             .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: 26))
@@ -141,8 +127,6 @@ struct SourceSettings: View {
                             }
                     }
                 }
-                .frame(minHeight: 22)
-                .padding(.bottom, 4)
                 ForEach(apps, id: \.self) { app in
                     let installed = app.installation != nil
                     let enabled = Binding(get: { store.workspace.recordedApps.contains(app) }, set: { active in
@@ -154,13 +138,14 @@ struct SourceSettings: View {
                     .disabled(!installed && !enabled.wrappedValue)
                 }
             }
-            sectionDivider
-            VPNSourcePicker()
+            metrics.divider
+            VPNSourcePicker(metrics: metrics)
             Toggle(lang.text("Keep network events for 7 days"), isOn: Binding(
                 get: { store.networkJournal.saving },
                 set: { store.networkJournal.setSaving($0) }
             ))
-            .toggleStyle(AppSwitchStyle(labeled: true)).padding(.top, compact ? 6 : 12)
+            .toggleStyle(AppSwitchStyle(labeled: true))
+            .frame(minHeight: metrics.rowHeight)
             .help(lang.text("Saves up to 48 issues and route changes on this Mac. Turning this off clears the saved history."))
         }
     }
@@ -187,19 +172,18 @@ struct SourceSettings: View {
                 .foregroundStyle(.secondary).font(.callout)
             Toggle("", isOn: enabled).labelsHidden().toggleStyle(AppSwitchStyle()).controlSize(.small)
                 .accessibilityLabel(name)
-        }.frame(minHeight: compact ? 36 : 40)
+        }.frame(minHeight: metrics.rowHeight)
     }
 }
 
 struct VPNSourcePicker: View {
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
+    let metrics: SettingsMetrics
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(lang.text("App traffic")).font(AppTypography.sectionTitle)
-                Spacer(minLength: 8)
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsHeading(lang.text("App traffic")) {
                 Menu {
                     Picker(lang.text("App traffic"), selection: $store.workspace.vpn.source) {
                         ForEach(VPNSource.allCases, id: \.self) { source in
@@ -219,6 +203,7 @@ struct VPNSourcePicker: View {
             if store.workspace.vpn.source == .mihomo {
                 TextField("/path/to/mihomo.sock", text: $store.workspace.vpn.socket)
                     .textFieldStyle(.roundedBorder).accessibilityLabel(lang.text("Local socket path"))
+                    .frame(minHeight: metrics.rowHeight)
             }
         }
     }

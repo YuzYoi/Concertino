@@ -130,8 +130,10 @@ private struct ActivityCalendar: View {
         VStack(alignment: .leading, spacing: 10) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {
-                    heading
-                    total.fixedSize()
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        heading
+                        total.fixedSize()
+                    }
                     Spacer(minLength: 0)
                     controls
                 }

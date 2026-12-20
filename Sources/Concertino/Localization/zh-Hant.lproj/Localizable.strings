@@ -900,6 +900,14 @@
 "WhatsNew.CardEdges.detail" = "專案與應用程式流量沿用外層卡片底色，以細框線區分內容。";
 "WhatsNew.UpdateRecovery.title" = "更新與復原";
 "WhatsNew.UpdateRecovery.detail" = "更新中斷時，會先等網路程序結束再嘗試還原舊版。若 TUN 輔助程式的程式碼和簽署憑證未變，會沿用原簽章。";
+"WhatsNew.ActiveProxyProfile.title" = "目前的代理設定檔";
+"WhatsNew.ActiveProxyProfile.detail" = "同時連線其他 VPN 時，「總覽」會顯示 Concertino 正在使用的代理設定檔。其他 VPN 仍可在「系統 VPN」中查看。";
+"WhatsNew.UsageRefreshIcon.title" = "重新整理訂閱用量";
+"WhatsNew.UsageRefreshIcon.detail" = "點按剩餘流量旁的重新整理圖示，進度和結果會顯示在原處，為設定檔名稱留出更多空間。";
+"WhatsNew.SettingsSpacing.title" = "設定頁面排版";
+"WhatsNew.SettingsSpacing.detail" = "四個標籤頁的群組標題、列距和分隔線已統一。視窗較矮時，列距會一併縮小。";
+"WhatsNew.ActivityLabels.title" = "活動與時長";
+"WhatsNew.ActivityLabels.detail" = "Token 總數與活動標題的文字基線對齊。「洞察」中的小時、分鐘單位和數字使用相同字級。";
 "Allow in Login Items & Extensions" = "前往「登入項目與延伸功能」允許";
 "Check Concertino in Login Items & Extensions." = "請在「登入項目與延伸功能」中檢查 Concertino。";
 "Resume proxy on this network" = "恢復此網路的系統代理";

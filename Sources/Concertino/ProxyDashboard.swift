@@ -437,19 +437,11 @@ struct NodeLatency: View {
 extension NetworkProxy.UsagePhase {
     var label: String {
         switch self {
-        case .idle, .loading: "Refresh usage"
+        case .idle: "Refresh usage"
+        case .loading: "Checking…"
         case .updated: "Refreshed"
         case .unavailable: "No usage data"
         case .failed: "Refresh failed"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .idle, .loading: "arrow.clockwise"
-        case .updated: "checkmark"
-        case .unavailable: "info.circle"
-        case .failed: "exclamationmark.triangle"
         }
     }
 }
@@ -458,30 +450,23 @@ private struct SubscriptionUsageButton: View {
     @Environment(\.appLanguage) private var lang
     let proxy: NetworkProxy
     let profileID: UUID
-    private typealias Phase = NetworkProxy.UsagePhase
 
     var body: some View {
         let phase = proxy.usagePhase(for: profileID)
-        Button { proxy.refreshUsage(profileID) } label: {
-            Label {
-                ZStack {
-                    ForEach([Phase.idle, .updated, .unavailable, .failed], id: \.self) {
-                        Text(lang.text($0.label)).hidden()
-                    }
-                    Text(lang.text(phase.label))
-                }
-                .lineLimit(1)
-            } icon: {
-                Group {
-                    if phase == .loading { ProgressView().controlSize(.mini) }
-                    else { Image(systemName: phase.symbol) }
-                }.frame(width: 14, height: 14)
+        let hint = lang.text("Refresh subscription usage without changing nodes or rules.")
+        HeaderIconButton { proxy.refreshUsage(profileID) } label: {
+            switch phase {
+            case .idle: RefreshGlyph(placement: .toolbar)
+            case .loading: ProgressView().controlSize(.mini)
+            case .updated: Image(systemName: "checkmark")
+            case .unavailable: Image(systemName: "info.circle")
+            case .failed: Image(systemName: "exclamationmark.triangle").foregroundStyle(AppPalette.amber)
             }
-            .font(.callout.weight(.medium))
         }
-        .buttonStyle(InlineActionStyle(inset: 8))
         .fixedSize()
         .disabled(proxy.locked || proxy.refreshingUsage != nil)
-        .help(lang.text("Refresh subscription usage without changing nodes or rules."))
+        .accessibilityLabel(lang.text("Refresh usage"))
+        .accessibilityValue(phase == .idle ? "" : lang.text(phase.label))
+        .help(phase == .idle ? hint : lang.text(phase.label))
     }
 }

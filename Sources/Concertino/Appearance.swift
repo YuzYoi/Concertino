@@ -44,6 +44,33 @@ extension NSWindow {
     }
 }
 
+// Apply the same vertical rhythm across tabs. These are minimums so wrapping
+// messages and the expanded color editor can still grow in the scroll view.
+struct SettingsMetrics {
+    let compact: Bool
+    var rowHeight: CGFloat { compact ? 34 : 38 }
+    var divider: some View { Hairline().padding(.vertical, compact ? 8 : 10) }
+}
+
+struct SettingsHeading<Accessory: View>: View {
+    let title: String
+    let accessory: Accessory
+
+    init(_ title: String, @ViewBuilder accessory: () -> Accessory = { EmptyView() }) {
+        self.title = title
+        self.accessory = accessory()
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(verbatim: title).font(AppTypography.sectionTitle).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            accessory
+        }
+        .frame(minHeight: 30)
+    }
+}
+
 struct SettingsView: View {
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
@@ -58,7 +85,7 @@ struct SettingsView: View {
             )
             GeometryReader { space in
                 DetailScrollView {
-                    form(compact: space.size.height < 434)
+                    form(SettingsMetrics(compact: space.size.height < 434))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.trailing, 14).padding(.vertical, 3)
                 }
@@ -70,19 +97,19 @@ struct SettingsView: View {
     }
 
     @ViewBuilder
-    private func form(compact: Bool) -> some View {
+    private func form(_ metrics: SettingsMetrics) -> some View {
         switch store.settingsTab {
-        case .general: general
-        case .layout: LayoutSettings(layout: store.layout(hasServers: hasServers), compact: compact)
-        case .sources: SourceSettings(compact: compact)
+        case .general: general(metrics)
+        case .layout: LayoutSettings(layout: store.layout(hasServers: hasServers), metrics: metrics)
+        case .sources: SourceSettings(metrics: metrics)
         case .network:
-            if let draft = store.proxySettings { ProxySettingsView(draft: draft) }
+            if let draft = store.proxySettings { ProxySettingsView(draft: draft, metrics: metrics) }
         }
     }
 
-    private var general: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(spacing: 8) {
+    private func general(_ metrics: SettingsMetrics) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Group {
                 HStack {
                     Text(lang.text("Appearance"))
                     Spacer()
@@ -127,19 +154,19 @@ struct SettingsView: View {
                     .disabled(store.installation?.status == .preparing)
                 }
             }
+            .frame(minHeight: metrics.rowHeight)
             if !store.detectedAgents.isEmpty {
-                Hairline()
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(lang.text("Colors")).font(AppTypography.sectionTitle)
-                    ForEach(ProfileAccent.Target.allCases.filter(isDisplayed), id: \.self) { target in
-                        ProfileAccentRow(target: target, accent: Binding(
-                            get: { store.profileAccent(for: target) },
-                            set: { store.setProfileAccent($0, for: target) }
-                        ), editingPalette: $editingPalette)
-                    }
+                metrics.divider
+                SettingsHeading(lang.text("Colors"))
+                ForEach(ProfileAccent.Target.allCases.filter(isDisplayed), id: \.self) { target in
+                    ProfileAccentRow(target: target, accent: Binding(
+                        get: { store.profileAccent(for: target) },
+                        set: { store.setProfileAccent($0, for: target) }
+                    ), editingPalette: $editingPalette)
+                    .frame(minHeight: metrics.rowHeight)
                 }
-                Hairline()
-                MCPSettingsSection(agents: store.detectedAgents)
+                metrics.divider
+                MCPSettingsSection(agents: store.detectedAgents, metrics: metrics)
             }
         }
     }

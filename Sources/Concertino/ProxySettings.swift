@@ -244,6 +244,7 @@ struct ProxySettingsView: View {
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
     @Bindable var draft: ProxySettingsDraft
+    let metrics: SettingsMetrics
     @ViewState private var installed: String?
     @ViewState private var checking = false
     @ViewState private var check: ReleaseCheck?
@@ -303,7 +304,7 @@ struct ProxySettingsView: View {
     }
 
     private var preferences: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 0) {
             if let error = draft.error {
                 HStack(spacing: 8) {
                     Text(lang.text(error)).font(.callout).foregroundStyle(.red)
@@ -312,8 +313,9 @@ struct ProxySettingsView: View {
                     Button(lang.text("Revert changes"), action: draft.revert)
                         .buttonStyle(TextActionStyle()).fixedSize()
                 }
+                .padding(.bottom, 8)
             }
-            VStack(alignment: .leading, spacing: 8) {
+            Group {
                 startup
                 Toggle(lang.text("Open Concertino at login"), isOn: $draft.login)
                 Toggle(lang.text("Background proxy service"), isOn: $draft.background)
@@ -324,13 +326,12 @@ struct ProxySettingsView: View {
                         .buttonStyle(TextActionStyle(color: .accentColor))
                 }
             }
+            .frame(minHeight: metrics.rowHeight)
             .toggleStyle(AppSwitchStyle(labeled: true))
-            Hairline()
-            VStack(alignment: .leading, spacing: 8) {
-                comparisonSite
-                ports
-                updates
-            }
+            metrics.divider
+            comparisonSite.frame(minHeight: metrics.rowHeight)
+            ports
+            updates
         }
     }
 
@@ -346,7 +347,6 @@ struct ProxySettingsView: View {
                 }.pickerStyle(.inline).labelsHidden()
             }
         }
-        .frame(minHeight: 30)
         .help(lang.text(proxy.canSelectComparisonSite
             ? "Compare nodes on this site and a second reference site."
             : "Wait for the comparison to finish and turn off auto-switch to change sites."))
@@ -367,7 +367,6 @@ struct ProxySettingsView: View {
             }
         }
         .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: 25))
-        .frame(minHeight: 30)
         .disabled(proxy.tunEnabled || proxy.locked || draft.edited)
         .help(lang.text(proxy.tunEnabled ? "Turn off TUN before changing its service." :
             "Administrator approval lets you switch TUN manually. TUN stays off at launch."))
@@ -386,7 +385,7 @@ struct ProxySettingsView: View {
                 }.pickerStyle(.inline).labelsHidden()
             }
             .help(lang.text("Enable the system proxy first. Turning it off also cancels automatic resumption."))
-        }.frame(minHeight: 30)
+        }
     }
 
     @ViewBuilder
@@ -413,14 +412,14 @@ struct ProxySettingsView: View {
                         .help(lang.text("Additional local port"))
                 }
             }
-        }.frame(minHeight: 30)
+        }.frame(minHeight: metrics.rowHeight)
         if draft.editablePorts, proxy.library.additionalPort != nil {
             HStack {
                 Text(lang.text("Additional local port"))
                 Spacer()
                 TextField(lang.text("None"), text: $draft.additional).frame(width: 78).textFieldStyle(.roundedBorder)
                     .accessibilityLabel(lang.text("Additional local port"))
-            }.frame(minHeight: 30)
+            }.frame(minHeight: metrics.rowHeight)
         } else if proxy.running, let extra = proxy.library.additionalPort, proxy.listeningCompatibilityPort == nil {
             Text(lang.text("Port %@ is in use.", String(extra))).font(.caption).foregroundStyle(.orange)
         }
@@ -457,6 +456,7 @@ struct ProxySettingsView: View {
                     coreActions
                 }
             }
+            .frame(minHeight: metrics.rowHeight)
             if let releaseMessage {
                 Text(verbatim: releaseMessage).font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

@@ -900,6 +900,14 @@
 "WhatsNew.CardEdges.detail" = "プロジェクトとアプリの通信量は、外側のカードと背景色をそろえ、細い枠線で区切りました。";
 "WhatsNew.UpdateRecovery.title" = "アップデートと復旧";
 "WhatsNew.UpdateRecovery.detail" = "更新に失敗した場合、通信プロセスの終了を待ってから旧版の復旧を試みます。TUN ヘルパーのコードと証明書が同じなら、既存の署名を使います。";
+"WhatsNew.ActiveProxyProfile.title" = "使用中のプロキシ";
+"WhatsNew.ActiveProxyProfile.detail" = "別の VPN にも接続しているときは、「概要」に Concertino で使用中のプロファイルが表示されます。ほかの VPN は「システム VPN」で確認できます。";
+"WhatsNew.UsageRefreshIcon.title" = "使用量の更新";
+"WhatsNew.UsageRefreshIcon.detail" = "残量の横にある更新アイコンをクリックすると、同じ位置に進行状況と結果が表示されます。プロファイル名の表示幅も広がりました。";
+"WhatsNew.SettingsSpacing.title" = "設定画面の統一";
+"WhatsNew.SettingsSpacing.detail" = "4 つのタブで見出し、行間、区切り線をそろえました。ウインドウが低いときは行間が狭くなります。";
+"WhatsNew.ActivityLabels.title" = "アクティビティと利用時間";
+"WhatsNew.ActivityLabels.detail" = "トークンの合計を見出しにそろえました。「インサイト」では時間と分の単位を数字と同じ大きさで表示します。";
 "Allow in Login Items & Extensions" = "「ログイン項目と機能拡張」で許可";
 "Check Concertino in Login Items & Extensions." = "「ログイン項目と機能拡張」で Concertino を確認してください。";
 "Resume proxy on this network" = "このネットワークでプロキシを復元";

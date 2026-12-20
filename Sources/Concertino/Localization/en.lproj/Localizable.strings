@@ -900,6 +900,14 @@
 "WhatsNew.CardEdges.detail" = "Projects and app traffic use fine borders on the same background as the surrounding card.";
 "WhatsNew.UpdateRecovery.title" = "Safer app updates";
 "WhatsNew.UpdateRecovery.detail" = "If an update fails, Concertino waits for network processes to exit before recovery. An unchanged TUN helper keeps its signature when the certificate matches.";
+"WhatsNew.ActiveProxyProfile.title" = "Active proxy profile";
+"WhatsNew.ActiveProxyProfile.detail" = "When another VPN is connected, Overview shows the profile handling traffic in Concertino. The other VPN is listed under System VPN.";
+"WhatsNew.UsageRefreshIcon.title" = "Refresh subscription usage";
+"WhatsNew.UsageRefreshIcon.detail" = "Use the refresh icon next to the balance. Progress and results appear in the same spot, leaving more room for the profile name.";
+"WhatsNew.SettingsSpacing.title" = "Consistent settings";
+"WhatsNew.SettingsSpacing.detail" = "All four tabs use the same heading style and row spacing. Rows fit more closely together in shorter windows.";
+"WhatsNew.ActivityLabels.title" = "Activity and time";
+"WhatsNew.ActivityLabels.detail" = "Token totals line up with the activity heading. Hours and minutes use the same type size as the numbers in Insights.";
 "Allow in Login Items & Extensions" = "Allow in Login Items & Extensions";
 "Check Concertino in Login Items & Extensions." = "Check Concertino in Login Items & Extensions.";
 "Resume proxy on this network" = "Resume proxy on this network";

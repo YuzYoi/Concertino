@@ -192,15 +192,9 @@ private struct TimeDetails: View {
     }
 
     private func metric(_ title: String, _ seconds: TimeInterval) -> some View {
-        var label = lang.compactDuration(seconds)
-        // Keep unit names on the same baseline and in the same face as the
-        // digits. A small size difference keeps longer localized units legible.
-        for (part, range) in label.runs[\.measurement] where part == .unit {
-            label[range].font = AppTypography.total(20)
-        }
-        return VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 5) {
             Text(lang.text(title)).font(.subheadline).foregroundStyle(.secondary)
-            Text(label)
+            Text(lang.compactDuration(seconds))
                 .font(AppTypography.total(24))
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.78)
                 .accessibilityLabel(lang.duration(seconds))

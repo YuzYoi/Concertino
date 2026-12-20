@@ -51,7 +51,8 @@ struct ProfileAccentRow: View {
                         Image(systemName: UsageOverview.symbol).font(.system(size: 14))
                     }
                 }
-                .frame(width: 16, height: 16)
+                .frame(width: 18, height: 16)
+                .padding(.trailing, 3)
                 .accessibilityHidden(true)
                 Text(verbatim: title).font(.body).lineLimit(1).minimumScaleFactor(0.95)
                 Spacer(minLength: 4)
