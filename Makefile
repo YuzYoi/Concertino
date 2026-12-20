@@ -59,7 +59,7 @@ unexport CONCERTINO_SIGNED_APP
 endif
 ci: override APP := .build/ci/Concertino.app
 ci: test test-workflow
-	bash Tests/BundleChecks.sh "$(APP)"
+	bash Tests/BundleChecks.sh "$(APP)" .build/PackageApp
 
 test-app-state: $(APP_CHECK_DIR)/ConcertinoAppChecks
 	cp -R Sources/Concertino/Marks Sources/Concertino/Localization/*.lproj $(APP_CHECK_DIR)/

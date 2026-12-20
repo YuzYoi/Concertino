@@ -30,3 +30,20 @@ done
 for locale in Sources/Concertino/Localization/*.lproj; do
     diff -r "$locale" "$resources/${locale##*/}"
 done
+
+# Decline signing in a disposable directory. An empty identity fails before
+# any private key is requested and follows the same error path as cancellation.
+if [[ $# -gt 1 ]]; then
+    scratch=$(mktemp -d "${TMPDIR:-/tmp}/concertino-package.XXXXXXXX")
+    trap 'unlink "$scratch/log"; unlink "$scratch/Concertino.app/marker"; rmdir "$scratch/Concertino.app" "$scratch"' EXIT
+    mkdir "$scratch/Concertino.app"
+    printf 'original' > "$scratch/Concertino.app/marker"
+    status=0
+    CONCERTINO_SIGN_IDENTITY='' "$2" "$app/Contents/MacOS/Concertino" "$info" \
+        "$scratch/Concertino.app" "$app/Contents/Helpers/ConcertinoTUN" >"$scratch/log" 2>&1 || status=$?
+    test "$status" -eq 1
+    grep -q 'Signing or verification did not complete' "$scratch/log"
+    test "$(cat "$scratch/Concertino.app/marker")" = original
+    test -z "$(find "$scratch" -name '.package-*' -print -quit)"
+    echo "Signing failure left the original app intact and cleared staging."
+fi

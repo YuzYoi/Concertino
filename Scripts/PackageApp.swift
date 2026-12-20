@@ -79,7 +79,25 @@ import Security
         }
         try chunk("icns", all).write(to: destination)
     }
-    static func main() throws {
+    static func main() {
+        guard CommandLine.arguments.count == 5 else {
+            FileHandle.standardError.write(Data("Usage: PackageApp executable Info.plist output.app helper\n".utf8))
+            exit(EX_USAGE)
+        }
+        do {
+            try package()
+        } catch {
+            // Cancelling Keychain access makes codesign exit unsuccessfully.
+            // Unwind the staging directory before returning a normal failure.
+            let reason = (error as? CocoaError)?.code == .executableNotLoadable
+                ? "Signing or verification did not complete. The existing app was left unchanged."
+                : "Could not package Concertino. \(error.localizedDescription)"
+            FileHandle.standardError.write(Data((reason + "\n").utf8))
+            exit(EXIT_FAILURE)
+        }
+    }
+
+    private static func package() throws {
         let args = CommandLine.arguments, fm = FileManager.default
         let output = URL(fileURLWithPath: args[3]), parent = output.deletingLastPathComponent()
         let temporary = parent.appendingPathComponent(".package-" + UUID().uuidString)
