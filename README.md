@@ -41,6 +41,10 @@ Compare projects, sessions, and models to find where your tokens went. Each agen
 
 Browse both agents’ chats by folder or open **Standalone** for sessions outside a project. Filter by agent or archive status and link related conversations. Press **⌘F** to search by title or session ID, or **⌘L** to open a session link.
 
+Press **⌘⇧F** to search the text of local questions and replies, including filenames and paths mentioned in them. Narrow results by project, assistant, author or date. Select a result to see the original message in context. Date filters exclude messages without timestamps. Search reads enabled sources on demand and keeps a limited cache in memory.
+
+Right-click a message in a project to save a decision, a fix or a next step. Open the project bookmark to review suggestions, edit notes or mark a decision as superseded. Saved notes stay on this Mac until you delete them. Choose which assistants can use each note in a draft, then select the notes to include when you prepare a handoff.
+
 ### Insights
 
 **Statistics** compares foreground time for ChatGPT (including Codex), Antigravity, Muse and Gemini on this Mac. Choose 5 hours, 7 days or 30 days. Select a bar to see each app’s time, share and switches. The **Time** card on Overview opens Statistics. In **Settings → Layout → Insights**, choose **Sidebar** and **Overview (Time)** independently. The Overview option appears when you track at least one app.
@@ -53,6 +57,8 @@ For Muse and Gemini, Concertino only counts foreground time and switches. It nev
 
 **Weekly review** groups completed work by project. Select an outcome to open its source conversation. Concertino prefers the assistant’s own summary, removes repeated results and filters out plans, progress messages and routine test receipts.
 
+Open **Sources and changes** beside an outcome to see its question and reply when available, plus independent reviews from the same conversation. A summary links to the whole session. For a local Git project, enter a commit hash and inspect the changes before linking that commit to the outcome. Concertino checks only the selected repository on demand.
+
 Use **Copy weekly review** to copy the filtered results as Markdown, including collapsed items. Only the project name appears in each heading. Choose **Copy with session links** from the adjacent menu to include links back to Concertino.
 
 With Concertino MCP and its prompt hook configured, either assistant can use `record_work_summary` to save a topic and one sentence of progress or completed work for its own session. Concertino keeps these records on this Mac and trims each agent’s history to the most recent seven calendar days and 1,024 entries on its next write. It extracts other excerpts locally from enabled sources when you open Timeline or Weekly review.
@@ -60,6 +66,8 @@ With Concertino MCP and its prompt hook configured, either assistant can use `re
 ### Handoffs
 
 In a connected project, either agent can ask the other to review a change or run tests. The reviewer can start a new chat or continue a linked one. The original agent can read the reply and compare findings.
+
+Choose **Plan a handoff** in a project conversation for a recommendation based on the task, linked conversations, recent handoffs and fresh quota readings. A dash means the quota is unknown. Review the draft, copy it and paste it into the original conversation when ready. Preparing a draft never sends a request.
 
 Enable **Auto** for a connected project to let either agent suggest a review for regressions, conflicting tests or changes to permissions, data integrity or sync. Approve or skip each suggestion in the original chat. Approved proposals appear as **Auto** in the expanded handoff list. You can also request a review directly.
 

@@ -5,6 +5,7 @@ struct ProjectMemoryRequest: Identifiable {
     let id = UUID()
     let path: String
     var note: ProjectNote?
+    var shortened = false
 }
 
 @MainActor final class NotebookModel: ObservableObject {
@@ -53,10 +54,12 @@ struct ProjectMemoryPanel: View {
     @ViewState private var suggestions: [WorkSummary] = []
     private let path: String
     private let seeded: Bool
+    private let shortened: Bool
 
     init(_ request: ProjectMemoryRequest) {
         path = request.path
         seeded = request.note != nil
+        shortened = request.shortened
         _draft = ViewState(initialValue: request.note)
     }
 
@@ -116,9 +119,10 @@ struct ProjectMemoryPanel: View {
     private func list(_ book: ProjectNotebook) -> some View {
         let items = book.visible(to: store.workspace.enabledAgents, includeReplaced: history)
         let ids = sources
-        let proposals = suggestions.filter { summary in
-            ids.contains(summary.sessionID) && !items.contains { $0.sessionID == summary.sessionID && $0.text == summary.summary }
-        }
+        let saved = Dictionary(grouping: book.notes, by: \.sessionID).mapValues { Set($0.map(\.text)) }
+        let proposals = suggestions.lazy.filter { summary in
+            ids.contains(summary.sessionID) && saved[summary.sessionID]?.contains(summary.summary) != true
+        }.prefix(3)
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(lang.text("Saved on this Mac")).font(AppTypography.sectionTitle)
@@ -139,7 +143,7 @@ struct ProjectMemoryPanel: View {
                     }
                     if !proposals.isEmpty {
                         Text(lang.text("Suggested from assistant summaries")).font(AppTypography.sectionTitle)
-                        ForEach(Array(proposals.prefix(3).enumerated()), id: \.offset) { _, summary in
+                        ForEach(Array(proposals.enumerated()), id: \.offset) { _, summary in
                             if let session = store.sessionsByID[summary.sessionID] {
                                 HStack(spacing: 10) {
                                     Text(verbatim: summary.summary).lineLimit(3)
@@ -171,7 +175,11 @@ struct ProjectMemoryPanel: View {
                 } else { Text(lang.text("Source unavailable")).foregroundStyle(.secondary) }
                 HeaderIconMenu {
                     if item.replacedBy == nil {
-                        Button(lang.text("Edit")) { draft = item }
+                        Button(lang.text("Edit")) {
+                            var editable = item
+                            editable.recipients.formIntersection(store.detectedAgents)
+                            draft = editable
+                        }
                     }
                     Button(lang.text("Delete"), role: .destructive) { removing = item }
                 } label: { Image(systemName: "ellipsis") }
@@ -187,6 +195,10 @@ struct ProjectMemoryPanel: View {
         return VStack(alignment: .leading, spacing: 12) {
             SettingsModePicker(selection: binding.kind, modes: ProjectNote.Kind.allCases,
                                label: lang.text("Note type"), symbol: nil, title: { lang.text($0.rawValue) })
+            if shortened {
+                Text(lang.text("The draft starts with the first 800 characters."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             TextEditor(text: binding.text)
                 .font(.body).scrollContentBackground(.hidden).padding(7)
                 .overlay { RoundedRectangle(cornerRadius: 10).stroke(Surface.rule) }
@@ -202,7 +214,8 @@ struct ProjectMemoryPanel: View {
                     }
                 }
                 Spacer()
-                Text(verbatim: "\(note.text.count) / 800").font(.caption).foregroundStyle(.secondary)
+                Text(verbatim: "\(note.text.count) / 800").font(.caption).fixedSize()
+                    .foregroundStyle(note.text.count > 800 ? Color.red : .secondary)
             }
             HStack(spacing: 14) {
                 Text(lang.text("Offer in drafts for")).foregroundStyle(.secondary)

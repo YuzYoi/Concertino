@@ -56,6 +56,8 @@ func expect(_ condition: Bool, _ message: String) throws {
             try await VPSTrafficChecks.changedAlias()
             print("Passed: SSH alias changes invalidate previously matched VPS application routes")
             try InsightChecks.run()
+            try await ProjectToolsChecks.run()
+            print("Passed: message provenance, local Git evidence, quota freshness and handoff decisions")
             print("Passed: session timeline, path grouping, DST, source isolation, partial weeks and drill-down")
             try await RouteChecks.run()
             print("Passed: read-only comparisons, opt-in switching, verification, rollback and transfer advice")

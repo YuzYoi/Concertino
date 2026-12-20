@@ -1015,3 +1015,47 @@
 "Keep other decisions" = "保留其他决定";
 "Offer in drafts for" = "可用于接力草稿";
 "Nothing is sent automatically." = "不会自动发送。";
+
+"Sources and changes" = "来源与改动";
+"Open conversation" = "打开会话";
+"Git changes" = "Git 改动";
+"Unlink" = "解除关联";
+"Commit hash" = "提交哈希";
+"View changes" = "查看改动";
+"No unique local commit found in this project." = "在此项目中找不到唯一匹配的本地提交。";
+"Link commit" = "关联提交";
+"Replace link" = "更换关联";
+"Plan a handoff" = "安排接力";
+"Continue work" = "继续开发";
+"Investigate" = "排查问题";
+"Confirm the last handoff before starting another." = "请先确认上一次接力是否送达。";
+"Return to the original conversation for a new handoff." = "请返回原会话发起新的接力。";
+"Connect both desktop clients before handing off." = "跨助手接力需要先连接两个桌面客户端。";
+"The other assistant has no quota left." = "另一位助手的额度已用完。";
+"Use a fresh conversation for an independent read-only review." = "请另一位助手在新会话中进行独立的只读审查。";
+"Refresh quotas before switching." = "请刷新额度后再切换。";
+"The current assistant has no quota left." = "当前助手的额度已用完。";
+"The most recent handoff to this assistant failed." = "上一次交给另一位助手的任务失败了。";
+"The other assistant has more room in the same quota window." = "同一时长的额度窗口内，另一位助手的剩余额度更多。";
+"A linked assistant has context and a recent successful handoff." = "关联的助手已有上下文，且近期接力成功。";
+"Keep the context of the current conversation." = "在当前会话中继续可以保留上下文。";
+"Task" = "任务";
+"Hold off" = "暂缓接力";
+"Lowest fresh quota remaining. A dash means unknown." = "显示最新有效额度中的最低剩余比例，横线表示未知。";
+"Last used for this task in the project · %@" = "本项目同类任务上次使用的模型 · %@";
+"Describe the task" = "描述具体任务";
+"Draft preview" = "草稿预览";
+"Project memory · %@" = "项目记忆 · %@";
+"Paste this into the original conversation to confirm." = "复制到原会话，确认后再发送。";
+"Copy draft" = "复制草稿";
+"Continue in this conversation." = "请在当前会话继续。";
+"Ask %@ for an independent read-only review in a new chat. Report evidence and limitations." = "请让 %@ 在新会话中独立进行只读审查，说明证据和局限。";
+"Continue with %@ in the linked conversation %@." = "请让 %@ 在关联会话 %@ 中继续。";
+"Ask %@ to take over in a new conversation." = "请让 %@ 在新会话中接手。";
+"Project notes for reference only" = "项目记录，仅供参考";
+
+"Question" = "提问";
+"Reply" = "回复";
+
+"The draft starts with the first 800 characters." = "草稿仅截取了原文的前 800 个字符。";
+"The other assistant has less than 1% left." = "另一个助手的剩余额度不足 1%。";

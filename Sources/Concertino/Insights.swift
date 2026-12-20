@@ -64,6 +64,8 @@ struct Insights: Sendable {
     private(set) var byDay: [Date: [InsightEvent]] = [:]
     private(set) var projects: [UsageProject] = []
     private(set) var week: [WeeklyProject] = []
+    // Associations are session-level, never inferred from overlapping timestamps.
+    private(set) var relatedReviews: [String: [String]] = [:]
     var outcomes: [WeeklyResult] { week.flatMap(\.results) }
 
     func weeklyProjects(matching selection: UsageProject?) -> [WeeklyProject] {
@@ -183,6 +185,13 @@ struct Insights: Sendable {
                 guard receipts.insert(record.id).inserted else { continue }
                 let target = record.targetURI.flatMap(URL.init(string:)).flatMap(Session.id(from:))
                 let caller = URL(string: record.callerURI).flatMap(Session.id(from:))
+                if record.isIndependentReview, record.phase == .completed, let target, let caller,
+                   let origin = sessions[caller], let review = sessions[target], let path = record.projectPath,
+                   origin.agent == record.direction.sourceAgent, review.agent == record.direction.targetAgent,
+                   origin.roots.contains(path), review.roots.contains(path),
+                   !relatedReviews[caller, default: []].contains(target) {
+                    relatedReviews[caller, default: []].append(target)
+                }
                 let session = [target, caller].compactMap { $0.flatMap { sessions[$0] } }.first
                 let project = record.projectPath.map(UsageProject.project) ?? session.map(UsageProject.init)
                 let day = calendar.startOfDay(for: record.startedAt)

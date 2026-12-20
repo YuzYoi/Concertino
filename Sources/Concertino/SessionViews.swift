@@ -492,6 +492,7 @@ struct SessionDetail: View {
     }
     @ViewState private var highlight: (id: Int, text: String, terms: [String])?
     @ViewState private var choosing = false
+    @ViewState private var planningHandoff = false
     @ViewState private var headingVisit = 0
 
     init(session: Session, splitRoute: Route? = nil) {
@@ -539,6 +540,11 @@ struct SessionDetail: View {
                         HStack {
                             Label(lang.text("Linked sessions"), systemImage: "link").font(AppTypography.sectionTitle)
                             Spacer()
+                            if memoryPath != nil && session.canLink {
+                                HeaderIconButton { planningHandoff = true } label: {
+                                    Image(systemName: "arrow.left.arrow.right")
+                                }.help(lang.text("Plan a handoff")).accessibilityLabel(lang.text("Plan a handoff"))
+                            }
                             if hasCandidates {
                                 Button(lang.text("Link")) { choosing = true }
                                     .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).font(.callout)
@@ -581,7 +587,7 @@ struct SessionDetail: View {
             HStack {
                 Text(lang.text("Conversation")).font(AppTypography.sectionTitle)
                 Spacer()
-                if let path = memoryPath {
+                if splitRoute == nil, let path = memoryPath {
                     HeaderIconButton { store.memoryRequest = ProjectMemoryRequest(path: path) } label: {
                         Image(systemName: "bookmark")
                     }.help(lang.text("Project memory")).accessibilityLabel(lang.text("Project memory"))
@@ -625,7 +631,7 @@ struct SessionDetail: View {
             if let path = memoryPath {
                 Button(lang.text("Save to project memory")) {
                     let note = ProjectNote(session: session, message: message, text: String(message.text.prefix(800)), kind: .decision)
-                    store.memoryRequest = ProjectMemoryRequest(path: path, note: note)
+                    store.memoryRequest = ProjectMemoryRequest(path: path, note: note, shortened: message.text.utf8.count > note.text.utf8.count)
                 }
             }
             Button(lang.text("Copy message")) { store.copy(message.text, feedback: "Copied") }
@@ -724,6 +730,11 @@ struct SessionDetail: View {
         // reusing the old preview's estimates when more history is revealed.
         .id(transcript.pinnedID)
         .sheet(isPresented: $choosing) { PairPicker(session: session) }
+        .sheet(isPresented: $planningHandoff) {
+            if let path = memoryPath {
+                HandoffAdvisor(path: path, session: session).environmentObject(store).environment(\.appLanguage, lang)
+            }
+        }
         // Validate on navigation and each scan. A retry after a failed read always goes to disk.
         .task(id: ReadRequest(refreshed: store.library.refreshed, retryCount: retryCount, visit: store.messageVisitID)) {
             let generation = store.sourceGeneration

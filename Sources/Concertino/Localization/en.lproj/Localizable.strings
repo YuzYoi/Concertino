@@ -1015,3 +1015,47 @@
 "Keep other decisions" = "Keep other decisions";
 "Offer in drafts for" = "Offer in drafts for";
 "Nothing is sent automatically." = "Nothing is sent automatically.";
+
+"Sources and changes" = "Sources and changes";
+"Open conversation" = "Open conversation";
+"Git changes" = "Git changes";
+"Unlink" = "Unlink";
+"Commit hash" = "Commit hash";
+"View changes" = "View changes";
+"No unique local commit found in this project." = "No unique local commit found in this project.";
+"Link commit" = "Link commit";
+"Replace link" = "Replace link";
+"Plan a handoff" = "Plan a handoff";
+"Continue work" = "Continue work";
+"Investigate" = "Investigate";
+"Confirm the last handoff before starting another." = "Confirm the last handoff before starting another.";
+"Return to the original conversation for a new handoff." = "Return to the original conversation for a new handoff.";
+"Connect both desktop clients before handing off." = "Connect both desktop clients before handing off.";
+"The other assistant has no quota left." = "The other assistant has no quota left.";
+"Use a fresh conversation for an independent read-only review." = "Use a fresh conversation for an independent read-only review.";
+"Refresh quotas before switching." = "Refresh quotas before switching.";
+"The current assistant has no quota left." = "The current assistant has no quota left.";
+"The most recent handoff to this assistant failed." = "The most recent handoff to this assistant failed.";
+"The other assistant has more room in the same quota window." = "The other assistant has more room in the same quota window.";
+"A linked assistant has context and a recent successful handoff." = "A linked assistant has context and a recent successful handoff.";
+"Keep the context of the current conversation." = "Keep the context of the current conversation.";
+"Task" = "Task";
+"Hold off" = "Hold off";
+"Lowest fresh quota remaining. A dash means unknown." = "Lowest fresh quota remaining. A dash means unknown.";
+"Last used for this task in the project · %@" = "Last used for this task in the project · %@";
+"Describe the task" = "Describe the task";
+"Draft preview" = "Draft preview";
+"Project memory · %@" = "Project memory · %@";
+"Paste this into the original conversation to confirm." = "Paste this into the original conversation to confirm.";
+"Copy draft" = "Copy draft";
+"Continue in this conversation." = "Continue in this conversation.";
+"Ask %@ for an independent read-only review in a new chat. Report evidence and limitations." = "Ask %@ for an independent read-only review in a new chat. Report evidence and limitations.";
+"Continue with %@ in the linked conversation %@." = "Continue with %@ in the linked conversation %@.";
+"Ask %@ to take over in a new conversation." = "Ask %@ to take over in a new conversation.";
+"Project notes for reference only" = "Project notes for reference only";
+
+"Question" = "Question";
+"Reply" = "Reply";
+
+"The draft starts with the first 800 characters." = "The draft starts with the first 800 characters.";
+"The other assistant has less than 1% left." = "The other assistant has less than 1% left.";

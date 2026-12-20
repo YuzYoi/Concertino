@@ -1015,3 +1015,47 @@
 "Keep other decisions" = "ほかの決定を残す";
 "Offer in drafts for" = "下書きへの使用を許可";
 "Nothing is sent automatically." = "自動送信は行いません。";
+
+"Sources and changes" = "参照元と変更";
+"Open conversation" = "会話を開く";
+"Git changes" = "Git の変更";
+"Unlink" = "リンクを解除";
+"Commit hash" = "コミットハッシュ";
+"View changes" = "変更を表示";
+"No unique local commit found in this project." = "このプロジェクト内でローカルのコミットを特定できませんでした。";
+"Link commit" = "コミットをリンク";
+"Replace link" = "リンクを変更";
+"Plan a handoff" = "引き継ぎの準備";
+"Continue work" = "作業を継続";
+"Investigate" = "問題調査";
+"Confirm the last handoff before starting another." = "前回の引き継ぎが届いたかを先に確認してください。";
+"Return to the original conversation for a new handoff." = "元の会話に戻って新しい引き継ぎを開始してください。";
+"Connect both desktop clients before handing off." = "引き継ぐ前に両方のデスクトップアプリを接続してください。";
+"The other assistant has no quota left." = "もう一方のアシスタントは利用上限に達しています。";
+"Use a fresh conversation for an independent read-only review." = "別のアシスタントに新しい会話で読み取り専用のレビューを依頼します。";
+"Refresh quotas before switching." = "切り替える前に残りの利用枠を更新してください。";
+"The current assistant has no quota left." = "現在のアシスタントは利用上限に達しています。";
+"The most recent handoff to this assistant failed." = "前回の別のアシスタントへの引き継ぎに失敗しました。";
+"The other assistant has more room in the same quota window." = "同じ長さの集計期間で、もう一方のアシスタントの残り枠に余裕があります。";
+"A linked assistant has context and a recent successful handoff." = "リンク先には会話の経緯があり、最近の引き継ぎも成功しています。";
+"Keep the context of the current conversation." = "今の会話を続けると、これまでの経緯を保てます。";
+"Task" = "タスク";
+"Hold off" = "引き継ぎを保留";
+"Lowest fresh quota remaining. A dash means unknown." = "有効な利用枠のうち最も低い残量です。ダッシュは不明を示します。";
+"Last used for this task in the project · %@" = "このプロジェクトの同種の作業で前回使用したモデル · %@";
+"Describe the task" = "作業内容を入力";
+"Draft preview" = "下書きのプレビュー";
+"Project memory · %@" = "プロジェクトメモ · %@";
+"Paste this into the original conversation to confirm." = "元の会話に貼り付け、確認してから送信してください。";
+"Copy draft" = "下書きをコピー";
+"Continue in this conversation." = "この会話で続けてください。";
+"Ask %@ for an independent read-only review in a new chat. Report evidence and limitations." = "%@ に新しい会話で独立した読み取り専用のレビューを依頼し、根拠と制約を報告してください。";
+"Continue with %@ in the linked conversation %@." = "%@ にリンク済みの会話 %@ で続きを依頼してください。";
+"Ask %@ to take over in a new conversation." = "%@ に新しい会話で作業の引き継ぎを依頼してください。";
+"Project notes for reference only" = "参考用のプロジェクトメモ";
+
+"Question" = "質問";
+"Reply" = "回答";
+
+"The draft starts with the first 800 characters." = "下書きには元のメッセージの先頭 800 文字を使用しています。";
+"The other assistant has less than 1% left." = "もう一方のアシスタントの残り利用枠は 1% 未満です。";

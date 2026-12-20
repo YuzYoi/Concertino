@@ -6,6 +6,7 @@ struct WeeklyReview: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
     @ViewState private var expanded = Set<UsageProject>()
+    @ViewState private var selected: WeeklyResult?
     let data: Insights
 
     var body: some View {
@@ -20,7 +21,11 @@ struct WeeklyReview: View {
                     header(group.project)
                     let showAll = expanded.contains(group.project)
                     ForEach(group.results.prefix(showAll ? group.results.count : 3)) { result in
-                        outcome(result)
+                        HStack(alignment: .top, spacing: 8) {
+                            outcome(result)
+                            HeaderIconButton { selected = result } label: { Image(systemName: "list.bullet.clipboard") }
+                                .help(lang.text("Sources and changes")).accessibilityLabel(lang.text("Sources and changes"))
+                        }
                     }
                     if group.results.count > 3 {
                         Button {
@@ -36,6 +41,10 @@ struct WeeklyReview: View {
                     }
                 }
             }.onChange(of: store.insightProject) { _, _ in expanded.removeAll() }
+            .sheet(item: $selected) { result in
+                WeeklySourcesPanel(result: result, reviews: data.relatedReviews[result.reply.sessionID] ?? [])
+                    .environmentObject(store).environment(\.appLanguage, lang)
+            }
         }
     }
 
