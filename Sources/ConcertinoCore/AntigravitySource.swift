@@ -438,13 +438,15 @@ enum AntigravitySource {
         var endedInputs: Set<Int> = []
     }
 
-    static func transcript(in session: Session, checkTermination: Bool = false) throws -> Transcript {
+    static func transcript(in session: Session, checkTermination: Bool = false, forSearch: Bool = false) throws -> Transcript {
         let db = try ReadDatabase(session.sourceFile)
         var transcript = Transcript()
         var currentInput: Int?
-        let columns = checkTermination ? try db.columns("steps") : []
+        let columns = checkTermination || forSearch ? try db.columns("steps") : []
         let statusColumns = columns.isSuperset(of: ["step_type", "status"]) ? "step_type, status" : "0, 0"
-        try db.rows("SELECT idx, step_payload, \(statusColumns) FROM steps ORDER BY idx") { r in
+        let metadata = forSearch && columns.contains("metadata") ? ", metadata" : ""
+        try db.rows("SELECT idx, step_payload, \(statusColumns)\(metadata) FROM steps ORDER BY idx") { r in
+            if forSearch { try Task.checkCancellation() }
             let id = Int(r.number(0))
             let step = WireMessage(r.bytes(1))
             let input = step.message(19), response = step.message(20), systemMessage = step.message(114)
@@ -483,7 +485,14 @@ enum AntigravitySource {
                 isUser = true
                 transcript.sidecarInputs.insert(id)
             } else { return }
-            if let text, !text.isEmpty { transcript.messages.append(Message(id: id, isUser: isUser, text: text)) }
+            if let text, !text.isEmpty {
+                var message = Message(id: id, isUser: isUser, text: text)
+                if !metadata.isEmpty {
+                    let meta = WireMessage(r.bytes(4))
+                    message.timestamp = meta.message(8)?.timestamp ?? meta.message(7)?.timestamp ?? meta.message(1)?.timestamp
+                }
+                transcript.messages.append(message)
+            }
         }
         return transcript
     }

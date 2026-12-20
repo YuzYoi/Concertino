@@ -101,6 +101,11 @@ final class AppStore: ObservableObject {
     @Published private(set) var lastWorkSummary = Date.distantPast
     var insightsAsOf: Date { max(library.refreshed, lastWorkSummary) }
     var pendingInsightReply: SessionReply?
+    private(set) var messageIndex = MessageIndex()
+    @Published var messageSearch: MessageSearchRequest?
+    @Published var memoryRequest: ProjectMemoryRequest?
+    @Published private(set) var messageVisitID = 0
+    var pendingMessage: (address: MessageAddress, terms: [String])?
     @Published var sessionFilters: [Route: SessionFilter] = [:]
     @Published var sessionSearches: [Route: String] = [:]
     @Published var selectedSessions: [Route: String] = [:]
@@ -327,6 +332,10 @@ final class AppStore: ObservableObject {
         insightFilter = .all
         insightDay = nil
         pendingInsightReply = nil
+        pendingMessage = nil
+        messageSearch = nil
+        memoryRequest = nil
+        messageIndex = MessageIndex()
         historyReader = SessionHistory()
         quotaTrends = QuotaTrends()
         activityTasks.values.forEach { $0.cancel() }
@@ -735,6 +744,7 @@ final class AppStore: ObservableObject {
 
     private func setRoute(_ new: Route?, recordHistory: Bool = false) {
         pendingInsightReply = nil
+        pendingMessage = nil
         pendingID = nil
         navigationDirection = .lateral
         if recordHistory, let current = route, current != new {
@@ -822,6 +832,7 @@ final class AppStore: ObservableObject {
 
     func show(_ session: Session, fromProfile: Bool = false) {
         pendingInsightReply = nil
+        pendingMessage = nil
         pendingID = nil
         if trail.isEmpty {
             profileSessionID = fromProfile ? session.id : nil
@@ -841,6 +852,7 @@ final class AppStore: ObservableObject {
     }
     func back() {
         if productPage != nil { closeProductPage(); return }
+        pendingMessage = nil
         navigationDirection = .back
         pendingID = nil
         if !trail.isEmpty {
@@ -1056,6 +1068,15 @@ final class AppStore: ObservableObject {
             reloadLibrary()
         }
     }
+    func openMessage(_ address: MessageAddress, terms: [String] = []) {
+        navigate { store in
+            guard store.sessionsByID[address.sessionID] != nil else { store.alert = Self.missingSession; return }
+            store.showInLibrary(address.sessionID, rememberRoute: true, reply: nil)
+            store.pendingMessage = (address, terms)
+            store.messageVisitID &+= 1
+        }
+    }
+
     func openSearchResult(_ session: Session) {
         navigate { store in
             if !store.trail.isEmpty {

@@ -319,6 +319,7 @@ public struct Message: Identifiable, Sendable {
     public let id: Int
     public let isUser: Bool
     public let text: String
+    public internal(set) var timestamp: Date? = nil
 }
 
 /// Project registrations are names supplied by the two clients. A background

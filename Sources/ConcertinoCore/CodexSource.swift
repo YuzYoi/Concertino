@@ -536,12 +536,14 @@ enum CodexSource {
         return found
     }
 
-    static func transcript(in session: Session, turn: String?, answer: String?) throws -> (messages: [Message], reply: Message?) {
+    static func transcript(in session: Session, turn: String?, answer: String?, forSearch: Bool = false) throws -> (messages: [Message], reply: Message?) {
+        let clock = forSearch ? TimestampReader() : nil
         var active: String?
         var reply: Message?
         var messages: [Message] = []
         var lastWasItem: Bool?
         try readLines(session.sourceFile) { line in
+            if forSearch && Task.isCancelled { return false }
             // Every supported chat record contains "message". Skip long tool
             // outputs in one pass, but still inspect turn boundaries for handoffs.
             guard turn != nil || line.containsMarker("message") else { return true }
@@ -577,7 +579,9 @@ enum CodexSource {
                 lastWasItem = nil
                 return true
             }
-            messages.append(Message(id: messages.count, isUser: isUser, text: text))
+            var message = Message(id: messages.count, isUser: isUser, text: text)
+            if let clock, let stamp = obj["timestamp"] as? String { message.timestamp = clock.read(stamp) }
+            messages.append(message)
             if let turn, active == turn, !isUser, text == answer { reply = messages.last }
             lastWasItem = fromItem
             return true

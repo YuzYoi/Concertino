@@ -145,12 +145,17 @@ struct SessionListView: View {
                         ).foregroundStyle(.secondary)
                         Text(verbatim: project?.name ?? lang.text("Standalone"))
                             .font(.system(size: 18, weight: .medium)).lineLimit(1)
+                        Spacer(minLength: 0)
+                        memoryButton
                     }
                 } else {
-                    DetailPageTitle(
-                        title: project?.name ?? lang.text("Standalone"),
-                        symbol: project == nil ? "bubble.left.and.bubble.right" : "folder"
-                    ).frame(maxWidth: .infinity, alignment: .leading)
+                    HStack {
+                        DetailPageTitle(
+                            title: project?.name ?? lang.text("Standalone"),
+                            symbol: project == nil ? "bubble.left.and.bubble.right" : "folder"
+                        ).frame(maxWidth: .infinity, alignment: .leading)
+                        memoryButton
+                    }
                 }
                 if let project, !project.path.isEmpty {
                     Text(displayPath(project.path))
@@ -172,8 +177,21 @@ struct SessionListView: View {
                     label: project == nil ? "Search standalone sessions by title or ID" : "Search this project by session title or ID",
                     symbol: "magnifyingglass", prompt: "Search this list", text: search, focused: $searchFocused
                 )
+                .onSubmit { store.messageSearch = MessageSearchRequest(text: search.wrappedValue, project: project?.path ?? "") }
+                HeaderIconButton {
+                    store.messageSearch = MessageSearchRequest(text: search.wrappedValue, project: project?.path ?? "")
+                } label: { Image(systemName: "text.magnifyingglass") }
+                .help(lang.text("Search messages")).accessibilityLabel(lang.text("Search messages"))
                 filterMenu(list)
             }
+        }
+    }
+
+    @ViewBuilder private var memoryButton: some View {
+        if let project, !project.path.isEmpty {
+            HeaderIconButton { store.memoryRequest = ProjectMemoryRequest(path: project.path) } label: {
+                Image(systemName: "bookmark")
+            }.help(lang.text("Project memory")).accessibilityLabel(lang.text("Project memory"))
         }
     }
 
@@ -470,7 +488,9 @@ struct SessionDetail: View {
     private struct ReadRequest: Equatable {
         let refreshed: Date
         let retryCount: Int
+        let visit: Int
     }
+    @ViewState private var highlight: (id: Int, text: String, terms: [String])?
     @ViewState private var choosing = false
     @ViewState private var headingVisit = 0
 
@@ -558,7 +578,15 @@ struct SessionDetail: View {
                 Text(lang.text("No linked continuation for this session.")).font(.callout).foregroundStyle(.secondary)
             }
             Hairline()
-            Text(lang.text("Conversation")).font(AppTypography.sectionTitle)
+            HStack {
+                Text(lang.text("Conversation")).font(AppTypography.sectionTitle)
+                Spacer()
+                if let path = memoryPath {
+                    HeaderIconButton { store.memoryRequest = ProjectMemoryRequest(path: path) } label: {
+                        Image(systemName: "bookmark")
+                    }.help(lang.text("Project memory")).accessibilityLabel(lang.text("Project memory"))
+                }
+            }
             if let readError = transcript.readError {
                 Label(lang.diagnostic(readError), systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
                 if let cached = transcript.entry {
@@ -570,16 +598,38 @@ struct SessionDetail: View {
         }
     }
 
+    private var memoryPath: String? {
+        guard case .project(let path) = splitRoute ?? store.route, !path.isEmpty, session.roots.contains(path),
+              store.projectsByPath[path] != nil else { return nil }
+        return path
+    }
+
     private func bubble(_ message: Message) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             if !message.isUser {
                 Text(session.agent.name).font(.caption).foregroundStyle(.secondary)
             }
-            Text(verbatim: message.text).textSelection(.enabled).lineSpacing(2.5)
+            if let highlight, highlight.id == message.id, highlight.text == message.text {
+                Text(MessageHighlight.string(message.text, terms: highlight.terms))
+                    .textSelection(.enabled).lineSpacing(2.5)
+                    .padding(.leading, 8)
+                    .overlay(alignment: .leading) { Capsule().fill(.blue).frame(width: 2) }
+            } else {
+                Text(verbatim: message.text).textSelection(.enabled).lineSpacing(2.5)
+            }
         }
         .padding(.horizontal, message.isUser ? 14 : 0)
         .padding(.vertical, message.isUser ? 10 : 3)
         .background(message.isUser ? Surface.selection : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .contextMenu {
+            if let path = memoryPath {
+                Button(lang.text("Save to project memory")) {
+                    let note = ProjectNote(session: session, message: message, text: String(message.text.prefix(800)), kind: .decision)
+                    store.memoryRequest = ProjectMemoryRequest(path: path, note: note)
+                }
+            }
+            Button(lang.text("Copy message")) { store.copy(message.text, feedback: "Copied") }
+        }
         .frame(maxWidth: message.isUser ? 680 : .infinity, alignment: message.isUser ? .trailing : .leading)
         .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
     }
@@ -675,14 +725,16 @@ struct SessionDetail: View {
         .id(transcript.pinnedID)
         .sheet(isPresented: $choosing) { PairPicker(session: session) }
         // Validate on navigation and each scan. A retry after a failed read always goes to disk.
-        .task(id: ReadRequest(refreshed: store.library.refreshed, retryCount: retryCount)) {
+        .task(id: ReadRequest(refreshed: store.library.refreshed, retryCount: retryCount, visit: store.messageVisitID)) {
             let generation = store.sourceGeneration
             do {
                 let target = store.pendingInsightReply
+                let visit = store.pendingMessage
                 let cached = transcript.readError == nil ? transcript.entry?.snapshot : nil
                 let (result, messageID, appended) = try await Task.detached(priority: .userInitiated) {
                     let result = try TranscriptSnapshot.load(session, cached: cached)
-                    let jump = target?.sessionID == session.id ? target?.messageID(in: result.messages) : nil
+                    let jump = visit?.address.messageID(in: result.messages, sessionID: session.id)
+                        ?? (target?.sessionID == session.id ? target?.messageID(in: result.messages) : nil)
                     let appended = result.sourceFile == cached?.sourceFile &&
                         SessionTranscriptState.appends(result.messages, to: cached?.messages)
                     return (result, jump, appended)
@@ -690,6 +742,15 @@ struct SessionDetail: View {
                 guard !Task.isCancelled, store.sourceGeneration == generation,
                       store.sessionsByID[session.id]?.sourceFile == session.sourceFile else { return }
                 if store.pendingInsightReply?.id == target?.id { store.pendingInsightReply = nil }
+                if let visit, visit.address.sessionID == session.id, store.pendingMessage?.address == visit.address {
+                    store.pendingMessage = nil
+                    highlight = nil
+                    if let messageID, let item = result.messages.first(where: { $0.id == messageID }) {
+                        highlight = (messageID, item.text, visit.terms)
+                    } else {
+                        store.alert = "The original message changed or is no longer available."
+                    }
+                }
                 transcript.didRead(result.messages, snapshot: result, appended: appended, jumpTo: messageID)
             } catch {
                 guard !Task.isCancelled, store.sourceGeneration == generation else { return }

@@ -166,6 +166,99 @@ private final class RecoveringDropFixture: QualityFixture {
 }
 
 private enum LibraryChecks {
+    static func messageSearchAndNotes() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let path = "/tmp/Alpha"
+        func session(_ agent: Agent) -> Session {
+            Session(agent: agent, uuid: UUID().uuidString, title: "Fixture", roots: [path], updated: date, archived: false,
+                    isChild: false, isSideChat: false, projectID: nil, sourceFile: dir.appendingPathComponent(agent.rawValue))
+        }
+        let left = session(.codex), right = session(.antigravity)
+        let transcript = """
+        {"type":"event_msg","timestamp":"2023-11-14T22:13:20.000Z","payload":{"type":"user_message","message":"TUN 指纹 /Sources/Ｐroxy.swift"}}
+        {"type":"response_item","payload":{"type":"function_call_output","output":"private tool text"}}
+        {"type":"event_msg","payload":{"type":"agent_message","message":"指纹 \\n TUN"}}
+        """
+        try Data(transcript.utf8).write(to: left.sourceFile)
+        let when = field(8, integer(1, 1_700_000_001))
+        let question = field(19, string(1, "TUN 指纹 🔍"))
+        let answer = field(20, string(8, "指纹 TUN completed"))
+        try database(right.sourceFile, """
+            CREATE TABLE steps(idx INTEGER, step_payload BLOB, metadata BLOB);
+            INSERT INTO steps VALUES (2,\(blob(question)),\(blob(when))),(9,\(blob(answer)),\(blob(when)));
+            """)
+        let index = MessageIndex()
+        let both = [left, right]
+        let result = try await index.search(MessageQuery("指纹 tun"), sessions: both)
+        try check(result.matches.map(\.address.step) == [1, 0, 9, 2] && !result.more, "Search both clients and roles")
+        let filtered = try await index.search(MessageQuery("TUN", since: date.addingTimeInterval(1), authorIsUser: true), sessions: both)
+        try check(filtered.matches.map(\.address.step) == [2], "Only matching dated messages")
+        let files = try await index.search(MessageQuery("/sources/Proxy.swift"), sessions: both)
+        let hidden = try await index.search(MessageQuery("private tool"), sessions: both)
+        let page = try await index.search(MessageQuery("TUN"), sessions: both, limit: 2)
+        let reads = await index.reads
+        try check(reads == 2 && files.matches.count == 1 && hidden.matches.isEmpty && page.more && page.matches.count == 2,
+                  "Unicode paths, private outputs, bounded search and reuse")
+        let first = result.matches[1].address
+        let before = try LocalIndex.messages(for: left)
+        try check(first.messageID(in: before, sessionID: left.id) == 0 && first.messageID(in: before, sessionID: right.id) == nil,
+                  "A search must reopen only the source session")
+        let duplicate = Message(id: 17, isUser: true, text: before[0].text)
+        try check(first.messageID(in: [duplicate, duplicate], sessionID: left.id) == nil &&
+                  first.messageID(in: [Message(id: 0, isUser: false, text: before[0].text)], sessionID: left.id) == nil,
+                  "No ambiguous or swapped-role fallback")
+        try Data(transcript.replacingOccurrences(of: "指纹", with: "授权").utf8).write(to: left.sourceFile, options: .atomic)
+        let updated = try await index.search(MessageQuery("授权"), sessions: both)
+        let rereads = await index.reads
+        try check(updated.matches.count == 2 && rereads == 3, "Reindex only changed sources")
+        try FileManager.default.removeItem(at: left.sourceFile)
+        let unavailable = try await index.search(MessageQuery("授权"), sessions: both)
+        try check(unavailable.unavailable == 1 && unavailable.matches.isEmpty, "Never show deleted cached content")
+        let disabled = MessageIndex(byteLimit: 0)
+        for _ in 0..<2 { _ = try await disabled.search(MessageQuery("TUN"), sessions: [right]) }
+        let count = await disabled.reads
+        try check(count == 2, "Respect the memory limit")
+        let cancelled = Task { try await index.search(MessageQuery("TUN"), sessions: Array(repeating: right, count: 500)) }
+        cancelled.cancel()
+        do { _ = try await cancelled.value; throw CheckFailed("Cancelled search completed") } catch is CancellationError {}
+
+        let original = try ProjectNotebook.load(project: path, root: dir)
+        var note = ProjectNote(session: left, message: before[0], text: "First decision", kind: .decision)
+        let saved = try original.saving(.save(note), root: dir)
+        let all = Set(Agent.allCases)
+        try check(saved.draft(for: .codex, enabled: all, sourceIDs: [left.id]).isEmpty, "No implicit sharing")
+        note.recipients = [.antigravity]
+        let approved = try saved.saving(.save(note), root: dir)
+        try check(approved.draft(for: .antigravity, enabled: all, sourceIDs: [left.id]).count == 1 &&
+                  approved.draft(for: .antigravity, enabled: all, sourceIDs: [right.id]).isEmpty &&
+                  approved.draft(for: .codex, enabled: all, sourceIDs: [left.id]).isEmpty &&
+                  approved.visible(to: [.antigravity]).isEmpty, "Scope draft access by project, source and recipient")
+        let revision = ProjectNote(session: right, text: "New decision", kind: .decision)
+        let revised = try approved.saving(.save(revision, replaces: note.id), root: dir)
+        try check(revised.visible(to: all).map(\.id) == [revision.id] && revised.notes.last?.replacedBy == revision.id,
+                  "Superseded notes must stay out of current decisions")
+        do { _ = try approved.saving(.remove(note.id), root: dir); throw CheckFailed("Lost update") }
+        catch ProjectNotebook.Failure.conflict {}
+        let removed = try revised.saving(.remove(revision.id), root: dir)
+        let reopened = try ProjectNotebook.load(project: path, root: dir)
+        let other = try ProjectNotebook.load(project: "/tmp/Other/Alpha", root: dir)
+        try check(removed == reopened && reopened.visible(to: all).isEmpty && other.notes.isEmpty, "Persist scoped history without resurrection")
+        let folder = dir.appendingPathComponent("ProjectMemory")
+        guard let file = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first else {
+            throw CheckFailed("Notebook missing")
+        }
+        let contents = try String(contentsOf: file, encoding: .utf8)
+        let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber
+        try check(mode?.intValue == 0o600 && !contents.contains("TUN"), "Private saved note and locator only")
+        try Data("broken".utf8).write(to: file)
+        let failed = try? removed.saving(.remove(note.id), root: dir)
+        let previous = try Data(contentsOf: file)
+        try check(failed == nil && previous == Data("broken".utf8), "Do not overwrite unreadable memory")
+    }
+
     static func passiveProjectIndex() throws {
         let base = "/Users/concertino-fixture"
         let folder = base + "/Desktop/Research project"
@@ -2859,6 +2952,7 @@ private enum LibraryChecks {
             try LibraryChecks.profileAccents()
             try LibraryChecks.apiEstimates()
             try await LibraryChecks.history()
+            try await LibraryChecks.messageSearchAndNotes()
             try await LibraryChecks.adapters()
             try LibraryChecks.codexSessionVisibility()
             try LibraryChecks.projectMembershipAndRecents()
@@ -2883,6 +2977,7 @@ private enum LibraryChecks {
 }
 #else
 final class LibraryTests: XCTestCase {
+    func testMessageSearchAndNotes() async throws { try await LibraryChecks.messageSearchAndNotes() }
     func testHistory() async throws { try await LibraryChecks.history() }
     func testAPIEstimates() throws { try LibraryChecks.apiEstimates() }
     func testNetwork() async throws { try await LibraryChecks.network() }

@@ -571,6 +571,20 @@ struct LibraryView: View {
             if canSearch {
                 LibrarySearchField(label: "Search all projects and sessions", prompt: "Search", text: $searching, focused: $searchFocus)
                     .padding(.horizontal, 11).padding(.bottom, 10)
+                    .onSubmit { store.messageSearch = MessageSearchRequest(text: query) }
+                if !query.isEmpty {
+                    Button {
+                        store.messageSearch = MessageSearchRequest(text: query)
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: "text.magnifyingglass")
+                            Text(lang.text("Search messages")).lineLimit(1)
+                            Spacer()
+                            Image(systemName: "return").font(.caption).foregroundStyle(.secondary)
+                        }.font(.callout).padding(.horizontal, 9).frame(height: 28)
+                    }
+                    .buttonStyle(DetailRowStyle()).padding(.horizontal, 10).padding(.bottom, 5)
+                }
             }
             DetailScrollView {
                 LazyVStack(alignment: .leading, spacing: 3) {
@@ -884,9 +898,19 @@ struct LibraryView: View {
         }
         .background {
             if store.productPage == nil {
-                if canSearch { Button("", action: focusSearch).keyboardShortcut("f").hidden() }
+                if canSearch {
+                    Button("", action: focusSearch).keyboardShortcut("f").hidden()
+                    Button("") { store.messageSearch = MessageSearchRequest(text: searchQuery) }
+                        .keyboardShortcut("f", modifiers: [.command, .shift]).hidden()
+                }
                 Button("") { enteredLink = ""; enteringLink = true }.keyboardShortcut("l").hidden()
             }
+        }
+        .sheet(item: $store.messageSearch) { request in
+            MessageSearchPanel(request).environmentObject(store).environment(\.appLanguage, lang)
+        }
+        .sheet(item: $store.memoryRequest) { request in
+            ProjectMemoryPanel(request).environmentObject(store).environment(\.appLanguage, lang)
         }
         .alert(lang.text("Open Session Link"), isPresented: $enteringLink) {
             TextField("concertino://session/…", text: $enteredLink)
