@@ -72,6 +72,14 @@ public struct MessageQuery: Equatable, Sendable {
         self.authorIsUser = authorIsUser
     }
 
+    /// An added word, a later cutoff or a narrower author filter can only
+    /// remove hits. Never assume a substring is a safe prefix under Unicode folding.
+    fileprivate func refines(_ previous: Self) -> Bool {
+        (previous.authorIsUser == nil || previous.authorIsUser == authorIsUser)
+            && (previous.since == nil || (since ?? .distantPast) >= (previous.since ?? .distantPast))
+            && previous.terms.allSatisfy(terms.contains)
+    }
+
     fileprivate func match(_ message: Message) -> Range<String.Index>? {
         if let authorIsUser, message.isUser != authorIsUser { return nil }
         if let since, (message.timestamp ?? .distantPast) < since { return nil }
@@ -87,11 +95,21 @@ public struct MessageQuery: Equatable, Sendable {
 /// One local index per enabled source set. Only changed transcripts are decoded
 /// on a subsequent search. Evict old entries rather than persisting chat text.
 public actor MessageIndex {
-    private struct Entry {
-        let version: TranscriptVersion
+    private final class Entry {
+        let version: TranscriptVersion?
         let messages: [Message]
         let cost: Int
         var lastRead: Int
+        var hits: (query: MessageQuery, offsets: [Int])?
+
+        init(_ messages: [Message], version: TranscriptVersion?, tick: Int) {
+            self.version = version
+            self.messages = messages
+            self.lastRead = tick
+            // Include space for the previous query's matching row indices.
+            let row = MemoryLayout<Message>.stride + 2 * MemoryLayout<Int>.stride
+            cost = messages.reduce(640 + row * messages.count) { $0 + $1.text.utf8.count }
+        }
     }
     private let budget: Int
     private var cache: [String: Entry] = [:]
@@ -101,13 +119,12 @@ public actor MessageIndex {
 
     public init(byteLimit: Int = 32 * 1024 * 1024) { budget = byteLimit }
 
-    private func read(_ session: Session) throws -> [Message] {
+    private func read(_ session: Session) throws -> Entry {
         tick += 1
         let version = TranscriptVersion(session)
-        if let version, var entry = cache[session.id], entry.version == version {
+        if let version, let entry = cache[session.id], entry.version == version {
             entry.lastRead = tick
-            cache[session.id] = entry
-            return entry.messages
+            return entry
         }
         bytes -= cache.removeValue(forKey: session.id)?.cost ?? 0
         reads += 1
@@ -119,16 +136,16 @@ public actor MessageIndex {
             messages = try AntigravitySource.transcript(in: session, forSearch: true).messages
         }
         try Task.checkCancellation()
-        let cost = messages.reduce(512 + MemoryLayout<Message>.stride * messages.count) { $0 + $1.text.utf8.count }
-        if let version, cost <= budget, version == TranscriptVersion(session) {
-            while bytes + cost > budget, let victim = cache.min(by: { $0.value.lastRead < $1.value.lastRead }) {
+        let entry = Entry(messages, version: version, tick: tick)
+        if let version, entry.cost <= budget, version == TranscriptVersion(session) {
+            while bytes + entry.cost > budget, let victim = cache.min(by: { $0.value.lastRead < $1.value.lastRead }) {
                 bytes -= victim.value.cost
                 cache.removeValue(forKey: victim.key)
             }
-            cache[session.id] = Entry(version: version, messages: messages, cost: cost, lastRead: tick)
-            bytes += cost
+            cache[session.id] = entry
+            bytes += entry.cost
         }
-        return messages
+        return entry
     }
 
     public func search(_ query: MessageQuery, sessions: [Session], limit: Int = 100,
@@ -139,16 +156,24 @@ public actor MessageIndex {
         for session in sessions {
             try Task.checkCancellation()
             do {
-                let messages = try autoreleasepool { try read(session) }
-                for message in messages.reversed() {
+                let entry = try autoreleasepool { try read(session) }
+                let prior = entry.hits.flatMap { query.refines($0.query) ? $0.offsets : nil }
+                var offsets: [Int] = []
+                for i in 0..<(prior?.count ?? entry.messages.count) {
                     try Task.checkCancellation()
+                    let offset = prior?[i] ?? (entry.messages.count - 1 - i)
+                    let message = entry.messages[offset]
                     guard let range = query.match(message) else { continue }
                     if result.matches.count == limit {
                         result.more = true
+                        result.scanned += 1
                         return result
                     }
+                    offsets.append(offset)
                     result.add(session: session, message: message, around: range)
                 }
+                // Only a fully searched transcript is safe to reuse when paging.
+                entry.hits = (query, offsets)
             } catch is CancellationError { throw CancellationError() }
             catch { result.unavailable += 1 }
             result.scanned += 1

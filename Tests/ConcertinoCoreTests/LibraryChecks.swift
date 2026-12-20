@@ -192,13 +192,36 @@ private enum LibraryChecks {
             """)
         let index = MessageIndex()
         let both = [left, right]
-        let result = try await index.search(MessageQuery("指纹 tun"), sessions: both)
+        var library = Library()
+        var standalone = session(.codex)
+        standalone.isProjectless = true
+        let enabled = Set(Agent.allCases)
+        library.projects = [Project(path: path, agents: enabled, sessions: both)]
+        library.sessions = both + [standalone, session(.antigravity)]
+        let wholeLibrary = try library.messageSessions(project: nil, agent: nil, enabled: enabled)
+        let one = try library.messageSessions(project: path, agent: .antigravity, enabled: enabled)
+        let isolated = try library.messageSessions(project: "", agent: nil, enabled: enabled)
+        let blockedAgent = try library.messageSessions(project: nil, agent: .codex, enabled: [.antigravity])
+        try check(wholeLibrary.map(\.id) == [left.id, right.id, standalone.id] && one.map(\.id) == [right.id]
+                  && isolated.map(\.id) == [standalone.id] && blockedAgent.isEmpty && library.searchSessions("").isEmpty,
+                  "Search scopes must include visible sessions, exclude disabled and unassigned ones, and leave sidebar queries independent")
+        library.sessions = both
+        let result = try await index.search(MessageQuery("指纹 tun"), sessions:
+            library.messageSessions(project: nil, agent: nil, enabled: enabled))
         try check(result.matches.map(\.address.step) == [1, 0, 9, 2] && !result.more, "Search both clients and roles")
         let filtered = try await index.search(MessageQuery("TUN", since: date.addingTimeInterval(1), authorIsUser: true), sessions: both)
         try check(filtered.matches.map(\.address.step) == [2], "Only matching dated messages")
         let files = try await index.search(MessageQuery("/sources/Proxy.swift"), sessions: both)
         let hidden = try await index.search(MessageQuery("private tool"), sessions: both)
         let page = try await index.search(MessageQuery("TUN"), sessions: both, limit: 2)
+        let next = try await index.search(MessageQuery("TUN"), sessions: both, limit: 4)
+        let narrowed = try await index.search(MessageQuery("TUN 指纹", authorIsUser: true), sessions: both)
+        let restored = try await index.search(MessageQuery("TUN"), sessions: both)
+        let singlePage = try await index.search(MessageQuery("TUN"), sessions: both, limit: 1)
+        let fullPage = try await index.search(MessageQuery("TUN"), sessions: both)
+        try check(next.matches.count == 4 && !next.more && narrowed.matches.map(\.address.step) == [0, 2]
+                  && restored.matches.count == 4 && singlePage.more && fullPage.matches.count == 4,
+                  "Paging and narrower filters never cache partial matches or discard later results")
         let reads = await index.reads
         try check(reads == 2 && files.matches.count == 1 && hidden.matches.isEmpty && page.more && page.matches.count == 2,
                   "Unicode paths, private outputs, bounded search and reuse")

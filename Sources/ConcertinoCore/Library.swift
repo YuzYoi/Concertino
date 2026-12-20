@@ -280,6 +280,27 @@ public struct Library: Sendable {
     /// Cancellation never returns a partial list of matches.
     public func searchSessions(_ query: SessionQuery, isCancelled: () -> Bool = { false }) -> [Session]? {
         guard !query.text.isEmpty else { return [] }
+        return searchableSessions(isCancelled: isCancelled, matches: query.matches)
+    }
+
+    /// Nil searches the whole visible library, an empty path denotes Standalone.
+    /// An empty *title* query deliberately returns no rows in the sidebar.
+    public func messageSessions(project: String?, agent: Agent?, enabled: Set<Agent>) throws -> [Session] {
+        func matches(_ session: Session) -> Bool {
+            enabled.contains(session.agent) && (agent == nil || session.agent == agent)
+        }
+        if let project {
+            try Task.checkCancellation()
+            if project.isEmpty { return sessions.filter { $0.isProjectless && matches($0) } }
+            return projects.first { $0.path == project }?.sessions.filter(matches) ?? []
+        }
+        guard let rows = searchableSessions(isCancelled: { Task.isCancelled }, matches: matches) else {
+            throw CancellationError()
+        }
+        return rows
+    }
+
+    private func searchableSessions(isCancelled: () -> Bool, matches: (Session) -> Bool) -> [Session]? {
         // Keep each agent's UUIDs separate without formatting an ID for each lookup.
         var projectUUIDs = [Agent: Set<String>]()
         for project in projects {
@@ -292,7 +313,7 @@ public struct Library: Sendable {
         for session in sessions {
             guard !isCancelled() else { return nil }
             guard session.isProjectless || projectUUIDs[session.agent]?.contains(session.uuid) == true else { continue }
-            if query.matches(session) { rows.append(session) }
+            if matches(session) { rows.append(session) }
         }
         return rows
     }

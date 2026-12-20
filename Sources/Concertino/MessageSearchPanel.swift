@@ -203,13 +203,7 @@ struct MessageSearchPanel: View {
                 if !Task.isCancelled && token == current && request == input && limit == 100 { result = partial }
             }
             let worker = Task.detached(priority: .userInitiated) {
-                let candidates: [Session]
-                switch input.path {
-                case .none: candidates = sessions.searchSessions("")
-                case "": candidates = sessions.sessions.filter(\.isProjectless)
-                case .some(let path): candidates = sessions.projects.first { $0.path == path }?.sessions ?? []
-                }
-                let selected = candidates.filter { enabled.contains($0.agent) && (input.agent == nil || input.agent == $0.agent) }
+                let selected = try sessions.messageSessions(project: input.path, agent: input.agent, enabled: enabled)
                 return try await index.search(query, sessions: selected, limit: limit, progress: progress)
             }
             let final = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
