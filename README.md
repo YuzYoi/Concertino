@@ -2,10 +2,6 @@
 
 Concertino is an AI workspace manager for macOS. From the menu bar, you can pick up past work, coordinate agents, track AI usage and app activity, and manage network connections.
 
-![Concertino Overview with agent quotas, today’s app time, handoffs, projects and token activity](docs/screenshots/overview.webp)
-
-*Screenshots use sample data. [View the full gallery](docs/screenshots).*
-
 ## On a new Mac
 
 The DMG is for Apple silicon Macs running macOS 14 or later. Copy Concertino to Applications. The current private build uses an ad hoc signature and has not been notarized.
@@ -55,8 +51,6 @@ For Muse and Gemini, Concertino only counts foreground time and switches. It nev
 
 **Timeline** shows the last seven days of work. Filter by project or event type to find a conversation, handoff or network check. Each entry shows a work summary or an excerpt when available. Completed handoffs appear alongside the receiving session. Entries split at milestones, at midnight, after a gap of more than 20 minutes or when a stretch would exceed 90 minutes.
 
-![A day on the timeline with work summaries and handoffs](docs/screenshots/timeline.webp)
-
 **Weekly review** groups completed work by project. Select an outcome to open its source conversation. Concertino prefers the assistant’s own summary, removes repeated results and filters out plans, progress messages and routine test receipts.
 
 Use **Copy weekly review** to copy the filtered results as Markdown, including collapsed items. Only the project name appears in each heading. Choose **Copy with session links** from the adjacent menu to include links back to Concertino.
@@ -77,8 +71,6 @@ app="/Applications/Concertino.app"
 ```
 
 Use your installation path if it differs. Trust **Check Concertino session links** under **UserPromptSubmit** in Codex Settings → Hooks. Restart each client’s Concertino MCP server after configuration, then select **Connect** in the shared project. If Settings shows **Other build**, restart the indicated server after its tasks finish.
-
-![A Codex session linked to an Antigravity review of the same project](docs/screenshots/linked-session.webp)
 
 ### Network
 
@@ -112,8 +104,6 @@ Network issues and verified route changes appear on the Timeline. Repeated check
 Choose the source in **Settings → Data sources**. Automatic detection uses only Concertino’s own running core. You can also select a local Mihomo Unix socket. **System only** skips app traffic queries.
 
 Use **Compare nodes** on the Proxy page to compare the current node and a candidate on two sites. Choose the primary site under **Settings → Network** while auto-switch is off. With automatic switching off, applying a faster route requires confirmation.
-
-![Network showing remaining subscription data, system proxy and TUN controls, routing modes and node selection](docs/screenshots/vpn.webp)
 
 **Auto-switch to a faster route** affects all apps using the selected group. It runs a comparison when enabled and normally repeats it every five minutes. Large groups rotate through batches of up to 16 candidates, testing up to four at once.
 
