@@ -151,41 +151,59 @@ struct MihomoFiles: Sendable {
 
     static func trusted(_ url: URL) -> Bool { fingerprint(url) != nil }
 
-    /// Neither the installed app nor its updates require another proxy client.
-    func install() async throws {
+    /// Check and recover local copies under the same lock as an update. Only
+    /// an explicit user action may supply permission for a new download.
+    func install(authorizeDownload: @MainActor @Sendable () throws -> Void = { throw ProxyFailure.coreRequired },
+                 verifying: @MainActor @Sendable () -> Void = {}) async throws {
         let reservation = try reserveUpdate()
         defer { close(reservation) }
         try recoverPendingUpdate()
-        if Self.trusted(binary), access(binary.path, X_OK) == 0 { return }
+        if Self.trusted(binary) {
+            if access(binary.path, X_OK) != 0 { try restoreExecutable(from: binary) }
+            return
+        }
         if Self.trusted(previous) {
             try restoreExecutable(from: previous)
             return
         }
-        try await downloadOfficial()
+        try Task.checkCancellation()
+        try await authorizeDownload()
+        try Task.checkCancellation()
+        try await downloadOfficial(verifying: verifying)
     }
 
     /// Both the archive and the exact executable are pinned in the app.
     /// Release metadata can notify the user, never authorize an executable.
-    func downloadOfficial() async throws {
+    func downloadOfficial(verifying: @MainActor @Sendable () -> Void = {}) async throws {
         try prepare()
         let file = "mihomo-darwin-\(Self.architecture)-\(Self.version).gz"
         let url = URL(string: "https://github.com/MetaCubeX/mihomo/releases/download/\(Self.version)/\(file)")!
-        let destination = root.appendingPathComponent(UUID().uuidString)
-        let archive = destination.appendingPathExtension("gz")
-        defer { unlink(archive.path); unlink(destination.path) }
         do {
             let session = Self.session(timeout: 600)
             defer { session.invalidateAndCancel() }
             let (download, response) = try await session.download(from: url)
+            defer { try? FileManager.default.removeItem(at: download) }
             guard (response as? HTTPURLResponse)?.statusCode == 200, response.url?.scheme == "https",
                   try download.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0 <= 32_000_000 else { throw ProxyFailure.binary }
-            let data = try Data(contentsOf: download)
-            guard Self.digest(data) == Self.archiveDigest else { throw ProxyFailure.binary }
-            try write(data, to: archive)
-            guard await VPSDiagnostics.run("/usr/bin/gzip", ["-d", archive.path], timeout: 30)?.0 == 0,
-                  Self.fingerprint(destination) == Self.official, chmod(destination.path, 0o700) == 0,
-                  !Task.isCancelled, rename(destination.path, binary.path) == 0 else { throw ProxyFailure.binary }
-        } catch { throw ProxyFailure.binary }
+            try Task.checkCancellation()
+            await verifying()
+            try await installArchive(Data(contentsOf: download))
+        } catch {
+            try Task.checkCancellation()
+            throw ProxyFailure.binary
+        }
+    }
+
+    func installArchive(_ data: Data) async throws {
+        try Task.checkCancellation()
+        guard Self.digest(data) == Self.archiveDigest else { throw ProxyFailure.binary }
+        let destination = root.appendingPathComponent(UUID().uuidString)
+        let archive = destination.appendingPathExtension("gz")
+        defer { unlink(archive.path); unlink(destination.path) }
+        try write(data, to: archive)
+        guard await VPSDiagnostics.run("/usr/bin/gzip", ["-d", archive.path], timeout: 30)?.0 == 0,
+              Self.fingerprint(destination) == Self.official, chmod(destination.path, 0o700) == 0,
+              !Task.isCancelled, rename(destination.path, binary.path) == 0 else { throw ProxyFailure.binary }
     }
 
     func seedGeoData(from source: URL) throws {

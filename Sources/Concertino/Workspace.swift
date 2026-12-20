@@ -149,6 +149,10 @@ struct WorkspacePreferences: Equatable, Codable {
         visibility[item.visibilityKey(on: surface)] = visible
     }
 
+    mutating func hideNetwork() {
+        for surface in WorkspaceSurface.allCases { set(.network, on: surface, visible: false) }
+    }
+
     var showNetworkMenu: Bool {
         get { visibility["menu.network"] ?? true }
         set { visibility["menu.network"] = newValue ? nil : false }

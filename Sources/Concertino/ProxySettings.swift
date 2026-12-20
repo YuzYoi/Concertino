@@ -2,6 +2,32 @@ import SwiftUI
 import ServiceManagement
 import ConcertinoCore
 
+/// This consent applies to one download only. It is never a request for
+/// administrator access, a change to routing or permission to install TUN.
+@MainActor enum MihomoDownload {
+    static func alert(in lang: AppLanguage) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = lang.text("Download Mihomo %@?", MihomoFiles.version)
+        alert.informativeText = lang.text("Concertino needs Mihomo for proxy profiles. It will download the official release from MetaCubeX on GitHub and check the SHA-256 hashes of both the archive and the executable. The download does not enable the system proxy or TUN.")
+        alert.addButton(withTitle: lang.text("Download and verify"))
+        alert.addButton(withTitle: lang.text("Cancel")).keyEquivalent = "\u{1b}"
+        return alert
+    }
+
+    static func progress(_ phase: NetworkProxy.CorePhase, in lang: AppLanguage,
+                         cancel: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text(lang.text(phase.rawValue)).font(.callout).foregroundStyle(.secondary)
+            if phase == .downloading {
+                Button(lang.text("Cancel"), action: cancel)
+                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: 25))
+            }
+        }
+    }
+}
+
 /// One draft per visit to Settings → Network. Opening it never registers a service.
 @MainActor @Observable final class ProxySettingsDraft {
     enum Startup: String, CaseIterable {
@@ -246,11 +272,13 @@ struct ProxySettingsView: View {
     @Bindable var draft: ProxySettingsDraft
     let metrics: SettingsMetrics
     @ViewState private var installed: String?
+    @ViewState private var inspected = false
     @ViewState private var checking = false
     @ViewState private var check: ReleaseCheck?
     private enum CoreAction { case restart, update }
     @ViewState private var confirm: CoreAction?
     private var proxy: NetworkProxy { draft.proxy }
+    private var needsCore: Bool { inspected && installed == nil && !proxy.running }
     private var update: MihomoUpdate? {
         check.map { MihomoUpdate.resolve(fingerprint: installed, upstream: $0) }
     }
@@ -457,11 +485,14 @@ struct ProxySettingsView: View {
                 }
             }
             .frame(minHeight: metrics.rowHeight)
-            if let releaseMessage {
+            if needsCore, let failure = proxy.failure, failure == .binary || failure == .save {
+                Text(lang.text(failure.message)).font(.callout).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let releaseMessage {
                 Text(verbatim: releaseMessage).font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if draft.edited, !draft.saving, draft.error == nil, proxy.current != nil {
+            if draft.edited, !draft.saving, draft.error == nil, proxy.current != nil || needsCore {
                 Text(lang.text("Switch tabs or close Settings to save changes before managing Mihomo."))
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -472,44 +503,61 @@ struct ProxySettingsView: View {
     private var coreVersion: some View {
         HStack(spacing: 6) {
             Text(verbatim: "Mihomo")
-            Text(verbatim: installed.flatMap { MihomoFiles.builds[$0] } ?? "–")
-                .foregroundStyle(.secondary)
+            if let installed, let version = MihomoFiles.builds[installed] {
+                Text(verbatim: version).foregroundStyle(.secondary)
+                Image(systemName: "checkmark.seal").foregroundStyle(.secondary)
+                    .help(lang.text("Verified")).accessibilityLabel(lang.text("Verified"))
+            } else if needsCore {
+                Text(lang.text("Optional download")).foregroundStyle(.secondary)
+            }
         }
     }
 
     private var coreActions: some View {
         HStack(spacing: 6) {
-            if proxy.current != nil {
-                Button(lang.text(proxy.running ? "Restart core" : "Start core")) {
-                    guard canChangeCore else { return }
-                    if proxy.running {
-                        confirm = .restart
-                    } else {
-                        store.closeProductPage()
-                        proxy.start()
-                    }
-                }
-                .disabled(!canChangeCore)
-                .help(lang.text(proxy.tunEnabled ? "Turn off TUN before restarting Mihomo." :
-                    proxy.running ? "Restart core" : "Start Mihomo without changing system settings."))
-            }
-            if update == .upgrade && proxy.running && !proxy.tunEnabled {
-                Button(lang.text("Update to %@", MihomoFiles.version)) { confirm = .update }
-                    .disabled(!canChangeCore)
-            } else {
-                Button(lang.text(checking ? "Checking…" : "Check for Updates")) {
-                    check = nil
-                    checking = true
-                }
-                .disabled(checking || proxy.locked)
+            if let phase = proxy.corePhase {
+                MihomoDownload.progress(phase, in: lang, cancel: proxy.cancelCoreDownload)
+            } else if needsCore {
+                Button(lang.text("Download")) { proxy.installCore() }
+                    .accessibilityLabel(lang.text("Download Mihomo"))
+                    .disabled(proxy.locked || draft.edited)
+            } else if inspected {
+                installedActions
             }
         }
         .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
     }
 
+    @ViewBuilder private var installedActions: some View {
+        if proxy.current != nil {
+            Button(lang.text(proxy.running ? "Restart core" : "Start core")) {
+                guard canChangeCore else { return }
+                if proxy.running {
+                    confirm = .restart
+                } else {
+                    store.closeProductPage()
+                    proxy.start()
+                }
+            }
+            .disabled(!canChangeCore)
+            .help(lang.text(proxy.tunEnabled ? "Turn off TUN before restarting Mihomo." :
+                proxy.running ? "Restart core" : "Start Mihomo without changing system settings."))
+        }
+        if update == .upgrade && proxy.running && !proxy.tunEnabled {
+            Button(lang.text("Update to %@", MihomoFiles.version)) { confirm = .update }
+                .disabled(!canChangeCore)
+        } else {
+            Button(lang.text(checking ? "Checking…" : "Check for Updates")) {
+                check = nil
+                checking = true
+            }
+            .disabled(checking || proxy.locked)
+        }
+    }
+
     private func refreshInstalledCore() async {
         let file = proxy.files.binary
         let hash = await Task.detached(priority: .utility) { MihomoFiles.fingerprint(file) }.value
-        if !Task.isCancelled { installed = hash }
+        if !Task.isCancelled { installed = hash; inspected = true }
     }
 }

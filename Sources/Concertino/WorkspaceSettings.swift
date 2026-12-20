@@ -57,6 +57,11 @@ struct LayoutSettings: View {
                         ))
                         .disabled(!available)
                         .help(lang.text(available ? "Check exit IP on Overview" : "Show Network on Overview to check the exit IP."))
+                        if !locations.isEmpty {
+                            Divider()
+                            Button(lang.text("Hide Network")) { store.workspace.hideNetwork() }
+                                .help(lang.text("Hiding Network keeps your profiles and any active proxy."))
+                        }
                     }
                 }
             } label: {

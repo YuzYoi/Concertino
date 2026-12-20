@@ -31,13 +31,19 @@ struct NetworkVPNView: View {
     var body: some View {
         let visible = visible && app.networkTab == .proxy
         VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
-            if let failure = proxy.failure {
+            if let phase = proxy.corePhase {
+                SectionCard { MihomoDownload.progress(phase, in: lang, cancel: proxy.cancelCoreDownload) }
+            } else if let failure = proxy.failure {
                 SectionCard {
                     HStack(spacing: 10) {
                         Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
                         Text(lang.text(failure.message)).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
-                        if let recovery = TunnelRecovery(failure) {
+                        if failure == .coreRequired {
+                            Button(lang.text("Download Mihomo")) { proxy.installCore() }
+                                .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: 25))
+                                .fixedSize().disabled(proxy.locked)
+                        } else if let recovery = TunnelRecovery(failure) {
                             Button(lang.text(recovery.actionTitle)) { recovery.apply(to: proxy) }
                                 .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: 25))
                                 .fixedSize().disabled(proxy.locked)

@@ -10,7 +10,7 @@ enum ProxyMode: String, Codable, CaseIterable {
 
 enum ProxyFailure: Error, Equatable {
     case damaged, invalid, unsupported, source, download, binary, port, test, start, changed, save, authorization
-    case tunnelSetup, tunnelApproval, tunnelService
+    case coreRequired, tunnelSetup, tunnelApproval, tunnelService
     case otherTunnel, tunnel, restore, missingProfile, duplicate, updateRolledBack, connectivity
 
     var message: String {
@@ -22,6 +22,7 @@ enum ProxyFailure: Error, Equatable {
         case .download: "Could not update the subscription. The saved copy is unchanged."
         case .updateRolledBack: "The new core failed verification. The previous core is running."
         case .connectivity: "The new core could not reach the test sites. Your running core is unchanged."
+        case .coreRequired: "The proxy needs a verified copy of Mihomo."
         case .binary: "Could not install or verify Mihomo. Check your connection and try again."
         case .port: "This port is in use. Choose another port."
         case .test: "Mihomo rejected this configuration. Check rules and node names."

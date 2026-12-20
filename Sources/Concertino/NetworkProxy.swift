@@ -48,6 +48,9 @@ import ConcertinoCore
     private(set) var damaged = false
     private(set) var busy = false
     private(set) var preparingUpdate = false
+    enum CorePhase: String { case downloading = "Downloading Mihomo…", verifying = "Verifying Mihomo…" }
+    private(set) var corePhase: CorePhase?
+    @ObservationIgnored var confirmCoreDownload: (@MainActor () -> Bool)?
     enum UsagePhase { case idle, loading, updated, unavailable, failed }
     private(set) var refreshingUsage: UUID?
     @ObservationIgnored private var usageRequest: Task<Bool, Error>?
@@ -136,7 +139,9 @@ import ConcertinoCore
         if ownsSystemProxy, !damaged, let record = try? SystemProxy.receipt(files),
            let live = SCDynamicStoreCopyProxies(nil) as? [String: Any],
            library.canReclaim(record, settings: live, service: SystemProxy.primary()?.id, relay: relay),
-           MihomoRuntime.portFree(library.port) { return start() }
+           MihomoRuntime.portFree(library.port) {
+            return perform { try await self.startIfNeeded(interactive: false) }
+        }
         guard shouldLaunch else {
             // An existing receipt is expected on a relay launch. Report a
             // problem only after attempting to reclaim the saved listener.
@@ -145,7 +150,7 @@ import ConcertinoCore
         }
         if let service = library.resumeService, FileManager.default.fileExists(atPath: files.resume.path) {
             return perform {
-                try await self.startIfNeeded()
+                try await self.startIfNeeded(interactive: false)
                 if SystemProxy.primary() == nil {
                     self.resumeDeadline = .now.advanced(by: .seconds(60))
                 } else {
@@ -153,7 +158,7 @@ import ConcertinoCore
                 }
             }
         }
-        return start()
+        return perform { try await self.startIfNeeded(interactive: false) }
     }
 
     private func resumeOnLogin(_ service: String) async throws {
@@ -184,6 +189,7 @@ import ConcertinoCore
             defer { self.busy = false; self.operation = nil }
             let hadCore = self.running
             do { try await task() }
+            catch is CancellationError { /* Declining a download leaves the current configuration intact. */ }
             catch let error as ProxyFailure { self.failure = error }
             catch { self.failure = .save }
             if hadCore, self.failure != nil, self.failure != .restore, !self.running,
@@ -239,12 +245,41 @@ import ConcertinoCore
         }
     }
 
-    private func validate(_ profile: ProxyProfile, port: Int) async throws {
-        try await files.install()
-        _ = try await engine.check(profile, port: port)
+    /// Local verification runs off the main actor. No login task, background
+    /// refresh or recovery attempt may present a dialog or fetch an executable.
+    private func prepareCore(interactive: Bool) async throws {
+        guard interactive else { return try await files.install() }
+        defer { corePhase = nil }
+        try await files.install {
+            guard !self.quitting, !Task.isCancelled else { throw CancellationError() }
+            guard let confirm = self.confirmCoreDownload else { throw ProxyFailure.coreRequired }
+            guard confirm(), !self.quitting else { throw CancellationError() }
+            self.corePhase = .downloading
+        } verifying: {
+            self.corePhase = .verifying
+        }
+        try Task.checkCancellation()
     }
 
-    private func commit(_ value: ProxyLibrary, validate profile: ProxyProfile? = nil) async throws {
+    /// Optional stand-alone install from Settings. Never start a listener,
+    /// register a service, or change the user's routing as a side effect.
+    @discardableResult
+    func installCore() -> Task<Void, Never>? {
+        guard !locked, !running else { return nil }
+        return perform {
+            try await self.prepareCore(interactive: true)
+            self.revision += 1
+        }
+    }
+
+    func cancelCoreDownload() {
+        guard corePhase == .downloading else { return }
+        // An offline latency test owns its own task and temporary listener.
+        if testing && !running { latency?.cancel() }
+        else { operation?.cancel() }
+    }
+
+    private func commit(_ value: ProxyLibrary, validate profile: ProxyProfile? = nil, interactive: Bool = false) async throws {
         guard !damaged else { throw ProxyFailure.damaged }
         let sameRouting = current.flatMap { original in value.current?.sameRouting(as: original) } == true
         let changedNodes = current.flatMap { original in value.current?.sameNodes(as: original) } != true
@@ -261,7 +296,10 @@ import ConcertinoCore
             library = value
             await publish()
         } else {
-            if let profile { try await validate(profile, port: value.port) }
+            if let profile {
+                try await prepareCore(interactive: interactive)
+                _ = try await engine.check(profile, port: value.port)
+            }
             try files.save(value)
             if changedNodes { interruptDiagnostics() }
             library = value
@@ -276,11 +314,11 @@ import ConcertinoCore
         }
     }
 
-    private func startIfNeeded() async throws {
+    private func startIfNeeded(interactive: Bool) async throws {
         guard !damaged, current != nil else { throw ProxyFailure.missingProfile }
         guard !running else { return }
+        try await prepareCore(interactive: interactive)
         interruptDiagnostics()
-        try await files.install()
         try await engine.apply(library, previous: library, persist: false)
         await publish()
     }
@@ -294,7 +332,7 @@ import ConcertinoCore
             guard !self.ownsSystemProxy || self.systemMatches else { throw ProxyFailure.restore }
             guard self.running, let profile = self.current else {
                 if update { throw ProxyFailure.start }
-                return try await self.startIfNeeded()
+                return try await self.startIfNeeded(interactive: true)
             }
             let files = self.files
             let reservation = try files.reserveUpdate()
@@ -336,7 +374,7 @@ import ConcertinoCore
 
     @discardableResult
     func start() -> Task<Void, Never>? {
-        perform { try await self.startIfNeeded() }
+        perform { try await self.startIfNeeded(interactive: true) }
     }
 
     private func releaseSystemProxy() async throws {
@@ -390,7 +428,7 @@ import ConcertinoCore
         usage?.cancel()
         noticeReset?.cancel()
         usageNotice = nil
-        if preparingUpdate { operation?.cancel() }
+        if preparingUpdate || corePhase != nil { operation?.cancel() }
         latency?.cancel()
         // A profile-only refresh can still hold a private staging file. Let
         // its cancellation unwind before AppKit completes termination.
@@ -409,7 +447,7 @@ import ConcertinoCore
     private func withCore(_ request: () async throws -> Void) async throws {
         let wasRunning = running
         do {
-            try await startIfNeeded()
+            try await startIfNeeded(interactive: true)
             guard !quitting else { throw ProxyFailure.changed }
             try await request()
         } catch {
@@ -476,7 +514,12 @@ import ConcertinoCore
             guard self.bridge == nil else { return }
             // Authenticate before changing the live core. No setup on launch,
             // restore, profile refresh or a failed request to a registered job.
-            if setup { try await self.access.installTunnel() }
+            if setup {
+                guard self.current != nil else { throw ProxyFailure.missingProfile }
+                if !self.running { try await self.prepareCore(interactive: true) }
+                guard !self.quitting else { return }
+                try await self.access.installTunnel()
+            }
             try await self.access.checkTunnel()
             guard !self.quitting else { return }
             let bridge = try await TunnelBridge.prepare(files: self.files, port: self.library.port)
@@ -562,8 +605,8 @@ import ConcertinoCore
                 ($0.subscription != nil && $0.subscription == profile.subscription) }) else { throw ProxyFailure.duplicate }
             let first = next.profiles.isEmpty
             next.update(profile)
-            try await self.commit(next, validate: profile)
-            if first, self.shouldLaunch { try await self.startIfNeeded() }
+            try await self.commit(next, validate: profile, interactive: true)
+            if first, self.shouldLaunch { try await self.startIfNeeded(interactive: false) }
         }
     }
 
@@ -573,7 +616,7 @@ import ConcertinoCore
             guard let profile = self.library.profiles.first(where: { $0.id == id }) else { throw ProxyFailure.missingProfile }
             var next = self.library
             next.currentID = id
-            try await self.commit(next, validate: profile)
+            try await self.commit(next, validate: profile, interactive: true)
         }
     }
 
@@ -681,7 +724,7 @@ import ConcertinoCore
     }
 
     @discardableResult
-    func refresh(_ id: UUID) -> Task<Void, Never>? {
+    func refresh(_ id: UUID, automatic: Bool = false) -> Task<Void, Never>? {
         guard refreshingUsage == nil else { return nil }
         return perform {
             var next = self.library
@@ -690,10 +733,8 @@ import ConcertinoCore
             self.retry[id] = Date().addingTimeInterval(900)
             let incoming = try await self.files.fetch(url, name: profile.name, script: self.script)
             try profile.refresh(from: incoming)
-            let first = next.profiles.isEmpty
             next.update(profile)
-            try await self.commit(next, validate: profile)
-            if first, self.shouldLaunch { try await self.startIfNeeded() }
+            try await self.commit(next, validate: profile, interactive: !automatic)
             self.retry[id] = nil
         }
     }
@@ -706,7 +747,7 @@ import ConcertinoCore
             if let mode { current.mode = mode }
             if let overrides { current.overrides = overrides }
             next.update(current)
-            try await self.commit(next, validate: current)
+            try await self.commit(next, validate: current, interactive: true)
         }
     }
 
@@ -827,12 +868,14 @@ import ConcertinoCore
                 // The temporary listener is never published as the active core.
                 // No profile is saved and no system or tunnel access is requested.
                 if temporary {
-                    try await files.install()
+                    try await prepareCore(interactive: true)
                     try Task.checkCancellation()
                     try await engine.apply(library, previous: library, persist: false)
                 }
                 guard let controller = await engine.controller else { throw ProxyFailure.start }
                 await measure(names, via: controller)
+            } catch is CancellationError {
+                // A declined download is not a latency failure.
             } catch {
                 if !Task.isCancelled { failure = error as? ProxyFailure ?? .start }
             }
@@ -935,7 +978,7 @@ import ConcertinoCore
                               return $0.updated.timeIntervalSinceNow <= -Double(minutes) * 60 &&
                                   (self.retry[$0.id] ?? .distantPast) < Date()
                           }) {
-                    self.refresh(stale.id)
+                    self.refresh(stale.id, automatic: true)
                 } else if let api = self.api {
                     self.advisor.resumeManagedIfNeeded(api)
                 }

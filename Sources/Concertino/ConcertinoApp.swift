@@ -64,6 +64,11 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         store.appActivity.configure(store.workspace.recordedApps)
         store.makeProxySettings = { [network = vps.network] in ProxySettingsDraft(proxy: network) }
+        vps.network.confirmCoreDownload = { [weak store] in
+            guard let store else { return false }
+            NSApp.activate()
+            return MihomoDownload.alert(in: store.language).runModal() == .alertFirstButtonReturn
+        }
         vps.advisor.didSelect = { [weak self] in
             Task { @MainActor in await self?.vps.network.syncChoices() }
         }

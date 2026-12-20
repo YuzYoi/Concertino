@@ -34,9 +34,14 @@ struct ProxyProfilesView: View {
         VStack(spacing: 14) {
             if proxy.library.profiles.isEmpty && !proxy.damaged {
                 SectionCard {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Label(lang.text("Use + to add a subscription or import a YAML file."),
-                              systemImage: "tray.and.arrow.down").foregroundStyle(.secondary)
+                    HStack(alignment: .firstTextBaseline, spacing: 9) {
+                        Image(systemName: "tray.and.arrow.down").foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(lang.text("Use + to add a subscription or import a YAML file."))
+                            Text(lang.text("Proxy profiles require Mihomo. Concertino asks before downloading it."))
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }

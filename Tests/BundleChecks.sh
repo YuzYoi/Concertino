@@ -7,6 +7,12 @@ resources="$app/Contents/Resources"
 cmp Resources/Info.plist "$info"
 codesign --verify --deep --strict "$app"
 "$app/Contents/MacOS/Concertino" --check-tun-package
+# The optional proxy core must never ship inside Concertino. Its profile
+# reader and the TUN service are separate components.
+if [[ -n "$(find "$app/Contents" \( -iname mihomo -o -iname 'mihomo-darwin-*' -o -iname 'mihomo.gz' \) -print -quit)" ]]; then
+    echo "Unexpected Mihomo core in app bundle" >&2
+    exit 1
+fi
 if [[ ${CONCERTINO_PRIVATE:-true} == true ]]; then
     test "$(plutil -extract CFBundleShortVersionString raw "$info")" = 0.1.0
     test "$(plutil -extract ConcertinoPublicUpdates raw "$info")" = false

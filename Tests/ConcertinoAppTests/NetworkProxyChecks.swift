@@ -37,7 +37,66 @@ import Darwin
         try await TunnelServiceChecks.run(files)
         try socketRecovery(files)
         try updateGuards(MihomoFiles(root: folder.appendingPathComponent("updates", isDirectory: true)))
+        try await optionalCore(MihomoFiles(root: folder.appendingPathComponent("optional", isDirectory: true)))
         try await menu(files)
+    }
+
+    private static func optionalCore(_ files: MihomoFiles) async throws {
+        for lang in AppLanguage.allCases {
+            let alert = MihomoDownload.alert(in: lang)
+            try expect(alert.messageText.contains(MihomoFiles.version) && alert.informativeText.contains("MetaCubeX") &&
+                       alert.informativeText.contains("SHA-256") && alert.informativeText.contains("TUN") &&
+                       alert.buttons.map(\.title) == [lang.text("Download and verify"), lang.text("Cancel")] &&
+                       alert.buttons.last?.keyEquivalent == "\u{1b}", "Offer an explicit download with a working Cancel")
+            if lang != .english {
+                for key in ["Download Mihomo", "Hide Network", "Download and verify", "Optional download", "Verified",
+                            ProxyFailure.coreRequired.message, NetworkProxy.CorePhase.downloading.rawValue,
+                            NetworkProxy.CorePhase.verifying.rawValue] {
+                    try expect(lang.text(key) != key, "Missing localized core action in \(lang)")
+                }
+            }
+        }
+        let access = NetworkProxy.Access(enable: { _, _ in throw ProxyFailure.authorization },
+            resume: { _, _, _ in throw ProxyFailure.authorization }, restore: { _ in throw ProxyFailure.authorization },
+            checkTunnel: { throw ProxyFailure.tunnelService }, installTunnel: { throw ProxyFailure.tunnelSetup },
+            startTunnel: { _, _, _ in throw ProxyFailure.tunnel })
+        var prompts = 0
+        func makeProxy() -> NetworkProxy {
+            let proxy = NetworkProxy(files: files, script: files.root, advisor: RouteAdvisor(), access: access) { _ in }
+            proxy.confirmCoreDownload = { prompts += 1; return false }
+            return proxy
+        }
+        let empty = makeProxy()
+        try expect(empty.launchIfRequested() == nil && !FileManager.default.fileExists(atPath: files.root.path),
+                   "Opening an empty library must not create an install or request a download")
+        let first = empty.installCore()
+        try expect(first != nil && empty.installCore() == nil, "Overlapping clicks cannot queue multiple dialogs")
+        await first?.value
+        try expect(prompts == 1 && !empty.active && empty.failure == nil && empty.corePhase == nil &&
+                   !FileManager.default.fileExists(atPath: files.binary.path), "Cancel is not an install error")
+
+        var library = ProxyLibrary()
+        library.update(try profile("Local", imported: false))
+        try files.save(library)
+        let saved = try Data(contentsOf: files.library)
+        let original = Data("unrecognized".utf8)
+        try files.write(original, to: files.binary)
+        let proxy = makeProxy()
+        await proxy.launchIfRequested()?.value
+        try expect(proxy.failure == .coreRequired && prompts == 1 && !proxy.running,
+                   "A missing or unverified core at login must wait for a user action")
+        await proxy.start()?.value
+        await proxy.testNodes()?.value
+        await proxy.system(true)?.value
+        await proxy.tunnel(true, setup: true)?.value
+        try expect(prompts == 5 && proxy.failure == nil && !proxy.active && proxy.corePhase == nil &&
+                   !proxy.tunEnabled && !proxy.ownsSystemProxy, "Each explicit retry may ask once and must stop before OS setup")
+        do {
+            try await files.installArchive(Data("invalid archive".utf8))
+            throw AppCheckFailure("A corrupt archive must fail before extraction")
+        } catch ProxyFailure.binary {}
+        try expect(try Data(contentsOf: files.binary) == original && Data(contentsOf: files.library) == saved &&
+                   !FileManager.default.fileExists(atPath: files.receipt.path), "A declined or corrupt install must preserve local state")
     }
 
     private static func profile(_ name: String, imported: Bool = true,

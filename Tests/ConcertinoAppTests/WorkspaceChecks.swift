@@ -156,9 +156,27 @@ import SystemConfiguration
                            "Keep both Insights placements independent after relaunch without changing tracking")
             }
         }
-        try expect(empty.agents(on: .sidebar).isEmpty && empty.shows(.network, on: .sidebar) &&
+        try expect(empty.agents(on: .sidebar).isEmpty && WorkspaceSurface.allCases.allSatisfy { empty.shows(.network, on: $0) } &&
                    !empty.shows(.activity, on: .overview) && !empty.shows(.chats, on: .sidebar),
                    "A new Mac should show network tools without dummy agents or a server")
+        for lookup in [true, false] {
+            var hidden = prefs
+            hidden.lookupOverviewIP = lookup
+            hidden.vpn = VPNPreferences(source: .mihomo, socket: "/tmp/example.sock")
+            hidden.hideNetwork()
+            hidden.save(in: defaults)
+            var restored = WorkspacePreferences.load(from: defaults)
+            let layout = WorkspaceLayout(preferences: restored, agents: [], hasProjects: false, hasServers: true)
+            try expect(!layout.hasEntry(for: .network) && layout.items.contains(.network) &&
+                       WorkspaceSurface.allCases.allSatisfy { !layout.shows(.network, on: $0) } &&
+                       restored.vpn == hidden.vpn && restored.lookupOverviewIP == lookup,
+                       "Hide every Network entry in one edit without losing the IP preference or data source")
+            restored.set(.network, on: .overview, visible: true)
+            let visible = WorkspaceLayout(preferences: restored, agents: [], hasProjects: false, hasServers: true)
+            try expect(visible.shows(.network, on: .overview) && !visible.shows(.network, on: .sidebar) &&
+                       !visible.shows(.network, on: .menu) && restored.lookupOverviewIP == lookup,
+                       "Re-enable one placement without opting back into any other feature")
+        }
         for agent in Agent.allCases {
             let one = presentation([agent])
             try expect(one.agents(on: .sidebar) == [agent] && one.shows(.activity, on: .overview) &&
