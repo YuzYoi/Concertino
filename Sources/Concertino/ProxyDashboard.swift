@@ -93,7 +93,7 @@ struct ProxyDashboard: View {
                         SubscriptionRing(quota: quota, previous: profile.quotaUpdated, diameter: 46)
                             .padding(.leading, 3)
                     }
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: showStatus ? 4 : 8) {
                         Menu {
                             Picker(lang.text("Profiles"), selection: Binding(get: { profile.id }, set: { proxy.use($0) })) {
                                 ForEach(proxy.library.profiles) { item in Text(verbatim: item.name).tag(item.id) }
