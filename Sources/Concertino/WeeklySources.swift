@@ -5,6 +5,7 @@ struct LocalCommit: Equatable, Sendable {
     let revision: String
     let title: String
     let changes: String
+    let previewUnavailable: Bool
 
     static func accepts(_ value: String) -> Bool {
         ((7...40).contains(value.utf8.count) || value.utf8.count == 64) &&
@@ -20,19 +21,32 @@ struct LocalCommit: Equatable, Sendable {
                     "GIT_TERMINAL_PROMPT=0", "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_OPTIONAL_LOCKS=0",
                     "/usr/bin/git", "--no-pager", "--no-replace-objects", "-C", path, "--git-dir=.git", "--work-tree=.",
                     "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false"]
-        guard let (code, ids) = await VPSDiagnostics.run("/usr/bin/env", args + ["rev-parse", "--disambiguate=" + prefix], timeout: 3),
-              code == 0, !Task.isCancelled else { return nil }
-        let hash = ids.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let ids = await VPSDiagnostics.readPrefix("/usr/bin/env", args + ["rev-parse", "--disambiguate=" + prefix],
+                                                        timeout: 3, bytes: 128),
+              ids.status == 0, !ids.truncated, !Task.isCancelled else { return nil }
+        let hash = ids.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard [40, 64].contains(hash.utf8.count), accepts(hash), hash.hasPrefix(prefix) else { return nil }
-        let show = ["show", "--no-color", "--no-show-signature", "--no-ext-diff", "--no-textconv", "--no-renames",
-                    "--format=%H%x00%s%x00", "--stat", "--patch", "--unified=2", hash + "^{commit}", "--"]
-        guard let (status, output) = await VPSDiagnostics.run("/usr/bin/env", args + show, timeout: 5),
-              status == 0, !Task.isCancelled else { return nil }
-        let parts = output.prefix(32_001).split(separator: "\0", maxSplits: 2, omittingEmptySubsequences: false)
-        guard parts.count == 3, parts[0] == hash else { return nil }
-        let changes = String(parts[2].prefix(24_000)).trimmingCharacters(in: .whitespacesAndNewlines)
-        return Self(revision: hash, title: String(parts[1].prefix(240)),
-                    changes: changes + (parts[2].count > 24_000 ? "\n…" : ""))
+        let show = args + ["show", "--no-color", "--no-notes", "--no-show-signature", "--no-ext-diff",
+                           "--no-textconv", "--no-renames", "--submodule=short"]
+        let revision = [hash + "^{commit}", "--"]
+        // Prove the object is a commit before asking Git to calculate a diff.
+        // An expensive patch must not turn a verified commit into "not found".
+        guard let subject = await VPSDiagnostics.readPrefix("/usr/bin/env",
+                    show + ["-s", "--format=%H%x00%s"] + revision, timeout: 3, bytes: 2048),
+              subject.status == 0 || subject.truncated, !Task.isCancelled else { return nil }
+        let parts = subject.text.split(separator: "\0", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2, parts[0] == hash else { return nil }
+        let title = String(parts[1].prefix(240)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = title.isEmpty ? String(hash.prefix(10)) : title
+        let patch = show + ["--format=", "--stat=80,46,32", "--patch", "--unified=2"] + revision
+        let preview = await VPSDiagnostics.readPrefix("/usr/bin/env", patch, timeout: 5, bytes: 24_000)
+        guard !Task.isCancelled else { return nil }
+        guard let preview, preview.status == 0 || preview.truncated else {
+            return Self(revision: hash, title: label, changes: "", previewUnavailable: true)
+        }
+        let changes = preview.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Self(revision: hash, title: label, changes: changes + (preview.truncated ? "\n…" : ""),
+                    previewUnavailable: false)
     }
 }
 
@@ -72,6 +86,17 @@ struct WeeklySourcesPanel: View {
     @ViewState private var commit: LocalCommit?
     @ViewState private var lookup: String?
     @ViewState private var failed = false
+    @FocusState private var editingHash: Bool
+
+    private var canLookup: Bool {
+        lookup == nil && LocalCommit.accepts(revision.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private func viewChanges() {
+        guard canLookup else { return }
+        lookup = revision
+        failed = false
+    }
 
     private var session: Session? { store.sessionsByID[result.reply.sessionID] }
     private var path: String? {
@@ -203,24 +228,31 @@ struct WeeklySourcesPanel: View {
             if saved != nil {
                 Button(lang.text("Unlink")) {
                     Task { _ = await model.save(.commit(result: result.id, revision: nil)) }
-                }.buttonStyle(TextActionStyle()).disabled(model.busy).fixedSize()
+                }.buttonStyle(TextActionStyle()).disabled(model.busy || model.needsReload).fixedSize()
             }
         }.font(.callout)
         if let failure = model.failure {
             HStack {
                 Text(lang.text(failure)).foregroundStyle(.secondary)
-                Button(lang.text("Reload")) { Task { await model.load(path) } }.buttonStyle(TextActionStyle())
+                if model.needsReload {
+                    Button(lang.text("Reload")) { Task { await model.load(path) } }
+                        .buttonStyle(TextActionStyle()).disabled(model.busy)
+                }
             }
         }
         HStack {
-            TextField(lang.text("Commit hash"), text: $revision)
+            TextField("", text: $revision, prompt: Text(lang.text("Commit hash")).foregroundColor(.secondary))
+                .focused($editingHash).accessibilityLabel(lang.text("Commit hash")).onSubmit(viewChanges)
                 .textFieldStyle(.plain).padding(.horizontal, 10).frame(height: 30)
-                .background(Surface.selection, in: Capsule())
+                .background { FieldSurface() }
+                .overlay {
+                    if editingHash { Capsule().strokeBorder(Color.accentColor, lineWidth: 1.5).allowsHitTesting(false) }
+                }
                 .onChange(of: revision) { lookup = nil; commit = nil; failed = false }
             if lookup != nil { ProgressView().controlSize(.small) }
-            Button(lang.text("View changes")) { lookup = revision }
+            Button(lang.text("View changes"), action: viewChanges)
                 .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
-                .disabled(lookup != nil || !LocalCommit.accepts(revision.trimmingCharacters(in: .whitespacesAndNewlines)))
+                .disabled(!canLookup)
         }
         if failed {
             Text(lang.text("No unique local commit found in this project.")).foregroundStyle(.secondary)
@@ -228,18 +260,23 @@ struct WeeklySourcesPanel: View {
             HStack {
                 Text(verbatim: commit.title).lineLimit(2)
                 Spacer()
-                if saved != commit.revision {
+                if !commit.previewUnavailable && saved != commit.revision {
                     Button(lang.text(saved == nil ? "Link commit" : "Replace link")) {
                         Task { _ = await model.save(.commit(result: result.id, revision: commit.revision)) }
                     }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
-                        .disabled(model.busy || model.book == nil).fixedSize()
+                        .disabled(model.busy || model.needsReload || model.book == nil).fixedSize()
                 }
             }
-            DetailScrollView {
-                Text(verbatim: commit.changes).font(.system(.caption, design: .monospaced))
-                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }.frame(height: 100)
+            if commit.changes.isEmpty {
+                Text(lang.text(commit.previewUnavailable ? "Commit found. Could not load the changes." :
+                               "No file changes to preview.")).font(.callout).foregroundStyle(.secondary)
+            } else {
+                DetailScrollView {
+                    Text(verbatim: commit.changes).font(.system(.caption, design: .monospaced))
+                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(height: 100)
+            }
         }
     }
 }

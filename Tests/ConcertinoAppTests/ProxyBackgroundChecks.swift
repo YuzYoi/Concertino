@@ -166,6 +166,30 @@ enum ProxyBackgroundChecks {
         let saved = try PropertyListEncoder().encode(record)
         let relay = UpdateRelay(port: port + 1, owner: 77, receipt: saved)
         let temporary = SystemProxy.applying(to: adapter.settings, port: relay.port)
+        var manual = library
+        manual.resumeService = nil
+        let owner: (Int) -> pid_t? = { $0 == relay.port ? 77 : nil }
+        try expect(manual.canTransfer(record, settings: settings, service: service) &&
+                   !manual.canTransfer(record, settings: temporary, service: service) &&
+                   !manual.canTransfer(record, settings: settings, service: UUID().uuidString) &&
+                   !manual.canTransfer(record, settings: adapter.settings, service: service) &&
+                   !manual.canReclaim(record, settings: settings, service: service) &&
+                   !manual.canReclaim(record, settings: temporary, service: service) &&
+                   manual.canReclaim(record, settings: temporary, service: service, relay: relay, listener: owner) &&
+                   !manual.canReclaim(record, settings: temporary, service: service, relay: relay, listener: { _ in 99 }) &&
+                   !manual.canReclaim(record, settings: settings, service: service, relay: relay, listener: owner) &&
+                   !manual.canReclaim(record, settings: temporary, service: nil, relay: relay, listener: owner) &&
+                   !manual.resumes(on: service) && manual.resumeService == nil,
+                   "An explicit relay may continue a live proxy without enabling ordinary login resumption")
+        try expect(manual.needsLegacyLaunch(build: 71, service: service) &&
+                   !manual.needsLegacyLaunch(build: 72, service: service) &&
+                   !library.needsLegacyLaunch(build: 71, service: service) &&
+                   library.needsLegacyLaunch(build: 46, service: service),
+                   "Only clients unable to accept a relay need a legacy recovery launch")
+        manual.resumeService = UUID().uuidString
+        try expect(!manual.canTransfer(record, settings: settings, service: service) &&
+                   !manual.canReclaim(record, settings: temporary, service: service, relay: relay, listener: owner),
+                   "Never transfer a proxy saved for a different network")
         try expect(UpdateRelay.decode(relay.argument, receipt: saved)?.port == relay.port &&
                    UpdateRelay.decode(relay.argument, receipt: Data()) == nil &&
                    UpdateRelay.decode("0:1:bad", receipt: saved) == nil &&
@@ -180,7 +204,8 @@ enum ProxyBackgroundChecks {
         library.startOnLaunch = false
         try expect(!library.resumes(on: service), "A saved service alone cannot authorize an update")
         try expect(!library.canReclaim(record, settings: settings, service: service) &&
-                   !library.canReclaim(record, settings: temporary, service: service, relay: relay),
+                   !library.canTransfer(record, settings: settings, service: service) &&
+                   !library.canReclaim(record, settings: temporary, service: service, relay: relay, listener: owner),
                    "Respect startup opt-out during upgrades too")
         var transfer = record
         transfer.localPort = 17999

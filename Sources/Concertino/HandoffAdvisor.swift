@@ -33,12 +33,16 @@ struct HandoffAdvice: Equatable {
     let recipient: Agent?
     let reason: String
     let model: String?
+    let continuation: String?
 
-    init(task: HandoffTask, session: Session, path: String, connected: Bool, linked: Bool,
+    init(task: HandoffTask, session: Session, path: String, connected: Bool, peers: [Session],
          capacity: [Agent: HandoffCapacity], loops: [AgentLoopRecord]) {
         let current = session.agent
         let other: Agent = current == .codex ? .antigravity : .codex
         let origin = session.link.absoluteString
+        // A recommendation may cite shared context only when the draft
+        // can unambiguously name the same conversation.
+        let peer = peers.count == 1 && task != .review ? peers.first?.link.absoluteString : nil
         let recent = loops.filter { $0.projectPath == path && $0.direction.targetAgent == other && $0.surface == "desktop" }
             .sorted { $0.updatedAt > $1.updatedAt }
         let compatible = recent.first { $0.phase == .completed && $0.isIndependentReview == (task == .review) }
@@ -80,13 +84,16 @@ struct HandoffAdvice: Equatable {
         } else if let source, target?.hasRoom(comparedTo: source) == true {
             recipient = other
             reason = "The other assistant has more room in the same quota window."
-        } else if task == .investigate, linked, compatible != nil, (target?.remaining ?? 0) >= 25 {
+        } else if task == .investigate, let peer, (target?.remaining ?? 0) >= 25,
+                  recent.contains(where: { $0.phase == .completed && !$0.isIndependentReview &&
+                      $0.callerURI == origin && $0.targetURI == peer }) {
             recipient = other
             reason = "A linked assistant has context and a recent successful handoff."
         } else {
             recipient = current
             reason = "Keep the context of the current conversation."
         }
+        continuation = recipient == other ? peer : nil
     }
 }
 
@@ -101,6 +108,7 @@ struct HandoffAdvisor: View {
     @ViewState private var included = Set<UUID>()
     @ViewState private var copied: String?
     @ViewState private var turns: [AgentLoopRecord]?
+    @FocusState private var editing: Bool
 
     private var context: [Session] {
         store.linked(to: session).compactMap { pair -> Session? in
@@ -135,14 +143,14 @@ struct HandoffAdvisor: View {
                 }
             } else {
                 DetailLoadingIndicator()
-                Spacer()
             }
         }
-        .padding(22).frame(width: 580, height: 492).background(Surface.paper)
+        .padding(22).frame(width: 552, alignment: .leading).background(Surface.paper)
         .task {
             await model.load(path)
             turns = await Task.detached(priority: .utility) {
-                AgentTurnMonitor.snapshot(limit: 100, since: Date().addingTimeInterval(-7 * 86400))
+                AgentTurnMonitor.snapshot(limit: 100, since: Date().addingTimeInterval(-7 * 86400),
+                                          includingPendingReviews: true)
             }.value
         }
     }
@@ -152,9 +160,8 @@ struct HandoffAdvisor: View {
             (agent, HandoffCapacity(store.readings(for: agent, at: now), agent: agent,
                                     cached: store.usesCachedQuota(for: agent), now: now))
         })
-        let linked = context
         let live = Set(store.agentLoops.map(\.id))
-        let advice = HandoffAdvice(task: task, session: session, path: path, connected: connected, linked: !linked.isEmpty,
+        let advice = HandoffAdvice(task: task, session: session, path: path, connected: connected, peers: context,
                                    capacity: capacity, loops: store.agentLoops + turns.filter { !live.contains($0.id) })
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -171,24 +178,29 @@ struct HandoffAdvisor: View {
                 Text(lang.text("Last used for this task in the project · %@", name))
                     .font(.caption).lineLimit(1).foregroundStyle(.secondary)
             }
-            Hairline()
             if let recipient = advice.recipient {
-                draft(recipient, peer: linked.count == 1 ? linked.first : nil)
-            } else { Spacer() }
+                Hairline()
+                draft(recipient, peer: advice.continuation)
+            }
         }
         .onChange(of: advice.recipient) { included.removeAll() }
         .onChange(of: task) { included.removeAll() }
     }
 
-    private func draft(_ recipient: Agent, peer: Session?) -> some View {
+    private func draft(_ recipient: Agent, peer: String?) -> some View {
         let sessionIDs = Set(store.projectsByPath[path]?.sessions.map(\.id) ?? [])
         let notes = model.book?.draft(for: recipient, enabled: store.workspace.enabledAgents, sourceIDs: sessionIDs) ?? []
         let selected = notes.filter { included.contains($0.id) }
         let request = text(recipient, peer: peer, notes: selected)
+        let tooLong = request.utf8.count > 12_000
         return VStack(alignment: .leading, spacing: 10) {
-            TextField(lang.text("Describe the task"), text: $scope, axis: .vertical)
+            TextField("", text: $scope, prompt: Text(lang.text("Describe the task")).foregroundColor(.secondary), axis: .vertical)
+                .focused($editing).accessibilityLabel(lang.text("Describe the task"))
                 .textFieldStyle(.plain).lineLimit(1...3).padding(9)
-                .overlay { RoundedRectangle(cornerRadius: 9).stroke(Surface.rule) }
+                .overlay {
+                    RoundedRectangle(cornerRadius: 9).strokeBorder(editing ? Color.accentColor : Surface.rule,
+                                                                   lineWidth: editing ? 1.5 : 1).allowsHitTesting(false)
+                }
             if let failure = model.failure {
                 Text(lang.text(failure)).font(.caption).foregroundStyle(.secondary)
             }
@@ -209,9 +221,10 @@ struct HandoffAdvisor: View {
             DetailScrollView {
                 Text(verbatim: request).textSelection(.enabled).lineSpacing(2.5)
                     .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-            }
+            }.frame(height: 92)
             HStack {
-                Text(lang.text("Paste this into the original conversation to confirm."))
+                Text(lang.text(tooLong ? "Shorten the task or include fewer notes." :
+                                    "Paste this into the original conversation to confirm."))
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button(lang.text(copied == request ? "Copied" : "Copy draft")) {
@@ -219,16 +232,16 @@ struct HandoffAdvisor: View {
                     copied = request
                 }
                 .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
-                .disabled(scope.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || request.utf8.count > 12_000)
+                .disabled(scope.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || tooLong)
             }
         }
     }
 
-    private func text(_ recipient: Agent, peer: Session?, notes: [ProjectNote]) -> String {
+    private func text(_ recipient: Agent, peer: String?, notes: [ProjectNote]) -> String {
         let lead: String
         if recipient == session.agent { lead = lang.text("Continue in this conversation.") }
         else if task == .review { lead = lang.text("Ask %@ for an independent read-only review in a new chat. Report evidence and limitations.", recipient.name) }
-        else if let peer { lead = lang.text("Continue with %@ in the linked conversation %@.", recipient.name, peer.link.absoluteString) }
+        else if let peer { lead = lang.text("Continue with %@ in the linked conversation %@.", recipient.name, peer) }
         else { lead = lang.text("Ask %@ to take over in a new conversation.", recipient.name) }
         var lines = [lead, scope.trimmingCharacters(in: .whitespacesAndNewlines)]
         if !notes.isEmpty {

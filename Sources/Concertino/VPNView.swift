@@ -19,11 +19,20 @@ struct NetworkVPNView: View {
     @ViewState private var connections: [MihomoConnection]?
     @ViewState private var sampledAt = Date()
 
+    private var showsTraffic: Bool {
+        preferences.showsAppTraffic(hasProfile: proxy.current != nil, managed: store.managed)
+    }
+
+    private var showsSystemVPN: Bool {
+        preferences.source == .system || status?.connected?.isEmpty == false
+    }
+
     private struct Poll: Equatable {
         let visible: Bool
         let preferences: VPNPreferences
         let revision: Int
         let managed: Bool
+        let showsTraffic: Bool
         let details: Bool
         let paused: Bool
     }
@@ -61,17 +70,19 @@ struct NetworkVPNView: View {
                 ProxyRulesView(proxy: proxy)
             } else {
                 ProxyDashboard(proxy: proxy, status: status, availableWidth: availableWidth)
-                SectionCard(padding: 13) {
-                    HStack(spacing: 8) {
-                        CardIcon(kind: .rhythm, color: AppPalette.ocean)
-                        Text(lang.text("Network diagnostics")).font(AppTypography.sectionTitle)
-                            .accessibilityAddTraits(.isHeader)
-                        Spacer(minLength: 0)
-                        if advisor.automatic {
-                            SummaryLabel(text: lang.text("Automatic"), dot: AppPalette.emerald)
-                        }
-                    }.frame(minHeight: 22).padding(.bottom, 12)
-                    diagnostics
+                if showsTraffic || showsSystemVPN {
+                    SectionCard(padding: 13) {
+                        HStack(spacing: 8) {
+                            CardIcon(kind: .rhythm, color: AppPalette.ocean)
+                            Text(lang.text("Network diagnostics")).font(AppTypography.sectionTitle)
+                                .accessibilityAddTraits(.isHeader)
+                            Spacer(minLength: 0)
+                            if advisor.automatic {
+                                SummaryLabel(text: lang.text("Automatic"), dot: AppPalette.emerald)
+                            }
+                        }.frame(minHeight: 22).padding(.bottom, 12)
+                        diagnostics
+                    }
                 }
             }
         }
@@ -87,8 +98,9 @@ struct NetworkVPNView: View {
             paused = false
         }
         .task(id: Poll(visible: visible, preferences: preferences, revision: proxy.revision,
-                       managed: store.managed, details: showingConnections, paused: paused && showingConnections)) {
-            let details = visible && showingConnections && preferences.source != .system
+                       managed: store.managed, showsTraffic: showsTraffic, details: showingConnections,
+                       paused: paused && showingConnections)) {
+            let details = visible && showingConnections && showsTraffic
             guard !Task.isCancelled, !(details && paused) else { return }
             if !details {
                 paused = false
@@ -103,18 +115,18 @@ struct NetworkVPNView: View {
             if preferences.source == .mihomo {
                 do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
             }
-            if !details, preferences.source != .system && !advisor.automatic && !Task.isCancelled {
+            if !details, showsTraffic && !advisor.automatic && !Task.isCancelled {
                 advisor.load(preferences)
             }
             while !Task.isCancelled {
                 let network = await Task.detached(priority: .utility) { VPNStatus.read() }.value
                 guard !Task.isCancelled else { return }
                 if status != network { status = network }
-                if preferences.source == .automatic {
+                if preferences.source == .automatic && store.managed {
                     profile = await VPSDiagnostics.routeProfileRevision(store.probe, after: profile)
                 }
                 guard !Task.isCancelled else { return }
-                if preferences.source != .system {
+                if showsTraffic {
                     let inactive = preferences.source == .automatic && !store.managed
                     let sockets = inactive ? nil : await VPSDiagnostics.connections(to: [])
                     guard !Task.isCancelled else { return }
@@ -136,7 +148,7 @@ struct NetworkVPNView: View {
     }
 
     @ViewBuilder private var diagnostics: some View {
-        if preferences.source != .system {
+        if showsTraffic {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text(lang.text("App traffic")).font(AppTypography.sectionTitle)
@@ -174,8 +186,8 @@ struct NetworkVPNView: View {
                     .onChange(of: visible) { _, active in if !active { advisor.cancelRead() } }
             }
         }
-        if preferences.source == .system || status?.connected?.isEmpty == false {
-            if preferences.source != .system { Hairline().padding(.vertical, 12) }
+        if showsSystemVPN {
+            if showsTraffic { Hairline().padding(.vertical, 12) }
             statusRow("System VPN", status?.vpnLabel(in: lang))
                 .help(lang.text("macOS may omit app-managed tunnels."))
         }

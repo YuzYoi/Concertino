@@ -1035,6 +1035,16 @@ final class AppStore: ObservableObject {
         trailOwners[id] = owner
         if route != owner { route = owner }
     }
+    /// An explicit project wins. From an agent's Usage page only an
+    /// unambiguous project can receive a note or a handoff.
+    func memoryProject(for session: Session, route: Route?) -> String? {
+        if case .project(let path) = route, !path.isEmpty, session.roots.contains(path),
+           projectsByPath[path]?.agents.contains(session.agent) == true { return path }
+        guard session.roots.count == 1, let path = session.roots.first, !path.isEmpty,
+              projectsByPath[path]?.agents.contains(session.agent) == true else { return nil }
+        return path
+    }
+
     private func location(of session: Session, preferred: Route? = nil) -> Route {
         if session.isProjectless { return .chats }
         // Use the registered roots, as in groupProjects. Search results can

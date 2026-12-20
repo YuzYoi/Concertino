@@ -81,8 +81,9 @@ public enum AgentTurnMonitor {
     }
 
     public static func snapshot(supportDirectory: URL? = nil, now: Date = Date(), limit: Int = 8,
-                                since: Date? = nil) -> [AgentLoopRecord] {
-        records(supportDirectory: supportDirectory, now: now, limit: limit, since: since, reviewGuard: false)
+                                since: Date? = nil, includingPendingReviews: Bool = false) -> [AgentLoopRecord] {
+        records(supportDirectory: supportDirectory, now: now, limit: limit, since: since,
+                reviewGuard: includingPendingReviews)
     }
 
     static func isReviewing(_ uri: String, in supportDirectory: URL?) -> Bool {

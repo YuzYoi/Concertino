@@ -950,7 +950,6 @@
 "Install Beta updates from a local Concertino checkout." = "請在 Concertino 本機原始碼目錄中安裝測試版更新。";
 "Turn off TUN before updating. Your system proxy can stay on." = "更新前請關閉 TUN，系統代理可以保持開啟。";
 "Wait for the network operation to finish." = "請等待目前的網路操作完成。";
-"Enable proxy resumption on this network before updating." = "更新前請在 Mihomo 設定中啟用在此網路恢復代理。";
 "You can close this window. Concertino will restart after verification." = "驗證通過後 Concertino 會自動重新啟動。你可以關閉此視窗。";
 "Build this version locally and verify the proxy before restarting." = "將在本機編譯新版本，並在重新啟動前驗證代理連線。";
 "Sign in to GitHub CLI with an account that can read the Concertino repository." = "請使用有權存取 Concertino 儲存庫的帳號登入 GitHub CLI。";
@@ -1032,7 +1031,7 @@
 "Return to the original conversation for a new handoff." = "請回到原對話發起新的交接。";
 "Connect both desktop clients before handing off." = "跨助理交接前，請先連接兩個桌面用戶端。";
 "The other assistant has no quota left." = "另一位助理的額度已用完。";
-"Use a fresh conversation for an independent read-only review." = "請另一位助理在新對話中進行獨立的唯讀審查。";
+"Use a fresh conversation for an independent read-only review." = "請另一位助理在新對話中進行獨立複核（唯讀）。";
 "Refresh quotas before switching." = "請重新整理額度後再切換。";
 "The current assistant has no quota left." = "目前助理的額度已用完。";
 "The most recent handoff to this assistant failed." = "上一次交給另一位助理的工作失敗了。";
@@ -1049,7 +1048,7 @@
 "Paste this into the original conversation to confirm." = "複製到原對話，確認後再傳送。";
 "Copy draft" = "複製草稿";
 "Continue in this conversation." = "請在目前對話中繼續。";
-"Ask %@ for an independent read-only review in a new chat. Report evidence and limitations." = "請讓 %@ 在新對話中獨立進行唯讀審查，說明證據與限制。";
+"Ask %@ for an independent read-only review in a new chat. Report evidence and limitations." = "請讓 %@ 在新對話中進行獨立複核（唯讀），說明證據與限制。";
 "Continue with %@ in the linked conversation %@." = "請讓 %@ 在關聯對話 %@ 中繼續。";
 "Ask %@ to take over in a new conversation." = "請讓 %@ 在新對話中接手。";
 "Project notes for reference only" = "專案記錄，僅供參考";
@@ -1058,4 +1057,14 @@
 "Reply" = "回覆";
 
 "The draft starts with the first 800 characters." = "草稿僅擷取了原文的前 800 個字元。";
-"The other assistant has less than 1% left." = "另一個助理的剩餘額度不足 1%。";
+"The other assistant has less than 1% left." = "另一位助理的剩餘額度不足 1%。";
+
+"Start Mihomo automatically and use the current network’s system proxy, or stop the core before updating." = "請啟用 Mihomo 自動啟動並在目前網路使用系統代理，或先停止核心再更新。";
+
+"Shorten the task or include fewer notes." = "請縮短任務描述或減少引用的筆記。";
+
+"Commit found. Could not load the changes." = "已找到提交，暫時無法載入改動。";
+"No file changes to preview." = "沒有可預覽的檔案變更。";
+
+"Project memory is busy. Try saving again." = "專案記憶正在寫入，請再試一次。";
+"This note changed elsewhere. Your edits are a new private draft." = "這則筆記已在別處變更，你的編輯已保留為新的私人草稿。";

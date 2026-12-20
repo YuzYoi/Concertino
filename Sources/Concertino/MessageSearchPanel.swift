@@ -43,6 +43,56 @@ struct LibraryPanelHeader: View {
     }
 }
 
+/// Changes to search criteria reset the page. Background rescans update
+/// the same list in place and must not discard a reader's scroll position.
+struct MessageSearchPage {
+    struct Criteria: Hashable {
+        let text: String
+        var path: String?
+        var agent: Agent?
+        var role: Bool?
+        var days = 0
+        var sources = 0
+
+        var valid: Bool { !text.isEmpty && text.count <= 256 }
+    }
+
+    struct Job: Equatable {
+        let criteria: Criteria
+        let revision: Int
+        let limit: Int
+    }
+
+    private(set) var completed: Job?
+    private(set) var result = MessageResults()
+    private var criteria: Criteria?
+    private var limit = 100
+
+    func job(_ input: Criteria, revision: Int) -> Job {
+        Job(criteria: input, revision: revision, limit: criteria == input ? limit : 100)
+    }
+
+    func visible(for input: Criteria) -> MessageResults {
+        criteria == input ? result : MessageResults()
+    }
+
+    mutating func showMore() { limit += 100 }
+
+    mutating func begin(_ job: Job) {
+        guard criteria != job.criteria else { return }
+        criteria = job.criteria
+        limit = job.limit
+        result = MessageResults()
+        completed = nil
+    }
+
+    mutating func accept(_ matches: MessageResults, job: Job, final: Bool) {
+        guard job.criteria == criteria, job.limit == limit, final || completed == nil else { return }
+        result = matches
+        if final { completed = job }
+    }
+}
+
 struct MessageSearchPanel: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
@@ -52,10 +102,7 @@ struct MessageSearchPanel: View {
     @ViewState private var agent: Agent?
     @ViewState private var days = 0
     @ViewState private var role: Bool?
-    @ViewState private var limit = 100
-    @ViewState private var result = MessageResults()
-    @ViewState private var searching = false
-    @ViewState private var token = UUID()
+    @ViewState private var page = MessageSearchPage()
     @FocusState private var focused: Bool
 
     init(_ request: MessageSearchRequest) {
@@ -63,18 +110,14 @@ struct MessageSearchPanel: View {
         _project = ViewState(initialValue: request.project)
     }
 
-    private struct Request: Hashable {
-        let text: String
-        let path: String?
-        let agent: Agent?
-        let role: Bool?
-        let days: Int
-        let revision: Int
+    private var input: MessageSearchPage.Criteria {
+        .init(text: text.trimmingCharacters(in: .whitespacesAndNewlines),
+              path: project, agent: store.detectedAgents.count > 1 ? agent : nil,
+              role: role, days: days, sources: store.sourceGeneration)
     }
 
-    private var request: Request {
-        Request(text: text.trimmingCharacters(in: .whitespacesAndNewlines),
-                path: project, agent: agent, role: role, days: days, revision: store.libraryRevision)
+    private var job: MessageSearchPage.Job {
+        page.job(input, revision: store.libraryRevision)
     }
 
     private var projectName: String {
@@ -93,10 +136,12 @@ struct MessageSearchPanel: View {
                 }
             }
             Spacer(minLength: 0)
-            InlineValueMenu(title: lang.text("Agent"), value: agent?.name ?? lang.text("All agents")) {
-                Button(lang.text("All agents")) { agent = nil }
-                ForEach(store.detectedAgents, id: \.self) { item in Button(item.name) { agent = item } }
-            }.fixedSize()
+            if store.detectedAgents.count > 1 {
+                InlineValueMenu(title: lang.text("Agent"), value: agent?.name ?? lang.text("All agents")) {
+                    Button(lang.text("All agents")) { agent = nil }
+                    ForEach(store.detectedAgents, id: \.self) { item in Button(item.name) { agent = item } }
+                }.fixedSize()
+            }
             InlineValueMenu(title: lang.text("Author"), value: lang.text(role.map { $0 ? "You" : "Assistant" } ?? "All authors")) {
                 Button(lang.text("All authors")) { role = nil }
                 Button(lang.text("You")) { role = true }
@@ -136,8 +181,11 @@ struct MessageSearchPanel: View {
     }
 
     var body: some View {
-        let input = request
-        let terms = MessageQuery(input.text).terms
+        let current = job
+        let input = current.criteria
+        let searching = input.valid && page.completed != current
+        let result = page.visible(for: input)
+        let terms = input.valid ? MessageQuery(input.text).terms : []
         VStack(alignment: .leading, spacing: 10) {
             LibraryPanelHeader(title: "Search messages")
             LibrarySearchField(label: "Search messages", prompt: "Words, filenames or paths", text: $text, focused: $focused)
@@ -156,7 +204,7 @@ struct MessageSearchPanel: View {
                             }
                         }
                         if result.more && !searching {
-                            Button(lang.text("Show more")) { limit += 100 }
+                            Button(lang.text("Show more")) { page.showMore() }
                                 .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
                                 .frame(maxWidth: .infinity).padding(.top, 8)
                         }
@@ -175,24 +223,17 @@ struct MessageSearchPanel: View {
         }
         .padding(22).frame(width: 620, height: 474).background(Surface.paper)
         .onAppear { focused = true }
-        .onChange(of: input) { limit = 100 }
-        .task(id: SearchJob(request: input, limit: limit)) { await search(input, limit: limit) }
+        .task(id: current) { await search(current) }
     }
 
-    private struct SearchJob: Equatable {
-        let request: Request
-        let limit: Int
-    }
-
-    @MainActor private func search(_ input: Request, limit: Int) async {
-        let current = UUID()
-        token = current
-        if limit == 100 { result = MessageResults() }
-        searching = !input.text.isEmpty && input.text.count <= 256
-        guard searching else { return }
-        defer { if token == current { searching = false } }
+    @MainActor private func search(_ current: MessageSearchPage.Job) async {
+        guard !Task.isCancelled, current == job else { return }
+        let input = current.criteria
+        page.begin(current)
+        guard input.valid else { return }
         do {
             try await Task.sleep(for: .milliseconds(210))
+            guard current == job else { return }
             let calendar = Calendar.current
             let since = input.days > 0 ? calendar.date(byAdding: .day, value: 1 - input.days, to: calendar.startOfDay(for: .now)) : nil
             let query = MessageQuery(input.text, since: since, authorIsUser: input.role)
@@ -200,14 +241,18 @@ struct MessageSearchPanel: View {
             let sessions = store.library
             let enabled = store.workspace.enabledAgents
             let progress: @Sendable (MessageResults) async -> Void = { @MainActor partial in
-                if !Task.isCancelled && token == current && request == input && limit == 100 { result = partial }
+                if !Task.isCancelled && current == job && page.completed == nil {
+                    page.accept(partial, job: current, final: false)
+                }
             }
             let worker = Task.detached(priority: .userInitiated) {
                 let selected = try sessions.messageSessions(project: input.path, agent: input.agent, enabled: enabled)
-                return try await index.search(query, sessions: selected, limit: limit, progress: progress)
+                return try await index.search(query, sessions: selected, limit: current.limit, progress: progress)
             }
             let final = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
-            if !Task.isCancelled, token == current, request == input { result = final }
-        } catch { /* Cancelled when filters, the library or the search text changes. */ }
+            if !Task.isCancelled && current == job { page.accept(final, job: current, final: true) }
+        } catch {
+            if !Task.isCancelled && current == job { page.accept(MessageResults(), job: current, final: true) }
+        }
     }
 }

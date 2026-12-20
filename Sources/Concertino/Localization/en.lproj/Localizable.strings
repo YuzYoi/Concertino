@@ -950,7 +950,6 @@
 "Install Beta updates from a local Concertino checkout." = "Install Beta updates from a local Concertino checkout.";
 "Turn off TUN before updating. Your system proxy can stay on." = "Turn off TUN before updating. Your system proxy can stay on.";
 "Wait for the network operation to finish." = "Wait for the network operation to finish.";
-"Enable proxy resumption on this network before updating." = "Enable proxy resumption on this network before updating.";
 "You can close this window. Concertino will restart after verification." = "You can close this window. Concertino will restart after verification.";
 "Build this version locally and verify the proxy before restarting." = "Build this version locally and verify the proxy before restarting.";
 "Sign in to GitHub CLI with an account that can read the Concertino repository." = "Sign in to GitHub CLI with an account that can read the Concertino repository.";
@@ -1059,3 +1058,13 @@
 
 "The draft starts with the first 800 characters." = "The draft starts with the first 800 characters.";
 "The other assistant has less than 1% left." = "The other assistant has less than 1% left.";
+
+"Start Mihomo automatically and use the current network’s system proxy, or stop the core before updating." = "Start Mihomo automatically and use the current network’s system proxy, or stop the core before updating.";
+
+"Shorten the task or include fewer notes." = "Shorten the task or include fewer notes.";
+
+"Commit found. Could not load the changes." = "Commit found. Could not load the changes.";
+"No file changes to preview." = "No file changes to preview.";
+
+"Project memory is busy. Try saving again." = "Project memory is busy. Try saving again.";
+"This note changed elsewhere. Your edits are a new private draft." = "This note changed elsewhere. Your edits are a new private draft.";

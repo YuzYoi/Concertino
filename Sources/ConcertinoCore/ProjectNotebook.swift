@@ -4,7 +4,7 @@ public struct ProjectNote: Identifiable, Codable, Equatable, Sendable {
     public enum Kind: String, Codable, CaseIterable, Sendable {
         case decision = "Decision", resolved = "Resolved", next = "To do"
     }
-    public let id: UUID
+    public private(set) var id: UUID
     public let sessionID: String
     public let address: MessageAddress?
     public var text: String
@@ -25,6 +25,19 @@ public struct ProjectNote: Identifiable, Codable, Equatable, Sendable {
     }
 
     public var agent: Agent? { Agent(rawValue: String(sessionID.prefix { $0 != "/" })) }
+    /// Keep in-progress edits when reloading a concurrent change. Never
+    /// overwrite or revive the remote edit or inherit its sharing choices.
+    public func reloaded(from previous: ProjectNotebook, to current: ProjectNotebook) -> Self {
+        guard previous.notes.first(where: { $0.id == id }) != current.notes.first(where: { $0.id == id }) else {
+            return self
+        }
+        var draft = self
+        draft.id = UUID()
+        draft.recipients = []
+        draft.replacedBy = nil
+        return draft
+    }
+
     public var canSave: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.count <= 800
             && text.utf8.count <= 8192 && !text.utf8.contains(0) && agent != nil
@@ -40,7 +53,7 @@ public struct ProjectNotebook: Codable, Equatable, Sendable {
         case remove(UUID)
         case commit(result: String, revision: String?)
     }
-    public enum Failure: Error { case invalid, conflict, unavailable }
+    public enum Failure: Error { case invalid, conflict, unavailable, busy }
 
     public let project: String
     public private(set) var notes: [ProjectNote] = []
@@ -126,7 +139,7 @@ public struct ProjectNotebook: Codable, Equatable, Sendable {
         let next = try applying(change)
         let directory = Self.directory(root)
         let file = Self.file(project, directory: directory)
-        return try SessionLinks.withLock(at: directory, wait: false) {
+        return try SessionLinks.withLock(at: directory, wait: false, busyError: Failure.busy) {
             guard try Self.read(project, directory: directory) == self else { throw Failure.conflict }
             let data = try JSONEncoder().encode(next)
             guard data.count <= 4_194_304 else { throw Failure.unavailable }

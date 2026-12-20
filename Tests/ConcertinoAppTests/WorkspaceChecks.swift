@@ -602,6 +602,12 @@ import SystemConfiguration
                    concurrent.vpnLabel(in: .english) == "Campus VPN, Office VPN",
                    "System VPN names must stay separate from system proxy protocols")
         let systemOnly = VPNPreferences(source: .system)
+        try expect(!VPNPreferences().showsAppTraffic(hasProfile: false, managed: false) &&
+                   VPNPreferences().showsAppTraffic(hasProfile: true, managed: false) &&
+                   VPNPreferences().showsAppTraffic(hasProfile: false, managed: true) &&
+                   VPNPreferences(source: .mihomo, socket: "/tmp/example.sock").showsAppTraffic(hasProfile: false, managed: false) &&
+                   !systemOnly.showsAppTraffic(hasProfile: true, managed: true),
+                   "Skip empty diagnostics on first use while preserving explicit traffic sources")
         let result = await systemOnly.applications(sockets: nil, controller: nil)
         try expect(result == nil, "System mode accessed a traffic controller")
         for invalid in ["", "relative.sock", "http://localhost:9090", "//host/controller", "/tmp/first\n/second", "/tmp/\0"] {

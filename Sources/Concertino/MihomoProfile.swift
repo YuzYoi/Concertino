@@ -347,14 +347,33 @@ struct ProxyLibrary: Codable, Equatable, Sendable {
         return startOnLaunch && current != nil && resumeService == service
     }
 
+    // An explicit update may continue a live proxy without opting the user
+    // into future login resumption. A different saved network is never used.
+    func permitsUpdate(on service: String?) -> Bool {
+        guard let service else { return false }
+        return startOnLaunch && current != nil && (resumeService == nil || resumeService == service)
+    }
+
+    func needsLegacyLaunch(build: Int, service: String) -> Bool {
+        build < 47 || (build < 72 && !resumes(on: service))
+    }
+
+    func canTransfer(_ record: SystemProxy.Receipt, settings: [String: Any], service: String?) -> Bool {
+        permitsUpdate(on: service) && service == record.service && record.port == port &&
+            BackgroundProxyChange.eligible(record) && SystemProxy.matches(settings, port: port)
+    }
+
     func canReclaim(_ record: SystemProxy.Receipt, settings: [String: Any], service: String?,
-                    relay: UpdateRelay? = nil) -> Bool {
-        guard resumes(on: service), service == record.service,
-              record.port == port, BackgroundProxyChange.eligible(record) else { return false }
-        if SystemProxy.matches(settings, port: port) { return true }
-        // An update can start our normal listener behind an already serving
-        // relay. Only the updater can move the service back, after validation.
-        return relay?.matches(settings, record: record) == true
+                    relay: UpdateRelay? = nil,
+                    listener: (Int) -> pid_t? = ProxyBackground.listenerOwner) -> Bool {
+        if let relay {
+            // Launch-only hint checked against the original receipt in
+            // UpdateRelay.fromLaunch. The app never changes the system route.
+            return permitsUpdate(on: service) && service == record.service &&
+                record.port == port && BackgroundProxyChange.eligible(record) &&
+                relay.matches(settings, record: record, listener: listener)
+        }
+        return resumes(on: service) && canTransfer(record, settings: settings, service: service)
     }
 
     mutating func update(_ profile: ProxyProfile) {

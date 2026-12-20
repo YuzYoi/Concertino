@@ -161,8 +161,8 @@ private struct UpdateDialog: View {
             return "Wait for the network operation to finish."
         }
         if network.active && !(network.running && network.systemMatches && network.ownsSystemProxy &&
-                               network.library.resumes(on: SystemProxy.primary()?.id)) {
-            return "Enable proxy resumption on this network before updating."
+                               network.library.permitsUpdate(on: SystemProxy.primary()?.id)) {
+            return "Start Mihomo automatically and use the current network’s system proxy, or stop the core before updating."
         }
         return nil
     }

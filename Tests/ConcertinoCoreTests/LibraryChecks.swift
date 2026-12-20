@@ -261,6 +261,20 @@ private enum LibraryChecks {
                   approved.visible(to: [.antigravity]).isEmpty, "Scope draft access by project, source and recipient")
         let revision = ProjectNote(session: right, text: "New decision", kind: .decision)
         let revised = try approved.saving(.save(revision, replaces: note.id), root: dir)
+        var editing = note
+        editing.text = "Keep this unfinished edit"
+        let otherChange = try approved.applying(.commit(result: "weekly", revision: String(repeating: "c", count: 40)))
+        try check(editing.reloaded(from: approved, to: otherChange) == editing,
+                  "A concurrent Git link must not clear an unrelated draft or change its recipients")
+        let copy = editing.reloaded(from: approved, to: revised)
+        try check(copy.id != editing.id && copy.text == editing.text && copy.address == editing.address &&
+                  copy.recipients.isEmpty && copy.replacedBy == nil,
+                  "An externally changed note leaves a new private draft without reviving the old decision")
+        let memory = dir.appendingPathComponent("ProjectMemory")
+        try SessionLinks.withLock(at: memory) {
+            do { _ = try revised.saving(.save(copy), root: dir); throw CheckFailed("Expected a busy store") }
+            catch ProjectNotebook.Failure.busy {}
+        }
         try check(revised.visible(to: all).map(\.id) == [revision.id] && revised.notes.last?.replacedBy == revision.id,
                   "Superseded notes must stay out of current decisions")
         do { _ = try approved.saving(.remove(note.id), root: dir); throw CheckFailed("Lost update") }

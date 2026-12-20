@@ -540,9 +540,9 @@ struct RelaunchConcertino {
               ProxyBackground.listenerOwner(route.relay.port) == getpid() else { throw ProxyFailure.changed }
         try route.confirm(route.relay.port)
         try route.receipt()
-        // Builds with UpdateRelay require the original receipt at launch.
-        // Only older ones need it held aside while they start their core.
-        let legacy = before.build < 47
+        // Pre-72 clients reject a relay without login resumption. As with
+        // pre-47 clients, hold the exit receipt only while the old core boots.
+        let legacy = route.library.needsLegacyLaunch(build: before.build, service: route.service.id)
         if legacy {
             guard !fm.fileExists(atPath: files.config.path), unlink(files.receipt.path) == 0
             else { throw ProxyFailure.changed }
@@ -631,7 +631,8 @@ struct RelaunchConcertino {
         }
         guard let service = SystemProxy.primary(), let record = try SystemProxy.receipt(files),
               let live = SCDynamicStoreCopyProxies(nil) as? [String: Any],
-              library.canReclaim(record, settings: live, service: service.id),
+              library.canTransfer(record, settings: live, service: service.id),
+              !library.needsLegacyLaunch(build: next.build, service: service.id),
               let port = (37100...37200).first(where: { $0 != library.port && $0 != library.additionalPort &&
                   MihomoRuntime.portFree($0) }) else { throw ProxyFailure.changed }
         try await waitForHealth(running: { !old.isTerminated }) {

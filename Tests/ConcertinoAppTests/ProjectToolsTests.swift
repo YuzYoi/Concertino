@@ -7,6 +7,30 @@ import XCTest
 
 enum ProjectToolsChecks {
     static func run() async throws {
+        var page = MessageSearchPage()
+        var query = MessageSearchPage.Criteria(text: "swift")
+        let first = page.job(query, revision: 1)
+        try expect(first.limit == 100 && page.completed == nil && query.valid,
+                   "Opening with a search term must start in the loading state")
+        page.begin(first)
+        page.accept(MessageResults(), job: first, final: true)
+        page.showMore()
+        let expanded = page.job(query, revision: 1)
+        page.accept(MessageResults(), job: expanded, final: true)
+        let refresh = page.job(query, revision: 2)
+        page.begin(refresh)
+        page.accept(MessageResults(), job: refresh, final: false)
+        try expect(refresh.limit == 200 && refresh.criteria == expanded.criteria && page.completed == expanded,
+                   "Preserve the expanded list and its identity across a background refresh")
+        query.role = true
+        let filtered = page.job(query, revision: 2)
+        page.begin(filtered)
+        page.accept(MessageResults(), job: refresh, final: true)
+        try expect(filtered.limit == 100 && filtered == page.job(query, revision: 2) && page.completed == nil,
+                   "A changed filter starts directly on page one and rejects late results")
+        query.sources += 1
+        try expect(page.job(query, revision: 2) != filtered && !MessageSearchPage.Criteria(text: "").valid,
+                   "A change to the enabled sources invalidates the prior search")
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let path = "/tmp/Sample"
         func make(_ agent: Agent) -> Session {
@@ -38,7 +62,7 @@ enum ProjectToolsChecks {
         }
         func advice(_ task: HandoffTask, connected: Bool = true, linked: Bool = true,
                     left: Double = 62, right: Double = 75, turns: [AgentLoopRecord] = []) -> HandoffAdvice {
-            HandoffAdvice(task: task, session: origin, path: path, connected: connected, linked: linked,
+            HandoffAdvice(task: task, session: origin, path: path, connected: connected, peers: linked ? [peer] : [],
                           capacity: [.codex: capacity(.codex, left), .antigravity: capacity(.antigravity, right)], loops: turns)
         }
         try expect(advice(.resume).recipient == .codex && advice(.resume, left: 5).recipient == .antigravity &&
@@ -50,9 +74,16 @@ enum ProjectToolsChecks {
             try expect(advice(.review, turns: [turn(phase)]).recipient == nil, "Duplicate handoff while \(phase)")
         }
         let incoming = turn(.completed, review: true)
-        let response = HandoffAdvice(task: .review, session: peer, path: path, connected: true, linked: false,
+        let response = HandoffAdvice(task: .review, session: peer, path: path, connected: true, peers: [],
                                      capacity: [:], loops: [incoming])
         try expect(response.recipient == nil, "A reviewer must never suggest another review")
+        let ambiguous = HandoffAdvice(task: .investigate, session: origin, path: path, connected: true,
+                                      peers: [peer, make(.antigravity)], capacity: [.antigravity: ample],
+                                      loops: [turn(.completed)])
+        try expect(ambiguous.recipient == .codex && ambiguous.continuation == nil &&
+                   advice(.investigate, turns: [turn(.completed)]).continuation == peer.link.absoluteString &&
+                   advice(.review, turns: [turn(.completed)]).continuation == nil,
+                   "Only an unambiguous peer gets a linked draft and an independent review always starts fresh")
         try expect(advice(.investigate, turns: [turn(.completed)]).recipient == .antigravity &&
                    advice(.investigate, turns: [turn(.failed)]).recipient == .codex &&
                    advice(.investigate, linked: false, turns: [turn(.completed)]).recipient == .codex &&
@@ -96,6 +127,23 @@ enum ProjectToolsChecks {
         let commit = await LocalCommit.read(String(hash.prefix(10)), at: root.path)
         try expect(commit?.revision == hash && commit?.title == "Example change" &&
                    commit?.changes.contains("+sample") == true, "Verify actual local commit and patch in a path with spaces")
+        _ = try await command(["commit", "--allow-empty", "-qm", "Empty change"])
+        let emptyID = try await command(["rev-parse", "HEAD"])
+        let empty = await LocalCommit.read(emptyID, at: root.path)
+        try expect(empty?.changes == "" && empty?.previewUnavailable == false,
+                   "An empty patch remains a valid commit without an empty scrolling panel")
+        let largeFile = root.appendingPathComponent("Sample.swift")
+        try Data(repeating: 65, count: 2_000_000).write(to: largeFile)
+        _ = try await command(["commit", "-qam", "A very long line"])
+        let largeID = try await command(["rev-parse", "HEAD"])
+        let large = await LocalCommit.read(largeID, at: root.path)
+        try expect(large?.title == "A very long line" && large?.changes.hasSuffix("\n…") == true &&
+                   (large?.changes.utf8.count ?? .max) <= 24_004, "Bound Git preview even without newlines")
+        let exact = await VPSDiagnostics.readPrefix("/usr/bin/printf", ["123456"], timeout: 2, bytes: 6)
+        let continuous = await VPSDiagnostics.readPrefix("/usr/bin/yes", ["x"], timeout: 2, bytes: 777)
+        try expect(exact?.truncated == false && exact?.text == "123456" &&
+                   continuous?.truncated == true && continuous?.text.utf8.count == 777,
+                   "Do not truncate complete previews or wait for EOF from an unlimited producer")
         let nested = root.appendingPathComponent("Nested")
         try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
         let missing = await LocalCommit.read(hash, at: nested.path)

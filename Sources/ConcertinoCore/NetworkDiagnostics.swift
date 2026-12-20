@@ -327,6 +327,23 @@ public enum VPSDiagnostics {
     public static func run(_ path: String, _ arguments: [String], timeout: TimeInterval, capture: Bool = true,
                     timeoutSignal: Int32 = SIGTERM,
                     onLine: (@Sendable (Data) -> Bool)? = nil) async -> (Int32, String)? {
+        let result = await execute(path, arguments, timeout: timeout, capture: capture,
+                                   timeoutSignal: timeoutSignal, onLine: onLine, prefixLimit: nil)
+        return result.map { ($0.status, $0.text) }
+    }
+
+    /// Stop a read-only producer once we have a complete preview. A line
+    /// callback alone cannot bound the memory used by a single huge line.
+    public static func readPrefix(_ path: String, _ arguments: [String], timeout: TimeInterval,
+                                  bytes: Int) async -> (status: Int32, text: String, truncated: Bool)? {
+        guard (1...maxProbeOutputBytes).contains(bytes) else { return nil }
+        return await execute(path, arguments, timeout: timeout, capture: true,
+                             timeoutSignal: SIGTERM, onLine: nil, prefixLimit: bytes)
+    }
+
+    private static func execute(_ path: String, _ arguments: [String], timeout: TimeInterval, capture: Bool,
+                                timeoutSignal: Int32, onLine: (@Sendable (Data) -> Bool)?,
+                                prefixLimit: Int?) async -> (status: Int32, text: String, truncated: Bool)? {
         let cancellation = ProbeCancellation()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
@@ -351,9 +368,11 @@ public enum VPSDiagnostics {
                         }
                     }
                     do { try process.run() } catch { continuation.resume(returning: nil); return }
-                    let output = readProbeOutput(process, fd: fd, capturesOutput: capture,
-                                                 timeout: timeout, timeoutSignal: timeoutSignal, cancellation: cancellation, onLine: onLine)
-                    continuation.resume(returning: cancellation.isCancelled ? nil : (process.terminationStatus, output))
+                    let output = readProbeOutput(process, fd: fd, capturesOutput: capture, timeout: timeout,
+                                                 timeoutSignal: timeoutSignal, cancellation: cancellation,
+                                                 onLine: onLine, prefixLimit: prefixLimit)
+                    continuation.resume(returning: cancellation.isCancelled ? nil :
+                        (process.terminationStatus, output.text, output.truncated))
                 }
             }
         } onCancel: {
@@ -362,7 +381,8 @@ public enum VPSDiagnostics {
     }
 
     private static func readProbeOutput(_ process: Process, fd: Int32, capturesOutput: Bool, timeout: TimeInterval, timeoutSignal: Int32,
-                                        cancellation: ProbeCancellation, onLine: (@Sendable (Data) -> Bool)?) -> String {
+                                        cancellation: ProbeCancellation, onLine: (@Sendable (Data) -> Bool)?,
+                                        prefixLimit: Int?) -> (text: String, truncated: Bool) {
         func signal(_ value: Int32) {
             guard process.isRunning else { return }
             let pid = process.processIdentifier
@@ -376,6 +396,7 @@ public enum VPSDiagnostics {
         var output = Data(), pending = Data()
         var buffer = [UInt8](repeating: 0, count: 8192)
         var eof = !capturesOutput
+        var truncated = false
         while process.isRunning || !eof {
             let now = ContinuousClock.now
             let cancelled = cancellation.isCancelled
@@ -398,7 +419,15 @@ public enum VPSDiagnostics {
             let count = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
             if count == 0 || (count < 0 && errno != EAGAIN && errno != EINTR) { eof = true }
             guard count > 0 else { continue }
-            if let onLine {
+            if let prefixLimit, count > prefixLimit - output.count {
+                output.append(contentsOf: buffer.prefix(prefixLimit - output.count))
+                truncated = terminateAfter == nil
+                if terminateAfter == nil {
+                    signal(SIGTERM)
+                    terminateAfter = now.advanced(by: .milliseconds(500))
+                }
+                eof = true
+            } else if let onLine {
                 pending.append(contentsOf: buffer.prefix(count))
                 while let end = pending.firstIndex(of: 10) {
                     let line = Data(pending[..<end])
@@ -416,7 +445,7 @@ public enum VPSDiagnostics {
         }
         process.waitUntilExit()
         output.append(pending)
-        return String(decoding: output, as: UTF8.self)
+        return (String(decoding: output, as: UTF8.self), truncated)
     }
 
     private static func ping(_ host: String) async -> VPSPing? {

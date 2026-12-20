@@ -12,6 +12,7 @@ struct ProjectMemoryRequest: Identifiable {
     @Published private(set) var book: ProjectNotebook?
     @Published private(set) var failure: String?
     @Published private(set) var busy = false
+    @Published private(set) var needsReload = false
 
     func load(_ path: String) async {
         guard !busy else { return }
@@ -19,15 +20,16 @@ struct ProjectMemoryRequest: Identifiable {
         defer { busy = false }
         do {
             book = try await Task.detached(priority: .userInitiated) { try ProjectNotebook.load(project: path) }.value
+            needsReload = false
             failure = nil
         } catch {
-            book = nil
+            needsReload = true
             failure = "Project memory could not be read. Your saved data was left intact."
         }
     }
 
     func save(_ change: ProjectNotebook.Change) async -> Bool {
-        guard let current = book, !busy else { return false }
+        guard let current = book, !busy, !needsReload else { return false }
         busy = true
         defer { busy = false }
         do {
@@ -36,7 +38,9 @@ struct ProjectMemoryRequest: Identifiable {
             return true
         } catch ProjectNotebook.Failure.conflict {
             failure = "Project memory has changed. Reload before editing."
-            book = nil
+            needsReload = true
+        } catch ProjectNotebook.Failure.busy {
+            failure = "Project memory is busy. Try saving again."
         } catch { failure = "Could not save project memory." }
         return false
     }
@@ -50,6 +54,7 @@ struct ProjectMemoryPanel: View {
     @ViewState private var draft: ProjectNote?
     @ViewState private var replaces: UUID?
     @ViewState private var history = false
+    @ViewState private var recovered = false
     @ViewState private var removing: ProjectNote?
     @ViewState private var suggestions: [WorkSummary] = []
     private let path: String
@@ -66,7 +71,17 @@ struct ProjectMemoryPanel: View {
     private var sources: Set<String> { Set(store.projectsByPath[path]?.sessions.map(\.id) ?? []) }
 
     private func load() async {
+        let previous = model.book
         await model.load(path)
+        if let previous, !model.needsReload, let current = model.book, let draft {
+            let preserved = draft.reloaded(from: previous, to: current)
+            if preserved.id != draft.id {
+                recovered = true
+                self.draft = preserved
+            }
+            // The user must see a replacement decision again before retiring it.
+            replaces = nil
+        }
         let agents = store.workspace.enabledAgents
         let ids = sources
         let now = Date()
@@ -85,18 +100,17 @@ struct ProjectMemoryPanel: View {
                 HStack {
                     Text(lang.text(error)).foregroundStyle(.secondary)
                     Spacer()
-                    Button(lang.text("Reload")) {
-                        draft = nil
-                        replaces = nil
-                        Task { await load() }
-                    }.buttonStyle(InlineActionStyle(appearance: .tinted))
+                    if model.needsReload {
+                        Button(lang.text("Reload")) { Task { await load() } }
+                            .buttonStyle(InlineActionStyle(appearance: .tinted)).disabled(model.busy)
+                    }
                 }
             }
             if let book = model.book {
                 if let draft = Binding($draft) {
                     editor(draft, book: book)
                 } else {
-                    list(book)
+                    list(book).disabled(model.needsReload || model.busy)
                 }
             } else if model.busy {
                 DetailLoadingIndicator()
@@ -165,6 +179,14 @@ struct ProjectMemoryPanel: View {
             HStack(spacing: 8) {
                 Text(lang.text(item.replacedBy == nil ? item.kind.rawValue : "Superseded")).font(.callout.weight(.medium))
                 Text(lang.timestamp(item.updated)).font(.caption).foregroundStyle(.secondary)
+                if hasSource {
+                    ForEach(store.detectedAgents.filter { item.recipients.contains($0) }, id: \.self) { agent in
+                        OpticalIcon(source: .agent(agent), symbolSize: 12, weight: .regular, boxSize: 14)
+                            .foregroundStyle(.secondary)
+                            .help(lang.text("Offer in drafts for") + " " + agent.name)
+                            .accessibilityLabel(lang.text("Offer in drafts for") + " " + agent.name)
+                    }
+                }
                 Spacer()
                 if hasSource {
                     Button(lang.text("Source")) {
@@ -172,7 +194,7 @@ struct ProjectMemoryPanel: View {
                         if let address = item.address { store.openMessage(address) }
                         else { store.openInLibrary(item.sessionID, rememberRoute: true) }
                     }.buttonStyle(TextActionStyle())
-                } else { Text(lang.text("Source unavailable")).foregroundStyle(.secondary) }
+                } else { Text(lang.text("Source unavailable")).font(.callout).lineLimit(1).foregroundStyle(.secondary) }
                 HeaderIconMenu {
                     if item.replacedBy == nil {
                         Button(lang.text("Edit")) {
@@ -195,7 +217,10 @@ struct ProjectMemoryPanel: View {
         return VStack(alignment: .leading, spacing: 12) {
             SettingsModePicker(selection: binding.kind, modes: ProjectNote.Kind.allCases,
                                label: lang.text("Note type"), symbol: nil, title: { lang.text($0.rawValue) })
-            if shortened {
+            if recovered {
+                Text(lang.text("This note changed elsewhere. Your edits are a new private draft."))
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if shortened {
                 Text(lang.text("The draft starts with the first 800 characters."))
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -234,13 +259,14 @@ struct ProjectMemoryPanel: View {
                     Task {
                         if await model.save(.save(note, replaces: note.kind == .decision ? old?.id : nil)) { finishEditing() }
                     }
-                }.buttonStyle(InlineActionStyle(appearance: .primary, inset: 16)).disabled(!note.canSave || model.busy)
+                }.buttonStyle(InlineActionStyle(appearance: .primary, inset: 16))
+                    .disabled(!note.canSave || model.busy || model.needsReload)
             }
         }
     }
 
     private func finishEditing() {
         if seeded { dismiss() }
-        else { draft = nil; replaces = nil }
+        else { draft = nil; replaces = nil; recovered = false }
     }
 }

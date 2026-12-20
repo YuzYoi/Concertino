@@ -308,8 +308,16 @@ final class SessionReading {
 
     var expanded = false
     var anchor: Anchor?
+    // A split/compact transition remounts the reader. Preserve the search
+    // marker with its bookmark, and never transfer it to a rewritten row.
+    fileprivate(set) var highlight: (message: Message, terms: [String])?
 
     func reconcile(_ messages: [Message]) {
+        if let original = highlight?.message, !messages.contains(where: {
+            $0.id == original.id && $0.isUser == original.isUser && $0.text == original.text
+        }) {
+            highlight = nil
+        }
         guard let anchor else { return }
         guard let index = messages.firstIndex(where: { $0.id == anchor.messageID }) else {
             self.anchor = nil
@@ -390,10 +398,15 @@ struct SessionTranscriptState {
     }
 
     mutating func didRead(_ messages: [Message], snapshot: TranscriptSnapshot? = nil,
-                          appended: Bool = false, jumpTo: Int? = nil) {
+                          appended: Bool = false, jumpTo: Int? = nil, highlightTerms: [String]? = nil) {
         let realign = jumpTo != nil || readError != nil ||
             (entry?.messages.count != messages.count && (!appended || firstRow == nil))
         if let jumpTo { reading.anchor = .init(messageID: jumpTo, fraction: 0) }
+        if jumpTo != nil || highlightTerms != nil {
+            reading.highlight = highlightTerms.flatMap { terms in
+                messages.first(where: { $0.id == jumpTo }).map { ($0, terms) }
+            }
+        }
         reading.reconcile(messages)
         if realign || firstRow == nil {
             firstRow = reading.expanded ? 0 : max(0, messages.count - Self.previewCount)
@@ -490,7 +503,6 @@ struct SessionDetail: View {
         let retryCount: Int
         let visit: Int
     }
-    @ViewState private var highlight: (id: Int, text: String, terms: [String])?
     @ViewState private var choosing = false
     @ViewState private var planningHandoff = false
     @ViewState private var headingVisit = 0
@@ -605,9 +617,7 @@ struct SessionDetail: View {
     }
 
     private var memoryPath: String? {
-        guard case .project(let path) = splitRoute ?? store.route, !path.isEmpty, session.roots.contains(path),
-              store.projectsByPath[path] != nil else { return nil }
-        return path
+        store.memoryProject(for: session, route: splitRoute ?? store.route)
     }
 
     private func bubble(_ message: Message) -> some View {
@@ -615,7 +625,8 @@ struct SessionDetail: View {
             if !message.isUser {
                 Text(session.agent.name).font(.caption).foregroundStyle(.secondary)
             }
-            if let highlight, highlight.id == message.id, highlight.text == message.text {
+            if let highlight = transcript.reading.highlight, highlight.message.id == message.id,
+               highlight.message.isUser == message.isUser, highlight.message.text == message.text {
                 Text(MessageHighlight.string(message.text, terms: highlight.terms))
                     .textSelection(.enabled).lineSpacing(2.5)
                     .padding(.leading, 8)
@@ -738,9 +749,10 @@ struct SessionDetail: View {
         // Validate on navigation and each scan. A retry after a failed read always goes to disk.
         .task(id: ReadRequest(refreshed: store.library.refreshed, retryCount: retryCount, visit: store.messageVisitID)) {
             let generation = store.sourceGeneration
+            let visitID = store.messageVisitID
             do {
                 let target = store.pendingInsightReply
-                let visit = store.pendingMessage
+                let visit = store.pendingMessage.flatMap { $0.address.sessionID == session.id ? $0 : nil }
                 let cached = transcript.readError == nil ? transcript.entry?.snapshot : nil
                 let (result, messageID, appended) = try await Task.detached(priority: .userInitiated) {
                     let result = try TranscriptSnapshot.load(session, cached: cached)
@@ -750,19 +762,21 @@ struct SessionDetail: View {
                         SessionTranscriptState.appends(result.messages, to: cached?.messages)
                     return (result, jump, appended)
                 }.value
-                guard !Task.isCancelled, store.sourceGeneration == generation,
+                guard !Task.isCancelled, store.sourceGeneration == generation, store.messageVisitID == visitID,
                       store.sessionsByID[session.id]?.sourceFile == session.sourceFile else { return }
-                if store.pendingInsightReply?.id == target?.id { store.pendingInsightReply = nil }
-                if let visit, visit.address.sessionID == session.id, store.pendingMessage?.address == visit.address {
+                if target?.sessionID == session.id, store.pendingInsightReply?.id == target?.id {
+                    store.pendingInsightReply = nil
+                }
+                if let visit, store.pendingMessage?.address == visit.address {
                     store.pendingMessage = nil
-                    highlight = nil
-                    if let messageID, let item = result.messages.first(where: { $0.id == messageID }) {
-                        highlight = (messageID, item.text, visit.terms)
-                    } else {
+                    if messageID == nil {
                         store.alert = "The original message changed or is no longer available."
                     }
                 }
-                transcript.didRead(result.messages, snapshot: result, appended: appended, jumpTo: messageID)
+                // During a column change both readers can finish the same visit.
+                // Acknowledge the request once, but mark the match in each reader.
+                transcript.didRead(result.messages, snapshot: result, appended: appended,
+                                   jumpTo: messageID, highlightTerms: visit?.terms)
             } catch {
                 guard !Task.isCancelled, store.sourceGeneration == generation else { return }
                 transcript.didFail(error)

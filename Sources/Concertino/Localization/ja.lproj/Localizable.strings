@@ -950,7 +950,6 @@
 "Install Beta updates from a local Concertino checkout." = "ベータ版の更新には Concertino のローカルリポジトリが必要です。";
 "Turn off TUN before updating. Your system proxy can stay on." = "更新前に TUN をオフにしてください。システムプロキシはオンのままでかまいません。";
 "Wait for the network operation to finish." = "ネットワーク操作が終わるまでお待ちください。";
-"Enable proxy resumption on this network before updating." = "更新前に Mihomo 設定でこのネットワークのプロキシを再開するように設定してください。";
 "You can close this window. Concertino will restart after verification." = "検証後に Concertino が再起動します。このウインドウは閉じてもかまいません。";
 "Build this version locally and verify the proxy before restarting." = "この Mac で新版をビルドし、再起動前にプロキシ接続を検証します。";
 "Sign in to GitHub CLI with an account that can read the Concertino repository." = "Concertino リポジトリを読み取れるアカウントで GitHub CLI にサインインしてください。";
@@ -1059,3 +1058,13 @@
 
 "The draft starts with the first 800 characters." = "下書きには元のメッセージの先頭 800 文字を使用しています。";
 "The other assistant has less than 1% left." = "もう一方のアシスタントの残り利用枠は 1% 未満です。";
+
+"Start Mihomo automatically and use the current network’s system proxy, or stop the core before updating." = "Mihomo の自動起動と現在のネットワークのシステムプロキシを有効にするか、コアを停止してから更新してください。";
+
+"Shorten the task or include fewer notes." = "タスクの説明を短くするか、メモを減らしてください。";
+
+"Commit found. Could not load the changes." = "コミットは見つかりましたが、変更を読み込めませんでした。";
+"No file changes to preview." = "プレビューできるファイルの変更はありません。";
+
+"Project memory is busy. Try saving again." = "プロジェクトメモを更新中です。もう一度保存してください。";
+"This note changed elsewhere. Your edits are a new private draft." = "このメモは別の場所で変更されました。編集中の内容は新しい非公開の下書きとして残しています。";

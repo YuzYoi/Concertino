@@ -177,10 +177,26 @@ import SwiftUI
         try expect(reopened.earlierCount == 0 && reopened.reading.anchor == state.reading.anchor,
                    "Reopening must include a bookmark pushed outside the latest preview")
         let reply = messages[5].id
-        reopened.didRead(messages, appended: true, jumpTo: reply)
+        reopened.didRead(messages, appended: true, jumpTo: reply, highlightTerms: ["5"])
         try expect(reopened.pinnedID == reply && reopened.restoring == .init(messageID: reply, fraction: 0) &&
                    reopened.reading.anchor == reopened.restoring,
                    "An explicit reply jump takes priority over preserving the viewport")
+        let split = SessionTranscriptState(sessionID: id)
+        try expect(split.reading.highlight?.terms == ["5"] && split.reading.highlight?.message.id == split.pinnedID,
+                   "Switching between a single column and split view should keep the search marker")
+        let overlapID = UUID().uuidString
+        var compact = SessionTranscriptState(sessionID: overlapID)
+        var wide = SessionTranscriptState(sessionID: overlapID)
+        compact.didRead(messages, jumpTo: reply, highlightTerms: ["5"])
+        wide.didRead(messages, jumpTo: reply, highlightTerms: ["5"])
+        try expect(compact.reading.highlight?.terms == ["5"] && wide.reading.highlight?.terms == ["5"],
+                   "Readers mounted before a shared visit finishes both need the marker")
+        wide.didRead(messages, jumpTo: messages[6].id)
+        try expect(wide.reading.highlight == nil, "An unrelated jump must clear the old search marker")
+        var changedRole = messages
+        changedRole[5] = Message(id: reply, isUser: true, text: messages[5].text)
+        split.reading.reconcile(changedRole)
+        try expect(split.reading.highlight == nil, "A reused row number with another author must not retain the marker")
         var replaced = messages
         replaced[2] = Message(id: messages[2].id, isUser: true, text: "Rewritten")
         try expect(!SessionTranscriptState.appends(replaced, to: initial) &&
@@ -460,6 +476,10 @@ import SwiftUI
                               Project(path: a, agents: [.codex], sessions: [original])]
         store.library = snapshot
         defer { store.select(.overview); store.library = library }
+        try expect(store.memoryProject(for: found, route: .profile(.codex)) == b &&
+                   store.memoryProject(for: original, route: .profile(.codex)) == nil &&
+                   store.memoryProject(for: original, route: .project(a)) == a,
+                   "Usage must expose project tools only for sessions with unambiguous ownership")
         try expect(store.projectLabel(for: a) == "A/Design/JP" && store.projectLabel(for: b) == "B/Design/JP"
                    && store.projectLabel(for: library.projects[0].path) == library.projects[0].name,
                    "Repeated project names need a distinguishing folder while unique names should stay short")

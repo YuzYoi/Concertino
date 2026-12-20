@@ -53,6 +53,14 @@ struct VPNStatus: Equatable, Sendable {
 }
 
 extension VPNPreferences {
+    func showsAppTraffic(hasProfile: Bool, managed: Bool) -> Bool {
+        switch source {
+        case .system: return false
+        case .automatic: return managed || hasProfile
+        case .mihomo: return true
+        }
+    }
+
     func applications(sockets: VPSSocketSnapshot?, controller: String?, managed: Bool = false,
                       includeDetails: Bool = false) async -> VPSApplicationSnapshot? {
         switch source {
