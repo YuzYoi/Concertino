@@ -2971,6 +2971,45 @@ private enum LibraryChecks {
         try Data(#"{"uri":"concertino://session/antigravity/\#(thread)"}"#.utf8)
             .write(to: job.appendingPathComponent("receipt.json"))
         try check(observed()?.phase == .completed, "A final receipt supersedes reply-only evidence")
+
+        // A stale receipt must not switch the row to a different conversation
+        // or attach a different project's changes to this week's review.
+        for toCodex in [false, true] {
+            let directory = toCodex ? "CodexTurns" : "AgentTurns"
+            let source = toCodex ? "antigravity" : "codex"
+            let destination = toCodex ? "codex" : "antigravity"
+            let turn = UUID().uuidString.lowercased()
+            let folder = support.appendingPathComponent("\(directory)/Requests/\(owner)/\(turn)")
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            if toCodex {
+                try JSONEncoder().encode(["thread": thread]).write(to: folder.appendingPathComponent("progress.json"))
+            } else {
+                try Data(thread.utf8).write(to: folder.appendingPathComponent("desktop-id"))
+            }
+            let uri = "concertino://session/\(destination)/\(thread)"
+            let sender = "concertino://session/\(source)/\(owner)"
+            let correct = ["requestID": turn, "callerURI": sender, "uri": uri, "surface": "desktop",
+                           "status": "completed", "projectPath": "/tmp/receipt", "observedModel": "fixture"]
+            func receiving(_ bytes: Data) throws -> AgentLoopRecord? {
+                try bytes.write(to: folder.appendingPathComponent("receipt.json"), options: .atomic)
+                return AgentTurnMonitor.snapshot(supportDirectory: support, limit: 64).first { $0.requestID == turn }
+            }
+            let good = try receiving(JSONEncoder().encode(correct))
+            try check(good?.phase == .completed && good?.targetURI == uri && good?.projectPath == "/tmp/receipt",
+                      "Keep a verified \(destination) receipt and its project")
+            for (field, value) in [("uri", ""), ("uri", sender), ("uri", "concertino://session/\(destination)/\(owner)"),
+                                   ("requestID", request), ("callerURI", uri)] {
+                var changed = correct
+                changed[field] = value
+                let row = try receiving(JSONEncoder().encode(changed))
+                try check(row?.phase == .deliveryUnconfirmed && row?.targetURI == uri && row?.callerURI == sender
+                          && row?.projectPath == nil && row?.model == nil,
+                          "Discard foreign \(destination) receipt metadata when \(field) conflicts")
+            }
+            let partial = try receiving(Data("{".utf8))
+            try check(partial?.phase == .deliveryUnconfirmed && partial?.targetURI == uri,
+                      "A damaged receipt is not proof of delivery or failure")
+        }
     }
 }
 

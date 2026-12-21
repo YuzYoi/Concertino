@@ -69,6 +69,7 @@ public enum AgentTurnMonitor {
     }
 
     private struct AntigravityReceiptView: Decodable {
+        let requestID: String?
         let status: String?
         let uri: String?
         let observedModel: String?
@@ -218,29 +219,62 @@ public enum AgentTurnMonitor {
         let id = "\(direction.rawValue)/\(owner)/\(request)"
 
         let receiptURL = job.appendingPathComponent("receipt.json")
-        let failedURL = job.appendingPathComponent("failed")
-        let errorURL = job.appendingPathComponent("error")
+        // Most rows are complete. Avoid opening two missing files for every
+        // one, and don't treat a failure marker with unreadable text as success.
+        var failedURL: URL { job.appendingPathComponent("failed") }
+        var errorURL: URL { job.appendingPathComponent("error") }
+        var hasFailure: Bool { fm.fileExists(atPath: failedURL.path) || fm.fileExists(atPath: errorURL.path) }
+        var failureText: String? {
+            let message = (try? String(contentsOf: failedURL, encoding: .utf8)) ?? (try? String(contentsOf: errorURL, encoding: .utf8))
+            return message?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         let syncingURL = job.appendingPathComponent("syncing")
         let ticketURL = job.appendingPathComponent("ticket.json")
         let suggested = fm.fileExists(atPath: job.appendingPathComponent("approval-requested").path)
             && fm.fileExists(atPath: job.appendingPathComponent("input").path)
         let review = suggested || fm.fileExists(atPath: job.appendingPathComponent("independent-review").path)
 
+        // A receipt from another request must never redirect the row, its
+        // project or its weekly review. Older receipts can omit the sender
+        // and request ID, so compare them whenever they are present.
+        func matches(_ requestID: String?, from source: String?, to link: String?,
+                     target: String?, requested: String?) -> Bool {
+            if let requestID, requestID.lowercased() != request { return false }
+            if let source, source != callerURI,
+               URL(string: source).flatMap(Session.id(from:)) != direction.sourceAgent.rawValue + "/" + owner {
+                return false
+            }
+            guard let link else { return true } // Failure receipts may lack a destination.
+            let prefix = direction.targetAgent.rawValue + "/"
+            // The worker normally writes both canonical links. Only parse a
+            // URL when there is no local ID or the spelling differs.
+            if let target, requested == nil || requested == target, link == "concertino://session/" + prefix + target {
+                return UUID(uuidString: target) != nil
+            }
+            guard let url = URL(string: link), let id = Session.id(from: url), id.hasPrefix(prefix) else { return false }
+            if let target, id != prefix + target.lowercased() { return false }
+            return requested.map { id == prefix + $0.lowercased() } ?? true
+        }
+
+        let receiptData = try? Data(contentsOf: receiptURL)
         switch direction {
         case .antigravityToCodex:
             let ticket = (try? Data(contentsOf: ticketURL)).flatMap { try? decoder.decode(CodexTicketView.self, from: $0) }
             let progress = (try? Data(contentsOf: job.appendingPathComponent("progress.json"))).flatMap { try? decoder.decode(CodexProgressView.self, from: $0) }
-            let receipt = (try? Data(contentsOf: receiptURL)).flatMap { try? decoder.decode(AgentTurnStatus.self, from: $0) }
-            let failureText = (try? String(contentsOf: failedURL, encoding: .utf8)) ?? (try? String(contentsOf: errorURL, encoding: .utf8))
-
+            let targetID = progress?.thread ?? ticket?.target
+            let receipt = receiptData.flatMap { try? decoder.decode(AgentTurnStatus.self, from: $0) }.flatMap {
+                matches($0.requestID, from: $0.callerURI, to: $0.uri, target: targetID, requested: ticket?.target) ? $0 : nil
+            }
             let phase: AgentLoopRecord.Phase
-            if let receipt, receipt.status == "completed" { phase = .completed }
+            if let receipt, receipt.status == "completed", receipt.uri != nil { phase = .completed }
+            else if receipt?.status == "failed" { phase = .failed }
+            else if receipt?.status == "ended_without_reply" { phase = .endedWithoutReply }
+            else if receiptData != nil { phase = .deliveryUnconfirmed }
             else if running { phase = .running }
             else if fm.fileExists(atPath: syncingURL.path) { phase = .awaitingRetry }
-            else if failureText != nil || progress != nil || ticket != nil { phase = .failed }
+            else if hasFailure || progress != nil || ticket != nil { phase = .failed }
             else { return nil }
 
-            let targetID = progress?.thread ?? ticket?.target
             let targetURI = receipt?.uri ?? targetID.map { "concertino://session/codex/" + $0 }
             let model = receipt?.observedModel ?? progress?.model ?? [ticket?.model, ticket?.effort].compactMap { $0 }.joined(separator: " · ").nilIfEmpty
             return AgentLoopRecord(
@@ -251,20 +285,27 @@ public enum AgentTurnMonitor {
                 projectPath: receipt?.projectPath ?? ticket?.root,
                 promptPreview: summarizePrompt(ticket?.prompt, review: ticket?.independentReview),
                 model: model,
-                error: phase == .failed ? failureText?.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
+                error: phase == .failed ? failureText : nil,
                 startedAt: startedAt, updatedAt: updatedAt,
                 isIndependentReview: review || ticket?.independentReview == true, isSuggestedReview: suggested
             )
 
         case .codexToAntigravity:
             let ticket = (try? Data(contentsOf: ticketURL)).flatMap { try? decoder.decode(AntigravityTicketView.self, from: $0) }
-            let receipt = (try? Data(contentsOf: receiptURL)).flatMap { try? decoder.decode(AntigravityReceiptView.self, from: $0) }
-            let unconfirmed = (try? Data(contentsOf: job.appendingPathComponent("cli-unconfirmed.json"))).flatMap { try? decoder.decode(AntigravityReceiptView.self, from: $0) }
-            let outcome = (try? Data(contentsOf: job.appendingPathComponent("outcome.json"))).flatMap { try? decoder.decode(AntigravityOutcomeView.self, from: $0) }
             let desktopID = (try? String(contentsOf: job.appendingPathComponent("desktop-id"), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let outcome = desktopID == nil ? (try? Data(contentsOf: job.appendingPathComponent("outcome.json")))
+                .flatMap { try? decoder.decode(AntigravityOutcomeView.self, from: $0) } : nil
+            let targetID = desktopID ?? outcome?.uuid ?? ticket?.target
+            func readReceipt(_ data: Data?) -> AntigravityReceiptView? {
+                guard let data, let value = try? decoder.decode(AntigravityReceiptView.self, from: data),
+                      matches(value.requestID, from: value.callerURI, to: value.uri,
+                              target: targetID, requested: ticket?.target) else { return nil }
+                return value
+            }
+            let receipt = readReceipt(receiptData)
+            let pendingData = receiptData == nil ? try? Data(contentsOf: job.appendingPathComponent("cli-unconfirmed.json")) : nil
+            let unconfirmed = readReceipt(pendingData)
             let surface = (try? String(contentsOf: job.appendingPathComponent("surface"), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ticket?.surface ?? "desktop"
-            let failureText = (try? String(contentsOf: failedURL, encoding: .utf8)) ?? (try? String(contentsOf: errorURL, encoding: .utf8))
-
             let phase: AgentLoopRecord.Phase
             if let receipt {
                 switch receipt.status {
@@ -273,18 +314,16 @@ public enum AgentTurnMonitor {
                 case nil, "completed": phase = receipt.uri == nil ? .deliveryUnconfirmed : .completed
                 default: phase = .deliveryUnconfirmed
                 }
-            } else if unconfirmed != nil { phase = .deliveryUnconfirmed }
+            } else if receiptData != nil || pendingData != nil { phase = .deliveryUnconfirmed }
             else if running { phase = .running }
             else if let observed = AgentTurnWorker.observedPhase(in: job) { phase = observed }
             else if fm.fileExists(atPath: syncingURL.path) { phase = .awaitingRetry }
-            else if failureText != nil || fm.fileExists(atPath: failedURL.path) || fm.fileExists(atPath: errorURL.path) {
-                phase = .failed
-            } else if surface == "desktop", let desktopID, ticket?.target == nil || ticket?.target == desktopID,
+            else if hasFailure { phase = .failed }
+            else if surface == "desktop", let desktopID, ticket?.target == nil || ticket?.target == desktopID,
                       AntigravityWorkflow.recordedDesktopReply(in: job, conversation: desktopID) { phase = .replied }
             else if desktopID != nil || outcome != nil || ticket != nil { phase = .failed }
             else { return nil }
 
-            let targetID = desktopID ?? outcome?.uuid ?? ticket?.target
             let targetURI = receipt?.uri ?? unconfirmed?.uri ?? targetID.map { "concertino://session/antigravity/" + $0 }
             let model = receipt?.observedModel ?? unconfirmed?.observedModel ?? [ticket?.selection?.model, ticket?.selection?.effort].compactMap { $0 }.joined(separator: " · ").nilIfEmpty
             return AgentLoopRecord(
@@ -295,7 +334,7 @@ public enum AgentTurnMonitor {
                 projectPath: receipt?.projectPath ?? unconfirmed?.projectPath ?? ticket?.root,
                 promptPreview: summarizePrompt(ticket?.prompt, review: ticket?.independentReview),
                 model: model,
-                error: phase == .failed ? failureText?.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
+                error: phase == .failed ? failureText : nil,
                 startedAt: startedAt, updatedAt: updatedAt,
                 isIndependentReview: review || ticket?.independentReview == true, isSuggestedReview: suggested
             )
