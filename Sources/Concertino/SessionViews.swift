@@ -194,12 +194,10 @@ struct SessionListView: View {
             HStack(spacing: 8) {
                 LibrarySearchField(
                     label: project == nil ? "Search standalone sessions by title or ID" : "Search this project by session title or ID",
-                    symbol: "magnifyingglass", prompt: "Search this list", text: search, focused: $searchFocused
+                    prompt: "Search this list", text: search, focused: $searchFocused,
+                    searchConversations: searchMessages
                 )
                 .onSubmit(searchMessages)
-                HeaderIconButton(action: searchMessages) { Image(systemName: "text.magnifyingglass") }
-                    .help(lang.text("Search chat text, filenames or paths"))
-                    .accessibilityLabel(lang.text(SessionCommand.messages.rawValue))
                 filterMenu(list)
             }
         }
@@ -212,7 +210,7 @@ struct SessionListView: View {
     }
 
     private func searchMessages() {
-        store.messageSearch = MessageSearchRequest(text: search.wrappedValue, project: project?.path ?? "")
+        store.openListSearch(for: route)
     }
 
     @ViewBuilder

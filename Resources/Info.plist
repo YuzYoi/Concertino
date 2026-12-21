@@ -12,18 +12,19 @@
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>77</string>
+    <key>CFBundleVersion</key><string>78</string>
     <key>ConcertinoPublicUpdates</key><false/>
     <key>ConcertinoUpdatePublicKey</key><string>pfHbBJwmAuphn1gy7TN21GX430JnrGEYCyyCVsubGRU=</string>
     <key>ConcertinoReleaseNotes</key>
     <dict>
         <key>0.1.0</key>
         <array>
+            <string>WhatsNew.TitleFilter</string>
+            <string>WhatsNew.FocusSearch</string>
+            <string>WhatsNew.WindowSize</string>
             <string>WhatsNew.ReleaseCheck</string>
             <string>WhatsNew.InstallRelease</string>
             <string>WhatsNew.ConfirmQuit</string>
-            <string>WhatsNew.FocusSearch</string>
-            <string>WhatsNew.TitleFilter</string>
         </array>
     </dict>
     <key>ConcertinoReleaseDate</key><date>2026-12-21T00:00:00Z</date>

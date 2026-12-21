@@ -158,11 +158,16 @@ struct HeaderIconMenu<Content: View, Label: View, Style: ButtonStyle>: View {
 struct LibrarySearchField: View {
     @Environment(\.appLanguage) private var lang
     let label: String
-    var symbol = "magnifyingglass"
     var prompt: String?
     @Binding var text: String
     @FocusState.Binding var focused: Bool
     var searchConversations: (() -> Void)?
+    var showsGlobalShortcut = false
+
+    private var magnifier: some View {
+        Image(systemName: "magnifyingglass")
+            .font(.system(size: 12.5, weight: .medium))
+    }
 
     @ViewBuilder private var searchIcon: some View {
         if let searchConversations {
@@ -170,16 +175,15 @@ struct LibrarySearchField: View {
                 Button(SessionCommand.messages.menuTitle(in: lang), action: searchConversations)
             } label: {
                 HStack(spacing: 2) {
-                    Image(systemName: symbol).font(.system(size: 12.5, weight: .medium))
+                    magnifier
                     Image(systemName: "chevron.down").font(.system(size: 8, weight: .medium))
                 }
                 .foregroundStyle(.secondary)
             }
             .accessibilityLabel(lang.text(SessionCommand.messages.rawValue))
-            .help(lang.text("Search chat text, filenames or paths") + " ⇧⌘F")
+            .help(lang.text("Search chat text, filenames or paths") + (showsGlobalShortcut ? " ⇧⌘F" : ""))
         } else {
-            Image(systemName: symbol)
-                .font(.system(size: 12.5, weight: .medium))
+            magnifier
                 .foregroundStyle(.secondary)
                 .frame(width: 15)
                 .accessibilityHidden(true)
@@ -684,7 +688,8 @@ struct LibraryView: View {
         return VStack(alignment: .leading, spacing: 0) {
             if canSearch {
                 LibrarySearchField(label: "Search project names, paths, session titles or IDs", prompt: SessionCommand.titles.rawValue,
-                                   text: $searching, focused: $searchFocus, searchConversations: searchMessages)
+                                   text: $searching, focused: $searchFocus, searchConversations: searchMessages,
+                                   showsGlobalShortcut: true)
                     .padding(.horizontal, 11).padding(.bottom, 10)
                     .onSubmit(searchMessages)
                 if !query.isEmpty {

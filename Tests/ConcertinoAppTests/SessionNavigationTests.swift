@@ -211,12 +211,23 @@ import SwiftUI
         sample.sessions = [source, target, chat]
         sample.projects = [Project(path: path, agents: [.codex, .antigravity], sessions: [source, target])]
         store.library = sample
+        let previousSearch = store.messageSearch
         defer {
+            store.messageSearch = previousSearch
             store.sessionSearches[route] = nil
             store.sessionSearches[.chats] = nil
             store.language = original
             store.library = library
         }
+        store.sessionSearches[route] = "  Map.swift "
+        store.sessionSearches[.chats] = "地図"
+        store.openListSearch(for: route)
+        try expect(store.messageSearch?.text == "Map.swift" && store.messageSearch?.project == path,
+                   "Project chat search carries over the current list query and project")
+        store.openListSearch(for: .chats)
+        try expect(store.messageSearch?.text == "地図" && store.messageSearch?.project == "" &&
+                   store.sessionSearches[route] == "  Map.swift ",
+                   "Standalone search stays scoped and leaves the project filter untouched")
         for language in AppLanguage.allCases {
             store.language = language
             let title = language.text("Untitled session")

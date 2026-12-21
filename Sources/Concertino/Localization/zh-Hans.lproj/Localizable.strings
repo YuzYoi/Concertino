@@ -941,7 +941,9 @@
 "WhatsNew.FocusSearch.title" = "聚焦搜索";
 "WhatsNew.FocusSearch.detail" = "点击放大镜，选择「聚焦搜索」，就能在本地聊天记录中查找正文、文件名或路径。点选结果即可回到原文。";
 "WhatsNew.TitleFilter.title" = "输入即筛选标题";
-"WhatsNew.TitleFilter.detail" = "在侧栏输入就能筛选项目和会话。放大镜和箭头共用一块与搜索框弧度一致的胶囊高亮。";
+"WhatsNew.TitleFilter.detail" = "在侧栏或会话列表输入文字就能筛选标题。切换到聚焦搜索时，关键词和搜索范围都会保留。";
+"WhatsNew.WindowSize.title" = "窗口大小适应屏幕";
+"WhatsNew.WindowSize.detail" = "首次打开时，窗口会根据屏幕大小调整。手动调整后，下次打开会保留你设置的尺寸。";
 "WhatsNew.SidebarSearch.title" = "在侧边栏搜索";
 "WhatsNew.SidebarSearch.detail" = "点搜索框里的放大镜，选择「搜索标题」或「跨会话搜索」。侧边栏收起时，点放大镜就能直接跨会话搜索。";
 "WhatsNew.SteadyHandoff.title" = "安排接力时窗口不再跳动";

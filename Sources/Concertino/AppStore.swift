@@ -924,6 +924,16 @@ final class AppStore: ObservableObject {
         (sessionSearches[route] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    func openListSearch(for route: Route) {
+        let path: String
+        switch route {
+        case .project(let projectPath): path = projectPath
+        case .chats: path = "" // nil would also include the project conversations.
+        default: return
+        }
+        messageSearch = MessageSearchRequest(text: listQuery(for: route), project: path)
+    }
+
     struct SessionList {
         enum EmptyReason { case filtered, noMatches, empty }
         var rows: [Session] = []

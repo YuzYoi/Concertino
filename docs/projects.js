@@ -14,7 +14,6 @@ function renderProject(ui, initialChat) {
   const memoryLabel = tr('Project memory', '项目记忆', 'プロジェクトメモ')
   const saveLabel = tr('Save to project memory', '保存到项目记忆', 'プロジェクトメモに保存')
   const copyLabel = tr('Copy session link', '复制会话链接', 'セッションリンクをコピー')
-  const searchLabel = tr('Search chat history', '聚焦搜索', 'チャット履歴を検索')
   const cancel = tr('Cancel', '取消', 'キャンセル')
   const done = tr('Done', '完成', '完了')
   const empty = tr('No matching sessions', '没有匹配的会话', '一致するセッションはありません')
@@ -149,39 +148,6 @@ function renderProject(ui, initialChat) {
     focus(panel.querySelector('button'))
   }
 
-  function field(prompt, value, change, submit, label = prompt) {
-    const input = node('input')
-    input.type = 'search'
-    input.autocomplete = 'off'
-    input.spellcheck = false
-    input.setAttribute('aria-label', label)
-    input.placeholder = prompt
-    input.value = value
-    const clear = tool('cross', tr('Clear search', '清除搜索', '検索をクリア'), () => {
-      input.value = ''
-      update()
-      focus(input)
-    })
-    clear.hidden = !value
-    function update() {
-      clear.hidden = !input.value
-      change(input.value)
-    }
-    input.addEventListener('input', update)
-    input.addEventListener('keydown', event => {
-      if (event.isComposing) return
-      if (event.key === 'Enter') {
-        event.preventDefault()
-        submit()
-      } else if (event.key === 'Escape' && input.value) {
-        event.preventDefault()
-        event.stopPropagation()
-        clear.click()
-      }
-    })
-    return { element: box('pj-search', glyph('magnifier'), input, clear), input, clear }
-  }
-
   function matches(chat) {
     const f = state.filter
     return (!f.agent || chat.agent === f.agent) && (!chat.child || f.child) && (!chat.cli || f.cli) &&
@@ -265,17 +231,19 @@ function renderProject(ui, initialChat) {
     presence.append(control)
   }
   const searchText = () => ui.showPopup('search', state.query.trim(), page)
-  const query = field(tr('Search this list', '搜索当前列表', 'このリストを検索'), state.query, value => {
-    state.query = value
-    resetList()
-  }, searchText, standalone
-    ? tr('Search standalone sessions by title or ID', '按标题或 ID 搜索独立会话', '独立セッションをタイトルまたは ID で検索')
-    : tr('Search this project by session title or ID', '按标题或 ID 搜索此项目的会话', 'タイトルまたは ID でこのプロジェクトのセッションを検索'))
-  const searchTool = tool('lens', tr('Search chat text, filenames or paths', '搜索聊天正文、文件名或路径', 'チャットの本文、ファイル名、パスを検索'), searchText)
+  const query = ui.searchField({
+    prompt: tr('Search this list', '搜索当前列表', 'このリストを検索'),
+    label: standalone
+      ? tr('Search standalone sessions by title or ID', '按标题或 ID 搜索独立会话', '独立セッションをタイトルまたは ID で検索')
+      : tr('Search this project by session title or ID', '按标题或 ID 搜索此项目的会话', 'タイトルまたは ID でこのプロジェクトのセッションを検索'),
+    value: state.query,
+    change(value) { state.query = value; resetList() },
+    submit: searchText
+  })
   const filterButton = tool('filter', filterLabel, filters)
   filterButton.classList.add('pj-filter')
   filterButton.setAttribute('aria-expanded', 'false')
-  list.append(box('pj-name', heading, count), presence, box('pj-search-tools', query.element, searchTool, filterButton), rows)
+  list.append(box('pj-name', heading, count), presence, box('pj-search-tools', query.element, filterButton), rows)
   reader.append(details)
   root.append(list, reader)
   main.append(root)
@@ -335,7 +303,7 @@ function renderProject(ui, initialChat) {
           resetList()
         }))
     } else {
-      message.append(empty, pill(searchLabel, searchText), pill(query.clear.title, () => query.clear.click()))
+      message.append(empty, pill(ui.names.search, searchText), pill(query.clear.title, () => query.clear.click()))
     }
     return message
   }
@@ -428,8 +396,10 @@ function renderProject(ui, initialChat) {
 
   function linkPicker(chat, candidates) {
     const options = box('pj-link-options')
-    const search = field(tr('Search the other agent’s sessions', '搜索另一个智能体的会话', '別のエージェントのセッションを検索'),
-      '', showChoices, ui.closePopup)
+    const search = ui.searchField({
+      prompt: tr('Search the other agent’s sessions', '搜索另一个智能体的会话', '別のエージェントのセッションを検索'),
+      change: showChoices, submit: ui.closePopup, history: false
+    })
     function showChoices(text) {
       options.replaceChildren()
       for (const other of candidates.filter(item => byTitle(item, text))) {

@@ -28,7 +28,7 @@
   min-height: 0;
 }
 .pj-list { gap: 10px; padding: 16px 16px 8px }
-.pj-heading, .pj-presence, .pj-badges, .pj-badge, .pj-memory-open, .pj-search-tools, .pj-search,
+.pj-heading, .pj-presence, .pj-badges, .pj-badge, .pj-memory-open, .pj-search-tools,
 .pj-row, .pj-meta, .pj-folder-line, .pj-dir, .pj-linked-row, .pj-continuation, .pj-buttons,
 .pj-section, .pj-section-label, .pj-choice, .pj-actions, .pj-candidate, .pj-checkbox,
 .pj-note-heading, .pj-suggestion, .pj-types, .pj-recipients, .pj-counter {
@@ -79,33 +79,12 @@
 .pj-tool { position: relative; width: 30px; color: var(--ui-dim) }
 .pj-tool::before { content: ""; position: absolute; inset: 1px; border-radius: 50%; pointer-events: none }
 .pj-pill { gap: 8px; padding-inline: 10px; min-width: 28px }
-.pj-pill, .pj-search, .pj-filter { background: var(--ui) }
+.pj-pill, .pj-filter { background: var(--ui) }
 .pj-primary { background: var(--pj-accent); color: white; padding-inline: 16px; font-size: 13px }
 .pj-connection { height: 24px; padding-inline: 9px; font-size: 11px; gap: 4px }
 .pj-filter.pj-active { color: var(--pj-accent) }
-.pj-search { flex: 1; gap: 7px; font-size: 12.5px; height: 30px; border-radius: 16px; padding-inline: 10px; color: var(--ui-dim) }
-.pj-search:focus-within { box-shadow: inset 0 0 0 1.5px var(--pj-accent) }
-#desktop .pj-search > svg { width: 15px; height: 15px; stroke-width: 2.1 }
+.pj-search-tools .desk-search { flex: 1 }
 #desktop .pj-tool > svg { width: 16px; height: 16px; stroke-width: 2 }
-#desktop .pj-search input {
-  font: inherit;
-  width: 0;
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  border: none;
-  outline: none;
-  color: var(--ui-ink);
-  background: transparent;
-  height: 100%;
-  appearance: none;
-  border-radius: 0;
-}
-.pj-search input::placeholder { color: var(--ui-dim); opacity: 1 }
-.pj-search input::-webkit-search-cancel-button { display: none }
-.pj-search .pj-tool { width: 14px; height: 14px; background: var(--ui-dim) }
-.pj-search .pj-tool::before { display: none }
-#desktop .pj-search .pj-tool svg { width: 11px; height: 11px; color: var(--canvas); stroke-width: 2.8 }
 .pj-rows, .pj-reader, .pj-notes, .pj-link-options, .pj-menu {
   overflow-y: auto;
   overflow-x: hidden;
@@ -230,7 +209,6 @@ button.pj-continuation { gap: 5px; color: var(--ui-ink) }
 .pj-link-text { user-select: text; overflow-wrap: anywhere; color: var(--ui-dim); font-size: 12px }
 .pj-actions { margin-top: auto; justify-content: end; flex-wrap: wrap }
 .pj-actions .pj-caption { margin-right: auto }
-.pj-pair-picker > .pj-search { flex: none }
 .pj-link-options { flex: 1; min-height: 76px; padding: 8px; display: flex; flex-direction: column }
 .pj-candidate { text-align: left; position: relative; flex-shrink: 0; min-height: 30px; padding: 5px 8px; border-radius: 6px }
 .pj-candidate + .pj-candidate::before { content: ""; position: absolute; inset: 0 8px auto 32px; height: var(--pixel); background: var(--ui-rule) }

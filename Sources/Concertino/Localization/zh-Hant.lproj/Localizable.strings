@@ -941,7 +941,9 @@
 "WhatsNew.FocusSearch.title" = "聚焦搜尋";
 "WhatsNew.FocusSearch.detail" = "點按放大鏡，選擇「聚焦搜尋」，就能在本機對話記錄中尋找內文、檔名或路徑。點選結果即可回到原文。";
 "WhatsNew.TitleFilter.title" = "輸入即篩選標題";
-"WhatsNew.TitleFilter.detail" = "在側邊欄輸入就能篩選專案和對話。放大鏡和箭頭共用與搜尋欄弧度一致的膠囊形底色。";
+"WhatsNew.TitleFilter.detail" = "在側邊欄或對話清單輸入文字即可篩選標題。切換至聚焦搜尋時，會保留關鍵字和搜尋範圍。";
+"WhatsNew.WindowSize.title" = "視窗大小配合螢幕";
+"WhatsNew.WindowSize.detail" = "首次開啟時，視窗會依螢幕大小調整。手動調整後，下次開啟時會保留你設定的尺寸。";
 "WhatsNew.SidebarSearch.title" = "從側邊欄搜尋";
 "WhatsNew.SidebarSearch.detail" = "點選搜尋欄裡的放大鏡，選擇「搜尋標題」或「跨對話搜尋」。收合側邊欄後，點選放大鏡即可直接跨對話搜尋。";
 "WhatsNew.SteadyHandoff.title" = "安排交接時視窗不再跳動";

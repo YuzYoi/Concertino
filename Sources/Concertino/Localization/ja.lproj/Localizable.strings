@@ -941,7 +941,9 @@
 "WhatsNew.FocusSearch.title" = "チャット履歴を検索";
 "WhatsNew.FocusSearch.detail" = "虫眼鏡のメニューから「チャット履歴を検索」を選ぶと、このMacの会話から本文、ファイル名、パスを探せます。検索結果を選ぶと元のメッセージに移動します。";
 "WhatsNew.TitleFilter.title" = "入力しながらタイトルを絞り込む";
-"WhatsNew.TitleFilter.detail" = "サイドバーに入力するだけでプロジェクトとセッションを絞り込めます。虫眼鏡と矢印を囲むハイライトは、検索欄の丸みに合わせました。";
+"WhatsNew.TitleFilter.detail" = "サイドバーやセッション一覧でタイトルを絞り込めます。チャット履歴の検索に切り替えても、検索範囲と入力した語句はそのままです。";
+"WhatsNew.WindowSize.title" = "画面に合わせたウインドウサイズ";
+"WhatsNew.WindowSize.detail" = "初回は画面の広さに合わせてウインドウが開きます。手動で変更したサイズは次回も引き継がれます。";
 "WhatsNew.SidebarSearch.title" = "サイドバーから検索";
 "WhatsNew.SidebarSearch.detail" = "検索欄の虫眼鏡から「タイトルを検索」または「会話を横断して検索」を選べます。サイドバーを閉じているときは、虫眼鏡をクリックするだけで会話を横断して検索できます。";
 "WhatsNew.SteadyHandoff.title" = "引き継ぎ画面の位置を固定";

@@ -941,7 +941,9 @@
 "WhatsNew.FocusSearch.title" = "Search chat history";
 "WhatsNew.FocusSearch.detail" = "Choose “Search chat history” from the magnifying glass menu to find text, filenames or paths in local messages. Select a result to see the original conversation.";
 "WhatsNew.TitleFilter.title" = "Filter titles as you type";
-"WhatsNew.TitleFilter.detail" = "Type in the sidebar to filter projects and sessions. The magnifying glass and arrow now share a rounded highlight that fits the search field.";
+"WhatsNew.TitleFilter.detail" = "Type in the sidebar or a session list to filter titles. When you switch to chat history, the same search terms and scope carry over.";
+"WhatsNew.WindowSize.title" = "A window that fits your screen";
+"WhatsNew.WindowSize.detail" = "The first time you open Concertino, the window adapts to your display. Resize it at any time and it will remember your choice.";
 "WhatsNew.SidebarSearch.title" = "Search from the sidebar";
 "WhatsNew.SidebarSearch.detail" = "Open the magnifying glass menu to search titles or conversations. When the sidebar is collapsed, click the magnifying glass to search conversations directly.";
 "WhatsNew.SteadyHandoff.title" = "A steadier handoff window";

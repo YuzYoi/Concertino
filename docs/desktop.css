@@ -139,10 +139,16 @@
 .desk-head, .desk-list, .desk-foot { width: var(--full-rail); flex: none }
 .desk-brand { display: flex; align-items: center; gap: 7px; height: 50px; font-weight: 550; font-size: 16px; padding: 0 14px; letter-spacing: -.015em }
 .desk-brand img { flex: none; width: 26px; height: 26px }
-.desk-search { display: flex; align-items: center; margin: 0 11px 10px; height: 30px; padding: 0 4px 0 3px; gap: 7px; border-radius: 100px; background: var(--ui) }
-.desk-search input { flex: 1; padding: 0; height: 100%; border: 0; background: transparent; outline: none }
-.desk-search input::placeholder { color: var(--ui-dim) }
-.desk-scope { display: flex; align-items: center; justify-content: center; width: 34px; height: 24px; gap: 2px; border-radius: 50px; color: var(--ui-dim) }
+.desk-head .desk-search { margin: 0 11px 10px }
+.desk-search {
+  display: flex; align-items: center; min-width: 0; height: 30px; padding-right: 5px;
+  gap: 5px; font-size: 12.5px; border-radius: 100px; background: var(--ui);
+}
+.desk-search input { flex: 1; width: 0; padding: 0; height: 100%; appearance: none; border: 0; background: transparent; outline: none }
+.desk-search input::placeholder { color: var(--ui-dim); opacity: 1 }
+.desk-search input::-webkit-search-cancel-button { display: none }
+.desk-search > svg { width: 15px; height: 15px; stroke-width: 2.2; margin: 0 2px 0 10px; color: var(--ui-dim) }
+.desk-scope { display: flex; flex: none; align-items: center; justify-content: center; width: 44px; height: 100%; gap: 2px; border-radius: 100px; color: var(--ui-dim) }
 .desk-scope svg:first-child { width: 15px; height: 15px; stroke-width: 2.2 }
 .desk-scope svg:last-child { width: 10px; height: 10px; stroke-width: 2.3 }
 .desk-tool.desk-clear { width: 20px; height: 20px }

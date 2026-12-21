@@ -105,7 +105,7 @@
   function normal(chat) { return !chat.archived && !chat.child && !chat.cli }
   const ui = {
     box, button, icon, named, tool, toggle, timestamp, copy, announce, chatURL, main, standalone, projects, names,
-    navigate, openChat, setHeader, drawSidebar, showPopup, dialog, closePopup, redraw,
+    navigate, openChat, setHeader, drawSidebar, searchField, showPopup, dialog, closePopup, redraw,
     inProject: name => chats.filter(chat => chat.project === name),
     chats: () => chats.filter(normal),
     page: 'overview', hit: null, scale: 1,
@@ -231,6 +231,7 @@
   function fitPreview(width) {
     if (!width || width === lastWidth) return
     lastWidth = width
+    closeMenu()
     ui.scale = Math.max(1, width / 963)
     desktop.style.zoom = ui.scale
     if ((width < 760) !== small) {
@@ -329,7 +330,7 @@
     desktop.append(menu)
     const frame = desktop.getBoundingClientRect()
     const rect = owner.getBoundingClientRect()
-    const right = folded && !small
+    const right = folded && !small && rail.contains(owner)
     const x = ((right ? rect.right : rect.left) - frame.left) / ui.scale + (right ? 5 : 0)
     const y = ((right ? rect.top : rect.bottom) - frame.top) / ui.scale + (right ? 0 : 5)
     menu.style.left = Math.max(6, Math.min(x, desktop.clientWidth - menu.offsetWidth - 8)) + 'px'
@@ -352,39 +353,51 @@
   })
   const arrow = node('span', '', 'desk-spacer')
   let searchQuery = ''
-  function searchBar(list) {
-    const field = node('input')
-    field.type = 'text'
-    field.autocomplete = 'off'
-    field.spellcheck = false
-    field.placeholder = names.titles
-    field.setAttribute('aria-label', names.titles)
-    field.value = searchQuery
-    const scope = named(button('desk-scope', () => {
-      popover(scope, [button('desk-menu-item', () => showPopup('search', field.value), names.search)])
-    }, icon('magnifier'), icon('down')), names.search)
-    scope.setAttribute('aria-expanded', 'false')
-    const clear = tool('cross', tr('Clear', '清除', '消去'), () => {
-      field.value = ''
-      filter()
-      field.focus({ preventScroll: true })
-    }, 'desk-clear')
-    clear.hidden = !searchQuery
-    function filter() {
-      searchQuery = field.value
-      clear.hidden = !field.value
-      drawList(list)
+  // Both title filters use the same leading menu. The route supplies the
+  // search action, so the list can keep its own query and project scope.
+  function searchField({ prompt, label = prompt, value = '', change, submit, history = true }) {
+    const input = node('input')
+    input.type = 'search'
+    input.autocomplete = 'off'
+    input.spellcheck = false
+    input.placeholder = prompt
+    input.setAttribute('aria-label', label)
+    input.value = value
+    let leading = icon('magnifier')
+    if (history) {
+      const scope = named(button('desk-scope', () => {
+        popover(scope, [button('desk-menu-item', () => {
+          closeMenu()
+          scope.focus({ preventScroll: true })
+          submit()
+        }, names.search + '…')])
+      }, leading, icon('down')), names.search)
+      scope.setAttribute('aria-expanded', 'false')
+      leading = scope
     }
-    field.addEventListener('input', filter)
-    field.addEventListener('keydown', event => {
+    const clear = tool('cross', tr('Clear search', '清除搜索', '検索をクリア'), () => {
+      input.value = ''
+      filter()
+      input.focus({ preventScroll: true })
+    }, 'desk-clear')
+    clear.hidden = !value
+    function filter() {
+      clear.hidden = !input.value
+      change(input.value)
+    }
+    input.addEventListener('input', filter)
+    input.addEventListener('keydown', event => {
       if (event.isComposing) return
-      if (event.key === 'Enter') showPopup('search', field.value.trim())
-      if (event.key === 'Escape' && field.value) {
+      if (event.key === 'Enter') {
         event.preventDefault()
+        submit()
+      } else if (event.key === 'Escape' && input.value) {
+        event.preventDefault()
+        event.stopPropagation()
         clear.click()
       }
     })
-    return box('desk-search', scope, field, clear)
+    return { element: box('desk-search', leading, input, clear), input, clear }
   }
 
   function projectIcon(project, monogram = false) {
@@ -458,7 +471,11 @@
     const brand = box('desk-brand', logo, node('span', 'Concertino'))
     const list = box('desk-list')
     const head = box('desk-head', brand)
-    if (!compact) head.append(searchBar(list))
+    if (!compact) head.append(searchField({
+      prompt: names.titles, value: searchQuery,
+      change(value) { searchQuery = value; drawList(list) },
+      submit: () => showPopup('search', searchQuery.trim())
+    }).element)
     drawList(list)
     const foot = box('desk-foot')
     foot.setAttribute('aria-hidden', 'true')
