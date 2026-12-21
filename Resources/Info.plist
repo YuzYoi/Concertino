@@ -8,16 +8,17 @@
     <key>CFBundleIdentifier</key><string>io.github.idealstarry.concertino</string>
     <key>CFBundleName</key><string>Concertino</string>
     <key>CFBundleDisplayName</key><string>Concertino</string>
-    <key>NSHumanReadableCopyright</key><string>Copyright © 2026 idealstarry. GPL-3.0-only.</string>
+    <key>NSHumanReadableCopyright</key><string>Copyright © 2026 YuzYoi. GPL-3.0-only.</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>75</string>
+    <key>CFBundleVersion</key><string>76</string>
     <key>ConcertinoPublicUpdates</key><false/>
     <key>ConcertinoReleaseNotes</key>
     <dict>
-        <key>0.1.0-alpha.75</key>
+        <key>0.1.0</key>
         <array>
+            <string>WhatsNew.ReleaseCheck</string>
             <string>WhatsNew.FocusSearch</string>
             <string>WhatsNew.TitleFilter</string>
         </array>

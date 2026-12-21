@@ -208,9 +208,9 @@ The root Swift package builds the macOS app and the `ConcertinoCore` library. Ru
 <details>
 <summary><strong>Branches, signing and proxy-safe local updates</strong></summary>
 
-`main` tracks stable releases. Development continues on `alpha`. The release tag identifies the source for the disk image. **About** and **What’s New** also show the build number, so you can match an installation to a specific build. Release notes are bundled with the app.
+`main` holds the latest release. Development happens on `alpha`. The release tag points to the source used to build the DMG. **About** and **What’s New** show the release version. The notes are available offline.
 
-Choose **Settings → General → Update channel**. The DMG defaults to **Stable**, which follows the latest GitHub release. Local checkouts default to **Beta**, which tracks `alpha`. Changing channels keeps the installed version. Download the Mac app from the [latest release](https://github.com/YuzYoi/Concertino/releases/latest). Mihomo has a separate update check in **Settings → Network**.
+Choose **Concertino → Check for Updates**. All installations check the [latest release](https://github.com/YuzYoi/Concertino/releases/latest) on GitHub. Mihomo has a separate update check in **Settings → Network**.
 
 In the signed local checkout, **Update and restart** builds the exact commit you checked in a temporary directory. It requires the command line build tools and the installed app’s Apple Development identity. It leaves your working files and Git branches untouched. With the system proxy on, enable automatic core startup. The update preserves your proxy for this session without changing whether it resumes at login. Turn off TUN before installing. The menu uses the same verified handoff as `make update-local`. With the core stopped and no active proxy to transfer, it can restart without changing network settings.
 

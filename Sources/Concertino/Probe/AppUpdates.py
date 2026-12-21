@@ -1,4 +1,4 @@
-"""Manual checks for the private checkout. Only an explicit install may build code."""
+"""Recheck the selected public revision before an explicit local source install."""
 import json
 import os
 from pathlib import Path
@@ -7,14 +7,13 @@ import re
 import subprocess
 import sys
 import tempfile
-from urllib.request import getproxies
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener, getproxies
 
-REPO = "idealstarry/Concertino"
+REPO = "YuzYoi/Concertino"
 APP_ID = "io.github.idealstarry.concertino"
 GIT = "/usr/bin/git"
 SIGN = "/usr/bin/codesign"
-GH = next((p for p in ("/opt/homebrew/bin/gh", "/usr/local/bin/gh")
-           if os.access(p, os.X_OK)), None)
 SHA = re.compile(r"[0-9a-f]{40}")
 VERSION = re.compile(r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}")
 
@@ -27,10 +26,9 @@ def environment():
     # No shell, askpass, inherited repository, untrusted Git filters or token exports.
     env = {key: os.environ[key] for key in ("HOME", "USER", "LOGNAME", "TMPDIR", "LANG")
            if key in os.environ}
-    env.update(PATH="/usr/bin:/bin:/usr/sbin:/sbin", GH_HOST="github.com", GH_PROMPT_DISABLED="1",
-               GH_NO_UPDATE_NOTIFIER="1", GH_NO_EXTENSION_UPDATE_NOTIFIER="1",
+    env.update(PATH="/usr/bin:/bin:/usr/sbin:/sbin",
                GIT_TERMINAL_PROMPT="0", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
-    # Git and gh launched from Finder don't automatically honor macOS's proxy.
+    # Git launched from Finder doesn't automatically honor macOS's proxy.
     proxy = getproxies().get("https", "")
     if re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}/?", proxy):
         env["HTTPS_PROXY"] = proxy
@@ -44,17 +42,31 @@ def run(args, *, cwd=None, timeout=20, env=None, discard=False):
                           check=True).stdout
 
 
-def api(path, *options):
-    if not GH:
-        raise UpdateError("needsLogin")
+class NoRedirects(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def api(path, accept="application/vnd.github+json"):
+    url = "https://api.github.com/repos/" + REPO + "/" + path
+    request = Request(url, headers={"User-Agent": "Concertino", "Accept": accept,
+                                    "X-GitHub-Api-Version": "2026-03-10"})
+    proxy = environment().get("HTTPS_PROXY")
+    opener = build_opener(ProxyHandler({"https": proxy} if proxy else {}), NoRedirects())
     try:
-        return run([GH, "api", "--hostname", "github.com", "repos/" + REPO + "/" + path, *options])
-    except subprocess.CalledProcessError as error:
-        message = error.stderr.lower()
-        if b"rate limit" in message or b"429" in message:
-            raise UpdateError("rateLimited")
-        if any(s in message for s in (b"gh auth login", b"401", b"403", b"404", b"bad credentials")):
-            raise UpdateError("needsLogin")
+        with opener.open(request, timeout=12) as response:
+            if response.status != 200 or response.geturl() != url:
+                raise UpdateError("failed")
+            data = response.read(1_048_577)
+            if len(data) > 1_048_576:
+                raise UpdateError("failed")
+            return data
+    except HTTPError as error:
+        with error:
+            if error.code == 429 or (error.code == 403 and error.headers.get("X-RateLimit-Remaining") == "0"):
+                raise UpdateError("rateLimited")
+            raise UpdateError("failed")
+    except OSError:
         raise UpdateError("failed")
 
 
@@ -68,40 +80,32 @@ def version(data):
     return tuple(map(int, base.split("."))), int(build)
 
 
-def target(channel, local):
-    if channel == "beta":
-        ref, name = "refs/heads/alpha", "alpha"
-    elif channel == "stable":
-        release = json.loads(api("releases/latest"))
-        name = release.get("tag_name")
-        if (release.get("draft") is not False or release.get("prerelease") is not False
-                or not isinstance(name, str) or not VERSION.fullmatch(name.removeprefix("v"))):
-            raise UpdateError("failed")
-        ref = "refs/tags/" + name
-    else:
+def target(local):
+    release = json.loads(api("releases/latest"))
+    name = release.get("tag_name")
+    if (release.get("draft") is not False or release.get("prerelease") is not False
+            or not isinstance(name, str) or not VERSION.fullmatch(name.removeprefix("v"))):
         raise UpdateError("failed")
+    ref = "refs/tags/" + name
     # Resolve the ref once. The version and later build must be from exactly this commit.
-    commit = api("commits/" + name, "--jq", ".sha").decode("ascii").strip()
+    commit = api("commits/" + name, "application/vnd.github.sha").decode("ascii").strip()
     if not SHA.fullmatch(commit):
         raise UpdateError("failed")
-    data = api("contents/Resources/Info.plist?ref=" + commit, "-H", "Accept: application/vnd.github.raw+json")
+    data = api("contents/Resources/Info.plist?ref=" + commit, "application/vnd.github.raw+json")
     remote = version(data)
     base = ".".join(map(str, remote[0]))
-    if channel == "stable" and base != name.removeprefix("v"):
+    if base != name.removeprefix("v"):
         raise UpdateError("failed")
-    # The private release keeps a fixed tag. A channel change never rolls a newer build back.
-    newer = remote[0] >= local[0] and remote[1] > local[1]
-    status = "available" if newer else "ahead" if remote < local else "current"
-    if remote[0] > local[0] and not newer:
-        raise UpdateError("failed")
-    return dict(status=status, commit=commit, version=base + "-alpha." + str(remote[1])), ref, data
+    if remote[0] < local[0] or remote[1] <= local[1]:
+        raise UpdateError("changed")
+    return ref, commit, data
 
 
 def checkout(root, ref, commit, expected):
     # A new private directory, never the user's branch, working tree, hooks or remotes.
     git = [GIT, "-c", "core.hooksPath=/dev/null", "-c", "credential.helper=",
            "-c", "http.version=HTTP/1.1", "-c", "http.extraHeader=Connection: close",
-           "-c", "credential.helper=!" + GH + " auth git-credential", "-c", "http.followRedirects=false"]
+           "-c", "http.followRedirects=false"]
     run(git + ["init", "--quiet", "--template="], cwd=root)
     run(git + ["fetch", "--no-tags", "--depth=1", "--no-recurse-submodules",
                "https://github.com/" + REPO + ".git", ref], cwd=root, timeout=100)
@@ -174,14 +178,13 @@ def install(app, pid, ref, commit, expected):
 
 def main():
     app = Path(__file__).resolve().parents[3]
-    action, channel, *args = sys.argv[1:]
+    if len(sys.argv) != 4 or sys.argv[1] != "install" or not SHA.fullmatch(sys.argv[2]):
+        raise UpdateError("stopped")
     local = version((app / "Contents/Info.plist").read_bytes())
-    result, ref, data = target(channel, local)
-    if action == "check" and not args:
-        return result
-    if action != "install" or len(args) != 2 or result["status"] != "available" or args[0] != result["commit"]:
+    ref, commit, data = target(local)
+    if sys.argv[2] != commit:
         raise UpdateError("changed")
-    install(app, int(args[1]), ref, result["commit"], data)
+    install(app, int(sys.argv[3]), ref, commit, data)
     return {"status": "restarted"}
 
 

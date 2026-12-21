@@ -152,10 +152,9 @@ private struct UpdateDialog: View {
     private var result: AppUpdate? { store.installation ?? check }
     private var busy: Bool { result == nil || result?.status == .preparing }
     private var offer: Bool { result?.status == .available }
-    private var local: Bool { result?.commit != nil && AppUpdate.isCheckout }
+    private var local: Bool { offer && result?.commit != nil && AppUpdate.supportsLocalInstall }
     private var blocked: String? {
-        guard offer else { return nil }
-        guard local else { return store.updateChannel == .beta ? "Install Beta updates from a local Concertino checkout." : nil }
+        guard offer, local else { return nil }
         if network.tunEnabled { return "Turn off TUN before updating. Your system proxy can stay on." }
         if network.locked || network.preparingUpdate || network.refreshingUsage != nil {
             return "Wait for the network operation to finish."
@@ -177,7 +176,6 @@ private struct UpdateDialog: View {
                     if let version { Text(verbatim: lang.text("Version %@", version)).foregroundStyle(.secondary) }
                 }
                 Spacer(minLength: 4)
-                Text(lang.text(store.updateChannel.title)).foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
@@ -192,16 +190,20 @@ private struct UpdateDialog: View {
             if !busy {
                 HStack {
                     Spacer()
+                    if let status = result?.status, [.failed, .rateLimited, .buildFailed, .signing].contains(status) {
+                        Button(lang.text("View release")) { openURL(ReleaseCheck.page) }
+                            .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
+                    }
                     Button(lang.text(button), action: performAction)
                         .buttonStyle(InlineActionStyle(appearance: .primary, inset: 12))
                         .keyboardShortcut(.defaultAction)
                 }
             }
         }
-        .task(id: store.updateChannel) {
+        .task {
             guard store.installation == nil else { return }
             check = nil
-            let value = await AppUpdate.check(store.updateChannel)
+            let value = await AppUpdate.check()
             if !Task.isCancelled { check = value }
         }
     }
@@ -210,12 +212,13 @@ private struct UpdateDialog: View {
         switch result?.status {
         case nil: lang.text("Checking…")
         case .preparing: lang.text("Preparing update…")
+        case .available where result?.version == version: lang.text("An update is available")
         case .available: lang.text("Version %@ is available", result?.version ?? "")
         case .current: lang.text("You’re up to date!")
-        case .ahead: lang.text("Your build is newer than this channel.")
+        case .ahead: lang.text("You have a newer build than the latest release.")
         case .noPublicRelease: lang.text("No public updates available")
         case .changed, .signing, .buildFailed, .stopped: lang.text("Update paused")
-        case .rateLimited, .failed, .needsLogin: lang.text("Couldn’t check for updates")
+        case .rateLimited, .failed: lang.text("Couldn’t check for updates")
         }
     }
 
@@ -224,7 +227,6 @@ private struct UpdateDialog: View {
         switch result?.status {
         case .preparing: return "You can close this window. Concertino will restart after verification."
         case .available: return local ? "Build this version locally and verify the proxy before restarting." : nil
-        case .needsLogin: return "Sign in to GitHub CLI with an account that can read the Concertino repository."
         case .rateLimited: return "GitHub rate limit reached. Try again later."
         case .changed: return "The selected build changed. Check again before installing."
         case .signing: return "Check the Apple Development signing identity in Keychain Access."
@@ -238,7 +240,7 @@ private struct UpdateDialog: View {
     private var button: String {
         if offer && blocked == nil { return local ? "Update and restart" : "View release" }
         switch result?.status {
-        case .failed, .needsLogin, .changed, .stopped, .buildFailed, .signing: return "Retry"
+        case .failed, .changed, .stopped, .buildFailed, .signing: return "Retry"
         default: return "OK"
         }
     }

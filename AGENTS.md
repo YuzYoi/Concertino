@@ -1,11 +1,10 @@
-# Private release workflow
+# Release workflow
 
-Keep this repository private until the owner explicitly decides to go public.
 The default branch does not hide other branches, old pull requests or history.
 Check what would become visible before changing repository visibility.
 
 - Keep two long-lived branches. Develop, fix bugs and commit on `alpha`.
-  Use `main` for stable releases. The local installation follows `alpha`.
+  Use `main` for stable releases. Local development stays on `alpha`.
   Push `alpha` normally. The pre-push hook runs the full `make ci` suite
   on the Mac in a temporary directory for the exact outgoing commit.
   Enable it in a fresh clone with
@@ -17,11 +16,11 @@ Check what would become visible before changing repository visibility.
 - Keep the app and library together on the default branch `main`. Use the
   root Swift package for both products. All original project materials
   use GPL-3.0-only. Preserve third-party licenses and notices.
-- While private, keep the base version and existing tag `0.1.0`. For each
+- Keep the base version and existing tag `0.1.0` until the owner requests a new version. For each
   new binary, increment `CFBundleVersion` and set `ConcertinoReleaseDate`
   to that day at midnight UTC. About and What’s New use the localized
-  `Version %@` label, e.g. `Version 0.1.0-alpha.54` in English, in every
-  package. The last number is the build number. Do not create alpha tags.
+  `Version %@` label with the release version in every package, including
+  local builds. Keep the build number internal. Do not create alpha tags.
 - For each version, set `ConcertinoReleaseNotes` to an ordered list of
   changes under the exact version key. Give each change a short title and
   one separate explanation in all four languages. Keep the old item layout
@@ -40,11 +39,10 @@ Check what would become visible before changing repository visibility.
   Omit changelogs and build numbers. Keep the DMG and source in sync with
   `main`. Track development builds locally and in the Git history.
 - Always keep What’s New and Check for Updates in the application menu.
-  Use bundled notes. While private, check only on explicit request using
-  the user's authenticated GitHub CLI. Local source builds default to Beta
-  (the alpha branch). Stable tracks the latest published release tag.
-  Check the numeric build even when tags match. Never downgrade on a
-  channel change. Install only the requested commit after verification.
+  Use bundled notes. On explicit request, every installation checks the
+  latest published GitHub release anonymously. Keep the development branch
+  out of in-app updates. Check the numeric build even when tags match.
+  Never downgrade. Install only the requested commit after verification.
   Keep an existing Apple signing team across local builds. Never pass a
   personal signing identity to CI or store credentials in this repo.
   Enable `ConcertinoPublicUpdates` only after the repository is public

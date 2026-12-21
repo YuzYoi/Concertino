@@ -1,11 +1,11 @@
 import Foundation
 
-/// All packages derive the same version from the numeric macOS bundle keys.
-/// Checking GitHub remains an explicit opt-in for a future public version.
+/// The displayed version and release notes are identical for every installation.
 struct AppRelease {
     static let current = AppRelease(info: Bundle.main.infoDictionary ?? [:])
     let version: String
-    let publicUpdates: Bool
+    let components: [Int]
+    let buildNumber: Int
     let notes: [Note]
 
     func label(in language: AppLanguage) -> String { language.text("Version %@", version) }
@@ -18,16 +18,14 @@ struct AppRelease {
 
     init?(info: [String: Any]) {
         guard let base = info["CFBundleShortVersionString"] as? String,
-              !base.hasPrefix("v"), let parts = ReleaseCheck.components(base) else { return nil }
-        publicUpdates = info["ConcertinoPublicUpdates"] as? Bool == true &&
-            [0, 1, 0].lexicographicallyPrecedes(parts)
-        if publicUpdates {
-            version = base
-        } else {
-            guard let build = info["CFBundleVersion"] as? String,
-                  let number = Int(build), number > 0, String(number) == build else { return nil }
-            version = base + "-alpha." + build
-        }
+              !base.hasPrefix("v"), let parts = ReleaseCheck.components(base),
+              parts.allSatisfy({ $0 < 1_000_000_000 }),
+              let build = info["CFBundleVersion"] as? String,
+              let number = Int(build), (1...999_999_999).contains(number),
+              String(number) == build else { return nil }
+        version = base
+        components = parts
+        buildNumber = number
         let releases = info["ConcertinoReleaseNotes"] as? [String: Any]
         let ids = releases?[version] as? [String] ?? []
         var seen = Set<String>()
@@ -44,8 +42,9 @@ enum ReleaseCheck: Equatable {
     case available(version: String)
     case current, noPublicRelease, rateLimited, failed
 
-    static let page = URL(string: "https://github.com/idealstarry/Concertino/releases/latest")!
-    static let endpoint = URL(string: "https://api.github.com/repos/idealstarry/Concertino/releases/latest")!
+    static let repository = "YuzYoi/Concertino"
+    static let page = URL(string: "https://github.com/\(repository)/releases/latest")!
+    static let api = URL(string: "https://api.github.com/repos/\(repository)/")!
 
     private struct Release: Decodable {
         let tag_name: String
@@ -53,13 +52,19 @@ enum ReleaseCheck: Equatable {
         let prerelease: Bool
     }
 
-    fileprivate static func components(_ tag: String) -> [Int]? {
+    static func components(_ tag: String) -> [Int]? {
         let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
         let parts = version.split(separator: ".", omittingEmptySubsequences: false)
         let numbers = parts.compactMap { Int($0) }
         guard numbers.count == 3, numbers.allSatisfy({ $0 >= 0 }),
               numbers.map(String.init).joined(separator: ".") == version else { return nil }
         return numbers
+    }
+
+    static func publishedTag(in data: Data) -> String? {
+        guard let release = try? JSONDecoder().decode(Release.self, from: data),
+              !release.draft, !release.prerelease, components(release.tag_name) != nil else { return nil }
+        return release.tag_name
     }
 
     static func result(status: Int, data: Data, version: String) -> Self {
@@ -69,17 +74,11 @@ enum ReleaseCheck: Equatable {
         case 200: break
         default: return .failed
         }
-        guard let release = try? JSONDecoder().decode(Release.self, from: data),
-              !release.draft, !release.prerelease,
-              let local = components(version), let remote = components(release.tag_name) else { return .failed }
+        guard let tag = publishedTag(in: data),
+              let local = components(version), let remote = components(tag) else { return .failed }
         // CFBundleVersion identifies a local build. A release is identified by its version tag.
         guard local.lexicographicallyPrecedes(remote) else { return .current }
         return .available(version: remote.map(String.init).joined(separator: "."))
-    }
-
-    static func checkApp() async -> Self {
-        guard let release = AppRelease.current, release.publicUpdates else { return .noPublicRelease }
-        return await check(version: release.version, at: endpoint)
     }
 
     static func checkMihomo() async -> Self {

@@ -400,7 +400,7 @@ public actor IPQualityService {
     private func iscReport(_ ip: String, session: URLSession) async -> (recent: Bool, date: String?)? {
         guard Date() >= iscRetryAfter, !Task.isCancelled else { return nil }
         var request = URLRequest(url: URL(string: "https://isc.sans.edu/api/ip/" + ip + "?json")!)
-        request.setValue("Concertino (https://github.com/idealstarry)", forHTTPHeaderField: "User-Agent")
+        request.setValue("Concertino (https://github.com/YuzYoi/Concertino)", forHTTPHeaderField: "User-Agent")
         guard let (data, response) = try? await session.data(for: request), let http = response as? HTTPURLResponse else { return nil }
         if http.statusCode == 429 {
             let retry = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init) ?? 300

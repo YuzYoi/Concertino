@@ -153,12 +153,6 @@ final class AppStore: ObservableObject {
     var makeProxySettings: (() -> ProxySettingsDraft)?
     private(set) var proxySettings: ProxySettingsDraft?
     private(set) var updateRequest = 0
-    @Published var updateChannel: UpdateChannel {
-        didSet {
-            defaults.set(updateChannel.rawValue, forKey: UpdateChannel.key)
-            if installation?.status != .preparing { installation = nil }
-        }
-    }
     @Published private(set) var installation: AppUpdate?
     var contentVisible: Bool { libraryVisible && productPage == nil }
     @Published private(set) var settingsTab: SettingsTab = .general
@@ -218,7 +212,6 @@ final class AppStore: ObservableObject {
          appInstallations: [PersonalApp: URL] = [:]) {
         self.defaults = defaults
         networkJournal = NetworkJournal(defaults: defaults)
-        updateChannel = UpdateChannel.load(defaults)
         workspace = WorkspacePreferences.load(from: defaults)
         appActivity = AppActivityMonitor(defaults: defaults)
         self.appInstallations = appInstallations
@@ -266,8 +259,8 @@ final class AppStore: ObservableObject {
     func installUpdate(_ update: AppUpdate) {
         guard update.status == .available, let commit = update.commit, installation == nil else { return }
         installation = AppUpdate(status: .preparing, version: update.version)
-        Task { [channel = updateChannel] in
-            installation = await AppUpdate.install(channel, commit: commit)
+        Task {
+            installation = await AppUpdate.install(commit: commit)
         }
     }
 

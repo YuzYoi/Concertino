@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 path = Path(__file__).resolve().parents[2] / "Sources/Concertino/Probe/AppUpdates.py"
 spec = importlib.util.spec_from_file_location("app_updates", path)
@@ -15,6 +17,7 @@ spec.loader.exec_module(updates)
 SHA = "a" * 40
 OLD = "b" * 40
 LOCAL = ((0, 1, 0), 99)
+RELEASE = dict(tag_name="0.1.0", draft=False, prerelease=False)
 
 
 def package(build="100", base="0.1.0", identifier=updates.APP_ID):
@@ -22,58 +25,101 @@ def package(build="100", base="0.1.0", identifier=updates.APP_ID):
 
 
 class AppUpdatesTests(unittest.TestCase):
-    def test_beta_pins_version_to_branch_commit_and_compares_numbers(self):
-        for number, status in [("9", "ahead"), ("99", "current"), ("100", "available")]:
-            with self.subTest(build=number), patch.object(updates, "api", side_effect=[SHA.encode(), package(number)]) as api:
-                result, ref, _ = updates.target("beta", LOCAL)
-                self.assertEqual(ref, "refs/heads/alpha")
-                self.assertEqual(result, dict(status=status, version="0.1.0-alpha." + number, commit=SHA))
-                self.assertEqual(api.call_args_list[0].args[0], "commits/alpha")
-                self.assertEqual(api.call_args_list[1].args[0], "contents/Resources/Info.plist?ref=" + SHA)
+    def test_install_rechecks_the_public_repository_without_credentials(self):
+        with patch.object(updates, "build_opener") as opener, patch.object(updates, "run") as run:
+            url = "https://api.github.com/repos/YuzYoi/Concertino/commits/0.1.0"
+            response = opener.return_value.open.return_value.__enter__.return_value
+            response.status = 200
+            response.geturl.return_value = url
+            response.read.return_value = SHA.encode()
+            self.assertEqual(updates.api("commits/0.1.0", "application/vnd.github.sha"), SHA.encode())
+            request = opener.return_value.open.call_args.args[0]
+            self.assertEqual(request.full_url, url)
+            self.assertEqual(request.get_header("Accept"), "application/vnd.github.sha")
+            self.assertIsNone(request.get_header("Authorization"))
+            self.assertIsNone(request.get_header("Cookie"))
+            self.assertIsInstance(opener.call_args.args[1], updates.NoRedirects)
+            response.read.assert_called_once_with(1_048_577)
+            response.read.return_value = b"x" * 1_048_577
+            with self.assertRaisesRegex(updates.UpdateError, "failed"):
+                updates.api("commits/0.1.0")
+            response.read.return_value = SHA.encode()
+            response.geturl.return_value = "https://example.invalid/"
+            with self.assertRaisesRegex(updates.UpdateError, "failed"):
+                updates.api("commits/0.1.0")
+            run.assert_not_called()
 
-    def test_stable_uses_latest_published_tag_not_main_and_rejects_downgrades(self):
-        release = dict(tag_name="0.1.0", draft=False, prerelease=False)
-        for build, expected in [("51", "ahead"), ("100", "available")]:
-            with patch.object(updates, "api", side_effect=[json.dumps(release), SHA.encode(), package(build)]) as api:
-                result, ref, _ = updates.target("stable", LOCAL)
-                self.assertEqual(result["status"], expected)
-                self.assertEqual(ref, "refs/tags/0.1.0")
-                self.assertEqual(api.call_args_list[0].args[0], "releases/latest")
-                self.assertEqual(api.call_args_list[1].args[0], "commits/0.1.0")
-        for change in [dict(tag_name="0.1.1"), dict(tag_name="0.1.0-beta"), dict(prerelease=True), dict(draft=True)]:
-            with patch.object(updates, "api", side_effect=[json.dumps(dict(release, **change)), SHA.encode(), package()]):
-                with self.assertRaises(updates.UpdateError):
-                    updates.target("stable", LOCAL)
+    def test_http_errors_never_request_a_login(self):
+        for code, remaining, reason in [(403, "0", "rateLimited"), (429, "3", "rateLimited"),
+                                        (403, "1", "failed"), (401, "1", "failed"), (302, "1", "failed")]:
+            with self.subTest(code=code, remaining=remaining), patch.object(updates, "build_opener") as opener:
+                opener.return_value.open.side_effect = HTTPError(
+                    "https://api.github.com/", code, "", {"X-RateLimit-Remaining": remaining}, io.BytesIO())
+                with self.assertRaisesRegex(updates.UpdateError, reason):
+                    updates.api("releases/latest")
+                opener.return_value.open.assert_called_once()
 
-    def test_invalid_metadata_never_reports_current(self):
+    def test_only_latest_release_can_be_installed_and_is_pinned_to_a_commit(self):
+        for name in ("0.1.0", "v0.1.0"):
+            with patch.object(updates, "api", side_effect=[
+                     json.dumps(dict(RELEASE, tag_name=name)), SHA.encode(), package()]) as api:
+                ref, commit, data = updates.target(LOCAL)
+                self.assertEqual((ref, commit, data), ("refs/tags/" + name, SHA, package()))
+                self.assertEqual([call.args for call in api.call_args_list], [
+                    ("releases/latest",), ("commits/" + name, "application/vnd.github.sha"),
+                    ("contents/Resources/Info.plist?ref=" + SHA, "application/vnd.github.raw+json")
+                ])
+
+    def test_release_rejects_downgrades_reused_builds_drafts_and_mismatches(self):
+        for name, data in [("0.1.0", package("9")), ("0.1.0", package("99")),
+                           ("0.0.9", package(base="0.0.9")), ("0.2.0", package("99", "0.2.0"))]:
+            with patch.object(updates, "api", side_effect=[json.dumps(dict(RELEASE, tag_name=name)), SHA.encode(), data]):
+                with self.assertRaisesRegex(updates.UpdateError, "changed"):
+                    updates.target(LOCAL)
+        for change in [dict(tag_name="0.1.1"), dict(tag_name="alpha"), dict(tag_name="0.1.0-beta"),
+                       dict(prerelease=True), dict(draft=True)]:
+            with patch.object(updates, "api", side_effect=[json.dumps(dict(RELEASE, **change)), SHA.encode(), package()]):
+                with self.assertRaisesRegex(updates.UpdateError, "failed"):
+                    updates.target(LOCAL)
+
+    def test_invalid_metadata_never_installs(self):
         for raw in [package("099"), package("0"), package(-1), package("12.3"),
                     package(base="0.1"), package(identifier="other")]:
             with self.assertRaises(updates.UpdateError):
                 updates.version(raw)
         for ref in (b"HEAD", b"-" * 40, b"x" * 40):
-            with patch.object(updates, "api", return_value=ref):
+            with patch.object(updates, "api", side_effect=[json.dumps(RELEASE), ref]):
                 with self.assertRaises(updates.UpdateError):
-                    updates.target("beta", LOCAL)
+                    updates.target(LOCAL)
 
-    def test_check_and_moved_ref_cannot_start_installation(self):
+    def test_legacy_actions_and_moved_ref_cannot_start_installation(self):
         with patch.object(updates, "install") as install, patch.object(Path, "read_bytes", return_value=package("99")), \
-             patch.object(updates, "target", return_value=(dict(status="available", commit=SHA), "refs/heads/alpha", package())):
-            with patch("sys.argv", ["app", "check", "beta"]):
-                self.assertEqual(updates.main()["commit"], SHA)
-            with patch("sys.argv", ["app", "install", "beta", OLD, "100"]):
+             patch.object(updates, "target", return_value=("refs/tags/0.1.0", SHA, package())) as target:
+            for arguments in [["check", "beta"], ["install", "beta", SHA, "100"], ["install", "alpha", "100"]]:
+                with patch("sys.argv", ["app", *arguments]):
+                    with self.assertRaisesRegex(updates.UpdateError, "stopped"):
+                        updates.main()
+            target.assert_not_called()
+            with patch("sys.argv", ["app", "install", OLD, "100"]):
                 with self.assertRaisesRegex(updates.UpdateError, "changed"):
                     updates.main()
             install.assert_not_called()
+            with patch("sys.argv", ["app", "install", SHA, "100"]):
+                updates.main()
+            self.assertEqual(install.call_args.args[1:], (100, "refs/tags/0.1.0", SHA, package()))
 
     def test_isolated_git_fetch_checks_commit_before_checkout(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(updates, "GH", "/opt/homebrew/bin/gh"), \
+        with tempfile.TemporaryDirectory() as tmp, \
              patch.object(updates, "run", side_effect=[b"", b"", OLD.encode()]) as run:
             with self.assertRaisesRegex(updates.UpdateError, "changed"):
-                updates.checkout(Path(tmp), "refs/heads/alpha", SHA, package())
+                updates.checkout(Path(tmp), "refs/tags/0.1.0", SHA, package())
             self.assertEqual(run.call_count, 3)
+            self.assertIn("https://github.com/YuzYoi/Concertino.git", run.call_args_list[1].args[0])
             for call in run.call_args_list:
                 self.assertEqual(call.kwargs["cwd"], Path(tmp))
                 self.assertNotIn("checkout", call.args[0])
+                self.assertEqual([a for a in call.args[0] if a.startswith("credential.helper")], ["credential.helper="])
+                self.assertIn("http.followRedirects=false", call.args[0])
 
     def test_signing_and_build_errors_leave_the_running_app_alone(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -85,7 +131,7 @@ class AppUpdatesTests(unittest.TestCase):
                      patch.object(updates, "verify_package"), patch.object(subprocess, "Popen") as handoff:
                     getattr(updates, phase).side_effect = OSError()
                     with self.assertRaises(updates.UpdateError):
-                        updates.install(app, os.getppid(), "refs/heads/alpha", SHA, package())
+                        updates.install(app, os.getppid(), "refs/tags/0.1.0", SHA, package())
                     handoff.assert_not_called()
 
     def test_only_explicit_install_with_verified_package_launches_relay(self):
@@ -96,7 +142,7 @@ class AppUpdatesTests(unittest.TestCase):
                  patch.object(updates, "run") as build, patch.object(updates, "verify_package") as verify, \
                  patch.object(subprocess, "Popen") as handoff:
                 handoff.return_value.__enter__.return_value.wait.return_value = 0
-                updates.install(app, os.getppid(), "refs/heads/alpha", SHA, package())
+                updates.install(app, os.getppid(), "refs/tags/0.1.0", SHA, package())
                 self.assertEqual(build.call_args.args[0], ["/usr/bin/make", "prepare-local"])
                 self.assertEqual(build.call_args.kwargs["env"]["CONCERTINO_SIGNED_APP"], str(app))
                 verify.assert_called_once()
@@ -104,11 +150,10 @@ class AppUpdatesTests(unittest.TestCase):
                 self.assertTrue(handoff.call_args.kwargs["start_new_session"])
 
     def test_no_token_prompt_or_remote_proxy_inheritance(self):
-        with patch.dict(os.environ, {"GITHUB_TOKEN": "placeholder", "GIT_ASKPASS": "other"}), \
+        with patch.dict(os.environ, {"GITHUB_TOKEN": "placeholder", "GH_TOKEN": "placeholder", "GIT_ASKPASS": "other"}), \
              patch.object(updates, "getproxies", return_value={"https": "http://remote.invalid:123"}):
             env = updates.environment()
-            self.assertTrue({"GITHUB_TOKEN", "GIT_ASKPASS", "HTTPS_PROXY"}.isdisjoint(env))
-            self.assertEqual(env["GH_PROMPT_DISABLED"], "1")
+            self.assertTrue({"GH_TOKEN", "GITHUB_TOKEN", "GIT_ASKPASS", "HTTPS_PROXY"}.isdisjoint(env))
             self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
         with patch.object(updates, "getproxies", return_value={"https": "http://127.0.0.1:32000"}):
             self.assertEqual(updates.environment()["HTTPS_PROXY"], "http://127.0.0.1:32000")

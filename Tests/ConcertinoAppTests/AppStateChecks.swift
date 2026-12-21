@@ -13,8 +13,8 @@ func expect(_ condition: Bool, _ message: String) throws {
 @main enum AppStateChecks {
     @MainActor static func main() async {
         do {
-            try checkUpdates()
-            print("Passed: public release versions, same-tag builds, private repositories and invalid responses")
+            try await checkUpdates()
+            print("Passed: public release versions, same-tag builds, anonymous requests and invalid responses")
             try await WorkspaceChecks.run()
             print("Passed: adaptive layout, source isolation, VPN and opt-in foreground time, switches and active days")
             try await NetworkProxyChecks.run()
@@ -80,7 +80,7 @@ final class AppStateTests: XCTestCase {
     @MainActor func testInsights() throws { try InsightChecks.run() }
     @MainActor func testRouteAdvisor() async throws { try await RouteChecks.run() }
     @MainActor func testSiteTiming() async throws { try await IPMeasurementChecks.timing() }
-    func testUpdates() throws { try checkUpdates() }
+    @MainActor func testUpdates() async throws { try await checkUpdates() }
     @MainActor func testWorkspace() async throws { try await WorkspaceChecks.run() }
     @MainActor func testNetworkProxy() async throws { try await NetworkProxyChecks.run() }
     @MainActor func testMenuReopen() throws { try UsageChecks.menuReopen() }

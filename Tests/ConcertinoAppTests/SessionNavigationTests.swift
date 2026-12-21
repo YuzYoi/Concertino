@@ -320,11 +320,8 @@ import SwiftUI
         store.openSettings(.layout)
         store.openProductPage(.licenses)
         let request = store.updateRequest
-        store.updateChannel = .stable
-        try expect(UpdateChannel.load(defaults, checkout: true) == .stable && store.updateRequest == request,
-                   "Channel selection persists without fetching, switching branches or starting an update")
-        store.updateChannel = .beta
-        try expect(UpdateChannel.load(defaults, checkout: false) == .beta, "Keep the chosen Beta channel")
+        defaults.set("beta", forKey: "appUpdateChannel")
+        try expect(store.updateRequest == request, "Legacy preferences must not initiate update requests")
         store.openProductPage(.updates)
         try expect(store.updateRequest == request + 1 && store.productPage == .updates,
                    "An explicit menu command starts exactly one check")

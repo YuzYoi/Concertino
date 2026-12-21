@@ -1,56 +1,125 @@
 import Foundation
+import Security
 
-enum UpdateChannel: String, CaseIterable, Sendable {
-    case stable, beta
-    var title: String { self == .stable ? "Stable" : "Beta" }
-    static let key = "appUpdateChannel"
-
-    static func load(_ defaults: UserDefaults, checkout: Bool = AppUpdate.isCheckout) -> Self {
-        defaults.string(forKey: key).flatMap(Self.init(rawValue:)) ?? (checkout ? .beta : .stable)
-    }
-}
-
-/// Only an explicit check reaches GitHub. The channel is a preference, not a Git checkout.
+/// The app menu checks the latest published release only on request.
 struct AppUpdate: Decodable, Equatable, Sendable {
-    enum Status: String, Decodable {
-        case current, ahead, available, noPublicRelease, rateLimited, needsLogin, failed
+    enum Status: String, Decodable, Error {
+        case current, ahead, available, noPublicRelease, rateLimited, failed
         case preparing, changed, signing, buildFailed, stopped
     }
     let status: Status
     var version: String?
     var commit: String?
 
-    static var isCheckout: Bool {
+    /// Only offer a source rebuild for an Apple Development signed checkout.
+    /// The installer separately verifies that the exact private key is available.
+    static let supportsLocalInstall: Bool = {
         let app = Bundle.main.bundleURL
         let build = app.deletingLastPathComponent()
-        return app.lastPathComponent == "Concertino.app" && build.lastPathComponent == "build" &&
-            FileManager.default.fileExists(atPath: build.deletingLastPathComponent().appendingPathComponent(".git").path)
+        guard app.lastPathComponent == "Concertino.app", build.lastPathComponent == "build",
+              FileManager.default.fileExists(atPath: build.deletingLastPathComponent().appendingPathComponent(".git").path)
+        else { return false }
+        var code: SecCode?, rule: SecRequirement?
+        let requirement = #"anchor apple generic and identifier "io.github.idealstarry.concertino" and certificate leaf[subject.CN] = "Apple Development:"*"#
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(requirement as CFString, [], &rule) == errSecSuccess, let rule
+        else { return false }
+        return SecCodeCheckValidity(code, [], rule) == errSecSuccess
+    }()
+
+    static func check() async -> Self {
+        guard let installed = AppRelease.current else { return Self(status: .failed) }
+        return await check(installed: installed)
     }
 
-    static func check(_ channel: UpdateChannel) async -> Self {
-        if channel == .stable, AppRelease.current?.publicUpdates == true {
-            switch await ReleaseCheck.checkApp() {
-            case .current: return Self(status: .current)
-            case .available(let version): return Self(status: .available, version: version)
-            case .noPublicRelease: return Self(status: .noPublicRelease)
-            case .rateLimited: return Self(status: .rateLimited)
-            case .failed: return Self(status: .failed)
+    private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    static func check(installed: AppRelease) async -> Self {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 8
+        config.timeoutIntervalForResource = 12
+        let session = URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        return await check(installed: installed) { request in
+            let (bytes, response) = try await session.bytes(for: request)
+            guard let http = response as? HTTPURLResponse else { throw Status.failed }
+            guard http.statusCode == 200 else { return (Data(), http) }
+            var data = Data()
+            for try await byte in bytes {
+                guard data.count < 1_048_576 else { throw Status.failed }
+                data.append(byte)
+            }
+            return (data, http)
+        }
+    }
+
+    static func check(installed: AppRelease,
+                      fetch: (URLRequest) async throws -> (Data, HTTPURLResponse)) async -> Self {
+        func read(_ path: String, format: String, latest: Bool = false) async throws -> Data {
+            try Task.checkCancellation()
+            guard let url = URL(string: path, relativeTo: ReleaseCheck.api)?.absoluteURL else { throw Status.failed }
+            var request = URLRequest(url: url)
+            request.setValue("Concertino", forHTTPHeaderField: "User-Agent")
+            request.setValue(format, forHTTPHeaderField: "Accept")
+            request.setValue("2026-03-10", forHTTPHeaderField: "X-GitHub-Api-Version")
+            let (data, response) = try await fetch(request)
+            guard response.url == url, data.count <= 1_048_576 else { throw Status.failed }
+            switch response.statusCode {
+            case 200: return data
+            case 404 where latest: throw Status.noPublicRelease
+            case 429: throw Status.rateLimited
+            case 403 where response.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0":
+                throw Status.rateLimited
+            default: throw Status.failed
             }
         }
-        return await execute(["check", channel.rawValue])
+
+        do {
+            let release = try await read("releases/latest", format: "application/vnd.github+json", latest: true)
+            guard let ref = ReleaseCheck.publishedTag(in: release) else { throw Status.failed }
+            // Read metadata at the resolved commit so the local installer can verify the exact same revision.
+            let revision = try await read("commits/" + ref, format: "application/vnd.github.sha")
+            let commit = String(decoding: revision, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard validCommit(commit) else { throw Status.failed }
+            let data = try await read("contents/Resources/Info.plist?ref=" + commit,
+                                      format: "application/vnd.github.raw+json")
+            guard let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                  info["CFBundleIdentifier"] as? String == "io.github.idealstarry.concertino",
+                  let remote = AppRelease(info: info),
+                  ReleaseCheck.components(ref) == remote.components else { throw Status.failed }
+
+            // A new build can replace the same version, but an older release can never be an upgrade.
+            let status: Status
+            if remote.components.lexicographicallyPrecedes(installed.components) {
+                status = .ahead
+            } else if remote.buildNumber > installed.buildNumber {
+                status = .available
+            } else if remote.components != installed.components {
+                throw Status.failed
+            } else {
+                status = remote.buildNumber == installed.buildNumber ? .current : .ahead
+            }
+            return Self(status: status, version: remote.version, commit: commit)
+        } catch let status as Status {
+            return Self(status: status)
+        } catch {
+            return Self(status: .failed)
+        }
     }
 
-    static func install(_ channel: UpdateChannel, commit: String) async -> Self {
-        guard isCheckout, validCommit(commit) else { return Self(status: .stopped) }
-        return await execute(["install", channel.rawValue, commit, String(ProcessInfo.processInfo.processIdentifier)])
-    }
-
-    static func validCommit(_ value: String) -> Bool {
-        value.utf8.count == 40 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
-    }
-
-    private static func execute(_ arguments: [String]) async -> Self {
-        let failed = Self(status: arguments.first == "check" ? .failed : .stopped)
+    static func install(commit: String) async -> Self {
+        guard supportsLocalInstall, validCommit(commit) else { return Self(status: .stopped) }
+        let arguments = ["install", commit, String(ProcessInfo.processInfo.processIdentifier)]
+        let failed = Self(status: .stopped)
         guard let script = AppResources.bundle.url(forResource: "AppUpdates", withExtension: "py", subdirectory: "Probe")
         else { return failed }
         // The helper has bounded fetches and returns one small status object, never credentials.
@@ -69,11 +138,17 @@ struct AppUpdate: Decodable, Equatable, Sendable {
                 command.waitUntilExit()
                 guard command.terminationStatus == 0, data.count <= 1024 else { return failed }
                 let reply = try JSONDecoder().decode(Self.self, from: data)
-                if reply.status == .available {
-                    guard let commit = reply.commit, validCommit(commit), reply.version != nil else { return failed }
+                switch reply.status {
+                case .changed, .buildFailed, .stopped, .signing, .rateLimited, .failed:
+                    return Self(status: reply.status)
+                default:
+                    return failed
                 }
-                return reply
             } catch { return failed }
         }.value
+    }
+
+    static func validCommit(_ value: String) -> Bool {
+        value.utf8.count == 40 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 }

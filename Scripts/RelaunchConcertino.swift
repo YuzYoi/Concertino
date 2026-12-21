@@ -89,6 +89,7 @@ struct RelaunchConcertino {
 
     @MainActor struct Package: Equatable {
         let build: Int
+        let version: [Int]
         let digest: String
         let info: Data
         let team: String?
@@ -115,10 +116,11 @@ struct RelaunchConcertino {
             let executable = url.appendingPathComponent("Contents/MacOS/Concertino")
             guard let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
                   info["CFBundleIdentifier"] as? String == bundleID, info["CFBundleExecutable"] as? String == "Concertino",
-                  let number = info["CFBundleVersion"] as? String, let build = Int(number),
+                  let release = AppRelease(info: info),
                   info["ConcertinoReleaseDate"] is Date else { throw ProxyFailure.invalid }
             _ = try LocalProxyHandoff.run("/usr/bin/codesign", ["--verify", "--strict", "--deep", url.path])
-            return Self(build: build, digest: MihomoFiles.digest(try Data(contentsOf: executable)), info: data,
+            return Self(build: release.buildNumber, version: release.components,
+                        digest: MihomoFiles.digest(try Data(contentsOf: executable)), info: data,
                         team: try signingTeam(url))
         }
     }
@@ -619,6 +621,7 @@ struct RelaunchConcertino {
         guard fd >= 0 else { throw ProxyFailure.save }
         defer { close(fd) }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0, ProxyBackground.consoleUser, next.build > before.build,
+              !next.version.lexicographicallyPrecedes(before.version),
               try next.info == Data(contentsOf: root.appendingPathComponent("Resources/Info.plist")),
               !fm.fileExists(atPath: files.pending.path), !fm.fileExists(atPath: files.resume.path),
               try !fm.contentsOfDirectory(atPath: files.root.path).contains(where: { $0.hasPrefix("tun-") }),
