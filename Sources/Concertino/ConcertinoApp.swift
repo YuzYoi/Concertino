@@ -153,7 +153,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         guard !lifecycle.isTerminating else { return }
         NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(togglePanel), object: nil)
         if libraryWindow == nil {
-            let size = DesignTokens.defaultWindowSize
+            let size = DesignTokens.initialWindowSize(in: NSScreen.main?.visibleFrame.size)
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                   backing: .buffered, defer: false)

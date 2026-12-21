@@ -111,6 +111,30 @@ import SwiftUI
         }
     }
 
+    private static func checkInitialWindowSize() throws {
+        let reference = NSSize(width: 963, height: 799)
+        let minimum = DesignTokens.minimumWindowSize
+        try expect(DesignTokens.initialWindowSize(in: nil) == reference,
+                   "Use the reference size when AppKit hasn't selected a display")
+        try expect(DesignTokens.initialWindowSize(in: NSSize(width: 1512, height: 949)) == reference,
+                   "Match the reference window on its original display")
+        for screen in [NSSize(width: 1280, height: 700), NSSize(width: 1512, height: 949),
+                       NSSize(width: 1920, height: 1060), NSSize(width: 1024, height: 1420)] {
+            let size = DesignTokens.initialWindowSize(in: screen)
+            try expect(size.width >= minimum.width && size.height >= minimum.height &&
+                       size.width <= screen.width && size.height <= screen.height,
+                       "Fit the first window within the visible screen")
+            try expect(abs(size.width - size.height * reference.width / reference.height) <= 0.5,
+                       "Keep the reference proportions on both portrait and landscape displays")
+        }
+        let large = DesignTokens.initialWindowSize(in: NSSize(width: 2560, height: 1440))
+        try expect(large.width > reference.width && large.height > reference.height,
+                   "The reference dimensions must not cap larger windows")
+        let short = DesignTokens.initialWindowSize(in: NSSize(width: 1024, height: 600))
+        try expect(short.width == minimum.width && short.height == 600,
+                   "On short screens prioritize the minimum width and keep the bottom edge reachable")
+    }
+
     private static func checkColumns() throws {
         let wide = DesignTokens.railExpandedWidth, narrow = DesignTokens.railCompactWidth
         for pixel: CGFloat in [0.5, 1] {
@@ -338,6 +362,7 @@ import SwiftUI
 
     static func run() throws {
         try checkQuitConfirmation()
+        try checkInitialWindowSize()
         try checkColumns()
         try checkMetadata()
         try checkReadingDuringUpdates()

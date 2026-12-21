@@ -2,8 +2,25 @@ import SwiftUI
 import ConcertinoCore
 
 enum DesignTokens {
-    static let defaultWindowSize = NSSize(width: 1080, height: 720)
+    static let defaultWindowSize = NSSize(width: 963, height: 799)
     static let minimumWindowSize = NSSize(width: 780, height: 560)
+
+    // Only the first window uses this aspect ratio. AppKit owns subsequent
+    // resizing and restores the user's saved frame without an aspect lock.
+    static func initialWindowSize(in available: NSSize?) -> NSSize {
+        let reference = defaultWindowSize
+        guard let available, available.width > 0, available.height > 0 else { return reference }
+        let aspect = reference.width / reference.height
+        // Allow 75 points per edge at the reference size, scaling the
+        // margins with the display in both portrait and landscape.
+        let margin: CGFloat = 75
+        let scale = min(available.width / (reference.width + 2 * margin),
+                        available.height / (reference.height + 2 * margin))
+        let targetHeight = max(reference.height * scale, minimumWindowSize.width / aspect)
+        let height = max(minimumWindowSize.height, min(available.height, targetHeight.rounded()))
+        let width = max(minimumWindowSize.width, min(available.width, (height * aspect).rounded()))
+        return NSSize(width: width, height: height)
+    }
 
     static let railExpandedWidth: CGFloat = 220
     static let railCompactWidth: CGFloat = 54
