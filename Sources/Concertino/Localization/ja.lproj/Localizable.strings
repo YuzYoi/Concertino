@@ -982,7 +982,7 @@
 "You have a newer build than the latest release." = "最新リリースより新しいビルドを使用しています。";
 "An update is available" = "アップデートがあります";
 "WhatsNew.ReleaseCheck.title" = "アップデートを毎日確認";
-"WhatsNew.ReleaseCheck.detail" = "新しいバージョンがあるとサイドバーのダウンロードボタンが紫色になります。毎日の確認は「設定」→「一般」でオフにできます。";
+"WhatsNew.ReleaseCheck.detail" = "毎日の確認がオンの場合、更新があるときだけサイドバーにダウンロードボタンを表示します。色は「合計アクティビティ」の設定に従います。";
 "Update paused" = "アップデートを一時停止しました";
 "Turn off TUN before updating. Your system proxy can stay on." = "更新前に TUN をオフにしてください。システムプロキシはオンのままでかまいません。";
 "Wait for the network operation to finish." = "ネットワーク操作が終わるまでお待ちください。";

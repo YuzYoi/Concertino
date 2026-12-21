@@ -1064,6 +1064,19 @@ enum UsageChecks {
         store.setProfileAccent(combined, for: .combinedActivity)
         try expect(store.combinedActivityColor == Color(profileRGB: 0x018673),
                    "The combined grid must immediately reflect a custom color")
+        for scheme in [ColorScheme.dark, .light] {
+            environment.colorScheme = scheme
+            for rgb in [0x000000, 0xFFFFFF, 0x018673, 0x6266CE, 0xFCE729] {
+                let tint = Color(profileRGB: rgb)
+                let badge = SidebarFooter.UpdateBadge(tint: tint) {}
+                let colors = badge.colors(in: environment)
+                let fill = colors.fill.resolve(in: environment)
+                let a = fill.chartLuminance, b = colors.ink.resolve(in: environment).chartLuminance
+                try expect(fill == tint.chartTint(in: environment).resolve(in: environment) &&
+                           (max(a, b) + 0.05) / (min(a, b) + 0.05) >= 3,
+                           "The update glyph must stay legible on the combined activity tint")
+            }
+        }
         combined.select(.pink)
         store.setProfileAccent(combined, for: .combinedActivity)
         let reopened = AppStore(defaults: defaults)

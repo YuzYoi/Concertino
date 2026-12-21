@@ -982,7 +982,7 @@
 "You have a newer build than the latest release." = "你安装的版本比最新正式版更新。";
 "An update is available" = "有可用更新";
 "WhatsNew.ReleaseCheck.title" = "每天检查更新";
-"WhatsNew.ReleaseCheck.detail" = "有新版时，侧栏的下载按钮会变紫。可在「设置 → 通用」中关闭每天检查。";
+"WhatsNew.ReleaseCheck.detail" = "开启「每天检查更新」后，侧栏只在发现新版时显示下载按钮，颜色跟随「合计活动」设置。";
 "Update paused" = "更新已暂停";
 "Turn off TUN before updating. Your system proxy can stay on." = "更新前请关闭 TUN，系统代理可以保持开启。";
 "Wait for the network operation to finish." = "请等待当前网络操作完成。";

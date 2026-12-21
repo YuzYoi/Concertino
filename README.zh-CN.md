@@ -214,7 +214,7 @@ open build/Concertino.app
 
 `main` 保留正式版，日常开发在 `alpha` 上进行。发布标签指向构建 DMG 时使用的源码。**关于** 和 **更新内容** 显示正式版本号，更新说明可以离线查看。
 
-Concertino 运行时默认每天检查一次 GitHub 上的[最新正式版](https://github.com/YuzYoi/Concertino/releases/latest)。有新版时，侧栏下载按钮会变紫。可以在 **设置 → 通用** 中关闭自动检查，或随时选择 **Concertino → 检查更新**。
+Concertino 运行时默认每天检查一次 GitHub 上的[最新正式版](https://github.com/YuzYoi/Concertino/releases/latest)。开启每日检查后，侧栏只在发现新版时显示下载按钮，颜色跟随「合计活动」设置。可以在 **设置 → 通用** 中关闭自动检查，或随时选择 **Concertino → 检查更新**。
 
 选择 **安装并重启** 后才会下载。Concertino 会先验证发布签名，再替换应用。如果新版启动失败，可以恢复旧版。若看到 **查看新版**，请下载最新版并拖入「应用程序」。Mihomo 在 **设置 → 网络** 中单独检查更新。
 

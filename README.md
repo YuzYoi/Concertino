@@ -210,7 +210,7 @@ The root Swift package builds the macOS app and the `ConcertinoCore` library. Ru
 
 `main` holds the latest release. Development happens on `alpha`. The release tag points to the source used to build the DMG. **About** and **What’s New** show the release version. The notes are available offline.
 
-Concertino checks the [latest release](https://github.com/YuzYoi/Concertino/releases/latest) once a day while it’s running. A purple download button in the sidebar means an update is available. Turn off daily checks in **Settings → General** or check anytime from **Concertino → Check for Updates**.
+Concertino checks the [latest release](https://github.com/YuzYoi/Concertino/releases/latest) once a day while it’s running. With daily checks on, the sidebar download button appears only when an update is available. It uses the **Combined activity** color. Turn off daily checks in **Settings → General** or check anytime from **Concertino → Check for Updates**.
 
 Choose **Install and Restart** to download the update. Concertino verifies the release signature before replacing the app and can restore the previous copy if startup fails. If you see **View release**, drag the latest copy to Applications. Check Mihomo separately in **Settings → Network**.
 

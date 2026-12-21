@@ -21,12 +21,13 @@ import SwiftUI
             }
         }
         let checks = checker()
-        try expect(checks.enabled && !checks.available && calls == 0, "Creating a store must not make a request")
+        try expect(checks.enabled && !checks.available && !checks.showsBadge && calls == 0,
+                   "Enabling daily checks alone should not put a button in the sidebar")
         let scheduled = checks.checkIfDue(now: start)
         try expect(scheduled != nil && checks.checkIfDue(now: start) == nil, "Coalesce launch and wake")
         let manual = await checks.check(now: start)
         let automatic = await scheduled?.value
-        try expect(automatic == manual && manual == response && calls == 1 && checks.available,
+        try expect(automatic == manual && manual == response && calls == 1 && checks.showsBadge,
                    "An overlapping manual check should share the scheduled request and badge")
         let relaunched = checker()
         try expect(relaunched.available && !checker(77).available &&
@@ -39,15 +40,26 @@ import SwiftUI
                    "A failed daily check must neither clear a known update nor retry every minute")
         relaunched.enabled = false
         let disabled = checker()
+        try expect(!relaunched.showsBadge && disabled.available && !disabled.showsBadge,
+                   "Disabling daily checks hides an existing badge immediately and after relaunch")
         let later = start.addingTimeInterval(2 * day)
         try expect(!disabled.enabled && disabled.checkIfDue(now: later) == nil, "Remember the opt-out after relaunch")
         response = AppUpdate(status: .current)
         let current = await disabled.check(now: later)
-        try expect(current == response && !checker().available && calls == 3,
+        try expect(current == response && !checker().available && !disabled.showsBadge && calls == 3,
                    "Allow manual checks while disabled and clear an obsolete badge")
         disabled.enabled = true
-        try expect(checker().enabled && disabled.checkIfDue(now: later) == nil,
+        try expect(checker().enabled && !disabled.showsBadge && disabled.checkIfDue(now: later) == nil,
                    "Re-enabling should not repeat a recent manual check")
+        response = AppUpdate(status: .available)
+        disabled.enabled = false
+        let upgrade = await disabled.check(now: later)
+        try expect(upgrade == response && disabled.available && !disabled.showsBadge,
+                   "A manual check cannot bring back the badge while daily checks are disabled")
+        disabled.enabled = true
+        try expect(disabled.showsBadge, "Restore the known update when daily checks are re-enabled")
+        response = AppUpdate(status: .current)
+        _ = await disabled.check(now: later)
         response = AppUpdate(status: .available)
         let cancelled = disabled.checkIfDue(now: later.addingTimeInterval(day))
         disabled.enabled = false
@@ -87,10 +99,11 @@ import SwiftUI
                        alert.window.defaultButtonCell === alert.buttons[1].cell &&
                        alert.window.initialFirstResponder === alert.buttons[1],
                        "Return and initial focus should favor Cancel in \(language)")
-            let expanded = NSHostingView(rootView: SidebarFooter(compact: false, updateAvailable: true,
-                checkForUpdates: {}, openSettings: {}).environment(\.appLanguage, language)).fittingSize
-            let compact = NSHostingView(rootView: SidebarFooter(compact: true, updateAvailable: true,
-                checkForUpdates: {}, openSettings: {}).environment(\.appLanguage, language)).fittingSize
+            let badge = SidebarFooter.UpdateBadge(tint: AppPalette.iris) {}
+            let expanded = NSHostingView(rootView: SidebarFooter(compact: false, update: badge,
+                openSettings: {}).environment(\.appLanguage, language)).fittingSize
+            let compact = NSHostingView(rootView: SidebarFooter(compact: true, update: badge,
+                openSettings: {}).environment(\.appLanguage, language)).fittingSize
             let button = DesignTokens.iconButtonSize
             try expect(expanded.width <= DesignTokens.railExpandedWidth && expanded.height <= 50 &&
                        compact.width == button && compact.height == 3 * button + 2 * 8 + 11,

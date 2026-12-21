@@ -335,11 +335,22 @@ private struct RailButton<Content: View>: View {
 }
 
 struct SidebarFooter: View {
+    struct UpdateBadge {
+        let tint: Color
+        let open: () -> Void
+
+        func colors(in environment: EnvironmentValues) -> (fill: Color, ink: Color) {
+            let fill = tint.chartTint(in: environment)
+            let brightness = fill.resolve(in: environment).chartLuminance
+            return (fill, brightness > 0.25 ? .black : .white)
+        }
+    }
+
     let compact: Bool
-    var updateAvailable = false
-    var checkForUpdates: (() -> Void)?
+    var update: UpdateBadge?
     let openSettings: () -> Void
     @Environment(\.appLanguage) private var lang
+    @Environment(\.self) private var environment
 
     private var downloadMark: some View {
         Path { path in
@@ -360,16 +371,14 @@ struct SidebarFooter: View {
     }
 
     @ViewBuilder private var updateButton: some View {
-        if let checkForUpdates {
-            let title = lang.text(updateAvailable ? "Update available" : "Check for Updates")
-            HeaderIconButton(action: checkForUpdates) {
-                if updateAvailable {
-                    downloadMark.foregroundStyle(.white)
-                        .frame(width: 24, height: 24)
-                        .background(Color(red: 0.49, green: 0.32, blue: 0.91), in: Circle())
-                } else {
-                    downloadMark
-                }
+        if let update {
+            let title = lang.text("Update available")
+            let colors = update.colors(in: environment)
+            HeaderIconButton(action: update.open) {
+                downloadMark.foregroundStyle(colors.ink)
+                    .frame(width: 24, height: 24)
+                    .background(colors.fill, in: Circle())
+                    .overlay(Circle().strokeBorder(.primary.opacity(0.12), lineWidth: environment.pixelLength))
             }
             .help(title)
             .accessibilityLabel(title)
@@ -416,9 +425,10 @@ struct SidebarFooter: View {
 
 extension SidebarFooter {
     init(compact: Bool, store: AppStore) {
-        self.init(compact: compact, updateAvailable: store.updateChecks.available,
-                  checkForUpdates: store.updateChecks.enabled ? { store.openProductPage(.updates) } : nil,
-                  openSettings: { store.openProductPage(.settings) })
+        let badge = store.updateChecks.showsBadge
+            ? UpdateBadge(tint: store.combinedActivityColor) { store.openProductPage(.updates) }
+            : nil
+        self.init(compact: compact, update: badge, openSettings: { store.openProductPage(.settings) })
     }
 }
 

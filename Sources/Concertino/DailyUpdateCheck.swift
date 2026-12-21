@@ -22,6 +22,8 @@ import Observation
         }
     }
     private(set) var available: Bool
+    // A manual check can report an update even when sidebar notifications are off.
+    var showsBadge: Bool { enabled && available }
 
     init(defaults: UserDefaults, build: Int? = AppRelease.current?.buildNumber,
          fetch: @escaping @MainActor () async -> AppUpdate = { await AppUpdate.check() }) {

@@ -982,7 +982,7 @@
 "You have a newer build than the latest release." = "You have a newer build than the latest release.";
 "An update is available" = "An update is available";
 "WhatsNew.ReleaseCheck.title" = "Daily update checks";
-"WhatsNew.ReleaseCheck.detail" = "The sidebar download button turns purple when an update is available. Turn off daily checks in Settings → General.";
+"WhatsNew.ReleaseCheck.detail" = "With daily checks on, the sidebar download button appears only when an update is available. It uses the Combined activity color.";
 "Update paused" = "Update paused";
 "Turn off TUN before updating. Your system proxy can stay on." = "Turn off TUN before updating. Your system proxy can stay on.";
 "Wait for the network operation to finish." = "Wait for the network operation to finish.";
