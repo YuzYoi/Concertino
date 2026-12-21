@@ -14,12 +14,22 @@
   <meta property="og:url" content="https://yuzyoi.github.io/Concertino/">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="assets/concertino.png">
-  <link rel="stylesheet" href="style.css?v=3">
-  <link rel="stylesheet" href="desktop.css?v=3">
-  <link rel="stylesheet" href="panels.css?v=2">
-  <script src="tour.js?v=2" defer></script>
-  <script src="panels.js?v=2" defer></script>
-  <script src="desktop.js?v=2" defer></script>
+  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="desktop.css?v=4">
+  <link rel="stylesheet" href="dialogs.css?v=4">
+  <link rel="stylesheet" href="overview.css?v=4">
+  <link rel="stylesheet" href="projects.css?v=4">
+  <link rel="stylesheet" href="panels.css?v=4">
+  <script src="tour.js?v=4" defer></script>
+  <script src="activity.js?v=4" defer></script>
+  <script src="project-samples.js?v=4" defer></script>
+  <script src="samples.js?v=4" defer></script>
+  <script src="overview.js?v=4" defer></script>
+  <script src="projects.js?v=4" defer></script>
+  <script src="panels.js?v=4" defer></script>
+  <script src="dialogs.js?v=4" defer></script>
+  <script src="preferences.js?v=4" defer></script>
+  <script src="desktop.js?v=4" defer></script>
 </head>
 <body>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -44,13 +54,27 @@
     <symbol id="gauge" viewBox="0 0 24 24"><path d="M3 20v-6m6 6V4m6 16V9m6 11V6"/></symbol>
     <symbol id="copy-icon" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M5 16H4a1 1 0 0 1-1-1V5a2 2 0 0 1 2-2h10a1 1 0 0 1 1 1v1"/></symbol>
     <symbol id="plus" viewBox="0 0 24 24"><path d="M4 12h16m-8-8v16"/></symbol>
+    <symbol id="prev" viewBox="0 0 24 24"><path d="M15.5 4 7.8 12l7.7 8"/></symbol>
+    <symbol id="next" viewBox="0 0 24 24"><path d="m8.5 4 7.7 8-7.7 8"/></symbol>
+    <symbol id="lens" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7.5"/><path d="m15.5 15.5 6 6M6.5 8.5h7m-7 3h4"/></symbol>
+    <symbol id="return" viewBox="0 0 24 24"><path d="M21 4v8a2 2 0 0 1-2 2H3m5-5-5 5 5 5"/></symbol>
+    <symbol id="power" viewBox="0 0 24 24"><path d="M12 2v10M6.4 5.1a9 9 0 1 0 11.2 0"/></symbol>
+    <symbol id="gear" viewBox="0 0 24 24"><path d="m10.5 2-1 2.7-1.7.7L5.2 4.3 3.4 6.4l1.2 2.5-.7 1.7-2.4.9v2.1l2.6.9.8 1.8-1 2.4 1.9 1.8 2.5-1.2 1.5.6.9 2.2h2.7l.9-2.3 1.6-.7 2.6 1 1.8-2-1.1-2.6.7-1.7 2.5-1V10l-2.7-.8-.6-1.5.8-2.6-2-1.7-2.4 1.2-1.6-.4L13 2Z"/><circle cx="12" cy="12" r="3.7"/></symbol>
+    <symbol id="tray" viewBox="0 0 24 24"><path d="M12 2.8v12M7 10l5 5 5-5M3.5 15v3.4a2.1 2.1 0 0 0 2.1 2.1h12.8a2.1 2.1 0 0 0 2.1-2.1V15"/></symbol>
+    <symbol id="monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M12 17v4m-5 0h10"/></symbol>
+    <symbol id="moon" viewBox="0 0 24 24"><path d="M21 14A9.3 9.3 0 0 1 10 3a9.2 9.2 0 1 0 11 11Z"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v2.4m0 16.2v2.4M1.5 12h2.4m16.2 0h2.4M4.6 4.6l1.7 1.7m11.4 11.4 1.7 1.7M4.6 19.4l1.7-1.7M17.7 6.3l1.7-1.7"/></symbol>
+    <symbol id="stack" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5-10-5ZM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+    <symbol id="dots" viewBox="0 0 24 24"><path stroke-width="3.5" d="M5 12h.01m7 0h.01m7 0h.01"/></symbol>
+    <symbol id="notes" viewBox="0 0 24 24"><rect x="4" y="2.5" width="16" height="19" rx="3"/><path d="M8 8h8m-8 4h8m-8 4h5"/></symbol>
+    <symbol id="calendar" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="17" rx="3"/><path d="M2 9h20M7 2v4m10-4v4M7 13h2m3 0h2m-7 4h2m3 0h2"/></symbol>
   </svg>
   <a class="skip" href="#main" data-zh="跳到正文" data-ja="本文へ移動">Skip to content</a>
   <header class="wrap masthead">
     <a href="./" class="brand" aria-label="Concertino"><img src="assets/score.png" width="34" height="34" alt="">Concertino</a>
     <nav aria-label="Main" data-zh-label="主导航" data-ja-label="メインナビゲーション">
       <a href="#product" data-zh="产品体验" data-ja="製品">Product</a>
-      <a href="#demo" data-zh="工作流" data-ja="ワークフロー" hidden>Workflow</a>
+      <a href="#features" data-zh="功能" data-ja="機能">Features</a>
       <a href="#faq" data-zh="常见问题" data-ja="よくある質問">FAQ</a>
     </nav>
     <div class="utilities">
@@ -76,9 +100,8 @@
   <main id="main">
     <section class="wrap intro" aria-labelledby="headline">
       <div>
-        <h1 id="headline"><span data-zh="让智能体" data-ja="AI エージェントと">Keep context </span><wbr><span data-zh="围绕项目协作" data-ja="進める開発">across agents</span></h1>
-        <p data-zh="在 Mac 上按项目搜索对话、记录决策，让智能体接手开发或独立复核。查看用量和额度，从周报追溯代码改动。" data-ja="プロジェクトごとに会話を探し、決定事項を記録。必要な情報を選んで、別のエージェントに開発やレビューを引き継げます。Mac 上で使用量を確認し、週報から元の会話やコードの変更に戻れます。">Find a decision in your project history and hand the right context to another agent for development or review. Track usage on your Mac and trace each week’s work back to conversations and code.</p>
-        <button class="text-action" data-jump="search" hidden><span data-zh="试试聚焦搜索" data-ja="チャット履歴を検索してみる">Try searching a conversation</span><svg><use href="#arrow"/></svg></button>
+        <h1 id="headline" data-zh="在 Mac 上管理 AI 编程会话" data-ja="Mac で AI コーディングの会話を管理">Your AI coding sessions on Mac</h1>
+        <p data-zh="Concertino 按项目整理不同智能体的对话。你可以搜索原文、保存决策，把任务交给另一位智能体复核，随时在菜单栏查看剩余额度。" data-ja="複数のエージェントとの会話をプロジェクトごとに整理。元の発言を検索し、決定事項を残して、別のエージェントにレビューを依頼できます。残りの利用枠はメニューバーで確認できます。">Concertino groups conversations by project. Find the original message, save a decision or ask another agent to review your work. Check your remaining limits in the menu bar.</p>
       </div>
       <div class="get">
         <a class="pill primary" href="https://github.com/YuzYoi/Concertino/releases/latest"><span data-zh="下载 Mac 版" data-ja="Mac 版をダウンロード">Download for Mac</span><svg><use href="#download"/></svg></a>
@@ -86,137 +109,79 @@
       </div>
     </section>
 
-    <figure id="product" class="wrap gallery">
-      <div class="picture interactive">
-        <noscript><img id="shot" src="assets/overview.webp" fetchpriority="high" alt="Concertino Overview with Codex and Antigravity usage, projects and handoffs on a Mac desktop" width="2560" height="1664"></noscript>
-        <section id="desktop" aria-label="Interactive Concertino window" data-zh-label="可交互的 Concertino 窗口" data-ja-label="操作できる Concertino ウインドウ" hidden>
-          <div class="workspace">
-            <div class="titlebar">
-              <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
-              <button id="fold" aria-label="Toggle sidebar" data-zh-label="切换侧边栏" data-ja-label="サイドバーの表示を切り替える" aria-controls="rail"><svg><use href="#sidebar"/></svg></button>
-              <span id="crumb" aria-live="polite"></span>
-              <button id="quick-search" aria-label="Search chat history" data-zh-label="聚焦搜索" data-ja-label="チャット履歴を検索"><svg><use href="#magnifier"/></svg></button>
-              <button id="restart" aria-label="Reset demo" data-zh-label="重置演示" data-ja-label="デモをリセット"><svg><use href="#refresh"/></svg></button>
-            </div>
-            <div class="window-view">
-              <nav id="rail" aria-label="Sidebar" data-zh-label="侧边栏" data-ja-label="サイドバー">
-                <div class="rail-brand"><img src="assets/score.png" alt="">Concertino</div>
-                <div class="title-search">
-                  <button id="scope" aria-controls="scope-menu" aria-expanded="false" aria-label="Search options" data-zh-label="搜索选项" data-ja-label="検索オプション"><svg><use href="#magnifier"/></svg><svg><use href="#down"/></svg></button>
-                  <input type="search" autocomplete="off" maxlength="100" id="title-query" aria-label="Search titles" data-zh-label="搜索标题" data-ja-label="タイトルを検索">
-                  <div id="scope-menu" hidden><button data-action="search" data-zh="聚焦搜索" data-ja="チャット履歴を検索">Search chat history</button></div>
-                </div>
-                <div id="rail-list"></div>
-                <button class="nav-item" data-action="settings"><svg><use href="#sliders"/></svg><span data-zh="设置" data-ja="設定">Settings</span></button>
-              </nav>
-              <div id="desk-view" tabindex="-1"></div>
-            </div>
+    <section id="product" class="wrap" aria-label="Explore Concertino" data-zh-label="体验 Concertino" data-ja-label="Concertino を試す">
+      <div id="demo">
+        <noscript><img src="screenshots/overview.webp" width="1152" height="752" alt="Concertino"></noscript>
+        <div id="desktop" role="region" aria-label="Concertino" hidden>
+          <div id="desk-bar"></div>
+          <div id="desk-body">
+            <aside id="desk-rail" aria-label="Sidebar" data-zh-label="侧边栏" data-ja-label="サイドバー"></aside>
+            <div id="desk-view" tabindex="-1"></div>
           </div>
-          <div class="veil" hidden>
-            <div class="popup" role="dialog" aria-modal="true" aria-label="Concertino">
-              <button id="dismiss" aria-label="Close" data-zh-label="关闭" data-ja-label="閉じる"><svg><use href="#cross"/></svg></button>
-              <div id="utilities-panel" hidden></div>
-            </div>
-          </div>
-        </section>
-      </div>
-      <figcaption>
-        <div class="scenes" role="group" aria-label="Explore Concertino" data-zh-label="体验 Concertino" data-ja-label="Concertino を試す" hidden>
-          <button data-scene="overview" aria-pressed="true" data-zh="总览" data-ja="概要">Overview</button>
-          <button data-scene="project" aria-pressed="false" data-zh="项目" data-ja="プロジェクト">Projects</button>
-          <button data-scene="search" aria-pressed="false" data-zh="聚焦搜索" data-ja="検索">Search</button>
-          <button data-scene="insights" aria-pressed="false" data-zh="洞察" data-ja="インサイト">Insights</button>
+          <div id="desk-shade" hidden></div>
+          <div id="desk-overlay" hidden></div>
+          <div id="desk-rest" hidden></div>
+          <div id="desk-status" role="status" aria-live="polite"></div>
         </div>
-        <button id="expand-shot" class="expand" aria-haspopup="dialog" hidden><svg><use href="#expand"/></svg><span data-zh="查看截图" data-ja="スクリーンショット">View screenshots</span></button>
-      </figcaption>
-    </figure>
-    <dialog id="viewer" aria-labelledby="viewer-title">
-      <div class="view-controls">
-        <p id="viewer-title" aria-live="polite"></p>
-        <button aria-label="Actual pixels" data-zh-label="原始尺寸" data-ja-label="実際のサイズ" id="zoom" aria-pressed="false">1:1</button>
-        <button aria-label="Previous screenshot" data-zh-label="上一张" data-ja-label="前の画像" id="prev"><svg class="back"><use href="#arrow"/></svg></button>
-        <button aria-label="Next screenshot" data-zh-label="下一张" data-ja-label="次の画像" id="next"><svg><use href="#arrow"/></svg></button>
-        <button aria-label="Close" data-zh-label="关闭" data-ja-label="閉じる" id="close" autofocus><svg><use href="#cross"/></svg></button>
-      </div>
-      <div class="viewport" tabindex="0"><img width="2560" height="1664" alt=""></div>
-    </dialog>
-
-    <section class="wrap demo" id="demo" aria-labelledby="demo-title" hidden>
-      <div class="stories">
-        <h2 id="demo-title" data-zh="接着上次的工作。" data-ja="前回の続きから。">Pick up the thread.</h2>
-        <p data-zh="Atlas 的离线地图下载到一半断网了。找回当时的讨论，请另一位助手复核。" data-ja="Atlas の地図をダウンロード中に通信が途切れました。以前の会話を探して、修正内容をもう一方のエージェントに確認してもらいましょう。">A map download in Atlas stopped halfway. Find the original discussion and ask a second agent to review the fix.</p>
-        <div class="steps" role="group" aria-label="Interactive examples" data-zh-label="交互示例" data-ja-label="操作例">
-          <button data-example="search" aria-pressed="true"><svg><use href="#magnifier"/></svg><span data-zh="找回一条消息" data-ja="メッセージを探す">Find a message</span><svg><use href="#arrow"/></svg></button>
-          <button data-example="handoff" aria-pressed="false"><svg><use href="#switch"/></svg><span data-zh="安排接力" data-ja="引き継ぎの準備">Plan a handoff</span><svg><use href="#arrow"/></svg></button>
-          <button data-example="quota" aria-pressed="false"><svg><use href="#gauge"/></svg><span data-zh="查看剩余额度" data-ja="残りの利用枠を確認">Check your limits</span><svg><use href="#arrow"/></svg></button>
-        </div>
-      </div>
-      <div class="stage">
-        <section class="sheet" data-part="search-panel">
-          <h3 data-part="search-title" data-zh="聚焦搜索" data-ja="チャット履歴を検索">Search chat history</h3>
-          <div class="field">
-            <svg><use href="#magnifier"/></svg>
-            <input data-part="query" type="search" autocomplete="off" value="offline" aria-label="Search example conversations" data-zh-label="搜索示例对话" data-ja-label="会話を検索" maxlength="100" spellcheck="false">
-          </div>
-          <div class="filters" role="group" aria-label="Filter messages" data-zh-label="筛选消息" data-ja-label="メッセージを絞り込む">
-            <button data-agent="all" aria-pressed="true" data-zh="全部" data-ja="すべて">All</button>
-            <button data-agent="Codex" aria-pressed="false">Codex</button>
-            <button data-agent="Antigravity" aria-pressed="false">Antigravity</button>
-          </div>
-          <p data-part="count" role="status"></p>
-          <div class="results" data-part="results"></div>
-        </section>
-        <section class="sheet" data-part="message-panel" hidden>
-          <button data-part="return" class="subtle"><svg class="back"><use href="#arrow"/></svg><span data-zh="搜索结果" data-ja="検索結果">Search results</span></button>
-          <h3 data-part="message-title"></h3>
-          <div data-part="excerpt"></div>
-          <button data-part="pass" class="pill primary"><span data-zh="安排接力" data-ja="引き継ぎの準備">Plan a handoff</span><svg><use href="#arrow"/></svg></button>
-        </section>
-        <section class="sheet" data-part="handoff-panel" hidden>
-          <h3 data-part="handoff-title" data-zh="安排接力" data-ja="引き継ぎの準備">Plan a handoff</h3>
-          <p class="source" data-part="source"></p>
-          <div class="segmented" role="group" aria-label="Task" data-zh-label="任务" data-ja-label="タスク">
-            <button data-task="continue" aria-pressed="false" data-zh="继续工作" data-ja="作業を継続">Continue</button>
-            <button data-task="review" aria-pressed="true" data-zh="独立复核" data-ja="独立レビュー">Review</button>
-            <button data-task="investigate" aria-pressed="false" data-zh="调查" data-ja="問題調査">Investigate</button>
-          </div>
-          <label class="task-label" data-zh="任务" data-ja="タスク">Task</label>
-          <input data-part="task" maxlength="160" type="text" autocomplete="off">
-          <div data-part="notes" hidden></div>
-          <h4 data-zh="草稿预览" data-ja="下書きのプレビュー">Draft preview</h4>
-          <div data-part="draft" tabindex="0"></div>
-          <div class="copy-line">
-            <span data-part="feedback" role="status"></span>
-            <button class="pill" data-part="copy"><svg><use href="#copy-icon"/></svg><span data-zh="复制草稿" data-ja="下書きをコピー">Copy draft</span></button>
-          </div>
-        </section>
-        <section class="sheet" data-part="quota-panel" hidden>
-          <h3 data-part="quota-title" data-zh="菜单栏用量" data-ja="残りの利用枠">Menu bar usage</h3>
-          <p class="source" data-zh="百分比表示剩余额度，右侧是距离重置的时间。选择助手查看本地 token 用量。" data-ja="エージェントを選ぶと、残りの利用枠とリセットまでの時間、Mac 上のトークン数がわかります。">See quota left and time to reset. Choose an agent to see local token usage.</p>
-          <div data-part="agents"></div>
-          <div data-part="usage" aria-live="polite"></div>
-        </section>
-        <button class="demo-reset" data-zh="重置演示" data-ja="デモをリセット">Reset demo</button>
       </div>
     </section>
 
-    <div class="wrap features">
+    <section id="features" class="wrap features" aria-label="Features" data-zh-label="功能" data-ja-label="機能">
       <article>
-        <h2 data-zh="项目记忆" data-ja="プロジェクトメモ">Project memory</h2>
-        <p data-zh="把一次讨论中的决定、解决办法或下一步存进项目记忆。每条笔记都能回到原文，交给另一位助手时由你选择带上哪些。" data-ja="決定事項や解決策、次にやることを会話からプロジェクトメモに保存。元の発言に戻ったり、引き継ぐメモを選んだりできます。">Save a decision, a fix or a next step from a message. Each project note links back to the original conversation. Choose which notes travel with a handoff.</p>
-        <button class="text-action" data-jump="project" hidden><span data-zh="记住一条决策" data-ja="決定事項を保存する">Save a decision</span><svg><use href="#arrow"/></svg></button>
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/search-dark.png">
+          <img loading="lazy" decoding="async" width="800" height="500" src="assets/features/en/search.png"
+            alt="Search results for offline maps" data-zh-alt="聚焦搜索中与离线地图相关的消息" data-ja-alt="オフライン地図の検索結果">
+        </picture>
+        <h2 data-zh="聚焦搜索" data-ja="会話を検索">Search conversations</h2>
+        <p data-zh="用标题找项目，或在所有会话中搜索一句话、一个文件路径。点开结果，直接回到原文。" data-ja="タイトルでプロジェクトを探したり、言葉やファイルパスで会話を検索したりして、該当する発言を開けます。">Search across projects by title, a line of text or a file path. Open a match at the exact message in the conversation.</p>
       </article>
       <article>
-        <h2 data-zh="可追溯的周报" data-ja="会話に戻れる週報">Weekly review</h2>
-        <p data-zh="按项目回顾已完成的工作。点开一条成果，查看最初的提问、回复和独立复核，也可以关联你确认过的 Git 提交。" data-ja="プロジェクトごとに成果を振り返り、元の質問や回答、独立レビューまでたどれます。変更を確認した Git コミットも紐付けられます。">Review completed work by project. Follow an outcome back to the question, reply or independent review. Link a Git commit after checking its changes.</p>
-        <button class="text-action" data-jump="weekly" hidden><span data-zh="打开周报" data-ja="週報を開く">Open the weekly review</span><svg><use href="#arrow"/></svg></button>
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/memory-dark.png">
+          <img loading="lazy" decoding="async" width="848" height="530" src="assets/features/en/memory.png"
+            alt="Decisions, fixes and next steps in Atlas" data-zh-alt="Atlas 的决定、已解决事项和待办" data-ja-alt="Atlas の決定事項、解決済みの課題、次の作業">
+        </picture>
+        <h2 data-zh="项目记忆" data-ja="プロジェクトのメモ">Project memory</h2>
+        <p data-zh="把讨论中的决定、解决办法和下一步存到项目里。每条笔记都保留出处，方便日后查证。" data-ja="決定事項、解決策、次の作業を会話からメモに保存。元の発言をたどって、後から理由を確認できます。">Save decisions, fixes and next steps from a message. Each note keeps a link to the conversation that explains why.</p>
       </article>
       <article>
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/handoff-dark.png">
+          <img loading="lazy" decoding="async" width="1056" height="660" src="assets/features/en/handoff.png"
+            alt="A review draft with one project note" data-zh-alt="带有一条项目笔记的独立复核草稿" data-ja-alt="メモを添えたレビュー依頼の下書き">
+        </picture>
+        <h2 data-zh="跨智能体接力" data-ja="エージェント間の引き継ぎ">Agent handoffs</h2>
+        <p data-zh="关联同一项目的会话，选好要带上的笔记，预览接力草稿，再请另一位智能体独立复核。" data-ja="同じプロジェクトの会話を関連付け、共有するメモを選択。下書きを確認して別のエージェントにレビューを依頼できます。">Link sessions in a project. Pick the notes to share and preview the draft before asking another agent for an independent review.</p>
+      </article>
+      <article>
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/usage-dark.png">
+          <img loading="lazy" decoding="async" width="800" height="500" src="assets/features/en/usage.png"
+            alt="Codex quota windows and seven days of token usage" data-zh-alt="Codex 的剩余额度和七天用量" data-ja-alt="Codex の利用枠と過去7日間の使用量">
+        </picture>
         <h2 data-zh="用量与额度" data-ja="使用量と利用枠">Usage and limits</h2>
-        <p data-zh="按项目、会话或模型查看本地记录的 token。菜单栏显示账号剩余额度，洞察单独统计你选择记录的应用使用时间。" data-ja="トークン数はプロジェクト、セッション、モデル別に集計。残りの利用枠はメニューバーで、選んだアプリの利用時間はインサイトで確認できます。">Explore locally recorded tokens by project, session or model. The menu bar shows account quotas. Insights tracks foreground time for the apps you choose.</p>
-        <button class="text-action" data-jump="quota" hidden><span data-zh="打开菜单栏用量" data-ja="メニューバーの使用量を見る">Open menu bar usage</span><svg><use href="#arrow"/></svg></button>
+        <p data-zh="从菜单栏查看剩余额度和重置时间。按项目或模型比较 token 用量与估算的 API 费用。" data-ja="メニューバーで残りの利用枠とリセット時刻を確認。プロジェクトやモデル別にトークン数や API 換算額を比較できます。">Check remaining limits and reset times in the menu bar. Compare token usage and estimated API costs by project or model.</p>
       </article>
-    </div>
+      <article>
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/weekly-dark.png">
+          <img loading="lazy" decoding="async" width="960" height="600" src="assets/features/en/weekly.png"
+            alt="Weekly report for the Atlas project" data-zh-alt="按项目归纳的 Atlas 本周成果" data-ja-alt="Atlas の今週の成果">
+        </picture>
+        <h2 data-zh="每周回顾" data-ja="週報">Weekly review</h2>
+        <p data-zh="按项目回顾一周的成果。从周报里的任一条目，查看当时的提问、回复、复核和关联的 Git 提交。" data-ja="一週間の成果をプロジェクトごとに確認。週報の項目から元のやり取り、レビュー、関連付けた Git コミットを開けます。">Review the week by project. Follow an outcome back to the original question, a review or a Git commit you linked.</p>
+      </article>
+      <article>
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/network-dark.png">
+          <img loading="lazy" decoding="async" width="832" height="520" src="assets/features/en/network.png"
+            alt="Latency while idle, downloading and uploading" data-zh-alt="空闲、下载和上传时的延迟对比" data-ja-alt="アイドル時と送受信中の応答時間の比較">
+        </picture>
+        <h2 data-zh="网络诊断" data-ja="ネットワーク診断">Network diagnostics</h2>
+        <p data-zh="查看应用连接走的线路，比较空闲、下载和上传时的延迟。需要代理时再单独安装 Mihomo。" data-ja="アプリごとの通信経路を確認し、ダウンロード中やアップロード中の遅延を比較。プロキシが必要な場合だけ Mihomo を追加できます。">See which apps use each route and compare latency during downloads and uploads. Install Mihomo separately if you need a proxy.</p>
+      </article>
+    </section>
 
     <section class="wrap faq" id="faq" aria-labelledby="faq-title">
       <h2 id="faq-title" data-zh="常见问题" data-ja="よくある質問">Before you install</h2>
@@ -239,7 +204,7 @@
         </details>
         <details>
           <summary><span data-zh="如何更新？" data-ja="アップデートの方法は？">How do I update?</span><svg><use href="#plus"/></svg></summary>
-          <p><span data-zh="Concertino 默认每天检查一次更新。侧栏下载按钮变紫时，点开并选择「安装并重启」。在「设置 → 通用」里可以关闭自动检查，也可以随时下载" data-ja="Concertino は毎日アップデートを確認します。サイドバーのダウンロードボタンが紫色になったら、クリックして「インストールして再起動」を選びます。自動確認は「設定」→「一般」でオフにできます。GitHub からも">Concertino checks daily. When the download button in the sidebar turns purple, click it and choose Install and Restart. You can turn off daily checks in Settings → General or download the</span> <a href="https://github.com/YuzYoi/Concertino/releases/latest" data-zh="最新正式版" data-ja="最新の正式版">latest release</a><span data-zh="。" data-ja="をダウンロードできます。"> from GitHub.</span></p>
+          <p><span data-zh="Concertino 默认每天检查一次更新。发现新版时，侧栏才会出现下载按钮。点开后选择「安装并重启」。在「设置 → 通用」里可以关闭自动检查，也可以随时下载" data-ja="Concertino は毎日アップデートを確認します。サイドバーにダウンロードボタンが表示されたら、クリックして「インストールして再起動」を選びます。自動確認は「設定」→「一般」でオフにできます。GitHub からも">Concertino checks daily. When an update is available, a download button appears in the sidebar. Click it and choose Install and Restart. You can turn off daily checks in Settings → General or download the</span> <a href="https://github.com/YuzYoi/Concertino/releases/latest" data-zh="最新正式版" data-ja="最新の正式版">latest release</a><span data-zh="。" data-ja="をダウンロードできます。"> from GitHub.</span></p>
         </details>
       </div>
     </section>

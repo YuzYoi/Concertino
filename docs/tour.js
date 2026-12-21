@@ -8,10 +8,17 @@ const locale = ['zh', 'ja', 'en'].includes(requested) ? requested : (['zh', 'ja'
 const tr = (en, cn, ja) => ({ en, zh: cn, ja })[locale]
 
 document.documentElement.lang = tr('en', 'zh-Hans', 'ja')
-document.title = tr('Concertino — A native Mac workspace for AI agents', 'Concertino — 让智能体围绕项目协作', 'Concertino — AI エージェントと進める開発')
+document.title = tr('Concertino — A native Mac workspace for AI agents', 'Concertino — 在 Mac 上管理 AI 编程会话', 'Concertino — Mac で AI コーディングの会話を管理')
 if (locale !== 'en') {
   all('[data-' + locale + ']').forEach(el => { el.textContent = el.dataset[locale] })
   all('[data-' + locale + '-label]').forEach(el => el.setAttribute('aria-label', el.dataset[locale + 'Label']))
+  for (const shot of all('.features picture')) {
+    const image = shot.querySelector('img')
+    const dark = shot.querySelector('source')
+    image.alt = image.dataset[locale + 'Alt']
+    dark.srcset = dark.srcset.replace('/en/', '/' + locale + '/')
+    image.src = image.getAttribute('src').replace('/en/', '/' + locale + '/')
+  }
   $('meta[name=description]').content = $('.intro p').textContent
   $('.guide').href = 'https://github.com/YuzYoi/Concertino/blob/main/README.' + tr('en', 'zh-CN', 'ja') + '.md'
 }
@@ -45,53 +52,6 @@ function symbol(agent) {
   img.alt = ''
   return img
 }
-
-function press(key, value, root = document) {
-  root.querySelectorAll('[data-' + key + ']').forEach(el => {
-    el.setAttribute('aria-pressed', String(el.dataset[key] === value))
-  })
-}
-
-// Native captures are available separately from the interactive window.
-const scenes = all('[data-scene]')
-let current = 0
-const viewer = $('#viewer')
-const viewport = $('#viewer .viewport')
-function setZoom(on, x = .5, y = .5) {
-  viewer.classList.toggle('zoomed', on)
-  $('#zoom').setAttribute('aria-pressed', String(on))
-  viewport.scrollLeft = on ? x * viewport.scrollWidth - viewport.clientWidth / 2 : 0
-  viewport.scrollTop = on ? y * viewport.scrollHeight - viewport.clientHeight / 2 : 0
-}
-$('#zoom').addEventListener('click', () => setZoom(!viewer.classList.contains('zoomed')))
-$('#viewer img').addEventListener('click', event => {
-  const rect = event.currentTarget.getBoundingClientRect()
-  setZoom(!viewer.classList.contains('zoomed'), (event.clientX - rect.left) / rect.width, (event.clientY - rect.top) / rect.height)
-})
-function showScene(index) {
-  setZoom(false)
-  current = (index + scenes.length) % scenes.length
-  const button = scenes[current]
-  $('#viewer-title').textContent = button.textContent + '  ·  ' + (current + 1) + ' / ' + scenes.length
-  $('#viewer img').src = 'assets/' + button.dataset.scene + '.webp'
-  $('#viewer img').alt = 'Concertino — ' + button.textContent
-}
-$('#expand-shot').hidden = false
-$('#expand-shot').addEventListener('click', () => {
-  showScene(Math.max(0, scenes.findIndex(s => s.getAttribute('aria-pressed') === 'true')))
-  if (viewer.showModal) viewer.showModal()
-  else window.location.assign($('#viewer img').src)
-})
-$('#close').addEventListener('click', () => viewer.close())
-$('#next').addEventListener('click', () => showScene(current + 1))
-$('#prev').addEventListener('click', () => showScene(current - 1))
-viewer.addEventListener('keydown', event => {
-  if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
-  if (viewer.classList.contains('zoomed') && event.target === viewport) return
-  event.preventDefault()
-  showScene(current + (event.key === 'ArrowRight' ? 1 : -1))
-})
-viewer.addEventListener('click', event => { if (event.target === viewer) viewer.close() })
 
 const chats = [
   {
@@ -156,8 +116,8 @@ const chats = [
   }
 ]
 const quotas = [
-  { agent: 'Codex', remaining: [82, 64], reset: ['1h 32m', '4d 8h'], bars: [34, 49, 70, 98, 43, 76, 40], amount: '815K', week: '8.2M' },
-  { agent: 'Antigravity', remaining: [73, 57], reset: ['4h 36m', '2d 7h'], bars: [51, 30, 98, 52, 69, 32, 45], amount: '536K', week: '4.7M' }
+  { agent: 'Codex', remaining: [82, 64], reset: ['1h 32m', '4d 8h'] },
+  { agent: 'Antigravity', remaining: [73, 57], reset: ['4h 36m', '2d 7h'] }
 ]
 
 function sparkline(data) {
@@ -171,232 +131,25 @@ function sparkline(data) {
   return spark
 }
 
-// Construct text nodes rather than treating the visitor's query as HTML or a regular expression.
-function highlight(text, term) {
+// Search terms are plain text, including punctuation in filenames.
+function highlight(text, query) {
   const output = document.createDocumentFragment()
-  const index = term ? text.toLowerCase().indexOf(term) : -1
-  if (index < 0) output.append(text)
-  else output.append(text.slice(0, index), node('mark', text.slice(index, index + term.length)), text.slice(index + term.length))
+  const lower = text.toLowerCase()
+  const terms = [...new Set(query.toLowerCase().split(/\s+/).filter(Boolean))]
+  let start = 0
+  while (start < text.length) {
+    let at = -1, length = 0
+    for (const term of terms) {
+      const i = lower.indexOf(term, start)
+      if (i !== -1 && (at < 0 || i < at || (i === at && term.length > length))) {
+        at = i
+        length = term.length
+      }
+    }
+    if (at < 0) break
+    output.append(text.slice(start, at), node('mark', text.slice(at, at + length)))
+    start = at + length
+  }
+  output.append(text.slice(start))
   return output
 }
-
-// A shared set of panels. The desktop and workflow keep independent inputs and selections.
-function createTour(root, prefix, onChange, projectNotes = []) {
-  const part = name => root.querySelector('[data-part="' + name + '"]')
-  const pressHere = (key, value) => press(key, value, root)
-  for (const section of root.querySelectorAll('.sheet')) {
-    const title = section.querySelector('h3')
-    title.id = prefix + title.dataset.part
-    section.setAttribute('aria-labelledby', title.id)
-  }
-  part('task').id = prefix + 'task'
-  root.querySelector('label').htmlFor = part('task').id
-  let agent = 'all'
-  let selected = chats[0]
-  let mode = 'review'
-  const query = part('query')
-  const task = part('task')
-  const results = part('results')
-  const preview = part('draft')
-  const feedback = part('feedback')
-  const choices = part('notes')
-
-  function showExample(which) {
-    const panel = part(which + '-panel')
-    for (const section of root.querySelectorAll('.sheet')) section.hidden = section !== panel
-    root.dataset.view = which
-    onChange(which === 'message' ? 'search' : which)
-  }
-
-  function setTask(chat) {
-    selected = chat
-    task.value = chat.task
-    choices.replaceChildren()
-    for (const note of projectNotes) {
-      // The source reply is already part of the draft.
-      if (note === chat || note.project !== chat.project) continue
-      const line = node('label')
-      const check = node('input')
-      check.type = 'checkbox'
-      check.value = note.reply
-      check.addEventListener('change', updateDraft)
-      line.append(check, node('span', tr('Include note · ', '附上笔记 · ', 'メモを添付 · ') + note.title))
-      choices.append(line)
-    }
-    choices.hidden = !choices.childElementCount
-    updateDraft()
-  }
-
-  function showMessage(chat, term) {
-    part('message-title').textContent = chat.title
-    const question = node('p', '', 'question')
-    question.append(highlight(chat.question, term))
-    const byline = node('p', '', 'byline')
-    byline.append(symbol(chat.agent), chat.agent + ' · ' + chat.project)
-    const excerpt = part('excerpt')
-    excerpt.replaceChildren(question, byline, highlight(chat.reply, term))
-    excerpt.scrollTop = 0
-    setTask(chat)
-    showExample('message')
-    part('return').focus({ preventScroll: true })
-  }
-
-  let lastResult
-  function search() {
-    const term = query.value.trim().toLowerCase()
-    lastResult = null
-    const matches = chats.filter(chat =>
-      (agent === 'all' || agent === chat.agent) &&
-      [chat.question, chat.reply].some(t => t.toLowerCase().includes(term))
-    )
-    part('count').textContent = tr(matches.length === 1 ? '1 match' : matches.length + ' matches', matches.length + ' 条匹配', matches.length + '件の一致')
-    results.replaceChildren()
-    results.scrollTop = 0
-    if (!matches.length) {
-      results.append(node('p', tr('Try “offline”, “train” or “.swift”.', '试试「离线」「列车」或「.swift」。', '「オフライン」「電車」「.swift」を試してください。'), 'empty'))
-    }
-    for (const chat of matches) {
-      const button = node('button')
-      const title = node('strong', chat.title)
-      title.append(node('small', chat.agent + ' · ' + chat.project))
-      const snippet = node('span', '', 'snippet')
-      const text = chat.question.toLowerCase().includes(term) ? chat.question : chat.reply
-      const position = text.toLowerCase().indexOf(term)
-      const start = Math.max(0, position - (locale === 'en' ? 26 : 10))
-      snippet.append(highlight(start ? '…' + text.slice(start) : text, term))
-      button.append(symbol(chat.agent), title, snippet)
-      button.addEventListener('click', () => {
-        lastResult = button
-        showMessage(chat, term)
-      })
-      results.append(button)
-    }
-  }
-  query.addEventListener('input', search)
-  query.addEventListener('keydown', event => {
-    if (event.isComposing || event.key !== 'Enter') return
-    // Opening the result focuses its Back button. Don't activate it with the same Return.
-    event.preventDefault()
-    results.querySelector('button')?.click()
-  })
-  root.querySelectorAll('[data-agent]').forEach(button => button.addEventListener('click', () => {
-    agent = button.dataset.agent
-    pressHere('agent', agent)
-    search()
-  }))
-  part('return').addEventListener('click', () => {
-    showExample('search')
-    lastResult?.focus({ preventScroll: true })
-  })
-  part('pass').addEventListener('click', () => {
-    showExample('handoff')
-    root.querySelector('[data-task][aria-pressed="true"]').focus({ preventScroll: true })
-  })
-
-  function updateDraft() {
-    const other = selected.agent === 'Codex' ? 'Antigravity' : 'Codex'
-    const intent = {
-      continue: tr('Continue this conversation in ' + selected.agent + '.', '在 ' + selected.agent + ' 的当前对话中继续。', selected.agent + ' の現在の会話で作業を続けてください。'),
-      review: tr('Ask ' + other + ' for an independent, read-only review in a new chat.', '请 ' + other + ' 开启新对话，独立进行只读复核。', other + ' の新しいチャットで、変更を加えずに独立レビューを依頼してください。'),
-      investigate: tr('Ask ' + other + ' to investigate in a new chat and report what it finds.', '请 ' + other + ' 开启新对话，调查原因并报告发现。', other + ' の新しいチャットで、原因の調査と結果の報告を依頼してください。')
-    }
-    part('source').textContent = selected.agent + ' · ' + selected.project + ' / ' + selected.title
-    const extra = Array.from(choices.querySelectorAll(':checked'), check => check.value)
-    preview.textContent = [intent[mode], selected.project + ' — ' + selected.reply, ...extra, task.value.trim()].join('\n')
-    preview.scrollTop = 0
-    feedback.textContent = ''
-    part('copy').disabled = !task.value.trim()
-  }
-  task.addEventListener('input', updateDraft)
-  root.querySelectorAll('[data-task]').forEach(button => button.addEventListener('click', () => {
-    mode = button.dataset.task
-    pressHere('task', mode)
-    updateDraft()
-  }))
-  part('copy').addEventListener('click', async () => {
-    const draft = preview.textContent
-    try {
-      await navigator.clipboard.writeText(draft)
-      if (draft === preview.textContent) feedback.textContent = tr('Copied to clipboard.', '已复制到剪贴板。', 'コピーしました。')
-    } catch {
-      const range = document.createRange()
-      range.selectNodeContents(preview)
-      const selection = window.getSelection()
-      selection.removeAllRanges()
-      selection.addRange(range)
-      feedback.textContent = tr('Selected. Copy with ⌘C or Ctrl+C.', '已选中。按 ⌘C 或 Ctrl+C 复制。', '選択しました。⌘C または Ctrl+C でコピーしてください。')
-    }
-  })
-
-  function showUsage(data) {
-    pressHere('usage', data.agent)
-    const label = node('div')
-    label.append(node('p', data.agent + tr(' · Tokens today', ' · 今日 token', ' · 今日のトークン数')), node('b', data.amount))
-    const spark = sparkline(data)
-    const chart = node('div')
-    chart.append(spark, node('p', tr('Last 7 days', '最近 7 天', '過去7日間') + ' · ' + data.week))
-    part('usage').replaceChildren(label, chart)
-  }
-  for (const data of quotas) {
-    const button = node('button')
-    button.dataset.usage = data.agent
-    const name = node('span', '', 'agent-name')
-    name.append(symbol(data.agent), data.agent)
-    button.append(name)
-    data.remaining.forEach((amount, i) => {
-      const line = node('span', '', 'meter-line')
-      const track = node('i', '', 'track')
-      const fill = node('i')
-      fill.style.width = amount + '%'
-      track.append(fill)
-      const duration = i === 0 ? tr('5h', '5时', '5時間') : tr('7d', '7天', '7日')
-      const resetTime = data.reset[i].replace('d', tr('d', '天', '日')).replace('h', tr('h', '时', '時間')).replace('m', tr('m', '分', '分')).replace(' ', tr(' ', '', ''))
-      line.append(node('span', duration), track, node('strong', amount + '%'), node('span', resetTime))
-      button.append(line)
-    })
-    button.addEventListener('click', () => showUsage(data))
-    part('agents').append(button)
-  }
-
-  function reset() {
-    selected = chats[0]
-    query.value = tr('offline', '离线', 'オフライン')
-    agent = 'all'
-    mode = 'review'
-    pressHere('agent', agent)
-    pressHere('task', mode)
-    showUsage(quotas[0])
-    search()
-    setTask(selected)
-    showExample('search')
-  }
-
-  reset()
-  root.querySelector('.demo-reset')?.addEventListener('click', reset)
-  return {
-    reset,
-    open(which, item) {
-      if (which === 'quota') showUsage(item || quotas[0])
-      if (which === 'handoff' && item) setTask(item)
-      if (which === 'search' && item !== undefined) {
-        query.value = item
-        agent = 'all'
-        pressHere('agent', agent)
-        search()
-      }
-      showExample(which)
-      if (which === 'search') {
-        query.focus({ preventScroll: true })
-        query.select()
-      }
-    }
-  }
-}
-
-const desktopPanels = $('.stage').cloneNode(true)
-desktopPanels.querySelector('.demo-reset').remove()
-const workflow = createTour($('#demo .stage'), 'workflow-', view => press('example', view))
-all('[data-example]').forEach(button => button.addEventListener('click', () => workflow.open(button.dataset.example)))
-$('#demo').hidden = false
-$('a[href="#demo"]').hidden = false
-if (location.hash === '#demo') $('#demo').scrollIntoView({ behavior: 'instant' })

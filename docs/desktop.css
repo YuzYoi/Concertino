@@ -1,254 +1,177 @@
-/* Use only the outer strips of the native capture for the wallpaper.
-   Its centre is empty. The entire workspace is laid out by the browser. */
-.picture.interactive {
-  width: 100%; aspect-ratio: 100 / 69.5; min-height: 770px;
-  container-type: inline-size;
-  background: linear-gradient(150deg,#dbc1b0,#8ba1bb 60%,#243b59);
-}
-.picture.interactive::before {
-  content: ""; position: absolute; inset: 0; pointer-events: none;
-  border-image: url("assets/overview.webp") 80 128 / 4.9% 5.1% stretch;
-}
+/* The app has its own appearance preference, independent of the page. */
 #desktop {
-  position: absolute; inset: 4.8% 5%; overflow: hidden; border-radius: 1.4cqw;
-  background: var(--sheet); color: var(--ui-ink);
-  box-shadow: 0 0 0 1px #14141426, 0 1cqw 2.2cqw #0002, 0 2px 6px #0001;
-  font-size: clamp(12px, 1.074cqw, 14px); line-height: 1.34; letter-spacing: -.01em;
-  --rail: 17.2cqw; --gap: 1.05em; --edge: #16182024;
+  --full-rail: 220px;
+  --rail: var(--full-rail);
+  --sheet: #fff;
+  --ui-ink: #262626;
+  --ui-dim: #808080;
+  --ui-rule: rgb(0 0 0 / 6%);
+  --ui: rgb(0 0 0 / 5%);
+  --ui-selected: rgb(0 0 0 / 7.2%);
+  --edge: rgb(0 0 0 / 14%);
+  --hit: #ffe7a6;
+  --toggle: #0a83ff;
+  --mark: none;
+  --transition: 210ms cubic-bezier(.42,0,.58,1);
+  --selected: white;
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-rows: 40px minmax(0,1fr);
+  width: 100%;
+  height: clamp(640px, min(76vw, 84svh), 800px);
+  overflow: hidden;
+  outline: 1px solid rgb(0 0 0 / 10%);
+  border-radius: 17px;
+  color-scheme: light;
+  background: var(--sheet);
+  color: var(--ui-ink);
+  box-shadow: 0 2px 5px #0000000c, 0 12px 36px #25201a11;
+  font: 400 13px/1.34 var(--sans);
+  letter-spacing: 0;
+  container: desktop / inline-size;
+  text-align: left;
 }
-.workspace { height: 100%; display: grid; grid-template-rows: 3.18em minmax(0,1fr) }
-.titlebar, .lights, .window-view, .rail-brand, .title-search, .nav-item,
-.desk-title, .desk-meta, .desk-line, .desk-link, .desk-amount, .chart-ranges, .reading-actions {
-  display: flex; align-items: center;
+#desktop[data-theme=dark] {
+  color-scheme: dark;
+  --sheet: #212121;
+  --ui-ink: #f4f4f4;
+  --ui-dim: #aaa;
+  --ui-rule: rgb(255 255 255 / 9%);
+  --ui: rgb(255 255 255 / 8%);
+  --ui-selected: rgb(255 255 255 / 12%);
+  --edge: rgb(255 255 255 / 17%);
+  --hit: #78582d;
+  --selected: #555;
+  --mark: invert(1);
+  outline-color: #ffffff24;
 }
-#desktop button:focus-visible { outline-width: 2px; outline-offset: -2px }
-#desktop :is(svg, .nav-item img, .desk-line img) { flex: none; width: 1.23em; height: 1.23em }
-#desktop svg { pointer-events: none }
-#desktop :is(img, svg) { user-select: none }
-#desktop :is(#rail, #rail-list, #desk-view, .reading, .session-list, .veil) { scrollbar-width: thin; scrollbar-color: #9494946b transparent }
-.titlebar { gap: .35em; color: var(--ui-dim); border-bottom: 1px solid var(--ui-rule); padding-inline: 1em }
-.lights { gap: .62em; margin-right: calc(var(--rail) - 8.8em) }
-.lights i { width: 1em; aspect-ratio: 1; border-radius: 50%; background: #ff5f57; box-shadow: inset 0 0 0 .65px #0002 }
-.lights i:nth-child(2) { background: #ffbd2e }
-.lights i:last-child { background: #28c840 }
-#crumb { margin: 0 auto 0 2.1em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.titlebar button, #dismiss { display: grid; place-items: center; width: 2.35em; height: 2.35em; flex: none; border-radius: 50% }
-#restart svg { position: relative; bottom: .05em }
-#quick-search { display: none }
-#desktop:has(#rail[hidden]) #quick-search { display: grid }
-.window-view { align-items: stretch; position: relative; min-height: 0 }
-#rail {
-  display: flex; flex: 0 0 var(--rail); flex-direction: column;
-  border-right: 1px solid var(--ui-rule); padding: 0 .72em .75em; background: var(--sheet);
-  min-width: 0; overflow: hidden;
+#desktop.is-folded { --rail: 54px }
+#desktop.is-small { --rail: 0px; border-radius: 14px; height: clamp(540px, 83svh, 730px) }
+#desktop.is-zoomed { position: fixed; inset: 0; z-index: 100; width: 100%; height: 100%; border-radius: 0 }
+body.desk-zoomed { overflow: hidden }
+:where(#desktop) svg { width: 16px; height: 16px; stroke-width: 1.8 }
+#desktop :where(img[src$=".svg"], img[src$="score.png"]) { filter: var(--mark) }
+#desktop :is(button,a,[tabindex]):focus-visible { outline-width: 2px; outline-offset: -2px }
+#desktop :is([tabindex="-1"],button:focus:not(:focus-visible)) { outline: none }
+#desktop :where(input, textarea, select) { accent-color: var(--toggle); min-width: 0 }
+#desktop mark { color: var(--ui-ink); background: var(--hit); border-radius: 2px }
+#desktop * { scrollbar-width: thin; scrollbar-color: var(--edge) transparent }
+#desktop :where(button, label, .desk-brand, .desk-title) { user-select: none }
+#desktop :where(button:active:not(:disabled)) { opacity: .74 }
+.desk-spacer { flex: 1 }
+.desk-toggle {
+  width: 28px; height: 16px; flex: none; border-radius: 20px; background: color-mix(in srgb, var(--ui-ink) 17%, transparent);
+  display: block; position: relative; transition: background .16s;
 }
-.rail-brand { padding: .9em .48em .76em; gap: .46em; font-size: 1.23em; font-weight: 600; letter-spacing: -.01em }
-.rail-brand img { width: 1.48em; aspect-ratio: 1 }
-.title-search { position: relative; border-radius: 100px; margin: .2em .25em .86em; padding-right: .75em; background: var(--ui) }
-.title-search:focus-within { box-shadow: 0 0 0 2px #337bf89c }
-#title-query { font-size: .96em; height: 2.4em; padding-left: .28em }
-#scope { flex-shrink: 0; display: flex; gap: .1em; align-items: center; padding: .4em .44em; color: var(--ui-dim); border-radius: inherit }
-#scope:is(:hover, [aria-expanded="true"]) { color: var(--ui-ink); background: var(--edge) }
-#scope svg:last-child { width: .78em }
-#scope-menu { position: absolute; top: calc(100% + .25em); left: 0; width: 100%; background: var(--sheet); padding: .29em; border: 1px solid var(--edge); border-radius: .85em; box-shadow: 0 .3em 1.3em #0002; z-index: 1 }
-#scope-menu button { width: 100%; border-radius: .66em; padding: .42em .48em; text-align: left; font-size: .96em }
-#rail-list { min-height: 0; overflow-y: auto; flex: 1 }
-.nav-item { width: 100%; min-height: 2.43em; margin-bottom: .18em; padding: .44em .73em; gap: .79em; border-radius: .7em; text-align: left }
-.nav-item span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
-.nav-item svg { color: var(--ui-dim) }
-.nav-item[aria-current] { background: var(--ui); font-weight: 500 }
-.nav-item[aria-current] svg { color: inherit }
-.rail-label { font-size: .87em; color: var(--ui-dim); padding: 1.3em .84em .53em; font-weight: 500 }
-#rail > .nav-item { margin: .4em 0 0 }
-#desk-view {
-  flex: 1; min-width: 0; overflow: auto; container-type: inline-size;
-  padding: 1.65em 1.8em 1.2em; outline: none;
+.desk-toggle i { display: block; width: 14px; height: 14px; border-radius: 50%; margin-left: 1px; background: white;
+  box-shadow: 0 1px 2px #0002; transition: transform .16s }
+.desk-toggle[aria-checked=true] { background: var(--toggle) }
+.desk-toggle[aria-checked=true] i { transform: translateX(12px) }
+.desk-toggle::after { content: ""; position: absolute; inset: -5px -2px }
+.desk-tool {
+  display: inline-flex; flex: none; align-items: center; justify-content: center; width: 30px; height: 30px;
+  border-radius: 50%; color: var(--ui-dim);
 }
-.desk-title { gap: .95em; margin: 0 0 1.2em }
-#desktop .desk-title > svg { width: 1.65em; height: 1.65em; color: var(--ui-dim) }
-.desk-title h3 { font-size: 1.85em; font-weight: 600; letter-spacing: -.035em }
-.desk-meta { gap: .65em; margin-left: auto; color: var(--ui-dim); font-size: .92em }
-.desk-meta svg { color: #5279ec; margin-left: .64em }
-.presence { display: inline-block; width: .46em; height: .46em; border-radius: 50%; background: #14c883 }
-.push { margin-left: auto }
-.desk-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--gap) }
-.desk-grid + *, .time-card + * { margin-top: var(--gap) }
-.desk-card, .desk-tile { border-radius: 1.13em; border: 1px solid var(--edge); min-width: 0; padding: 1.1em; text-align: left }
-.desk-card small, .desk-tile small, .session-row small, .reading .desk-line { font-size: .91em; font-weight: 400; color: var(--ui-dim) }
-.desk-line { width: 100%; gap: .68em; min-width: 0; text-align: left }
-.desk-line strong { font-weight: 600 }
-#desktop .desk-line svg:last-child, #desktop .desk-link svg { color: var(--ui-dim); width: 1em; transform: rotate(-90deg) }
-.quota-card { --tone: #486ff1; --pale: #7592ff }
-.quota-card.jade { --tone: #10b99b; --pale: #5fceb3 }
-.quota-stats { display: grid; grid-template-columns: 1fr 1fr 1.6fr; gap: .44em; margin-top: .95em; align-items: end }
-.quota-stat, .quota-trend { display: grid; justify-items: center; gap: .23em; white-space: nowrap }
-.quota-stat { font-weight: 500 }
-.quota-ring {
-  width: 4.45em; height: 4.45em; border-radius: 50%; padding: .42em; font-weight: 600;
-  display: grid; grid-template-columns: 1fr; grid-template-rows: 1fr; place-items: center;
-  background: conic-gradient(var(--pale), var(--tone) var(--value), var(--ui) var(--value)); position: relative; isolation: isolate;
+.desk-tool:hover, .desk-scope:hover, .desk-scope[aria-expanded=true] { background: var(--ui); color: var(--ui-ink) }
+.desk-tool svg { width: 17px; height: 17px }
+.desk-tool.desk-refresh svg { margin-top: -1px }
+.desk-refresh.spinning svg { animation: desk-turn .48s ease-out }
+@keyframes desk-turn { to { transform: rotate(360deg) } }
+.spark { display: flex; gap: 5px; align-items: flex-end }
+
+/* One continuous rule passes below all three window buttons. */
+#desk-bar, .desk-left, .desk-right, .desk-lights { display: flex; align-items: center }
+#desk-bar { min-width: 0; border-bottom: 1px solid var(--ui-rule); gap: 8px; padding-right: 13px; color: var(--ui-dim) }
+.desk-lights { position: absolute; left: 12px; gap: 9px }
+.desk-light { border-radius: 50%; width: 14px; height: 14px; font: 540 13px/13px var(--sans); color: transparent; box-shadow: inset 0 0 0 1px #00000012 }
+.desk-light.desk-red { background: #ff5f57 }
+.desk-light.desk-yellow { background: #ffbd2e }
+.desk-light.desk-green { background: #28c840 }
+.desk-lights:hover .desk-light, .desk-light:focus-visible { color: #0008 }
+.desk-left { margin-left: max(84px, calc(var(--rail) - 43px)); gap: 5px; transition: margin-left var(--transition) }
+.desk-left:has(> :nth-child(2)) { margin-left: max(84px, calc(var(--rail) - 78px)) }
+.desk-left:has(> :nth-child(2)) .desk-fold { order: 1 }
+.desk-title { flex: 1; min-width: 0; margin-left: clamp(4px, calc(var(--rail) - 80px), 29px);
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 450; transition: margin-left var(--transition) }
+.desk-right { flex: none; gap: 6px }
+#desk-body { min-height: 0; min-width: 0; display: grid; grid-template-columns: var(--rail) minmax(0,1fr); transition: grid-template-columns var(--transition) }
+#desk-rail { min-height: 0; overflow: hidden; display: flex; flex-direction: column; position: relative; box-shadow: inset -1px 0 var(--ui-rule); background: var(--sheet) }
+#desk-view { min-width: 0; min-height: 0; position: relative; overflow: auto; background: var(--sheet); grid-column: 2; grid-row: 1 }
+.desk-head, .desk-list, .desk-foot { width: var(--full-rail); flex: none }
+.desk-brand { display: flex; align-items: center; gap: 6px; height: 50px; font-weight: 550; font-size: 16px; padding: 0 15px; letter-spacing: -.02em }
+.desk-brand img { flex: none; width: 24px; height: 24px }
+.desk-search { display: flex; align-items: center; margin: 0 11px 9px; height: 30px; padding: 0 4px 0 3px; gap: 5px; border-radius: 100px; background: var(--ui) }
+.desk-search input { flex: 1; padding: 0; height: 100%; border: 0; background: transparent; outline: none }
+.desk-search input::placeholder { color: var(--ui-dim) }
+.desk-scope { display: flex; align-items: center; justify-content: center; width: 34px; height: 24px; gap: 2px; border-radius: 50px; color: var(--ui-dim) }
+.desk-scope svg:last-child { width: 10px; height: 10px; stroke-width: 2.3 }
+.desk-tool.desk-clear { width: 20px; height: 20px }
+.desk-clear svg { width: 13px; height: 13px; background: var(--ui-dim); border-radius: 50%; color: var(--sheet); padding: 1px }
+.desk-search:has(:focus-visible) { box-shadow: inset 0 0 0 1.5px color-mix(in srgb,var(--toggle) 68%,transparent) }
+.desk-list { flex: 1; display: flex; flex-direction: column; gap: 3px; padding: 2px 8px 8px; overflow-x: hidden; overflow-y: auto; min-height: 0 }
+.desk-group { font-size: 11px; line-height: 15px; font-weight: 500; margin: 15px 10px 1px; color: var(--ui-dim) }
+.desk-row { display: flex; align-items: center; text-align: left; min-height: 33px; flex: none; padding: 5px 10px;
+  gap: 10px; width: 100%; min-width: 0; border-radius: 8px; white-space: nowrap }
+.desk-row > svg, .desk-project-icon svg, .desk-settings svg { color: var(--ui-dim); width: 18px; height: 18px }
+.desk-row > img { width: 18px; height: 18px }
+.desk-row:hover, .desk-row[aria-expanded=true] { background: var(--ui) }
+.desk-row[aria-current] { background: var(--ui-selected); font-weight: 500 }
+.desk-row[aria-current] svg { color: var(--ui-ink) }
+.desk-project-icon { display: grid; place-items: center; position: relative; flex-shrink: 0 }
+.desk-project-icon i { position: absolute; bottom: -1px; right: -1px; width: 6px; height: 6px; border-radius: 50%; background: #26c357; box-shadow: 0 0 0 1px var(--sheet) }
+.desk-project-icon.monogram { border-radius: 7px; width: 26px; height: 26px; background: var(--ui); font-size: 12px; font-weight: 550; color: var(--ui-dim); border: 1px solid var(--ui-rule) }
+.desk-wide-search { font-weight: 500 }
+.desk-wide-search svg:last-child { width: 14px; height: 14px }
+.desk-small-result { display: grid; gap: 2px; min-width: 0 }
+.desk-small-result > * { overflow: hidden; text-overflow: ellipsis }
+.desk-small-result small { color: var(--ui-dim); font-size: 11px }
+.desk-missing { color: var(--ui-dim); font-size: 12px; margin: 15px 10px }
+.desk-foot { position: relative; height: 50px; padding-inline: 8px 13px; display: flex; align-items: center; gap: 8px }
+.desk-foot::before { position: absolute; content: ""; top: 0; inset-inline: 14px; height: 1px; background: var(--ui-rule) }
+.desk-foot .desk-settings { height: 33px; width: auto; padding: 0 10px; border-radius: 8px; gap: 10px; color: var(--ui-ink) }
+.desk-update svg { width: 24px; height: 24px; padding: 5px; background: var(--badge-fill); color: var(--badge-ink);
+  border-radius: 50%; outline: 1px solid var(--edge); outline-offset: -1px }
+.desk-mini-rule { height: 1px; flex: none; width: 20px; align-self: center; margin-block: 3px; background: var(--ui-rule) }
+.is-folded :is(.desk-list,.desk-head,.desk-foot) { width: var(--rail); align-items: center }
+.is-folded .desk-list { padding-inline: 0; gap: 4px }
+.is-folded .desk-row { width: 36px; min-height: 32px; justify-content: center; padding: 0 }
+.is-folded .desk-row > :is(img,svg), .is-folded .desk-project-icon svg { width: 16px; height: 16px }
+.is-folded .desk-brand span, .is-folded .desk-foot::before { display: none }
+.is-folded .desk-head { display: flex; flex-direction: column }
+.is-folded .desk-foot { flex-direction: column; gap: 4px; height: auto; padding: 6px 0 12px }
+.is-folded .desk-foot .desk-settings { padding: 0; width: 30px; height: 30px; border-radius: 50% }
+.desk-mini-find { margin-bottom: 4px }
+
+#desk-shade, #desk-rest, #desk-overlay { position: absolute; inset: 0; z-index: 15; display: grid; place-items: center }
+#desk-shade { top: 40px; background: #0002; z-index: 4 }
+.is-small #desk-body { transition: none }
+.is-small #desk-rail { position: absolute; z-index: 5; top: 40px; bottom: 0; left: 0; width: var(--full-rail);
+  visibility: hidden; transform: translateX(-100%); transition: transform var(--transition), visibility var(--transition) }
+.is-small.has-drawer #desk-rail { transform: translateX(0); visibility: visible; box-shadow: 6px 0 26px #0002 }
+.is-small .desk-left:has(> :nth-child(2)) { margin-left: 80px; gap: 1px }
+.is-small #desk-bar { padding-right: 6px; gap: 4px }
+.is-small .desk-title { margin-left: 2px; font-size: 12px }
+.is-small .desk-right { gap: 2px }
+.desk-popover {
+  position: absolute; display: flex; flex-direction: column; gap: 1px; max-height: 90%; overflow: auto;
+  min-width: 128px; max-width: calc(100% - 12px); padding: 5px; z-index: 12;
+  border-radius: 13px; border: 1px solid var(--edge); box-shadow: 0 4px 15px #0002, 0 16px 40px #0001;
+  background: var(--sheet);
 }
-.quota-ring::before { content: ""; position: absolute; inset: .45em; border-radius: 50%; background: var(--sheet); z-index: -1 }
-.quota-ring::after { content: ""; position: absolute; width: .45em; height: .45em; top: 0; background: var(--pale); border-radius: 50% }
-.desk-amount { align-items: baseline; gap: .4em }
-.desk-amount b { font-size: 1.73em; font-weight: 500; line-height: 1.15; letter-spacing: -.03em }
-.quota-trend .spark { gap: .33em; height: 2.44em; margin-block: .15em }
-.quota-trend .spark i { width: .84em; border-radius: .2em; background: linear-gradient(var(--pale),color-mix(in srgb,var(--pale),transparent 50%)) }
-.time-card { padding-block: 1em }
-#desktop .time-card svg:first-child, .switch-card .desk-heading svg:first-child { color: #8888e7 }
-.folder-card .desk-heading svg:first-child { color: #0dc87d }
-#desktop .desk-heading[aria-expanded=true] svg:last-child { transform: none }
-.desk-heading { border-radius: .48em }
-.desk-grid:has(.desk-heading[aria-expanded=false]) { align-items: start }
-.desk-passes, .desk-projects { margin-top: .9em }
-.desk-passes { display: grid; gap: .2em }
-.desk-passes .desk-line { min-height: 1.98em; gap: .45em; font-size: .93em; border-radius: .6em }
-.desk-link { gap: .39em; font-weight: 500; padding: .22em .36em; margin-left: -.36em; border-radius: .46em }
-.desk-toggle { display: flex; padding: .14em; width: 2.32em; border-radius: 3em; background: #90909055; transition: background .15s }
-.desk-toggle::before { content: ""; width: 1em; height: 1em; border-radius: 50%; background: white; box-shadow: 0 1px 3px #0002; transition: transform .15s }
-.desk-toggle[aria-checked=true] { background: #1789f7 }
-.desk-toggle[aria-checked=true]::before { transform: translateX(1.04em) }
-#desktop .plan-link img, #desktop .plan-link svg { width: 1.07em }
-.plan-link { padding-top: .24em }
-.plan-link svg:last-child { margin-left: auto }
-.desk-projects { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .9em }
-.desk-tile { display: grid; gap: .24em; border-radius: .8em; padding: .88em }
-#desktop .desk-tile img { width: 1.03em; height: 1.03em }
-.desk-tile .desk-line { margin-bottom: .3em; gap: .35em }
-.chart-totals, .months { display: flex; color: var(--ui-dim); gap: 2.3em }
-.chart-stat { display: grid; gap: .17em }
-.chart-stat strong { color: var(--ui-ink); font-weight: 500 }
-.chart-title { margin: 1em 0 .74em; gap: 1em }
-.chart-ranges { margin-left: auto; gap: .37em; font-size: .95em }
-.chart-ranges button { color: var(--ui-dim); padding: .23em .55em; border-radius: 1em }
-.chart-ranges [aria-pressed=true] { font-weight: 600; color: var(--ui-ink) }
-.heat { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7,1fr); grid-template-columns: repeat(52,1fr); gap: .32em; aspect-ratio: 52 / 7 }
-.heat.weekly { grid-template-rows: 1fr }
-.heat i { border-radius: .24em; background: color-mix(in srgb, #6565cf calc(var(--level) * 100%), var(--ui)) }
-.heat.weekly i { align-self: end; height: calc(var(--level) * 100%); background: #7676d8 }
-.heat i:hover { outline: 1px solid currentColor }
-.months { margin-top: .7em; justify-content: space-between; gap: 0; font-size: .85em }
-.titlebar button:hover, .nav-item:hover, #scope-menu button:hover, .desk-card:is(button):hover, .desk-tile:hover,
-.desk-link:hover, .desk-heading:hover, .desk-passes button.desk-line:hover, .chart-ranges button:hover,
-.session-row:hover, #dismiss:hover { background: var(--ui) }
-.desk-chip { width: fit-content; padding: .56em .94em; display: inline-flex; align-items: center; gap: .48em; font-size: .96em; border-radius: 100px; background: var(--ui); font-weight: 500 }
-.desk-chip:hover { background: var(--edge) }
-.desk-chip[aria-pressed=true], .dark-chip, .dark-chip:hover { background: var(--ui-ink); color: var(--sheet) }
-.dark-chip:hover { opacity: .85 }
-.desk-title .desk-chip { margin-left: auto }
-.project-split { display: grid; grid-template-columns: 35% minmax(0,1fr); border-top: 1px solid var(--ui-rule); min-height: calc(100% - 4em) }
-.session-list { border-right: 1px solid var(--ui-rule); padding: 1.35em 1em 0 0; min-width: 0 }
-.session-list .empty { margin-bottom: 1em; color: var(--ui-dim) }
-.session-row { border-radius: .75em; display: grid; width: 100%; grid-template-columns: 1.42em 1fr; gap: .2em .7em; text-align: left; padding: .85em; margin-bottom: .5em }
-.session-row[aria-pressed=true] { background: var(--edge) }
-.session-row img { grid-row: span 2; margin-top: .15em; width: 1.4em; align-self: center }
-.session-row span { font-weight: 500; overflow-wrap: anywhere }
-.reading { min-width: 0; padding: 1.5em 0 0 2em; line-height: 1.56 }
-.reading h4 { font-size: 1.55em; line-height: 1.25; letter-spacing: -.02em }
-.chat-question { background: var(--ui); padding: .8em 1.2em; border-radius: 1.2em; max-width: 89%; width: fit-content; margin: 2.2em 0 2em auto }
-.chat-reply { margin-top: .7em; overflow-wrap: anywhere }
-.reading-actions { gap: .6em; margin-top: 2em; flex-wrap: wrap }
-.veil { position: absolute; inset: 0; display: grid; place-items: center; padding: 1em; background: #14161d30; z-index: 4; overflow: auto }
-.popup { position: relative; width: min(100%, 536px); min-width: 0; background: var(--sheet); border-radius: 19px; box-shadow: 0 10px 38px #10102022; animation: arrive .16s ease-out }
-#dismiss { position: absolute; top: 1em; right: 1.15em; color: var(--ui-dim); z-index: 1 }
-#desktop .stage { display: block; margin: 0; padding: 0; background: transparent }
-#desktop .sheet { box-shadow: none; border: 0; height: clamp(367px, 44vw, 454px); overflow-y: auto }
-#desktop .sheet > :first-child { margin-right: 2em }
-#utilities-panel { padding: 2.1em }
-#utilities-panel .desk-line { justify-content: space-between; padding-block: 1.15em; gap: 1em }
-#utilities-panel h3 { margin: 0 0 .8em }
-#utilities-panel .desk-chip { margin-top: 1.35em }
-@media (prefers-color-scheme:dark) {
-  #desktop { --edge:#ffffff26 }
-  #desktop :is(.rail-brand, #rail-list, .desk-line, .session-list) img { filter: invert(1) }
+.desk-menu-item { padding: 6px 11px; display: flex; gap: 8px; border-radius: 7px; align-items: center; text-align: left }
+.desk-menu-item:hover, .desk-menu-item:focus-visible { color: white; background: #1678f8 }
+.desk-menu-item:hover svg, .desk-menu-item:focus-visible svg { color: white }
+#desk-rest { z-index: 20; background: var(--paper) }
+.desk-reopen { background: var(--sheet); border: 1px solid var(--edge); border-radius: 15px;
+  padding: 22px 34px; display: grid; place-items: center; gap: 12px; font-weight: 540; font-size: 15px }
+.desk-reopen img { width: 68px }
+#desk-status { z-index: 21; position: absolute; left: 50%; transform: translateX(-50%); bottom: 20px;
+  border-radius: 20px; background: var(--ui-ink); color: var(--sheet); padding: 7px 16px; pointer-events: none }
+#desk-status:empty { display: none }
+@media (max-height: 690px) and (min-width: 760px) {
+  #desktop:not(.is-zoomed) { height: max(540px, 90svh) }
 }
-@media (max-width: 1099px) {
-  .picture.interactive { min-height: 728px }
-  #desktop { --rail: 15em; --gap: .88em; border-radius: 16px }
-  #desk-view { padding: 1.35em 1.3em 1em }
-  .desk-card { padding: .95em }
-  .quota-stats { gap: .22em }
-  .quota-ring { width: 4em; height: 4em }
+@media (max-width: 520px) {
+  #desktop input:not([type=checkbox],[type=color]), #desktop textarea { font-size: 16px }
 }
-@media (max-width: 760px) {
-  .picture.interactive { aspect-ratio: auto; min-height: 0; height: clamp(545px, 78svh, 672px) }
-  #desktop { inset: 3% 3%; font-size: 13px }
-  #desktop .titlebar { padding-inline: .8em }
-  .workspace { grid-template-rows: 3.6em minmax(0,1fr) }
-  .lights { gap: .4em; margin-right: .5em }
-  .lights i { width: .8em }
-  #quick-search { display: grid }
-  .titlebar button { width: 2.65em; height: 2.65em }
-  #crumb { margin-left: .45em }
-  #desk-view { padding: 1.2em .95em .95em }
-  #rail { position: absolute; inset: 0 auto 0 0; width: min(246px,90%); z-index: 2; box-shadow: 7px 0 17px #0001 }
-  .drawer .window-view::after { position: absolute; inset: 0; content: ''; background: #0002 }
-  .nav-item { min-height: 3em }
-  #title-query { font-size: 16px }
-  .veil { padding: .7em }
-  #desktop .sheet { height: 441px; padding: 18px 14px }
-  #desktop .popup { max-width: 470px }
-}
-@container (max-width: 620px) {
-  .desk-title { margin-bottom: .82em; gap: .55em }
-  .desk-title h3 { font-size: 1.5em }
-  .desk-meta { font-size: .82em; gap: .37em }
-  .desk-card small { font-size: .85em }
-  .quota-trend .spark { gap: .25em }
-  .quota-trend .spark i { width: .73em }
-  .quota-card { padding: .82em }
-  .quota-ring { width: 3.6em; height: 3.6em }
-  .quota-trend .desk-amount b { font-size: 1.36em }
-  .desk-projects { gap: .46em }
-  .desk-tile { padding: .75em }
-  .chart-detail { display: none }
-  .heat { gap: .24em }
-  .reading { padding-left: 1.1em }
-  .project-split { grid-template-columns: 39% 1fr }
-}
-@container (max-width: 545px) {
-  .desk-meta, .time-card small:last-of-type { display: none }
-  .chart-title { flex-wrap: wrap; gap: .5em }
-  .chart-ranges { margin-left: -.4em }
-  .project-split { display: block }
-  .session-list { display: flex; overflow: auto; gap: .5em; padding: .74em 0 0; border: 0 }
-  .session-row { width: auto; flex: 0 0 auto; min-width: 45%; max-width: 85%; font-size: .91em; border: 1px solid var(--ui-rule) }
-  .session-row span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-  .reading { padding: .7em 0 }
-  .reading h4 { font-size: 1.3em }
-  .chat-question { margin-block: 1em 1.2em }
-  .reading-actions { margin-top: 1.2em; font-size: .94em }
-  .desk-title .desk-chip { font-size: .88em }
-}
-@container (min-width: 426px) and (max-width: 545px) {
-  .desk-card { padding: .8em }
-  .desk-line { gap: .46em }
-  .desk-tile { padding: .6em }
-  .quota-trend .spark i { width: .64em }
-  .reset-label { display: none }
-}
-@container (max-width: 425.99px) {
-  .desk-grid { grid-template-columns: minmax(0,1fr) }
-  .quota-card { padding: 1em }
-  .quota-stats { margin-top: .7em }
-  .quota-ring { width: 4em; height: 4em }
-  .quota-trend .desk-amount b { font-size: 1.52em }
-  .desk-card small { font-size: .89em }
-  .heat { gap: 1.5px; aspect-ratio: 4.5 }
-  .heat i { border-radius: 1.5px }
-  .months span:nth-child(even) { display: none }
-}
-@container (max-width: 316px) {
-  .reset-label { display: none }
-  .desk-card small { font-size: .82em }
-  .quota-card { padding: .83em }
-  .quota-stats { gap: .1em; font-size: .96em }
-  .quota-trend .spark { gap: .2em }
-  .quota-trend .spark i { width: .64em }
-  .time-card .push { font-size: 0 }
-  .quota-trend .desk-amount b { font-size: 1.3em }
-  .desk-title { flex-wrap: wrap }
-  .chart-totals { gap: 1.3em }
-}
-.picture.interactive:has(noscript img) { height: auto; aspect-ratio: 20 / 13; min-height: 0 }
-.picture.interactive:has(noscript img)::before { display: none }

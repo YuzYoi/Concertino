@@ -1,38 +1,51 @@
-// The window in the product hero. All state belongs to this page.
+'use strict'
+
+// This is one window. Its routes, search results and sheets refer to the same
+// session objects. Moving between views does not recreate the project library.
 ;(() => {
-  'use strict'
-
-  const desk = $('#desktop')
-  const main = $('#desk-view')
-  const sidebar = $('#rail')
-  const list = $('#rail-list')
-  const titleQuery = $('#title-query')
-  const popup = $('.popup')
-  const veil = $('.veil')
-  const settings = $('#utilities-panel')
-  const compact = matchMedia('(max-width: 760px)')
-  const projects = ['Atlas', 'Orbit', 'Field Notes', 'Prism', 'Studio', 'Lighthouse']
   const standalone = chats.at(-1).project
-  const pageNames = {
-    overview: tr('Overview', '总览', '概要'),
-    insights: tr('Insights', '洞察', 'インサイト'),
-    network: tr('Network', '网络', 'ネットワーク')
-  }
-  const projectLabel = tr('Projects', '项目', 'プロジェクト')
-  const handoff = tr('Plan a handoff', '安排接力', '引き継ぎの準備')
-  const searchLabel = tr('Search chat history', '聚焦搜索', 'チャット履歴を検索')
-  const today = tr('Today', '今天', '今日')
-  const week = tr('Last 7 days', '最近 7 天', '過去7日間')
-  const sessions = n => tr(n + (n === 1 ? ' session' : ' sessions'), n + ' 个会话', n + '件のセッション')
-  const inProject = project => chats.filter(chat => chat.project === project)
-  const notes = new Set()
-  let page = 'overview'
-  let sidebarOpen = !compact.matches
-  let showNetwork = true
-  let auto = false
-  let period = 0
-  let focusBeforePopup
+  const projects = ['Atlas', 'Orbit', 'Field Notes', 'Prism', 'Studio', 'Lighthouse']
+  const agents = quotas.map(q => q.agent)
+  installProjectSamples(chats, standalone)
+  installMoreSamples(chats)
+  assignSessionUsage(chats)
 
+  const desktop = $('#desktop')
+  const main = $('#desk-view')
+  const rail = $('#desk-rail')
+  const bar = $('#desk-bar')
+  const shade = $('#desk-shade')
+  const overlay = $('#desk-overlay')
+  const rest = $('#desk-rest')
+  const status = $('#desk-status')
+  const names = {
+    overview: tr('Overview', '总览', '概要'), insights: tr('Insights', '洞察', 'インサイト'),
+    network: tr('Network', '网络', 'ネットワーク'), usage: tr('Usage', '用量', '使用量'),
+    projects: tr('Projects', '项目', 'プロジェクト'), chats: standalone, Codex: 'Codex', Antigravity: 'Antigravity',
+    settings: tr('Settings', '设置', '設定'), search: tr('Search chat history', '聚焦搜索', 'チャット履歴を検索'),
+    titles: tr('Search titles', '搜索标题', 'タイトルを検索'), close: tr('Close', '关闭', '閉じる'),
+    back: tr('Back', '返回', '戻る'), refresh: tr('Refresh', '刷新', '更新'),
+    quit: tr('Quit Concertino', '退出 Concertino', 'Concertino を終了'),
+    update: tr('Check for Updates', '检查更新', 'アップデートを確認'),
+    handoffs: tr('Handoffs', '跨 Agent 协作', 'エージェント連携'),
+    links: tr('Linked sessions', '已关联的会话', '関連付けたセッション'),
+    tokens: tr('Token activity', 'Token 活动', 'トークンの推移')
+  }
+  const icons = { overview: 'grid', insights: 'history', network: 'globe', projects: 'folder',
+    chats: 'bubbles', tokens: 'gauge', handoffs: 'switch', links: 'link' }
+
+  function box(cls, ...children) {
+    const el = node('div', '', cls)
+    el.append(...children)
+    return el
+  }
+  function button(cls, action, ...children) {
+    const el = node('button', '', cls)
+    el.type = 'button'
+    el.append(...children)
+    el.addEventListener('click', action)
+    return el
+  }
   function icon(name) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
     const use = document.createElementNS(svg.namespaceURI, 'use')
@@ -41,406 +54,559 @@
     svg.append(use)
     return svg
   }
-
-  function box(cls, ...children) {
-    const el = node('div', '', cls)
-    el.append(...children)
+  function named(el, name) {
+    el.title = name
+    el.setAttribute('aria-label', name)
     return el
   }
-
-  function button(cls, action, ...children) {
-    const el = node('button', '', cls)
-    el.append(...children)
-    el.addEventListener('click', action)
+  function tool(key, name, action, extra = '') {
+    return named(button('desk-tool ' + extra, action, icon(key)), name)
+  }
+  function toggle(label, value, onChange) {
+    const el = button('desk-toggle', () => {
+      const checked = el.getAttribute('aria-checked') !== 'true'
+      el.setAttribute('aria-checked', String(checked))
+      onChange(checked)
+    }, node('i'))
+    el.setAttribute('role', 'switch')
+    el.setAttribute('aria-label', label)
+    el.setAttribute('aria-checked', String(Boolean(value)))
     return el
   }
-
-  function toggle(label, value, change) {
-    const control = button('desk-toggle', () => {
-      value = !value
-      control.setAttribute('aria-checked', value)
-      change(value)
+  function timestamp(chat, long = false) {
+    const date = new Date(activitySnapshot.end + 'T' + chat.time + ':00')
+    date.setDate(date.getDate() - chat.days)
+    return date.toLocaleString(tr('en-US', 'zh-CN', 'ja-JP'), {
+      ...(long || chat.days ? { month: 'short', day: 'numeric' } : {}),
+      ...(long || !chat.days ? { hour: 'numeric', minute: '2-digit' } : {})
     })
-    control.setAttribute('role', 'switch')
-    control.setAttribute('aria-label', label)
-    control.setAttribute('aria-checked', value)
-    return control
   }
-
-  const tour = createTour(desktopPanels, 'window-', which => {
-    popup.setAttribute('aria-label', desktopPanels.querySelector('.sheet:not([hidden]) h3').textContent)
-    if (!veil.hidden) press('scene', which === 'search' ? 'search' : '')
-  }, notes)
-  popup.append(desktopPanels)
-  function showPopup(kind, item) {
-    focusBeforePopup = document.activeElement
-    scopeMenu(false)
-    if (compact.matches) fold(false)
-    $('.workspace').inert = true
-    veil.hidden = false
-    desktopPanels.hidden = kind === 'settings'
-    settings.hidden = kind !== 'settings'
-    if (kind === 'settings') {
-      const title = tr('Settings', '设置', '設定')
-      popup.setAttribute('aria-label', title)
-      settings.replaceChildren(node('h3', title))
-      const network = toggle(pageNames.network, showNetwork, value => {
-        showNetwork = value
-        if (!value && page === 'network') navigate('overview')
-        else drawSidebar()
-      })
-      settings.append(box('desk-line', pageNames.network, network))
-      const linked = tr('Automatic handoffs', '自动接力', '自動引き継ぎ')
-      settings.append(box('desk-line', linked, toggle(linked, auto, value => {
-        auto = value
-        if (page === 'overview') overview()
-      })))
-      settings.append(button('desk-chip', reset, tr('Reset demo', '重置演示', 'デモをリセット')))
-    } else {
-      tour.open(kind, item)
+  function chatURL(chat) {
+    const url = new URL(location.href)
+    url.search = '?lang=' + locale
+    url.hash = 'session-' + chat.id
+    return url.href
+  }
+  let feedback
+  function announce(text) {
+    clearTimeout(feedback)
+    status.textContent = text
+    feedback = setTimeout(() => { status.textContent = '' }, 1800)
+  }
+  async function copy(text) {
+    try {
+      await navigator.clipboard.writeText(text)
+      announce(tr('Copied', '已复制', 'コピーしました'))
+    } catch {
+      const field = node('textarea', '', 'desk-copy')
+      field.value = text
+      field.readOnly = true
+      field.setAttribute('aria-label', tr('Selected text', '选中的文本', '選択したテキスト'))
+      dialog(tr('Copy text', '复制文本', 'テキストをコピー'), field, {width: 460, height: 240})
+      field.select()
     }
-    if (kind !== 'search') $('#dismiss').focus({ preventScroll: true })
-    const rect = popup.getBoundingClientRect()
-    if (rect.bottom > innerHeight || rect.top < 0) popup.scrollIntoView({ block: 'center' })
   }
 
-  function closePopup() {
-    if (veil.hidden) return
-    veil.hidden = true
-    $('.workspace').inert = false
-    markScene()
-    const back = focusBeforePopup?.getClientRects().length ? focusBeforePopup : $('#fold')
-    back.focus({ preventScroll: true })
+  const media = matchMedia('(prefers-color-scheme: dark)')
+  function appearance() {
+    const dark = ui.prefs.theme === 'dark' || (ui.prefs.theme === 'system' && media.matches)
+    desktop.dataset.theme = dark ? 'dark' : 'light'
+    ;['--combined', '--codex', '--antigravity'].forEach((key, i) => desktop.style.setProperty(key, ui.colors[i]))
+    const rgb = ui.colors[0].slice(1).match(/../g).map(value => parseInt(value, 16) / 255)
+    const [r, g, b] = rgb.map(n => n <= .04045 ? n / 12.92 : Math.pow((n + .055) / 1.055, 2.4))
+    const y = r * .2126 + g * .7152 + b * .0722
+    const lift = dark && y < .3 ? (.3 - y) / (1 - y) : 0
+    desktop.style.setProperty('--badge-fill', lift ? 'color-mix(in srgb-linear, white ' + lift * 100 + '%, var(--combined))' : 'var(--combined)')
+    desktop.style.setProperty('--badge-ink', lift || y > .25 ? 'black' : 'white')
   }
-  $('#dismiss').addEventListener('click', closePopup)
-  veil.addEventListener('click', e => { if (e.target === veil) closePopup() })
-  veil.addEventListener('keydown', e => {
+  media.addEventListener('change', appearance)
+  function visible(key, place) {
+    const reveal = (k, p) => ui.prefs[p]?.[k] !== false
+    if (place === 'source' || place === 'time') return reveal(key, place)
+    if (place === 'layout') return ['sidebar', 'overview', 'menu'].some(p => reveal(key, p))
+    const providers = agents.filter(agent => reveal(agent, 'source'))
+    if (agents.includes(key) && !providers.includes(key)) return false
+    if (['projects', 'chats', 'tokens'].includes(key) && !providers.length) return false
+    if (['links', 'handoffs'].includes(key) && providers.length < 2) return false
+    if (key === 'insights') {
+      const recording = reveal('time', 'source') && Object.values(ui.prefs.time).some(Boolean)
+      if (!recording && (place === 'overview' || !providers.length)) return false
+    }
+    return reveal(key, place)
+  }
+  function enabled(chat) { return visible(chat.agent, 'source') }
+  function normal(chat) { return enabled(chat) && !chat.archived && !chat.child && !chat.cli }
+  const ui = {
+    box, button, icon, named, tool, toggle, timestamp, copy, announce, chatURL, main, standalone, projects, names, icons,
+    visible, appearance, navigate, openChat, setHeader, drawSidebar, showPopup, dialog, closePopup, redraw,
+    inProject: name => chats.filter(chat => chat.project === name && enabled(chat)),
+    chats: () => chats.filter(normal),
+    page: 'overview', hit: null,
+    connected: new Set(['Atlas', 'Orbit']), auto: new Set(),
+    notes: new Set(), memory: new Map(), links: new Map(),
+    session: { pairs: new Map(), records: [] }, insights: {}, network: {}, stats: {},
+    colors: ['#6266ce', '#3566f0', '#11b89e'],
+    prefs: {
+      theme: 'system', updates: true, updateAvailable: false, source: { Codex: true, Antigravity: true, time: true },
+      time: { ChatGPT: true, Antigravity: true, Gemini: true }, sidebar: {}, overview: {}, menu: {}
+    }
+  }
+  for (const [a, b] of [[chats[0],chats[1]], [chats[3],chats[8]]]) {
+    ui.links.set(a, b).set(b, a)
+    ui.session.pairs.set(a, new Set([b])).set(b, new Set([a]))
+  }
+  // Give each project a starting note with a real source in the demo library.
+  for (const i of [0, 2, 3, 5, 6, 7]) {
+    const chat = chats[i]
+    const turn = chat.turns.findIndex(pair => pair.reply === chat.reply)
+    const item = { chat, text: chat.reply, kind: 'decision', role: 'reply', turn: Math.max(turn, 0), recipients: agents }
+    ui.notes.add(chat)
+    ui.memory.set(chat, item)
+    ui.session.records.push(item)
+  }
+
+  let onDismiss, previousFocus
+  function closePopup() {
+    if (overlay.hidden) return
+    const callback = onDismiss
+    onDismiss = null
+    overlay.hidden = true
+    overlay.replaceChildren()
+    bar.inert = $('#desk-body').inert = false
+    if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true })
+    previousFocus = null
+    callback?.()
+  }
+  function dialog(title, content, { width = 476, height = 520, onClose } = {}) {
+    closeMenu()
+    drawer(false)
+    if (overlay.hidden) previousFocus = document.activeElement
+    onDismiss = onClose
+    const heading = node('h3', title)
+    heading.id = 'desk-dialog-title'
+    const close = tool('cross', names.close, closePopup)
+    const body = box('dialog-content', content)
+    const panel = box('desk-dialog', box('dialog-heading', heading, close), body)
+    panel.style.width = width + 'px'
+    panel.style.height = height + 'px'
+    panel.setAttribute('role', 'dialog')
+    panel.setAttribute('aria-modal', 'true')
+    panel.setAttribute('aria-labelledby', heading.id)
+    panel.tabIndex = -1
+    bar.inert = $('#desk-body').inert = true
+    overlay.replaceChildren(panel)
+    overlay.hidden = false
+    panel.focus({ preventScroll: true })
+    return panel
+  }
+  function showPopup(kind, item, project) {
+    closeMenu()
+    drawer(false)
+    if (kind === 'search') showMessageSearch(ui, item, project)
+    else if (kind === 'settings') showPreferences(ui, item)
+    else if (kind === 'handoff') showHandoff(ui, item)
+    else if (kind === 'update') showRelease(ui)
+    else if (kind === 'quit') showQuit(ui, hideWindow)
+  }
+  overlay.addEventListener('click', e => { if (e.target === overlay) closePopup() })
+  overlay.addEventListener('keydown', e => {
+    if (e.defaultPrevented || e.isComposing) return
     if (e.key === 'Escape') {
-      e.stopPropagation()
+      e.preventDefault()
       closePopup()
     } else if (e.key === 'Tab') {
-      const items = [...popup.querySelectorAll('button:enabled, input, [tabindex="0"]')].filter(el => el.getClientRects().length)
-      const first = items[0], last = items.at(-1)
-      if (e.target === (e.shiftKey ? first : last)) {
+      const targets = [...overlay.querySelectorAll('button, input, textarea, select, a[href], [tabindex="0"]')]
+        .filter(el => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length)
+      if (!targets.length) return
+      const first = targets[0], last = targets.at(-1)
+      if (!targets.includes(e.target) || e.target === (e.shiftKey ? first : last)) {
         e.preventDefault()
         ;(e.shiftKey ? last : first).focus()
       }
     }
   })
 
-  function fold(open) {
-    sidebarOpen = open
-    sidebar.hidden = !open
-    $('#fold').setAttribute('aria-expanded', open)
-    desk.classList.toggle('drawer', compact.matches && open)
-    main.inert = compact.matches && open
-    if (!open) scopeMenu(false)
+  // Match the Mac's three traffic lights without controlling a browser window.
+  function hideWindow() {
+    closePopup()
+    closeMenu()
+    drawer(false)
+    zoom(false)
+    const logo = node('img')
+    logo.src = 'assets/concertino.png'
+    logo.alt = ''
+    const reopen = button('desk-reopen', () => {
+      rest.hidden = true
+      bar.inert = $('#desk-body').inert = false
+      rest.replaceChildren()
+      rail.querySelector('[aria-current]')?.focus({ preventScroll: true })
+    }, logo, tr('Open Concertino', '打开 Concertino', 'Concertino を開く'))
+    bar.inert = $('#desk-body').inert = true
+    rest.replaceChildren(reopen)
+    rest.hidden = false
+    reopen.focus({ preventScroll: true })
   }
-  compact.addEventListener('change', () => fold(!compact.matches))
-  $('#fold').addEventListener('click', () => fold(!sidebarOpen))
-  for (const control of desk.querySelectorAll('button[aria-label]')) control.title = control.getAttribute('aria-label')
-
-  function scopeMenu(open) {
-    $('#scope-menu').hidden = !open
-    $('#scope').setAttribute('aria-expanded', open)
+  function zoom(value) {
+    desktop.classList.toggle('is-zoomed', value)
+    document.body.classList.toggle('desk-zoomed', value)
+    for (const sibling of all('.masthead, .intro, .features, .faq, .coda, footer, .skip')) sibling.inert = value
+    controls()
   }
-  $('#scope').addEventListener('click', () => scopeMenu($('#scope-menu').hidden))
-  document.addEventListener('click', e => {
-    if (!e.target.closest('.title-search')) scopeMenu(false)
-    if (compact.matches && sidebarOpen && !e.target.closest('#rail, #fold')) fold(false)
-  })
-  desk.addEventListener('keydown', e => {
-    if (e.key !== 'Escape' || e.isComposing) return
-    if (!$('#scope-menu').hidden) {
-      scopeMenu(false)
-      $('#scope').focus()
-    } else if (compact.matches && sidebarOpen && !titleQuery.value) {
-      fold(false)
-      $('#fold').focus()
+  const lights = box('desk-lights')
+  const headLeft = box('desk-left')
+  const title = node('span', '', 'desk-title')
+  const headRight = box('desk-right')
+  const fold = tool('sidebar', '', () => {
+    if (small) drawer(shade.hidden)
+    else {
+      folded = !folded
+      layout()
+    }
+  }, 'desk-fold')
+  fold.setAttribute('aria-controls', rail.id)
+  bar.append(lights, headLeft, title, headRight)
+  function controls() {
+    const full = desktop.classList.contains('is-zoomed')
+    const light = (cls, name, fn, key) => named(button('desk-light ' + cls, fn, key), name)
+    lights.replaceChildren(
+      light('desk-red', names.close, hideWindow, '×'),
+      light('desk-yellow', tr('Minimize', '最小化', 'しまう'), hideWindow, '−'),
+      light('desk-green', full ? tr('Restore', '还原', '元に戻す') : tr('Zoom', '缩放', '拡大'),
+        () => { zoom(!full); lights.lastElementChild.focus({ preventScroll: true }) }, full ? '−' : '+'))
+  }
+  let folded = false, small = false
+  let header = {}
+  const stack = []
+  function drawer(open) {
+    const shown = small && open
+    shade.hidden = !shown
+    desktop.classList.toggle('has-drawer', shown)
+    rail.inert = small && !shown
+    main.inert = shown
+    fold.setAttribute('aria-expanded', String(small ? shown : !folded))
+  }
+  function layout() {
+    closeMenu()
+    desktop.classList.toggle('is-folded', folded && !small)
+    desktop.classList.toggle('is-small', small)
+    drawer(false)
+    named(fold, tr('Toggle sidebar', '切换侧边栏', 'サイドバーを切り替える'))
+    drawSidebar()
+  }
+  shade.onclick = () => drawer(false)
+  let lastWidth = 0
+  const resize = new ResizeObserver(([entry]) => {
+    const width = entry.contentRect.width
+    if (!width || width === lastWidth) return
+    lastWidth = width
+    if ((width < 760) !== small) {
+      small = width < 760
+      layout()
     }
   })
-  function openSearch() {
-    showPopup('search', titleQuery.value.trim() || undefined)
+  const previous = () => {
+    const entry = stack.pop()
+    if (entry) load(entry.page, entry.chat, undefined, null, entry.y)
   }
-  $('#quick-search').addEventListener('click', openSearch)
-  $('[data-action="search"]').addEventListener('click', openSearch)
-  $('[data-action="settings"]').addEventListener('click', () => showPopup('settings'))
-  titleQuery.placeholder = titleQuery.getAttribute('aria-label')
-  titleQuery.addEventListener('input', drawSidebar)
-  titleQuery.addEventListener('focus', () => scopeMenu(false))
-  titleQuery.addEventListener('keydown', e => {
-    if (e.isComposing || e.key !== 'Enter' || !titleQuery.value.trim()) return
-    e.preventDefault()
-    list.querySelector('button')?.click()
-  })
+  function setHeader(options) {
+    // Return to the previous page when leaving a session's nested detail view.
+    if (options.crumb && !('back' in options)) header.back = null
+    if ('refresh' in options && !('accessory' in options)) header.accessory = null
+    Object.assign(header, options)
+    title.textContent = header.crumb
+    const back = header.back || (stack.length && previous)
+    headLeft.replaceChildren(fold)
+    if (back) headLeft.append(tool('prev', names.back, back))
+    headRight.replaceChildren()
+    if (header.accessory) headRight.append(header.accessory)
+    if (header.refresh) {
+      const refresh = tool('refresh', names.refresh, () => {
+        if (refresh.disabled) return
+        refresh.disabled = true
+        header.refresh()
+        const el = headRight.querySelector('.desk-refresh')
+        if (!el) return
+        el.classList.add('spinning')
+        setTimeout(() => { el.classList.remove('spinning'); el.disabled = false }, 500)
+      }, 'desk-refresh')
+      headRight.append(refresh)
+    }
+  }
+  const section = page => projects.includes(page) ? names.projects : agents.includes(page) ? names.usage : names[page] || page
+  function load(page, chat, tab, hit = null, y = 0) {
+    closePopup()
+    closeMenu()
+    drawer(false)
+    ui.page = page
+    ui.hit = hit
+    header = {}
+    setHeader({ crumb: section(page), refresh: redraw })
+    drawSidebar()
+    main.setAttribute('aria-label', names[page] || page)
+    main.replaceChildren()
+    if (page === 'insights') renderInsights(ui, tab)
+    else if (page === 'network') renderNetwork(ui, tab)
+    else if (agents.includes(page)) renderUsage(ui, quotas.find(q => q.agent === page))
+    else if (page === 'overview') renderOverview(ui)
+    else renderProject(ui, chat)
+    main.scrollTop = y
+  }
+  function reachable(page) {
+    const key = projects.includes(page) ? 'projects' : page === standalone ? 'chats' : page
+    if (key === 'overview') return true
+    return visible(key, 'sidebar') || (key !== 'chats' && visible(key, 'overview'))
+  }
+  function redraw() {
+    const current = ui.page
+    const narrow = main.querySelector('.pj-workspace[data-layout="detail"]')
+    const chat = narrow && ui.session.routes?.get(current)?.selected
+    if (!reachable(current)) {
+      stack.length = 0
+      load('overview')
+    } else {
+      for (let i = stack.length - 1; i >= 0; i--) if (!reachable(stack[i].page)) stack.splice(i, 1)
+      load(current, chat, undefined, null, main.scrollTop)
+    }
+  }
+  function navigate(page, chat, tab, hit) {
+    if (page !== ui.page) {
+      const selected = ui.session.routes?.get(ui.page)?.selected
+      stack.push({ page: ui.page, chat: selected, y: main.scrollTop })
+      if (stack.length > 30) stack.shift()
+    }
+    load(page, chat, tab, hit)
+  }
+  function go(page) {
+    stack.length = 0
+    searchQuery = ''
+    load(page)
+  }
+  function openChat(chat, hit = null) {
+    searchQuery = ''
+    navigate(chat.project, chat, undefined, hit)
+  }
 
-  function drawSidebar() {
-    const term = titleQuery.value.toLowerCase().trim()
+  let menu = null, menuOwner
+  function closeMenu() {
+    if (!menu) return
+    menu.remove()
+    menuOwner.setAttribute('aria-expanded', 'false')
+    menu = null
+  }
+  function popover(owner, entries) {
+    const repeat = menu && menuOwner === owner
+    closeMenu()
+    if (repeat) return
+    menu = box('desk-popover', ...entries)
+    menuOwner = owner
+    owner.setAttribute('aria-expanded', 'true')
+    menu.setAttribute('role', 'group')
+    desktop.append(menu)
+    const frame = desktop.getBoundingClientRect()
+    const rect = owner.getBoundingClientRect()
+    const right = folded && !small
+    const x = (right ? rect.right + 5 : rect.left) - frame.left
+    const y = (right ? rect.top : rect.bottom + 5) - frame.top
+    menu.style.left = Math.max(6, Math.min(x, desktop.clientWidth - menu.offsetWidth - 8)) + 'px'
+    menu.style.top = Math.max(6, Math.min(y, desktop.clientHeight - menu.offsetHeight - 8)) + 'px'
+    menu.addEventListener('keydown', e => {
+      const buttons = [...e.currentTarget.children]
+      const direction = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0
+      if (direction) {
+        e.preventDefault()
+        buttons[(buttons.indexOf(e.target) + direction + buttons.length) % buttons.length].focus()
+      }
+    })
+    entries[0].focus({ preventScroll: true })
+  }
+  document.addEventListener('pointerdown', e => {
+    if (menu && !menu.contains(e.target) && !menuOwner.contains(e.target)) closeMenu()
+  })
+  document.addEventListener('focusin', e => {
+    if (menu && !menu.contains(e.target) && !menuOwner.contains(e.target)) closeMenu()
+  })
+  const arrow = node('span', '', 'desk-spacer')
+  let searchQuery = ''
+  function searchBar(list) {
+    const field = node('input')
+    field.type = 'text'
+    field.autocomplete = 'off'
+    field.spellcheck = false
+    field.placeholder = names.titles
+    field.setAttribute('aria-label', names.titles)
+    field.value = searchQuery
+    const scope = named(button('desk-scope', () => {
+      popover(scope, [button('desk-menu-item', () => showPopup('search', field.value), names.search)])
+    }, icon('magnifier'), icon('down')), names.search)
+    scope.setAttribute('aria-expanded', 'false')
+    const clear = tool('cross', tr('Clear', '清除', '消去'), () => {
+      field.value = ''
+      filter()
+      field.focus({ preventScroll: true })
+    }, 'desk-clear')
+    clear.hidden = !searchQuery
+    function filter() {
+      searchQuery = field.value
+      clear.hidden = !field.value
+      drawList(list)
+    }
+    field.addEventListener('input', filter)
+    field.addEventListener('keydown', event => {
+      if (event.isComposing) return
+      if (event.key === 'Enter') showPopup('search', field.value.trim())
+      if (event.key === 'Escape' && field.value) {
+        event.preventDefault()
+        clear.click()
+      }
+    })
+    return box('desk-search', scope, field, clear)
+  }
+
+  function projectIcon(project, monogram = false) {
+    const tile = box('desk-project-icon', monogram ? project.slice(0, 1) : icon('folder'))
+    if (monogram) tile.classList.add('monogram')
+    if (ui.connected.has(project)) {
+      const dot = node('i')
+      dot.title = tr('Connected', '已连接', '接続済み')
+      tile.append(dot)
+    }
+    return tile
+  }
+  function drawList(list) {
+    const compact = folded && !small
+    const term = searchQuery.trim().toLowerCase()
     list.replaceChildren()
-    const add = (key, label, graphic, go) => {
-      const item = button('nav-item', go || (() => navigate(key)), graphic, node('span', label))
-      if (page === key) item.setAttribute('aria-current', 'page')
+    const group = label => list.append(node('div', label, 'desk-group'))
+    const entry = (page, glyph) => {
+      const label = names[page] || page
+      const item = named(button('desk-row', () => go(page), glyph), label)
+      if (!compact) item.append(node('span', label))
+      if (ui.page === page) item.setAttribute('aria-current', 'page')
       list.append(item)
     }
-    if (term) {
-      for (const project of projects) {
-        if (project.toLowerCase().includes(term)) add(project, project, icon('folder'))
+    if (term && !compact) {
+      list.append(button('desk-row desk-wide-search', () => showPopup('search', searchQuery.trim()),
+        icon('lens'), node('span', names.search), arrow, icon('return')))
+      const matches = text => text.toLowerCase().includes(term)
+      const folders = visible('projects', 'sidebar') ? projects.filter(p => matches('/Projects/' + p)) : []
+      if (folders.length) group(names.projects)
+      for (const folder of folders) entry(folder, projectIcon(folder))
+      const results = ui.chats().filter(c =>
+        visible(c.project === standalone ? 'chats' : 'projects', 'sidebar') && (matches(c.title) || matches(c.id)))
+        .sort((a, b) => a.days - b.days || b.time.localeCompare(a.time))
+      if (results.length) group(tr('Sessions', '会话', 'セッション'))
+      for (const chat of results) {
+        const column = box('desk-small-result', node('span', chat.title), node('small', chat.project + ' · ' + chat.client))
+        list.append(named(button('desk-row', () => openChat(chat), symbol(chat.agent), column), chat.title))
       }
-      for (const chat of chats) {
-        if (chat.title.toLowerCase().includes(term)) add('', chat.title, symbol(chat.agent), () => openChat(chat))
-      }
-      if (!list.childElementCount) list.append(node('p', tr('No matching titles', '没有匹配的标题', '一致するタイトルはありません'), 'rail-label'))
-      add('', searchLabel, icon('magnifier'), openSearch)
+      if (!folders.length && !results.length) list.append(node('div',
+        tr('No matching titles', '没有匹配的标题', '一致するタイトルがありません'), 'desk-missing'))
       return
     }
-    add('overview', pageNames.overview, icon('grid'))
-    add('insights', pageNames.insights, icon('history'))
-    if (showNetwork) add('network', pageNames.network, icon('globe'))
-    list.append(node('div', tr('Usage', '用量', '使用状況'), 'rail-label'))
-    for (const data of quotas) add('', data.agent, symbol(data.agent), () => showPopup('quota', data))
-    list.append(node('div', projectLabel, 'rail-label'))
-    for (const project of projects) add(project, project, icon('folder'))
-    add(standalone, standalone, icon('bubbles'))
-  }
-
-  function markScene() {
-    press('scene', pageNames[page] ? page : 'project')
-  }
-
-  function openChat(chat) {
-    navigate(chat.project, chat)
-  }
-
-  function navigate(next, chat, tab) {
-    const fromList = list.contains(document.activeElement)
-    page = next
-    if (compact.matches) fold(false)
-    titleQuery.value = ''
-    drawSidebar()
-    markScene()
-    $('#crumb').textContent = pageNames[page] || page
-    main.replaceChildren()
-    if (page === 'overview') overview()
-    else if (page === 'insights') renderInsights(main, i => openChat(chats[i]), tab)
-    else if (page === 'network') renderNetwork(main)
-    else projectView(chat)
-    main.scrollTop = 0
-    if (fromList) main.focus({ preventScroll: true })
-  }
-
-  function quotaCard(data) {
-    const card = button('desk-card quota-card', () => showPopup('quota', data))
-    const n = chats.filter(c => c.agent === data.agent).length
-    const label = box('desk-line', symbol(data.agent), node('strong', data.agent), node('small', sessions(n), 'push'), icon('down'))
-    const stats = box('quota-stats')
-    data.remaining.forEach((amount, i) => {
-      const number = node('span', amount + '%', 'quota-ring')
-      number.style.setProperty('--value', amount + '%')
-      const caption = i ? tr('Weekly', '每周', '週間') : tr('5-hour', '5 小时', '5時間')
-      const reset = i ? (data === quotas[0] ? '12/25' : '12/23') : (data === quotas[0] ? '12:50' : '13:55')
-      const resetAt = node('small')
-      resetAt.append(node('span', tr('Resets ', '重置于 ', 'リセット '), 'reset-label'), reset)
-      stats.append(box('quota-stat', number, node('span', caption), resetAt))
-    })
-    const amount = box('desk-amount', node('b', data.amount), node('small', today))
-    stats.append(box('quota-trend', amount, sparkline(data), node('small', week + ' ' + data.week)))
-    card.append(label, stats)
-    if (data === quotas[1]) card.classList.add('jade')
-    return card
-  }
-
-  function disclosure(title, glyph, rows, count) {
-    const head = button('desk-line desk-heading', () => {
-      rows.hidden = !rows.hidden
-      head.setAttribute('aria-expanded', !rows.hidden)
-    }, icon(glyph), node('strong', title), node('small', count, 'push'), icon('down'))
-    head.setAttribute('aria-expanded', 'true')
-    return box('desk-card ' + glyph + '-card', head, rows)
-  }
-
-  function overview() {
-    const connected = box('desk-meta', node('i', '', 'presence'), tr('2 projects connected', '已连接 2 个项目', '2件のプロジェクトが接続中'),
-      icon('link'), tr('2 linked pairs', '2 组关联', '2組のリンク'))
-    const title = box('desk-title', icon('grid'), node('h3', pageNames.overview), connected)
-    const cards = box('desk-grid', ...quotas.map(quotaCard))
-    const time = button('desk-card desk-line time-card', () => navigate('insights', undefined, 0),
-      icon('clock'), node('strong', tr('Time', '使用时间', '利用時間')),
-      node('small', today, 'push'), tr('1 hr, 52 min', '1 小时 52 分钟', '1時間52分'),
-      node('small', tr('30 switches', '切入 30 次', '切り替え 30回')), icon('down'))
-    const mode = node('small')
-    const syncMode = value => {
-      auto = value
-      mode.textContent = auto ? tr('Auto', '自动', '自動') : tr('Manual', '手动', '手動')
+    entry('overview', icon('grid'))
+    for (const key of ['insights', 'network']) if (visible(key, 'sidebar')) entry(key, icon(icons[key]))
+    const sources = agents.filter(agent => visible(agent, 'sidebar'))
+    if (!compact && sources.length) group(names.usage)
+    for (const agent of sources) entry(agent, symbol(agent))
+    const showProjects = visible('projects', 'sidebar')
+    const showChats = visible('chats', 'sidebar')
+    if (!compact && (showProjects || showChats)) group(names.projects)
+    if (compact && showProjects) {
+      list.append(box('desk-mini-rule'))
+      const pick = named(button('desk-row', () => popover(pick, projects.map(name => {
+        const mark = name === ui.page ? icon('check') : node('i')
+        return button('desk-menu-item', () => go(name), projectIcon(name), name, box('desk-spacer'), mark)
+      })), icon('folder')), names.projects)
+      pick.setAttribute('aria-expanded', 'false')
+      list.append(pick)
     }
-    syncMode(auto)
-    const active = box('desk-line', button('desk-link', () => navigate('Atlas'), 'Atlas', icon('down')), node('span', '', 'push'),
-      mode, toggle(tr('Automatic handoffs', '自动接力', '自動引き継ぎ'), auto, syncMode))
-    const plan = button('desk-line plan-link', () => showPopup('handoff', chats[0]),
-      symbol('Codex'), icon('arrow'), symbol('Antigravity'), node('span', handoff), icon('down'))
-    const history = button('desk-line history-link', () => openChat(chats[1]),
-      node('i', '', 'presence'), tr('Review map downloads', '复核地图下载', '地図のダウンロードを検証'),
-      node('small', tr('Completed', '已完成', '完了'), 'push'))
-    const passes = disclosure(tr('Handoffs', '跨 Agent 协作', 'エージェント連携'), 'switch', box('desk-passes', active, history, plan), '')
-    const tiles = box('desk-projects')
-    for (const project of projects.slice(0, 2)) {
-      const top = box('desk-line', node('i', '', 'presence'), node('span', '', 'push'), ...quotas.map(q => symbol(q.agent)))
-      const count = inProject(project).length
-      const summary = locale === 'ja' ? '会話' + count + '件' : sessions(count)
-      tiles.append(button('desk-tile', () => navigate(project), top, node('span', project), node('small', summary)))
-    }
-    const recent = disclosure(projectLabel, 'folder', tiles, String(projects.length))
-    main.replaceChildren(title, cards, time, box('desk-grid', passes, recent), activityChart())
-  }
-
-  function activityChart() {
-    const labels = [tr('Daily', '每日', '日別'), tr('Weekly', '每周', '週別'), tr('Cumulative', '累计', '累計')]
-    const details = node('small', '', 'chart-detail')
-    const buttons = box('chart-ranges')
-    const heading = box('desk-line chart-title', node('strong', tr('Combined activity', '综合活动', 'アクティビティ')), details, buttons)
-    const heat = box('heat')
-    const months = box('months')
-    const value = (n, label) => box('chart-stat', node('small', label), node('strong', n + ' tokens'))
-    const totals = box('chart-totals', value('1.4M', today), value('13M', week))
-    const chart = box('desk-card activity-card', totals, heading, heat, months)
-    const days = Array.from({ length: 364 }, (_, i) => 95 + ((i + 711) * (i + 149) * 73) % 1451)
-    days.splice(-7, 7, 1130, 1300, 2490, 2950, 1544, 2135, 1351)
-    const sum = a => a.reduce((n, d) => n + d, 0)
-    const fmt = n => n < 1000 ? n + 'K' : Number((n / 1000).toFixed(2)) + 'M'
-    const dates = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' })
-    const date = i => dates.format(new Date(2026, 0, 1 + i))
-    const monthNames = new Intl.DateTimeFormat(locale, { month: 'short' })
-    for (let i = 0; i < 12; i++) {
-      months.append(node('span', monthNames.format(new Date(2026, i, 1))))
-    }
-    function draw() {
-      const total = sum(days)
-      const caption = fmt(total) + tr(' tokens in 52 weeks', ' tokens · 52 周', ' トークン · 52週間')
-      details.textContent = caption
-      heat.replaceChildren()
-      heat.classList.toggle('weekly', period !== 0)
-      Array.from(buttons.children).forEach((btn, i) => btn.setAttribute('aria-pressed', i === period))
-      const length = period === 0 ? 364 : 52
-      for (let i = 0; i < length; i++) {
-        const end = period ? i * 7 + 6 : i
-        const start = period === 1 ? end - 6 : period === 2 ? 0 : i
-        const amount = sum(days.slice(start, end + 1))
-        const range = (period ? date(start) + ' – ' : '') + date(end)
-        const text = range + ' · ' + fmt(amount)
-        const cell = node('i')
-        cell.setAttribute('aria-hidden', 'true')
-        cell.style.setProperty('--level', Math.min(1, amount / [1800, 10500, total][period]))
-        cell.title = text
-        heat.append(cell)
+    if (showProjects) {
+      for (const name of projects) {
+        if (!compact || ui.connected.has(name) || ui.page === name) entry(name, projectIcon(name, compact))
       }
-      heat.onpointerover = e => { if (e.target.title) details.textContent = e.target.title }
-      heat.onpointerleave = () => { details.textContent = caption }
-      heat.setAttribute('aria-label', caption + ' · ' + labels[period])
-      heat.setAttribute('role', 'img')
     }
-    labels.forEach((label, i) => buttons.append(button('', () => { period = i; draw() }, label)))
-    draw()
-    return chart
+    if (showChats) entry(standalone, icon('bubbles'))
   }
-
-  function projectView(initial) {
-    const records = inProject(page)
-    const title = box('desk-title', icon(page === standalone ? 'bubbles' : 'folder'), node('h3', page))
-    const picker = box('session-list')
-    const reading = box('reading')
-    const layout = box('project-split', picker, reading)
-    const memory = button('desk-chip', () => {
-      memory.setAttribute('aria-pressed', memory.getAttribute('aria-pressed') !== 'true')
-      populate()
-    }, tr('Project memory', '项目记忆', 'プロジェクトメモ'))
-    memory.setAttribute('aria-pressed', false)
-    if (page !== standalone) title.append(memory)
-    let currentChat = initial || records[0]
-    function choose(chat) {
-      currentChat = chat
-      for (const el of picker.children) el.setAttribute('aria-pressed', el.chat === chat)
-      const author = box('desk-line', symbol(chat.agent), chat.agent)
-      const actions = box('reading-actions')
-      if (page !== standalone) {
-        const saved = notes.has(chat)
-        const save = button('desk-chip', () => {
-          if (saved) notes.delete(chat)
-          else notes.add(chat)
-          if (memory.getAttribute('aria-pressed') === 'true') populate()
-          else choose(chat)
-          reading.querySelector('button')?.focus({ preventScroll: true })
-        }, saved ? tr('Remove note', '移除笔记', 'メモを削除') : tr('Save to memory', '记入项目记忆', 'メモに保存'))
-        actions.append(save, button('desk-chip dark-chip', () => showPopup('handoff', chat), handoff, icon('arrow')))
-      }
-      reading.replaceChildren(node('h4', chat.title), node('p', chat.question, 'chat-question'), author, node('p', chat.reply, 'chat-reply'), actions)
-      reading.scrollTop = 0
+  function drawSidebar() {
+    closeMenu()
+    const compact = folded && !small
+    const position = rail.querySelector('.desk-list')?.scrollTop || 0
+    const logo = node('img')
+    logo.src = 'assets/score.png'
+    logo.alt = ''
+    const brand = box('desk-brand', logo, node('span', 'Concertino'))
+    const list = box('desk-list')
+    const head = box('desk-head', brand)
+    if (visible('projects', 'sidebar') || visible('chats', 'sidebar')) {
+      if (compact) {
+        const find = tool('magnifier', names.titles, () => {
+          folded = false
+          layout()
+          rail.querySelector('input')?.focus({ preventScroll: true })
+        }, 'desk-mini-find')
+        head.append(find)
+      } else head.append(searchBar(list))
     }
-    function populate() {
-      const onlyNotes = memory.getAttribute('aria-pressed') === 'true'
-      picker.replaceChildren()
-      const items = records.filter(c => !onlyNotes || notes.has(c))
-      if (!items.length) {
-        reading.replaceChildren()
-        picker.append(node('p', tr('Save a reply to find it here.', '把回复记入项目记忆后，就能在这里找到。', '会話から保存したメモがここに表示されます。'), 'empty'),
-          button('desk-chip', () => memory.click(), tr('Back to chats', '返回会话', '会話に戻る')))
-        return
-      }
-      for (const chat of items) {
-        const title = onlyNotes ? chat.reply : chat.title
-        const row = button('session-row', () => choose(chat), symbol(chat.agent), node('span', title), node('small', chat.agent))
-        row.chat = chat
-        picker.append(row)
-      }
-      choose(items.includes(currentChat) ? currentChat : items[0])
+    drawList(list)
+    const settings = tool('gear', names.settings, () => showPopup('settings'), 'desk-settings')
+    const quit = tool('power', names.quit, () => showPopup('quit'))
+    const update = ui.prefs.updates && ui.prefs.updateAvailable
+      ? tool('tray', tr('Update available', '有可用更新', 'アップデートがあります'), () => showPopup('update'), 'desk-update')
+      : null
+    if (!compact) settings.append(node('span', names.settings))
+    const foot = box('desk-foot')
+    if (compact) {
+      if (update) foot.append(update)
+      foot.append(quit, box('desk-mini-rule'), settings)
+    } else {
+      foot.append(settings, box('desk-spacer'))
+      if (update) foot.append(update)
+      foot.append(quit)
     }
-    main.replaceChildren(title, layout)
-    populate()
+    rail.replaceChildren(head, list, foot)
+    list.scrollTop = position
   }
-
-  function reset() {
-    closePopup()
-    auto = false
-    showNetwork = true
-    period = 0
-    notes.clear()
-    tour.reset()
-    resetPanels()
-    fold(!compact.matches)
-    navigate('overview')
-    list.scrollTop = 0
-    const arrow = $('#restart svg')
-    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      arrow.animate([{ transform: 'rotate(-180deg)' }, { transform: 'rotate(0)' }], { duration: 300, easing: 'ease-out' })
+  desktop.addEventListener('keydown', e => {
+    if (e.isComposing || e.defaultPrevented || !overlay.hidden || !rest.hidden) return
+    if (e.key === 'Escape') {
+      if (menu) {
+        closeMenu()
+        menuOwner.focus({ preventScroll: true })
+      } else if (!shade.hidden) {
+        drawer(false)
+        fold.focus({ preventScroll: true })
+      } else if (desktop.classList.contains('is-zoomed')) zoom(false)
     }
-  }
-
-  $('#restart').addEventListener('click', reset)
-  for (const scene of scenes) scene.addEventListener('click', () => {
-    closePopup()
-    if (scene.dataset.scene === 'search') openSearch()
-    else navigate(scene.dataset.scene === 'project' ? 'Atlas' : scene.dataset.scene)
-    const bounds = desk.getBoundingClientRect()
-    if (bounds.top < 0) desk.scrollIntoView({ block: 'start' })
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f' && !e.altKey) {
+      e.preventDefault()
+      if (e.shiftKey) return showPopup('search', searchQuery)
+      if (folded && !small) { folded = false; layout() }
+      if (small) drawer(true)
+      const input = rail.querySelector('input')
+      if (input) {
+        input.focus({ preventScroll: true })
+        input.select()
+      } else showPopup('search')
+    }
   })
-  fold(sidebarOpen)
-  navigate('overview')
-  desk.hidden = false
-  $('.scenes').hidden = false
-  for (const link of all('[data-jump]')) {
-    link.hidden = false
-    link.addEventListener('click', () => {
-      closePopup()
-      switch (link.dataset.jump) {
-        case 'search': showPopup('search', tr('offline', '离线', 'オフライン')); break
-        case 'quota': showPopup('quota', quotas[0]); break
-        case 'project': openChat(chats[0]); break
-        case 'weekly': navigate('insights', undefined, 2); break
+  function openHash() {
+    const id = location.hash.slice(1)
+    if (id === 'demo') go('Atlas')
+    else if (id.startsWith('session-')) {
+      const chat = chats.find(c => c.id === id.slice(8) && enabled(c))
+      if (chat) {
+        openChat(chat)
+        desktop.scrollIntoView({ block: 'center', behavior: 'instant' })
       }
-      if (veil.hidden) {
-        main.focus({ preventScroll: true })
-        desk.scrollIntoView({ block: 'start' })
-      } else {
-        popup.scrollIntoView({ block: 'center' })
-      }
-    })
+    }
   }
+  controls()
+  appearance()
+  desktop.hidden = false
+  small = desktop.clientWidth < 760
+  layout()
+  resize.observe(desktop)
+  go('overview')
+  openHash()
+  window.addEventListener('hashchange', openHash)
 })()
