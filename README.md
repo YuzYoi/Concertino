@@ -4,53 +4,49 @@
 
 <h1 align="center">Concertino</h1>
 
-<p align="center">
-  <b>One Mac workspace for Codex and Antigravity.</b><br>
-  Find a conversation or hand off a task. Check your limits from the menu bar.<br>
-  Built natively in Swift with SwiftUI and AppKit.
-</p>
+<p align="center">A native Mac workspace for AI agents, project memory and code review.</p>
+
+<p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a></p>
 
 <p align="center">
-  <a href="https://github.com/idealstarry/Concertino/releases/download/0.1.0/Concertino-0.1.0-arm64.dmg"><b>Download for Mac</b></a> &nbsp;·&nbsp;
-  <a href="https://idealstarry.github.io/Concertino/">Website</a> &nbsp;·&nbsp;
-  <a href="https://idealstarry.github.io/Concertino/#demo">Try the demo</a> &nbsp;·&nbsp;
-  <a href="https://idealstarry.github.io/Concertino/?lang=zh">中文</a>
+  <a href="https://yuzyoi.github.io/Concertino/?lang=en">Website</a> ·
+  <a href="https://yuzyoi.github.io/Concertino/?lang=en#product">Try Concertino</a> ·
+  <a href="https://github.com/YuzYoi/Concertino/releases/latest"><strong>Download for Mac</strong></a>
 </p>
 
-<p align="center">macOS 14+ &nbsp;·&nbsp; Apple silicon &nbsp;·&nbsp; GPL-3.0-only</p>
+[![Concertino on macOS with agent quotas, handoffs and projects](docs/assets/overview.webp)](https://yuzyoi.github.io/Concertino/?lang=en#product)
 
-[![Concertino showing both agents’ quotas, handoffs, projects and token activity on a Mac desktop](docs/assets/overview.webp)](https://idealstarry.github.io/Concertino/)
+## Why Concertino?
 
-## Pick up where you left off
+You wrote a fix with Codex. Antigravity reviewed it. A week later you remember the file, but which chat explained the decision?
 
-You asked Codex to save a trail map offline. Antigravity checked what happens if the download stops. A week later, all you remember is “offline.”
+Concertino groups conversations by project on your Mac. It currently supports Codex and Antigravity. Search for the file, open the original reply and hand the next task to either agent. The app is built in Swift with SwiftUI and AppKit.
 
-- **Search both histories.** Type to filter titles, or choose **Search chat history** from the magnifying glass menu. Find a phrase or file path and jump to the original message.
-- **Keep the decision.** Save the answer, a fix or the next step in project memory. Each note links back to the conversation that explains it.
-- **Hand off the work.** Link the two chats, choose the notes to include and preview the draft. Ask the other agent for a fresh review when you need one.
+## Quick start
 
-[![Project conversations from both agents with a linked review of offline trail maps](docs/assets/project.webp)](https://idealstarry.github.io/Concertino/#demo)
+1. [Download the DMG](https://github.com/YuzYoi/Concertino/releases/latest) for Apple silicon and macOS 14 or later. Drag **Concertino** into **Applications** and open it.
+2. Click the music notes in the menu bar to see your limits. Choose **Open** to browse projects.
+3. Choose either or both agents in **Settings → Data sources**. For handoffs, open the same folder in both clients and set up **Settings → General → Concertino MCP**.
 
-## See what changed
+## Features
 
-| In Concertino | What you can do |
-| --- | --- |
-| **Menu bar** | Check the quota left for each agent and when it resets. |
-| **Usage** | Trace local token activity by project, session and model. Compare it with an estimate at API prices. |
-| **Insights** | Walk through the week by project. Follow an outcome back to the question, reply, independent review or a Git commit you linked. |
-| **Network** | Inspect connections, compare routes and control an optional Mihomo proxy. Hide the entire module in Settings. |
+- **Search across agents.** Find a phrase or file path in local questions and replies, then jump to the exact message.
+- **Project memory.** Save a decision, a fix or the next step alongside a link to the discussion.
+- **Handoffs.** Ask the other agent for an independent review. Choose the notes to include and read the draft first.
+- **Menu bar and usage.** Check remaining quotas and reset times. Break down local token counts by project, session or model.
+- **Weekly review.** Trace an outcome to the question, answer, review or Git commit behind it.
+- **Optional network tools.** Inspect connections or compare routes with Mihomo. Download the core separately or hide Network in Settings.
 
-The screenshots and [interactive examples](https://idealstarry.github.io/Concertino/#demo) use fictional projects and sample data.
+[![An Atlas conversation and its linked review in Concertino](docs/assets/project.webp)](https://yuzyoi.github.io/Concertino/?lang=en#demo)
 
-## Get started
+| To | Where to go | Shortcut |
+| --- | --- | --- |
+| Open Overview | Menu bar → Open | `⌘1` |
+| Filter titles | Sidebar → Search titles | `⌘F` |
+| Search messages | Magnifying glass → Search chat history | `⇧⌘F` |
+| Choose visible sections | Settings → Layout | `⌘,` |
 
-1. Download the [v0.1.0 disk image](https://github.com/idealstarry/Concertino/releases/tag/0.1.0) for Apple silicon. The app is ad hoc signed and has not been notarized by Apple. The release page includes the SHA-256 checksum.
-2. Copy **Concertino** to **Applications** and open it. Click the music notes in the menu bar, then choose **Open**.
-3. Choose your local assistants under **Settings → Data sources**. Use **Settings → Layout** to keep only the sections you want.
-
-Browse existing conversations offline. Live quota checks, handoffs and network tools use their respective services. Foreground app tracking is opt-in. Mihomo downloads separately, with your confirmation.
-
-The app supports English, Simplified Chinese, Traditional Chinese and Japanese.
+Conversation history and project notes are available offline. Live quota checks, approved handoffs and network checks use their respective services. App time tracking is opt-in.
 
 ## Using Concertino
 
@@ -153,13 +149,13 @@ With Concertino MCP and its prompt hook configured, either assistant can use `re
 
 Open **Network** below Insights. It opens on **Proxy**, with **IP** and **VPS** alongside it. Select **Profiles** or **Rules** in the current profile card for details.
 
-Concertino does not bundle Mihomo or download it at first launch. To install it separately, go to **Settings → Network → Mihomo → Download**. You can also add a proxy profile and confirm the download when needed. Concertino checks the SHA-256 hashes of the official archive and the extracted executable before installation. A verified local copy is reused, including offline. Startup and automatic subscription refresh never prompt for a download. Installing the core alone requires no administrator access and does not turn on the system proxy or TUN.
+Concertino does not bundle Mihomo or download it at first launch. To install it separately, go to **Settings → Network → Mihomo → Download**. You can also add a proxy profile and confirm the download when needed. Concertino verifies the official archive and the extracted executable before installation. A verified local copy is reused, including offline. Startup and automatic subscription refresh never prompt for a download. Installing the core alone requires no administrator access and does not turn on the system proxy or TUN.
 
 The menu bar icon shows **S** for the system proxy alone and **T** whenever TUN is active, including when both are on. With both off, it shows the plain Concertino mark.
 
 - The profile card shows the remaining subscription allowance and percentage when the provider reports them. **Profiles** shows usage, total allowance and expiration when available. For a subscription, **Refresh usage** reads the provider’s usage header without changing nodes, rules or the scheduled profile update. If no usable report is available, the previous figures keep their original timestamp. To refresh nodes and rules as well, use **Update subscription** in **Profiles**.
 - In **Profiles**, choose **+** to add an HTTPS subscription or import a local Clash YAML file. The importer reads inline nodes and rules and skips external scripts. It rejects external providers. Addresses and credentials stay in private files under the current user’s Application Support directory. Select **Edit** to set the refresh interval while Mihomo is running or keep local rules on refresh.
-- With a profile configured, Concertino starts its own [Mihomo core](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.35) by default. The default listener is `127.0.0.1:17897`. Starting the core alone leaves system routing unchanged. In **Proxy**, choose Rule, Global or Direct and select a policy group and node. **Restart core** in **Settings → Network** keeps these choices. If the worker unexpectedly exits with TUN off, Concertino can retry locally once per minute while the configuration and proxy ownership still match.
+- With a profile configured, Concertino starts its own [Mihomo core](https://github.com/MetaCubeX/mihomo) by default. The default listener is `127.0.0.1:17897`. Starting the core alone leaves system routing unchanged. In **Proxy**, choose Rule, Global or Direct and select a policy group and node. **Restart core** in **Settings → Network** keeps these choices. If the worker unexpectedly exits with TUN off, Concertino can retry locally once per minute while the configuration and proxy ownership still match.
 - Press **⌘,** and choose **Network**. Choose whether to start the core on demand, start it when Concertino opens or resume the proxy on this network. Switching tabs or closing Settings saves changes. **Check for Updates** compares the installed Mihomo version with the latest version tested for this Concertino release. Only a newer supported version offers an update. Verified builds of the same version stay in place. A newer upstream release appears as a notice until Concertino supports it. An update checks all saved profiles and tests HTTP and SOCKS on a temporary listener before replacing the running core. Connections may pause during restart. If verification fails, Concertino attempts to restore the previous core and listener ports. Turn off TUN before restarting or updating.
 - Select **Test all nodes** to measure latency for every node in the profile, or click the waveform beside one node. With Mihomo stopped, Concertino starts a temporary local core for the test and closes it afterward. Testing leaves the selected route and macOS proxy settings in place.
 - Concertino saves the current service’s HTTP, HTTPS and SOCKS settings and restores the settings it still controls when you turn it off or quit.
@@ -201,7 +197,7 @@ Concertino keeps recent success rates, latency and aggregate transfer measuremen
 On a Mac with Xcode or its Command Line Tools, start in a fresh checkout.
 
 ```sh
-git clone https://github.com/idealstarry/Concertino.git
+git clone https://github.com/YuzYoi/Concertino.git
 cd Concertino
 make app
 open build/Concertino.app
@@ -214,7 +210,7 @@ The root Swift package builds the macOS app and the `ConcertinoCore` library. Ru
 
 `main` tracks stable releases. Development continues on `alpha`. The release tag identifies the source for the disk image. **About** and **What’s New** also show the build number, so you can match an installation to a specific build. Release notes are bundled with the app.
 
-Choose **Settings → General → Update channel**. The DMG defaults to **Stable**, which follows the latest GitHub release. Local checkouts default to **Beta**, which tracks `alpha`. Changing channels keeps the installed version. In v0.1.0, **Check for Updates** requires `/usr/bin/python3` and an authenticated GitHub CLI. You can also download the [current release](https://github.com/idealstarry/Concertino/releases/latest) directly. Mihomo has a separate update check in **Settings → Network**.
+Choose **Settings → General → Update channel**. The DMG defaults to **Stable**, which follows the latest GitHub release. Local checkouts default to **Beta**, which tracks `alpha`. Changing channels keeps the installed version. Download the Mac app from the [latest release](https://github.com/YuzYoi/Concertino/releases/latest). Mihomo has a separate update check in **Settings → Network**.
 
 In the signed local checkout, **Update and restart** builds the exact commit you checked in a temporary directory. It requires the command line build tools and the installed app’s Apple Development identity. It leaves your working files and Git branches untouched. With the system proxy on, enable automatic core startup. The update preserves your proxy for this session without changing whether it resumes at login. Turn off TUN before installing. The menu uses the same verified handoff as `make update-local`. With the core stopped and no active proxy to transfer, it can restart without changing network settings.
 
