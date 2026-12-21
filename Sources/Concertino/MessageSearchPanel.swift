@@ -187,7 +187,7 @@ struct MessageSearchPanel: View {
         let result = page.visible(for: input)
         let terms = input.valid ? MessageQuery(input.text).terms : []
         VStack(alignment: .leading, spacing: 10) {
-            LibraryPanelHeader(title: "Search messages")
+            LibraryPanelHeader(title: SessionCommand.messages.rawValue)
             LibrarySearchField(label: "Search messages", prompt: "Words, filenames or paths", text: $text, focused: $focused)
             filters
             Hairline()

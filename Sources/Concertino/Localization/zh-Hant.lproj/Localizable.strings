@@ -935,6 +935,10 @@
 "WhatsNew.OptionalProxy.detail" = "不使用「網路」時，可以在「設定」的「佈局」中隱藏。下載 Mihomo 前會先請你確認，驗證通過後才會安裝。";
 "WhatsNew.ManualProxyUpdates.title" = "更新時保留系統代理";
 "WhatsNew.ManualProxyUpdates.detail" = "手動開啟的系統代理也能在更新時繼續使用。重新啟動前會先驗證臨時代理，保留原來的啟動設定。";
+"WhatsNew.SidebarSearch.title" = "從側邊欄搜尋";
+"WhatsNew.SidebarSearch.detail" = "點選搜尋欄裡的放大鏡，選擇「搜尋標題」或「跨對話搜尋」。收合側邊欄後，點選放大鏡即可直接跨對話搜尋。";
+"WhatsNew.SteadyHandoff.title" = "安排交接時視窗不再跳動";
+"WhatsNew.SteadyHandoff.detail" = "切換任務時，視窗大小、輸入欄和複製按鈕的位置保持不變。草稿較長時，可在預覽區內捲動查看。";
 "WhatsNew.SearchButton.title" = "從工具列搜尋對話";
 "WhatsNew.SearchButton.detail" = "按「跨對話搜尋」即可尋找本機對話中的文字或檔案路徑。";
 "WhatsNew.SessionActions.title" = "專案記憶與交接";

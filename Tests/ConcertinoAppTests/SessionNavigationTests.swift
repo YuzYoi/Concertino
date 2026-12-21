@@ -256,6 +256,13 @@ import SwiftUI
         library.sessions = [other, codex]
         library.projects = [Project(path: path, agents: [.codex, .antigravity], sessions: library.sessions)]
         store.library = library
+        for language in AppLanguage.allCases {
+            let handoff = NSHostingView(rootView: HandoffAdvisor(path: path, session: codex)
+                .environmentObject(store).environment(\.appLanguage, language))
+            let size = NSSize(width: 552, height: 460)
+            try expect(handoff.fittingSize == size && handoff.intrinsicContentSize == size,
+                       "The handoff sheet must reserve its full size even before advice loads in \(language)")
+        }
         let route = Route.project(path)
         try expect(store.searchSessions("Peer").rows.map(\.id) == [other.id] && store.searchSessions("Peer").pending == nil
                    && store.searchSessions("Source").rows.map(\.id) == [codex.id] && store.searchSessions("").rows.isEmpty,

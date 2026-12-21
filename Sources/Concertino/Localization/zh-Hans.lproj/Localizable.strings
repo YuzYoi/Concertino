@@ -935,6 +935,10 @@
 "WhatsNew.OptionalProxy.detail" = "不用「网络」时，可以在「设置」的「布局」里隐藏它。下载 Mihomo 前会先征求确认，校验通过后才会安装。";
 "WhatsNew.ManualProxyUpdates.title" = "更新时保留系统代理";
 "WhatsNew.ManualProxyUpdates.detail" = "手动开启的系统代理也可以在更新时延续。重启前会先验证临时代理，原有的启动设置保持不变。";
+"WhatsNew.SidebarSearch.title" = "在侧边栏搜索";
+"WhatsNew.SidebarSearch.detail" = "点搜索框里的放大镜，选择「搜索标题」或「跨会话搜索」。侧边栏收起时，点放大镜就能直接跨会话搜索。";
+"WhatsNew.SteadyHandoff.title" = "安排接力时窗口不再跳动";
+"WhatsNew.SteadyHandoff.detail" = "切换任务时，窗口大小、输入框和复制按钮的位置保持不变。长草稿可以在预览区内滚动查看。";
 "WhatsNew.SearchButton.title" = "从工具栏搜索对话";
 "WhatsNew.SearchButton.detail" = "点「跨会话搜索」即可查找本地对话中的文字或文件路径。";
 "WhatsNew.SessionActions.title" = "项目记忆与接力";

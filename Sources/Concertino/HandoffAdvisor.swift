@@ -141,11 +141,13 @@ struct HandoffAdvisor: View {
                 TimelineView(.periodic(from: .now, by: 60)) { clock in
                     plan(now: clock.date, turns: turns)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 DetailLoadingIndicator()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .padding(22).frame(width: 552, alignment: .leading).background(Surface.paper)
+        .padding(22).frame(width: 552, height: 460, alignment: .topLeading).background(Surface.paper)
         .task {
             await model.load(path)
             turns = await Task.detached(priority: .utility) {
@@ -173,11 +175,16 @@ struct HandoffAdvisor: View {
                         .font(.callout).monospacedDigit().foregroundStyle(.secondary)
                 }
             }.help(lang.text("Lowest fresh quota remaining. A dash means unknown."))
-            Text(lang.text(advice.reason)).font(.callout).foregroundStyle(.secondary)
-            if let name = advice.model, advice.recipient != nil && advice.recipient != session.agent {
-                Text(lang.text("Last used for this task in the project · %@", name))
-                    .font(.caption).lineLimit(1).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(lang.text(advice.reason)).font(.callout)
+                if let name = advice.model, let recipient = advice.recipient, recipient != session.agent {
+                    let detail = lang.text("Last used for this task in the project · %@", name)
+                    Text(detail).font(.caption).lineLimit(1).help(detail)
+                }
             }
+            .foregroundStyle(.secondary)
+            // Reserve both lines even when this task has no previous model.
+            .frame(minHeight: 36, alignment: .topLeading)
             if let recipient = advice.recipient {
                 Hairline()
                 draft(recipient, peer: advice.continuation)
@@ -218,10 +225,11 @@ struct HandoffAdvisor: View {
                     }
                 }
             }
+            .frame(minHeight: 26)
             DetailScrollView {
                 Text(verbatim: request).textSelection(.enabled).lineSpacing(2.5)
                     .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-            }.frame(height: 92)
+            }.frame(maxHeight: .infinity)
             HStack {
                 Text(lang.text(tooLong ? "Shorten the task or include fewer notes." :
                                     "Paste this into the original conversation to confirm."))

@@ -153,22 +153,42 @@ struct LibrarySearchField: View {
     var prompt: String?
     @Binding var text: String
     @FocusState.Binding var focused: Bool
+    var searchConversations: (() -> Void)?
 
-    var body: some View {
-        let field = HStack(spacing: 7) {
+    @ViewBuilder private var searchIcon: some View {
+        if let searchConversations {
+            HeaderIconMenu {
+                Button(lang.text("Search titles")) { focused = true }
+                Button(lang.text("Search conversations") + "…", action: searchConversations)
+            } label: {
+                HStack(spacing: 2) {
+                    Image(systemName: symbol).font(.system(size: 12.5, weight: .medium))
+                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .medium))
+                }
+            }
+            .accessibilityLabel(lang.text("Search"))
+            .help(lang.text("Search conversations") + " ⇧⌘F")
+        } else {
             Image(systemName: symbol)
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(.secondary)
                 .frame(width: 15)
                 .accessibilityHidden(true)
+        }
+    }
+
+    var body: some View {
+        let field = HStack(spacing: 7) {
+            searchIcon
             TextField("", text: $text, prompt: prompt.map { Text(verbatim: lang.text($0)).foregroundColor(.secondary) })
-                .textFieldStyle(.plain).focused($focused).accessibilityLabel(lang.text(label))
+                .textFieldStyle(.plain).focused($focused).accessibilityLabel(lang.text(label)).help(lang.text(label))
             if !text.isEmpty {
                 Button { text = ""; focused = true } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(lang.text("Clear search"))
             }
         }.font(.system(size: 12.5))
-            .padding(.horizontal, 10).frame(height: DesignTokens.iconButtonSize).help(lang.text(label))
+            .padding(.leading, searchConversations == nil ? 10 : 5)
+            .padding(.trailing, 10).frame(height: DesignTokens.iconButtonSize)
         field
             .background { FieldSurface() }
             .overlay {
@@ -596,20 +616,33 @@ struct LibraryView: View {
 
         return VStack(alignment: .leading, spacing: 0) {
             if canSearch {
-                LibrarySearchField(label: "Search all projects and sessions", prompt: "Search titles", text: $searching, focused: $searchFocus)
+                LibrarySearchField(label: "Search all projects and sessions", prompt: "Search titles",
+                                   text: $searching, focused: $searchFocus, searchConversations: searchMessages)
                     .padding(.horizontal, 11).padding(.bottom, 10)
                     .onSubmit(searchMessages)
                 if !query.isEmpty {
                     Button(action: searchMessages) {
                         HStack(spacing: 7) {
                             Image(systemName: "text.magnifyingglass")
-                            Text(lang.text("Search messages")).lineLimit(1)
+                            Text(lang.text("Search conversations")).lineLimit(1)
                             Spacer()
                             Image(systemName: "return").font(.caption).foregroundStyle(.secondary)
                         }.font(.callout).padding(.horizontal, 9).frame(height: 28)
                     }
                     .buttonStyle(DetailRowStyle()).padding(.horizontal, 10).padding(.bottom, 5)
                 }
+            } else if SessionCommand.messages.available(in: layout) {
+                // There is no title list to filter, but enabled sources are still searchable.
+                Button(action: searchMessages) {
+                    Label(lang.text("Search conversations"), systemImage: "magnifyingglass")
+                        .lineLimit(1).font(.system(size: 12.5))
+                        .padding(.horizontal, 10)
+                        .frame(maxWidth: .infinity, minHeight: DesignTokens.iconButtonSize, alignment: .leading)
+                        .background { FieldSurface() }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain).foregroundStyle(.secondary)
+                .padding(.horizontal, 11).padding(.bottom, 10)
             }
             DetailScrollView {
                 LazyVStack(alignment: .leading, spacing: 3) {
@@ -733,8 +766,10 @@ struct LibraryView: View {
                             store.select(.profile(agent))
                         }
                     }
-                    if layout.shows(.projects, on: .sidebar) || layout.shows(.chats, on: .sidebar) {
+                    if SessionCommand.messages.available(in: layout) {
                         Hairline().frame(width: 20).padding(.vertical, 4)
+                        RailIconButton(icon: .symbol("magnifyingglass"), label: lang.text("Search conversations"),
+                                       action: searchMessages)
                     }
                     if layout.shows(.projects, on: .sidebar) {
                         RailIconButton(icon: .symbol("folder"),
@@ -832,20 +867,6 @@ struct LibraryView: View {
             }
             Text(lang.text(crumb)).font(.body).foregroundStyle(.secondary)
             Spacer()
-            if SessionCommand.messages.available(in: layout) {
-                Button(action: searchMessages) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "text.magnifyingglass")
-                        Text(lang.text("Search conversations"))
-                        Text(verbatim: "⌘⇧F").font(.caption).foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                    }
-                    .font(.callout).fixedSize().padding(.horizontal, 6).frame(height: DesignTokens.iconButtonSize)
-                }
-                .buttonStyle(TextActionStyle(labelInset: 6))
-                .accessibilityLabel(lang.text("Search conversations"))
-                .padding(.trailing, 10)
-            }
             if page == .root(.network), store.networkTab != .ip {
                 switch store.networkTab {
                 case .profiles: AddProfileMenu(proxy: vps.network)

@@ -935,6 +935,10 @@
 "WhatsNew.OptionalProxy.detail" = "Hide Network in Layout settings if you don’t use it. Concertino asks before downloading Mihomo and verifies it before installation.";
 "WhatsNew.ManualProxyUpdates.title" = "Keep your proxy during updates";
 "WhatsNew.ManualProxyUpdates.detail" = "A verified temporary proxy keeps traffic flowing during restart, even with manual activation. Startup settings stay the same.";
+"WhatsNew.SidebarSearch.title" = "Search from the sidebar";
+"WhatsNew.SidebarSearch.detail" = "Open the magnifying glass menu to search titles or conversations. When the sidebar is collapsed, click the magnifying glass to search conversations directly.";
+"WhatsNew.SteadyHandoff.title" = "A steadier handoff window";
+"WhatsNew.SteadyHandoff.detail" = "Switching tasks keeps the window, task field and copy button in place. Long drafts scroll inside the preview.";
 "WhatsNew.SearchButton.title" = "Search from the toolbar";
 "WhatsNew.SearchButton.detail" = "Click Search conversations to find a message or file path across local sessions. The sidebar searches titles.";
 "WhatsNew.SessionActions.title" = "Project memory and handoffs";

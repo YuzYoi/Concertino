@@ -41,7 +41,7 @@ Compare projects, sessions, and models to find where your tokens went. Each agen
 
 Browse both agents’ chats by folder or open **Standalone** for sessions outside a project. Filter by agent or archive status and link related conversations. Press **⌘F** to search by title or session ID, or **⌘L** to open a session link.
 
-Press **⌘⇧F** to search the text of local questions and replies, including filenames and paths mentioned in them. Narrow results by project, assistant, author or date. Select a result to see the original message in context. Date filters exclude messages without timestamps. Search reads enabled sources on demand and keeps a limited cache in memory.
+In the sidebar search field, open the magnifying glass menu and choose **Search conversations** (⇧⌘F). You can search local questions and replies for text, filenames or paths. Narrow results by project, assistant, author or date. Select a result to see the original message in context. Date filters exclude messages without timestamps. Search reads enabled sources on demand and keeps a limited cache in memory.
 
 Right-click a message in a project to save a decision, a fix or a next step. Open the project bookmark to review suggestions, edit notes or mark a decision as superseded. Saved notes stay on this Mac until you delete them. Choose which assistants can use each note in a draft, then select the notes to include when you prepare a handoff.
 

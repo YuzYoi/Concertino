@@ -935,6 +935,10 @@
 "WhatsNew.OptionalProxy.detail" = "「ネットワーク」は「設定」の「レイアウト」で非表示にできます。Mihomo は確認後にダウンロードし、検証してからインストールします。";
 "WhatsNew.ManualProxyUpdates.title" = "更新中のシステムプロキシ";
 "WhatsNew.ManualProxyUpdates.detail" = "手動で有効にしたシステムプロキシも、起動設定を変えずに引き継げます。再起動の前に一時プロキシの接続を確認します。";
+"WhatsNew.SidebarSearch.title" = "サイドバーから検索";
+"WhatsNew.SidebarSearch.detail" = "検索欄の虫眼鏡から「タイトルを検索」または「会話を横断して検索」を選べます。サイドバーを閉じているときは、虫眼鏡をクリックするだけで会話を横断して検索できます。";
+"WhatsNew.SteadyHandoff.title" = "引き継ぎ画面の位置を固定";
+"WhatsNew.SteadyHandoff.detail" = "タスクを切り替えても、ウインドウの大きさや入力欄、コピーボタンの位置は変わりません。長い下書きはプレビュー内でスクロールできます。";
 "WhatsNew.SearchButton.title" = "ツールバーから会話を検索";
 "WhatsNew.SearchButton.detail" = "「会話を横断して検索」で、この Mac の会話から本文やファイルパスを探せます。";
 "WhatsNew.SessionActions.title" = "プロジェクトメモと引き継ぎ";
