@@ -32,7 +32,16 @@ const overviewPages = (() => {
   const title = text => label(text, 'ov-heading')
   const space = () => node('span', '', 'ov-spacer')
   const dot = () => node('i', '', 'ov-dot')
-  const chevron = () => node('i', '', 'ov-chevron')
+  function chevron(ui, name = 'next') {
+    const icon = ui.icon(name)
+    icon.classList.add('ov-chevron')
+    return icon
+  }
+  function transition(element, frames, duration = 170) {
+    if (element.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      element.animate(frames, { duration, easing: 'ease-out' })
+    }
+  }
   function named(element, name) {
     element.title = name
     element.setAttribute('aria-label', name)
@@ -73,19 +82,16 @@ const overviewPages = (() => {
       chats, ranked, hours, buckets }
   }
 
-  function quota(ui, entry, index, detailed) {
+  function quota(ui, entry, { weekly, percent, minutes, speed }, detailed = false) {
     const { box } = ui
-    const { data } = entry
-    const percent = data.remaining[index]
-    const windowLabel = index ? tr('Weekly', '每周', '週間') : tr('5-hour', '5 小时', '5時間')
-    const minutes = data.reset[index].split(' ').reduce((total, part) =>
-      total + parseInt(part, 10) * ({ d: 1440, h: 60, m: 1 })[part.slice(-1)], 0)
+    const windowLabel = weekly ? tr('Weekly', '每周', '週間') : tr('5-hour', '5 小时', '5時間')
     const reset = new Date(now.getTime() + minutes * 60000)
-    const stamp = date.format(reset) + ' ' + time.format(reset)
+    const stamp = date.format(reset) + tr(' at ', ' ', ' ') + time.format(reset)
     const resetLabel = value => tr('Resets ' + value, value + ' 重置', value + ' にリセット')
-    const brief = resetLabel(now.toDateString() === reset.toDateString() ? time.format(reset) : date.format(reset))
+    const brief = resetLabel(entry.data.windows.length === 1 ? stamp
+      : now.toDateString() === reset.toDateString() ? time.format(reset) : date.format(reset))
     const circle = svgElement('svg', { viewBox: '0 0 58 58', 'aria-hidden': true })
-    const paint = entry.tint + '-quota-' + index
+    const paint = entry.tint + (weekly ? '-weekly' : '-5h')
     const gradient = svgElement('linearGradient', { id: paint, x1: '65%', x2: '25%', y1: '100%', y2: '0%' })
     gradient.append(svgElement('stop', { offset: 0, 'stop-color': 'currentColor', 'stop-opacity': .75 }),
       svgElement('stop', { offset: 1, 'stop-color': 'currentColor' }))
@@ -93,10 +99,9 @@ const overviewPages = (() => {
     circle.append(gradient, svgElement('circle', { ...track, class: 'ov-track' }),
       svgElement('circle', { ...track, stroke: 'url(#' + paint + ')', 'stroke-dasharray': percent + ' 100', transform: 'rotate(-90 29 29)' }))
     const ring = box('ov-ring', circle, label(percent + '%'))
-    const speed = index ? (data.agent === 'Codex' ? 11.4 : 14.3) : (data.agent === 'Codex' ? 12.4 : 8.6)
-    const forecast = Math.round(percent - minutes / (index ? 1440 : 60) * speed) + '%'
-    const pace = index ? tr('On pace', '节奏平稳', '順調なペース') : tr('Plenty left', '余量充裕', '余裕あり')
-    const rate = speed + (index ? tr('%/day', '%/天', '%/日') : tr('%/h', '%/小时', '%/時'))
+    const forecast = Math.round(percent - minutes / (weekly ? 1440 : 60) * speed) + '%'
+    const pace = weekly ? tr('On pace', '节奏平稳', '順調なペース') : tr('Plenty left', '余量充裕', '余裕あり')
+    const rate = speed + (weekly ? tr('%/day', '%/天', '%/日') : tr('%/h', '%/小时', '%/時'))
     const outlook = tr('About ' + forecast + ' left at reset', '重置时预计余 ' + forecast, 'リセット時の残り約 ' + forecast)
     // Keep the original hover help available to keyboard and touch users too.
     const description = [windowLabel + ' · ' + percent + '%', resetLabel(stamp), pace + ' · ' + rate, outlook]
@@ -127,7 +132,7 @@ const overviewPages = (() => {
     const { box, button } = ui
     const { data } = entry
     const header = button('ov-line ov-jump', () => ui.navigate(data.agent), symbol(data.agent),
-      title(data.agent), space(), note(sessions(entry.chats.length)), chevron())
+      title(data.agent), space(), note(sessions(entry.chats.length)), chevron(ui))
     const peak = Math.max(...entry.days)
     const spark = sparkline({ agent: data.agent, bars: entry.days.map(n => n ? Math.max(20, n / peak * 100) : 14) })
     entry.days.forEach((count, i) => { if (!count) spark.children[i].classList.add('ov-zero') })
@@ -136,7 +141,7 @@ const overviewPages = (() => {
       spark, note(week + '  ' + short.format(entry.total)))
     summary.title = today + ' · ' + tokens(entry.amount) + '\n' + week + ' · ' + tokens(entry.total)
     return box('ov-card ov-hero ' + entry.tint, header,
-      box('ov-hero-body', quota(ui, entry, 0, false), quota(ui, entry, 1, false), summary))
+      box('ov-hero-body', ...data.windows.map(w => quota(ui, entry, w)), summary))
   }
 
   function timeRow(ui) {
@@ -147,10 +152,9 @@ const overviewPages = (() => {
       return icon
     })
     const count = tr(switches + (switches === 1 ? ' switch' : ' switches'), '切入 ' + switches + ' 次', '切り替え ' + switches + ' 回')
-    return ui.button('ov-card ov-line ov-time', () => apps.length
-      ? ui.navigate('insights', null, 0) : ui.showPopup('settings', 'sources'),
-    ui.icon('clock'), title(tr('Time', '使用时间', '利用時間')), ui.box('ov-line ov-apps', ...icons), space(),
-    label(today, 'ov-today'), label(total), label(count, 'ov-switches'), chevron())
+    return ui.button('ov-card ov-line ov-time', () => ui.navigate('insights', null, 0),
+      ui.icon('clock'), title(tr('Time', '使用时间', '利用時間')), ui.box('ov-line ov-apps', ...icons), space(),
+      label(today, 'ov-today'), label(total), label(count, 'ov-switches'), chevron(ui))
   }
 
   function network(ui) {
@@ -162,12 +166,12 @@ const overviewPages = (() => {
       readings.append(button('ov-reading', jump(tab), label(heading), label(value)))
     }
     reading(0, tr('System proxy', '系统代理', 'システムプロキシ'), proxy)
-    if (ip && ui.visible('ip', 'overview')) reading(1, location || 'IPv4', ip)
-    if (vps && ui.visible('vps', 'overview')) {
+    if (ip) reading(1, location || 'IPv4', ip)
+    if (vps) {
       reading(2, vps, loss ? tr('Ping loss ', 'Ping 丢包率 ', 'Ping 損失率 ') + loss : tr('No tests yet', '暂无测试记录', 'テスト未実施'))
     }
     return box('ov-card ov-network', button('ov-line ov-jump', jump(0), ui.icon('globe'),
-      title(tr('Network', '网络', 'ネットワーク')), space(), label(profile || '', 'ov-profile'), chevron()), readings)
+      title(tr('Network', '网络', 'ネットワーク')), space(), label(profile || '', 'ov-profile'), chevron(ui)), readings)
   }
 
   function disclosure(ui, key, text, redraw) {
@@ -177,7 +181,7 @@ const overviewPages = (() => {
     const control = named(ui.button('ov-disclosure', () => {
       ui.stats[key] = !expanded
       redraw(key)
-    }, chevron()), name)
+    }, chevron(ui, 'down')), name)
     control.dataset.disclosure = key
     control.setAttribute('aria-expanded', !!expanded)
     return control
@@ -215,13 +219,14 @@ const overviewPages = (() => {
     const help = tr('Ask for a review in chat. Auto lets either agent suggest one. Approving it uses the other agent’s quota.',
       '在会话里发起审查。开启自动建议后，任一 Agent 都可提议审查，确认后会消耗对方额度。',
       'チャットでレビューを依頼できます。自動をオンにすると両者から提案できます。承認すると相手の利用枠を消費します。')
-    const info = named(button('ov-info', () => ui.dialog(helpTitle, node('p', help), { width: 368, height: 166 }), 'i'), helpTitle)
+    const info = named(button('ov-info', () => ui.dialog(helpTitle, node('p', help), { width: 368, height: 166 }),
+      glyph('M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0ZM10.6 10.9h1.6v5.5m-1.8 0H14M12 7.4v.25')), helpTitle)
     const header = box('ov-line ov-head', ui.icon('switch'), title(text), info, space())
     const names = ui.projects.filter(project => ui.connected.has(project))
     // A completed handoff stays in history when its live session link is removed.
-    const records = [[chats[0], chats[1]], [chats[3], chats[8]]].filter(([, target]) => ui.visible(target.agent, 'source'))
-    if (expanded && records.length) header.append(note(tr('Last 24 hours', '最近 24 小时', '過去24時間')))
-    if (names.length > 1 || records.length) header.append(disclosure(ui, 'handoffs', text, redraw))
+    const records = [[chats[0], chats[1]], [chats[3], chats[8]]]
+    if (expanded) header.append(note(tr('Last 24 hours', '最近 24 小时', '過去24時間')))
+    header.append(disclosure(ui, 'handoffs', text, redraw))
     const body = box('ov-handoff-list' + (expanded ? ' ov-expanded' : ''))
     for (const name of expanded ? names : names.slice(0, 1)) {
       const mode = () => ui.auto.has(name) ? tr('Auto', '自动', '自動') : tr('Manual', '手动', '手動')
@@ -234,12 +239,12 @@ const overviewPages = (() => {
       })
       toggle.title = tr('Suggest a review for regressions or conflicting tests. Send only after approval.',
         '发现回归或测试冲突时建议审查。确认后才会发送。', '不具合やテストの矛盾があればレビューを提案します。承認後にのみ送信します。')
-      const link = button('ov-line ov-row', () => ui.navigate(name), label(name, 'ov-truncate'), chevron())
+      const link = button('ov-line ov-row', () => ui.navigate(name), label(name, 'ov-truncate'), chevron(ui))
       body.append(box('ov-line', box('ov-project-link', link, box('ov-line ov-note', dot(), connected)), space(), caption, toggle))
     }
     if (!names.length) body.append(note(tr('Open the same folder in Codex and Antigravity.',
       '在 Codex 和 Antigravity 中打开同一文件夹。', 'Codex と Antigravity で同じフォルダを開いてください。')))
-    if (records.length) body.append(box('ov-rule'))
+    body.append(box('ov-rule'))
     for (const [source, target] of expanded ? records : records.slice(0, 1)) {
       const direction = box('ov-line ov-direction', symbol(source.agent), ui.icon('arrow'), symbol(target.agent))
       const summary = box('ov-transfer-name', label(expanded ? target.title : source.project, 'ov-truncate'))
@@ -280,7 +285,7 @@ const overviewPages = (() => {
       const newest = a.days < b.days || (a.days === b.days && a.time >= b.time) ? a : b
       const meta = box('ov-line', note(a.project), space(), note(ui.timestamp(newest, true)), unlink)
       const chips = [a, b].map(chat => named(button('ov-line ov-row', () => ui.openChat(chat),
-        symbol(chat.agent), label(chat.title, 'ov-truncate'), space(), chevron()), chat.agent + ' · ' + chat.title))
+        symbol(chat.agent), label(chat.title, 'ov-truncate'), space(), chevron(ui)), chat.agent + ' · ' + chat.title))
       card.append(box('ov-inset ov-pair', meta, box('ov-chips', ...chips)))
     }
     if (pairs.length > 2) {
@@ -290,7 +295,7 @@ const overviewPages = (() => {
       const more = button('ov-more', () => {
         ui.stats.pairs = !expanded
         redraw('pairs')
-      }, text)
+      }, chevron(ui, 'down'), text)
       more.dataset.disclosure = 'pairs'
       more.setAttribute('aria-expanded', !!expanded)
       card.append(more)
@@ -363,8 +368,10 @@ const overviewPages = (() => {
     const chart = box('ov-activity', header, plot, labels)
     const buttons = modes.map((name, i) => {
       const control = button('ov-mode-button', () => {
+        if (state.mode === i) return
         state.mode = i
         draw()
+        transition(image, { opacity: [.38, 1] })
       }, name)
       control.title = descriptions[i]
       return control
@@ -373,17 +380,19 @@ const overviewPages = (() => {
       return named(button('ov-step', () => {
         state.page += step
         draw()
-      }, chevron()), text)
+        transition(image, { opacity: [.38, 1] })
+      }, chevron(ui, step > 0 ? 'prev' : 'next')), text)
     }
     const earlier = page(1, tr('Earlier weeks', '更早的几周', '前の期間'))
     const later = page(-1, tr('Later weeks', '更近的几周', '次の期間'))
     const pages = box('ov-line ov-pages', earlier, later)
     controls.append(...buttons, pages)
-    let width = 0, weeks, offset, samples, selected
+    let width = 0, weeks, offset, samples, selected, peak
     const dayAt = i => day(offset + i + 1 - history.length)
     const roundCell = (column, row) => 'M' + (column * 100 + 25) + ' ' + (row * 100)
       + 'h28q25 0 25 25v28q0 25 -25 25h-28q-25 0 -25 -25v-28q0 -25 25 -25z'
 
+    const filledRows = count => count > 0 ? Math.max(1, Math.round(7 * count / peak)) : 0
     function draw() {
       if (!width) return
       weeks = Math.max(1, Math.min(52, Math.floor(width / 13.25)))
@@ -410,10 +419,10 @@ const overviewPages = (() => {
           return state.mode === 1 ? value : running
         })
       }
-      const peak = Math.max(...samples)
+      peak = Math.max(...samples)
       const fills = ['', '', '', '', '']
       for (let i = 0; i < weeks; i++) {
-        const height = samples[i] > 0 ? Math.max(1, Math.round(7 * samples[i] / peak)) : 0
+        const height = filledRows(samples[i])
         for (let row = 0; row < 7; row++) {
           const n = series[i * 7 + row]
           const level = state.mode ? (row >= 7 - height ? 4 : 0) : n > 0 ? 1 + limits.filter(q => n >= q).length : 0
@@ -466,16 +475,21 @@ const overviewPages = (() => {
       tip.replaceChildren(label(stamp), label(value))
       tip.style.left = Math.max(0, Math.min(width - tip.offsetWidth, pitch * (col + .39) - tip.offsetWidth / 2)) + 'px'
       const above = row * pitch - tip.offsetHeight - 4
-      const spaceAbove = plot.getBoundingClientRect().top - ui.main.getBoundingClientRect().top
+      const spaceAbove = (plot.getBoundingClientRect().top - ui.main.getBoundingClientRect().top) / ui.scale
       tip.style.top = (spaceAbove + above >= 0 ? above : (state.mode ? 6.78 : row + .78) * pitch + 4) + 'px'
-      const marker = svgElement('rect', { x: 100 * col, y: 100 * row, rx: 23, width: 78,
-        height: state.mode ? 678 : 78, class: 'ov-marker' })
-      image.querySelector('rect')?.remove()
+      // Keep the gaps clear while highlighting a whole week, just as in ActivityHoverOverlay.
+      const marker = svgElement('g', { class: 'ov-marker' })
+      const height = filledRows(samples[index])
+      for (let r = row; r < (state.mode ? 7 : row + 1); r++) {
+        const lit = state.mode ? r >= 7 - height : samples[index] > 0
+        marker.append(svgElement('path', { d: roundCell(col, r), class: lit ? 'ov-used' : 'ov-unused' }))
+      }
+      image.querySelector('g')?.remove()
       image.append(marker)
     }
     function hide() {
       tip.hidden = true
-      image.querySelector('rect')?.remove()
+      image.querySelector('g')?.remove()
     }
     function hover(event) {
       if (!samples) return
@@ -517,12 +531,9 @@ const overviewPages = (() => {
   }
 
   function overview(ui) {
-    const { box, button, main, stats } = ui
+    const { box, main, stats } = ui
     const page = box('ov-page')
-    const visible = key => ui.visible(key, 'overview')
-    if (!visible('handoffs')) stats.handoffs = false
-    if (!visible('projects')) stats.projects = false
-    const profiles = quotas.filter(data => ui.visible(data.agent, 'source')).map(data => profile(ui, data))
+    const profiles = quotas.map(data => profile(ui, data))
     const heading = box('ov-line ov-title', ui.icon('grid'), label(tr('Overview', '总览', '概要')), space())
     const status = box('ov-line ov-status')
     const handoffProjects = box('ov-columns')
@@ -531,40 +542,34 @@ const overviewPages = (() => {
       const projectsCount = ui.connected.size
       const pairs = []
       for (const [chat, targets] of ui.session.pairs) {
-        if (chat.agent !== 'Codex' || !ui.visible(chat.agent, 'source')) continue
-        for (const target of targets) if (ui.visible(target.agent, 'source')) pairs.push([chat, target])
+        if (chat.agent !== 'Codex') continue
+        for (const target of targets) pairs.push([chat, target])
       }
       const pairCount = pairs.length
       status.replaceChildren()
-      if (visible('handoffs') && projectsCount) {
+      if (projectsCount) {
         const text = tr(projectsCount + (projectsCount === 1 ? ' project connected' : ' projects connected'),
           projectsCount + ' 个项目已连接', '接続済みのプロジェクト ' + projectsCount + ' 件')
         status.append(box('ov-line', dot(), text))
       }
-      if (visible('links') && pairCount) {
+      if (pairCount) {
         const text = tr(pairCount + (pairCount === 1 ? ' linked pair' : ' linked pairs'),
           pairCount + ' 组已关联', pairCount + ' 件の連携ペア')
         status.append(box('ov-line', ui.icon('link'), text))
       }
-      handoffProjects.replaceChildren()
-      if (visible('handoffs')) handoffProjects.append(handoffs(ui, refresh))
-      if (visible('projects')) handoffProjects.append(projects(ui, refresh))
-      handoffProjects.classList.toggle('ov-full', (visible('handoffs') && stats.handoffs) || (visible('projects') && stats.projects))
-      if (visible('links')) links.replaceChildren(linked(ui, pairs, refresh))
-      if (key) page.querySelector('[data-disclosure="' + key + '"]')?.focus({ preventScroll: true })
+      handoffProjects.replaceChildren(handoffs(ui, refresh), projects(ui, refresh))
+      handoffProjects.classList.toggle('ov-full', !!(stats.handoffs || stats.projects))
+      links.replaceChildren(linked(ui, pairs, refresh))
+      if (key) {
+        const control = page.querySelector('[data-disclosure="' + key + '"]')
+        control?.focus({ preventScroll: true })
+        const arrow = control?.querySelector('.ov-chevron')
+        if (arrow) transition(arrow, { transform: stats[key] ? ['rotate(0deg)', 'rotate(180deg)'] : ['rotate(180deg)', 'rotate(0deg)'] }, 220)
+      }
     }
     heading.append(status)
-    page.append(heading)
-    const shown = profiles.filter(entry => visible(entry.data.agent))
-    if (shown.length) page.append(box('ov-columns', ...shown.map(entry => hero(ui, entry))))
-    if (visible('insights')) page.append(timeRow(ui))
-    if (visible('projects') || visible('handoffs')) page.append(handoffProjects)
-    if (visible('network')) page.append(network(ui))
-    if (visible('tokens') && profiles.length) page.append(combinedCard(ui, profiles))
-    if (visible('links')) page.append(links)
-    if (page.childElementCount === 1) page.append(box('ov-card ov-line',
-      label(tr('Choose what appears on your Overview.', '选择要在总览中显示的内容。', '概要に表示する項目を選べます。')),
-      space(), button('ov-pill', () => ui.showPopup('settings', 'layout'), tr('Customize', '自定义', 'カスタマイズ'))))
+    page.append(heading, box('ov-columns', ...profiles.map(entry => hero(ui, entry))), timeRow(ui),
+      handoffProjects, network(ui), combinedCard(ui, profiles), links)
     refresh()
     main.append(page)
   }
@@ -655,13 +660,13 @@ const overviewPages = (() => {
 
   function windows(ui, entry) {
     const { box } = ui
-    const heading = box('ov-line', glyph('M4 19a10 10 0 1 1 16 0H4zM12 14l5-6M5 13h1M8 8l1 1M12 6v1M18 13h1'),
+    const heading = box('ov-line', glyph('M4.1 18.5a10 10 0 1 1 15.8 0ZM5.7 12.3h1.1M7.5 7.8l.8.8M12 5.8V7m6.3 5.3h-1.1M12 14l4.8-6.5M13.4 14a1.4 1.4 0 1 1-2.8 0 1.4 1.4 0 1 1 2.8 0Z'),
       title(tr('Remaining quota', '剩余额度', '残りの利用枠')))
     const source = entry.data.agent === 'Codex' ? 'Codex' : 'Gemini'
     const stamp = date.format(now) + ' ' + time.format(now)
     const footer = box('ov-line', note(source), space(), note(tr('Updated ' + stamp, '更新于 ' + stamp, stamp + ' に更新')))
     return box('ov-card ov-windows', heading,
-      box('ov-window-rings', quota(ui, entry, 0, true), quota(ui, entry, 1, true)), footer)
+      box('ov-window-rings', ...entry.data.windows.map(w => quota(ui, entry, w, true))), footer)
   }
 
   function ranking(ui, entry) {
@@ -673,9 +678,19 @@ const overviewPages = (() => {
     const period = note(week)
     const table = box('ov-table')
     const key = entry.data.agent + 'Ranking'
-    const controls = tabs.map((text, i) => button('ov-tab', () => display(i), text))
+    const underline = node('i', '', 'ov-underline')
+    const controls = tabs.map((text, i) => button('ov-tab', () => {
+      if (i === ui.stats[key]) return
+      const before = underline.getBoundingClientRect()
+      display(i)
+      const after = underline.getBoundingClientRect()
+      if (after.width) transition(underline, { transform: [
+        'translateX(' + (before.left - after.left) / ui.scale + 'px) scaleX(' + before.width / after.width + ')', 'none'
+      ] }, 220)
+    }, text))
     function display(index) {
       ui.stats[key] = index
+      controls[index].append(underline)
       const buckets = index === 1, recent = index === 2
       period.hidden = recent
       table.classList.toggle('ov-buckets', buckets)
@@ -714,7 +729,7 @@ const overviewPages = (() => {
 
   function breakdown(ui, entry) {
     const { box } = ui
-    const header = box('ov-line', glyph('M10 3a9 9 0 1 0 11 11H10zM14 2v8h8a9 9 0 0 0-8-8z'),
+    const header = box('ov-line', glyph('M10.5 3a9.4 9.4 0 1 0 10.4 10.5h-9.3a1.1 1.1 0 0 1-1.1-1.1ZM14 2.5a8.4 8.4 0 0 1 7.5 7.5H14Z'),
       title(tr('Token breakdown', 'Token 构成', 'トークン内訳')), space())
     const card = box('ov-card ov-breakdown', header)
     const counts = entry.detail.breakdown || []
@@ -751,7 +766,7 @@ const overviewPages = (() => {
   function rhythm(ui, entry) {
     const { box } = ui
     const readout = box('ov-line ov-readout')
-    const card = box('ov-card ov-rhythm', box('ov-line', ui.icon('gauge'),
+    const card = box('ov-card ov-rhythm', box('ov-line', glyph('M2 10v4m3.3-7v10m3.4-13v16M12 8v8m3.3-14v20m3.4-16v12m3.3-8v4'),
       title(tr('Hourly rhythm', '24 小时节律', '24時間リズム')), space(), readout))
     card.title = tr('By sample session time', '按演示会话时间分配', 'サンプルセッションの時刻で集計')
     if (entry.hours.some(n => n > 0)) {

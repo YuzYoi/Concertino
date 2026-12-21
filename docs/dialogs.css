@@ -9,7 +9,7 @@
   background: var(--sheet); padding: 22px; border-radius: 18px;
   outline: 1px solid var(--edge); box-shadow: 0 10px 46px #0002;
 }
-.dialog-heading, .ds-line, .ds-actions, .ds-filters, .ds-field, .ds-result-top, .ds-menu {
+.dialog-heading, .ds-line, .ds-filters, .ds-field, .ds-result-top, .ds-menu {
   display: flex; align-items: center; gap: 9px; min-width: 0;
 }
 .dialog-heading { flex: none; justify-content: space-between; min-height: 30px }
@@ -20,14 +20,9 @@
 .desk-dialog :where(small) { font-size: 11px; color: var(--ui-dim) }
 .desk-dialog :where(strong) { font-weight: 580 }
 .desk-copy { resize: none; flex: 1; padding: 9px; background: none; border: 1px solid var(--edge); border-radius: 9px }
-.ds-actions { justify-content: flex-end; margin-top: auto; flex-wrap: wrap }
 .ds-pill { background: var(--ui); border-radius: 999px; min-height: 30px; padding: 6px 12px;
   display: inline-flex; justify-content: center; align-items: center; flex-shrink: 0; font-size: 12px; font-weight: 520 }
 .ds-pill:not(:disabled):hover { background: var(--ui-selected) }
-.ds-pill.ds-default { background: #1372ed; color: white }
-.ds-pill.ds-default:hover { background: #095fc8 }
-.ds-release { flex: 1; display: flex; flex-direction: column; gap: 6px }
-.ds-release p { color: var(--ui-dim) }
 .ds-segments { padding: 3px 4px; display: flex; flex: none; border-radius: 22px; min-height: 32px; background: var(--ui-selected) }
 .ds-segment { padding: 3px 5px; flex: 1 1 0; border-radius: 18px; font-size: 13px; line-height: 1.22; color: var(--ui-dim); font-weight: 500 }
 .ds-segment[aria-pressed=true] { background: var(--selected); color: var(--ui-ink); box-shadow: 0 1px 2px #00000007 }
@@ -37,7 +32,7 @@
 .ds-menu select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer }
 .ds-menu:focus-within { outline: 2px solid var(--toggle) }
 .ds-menu:hover, .ds-result:hover, .ds-note-list label:hover { background: var(--ui) }
-.ds-finder, .ds-plan, .ds-plan-body, .ds-settings {
+.ds-finder, .ds-plan, .ds-plan-body {
   display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; gap: 12px;
 }
 .ds-field { background: var(--ui); min-height: 34px; border-radius: 18px; padding: 0 10px 0 12px; gap: 8px; color: var(--ui-dim) }
@@ -93,71 +88,4 @@
 @container desktop (max-width: 400px) {
   .ds-plan-body > .ds-line:first-child .desk-spacer { display: none }
   .ds-plan-body > .ds-line:first-child strong { flex-basis: 100% }
-}
-
-.ds-pref-body { overflow-y: auto; flex: 1; padding-top: 4px; overscroll-behavior: contain }
-.ds-pref-row, .ds-identity, .ds-color, .ds-location, .ds-connection { display: flex; align-items: center; min-width: 0; gap: 10px }
-.ds-pref-row { min-height: 37px; width: 100%; gap: 6px }
-.ds-pref-row > .desk-spacer { flex: 1 1 0 }
-.ds-pref-section { padding-top: 8px; margin: 8px 0 1px; border-top: 1px solid var(--ui-rule) }
-.ds-pref-section:first-child { padding-top: 0; margin-top: 0; border: 0 }
-.ds-pref-section .ds-pref-row { min-height: 32px }
-.ds-pref-row .ds-menu, .ds-pref-row .ds-pill, .ds-pref-row .ds-segments, .ds-color {
-  flex: none; width: 106px; justify-content: center; color: var(--ui-ink); font-size: 13px;
-}
-.ds-pref-row .ds-menu, .ds-color { background: var(--ui); border-radius: 18px; height: 30px; gap: 8px }
-.ds-pref-row .ds-menu:hover { background: var(--ui-selected) }
-.ds-pref-row .ds-menu { gap: 5px }
-.ds-pref-row .ds-menu svg { flex: none; width: 11px; color: var(--ui-dim) }
-.ds-pref-row .ds-segments { padding-inline: 4px }
-.ds-pref-row .ds-segment { display: grid; place-items: center }
-.ds-pref-row .ds-segment svg { width: 17px; height: 17px }
-.ds-pref-row .desk-toggle { width: 40px; height: 20px; margin-right: 6px }
-.ds-pref-row .desk-toggle i { width: 18px; height: 18px }
-.ds-pref-row .desk-toggle[aria-checked=true] i { transform: translateX(20px) }
-.ds-pref-row .ds-palette .ds-menu { width: 94px; font-size: 12px }
-.ds-color { padding: 0 9px; gap: 7px }
-.ds-color input:not([type=color]) {
-  background: transparent; border: none; padding: 0; width: 8ch;
-  font: 500 12px/1.2 ui-monospace, "SF Mono", monospace; text-align: center;
-}
-.ds-color input:focus-visible { outline: none }
-.ds-color:focus-within { outline: 1.5px solid var(--toggle) }
-.ds-chip { position: relative; flex: none; width: 14px; height: 14px; box-shadow: inset 0 0 0 .5px var(--edge); border-radius: 50% }
-.ds-chip input { position: absolute; opacity: 0; inset: -6px; width: 26px; height: 26px; cursor: pointer }
-.ds-identity > :is(img,svg) { width: 16px; height: 16px; object-fit: contain; flex: none }
-.ds-identity > img[src$="Antigravity.svg"] { transform: scale(.9) }
-.ds-identity span { overflow-wrap: anywhere }
-.ds-connection, .ds-location, .ds-pref-muted { color: var(--ui-dim); gap: 5px; text-align: right }
-.ds-connection i { width: 7px; height: 7px; background: #33c759; border-radius: 50% }
-.ds-info { color: var(--ui-dim); width: 28px; height: 28px; border-radius: 50%; font-weight: 600;
-  background: radial-gradient(circle, transparent 5.5px, currentColor 6px 6.8px, transparent 7px); font-size: 10px }
-.ds-info:hover { color: var(--ui-ink) }
-.ds-explain { color: var(--ui-dim); padding-block: 4px 10px; padding-left: 26px }
-.ds-location { max-width: 65% }
-.ds-location svg, .ds-route svg { width: 12px; height: 12px; color: var(--ui-dim) }
-.ds-placements[open] .ds-location svg { transform: rotate(180deg) }
-.ds-placements summary:hover .ds-location, .ds-route:hover { color: var(--toggle) }
-.ds-choices { display: flex; flex-wrap: wrap; align-items: center; padding: 5px 9px 11px 24px; gap: 8px 14px; font-size: 12px }
-.ds-choices label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer }
-.ds-choices label:has(:disabled) { opacity: .5; cursor: default }
-.ds-choices input { margin: 0 }
-.ds-settings .ds-actions { padding: 12px 0 3px }
-@container desktop (max-width: 475px) {
-  .ds-pref-row { gap: 4px; font-size: 12px; min-height: 38px }
-  .ds-identity { gap: 4px }
-  .ds-pref-row .ds-menu, .ds-pref-row .ds-pill, .ds-color { font-size: 12px; width: 94px; padding: 2px 5px }
-  .ds-pref-row .ds-color input:not([type=color]) { font-size: 12px !important }
-  .ds-pref-row .desk-toggle { margin-right: 2px }
-  .ds-pref-row .ds-segments { width: 94px }
-  .ds-choices { padding-left: 6px }
-  .ds-location { max-width: 48% }
-}
-@container desktop (max-width: 395px) {
-  .ds-pref-row:has(.ds-palette) { flex-wrap: wrap; padding-block: 5px }
-  .ds-pref-row:has(.ds-palette) .ds-identity { flex-basis: 100% }
-}
-@container desktop (max-width: 375px) {
-  .ds-settings > .ds-segments { display: grid; grid-template-columns: 1fr 1fr }
-  .ds-pref-row:has(.desk-toggle) { flex-wrap: wrap }
 }

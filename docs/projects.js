@@ -6,7 +6,7 @@ function renderProject(ui, initialChat) {
   const { box, button, icon, main, page, session } = ui
   const standalone = page === ui.standalone
   const projectPath = '/Projects/' + page
-  const agents = ['Codex', 'Antigravity'].filter(agent => ui.visible(agent, 'source'))
+  const agents = ['Codex', 'Antigravity']
   const library = ui.inProject(page).slice().sort((a, b) =>
     a.days - b.days || b.time.localeCompare(a.time))
   const clients = agents.filter(name => standalone || library.some(chat => chat.agent === name))
@@ -26,7 +26,6 @@ function renderProject(ui, initialChat) {
   const byTitle = (chat, query) => [chat.title, chat.id].some(s => s.toLowerCase().includes(query.trim().toLowerCase()))
   const linkable = chat => !standalone && !chat.archived && !chat.child && !chat.cli
   const sourceURL = ui.chatURL
-  const enabled = chat => ui.visible(chat.agent, 'source')
   const focus = el => el?.focus({ preventScroll: true })
   const title = (el, label) => {
     el.title = label
@@ -36,13 +35,11 @@ function renderProject(ui, initialChat) {
 
   // The app uses SF Symbols. These small outlines fill the gaps in the shared sprite.
   const paths = {
-    bookmark: 'M6 21V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-5Z',
-    filter: 'M3 6h18M6 12h12M9 18h6',
-    contents: 'M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 16l5 5M7.5 8.7h6m-6 3h4.5',
-    external: 'M5 3.5h14A1.5 1.5 0 0 1 20.5 5v14a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19V5A1.5 1.5 0 0 1 5 3.5ZM8.5 15.5l7-7m-5 0h5v5',
-    exchange: 'M4 7h16M4 7l4-4M4 7l4 4M20 17H4m16 0-4-4m4 4-4 4',
-    more: 'M4 12h.1m7.9 0h.1m7.9 0h.1',
-    next: 'm9 5 7 7-7 7'
+    bookmark: 'M6 21.5V4q0-2 2-2h8q2 0 2 2v17.5l-6-5Z',
+    filter: 'M2.5 6.5h19M5.5 12h13M8.5 17.5h7',
+    external: 'M7 3.5h10q3.5 0 3.5 3.5v10q0 3.5-3.5 3.5H7q-3.5 0-3.5-3.5V7q0-3.5 3.5-3.5ZM8.5 15.5l7-7m-6 0h6v6',
+    exchange: 'M20 7H4m4-4L4 7l4 4M4 17h16m-4-4 4 4-4 4',
+    warning: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 6.5v6.8m0 3.5v.1'
   }
   function glyph(name) {
     if (!paths[name]) return icon(name)
@@ -52,7 +49,6 @@ function renderProject(ui, initialChat) {
     svg.setAttribute('aria-hidden', 'true')
     svg.setAttribute('viewBox', '0 0 24 24')
     path.setAttribute('d', paths[name])
-    path.setAttribute('stroke-width', name === 'more' ? 4 : 1.85)
     svg.append(path)
     return svg
   }
@@ -260,7 +256,7 @@ function renderProject(ui, initialChat) {
   if (!standalone) heading.append(memoryButton())
   const badges = box('pj-badges', ...clients.map(agent => box('pj-badge', mark(agent), agent)))
   const presence = box('pj-presence', badges)
-  if (!standalone && agents.length === 2) {
+  if (!standalone) {
     const online = ui.connected.has(page)
     const control = button('pj-pill pj-connection', () => connection(control))
     if (online) control.append(span('', 'pj-green'), tr('Connected', '已连接', '接続済み'))
@@ -275,7 +271,7 @@ function renderProject(ui, initialChat) {
   }, searchText, standalone
     ? tr('Search standalone sessions by title or ID', '按标题或 ID 搜索独立会话', '独立セッションをタイトルまたは ID で検索')
     : tr('Search this project by session title or ID', '按标题或 ID 搜索此项目的会话', 'タイトルまたは ID でこのプロジェクトのセッションを検索'))
-  const searchTool = tool('contents', tr('Search chat text, filenames or paths', '搜索聊天正文、文件名或路径', 'チャットの本文、ファイル名、パスを検索'), searchText)
+  const searchTool = tool('lens', tr('Search chat text, filenames or paths', '搜索聊天正文、文件名或路径', 'チャットの本文、ファイル名、パスを検索'), searchText)
   const filterButton = tool('filter', filterLabel, filters)
   filterButton.classList.add('pj-filter')
   filterButton.setAttribute('aria-expanded', 'false')
@@ -477,7 +473,7 @@ function renderProject(ui, initialChat) {
       actions.append(pill(tr('Link', '关联', 'リンク'), () => linkPicker(chat, candidates)))
     }
     const card = box('pj-link-card', box('pj-section', label, actions))
-    const linked = [...pairSet(chat)].filter(enabled)
+    const linked = [...pairSet(chat)]
     if (!linked.length) {
       const hint = candidates.length
         ? tr('Share the title and link with the other agent.', '向另一位 Agent 分享会话标题和链接。', '相手のエージェントとタイトルとリンクを共有します。')
@@ -497,7 +493,7 @@ function renderProject(ui, initialChat) {
       const connected = ui.connected.has(page)
       const status = connected
         ? box('pj-continuation', glyph('exchange'), tr('Two-way handoff configured', '已配置双向续聊', '双方向の連携を設定済み'))
-        : button('pj-continuation', () => connection(status), glyph('exchange'),
+        : button('pj-continuation', () => connection(status), glyph('warning'),
           tr('Connect this project', '连接此项目', 'このプロジェクトに接続'), glyph('next'))
       card.append(line, status)
     })
@@ -532,7 +528,7 @@ function renderProject(ui, initialChat) {
       })
     } else {
       const copy = tr('Copy message', '复制消息', 'メッセージをコピー')
-      const more = tool('more', tr('Message actions', '消息操作', 'メッセージの操作'), () => showMenu())
+      const more = tool('dots', tr('Message actions', '消息操作', 'メッセージの操作'), () => showMenu())
       function showMenu(event) {
         const items = []
         if (!standalone) items.push(button('pj-choice', () => { removeMenu(true); save() }, saveLabel))
@@ -593,7 +589,7 @@ function renderProject(ui, initialChat) {
     buttons.append(actions)
     details.classList.toggle('pj-picking', picking)
     details.replaceChildren(metadata, node('h3', chat.title, 'pj-title'), buttons)
-    if (linkable(chat) && agents.length > 1) details.append(linkedCard(chat))
+    if (linkable(chat)) details.append(linkedCard(chat))
     else if (chat.archived || chat.child || chat.cli) {
       details.append(span(tr('No linked continuation for this session.', '这条会话暂不支持跨端续聊。', 'このセッションはエージェント間で引き継げません。'), 'pj-dim'))
     }
@@ -634,7 +630,7 @@ function renderProject(ui, initialChat) {
     let showHistory = false
     const remove = tr('Delete', '删除', '削除')
     const source = tr('Source', '原文', '元の会話')
-    const here = item => item.chat.project === page && enabled(item.chat)
+    const here = item => item.chat.project === page
     const review = chat => ({
       chat, text: chat.reply, role: 'reply', kind: 'resolved',
       turn: Math.max(0, chat.turns.findIndex(pair => pair.reply === chat.reply))
@@ -674,7 +670,7 @@ function renderProject(ui, initialChat) {
     }
     function noteRow(item) {
       const label = item.superseded ? tr('Superseded', '已被取代', '更新前の決定') : kinds[item.kind]
-      const more = tool('more', tr('Note actions', '记忆操作', 'メモの操作'), () => {
+      const more = tool('dots', tr('Note actions', '记忆操作', 'メモの操作'), () => {
         controls.hidden = !controls.hidden
         more.setAttribute('aria-expanded', !controls.hidden)
       })
@@ -790,8 +786,10 @@ function renderProject(ui, initialChat) {
     }
   }
   function changeLayout(chat) {
-    const rail = parseFloat(getComputedStyle(desktop).getPropertyValue('--full-rail')) || 220
-    const width = desktop.clientWidth - rail - 1
+    const style = getComputedStyle(desktop)
+    const rail = parseFloat(style.getPropertyValue('--full-rail')) || 220
+    const pixel = parseFloat(style.getPropertyValue('--pixel')) || 1
+    const width = desktop.clientWidth - rail - pixel
     const wide = width >= 680
     // The first row is an implicit selection. Keep reading it on a resize;
     // only opening a new page in an already narrow window starts at the list.
@@ -799,7 +797,10 @@ function renderProject(ui, initialChat) {
     const next = history.length ? 'detail' : wide ? 'split' : narrowDetail ? 'detail' : 'list'
     const previous = layout
     root.style.setProperty('--pj-reading', desktop.clientWidth < 760 ? '100%' : width + 'px')
-    if (wide) root.style.setProperty('--pj-chat', width - Math.min(340, Math.max(290, Math.round(width * .27))) - 1 + 'px')
+    if (wide) {
+      const listWidth = Math.round(Math.min(340, Math.max(290, width * .27)) / pixel) * pixel
+      root.style.setProperty('--pj-chat', width - listWidth - pixel + 'px')
+    }
     if (next === layout && !chat) return
     removeMenu()
     remember()

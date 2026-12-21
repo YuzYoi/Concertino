@@ -1,8 +1,15 @@
-/* The app has its own appearance preference, independent of the page. */
+/* Keep the Mac window's proportions as the browser resizes, independent of
+   each route's scrollable content. Phone layouts use their own drawer below. */
+#demo noscript img { width: 100%; height: auto }
+
 #desktop {
   --full-rail: 220px;
   --rail: var(--full-rail);
+  --canvas: #fff;
   --sheet: #fff;
+  --pixel: 1px;
+  --ui-hover: rgb(0 0 0 / 4.5%);
+  --edge-inner: rgb(0 0 0 / 9%);
   --ui-ink: #262626;
   --ui-dim: #808080;
   --ui-rule: rgb(0 0 0 / 6%);
@@ -11,45 +18,53 @@
   --edge: rgb(0 0 0 / 14%);
   --hit: #ffe7a6;
   --toggle: #0a83ff;
+  --combined: #3566f0;
+  --codex: #a25bff;
+  --antigravity: #76d6ff;
   --mark: none;
-  --transition: 210ms cubic-bezier(.42,0,.58,1);
+  --transition: 0s;
   --selected: white;
   position: relative;
   isolation: isolate;
   display: grid;
   grid-template-rows: 40px minmax(0,1fr);
   width: 100%;
-  height: clamp(640px, min(76vw, 84svh), 800px);
+  aspect-ratio: 963 / 799;
+  min-height: 0;
   overflow: hidden;
-  outline: 1px solid rgb(0 0 0 / 10%);
-  border-radius: 17px;
+  outline: var(--pixel) solid rgb(0 0 0 / 19%);
+  border-radius: 18px;
   color-scheme: light;
-  background: var(--sheet);
+  background: var(--canvas);
   color: var(--ui-ink);
-  box-shadow: 0 2px 5px #0000000c, 0 12px 36px #25201a11;
+  box-shadow: 0 2px 6px #00000012, 0 14px 36px -7px #00000024;
   font: 400 13px/1.34 var(--sans);
   letter-spacing: 0;
   container: desktop / inline-size;
   text-align: left;
 }
-#desktop[data-theme=dark] {
+@media (min-resolution: 2dppx) { #desktop { --pixel: .5px } }
+[data-theme=dark] #desktop {
   color-scheme: dark;
-  --sheet: #212121;
+  --canvas: #131417;
+  --sheet: #202126;
   --ui-ink: #f4f4f4;
   --ui-dim: #aaa;
-  --ui-rule: rgb(255 255 255 / 9%);
-  --ui: rgb(255 255 255 / 8%);
-  --ui-selected: rgb(255 255 255 / 12%);
-  --edge: rgb(255 255 255 / 17%);
+  --ui-rule: rgb(255 255 255 / 6%);
+  --ui-hover: rgb(255 255 255 / 4.5%);
+  --edge-inner: rgb(255 255 255 / 9%);
+  --ui: rgb(255 255 255 / 5%);
+  --ui-selected: rgb(255 255 255 / 7.2%);
+  --edge: rgb(255 255 255 / 14%);
   --hit: #78582d;
   --selected: #555;
   --mark: invert(1);
   outline-color: #ffffff24;
+  box-shadow: 0 2px 6px #0003, 0 16px 42px -8px #0006;
 }
+#desktop.rail-motion { --transition: 230ms cubic-bezier(.42,0,.58,1) }
 #desktop.is-folded { --rail: 54px }
-#desktop.is-small { --rail: 0px; border-radius: 14px; height: clamp(540px, 83svh, 730px) }
-#desktop.is-zoomed { position: fixed; inset: 0; z-index: 100; width: 100%; height: 100%; border-radius: 0 }
-body.desk-zoomed { overflow: hidden }
+#desktop.is-small { --rail: 0px; aspect-ratio: auto; border-radius: 14px; height: clamp(540px, 83svh, 730px) }
 :where(#desktop) svg { width: 16px; height: 16px; stroke-width: 1.8 }
 #desktop :where(img[src$=".svg"], img[src$="score.png"]) { filter: var(--mark) }
 #desktop :is(button,a,[tabindex]):focus-visible { outline-width: 2px; outline-offset: -2px }
@@ -71,10 +86,23 @@ body.desk-zoomed { overflow: hidden }
 .desk-toggle::after { content: ""; position: absolute; inset: -5px -2px }
 .desk-tool {
   display: inline-flex; flex: none; align-items: center; justify-content: center; width: 30px; height: 30px;
-  border-radius: 50%; color: var(--ui-dim);
+  border-radius: 50%; color: var(--ui-dim); position: relative; isolation: isolate;
 }
-.desk-tool:hover, .desk-scope:hover, .desk-scope[aria-expanded=true] { background: var(--ui); color: var(--ui-ink) }
+.desk-tool::before {
+  content: ""; position: absolute; inset: 1px; border-radius: inherit; z-index: -1;
+  transition: background-color .12s ease-out;
+}
+@media (hover: hover) {
+  .desk-tool:hover, .desk-scope:hover { color: var(--ui-ink) }
+  .desk-tool:hover::before, .desk-scope:hover { background: var(--ui-selected) }
+}
+.desk-scope[aria-expanded=true] { background: var(--ui-selected); color: var(--ui-ink) }
+#desktop .desk-tool:active { opacity: 1 }
+.desk-tool:active::before { background: color-mix(in srgb, var(--ui-ink) 16%, transparent) }
 .desk-tool svg { width: 17px; height: 17px }
+.desk-fold svg { width: 15px; height: 12px; stroke-width: 1.1 }
+.desk-fold .desk-detail { position: absolute; opacity: 0; transition: opacity var(--transition) }
+.desk-fold[aria-expanded=false] .desk-detail { opacity: 1 }
 .desk-tool.desk-refresh svg { margin-top: -1px }
 .desk-refresh.spinning svg { animation: desk-turn .48s ease-out }
 @keyframes desk-turn { to { transform: rotate(360deg) } }
@@ -82,13 +110,23 @@ body.desk-zoomed { overflow: hidden }
 
 /* One continuous rule passes below all three window buttons. */
 #desk-bar, .desk-left, .desk-right, .desk-lights { display: flex; align-items: center }
-#desk-bar { min-width: 0; border-bottom: 1px solid var(--ui-rule); gap: 8px; padding-right: 13px; color: var(--ui-dim) }
+#desk-bar { min-width: 0; box-shadow: inset 0 calc(-1 * var(--pixel)) var(--ui-rule); gap: 8px; padding-right: 13px; color: var(--ui-dim) }
 .desk-lights { position: absolute; left: 12px; gap: 9px }
-.desk-light { border-radius: 50%; width: 14px; height: 14px; font: 540 13px/13px var(--sans); color: transparent; box-shadow: inset 0 0 0 1px #00000012 }
+.desk-light { position: relative; border-radius: 50%; width: 14px; height: 14px; box-shadow: inset 0 0 0 var(--pixel) #0002, inset 0 -1px 2px #fff3, 0 1px 3px #0001 }
 .desk-light.desk-red { background: #ff5f57 }
 .desk-light.desk-yellow { background: #ffbd2e }
 .desk-light.desk-green { background: #28c840 }
-.desk-lights:hover .desk-light, .desk-light:focus-visible { color: #0008 }
+/* Center the strokes on the circle itself, independent of the font baseline. */
+@media (hover: hover) {
+  .desk-lights:hover .desk-light::before,
+  .desk-lights:hover .desk-light:not(.desk-yellow)::after {
+    content: ""; position: absolute; inset: 0; margin: auto;
+    width: 7px; height: 1.5px; background: #0009;
+  }
+  .desk-lights:hover .desk-red::before { transform: rotate(45deg) }
+  .desk-lights:hover .desk-red::after { transform: rotate(-45deg) }
+  .desk-lights:hover .desk-green::after { transform: rotate(90deg) }
+}
 .desk-left { margin-left: max(84px, calc(var(--rail) - 43px)); gap: 5px; transition: margin-left var(--transition) }
 .desk-left:has(> :nth-child(2)) { margin-left: max(84px, calc(var(--rail) - 78px)) }
 .desk-left:has(> :nth-child(2)) .desk-fold { order: 1 }
@@ -96,30 +134,36 @@ body.desk-zoomed { overflow: hidden }
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 450; transition: margin-left var(--transition) }
 .desk-right { flex: none; gap: 6px }
 #desk-body { min-height: 0; min-width: 0; display: grid; grid-template-columns: var(--rail) minmax(0,1fr); transition: grid-template-columns var(--transition) }
-#desk-rail { min-height: 0; overflow: hidden; display: flex; flex-direction: column; position: relative; box-shadow: inset -1px 0 var(--ui-rule); background: var(--sheet) }
-#desk-view { min-width: 0; min-height: 0; position: relative; overflow: auto; background: var(--sheet); grid-column: 2; grid-row: 1 }
+#desk-rail { min-height: 0; overflow: hidden; display: flex; flex-direction: column; position: relative; box-shadow: inset calc(-1 * var(--pixel)) 0 var(--ui-rule); background: var(--canvas) }
+#desk-view { min-width: 0; min-height: 0; position: relative; overflow: auto; background: var(--canvas); grid-column: 2; grid-row: 1 }
 .desk-head, .desk-list, .desk-foot { width: var(--full-rail); flex: none }
-.desk-brand { display: flex; align-items: center; gap: 6px; height: 50px; font-weight: 550; font-size: 16px; padding: 0 15px; letter-spacing: -.02em }
-.desk-brand img { flex: none; width: 24px; height: 24px }
-.desk-search { display: flex; align-items: center; margin: 0 11px 9px; height: 30px; padding: 0 4px 0 3px; gap: 5px; border-radius: 100px; background: var(--ui) }
+.desk-brand { display: flex; align-items: center; gap: 7px; height: 50px; font-weight: 550; font-size: 16px; padding: 0 14px; letter-spacing: -.015em }
+.desk-brand img { flex: none; width: 26px; height: 26px }
+.desk-search { display: flex; align-items: center; margin: 0 11px 10px; height: 30px; padding: 0 4px 0 3px; gap: 7px; border-radius: 100px; background: var(--ui) }
 .desk-search input { flex: 1; padding: 0; height: 100%; border: 0; background: transparent; outline: none }
 .desk-search input::placeholder { color: var(--ui-dim) }
 .desk-scope { display: flex; align-items: center; justify-content: center; width: 34px; height: 24px; gap: 2px; border-radius: 50px; color: var(--ui-dim) }
+.desk-scope svg:first-child { width: 15px; height: 15px; stroke-width: 2.2 }
 .desk-scope svg:last-child { width: 10px; height: 10px; stroke-width: 2.3 }
 .desk-tool.desk-clear { width: 20px; height: 20px }
 .desk-clear svg { width: 13px; height: 13px; background: var(--ui-dim); border-radius: 50%; color: var(--sheet); padding: 1px }
 .desk-search:has(:focus-visible) { box-shadow: inset 0 0 0 1.5px color-mix(in srgb,var(--toggle) 68%,transparent) }
 .desk-list { flex: 1; display: flex; flex-direction: column; gap: 3px; padding: 2px 8px 8px; overflow-x: hidden; overflow-y: auto; min-height: 0 }
-.desk-group { font-size: 11px; line-height: 15px; font-weight: 500; margin: 15px 10px 1px; color: var(--ui-dim) }
+#desktop .desk-list { scrollbar-width: none }
+.desk-group { font-size: 11px; line-height: 15px; font-weight: 500; margin: 16px 10px 4px; color: var(--ui-dim) }
 .desk-row { display: flex; align-items: center; text-align: left; min-height: 33px; flex: none; padding: 5px 10px;
-  gap: 10px; width: 100%; min-width: 0; border-radius: 8px; white-space: nowrap }
-.desk-row > svg, .desk-project-icon svg, .desk-settings svg { color: var(--ui-dim); width: 18px; height: 18px }
-.desk-row > img { width: 18px; height: 18px }
-.desk-row:hover, .desk-row[aria-expanded=true] { background: var(--ui) }
-.desk-row[aria-current] { background: var(--ui-selected); font-weight: 500 }
+  gap: 10px; width: 100%; min-width: 0; border-radius: 8px; white-space: nowrap; transition: background-color .12s ease-out }
+.desk-row > svg, .desk-project-icon svg { color: var(--ui-dim); width: 18px; height: 18px }
+.desk-row > img { width: 18px; height: 18px; padding: .5px }
+.desk-row > svg:has(use[href="#bubbles"]) { overflow: visible; transform: scale(1.16) }
+@media (hover: hover) {
+  .desk-row:hover { background-color: var(--ui-hover) }
+  .is-folded .desk-row:hover { background-color: var(--ui) }
+}
+.desk-row[aria-current], .desk-row[aria-expanded=true] { background-color: var(--ui-selected) }
 .desk-row[aria-current] svg { color: var(--ui-ink) }
 .desk-project-icon { display: grid; place-items: center; position: relative; flex-shrink: 0 }
-.desk-project-icon i { position: absolute; bottom: -1px; right: -1px; width: 6px; height: 6px; border-radius: 50%; background: #26c357; box-shadow: 0 0 0 1px var(--sheet) }
+.desk-project-icon i { position: absolute; bottom: -1px; right: -1px; width: 6px; height: 6px; border-radius: 50%; background: #34c759; box-shadow: 0 0 0 1px var(--canvas) }
 .desk-project-icon.monogram { border-radius: 7px; width: 26px; height: 26px; background: var(--ui); font-size: 12px; font-weight: 550; color: var(--ui-dim); border: 1px solid var(--ui-rule) }
 .desk-wide-search { font-weight: 500 }
 .desk-wide-search svg:last-child { width: 14px; height: 14px }
@@ -127,23 +171,22 @@ body.desk-zoomed { overflow: hidden }
 .desk-small-result > * { overflow: hidden; text-overflow: ellipsis }
 .desk-small-result small { color: var(--ui-dim); font-size: 11px }
 .desk-missing { color: var(--ui-dim); font-size: 12px; margin: 15px 10px }
-.desk-foot { position: relative; height: 50px; padding-inline: 8px 13px; display: flex; align-items: center; gap: 8px }
-.desk-foot::before { position: absolute; content: ""; top: 0; inset-inline: 14px; height: 1px; background: var(--ui-rule) }
-.desk-foot .desk-settings { height: 33px; width: auto; padding: 0 10px; border-radius: 8px; gap: 10px; color: var(--ui-ink) }
-.desk-update svg { width: 24px; height: 24px; padding: 5px; background: var(--badge-fill); color: var(--badge-ink);
-  border-radius: 50%; outline: 1px solid var(--edge); outline-offset: -1px }
-.desk-mini-rule { height: 1px; flex: none; width: 20px; align-self: center; margin-block: 3px; background: var(--ui-rule) }
+.desk-foot { position: relative; height: 50px; padding: 6px 19px 11px 18px; display: flex; align-items: center; color: var(--ui-dim) }
+.desk-foot::before { position: absolute; content: ""; top: 0; inset-inline: 14px; height: var(--pixel); background: var(--ui-rule) }
+.desk-foot svg { width: 18px; height: 18px; stroke-width: 1.65 }
+.desk-mini-rule { height: var(--pixel); flex: none; width: 20px; align-self: center; margin-block: 4px; background: var(--ui-rule) }
 .is-folded :is(.desk-list,.desk-head,.desk-foot) { width: var(--rail); align-items: center }
 .is-folded .desk-list { padding-inline: 0; gap: 4px }
 .is-folded .desk-row { width: 36px; min-height: 32px; justify-content: center; padding: 0 }
-.is-folded .desk-row > :is(img,svg), .is-folded .desk-project-icon svg { width: 16px; height: 16px }
+.is-folded .desk-row:has(.monogram) { background: transparent }
+.is-folded .desk-row[aria-current] .monogram { color: var(--ui-ink); background: var(--ui-selected); border-color: color-mix(in srgb, currentColor 22%, transparent) }
+.is-folded .desk-row:hover:not([aria-current]) .monogram { background: color-mix(in srgb, var(--ui-ink) 9%, transparent) }
 .is-folded .desk-brand span, .is-folded .desk-foot::before { display: none }
 .is-folded .desk-head { display: flex; flex-direction: column }
-.is-folded .desk-foot { flex-direction: column; gap: 4px; height: auto; padding: 6px 0 12px }
-.is-folded .desk-foot .desk-settings { padding: 0; width: 30px; height: 30px; border-radius: 50% }
-.desk-mini-find { margin-bottom: 4px }
+.is-folded .desk-foot { flex-direction: column; gap: 20px; height: auto; padding: 6px 0 17px }
+.is-folded .desk-list { padding-top: 0 }
 
-#desk-shade, #desk-rest, #desk-overlay { position: absolute; inset: 0; z-index: 15; display: grid; place-items: center }
+#desk-shade, #desk-overlay { position: absolute; inset: 0; z-index: 15; display: grid; place-items: center }
 #desk-shade { top: 40px; background: #0002; z-index: 4 }
 .is-small #desk-body { transition: none }
 .is-small #desk-rail { position: absolute; z-index: 5; top: 40px; bottom: 0; left: 0; width: var(--full-rail);
@@ -162,16 +205,9 @@ body.desk-zoomed { overflow: hidden }
 .desk-menu-item { padding: 6px 11px; display: flex; gap: 8px; border-radius: 7px; align-items: center; text-align: left }
 .desk-menu-item:hover, .desk-menu-item:focus-visible { color: white; background: #1678f8 }
 .desk-menu-item:hover svg, .desk-menu-item:focus-visible svg { color: white }
-#desk-rest { z-index: 20; background: var(--paper) }
-.desk-reopen { background: var(--sheet); border: 1px solid var(--edge); border-radius: 15px;
-  padding: 22px 34px; display: grid; place-items: center; gap: 12px; font-weight: 540; font-size: 15px }
-.desk-reopen img { width: 68px }
 #desk-status { z-index: 21; position: absolute; left: 50%; transform: translateX(-50%); bottom: 20px;
   border-radius: 20px; background: var(--ui-ink); color: var(--sheet); padding: 7px 16px; pointer-events: none }
 #desk-status:empty { display: none }
-@media (max-height: 690px) and (min-width: 760px) {
-  #desktop:not(.is-zoomed) { height: max(540px, 90svh) }
-}
 @media (max-width: 520px) {
-  #desktop input:not([type=checkbox],[type=color]), #desktop textarea { font-size: 16px }
+  #desktop input:not([type=checkbox]), #desktop textarea { font-size: 16px }
 }

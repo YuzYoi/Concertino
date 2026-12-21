@@ -23,21 +23,23 @@ if (locale !== 'en') {
   $('.guide').href = 'https://github.com/YuzYoi/Concertino/blob/main/README.' + tr('en', 'zh-CN', 'ja') + '.md'
 }
 $('.brand').href = '?lang=' + locale
-const language = $('.language')
-for (const link of all('.languages a')) {
+for (const link of all('.language a')) {
   if (link.lang.split('-')[0] === locale) link.setAttribute('aria-current', 'true')
   link.addEventListener('click', () => { link.hash = location.hash })
 }
-document.addEventListener('click', e => { if (!language.contains(e.target)) language.open = false })
-language.addEventListener('focusout', e => {
-  if (e.relatedTarget && !language.contains(e.relatedTarget)) language.open = false
-})
-language.addEventListener('keydown', e => {
-  if (e.key === 'Escape') {
-    language.open = false
-    language.querySelector('summary').focus()
-  }
-})
+for (const menu of all('.utilities details')) {
+  document.addEventListener('click', e => { if (!menu.contains(e.target)) menu.open = false })
+  menu.addEventListener('focusout', e => {
+    if (e.relatedTarget && !menu.contains(e.relatedTarget)) menu.open = false
+  })
+  menu.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      menu.open = false
+      menu.querySelector('summary').focus()
+    }
+  })
+}
+mountAppearance($('.appearance'))
 
 function node(tag, text, cls) {
   const el = document.createElement(tag)
@@ -116,8 +118,13 @@ const chats = [
   }
 ]
 const quotas = [
-  { agent: 'Codex', remaining: [82, 64], reset: ['1h 32m', '4d 8h'] },
-  { agent: 'Antigravity', remaining: [73, 57], reset: ['4h 36m', '2d 7h'] }
+  { agent: 'Codex', windows: [
+    { weekly: true, percent: 64, minutes: 4 * 1440 + 8 * 60, speed: 11.4 }
+  ] },
+  { agent: 'Antigravity', windows: [
+    { weekly: false, percent: 73, minutes: 4 * 60 + 36, speed: 8.6 },
+    { weekly: true, percent: 57, minutes: 2 * 1440 + 7 * 60, speed: 14.3 }
+  ] }
 ]
 
 function sparkline(data) {

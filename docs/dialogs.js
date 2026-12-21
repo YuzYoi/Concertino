@@ -55,7 +55,7 @@ function showMessageSearch(ui, initial = '', inProject = '') {
   footer.setAttribute('role', 'status')
   const criteria = { project: inProject || '', agent: '', role: '', days: '' }
   const you = tr('You', '你', 'あなた')
-  const people = quotas.map(q => q.agent).filter(a => ui.visible(a, 'source'))
+  const people = quotas.map(q => q.agent)
   const filters = box('ds-filters')
   function filter(key, label, choices) {
     return valueMenu(ui, label, choices, criteria[key], value => {
@@ -152,7 +152,7 @@ function showMessageSearch(ui, initial = '', inProject = '') {
 function showHandoff(ui, chat) {
   const { box, button } = ui
   const other = chat.agent === 'Codex' ? 'Antigravity' : 'Codex'
-  const connected = ui.connected.has(chat.project) && ui.visible(other, 'source')
+  const connected = ui.connected.has(chat.project)
   const peers = [...(ui.session.pairs.get(chat) || [])].filter(p => p.agent === other && p.project === chat.project)
   const tasks = [tr('Continue work', '继续工作', '作業を続ける'), tr('Independent review', '独立复核', '独立レビュー'),
     tr('Investigate', '排查问题', '調査')]
@@ -209,9 +209,8 @@ function showHandoff(ui, chat) {
     const target = review ? (connected ? other : null) : peer?.agent || chat.agent
     const who = box('ds-line', node('strong', target || tr('Hold off', '暂缓接力', '引き継ぎを保留')), box('desk-spacer'))
     for (const q of quotas) {
-      if (!ui.visible(q.agent, 'source')) continue
       const name = q.agent === 'Antigravity' ? 'Gemini' : q.agent
-      who.append(node('span', name + ' ' + Math.min(...q.remaining) + '%', 'ds-quota'))
+      who.append(node('span', name + ' ' + Math.min(...q.windows.map(w => w.percent)) + '%', 'ds-quota'))
     }
     const reason = !connected ? tr('Connect both desktop clients before handing off.', '接力前请先连接两个桌面客户端。', '両方のデスクトップアプリを接続してください。')
       : review ? tr('Use a fresh conversation for an independent read-only review.', '请另一位助手在新会话中进行独立复核（只读）。', '新しい会話で読み取り専用の独立レビューを依頼します。')
@@ -233,7 +232,7 @@ function showHandoff(ui, chat) {
     const title = box('ds-line', node('strong', tr('Draft preview', '草稿预览', '下書きのプレビュー')), box('desk-spacer'))
     notes.replaceChildren()
     for (const item of ui.session.records) {
-      if (item.chat.project !== chat.project || item.superseded || !item.recipients?.includes(target) || !ui.visible(item.chat.agent, 'source')) continue
+      if (item.chat.project !== chat.project || item.superseded || !item.recipients?.includes(target)) continue
       const row = node('label')
       const field = node('input')
       field.type = 'checkbox'
@@ -252,23 +251,4 @@ function showHandoff(ui, chat) {
   task.addEventListener('input', update)
   ui.dialog(tr('Plan a handoff', '安排接力', '引き継ぎの準備'), panel, { width: 552, height: 460 })
   plan(1)
-}
-
-function showQuit(ui, hide) {
-  const cancel = ui.button('ds-pill', ui.closePopup, tr('Cancel', '取消', 'キャンセル'))
-  const quit = ui.button('ds-pill ds-default', hide, tr('Quit', '退出', '終了'))
-  ui.dialog(tr('Quit Concertino?', '退出 Concertino？', 'Concertino を終了しますか？'),
-    ui.box('ds-actions', cancel, quit), {width: 306, height: 124})
-  cancel.focus({ preventScroll: true })
-}
-
-function showRelease(ui) {
-  const link = node('a', tr('View latest release', '查看最新正式版', '最新リリースを表示'), 'ds-pill ds-default')
-  link.href = 'https://github.com/YuzYoi/Concertino/releases/latest'
-  link.target = '_blank'
-  link.rel = 'noopener noreferrer'
-  const actions = ui.box('ds-actions', ui.button('ds-pill', ui.closePopup, ui.names.close), link)
-  ui.dialog(ui.names.update, ui.box('ds-release', node('strong', 'Concertino'), node('p',
-    tr('Get the latest Mac app from GitHub Releases.', '前往 GitHub Releases 下载最新版 Mac 应用。', 'GitHub Releases から最新の Mac 版をダウンロードできます。')), actions),
-  { width: 370, height: 202 })
 }

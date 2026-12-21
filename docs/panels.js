@@ -51,14 +51,13 @@
     return svg
   }
   const paths = {
-    loop: 'M7.2 13.5V7.6a5.1 5.1 0 0 1 9.5-2.5M7.2 8.9l4.8-2.8',
-    nodes: 'M8 6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M21 6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M14.5 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M10 6h4m-7 5 2 3m8-3-2 3',
-    route: 'M12 20v-7l-7-8m7 8 7-8M4 9V4h5m6 0h5v5',
-    wave: 'M2 12h5l2-7 4 15 3-12 2 4h4',
-    bars: 'M3 10v5m4-9v12m5-16v20m5-16v12m4-8v5',
-    server: 'M3 3h18v18H3zM3 9h18M3 15h18M17 6h1M17 12h1M17 18h1',
-    laptop: 'M4 17V5h16v12M2 18h20l-1 1H3z',
-    info: 'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0M11 11h1v6h1m-1-10v.4',
+    nodes: 'M7 6a2.6 2.6 0 1 1-5.2 0A2.6 2.6 0 1 1 7 6Zm15.2 0a2.6 2.6 0 1 1-5.2 0 2.6 2.6 0 1 1 5.2 0ZM14.6 18a2.6 2.6 0 1 1-5.2 0 2.6 2.6 0 1 1 5.2 0Z',
+    route: 'M12 21v-5.7c0-2.4-1-3.7-2.6-5.3L4 4.6M12 15.3c0-2.4 1-3.7 2.6-5.3L20 4.6M4 9.2v-5h5m5.6 0h5v5',
+    wave: 'M1.8 12h4.5L9.6 3l3.7 18 3-13 1.9 4h4',
+    bars: 'M2 10v4m4-7v10m4-14v18m4-15v12m4-14v16m4-11v6',
+    server: 'M4 3h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM2 9h20M2 15h20M17.5 6h.6m-.6 6h.6m-.6 6h.6',
+    laptop: 'M4 17V6.5A1.5 1.5 0 0 1 5.5 5h13A1.5 1.5 0 0 1 20 6.5V17M1.5 18h21',
+    info: 'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0ZM10.6 11h1.6v5.6m-1.6 0h3.1M12 7.5v.1',
     dots: 'M5 12h.3m6.5 0h.3m6.6 0h.3'
   }
   function glyph(name) {
@@ -66,7 +65,15 @@
     const path = document.createElementNS(svg.namespaceURI, 'path')
     svg.setAttribute('viewBox', '0 0 24 24')
     svg.setAttribute('aria-hidden', 'true')
+    svg.classList.add('cp-glyph-' + name)
     path.setAttribute('d', paths[name])
+    if (name === 'nodes') {
+      const edges = document.createElementNS(svg.namespaceURI, 'path')
+      edges.setAttribute('d', 'M9.5 6h5M7 10l2.5 4M17 10l-2.5 4')
+      edges.setAttribute('stroke-dasharray', '.25 2.1')
+      edges.setAttribute('opacity', '.58')
+      svg.append(edges)
+    }
     if (name === 'dots') path.setAttribute('stroke-width', '3.3')
     svg.append(path)
     return svg
@@ -90,14 +97,23 @@
     const group = block(cls)
     group.setAttribute('role', 'group')
     group.setAttribute('aria-label', title)
-    indices.forEach(i => {
+    group.style.setProperty('--cp-index', indices.indexOf(selected))
+    indices.forEach((i,index) => {
       const button = action('choice', () => {
         if (selected === i) return
         selected = i
+        group.style.setProperty('--cp-index', index)
         for (const item of group.children) item.setAttribute('aria-pressed', item === button)
         pick(i)
       }, items[i])
       button.setAttribute('aria-pressed', selected === i)
+      if (cls !== 'range') button.addEventListener('keydown', event => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+        event.preventDefault()
+        const next = group.children[index + (event.key === 'ArrowLeft' ? -1 : 1)]
+        next?.focus({preventScroll:true})
+        next?.click()
+      })
       group.append(button)
     })
     return group
@@ -202,38 +218,27 @@
   const clock = i => String(7 + Math.floor(i / 6)).padStart(2,'0') + ':' + (i % 6) + '0'
 
 
+  // Original 128px PNG entries (ic07) from the signed Mac apps. OpenAI's
+  // ChatGPT uses electron.icns, Google's Antigravity icon.icns and Gemini AppIcon.icns.
+  // These include the icon plate and shadow, unlike the monochrome usage marks.
   const apps = ['ChatGPT', 'Antigravity', 'Gemini']
-  function appIcon(index) {
-    const icon = text('', 'cp-app-icon cp-app-' + index)
-    icon.setAttribute('aria-hidden', 'true')
-    if (index === 0) {
-      const svg = glyph('loop')
-      const path = svg.firstChild
-      path.setAttribute('stroke-width', '1.55')
-      for (let i = 1; i < 6; i++) {
-        const petal = path.cloneNode()
-        petal.setAttribute('transform', 'rotate(' + i * 60 + ' 12 12)')
-        svg.append(petal)
-      }
-      icon.append(svg)
-    } else {
-      icon.append(node('i'))
-    }
-    return icon
+  function artwork(src, cls) {
+    const image = node('img', '', cls)
+    image.src = 'assets/' + src
+    image.alt = ''
+    image.draggable = false
+    return image
   }
-  const enabledApps = ui => apps.map((_, i) => i).filter(i => ui.visible('time','source') && ui.visible(apps[i],'time'))
-  const activeRow = (values, enabled) => values.map((v, i) => enabled.includes(i % 3) ? v : 0)
-  function desktopTimeSummary(ui) {
-    const enabled = enabledApps(ui)
-    const values = activeRow(days[29], enabled)
+  const appIcon = i => artwork('apps/' + apps[i] + '.png', 'cp-app-icon')
+  function desktopTimeSummary() {
+    const values = days[29]
     return {
-      apps: enabled.map(i => ({icon: appIcon(i), name: apps[i], duration: duration(values[i])})),
+      apps: apps.map((name,i) => ({icon: appIcon(i), name, duration: duration(values[i])})),
       total: duration(total(values)), switches: total(values.slice(3))
     }
   }
 
   function statistics(ui, body, state) {
-    const enabled = enabledApps(ui)
     const plot = block('plot')
     const detail = card()
     const suggestion = block('tip')
@@ -244,7 +249,6 @@
       draw()
     }, 'range')
     const metrics = block('metrics')
-    const sources = pill(t('Data sources','数据来源','データソース'), () => ui.showPopup('settings','sources'))
     const names = block('apps')
     const caption = row()
     detail.append(caption, names)
@@ -252,13 +256,13 @@
     function draw() {
       const hours = state.range === 0
       const week = state.range === 1
-      const rows = (hours ? intervals : days.slice(week ? -7 : 0)).map(v => activeRow(v, enabled))
+      const rows = hours ? intervals : days.slice(week ? -7 : 0)
       const label = hours ? clock : i => date(30 - rows.length + i)
       const whole = sum(rows)
       const peak = Math.max(...rows.map(total))
       const limit = [1,2,5,10,20,30,60,120,180,240,360].find(v => v >= peak)
       const metric = (name, n) => block('metric', small(name), text(duration(n)))
-      metrics.replaceChildren(metric(today, total(activeRow(days[29], enabled))), metric(periods[state.range], total(whole)))
+      metrics.replaceChildren(metric(today, total(days[29])), metric(periods[state.range], total(whole)))
       const bars = block('bars')
       plot.classList.toggle('cp-week', week)
       plot.replaceChildren(bars)
@@ -285,13 +289,14 @@
         const period = active ? stamp(i) : label(0) + ' – ' + label(hours ? rows.length : rows.length - 1)
         const title = line(small(period))
         if (state.bar !== null) title.append(clear)
-        caption.replaceChildren(title, active ? right(small(duration(total(values))), sources) : sources)
-        names.replaceChildren(...enabled.map(j => {
+        caption.replaceChildren(title)
+        if (active) caption.append(small(duration(total(values))))
+        names.replaceChildren(...apps.map((name,j) => {
           const fraction = total(values) ? 100 * values[j] / total(values) : 0
           const count = rows.filter(v => v[j]).length
           const daysLabel = t(count + (count === 1 ? ' active day' : ' active days'), '活跃 ' + count + ' 天', '利用 ' + count + ' 日')
           const caption = (active || hours ? '' : daysLabel + ' · ') + switches(values[j+3])
-          const label = block('name', text(apps[j]))
+          const label = block('name', text(name))
           if (values[j] || values[j+3]) label.append(small(caption))
           else label.classList.add('cp-dim')
           const percent = !values[j] ? '—' : (fraction < 1 ? '<1' : Math.round(fraction)) + '%'
@@ -312,7 +317,7 @@
         const amount = total(values)
         column.style.height = amount ? amount * 100 / limit + '%' : '2px'
         if (!amount) column.classList.add('cp-empty')
-        else enabled.forEach(j => {
+        else apps.forEach((_,j) => {
           const segment = node('i')
           segment.style.height = values[j] * 100 / amount + '%'
           segment.style.background = 'var(--cp-' + j + ')'
@@ -371,7 +376,7 @@
       row(line(symbol(chat.agent), small(chat.client || chat.agent)), small(ui.timestamp(chat, true))),
       text(chat.reply, 'cp-excerpt'), conversation)
     const pairs = ui.session?.pairs?.get(chat) || [ui.links.get(chat)]
-    const reviews = [...pairs].filter(other => other && other.project === chat.project && ui.visible(other.agent, 'source'))
+    const reviews = [...pairs].filter(other => other && other.project === chat.project)
     if (reviews.length) {
       const title = t('Independent review','独立复核','独立レビュー')
       const chooser = reviews.length === 1 ? link(reviews[0].agent, () => open(reviews[0])) :
@@ -428,7 +433,7 @@
   function entries(ui) {
     return ui.chats().filter(chat => chat.days < 7).map(chat => {
       const linked = ui.links.get(chat)
-      const from = linked && chat.agent === 'Antigravity' && ui.visible(linked.agent, 'source') ? linked.agent : null
+      const from = linked && chat.agent === 'Antigravity' ? linked.agent : null
       return {chat, from, day: chat.days, stamp: chat.time, time: localTime(chat.time)}
     }).sort((a,b) => a.day - b.day || b.stamp.localeCompare(a.stamp))
   }
@@ -479,7 +484,7 @@
   function timeline(ui, state, list, events) {
     const entries = events.filter(e => !state.project || state.project === e.chat.project)
       .filter(e => !state.filter || state.filter === 1 || (state.filter === 2 && e.from))
-    if (!state.project && (!state.filter || state.filter === 3) && ui.visible('network','layout') && ui.prefs.keepEvents !== false) {
+    if (!state.project && (!state.filter || state.filter === 3)) {
       const [server] = networkState(ui).servers
       const net = (day, stamp, tab, title, summary) => entries.push({day, stamp, time: localTime(stamp), tab, title, summary})
       net(0, '11:03', 1, httpsTitle, t('Google · Slow start · TLS','Google · 首次响应慢 · TLS','Google · 初回応答の遅延 · TLS'))
@@ -535,7 +540,7 @@
       const days = [t('Last 7 Days','最近 7 天','過去7日間'), today, ...[28,27,26,25,24,23].map(date)]
       title = menu(ui, insightTabs[1], days, state.day, i => { state.day = i; redraw() }, 'cp-date',
         line(text(state.day ? date(30 - state.day) : weekLabel), arrow(ui, 'down')))
-      const filters = state.project || !ui.visible('network','layout') || ui.prefs.keepEvents === false ? timelineFilters.slice(0,3) : timelineFilters
+      const filters = state.project ? timelineFilters.slice(0,3) : timelineFilters
       if (state.filter >= filters.length) state.filter = 0
       tools.append(menu(ui, filters[0], filters, state.filter, i => { state.filter = i; redraw() }))
       timeline(ui, state, list, events)
@@ -549,9 +554,7 @@
   function renderInsights(ui, tab) {
     const state = ui.insights
     if (!state.commits) Object.assign(state, {tab: 0, range: 2, bar: null, day: 0, project: null, filter: 0, commits: new Map()})
-    const available = [1]
-    if (enabledApps(ui).length) available.unshift(0)
-    if (ui.chats().length) available.push(2)
+    const available = [0,1,2]
     if (Number.isInteger(tab)) {
       state.tab = tab
       state.project = null
@@ -759,11 +762,6 @@
       glyph('bars'), bold(t('Network diagnostics','网络诊断','ネットワーク診断')), right(arrow(ui, state.diagnostic ? 'up' : 'down')))
     const panel = block('card cp-diagnostics', disclosure(heading, state.diagnostic))
     if (!state.diagnostic) return panel
-    if (ui.prefs.traffic === 'system' || (ui.prefs.traffic === 'core' && !state.core)) {
-      panel.append(row(bold(t('App traffic','应用流量','アプリの通信')),
-        dim(ui.prefs.traffic === 'system' ? t('System only','仅系统','システムのみ') : t('Mihomo is stopped','Mihomo 已停止','Mihomo は停止中です'))))
-      return panel
-    }
     const applications = connectionRows(p)
     const active = applications.filter(item => !item.direct)
     panel.append(row(bold(t('App traffic','应用流量','アプリの通信')), pill(connections + '  ' + applications.length, () => connectionSheet(ui, p))))
@@ -998,23 +996,32 @@
         [t('SANS ISC (30 days)','SANS ISC（近 30 天）','SANS ISC（過去30日）'), t('No recent reports','近期无报告','最近の報告なし')]]))
   }
 
-  const sites = ['Google','YouTube','Bilibili','GitHub','Cloudflare','ChatGPT','Muse','Gemini','X','Facebook','Threads','Apple']
+  // Local copies of the services' own icons. The preview makes no third-party requests.
+  const siteAssets = {
+    Google: 'sites/google.png',         // www.gstatic.com/images/branding/searchlogo/ico/favicon.ico
+    YouTube: 'sites/youtube.png',       // www.youtube.com/s/desktop/3692d572/img/favicon_96x96.png
+    Bilibili: 'sites/bilibili.png',     // www.bilibili.com/favicon.ico (blue TV, 32px)
+    GitHub: 'GitHub-Black.svg',         // brand.github.com/foundations/logo
+    Cloudflare: 'sites/cloudflare.png', // www.cloudflare.com/favicon.ico
+    ChatGPT: 'sites/chatgpt.svg',       // chatgpt.com/cdn/assets/startup-v2/optimized/assets/favicon.6a33781f61.svg
+    Muse: 'sites/muse.svg',             // muse.ai/images/favicon/app-squiggle.svg
+    Gemini: 'sites/gemini.png',         // www.gstatic.com/lamda/images/gemini_sparkle_4g_512_lt_f94943af3be039176192d.png
+    X: 'sites/x.png',                  // abs.twimg.com/responsive-web/client-web/icon-ios.77d25eba.png
+    Facebook: 'sites/facebook.png',     // www.facebook.com/favicon.ico (60px)
+    Threads: 'sites/threads.png',       // static.cdninstagram.com/rsrc.php/yP/r/0Qa-AOmHi0c.ico (64px)
+    Apple: 'sites/apple.svg'           // www.apple.com global navigation SVG
+  }
+  const sites = Object.keys(siteAssets)
   const latencySamples = [
     [63,73,102,88,53,76,131,86,111,125,94,88],
     [69,82,96,91,62,84,140,87,115,126,102,85],
     [68,80,97,90,57,72,128,89,106,121,86,83]
   ]
   const loadSamples = [[49,81,217,48,51],[45,53,61,46,49],[51,203,83,49,55]]
-  const siteIcons = ['G','▶','▣','','☁','','〽','','𝕏','f','@','●']
   function siteIcon(i) {
-    const icon = text(siteIcons[i], 'cp-brand cp-brand-' + i)
-    icon.setAttribute('aria-hidden', 'true')
-    if (i === 3) {
-      const img = node('img')
-      img.src = 'assets/GitHub-Black.svg'
-      img.alt = ''
-      icon.append(img)
-    } else if (i === 5 || i === 7) icon.append(appIcon(i === 5 ? 0 : 2))
+    const name = sites[i]
+    const icon = text('', 'cp-brand')
+    icon.append(artwork(siteAssets[name], ['Apple', 'GitHub'].includes(name) ? 'cp-template' : ''))
     return icon
   }
   function timing(ui, index, first, median) {
@@ -1189,7 +1196,6 @@
       const options = {refresh:null}
       switch (state.tab) {
         case 0:
-          options.accessory = iconButton(ui, 'sliders', t('Network settings','网络设置','ネットワーク設定'), () => ui.showPopup('settings','network'))
           proxy(ui,state,body,redraw,change)
           break
         case 1:

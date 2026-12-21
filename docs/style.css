@@ -12,7 +12,6 @@
   --ui-ink: #252528;
   --ui-dim: #6a6a70;
   --hit: #ffe2a4;
-  --content: 1200px;
   --sans: -apple-system, BlinkMacSystemFont, system-ui, "SF Pro Text", sans-serif;
   --display: "SF Pro Display", var(--sans);
   font: 16px/1.44 var(--sans);
@@ -43,7 +42,7 @@ svg { flex: none; width: 19px; height: 19px; fill: none; stroke: currentColor; s
 .back { transform: rotate(180deg) }
 .skip { position: fixed; z-index: 5; background: var(--sheet); padding: 14px; left: 18px; top: 12px; transform: translateY(-180%) }
 .skip:focus { transform: none }
-.wrap { width: min(var(--content), calc(100% - clamp(48px, 11vw, 160px))); margin-inline: auto }
+.wrap { width: clamp(80%, 35% + 42rem, 89%); margin-inline: auto }
 .masthead, .brand, .utilities, .masthead nav, .utility, .pill, summary, footer { display: flex; align-items: center }
 .masthead { height: 72px; justify-content: space-between; position: relative; font-size: 15px }
 .brand { gap: 7px; margin-left: -5px; font-size: 20px; line-height: 1.2; font-weight: 580; letter-spacing: -.01em }
@@ -55,14 +54,16 @@ svg { flex: none; width: 19px; height: 19px; fill: none; stroke: currentColor; s
 .utility { justify-content: center; gap: 7px; height: 37px; padding-inline: 15px; line-height: 1; border: 1px solid var(--rule); border-radius: 100px; font-size: 14px; letter-spacing: -.012em }
 .utility svg { width: 17px; height: 17px }
 .utility .caret { width: 13px; margin-left: -2px; transition: transform .14s }
-.language { position: relative; border: none }
+.utilities details { position: relative; border: none }
+.appearance summary { aspect-ratio: 1; padding: 0 }
 .language[open] .caret { transform: rotate(180deg) }
-.languages { position: absolute; top: calc(100% + 7px); right: 0; z-index: 5; min-width: 151px; border-radius: 14px; padding: 5px; color: var(--ui-ink); background: var(--sheet); border: 1px solid var(--ui-rule); box-shadow: 0 6px 22px #11151d16 }
-.languages a { display: flex; align-items: center; justify-content: space-between; border-radius: 9px; padding: 8px 12px; font-size: 14px }
-.languages a[aria-current]::after { content: "✓"; font-weight: 500 }
-.languages a:hover { background: var(--ui) }
+.choices { position: absolute; top: calc(100% + 7px); right: 0; z-index: 5; min-width: 151px; border-radius: 14px; padding: 5px; color: var(--ui-ink); background: var(--sheet); border: 1px solid var(--ui-rule); box-shadow: 0 6px 22px #11151d16 }
+.choices :is(a,button) { width: 100%; display: flex; align-items: center; gap: 9px; border-radius: 9px; padding: 8px 12px; font-size: 14px; white-space: nowrap }
+.choices svg { width: 16px; height: 16px }
+.choices :is([aria-current],[aria-pressed=true])::after { content: "✓"; margin-inline-start: auto; font-weight: 500 }
+.choices :is(a,button):hover { background: var(--ui) }
 .repo img { width: 17px; height: auto }
-.utility:hover, .language[open] summary { background: var(--tint) }
+.utility:hover, .utilities details[open] summary { background: var(--tint) }
 .get { flex: none; display: grid; justify-items: center; gap: 9px; padding-bottom: 2px }
 .pill { width: fit-content; border-radius: 100px; gap: 10px; padding: 9px 16px; font-weight: 500; justify-content: center; white-space: nowrap }
 .primary { background: var(--ink); color: var(--paper) }
@@ -101,19 +102,17 @@ summary::-webkit-details-marker { display: none }
 .coda .pill { margin-top: 6px }
 footer { font-size: 14px; color: var(--muted); gap: 22px; padding-block: 26px; border-top: 1px solid var(--rule); flex-wrap: wrap }
 footer span { margin-right: auto }
-@media (prefers-color-scheme:dark) {
-  :root {
-    color-scheme: dark;
-    --paper:#181816; --ink:#f7f6f0; --muted:#b5b4ac; --rule:#373732; --tint:#2b2b27;
-    --accent:#f0b698; --sheet:#202023; --ui:#303035; --ui-rule:#39393d; --ui-ink:#f8f8fa;
-    --ui-dim:#bdbdc6; --hit:#775431;
-  }
-  .brand img { filter: invert(1) }
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --paper:#181816; --ink:#f7f6f0; --muted:#b5b4ac; --rule:#373732; --tint:#2b2b27;
+  --accent:#f0b698; --sheet:#202023; --ui:#303035; --ui-rule:#39393d; --ui-ink:#f8f8fa;
+  --ui-dim:#bdbdc6; --hit:#775431;
 }
+:root[data-theme=dark] .brand img { filter: invert(1) }
 @media (max-width: 1040px) {
   .wrap { width: calc(100% - 64px) }
   .features { grid-template-columns: repeat(2, minmax(0,1fr)) }
-  .masthead nav { left: 47%; gap: 22px }
+  .masthead nav { position: static; transform: none; gap: 22px }
 }
 @media (max-width: 860px) {
   .masthead nav { display: none }
@@ -128,8 +127,10 @@ footer span { margin-right: auto }
   .brand { gap: 4px; font-size: 18px }
   .brand img { width: 27px }
   .utilities { gap: 6px }
+  .appearance .choices { right: 50%; transform: translateX(50%) }
   .utility { height: 33px; padding-inline: 10px; font-size: 13px; gap: 5px }
   .repo span { display: none }
+  .utility.repo { aspect-ratio: 1; padding: 0 }
   .intro { display: block; padding-top: 30px }
   .intro p { margin-top: 10px; font-size: 15px }
   .get { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 21px; align-items: center }

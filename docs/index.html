@@ -14,60 +14,56 @@
   <meta property="og:url" content="https://yuzyoi.github.io/Concertino/">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="assets/concertino.png">
-  <link rel="stylesheet" href="style.css?v=4">
-  <link rel="stylesheet" href="desktop.css?v=4">
-  <link rel="stylesheet" href="dialogs.css?v=4">
-  <link rel="stylesheet" href="overview.css?v=4">
-  <link rel="stylesheet" href="projects.css?v=4">
-  <link rel="stylesheet" href="panels.css?v=4">
-  <script src="tour.js?v=4" defer></script>
-  <script src="activity.js?v=4" defer></script>
-  <script src="project-samples.js?v=4" defer></script>
-  <script src="samples.js?v=4" defer></script>
-  <script src="overview.js?v=4" defer></script>
-  <script src="projects.js?v=4" defer></script>
-  <script src="panels.js?v=4" defer></script>
-  <script src="dialogs.js?v=4" defer></script>
-  <script src="preferences.js?v=4" defer></script>
-  <script src="desktop.js?v=4" defer></script>
+  <script src="appearance.js?v=5"></script>
+  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="desktop.css?v=5">
+  <link rel="stylesheet" href="dialogs.css?v=5">
+  <link rel="stylesheet" href="overview.css?v=5">
+  <link rel="stylesheet" href="projects.css?v=5">
+  <link rel="stylesheet" href="panels.css?v=5">
+  <script src="tour.js?v=5" defer></script>
+  <script src="activity.js?v=5" defer></script>
+  <script src="project-samples.js?v=5" defer></script>
+  <script src="samples.js?v=5" defer></script>
+  <script src="overview.js?v=5" defer></script>
+  <script src="projects.js?v=5" defer></script>
+  <script src="panels.js?v=5" defer></script>
+  <script src="dialogs.js?v=5" defer></script>
+  <script src="desktop.js?v=5" defer></script>
 </head>
 <body>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
     <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v13M6.5 11l5.5 5.5 5.5-5.5M4 17v3h16v-3"/></symbol>
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6.5-6.5L20 12l-6.5 6.5"/></symbol>
     <symbol id="down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
-    <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.7"/><ellipse cx="12" cy="12" rx="4.2" ry="9.7"/><path d="M2.5 12h19"/></symbol>
-    <symbol id="sidebar" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M10 4v16"/></symbol>
-    <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><rect x="14" y="14" width="7" height="7" rx="1.4"/></symbol>
-    <symbol id="history" viewBox="0 0 24 24"><path d="M3.2 12a9 9 0 1 1 2.3 6M.8 10l2.4 3 2.7-3M12 7v5l3 2"/></symbol>
-    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 6v6H7"/></symbol>
-    <symbol id="folder" viewBox="0 0 24 24"><path d="M2 8.5V6a2 2 0 0 1 2-2h4.6l2 2H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8.5h16"/></symbol>
-    <symbol id="bubbles" viewBox="0 0 24 24"><path d="M8.5 16h-1l-3 2.8V16H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v2M10 9h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-1v2.3L16 19h-6a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2Z"/></symbol>
+    <symbol id="language-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.7"/><ellipse cx="12" cy="12" rx="4.2" ry="9.7"/><path d="M2.5 12h19"/></symbol>
+    <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.3"/><path stroke-width="1.45" d="M13.6 2.97C8.4 5.8 5.3 13 8.2 20.4M14.1 3c-2.64 3.9-3.5 12.1 1.35 17.55M14.6 3.25c-.48 2.55.18 7.05 5.42 13.32M4 7.5c3.4 3.4 11.1 5.72 16.6 1.2M2.8 13.2c4.6 3.74 12.36 4.94 18.18.6"/></symbol>
+    <symbol id="sidebar" viewBox="0 0 15 12"><rect x=".55" y=".55" width="13.9" height="10.9" rx="1.65"/><path d="M5.4.8v10.4" stroke-width="1"/></symbol>
+    <symbol id="sidebar-detail" viewBox="0 0 15 12"><path d="M2 3.5h1.6M2 6h1.6M2 8.5h1.6" stroke-width=".85"/></symbol>
+    <symbol id="grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.2" height="6.2" rx="1.05"/><rect x="13.8" y="4" width="6.2" height="6.2" rx="1.05"/><rect x="4" y="13.8" width="6.2" height="6.2" rx="1.05"/><rect x="13.8" y="13.8" width="6.2" height="6.2" rx="1.05"/></symbol>
+    <symbol id="history" viewBox="0 0 24 24"><path d="M3.1 11.5A8.95 8.95 0 1 1 5.2 18M12 6.8v5.3l2.7 3.4"/><path fill="currentColor" stroke="none" d="M.4 10.2H6c.55 0 .7.48.45.84L3.6 14.7c-.25.31-.62.31-.9 0L.02 11c-.25-.37-.06-.8.38-.8Z"/></symbol>
+    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.2"/><path d="M12 6v6H7" /></symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M2.2 6a1.7 1.7 0 0 1 1.7-1.7h3.9c1.6 0 1.8 1.7 3.4 1.7h8.9a1.7 1.7 0 0 1 1.7 1.7v10.1a1.8 1.8 0 0 1-1.8 1.8H4a1.8 1.8 0 0 1-1.8-1.8Z"/><path d="M5 9h14" opacity=".73"/></symbol>
+    <symbol id="bubbles" viewBox="0 0 24 24"><path d="M8.6 16H8l-3.6 3.3V16H3.3C1.8 16 1 15 1 13.5V6.4C1 4.8 1.9 4 3.5 4h10C15 4 16 5 16 6.4v2"/><path d="M12 8.4h8.3c1.5 0 2.3.9 2.3 2.4v5.3c0 1.6-.8 2.4-2.3 2.4h-1v2.8l-3.4-2.8H12c-1.7 0-2.5-.8-2.5-2.4v-5.3c0-1.5.8-2.4 2.5-2.4Z"/></symbol>
     <symbol id="link" viewBox="0 0 24 24"><path d="m9 10-3.8 3.8a4 4 0 0 0 5.6 5.6l3.8-3.8a4 4 0 0 0 0-5.6m.4 4 3.8-3.8a4 4 0 1 0-5.6-5.6L9.4 8.4a4 4 0 0 0 0 5.6"/></symbol>
-    <symbol id="refresh" viewBox="0 0 24 24"><path d="m11 2 4 4-4 4m4-4h-3a7.5 7.5 0 1 0 7.5 7.5"/></symbol>
-    <symbol id="sliders" viewBox="0 0 24 24"><path d="M2 6h3m5 0h12M2 12h12m5 0h3M2 18h5m5 0h10"/><circle cx="7.5" cy="6" r="2.4"/><circle cx="16.5" cy="12" r="2.4"/><circle cx="9.5" cy="18" r="2.4"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M11 1.8 15 5.7 11 9.6M14.5 5.7H12A7.65 7.65 0 1 0 19.65 13.35"/></symbol>
     <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 6"/></symbol>
     <symbol id="cross" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
-    <symbol id="expand" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></symbol>
     <symbol id="magnifier" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
-    <symbol id="switch" viewBox="0 0 24 24"><path d="M4 7h16l-4-4M20 17H4l4 4"/></symbol>
-    <symbol id="gauge" viewBox="0 0 24 24"><path d="M3 20v-6m6 6V4m6 16V9m6 11V6"/></symbol>
+    <symbol id="switch" viewBox="0 0 24 24"><path d="M20 6.8H3.7l5-5"/><path opacity=".52" d="M3.7 17.2H20l-5 5"/></symbol>
     <symbol id="copy-icon" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M5 16H4a1 1 0 0 1-1-1V5a2 2 0 0 1 2-2h10a1 1 0 0 1 1 1v1"/></symbol>
     <symbol id="plus" viewBox="0 0 24 24"><path d="M4 12h16m-8-8v16"/></symbol>
     <symbol id="prev" viewBox="0 0 24 24"><path d="M15.5 4 7.8 12l7.7 8"/></symbol>
     <symbol id="next" viewBox="0 0 24 24"><path d="m8.5 4 7.7 8-7.7 8"/></symbol>
     <symbol id="lens" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7.5"/><path d="m15.5 15.5 6 6M6.5 8.5h7m-7 3h4"/></symbol>
     <symbol id="return" viewBox="0 0 24 24"><path d="M21 4v8a2 2 0 0 1-2 2H3m5-5-5 5 5 5"/></symbol>
-    <symbol id="power" viewBox="0 0 24 24"><path d="M12 2v10M6.4 5.1a9 9 0 1 0 11.2 0"/></symbol>
-    <symbol id="gear" viewBox="0 0 24 24"><path d="m10.5 2-1 2.7-1.7.7L5.2 4.3 3.4 6.4l1.2 2.5-.7 1.7-2.4.9v2.1l2.6.9.8 1.8-1 2.4 1.9 1.8 2.5-1.2 1.5.6.9 2.2h2.7l.9-2.3 1.6-.7 2.6 1 1.8-2-1.1-2.6.7-1.7 2.5-1V10l-2.7-.8-.6-1.5.8-2.6-2-1.7-2.4 1.2-1.6-.4L13 2Z"/><circle cx="12" cy="12" r="3.7"/></symbol>
-    <symbol id="tray" viewBox="0 0 24 24"><path d="M12 2.8v12M7 10l5 5 5-5M3.5 15v3.4a2.1 2.1 0 0 0 2.1 2.1h12.8a2.1 2.1 0 0 0 2.1-2.1V15"/></symbol>
+    <symbol id="power" viewBox="0 0 24 24"><path d="M12 2.6v8.5M6.5 5.5a8.35 8.35 0 1 0 11 0"/></symbol>
+    <symbol id="gear" viewBox="0 0 24 24"><path d="M10.6 2.5h2.8l.6 2.7 1.6.65L18 4.4l1.95 1.95-1.42 2.36.65 1.6 2.5.58v2.62l-2.5.58-.65 1.6 1.42 2.36L18 20l-2.4-1.45-1.6.65-.6 2.5h-2.8l-.6-2.5-1.6-.65L6 20l-1.95-1.95 1.42-2.36-.65-1.6-2.5-.58v-2.62l2.5-.58.65-1.6-1.42-2.36L6 4.4l2.4 1.45 1.6-.65Z"/><circle cx="12" cy="12.1" r="3"/></symbol>
     <symbol id="monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M12 17v4m-5 0h10"/></symbol>
     <symbol id="moon" viewBox="0 0 24 24"><path d="M21 14A9.3 9.3 0 0 1 10 3a9.2 9.2 0 1 0 11 11Z"/></symbol>
     <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v2.4m0 16.2v2.4M1.5 12h2.4m16.2 0h2.4M4.6 4.6l1.7 1.7m11.4 11.4 1.7 1.7M4.6 19.4l1.7-1.7M17.7 6.3l1.7-1.7"/></symbol>
     <symbol id="stack" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5-10-5ZM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
     <symbol id="dots" viewBox="0 0 24 24"><path stroke-width="3.5" d="M5 12h.01m7 0h.01m7 0h.01"/></symbol>
-    <symbol id="notes" viewBox="0 0 24 24"><rect x="4" y="2.5" width="16" height="19" rx="3"/><path d="M8 8h8m-8 4h8m-8 4h5"/></symbol>
-    <symbol id="calendar" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="17" rx="3"/><path d="M2 9h20M7 2v4m10-4v4M7 13h2m3 0h2m-7 4h2m3 0h2"/></symbol>
   </svg>
   <a class="skip" href="#main" data-zh="跳到正文" data-ja="本文へ移動">Skip to content</a>
   <header class="wrap masthead">
@@ -78,9 +74,19 @@
       <a href="#faq" data-zh="常见问题" data-ja="よくある質問">FAQ</a>
     </nav>
     <div class="utilities">
+      <details class="appearance" hidden>
+        <summary class="utility" aria-label="Appearance" data-zh-label="外观" data-ja-label="外観">
+          <svg aria-hidden="true"><use href="#sun"/></svg>
+        </summary>
+        <div class="choices">
+          <button type="button" data-mode="light"><svg aria-hidden="true"><use href="#sun"/></svg><span data-zh="浅色" data-ja="ライト">Light</span></button>
+          <button type="button" data-mode="dark"><svg aria-hidden="true"><use href="#moon"/></svg><span data-zh="深色" data-ja="ダーク">Dark</span></button>
+          <button type="button" data-mode="system"><svg aria-hidden="true"><use href="#monitor"/></svg><span data-zh="跟随系统" data-ja="システム">System</span></button>
+        </div>
+      </details>
       <details class="language">
-        <summary class="utility"><svg><use href="#globe"/></svg><span data-zh="简体中文" data-ja="日本語">English</span><svg class="caret"><use href="#down"/></svg></summary>
-        <div class="languages">
+        <summary class="utility"><svg><use href="#language-globe"/></svg><span data-zh="简体中文" data-ja="日本語">English</span><svg class="caret"><use href="#down"/></svg></summary>
+        <div class="choices">
           <a lang="zh-Hans" hreflang="zh-Hans" href="?lang=zh">简体中文</a>
           <a lang="en" hreflang="en" href="?lang=en">English</a>
           <a lang="ja" hreflang="ja" href="?lang=ja">日本語</a>
@@ -120,7 +126,6 @@
           </div>
           <div id="desk-shade" hidden></div>
           <div id="desk-overlay" hidden></div>
-          <div id="desk-rest" hidden></div>
           <div id="desk-status" role="status" aria-live="polite"></div>
         </div>
       </div>

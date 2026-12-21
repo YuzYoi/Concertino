@@ -10,30 +10,25 @@
   installMoreSamples(chats)
   assignSessionUsage(chats)
 
+  const preview = $('#demo')
   const desktop = $('#desktop')
   const main = $('#desk-view')
   const rail = $('#desk-rail')
   const bar = $('#desk-bar')
   const shade = $('#desk-shade')
   const overlay = $('#desk-overlay')
-  const rest = $('#desk-rest')
   const status = $('#desk-status')
   const names = {
     overview: tr('Overview', '总览', '概要'), insights: tr('Insights', '洞察', 'インサイト'),
     network: tr('Network', '网络', 'ネットワーク'), usage: tr('Usage', '用量', '使用量'),
     projects: tr('Projects', '项目', 'プロジェクト'), chats: standalone, Codex: 'Codex', Antigravity: 'Antigravity',
-    settings: tr('Settings', '设置', '設定'), search: tr('Search chat history', '聚焦搜索', 'チャット履歴を検索'),
+    search: tr('Search chat history', '聚焦搜索', 'チャット履歴を検索'),
     titles: tr('Search titles', '搜索标题', 'タイトルを検索'), close: tr('Close', '关闭', '閉じる'),
     back: tr('Back', '返回', '戻る'), refresh: tr('Refresh', '刷新', '更新'),
-    quit: tr('Quit Concertino', '退出 Concertino', 'Concertino を終了'),
-    update: tr('Check for Updates', '检查更新', 'アップデートを確認'),
     handoffs: tr('Handoffs', '跨 Agent 协作', 'エージェント連携'),
     links: tr('Linked sessions', '已关联的会话', '関連付けたセッション'),
     tokens: tr('Token activity', 'Token 活动', 'トークンの推移')
   }
-  const icons = { overview: 'grid', insights: 'history', network: 'globe', projects: 'folder',
-    chats: 'bubbles', tokens: 'gauge', handoffs: 'switch', links: 'link' }
-
   function box(cls, ...children) {
     const el = node('div', '', cls)
     el.append(...children)
@@ -107,49 +102,16 @@
     }
   }
 
-  const media = matchMedia('(prefers-color-scheme: dark)')
-  function appearance() {
-    const dark = ui.prefs.theme === 'dark' || (ui.prefs.theme === 'system' && media.matches)
-    desktop.dataset.theme = dark ? 'dark' : 'light'
-    ;['--combined', '--codex', '--antigravity'].forEach((key, i) => desktop.style.setProperty(key, ui.colors[i]))
-    const rgb = ui.colors[0].slice(1).match(/../g).map(value => parseInt(value, 16) / 255)
-    const [r, g, b] = rgb.map(n => n <= .04045 ? n / 12.92 : Math.pow((n + .055) / 1.055, 2.4))
-    const y = r * .2126 + g * .7152 + b * .0722
-    const lift = dark && y < .3 ? (.3 - y) / (1 - y) : 0
-    desktop.style.setProperty('--badge-fill', lift ? 'color-mix(in srgb-linear, white ' + lift * 100 + '%, var(--combined))' : 'var(--combined)')
-    desktop.style.setProperty('--badge-ink', lift || y > .25 ? 'black' : 'white')
-  }
-  media.addEventListener('change', appearance)
-  function visible(key, place) {
-    const reveal = (k, p) => ui.prefs[p]?.[k] !== false
-    if (place === 'source' || place === 'time') return reveal(key, place)
-    if (place === 'layout') return ['sidebar', 'overview', 'menu'].some(p => reveal(key, p))
-    const providers = agents.filter(agent => reveal(agent, 'source'))
-    if (agents.includes(key) && !providers.includes(key)) return false
-    if (['projects', 'chats', 'tokens'].includes(key) && !providers.length) return false
-    if (['links', 'handoffs'].includes(key) && providers.length < 2) return false
-    if (key === 'insights') {
-      const recording = reveal('time', 'source') && Object.values(ui.prefs.time).some(Boolean)
-      if (!recording && (place === 'overview' || !providers.length)) return false
-    }
-    return reveal(key, place)
-  }
-  function enabled(chat) { return visible(chat.agent, 'source') }
-  function normal(chat) { return enabled(chat) && !chat.archived && !chat.child && !chat.cli }
+  function normal(chat) { return !chat.archived && !chat.child && !chat.cli }
   const ui = {
-    box, button, icon, named, tool, toggle, timestamp, copy, announce, chatURL, main, standalone, projects, names, icons,
-    visible, appearance, navigate, openChat, setHeader, drawSidebar, showPopup, dialog, closePopup, redraw,
-    inProject: name => chats.filter(chat => chat.project === name && enabled(chat)),
+    box, button, icon, named, tool, toggle, timestamp, copy, announce, chatURL, main, standalone, projects, names,
+    navigate, openChat, setHeader, drawSidebar, showPopup, dialog, closePopup, redraw,
+    inProject: name => chats.filter(chat => chat.project === name),
     chats: () => chats.filter(normal),
-    page: 'overview', hit: null,
+    page: 'overview', hit: null, scale: 1,
     connected: new Set(['Atlas', 'Orbit']), auto: new Set(),
     notes: new Set(), memory: new Map(), links: new Map(),
-    session: { pairs: new Map(), records: [] }, insights: {}, network: {}, stats: {},
-    colors: ['#6266ce', '#3566f0', '#11b89e'],
-    prefs: {
-      theme: 'system', updates: true, updateAvailable: false, source: { Codex: true, Antigravity: true, time: true },
-      time: { ChatGPT: true, Antigravity: true, Gemini: true }, sidebar: {}, overview: {}, menu: {}
-    }
+    session: { pairs: new Map(), records: [] }, insights: {}, network: {}, stats: {}
   }
   for (const [a, b] of [[chats[0],chats[1]], [chats[3],chats[8]]]) {
     ui.links.set(a, b).set(b, a)
@@ -203,10 +165,7 @@
     closeMenu()
     drawer(false)
     if (kind === 'search') showMessageSearch(ui, item, project)
-    else if (kind === 'settings') showPreferences(ui, item)
     else if (kind === 'handoff') showHandoff(ui, item)
-    else if (kind === 'update') showRelease(ui)
-    else if (kind === 'quit') showQuit(ui, hideWindow)
   }
   overlay.addEventListener('click', e => { if (e.target === overlay) closePopup() })
   overlay.addEventListener('keydown', e => {
@@ -226,54 +185,26 @@
     }
   })
 
-  // Match the Mac's three traffic lights without controlling a browser window.
-  function hideWindow() {
-    closePopup()
-    closeMenu()
-    drawer(false)
-    zoom(false)
-    const logo = node('img')
-    logo.src = 'assets/concertino.png'
-    logo.alt = ''
-    const reopen = button('desk-reopen', () => {
-      rest.hidden = true
-      bar.inert = $('#desk-body').inert = false
-      rest.replaceChildren()
-      rail.querySelector('[aria-current]')?.focus({ preventScroll: true })
-    }, logo, tr('Open Concertino', '打开 Concertino', 'Concertino を開く'))
-    bar.inert = $('#desk-body').inert = true
-    rest.replaceChildren(reopen)
-    rest.hidden = false
-    reopen.focus({ preventScroll: true })
-  }
-  function zoom(value) {
-    desktop.classList.toggle('is-zoomed', value)
-    document.body.classList.toggle('desk-zoomed', value)
-    for (const sibling of all('.masthead, .intro, .features, .faq, .coda, footer, .skip')) sibling.inert = value
-    controls()
-  }
-  const lights = box('desk-lights')
+  // Window chrome is decorative. Only the workspace navigation is interactive.
+  const lights = box('desk-lights', ...['red', 'yellow', 'green'].map(color =>
+    node('span', '', 'desk-light desk-' + color)))
+  lights.setAttribute('aria-hidden', 'true')
   const headLeft = box('desk-left')
   const title = node('span', '', 'desk-title')
   const headRight = box('desk-right')
   const fold = tool('sidebar', '', () => {
+    desktop.classList.add('rail-motion')
     if (small) drawer(shade.hidden)
     else {
       folded = !folded
       layout()
     }
   }, 'desk-fold')
+  const detail = icon('sidebar-detail')
+  detail.classList.add('desk-detail')
+  fold.append(detail)
   fold.setAttribute('aria-controls', rail.id)
   bar.append(lights, headLeft, title, headRight)
-  function controls() {
-    const full = desktop.classList.contains('is-zoomed')
-    const light = (cls, name, fn, key) => named(button('desk-light ' + cls, fn, key), name)
-    lights.replaceChildren(
-      light('desk-red', names.close, hideWindow, '×'),
-      light('desk-yellow', tr('Minimize', '最小化', 'しまう'), hideWindow, '−'),
-      light('desk-green', full ? tr('Restore', '还原', '元に戻す') : tr('Zoom', '缩放', '拡大'),
-        () => { zoom(!full); lights.lastElementChild.focus({ preventScroll: true }) }, full ? '−' : '+'))
-  }
   let folded = false, small = false
   let header = {}
   const stack = []
@@ -295,15 +226,20 @@
   }
   shade.onclick = () => drawer(false)
   let lastWidth = 0
-  const resize = new ResizeObserver(([entry]) => {
-    const width = entry.contentRect.width
+  // Observe the unscaled container. Scale the text, chrome and hit targets together
+  // above the reference width. Narrower screens keep their readable type size.
+  function fitPreview(width) {
     if (!width || width === lastWidth) return
     lastWidth = width
+    ui.scale = Math.max(1, width / 963)
+    desktop.style.zoom = ui.scale
     if ((width < 760) !== small) {
+      desktop.classList.remove('rail-motion')
       small = width < 760
       layout()
     }
-  })
+  }
+  const resize = new ResizeObserver(([entry]) => fitPreview(entry.contentRect.width))
   const previous = () => {
     const entry = stack.pop()
     if (entry) load(entry.page, entry.chat, undefined, null, entry.y)
@@ -351,22 +287,11 @@
     else renderProject(ui, chat)
     main.scrollTop = y
   }
-  function reachable(page) {
-    const key = projects.includes(page) ? 'projects' : page === standalone ? 'chats' : page
-    if (key === 'overview') return true
-    return visible(key, 'sidebar') || (key !== 'chats' && visible(key, 'overview'))
-  }
   function redraw() {
     const current = ui.page
     const narrow = main.querySelector('.pj-workspace[data-layout="detail"]')
     const chat = narrow && ui.session.routes?.get(current)?.selected
-    if (!reachable(current)) {
-      stack.length = 0
-      load('overview')
-    } else {
-      for (let i = stack.length - 1; i >= 0; i--) if (!reachable(stack[i].page)) stack.splice(i, 1)
-      load(current, chat, undefined, null, main.scrollTop)
-    }
+    load(current, chat, undefined, null, main.scrollTop)
   }
   function navigate(page, chat, tab, hit) {
     if (page !== ui.page) {
@@ -405,8 +330,8 @@
     const frame = desktop.getBoundingClientRect()
     const rect = owner.getBoundingClientRect()
     const right = folded && !small
-    const x = (right ? rect.right + 5 : rect.left) - frame.left
-    const y = (right ? rect.top : rect.bottom + 5) - frame.top
+    const x = ((right ? rect.right : rect.left) - frame.left) / ui.scale + (right ? 5 : 0)
+    const y = ((right ? rect.top : rect.bottom) - frame.top) / ui.scale + (right ? 0 : 5)
     menu.style.left = Math.max(6, Math.min(x, desktop.clientWidth - menu.offsetWidth - 8)) + 'px'
     menu.style.top = Math.max(6, Math.min(y, desktop.clientHeight - menu.offsetHeight - 8)) + 'px'
     menu.addEventListener('keydown', e => {
@@ -488,11 +413,10 @@
       list.append(button('desk-row desk-wide-search', () => showPopup('search', searchQuery.trim()),
         icon('lens'), node('span', names.search), arrow, icon('return')))
       const matches = text => text.toLowerCase().includes(term)
-      const folders = visible('projects', 'sidebar') ? projects.filter(p => matches('/Projects/' + p)) : []
+      const folders = projects.filter(p => matches('/Projects/' + p))
       if (folders.length) group(names.projects)
       for (const folder of folders) entry(folder, projectIcon(folder))
-      const results = ui.chats().filter(c =>
-        visible(c.project === standalone ? 'chats' : 'projects', 'sidebar') && (matches(c.title) || matches(c.id)))
+      const results = ui.chats().filter(c => matches(c.title) || matches(c.id))
         .sort((a, b) => a.days - b.days || b.time.localeCompare(a.time))
       if (results.length) group(tr('Sessions', '会话', 'セッション'))
       for (const chat of results) {
@@ -504,28 +428,25 @@
       return
     }
     entry('overview', icon('grid'))
-    for (const key of ['insights', 'network']) if (visible(key, 'sidebar')) entry(key, icon(icons[key]))
-    const sources = agents.filter(agent => visible(agent, 'sidebar'))
-    if (!compact && sources.length) group(names.usage)
-    for (const agent of sources) entry(agent, symbol(agent))
-    const showProjects = visible('projects', 'sidebar')
-    const showChats = visible('chats', 'sidebar')
-    if (!compact && (showProjects || showChats)) group(names.projects)
-    if (compact && showProjects) {
-      list.append(box('desk-mini-rule'))
+    entry('insights', icon('history'))
+    entry('network', icon('globe'))
+    if (!compact) group(names.usage)
+    for (const agent of agents) entry(agent, symbol(agent))
+    if (compact) {
+      list.append(box('desk-mini-rule'), named(button('desk-row desk-mini-find',
+        () => showPopup('search', searchQuery), icon('magnifier')), names.search))
       const pick = named(button('desk-row', () => popover(pick, projects.map(name => {
         const mark = name === ui.page ? icon('check') : node('i')
         return button('desk-menu-item', () => go(name), projectIcon(name), name, box('desk-spacer'), mark)
       })), icon('folder')), names.projects)
       pick.setAttribute('aria-expanded', 'false')
+      if (projects.includes(ui.page) && !ui.connected.has(ui.page)) pick.setAttribute('aria-current', 'page')
       list.append(pick)
+    } else group(names.projects)
+    for (const name of projects) {
+      if (!compact || ui.connected.has(name)) entry(name, projectIcon(name, compact))
     }
-    if (showProjects) {
-      for (const name of projects) {
-        if (!compact || ui.connected.has(name) || ui.page === name) entry(name, projectIcon(name, compact))
-      }
-    }
-    if (showChats) entry(standalone, icon('bubbles'))
+    entry(standalone, icon('bubbles'))
   }
   function drawSidebar() {
     closeMenu()
@@ -537,37 +458,17 @@
     const brand = box('desk-brand', logo, node('span', 'Concertino'))
     const list = box('desk-list')
     const head = box('desk-head', brand)
-    if (visible('projects', 'sidebar') || visible('chats', 'sidebar')) {
-      if (compact) {
-        const find = tool('magnifier', names.titles, () => {
-          folded = false
-          layout()
-          rail.querySelector('input')?.focus({ preventScroll: true })
-        }, 'desk-mini-find')
-        head.append(find)
-      } else head.append(searchBar(list))
-    }
+    if (!compact) head.append(searchBar(list))
     drawList(list)
-    const settings = tool('gear', names.settings, () => showPopup('settings'), 'desk-settings')
-    const quit = tool('power', names.quit, () => showPopup('quit'))
-    const update = ui.prefs.updates && ui.prefs.updateAvailable
-      ? tool('tray', tr('Update available', '有可用更新', 'アップデートがあります'), () => showPopup('update'), 'desk-update')
-      : null
-    if (!compact) settings.append(node('span', names.settings))
     const foot = box('desk-foot')
-    if (compact) {
-      if (update) foot.append(update)
-      foot.append(quit, box('desk-mini-rule'), settings)
-    } else {
-      foot.append(settings, box('desk-spacer'))
-      if (update) foot.append(update)
-      foot.append(quit)
-    }
+    foot.setAttribute('aria-hidden', 'true')
+    if (compact) foot.append(icon('power'), icon('gear'))
+    else foot.append(icon('gear'), box('desk-spacer'), icon('power'))
     rail.replaceChildren(head, list, foot)
     list.scrollTop = position
   }
   desktop.addEventListener('keydown', e => {
-    if (e.isComposing || e.defaultPrevented || !overlay.hidden || !rest.hidden) return
+    if (e.isComposing || e.defaultPrevented || !overlay.hidden) return
     if (e.key === 'Escape') {
       if (menu) {
         closeMenu()
@@ -575,7 +476,7 @@
       } else if (!shade.hidden) {
         drawer(false)
         fold.focus({ preventScroll: true })
-      } else if (desktop.classList.contains('is-zoomed')) zoom(false)
+      }
     }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f' && !e.altKey) {
       e.preventDefault()
@@ -593,19 +494,18 @@
     const id = location.hash.slice(1)
     if (id === 'demo') go('Atlas')
     else if (id.startsWith('session-')) {
-      const chat = chats.find(c => c.id === id.slice(8) && enabled(c))
+      const chat = chats.find(c => c.id === id.slice(8))
       if (chat) {
         openChat(chat)
         desktop.scrollIntoView({ block: 'center', behavior: 'instant' })
       }
     }
   }
-  controls()
-  appearance()
   desktop.hidden = false
-  small = desktop.clientWidth < 760
+  small = preview.clientWidth < 760
+  fitPreview(preview.clientWidth)
   layout()
-  resize.observe(desktop)
+  resize.observe(preview)
   go('overview')
   openHash()
   window.addEventListener('hashchange', openHash)
