@@ -31,6 +31,7 @@ struct ProxyProfilesView: View {
     @ViewState private var removing: ProxyProfile?
 
     var body: some View {
+        let showsRefreshColumn = proxy.library.profiles.contains { $0.subscription != nil }
         VStack(spacing: 14) {
             if proxy.library.profiles.isEmpty && !proxy.damaged {
                 SectionCard {
@@ -52,7 +53,7 @@ struct ProxyProfilesView: View {
                             identity(profile).frame(maxWidth: .infinity, alignment: .leading)
                             usage(profile).frame(width: 226, alignment: .leading)
                             VStack(alignment: .trailing, spacing: 4) {
-                                actions(profile)
+                                actions(profile, showsRefreshColumn: showsRefreshColumn)
                                 timestamp(profile)
                             }.frame(width: 182, alignment: .trailing)
                         }
@@ -61,7 +62,7 @@ struct ProxyProfilesView: View {
                             HStack {
                                 identity(profile)
                                 Spacer(minLength: 6)
-                                actions(profile)
+                                actions(profile, showsRefreshColumn: showsRefreshColumn)
                             }
                             HStack(alignment: .bottom) {
                                 usage(profile)
@@ -123,19 +124,25 @@ struct ProxyProfilesView: View {
         .help(profile.updateDetails(in: lang))
     }
 
-    private func actions(_ profile: ProxyProfile) -> some View {
+    private func actions(_ profile: ProxyProfile, showsRefreshColumn: Bool) -> some View {
         let current = proxy.library.currentID == profile.id
         return HStack(spacing: 10) {
-            if current {
-                Text(lang.text("Selected")).foregroundStyle(.secondary).font(.callout)
-            } else {
-                Button(lang.text("Select")) { proxy.use(profile.id) }
-                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).fixedSize()
+            // Keep the status on the button's centerline, including in mixed YAML/subscription lists.
+            Group {
+                if current {
+                    Text(lang.text("Selected")).foregroundStyle(.secondary)
+                } else {
+                    Button(lang.text("Select")) { proxy.use(profile.id) }
+                        .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
+                }
             }
+            .frame(width: 68, height: DesignTokens.iconButtonSize)
             if profile.subscription != nil {
                 HeaderIconButton { proxy.refresh(profile.id) } label: { Image(systemName: "arrow.clockwise") }
                     .accessibilityLabel(lang.text("Update subscription")).help(lang.text("Update subscription"))
                     .disabled(proxy.refreshingUsage != nil)
+            } else if showsRefreshColumn {
+                Spacer().frame(width: DesignTokens.iconButtonSize)
             }
             HeaderIconMenu {
                 Button(lang.text("Edit")) { editing = profile }

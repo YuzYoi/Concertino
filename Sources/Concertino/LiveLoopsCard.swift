@@ -301,6 +301,7 @@ extension AgentLoopRecord.Phase {
         case .awaitingRetry: lang.text("Awaiting retry")
         case .endedWithoutReply: lang.text("Ended without reply")
         case .completed: lang.text("Completed")
+        case .replied: lang.text("Replied")
         case .failed: lang.text("Failed")
         case .deliveryUnconfirmed: lang.text("Unconfirmed")
         }
@@ -324,7 +325,7 @@ private struct HandoffRow: View {
         case .running: scheme == .light ? Color(red: 0.01, green: 0.44, blue: 0.28) : AppPalette.emerald
         case .syncing, .awaitingRetry: AppPalette.amber
         case .endedWithoutReply: .secondary
-        case .completed: .secondary
+        case .completed, .replied: .secondary
         case .failed: AppPalette.coral
         case .deliveryUnconfirmed: AppPalette.amber
         }
@@ -375,7 +376,12 @@ private struct HandoffRow: View {
             if record.phase == .failed || record.phase == .deliveryUnconfirmed {
                 Image(systemName: "exclamationmark.triangle").font(.caption).accessibilityHidden(true)
             }
-            Text(verbatim: statusLabel)
+            if record.phase == .replied {
+                Text(verbatim: statusLabel)
+                    .help(lang.text("A reply was found, but the final handoff receipt is missing."))
+            } else {
+                Text(verbatim: statusLabel)
+            }
         }
         .foregroundStyle(statusColor)
         .font(.subheadline).monospacedDigit().fixedSize()

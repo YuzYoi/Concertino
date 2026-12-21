@@ -8,6 +8,13 @@ struct ProjectMemoryRequest: Identifiable {
     var shortened = false
 }
 
+extension ProjectMemoryRequest {
+    init(path: String, session: Session, message: Message) {
+        let note = ProjectNote(session: session, message: message, text: String(message.text.prefix(800)), kind: .decision)
+        self.init(path: path, note: note, shortened: message.text.utf8.count > note.text.utf8.count)
+    }
+}
+
 @MainActor final class NotebookModel: ObservableObject {
     @Published private(set) var book: ProjectNotebook?
     @Published private(set) var failure: String?
@@ -149,7 +156,7 @@ struct ProjectMemoryPanel: View {
             DetailScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     if items.isEmpty {
-                        Text(lang.text("Right-click a message to save a decision, a fix or a next step."))
+                        Text(lang.text("Decisions, fixes and next steps saved from conversations will appear here."))
                             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.vertical, 10)
                     }
                     ForEach(items) { item in

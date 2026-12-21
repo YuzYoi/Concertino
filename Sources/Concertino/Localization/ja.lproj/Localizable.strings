@@ -283,6 +283,8 @@
 "Syncing" = "同期中";
 "Awaiting retry" = "再試行待ち";
 "Ended without reply" = "応答なしで終了";
+"Replied" = "返信済み";
+"A reply was found, but the final handoff receipt is missing." = "返信は確認できましたが、引き継ぎの完了記録がありません。";
 "Completed" = "完了";
 "Unconfirmed" = "未確認";
 "Idle" = "待機中";
@@ -987,6 +989,8 @@
 "WhatsNew.MenuRefresh.detail" = "ウインドウ右上とメニューバーのパネルで、更新ボタンの矢印が円の中央に見えるよう、位置を少し上げました。";
 
 "Search messages" = "メッセージを検索";
+"Search conversations" = "会話を横断して検索";
+"Search titles" = "タイトルを検索";
 "The original message changed or is no longer available." = "元のメッセージが変更されたか、読み込めなくなりました。";
 "Author" = "発言者";
 "You" = "あなた";
@@ -1001,6 +1005,7 @@
 "%@ could not be read" = "%@ 件を読み込めませんでした";
 "Project memory" = "プロジェクトメモ";
 "Save to project memory" = "プロジェクトメモに保存";
+"Select a message" = "保存するメッセージを選択";
 "Copy message" = "メッセージをコピー";
 "Copied" = "コピーしました";
 "Project memory could not be read. Your saved data was left intact." = "プロジェクトメモを読み込めません。保存済みのデータは保持されています。";
@@ -1010,7 +1015,7 @@
 "Delete" = "削除";
 "Saved on this Mac" = "このMacに保存済み";
 "Show superseded" = "過去の決定を表示";
-"Right-click a message to save a decision, a fix or a next step." = "メッセージを右クリックして決定事項、解決した問題、次の作業を保存できます。";
+"Decisions, fixes and next steps saved from conversations will appear here." = "会話から保存した決定事項、解決策、次の作業がここに表示されます。";
 "Suggested from assistant summaries" = "アシスタントの要約からの候補";
 "Review" = "確認";
 "Superseded" = "更新前の決定";

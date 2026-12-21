@@ -1,6 +1,29 @@
 import SwiftUI
 import ConcertinoCore
 
+// Let AppKit resolve ⌘F and ⌘⇧F together, even when a text field has focus.
+enum SessionCommand: String, CaseIterable {
+    case titles = "Search titles", messages = "Search conversations", link = "Open Session Link"
+
+    func available(in layout: WorkspaceLayout) -> Bool {
+        switch self {
+        case .titles: !layout.agents.isEmpty && (layout.shows(.projects, on: .sidebar) || layout.shows(.chats, on: .sidebar))
+        case .messages: !layout.agents.isEmpty
+        case .link: true
+        }
+    }
+
+    @MainActor func menuItem(lang: AppLanguage, action: Selector) -> NSMenuItem {
+        let title = lang.text(rawValue) + (self == .titles ? "" : "…")
+        // AppKit keeps Shift in charactersIgnoringModifiers for letter keys.
+        let key = switch self { case .titles: "f"; case .messages: "F"; case .link: "l" }
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        if self == .messages { item.keyEquivalentModifierMask = [.command, .shift] }
+        item.representedObject = self
+        return item
+    }
+}
+
 enum DetailLayout {
     static let pageInset: CGFloat = 24
     static let pageTopInset: CGFloat = 18
@@ -440,8 +463,7 @@ struct LibraryView: View {
     @ViewState private var refreshSpinStart = -TimeInterval.infinity
     private var layout: WorkspaceLayout { store.layout(hasServers: !vps.servers.isEmpty) }
     private var showActiveHandoff: Bool { layout.shows(.handoffs, on: .overview) && store.hasActiveAgentLoop }
-    private var canSearch: Bool { !store.detectedAgents.isEmpty &&
-        (layout.shows(.projects, on: .sidebar) || layout.shows(.chats, on: .sidebar)) }
+    private var canSearch: Bool { SessionCommand.titles.available(in: layout) }
     @ViewState private var ipRevision = 0
     @ViewState private var overviewRevision = 0
     @ViewState private var overviewIP = OverviewIPv4()
@@ -465,6 +487,11 @@ struct LibraryView: View {
         setSidebar(true)
         searchFocus = true
     }
+
+    private func searchMessages() {
+        store.messageSearch = MessageSearchRequest(text: searchQuery)
+    }
+
     private func setSidebar(_ visible: Bool) {
         guard sidebar != visible else { return }
         if !visible {
@@ -569,13 +596,11 @@ struct LibraryView: View {
 
         return VStack(alignment: .leading, spacing: 0) {
             if canSearch {
-                LibrarySearchField(label: "Search all projects and sessions", prompt: "Search", text: $searching, focused: $searchFocus)
+                LibrarySearchField(label: "Search all projects and sessions", prompt: "Search titles", text: $searching, focused: $searchFocus)
                     .padding(.horizontal, 11).padding(.bottom, 10)
-                    .onSubmit { store.messageSearch = MessageSearchRequest(text: query) }
+                    .onSubmit(searchMessages)
                 if !query.isEmpty {
-                    Button {
-                        store.messageSearch = MessageSearchRequest(text: query)
-                    } label: {
+                    Button(action: searchMessages) {
                         HStack(spacing: 7) {
                             Image(systemName: "text.magnifyingglass")
                             Text(lang.text("Search messages")).lineLimit(1)
@@ -807,6 +832,20 @@ struct LibraryView: View {
             }
             Text(lang.text(crumb)).font(.body).foregroundStyle(.secondary)
             Spacer()
+            if SessionCommand.messages.available(in: layout) {
+                Button(action: searchMessages) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "text.magnifyingglass")
+                        Text(lang.text("Search conversations"))
+                        Text(verbatim: "⌘⇧F").font(.caption).foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .font(.callout).fixedSize().padding(.horizontal, 6).frame(height: DesignTokens.iconButtonSize)
+                }
+                .buttonStyle(TextActionStyle(labelInset: 6))
+                .accessibilityLabel(lang.text("Search conversations"))
+                .padding(.trailing, 10)
+            }
             if page == .root(.network), store.networkTab != .ip {
                 switch store.networkTab {
                 case .profiles: AddProfileMenu(proxy: vps.network)
@@ -896,14 +935,11 @@ struct LibraryView: View {
                 store.applyLayout(layout)
             }
         }
-        .background {
-            if store.productPage == nil {
-                if canSearch {
-                    Button("", action: focusSearch).keyboardShortcut("f").hidden()
-                    Button("") { store.messageSearch = MessageSearchRequest(text: searchQuery) }
-                        .keyboardShortcut("f", modifiers: [.command, .shift]).hidden()
-                }
-                Button("") { enteredLink = ""; enteringLink = true }.keyboardShortcut("l").hidden()
+        .onReceive(store.sessionCommands) { command in
+            switch command {
+            case .titles: focusSearch()
+            case .messages: searchMessages()
+            case .link: enteredLink = ""; enteringLink = true
             }
         }
         .sheet(item: $store.messageSearch) { request in

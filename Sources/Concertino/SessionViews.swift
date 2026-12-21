@@ -68,6 +68,25 @@ struct SessionRow: View {
     }
 }
 
+private struct ProjectMemoryButton: View {
+    @Environment(\.appLanguage) private var lang
+    @EnvironmentObject private var store: AppStore
+    let path: String
+
+    var body: some View {
+        Button {
+            store.memoryRequest = ProjectMemoryRequest(path: path)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "bookmark")
+                Text(lang.text("Project memory"))
+            }
+            .font(.callout).fixedSize().frame(minHeight: 26)
+        }
+        .buttonStyle(TextActionStyle(color: .secondary))
+    }
+}
+
 struct SessionListView: View {
     @Environment(\.appLanguage) private var lang
     private static let headerSpacing: CGFloat = 10
@@ -177,11 +196,9 @@ struct SessionListView: View {
                     label: project == nil ? "Search standalone sessions by title or ID" : "Search this project by session title or ID",
                     symbol: "magnifyingglass", prompt: "Search this list", text: search, focused: $searchFocused
                 )
-                .onSubmit { store.messageSearch = MessageSearchRequest(text: search.wrappedValue, project: project?.path ?? "") }
-                HeaderIconButton {
-                    store.messageSearch = MessageSearchRequest(text: search.wrappedValue, project: project?.path ?? "")
-                } label: { Image(systemName: "text.magnifyingglass") }
-                .help(lang.text("Search messages")).accessibilityLabel(lang.text("Search messages"))
+                .onSubmit(searchMessages)
+                HeaderIconButton(action: searchMessages) { Image(systemName: "text.magnifyingglass") }
+                    .help(lang.text("Search messages")).accessibilityLabel(lang.text("Search messages"))
                 filterMenu(list)
             }
         }
@@ -189,10 +206,12 @@ struct SessionListView: View {
 
     @ViewBuilder private var memoryButton: some View {
         if let project, !project.path.isEmpty {
-            HeaderIconButton { store.memoryRequest = ProjectMemoryRequest(path: project.path) } label: {
-                Image(systemName: "bookmark")
-            }.help(lang.text("Project memory")).accessibilityLabel(lang.text("Project memory"))
+            ProjectMemoryButton(path: project.path)
         }
+    }
+
+    private func searchMessages() {
+        store.messageSearch = MessageSearchRequest(text: search.wrappedValue, project: project?.path ?? "")
     }
 
     @ViewBuilder
@@ -213,6 +232,7 @@ struct SessionListView: View {
                 Button(lang.text("Show all sessions")) { store.showAllSessions(for: route) }
             case .noMatches:
                 Text(lang.text("No matching sessions"))
+                Button(lang.text("Search messages"), action: searchMessages)
                 Button(lang.text("Clear search")) { search.wrappedValue = "" }
             case .empty:
                 Text(lang.text("No sessions yet"))
@@ -505,6 +525,7 @@ struct SessionDetail: View {
     }
     @ViewState private var choosing = false
     @ViewState private var planningHandoff = false
+    @ViewState private var pickingMessage = false
     @ViewState private var headingVisit = 0
 
     init(session: Session, splitRoute: Route? = nil) {
@@ -549,18 +570,20 @@ struct SessionDetail: View {
                 let hasCandidates = !store.library.linkCandidates(for: session.id).isEmpty
                 SectionCard(padding: 12) {
                     VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Label(lang.text("Linked sessions"), systemImage: "link").font(AppTypography.sectionTitle)
-                            Spacer()
+                        let title = Label(lang.text("Linked sessions"), systemImage: "link").font(AppTypography.sectionTitle)
+                        let actions = HStack(spacing: 8) {
                             if memoryPath != nil && session.canLink {
-                                HeaderIconButton { planningHandoff = true } label: {
-                                    Image(systemName: "arrow.left.arrow.right")
-                                }.help(lang.text("Plan a handoff")).accessibilityLabel(lang.text("Plan a handoff"))
+                                Button(lang.text("Plan a handoff")) { planningHandoff = true }
+                                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10))
                             }
                             if hasCandidates {
                                 Button(lang.text("Link")) { choosing = true }
-                                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).font(.callout)
+                                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10))
                             }
+                        }.font(.callout).fixedSize()
+                        ViewThatFits(in: .horizontal) {
+                            HStack { title.fixedSize(); Spacer(minLength: 8); actions }
+                            VStack(alignment: .leading, spacing: 8) { title; actions }
                         }
                         if linked.isEmpty {
                             Text(lang.text(hasCandidates ? "Share the title and link with the other agent." :
@@ -596,15 +619,21 @@ struct SessionDetail: View {
                 Text(lang.text("No linked continuation for this session.")).font(.callout).foregroundStyle(.secondary)
             }
             Hairline()
-            HStack {
-                Text(lang.text("Conversation")).font(AppTypography.sectionTitle)
-                Spacer()
-                if splitRoute == nil, let path = memoryPath {
-                    HeaderIconButton { store.memoryRequest = ProjectMemoryRequest(path: path) } label: {
-                        Image(systemName: "bookmark")
-                    }.help(lang.text("Project memory")).accessibilityLabel(lang.text("Project memory"))
+            HStack(spacing: 12) {
+                Text(lang.text(pickingMessage ? "Select a message" : "Conversation")).font(AppTypography.sectionTitle)
+                Spacer(minLength: 0)
+                if pickingMessage {
+                    Button(lang.text("Cancel")) { pickingMessage = false }
+                        .keyboardShortcut(.cancelAction)
+                } else if let path = memoryPath {
+                    if splitRoute == nil { ProjectMemoryButton(path: path) }
+                    if transcript.entry?.messages.isEmpty == false {
+                        Button(lang.text("Save to project memory")) { pickingMessage = true }
+                    }
                 }
             }
+            .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: 26))
+            .font(.callout)
             if let readError = transcript.readError {
                 Label(lang.diagnostic(readError), systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
                 if let cached = transcript.entry {
@@ -618,6 +647,23 @@ struct SessionDetail: View {
 
     private var memoryPath: String? {
         store.memoryProject(for: session, route: splitRoute ?? store.route)
+    }
+
+    private func saveToMemory(_ message: Message, in path: String) {
+        pickingMessage = false
+        store.memoryRequest = ProjectMemoryRequest(path: path, session: session, message: message)
+    }
+
+    @ViewBuilder private func messageRow(_ message: Message) -> some View {
+        if pickingMessage, let path = memoryPath {
+            Button { saveToMemory(message, in: path) } label: {
+                bubble(message).allowsHitTesting(false).padding(6)
+            }
+            .buttonStyle(DetailRowStyle()).padding(-6)
+            .accessibilityHint(lang.text("Save to project memory"))
+        } else {
+            bubble(message)
+        }
     }
 
     private func bubble(_ message: Message) -> some View {
@@ -640,10 +686,7 @@ struct SessionDetail: View {
         .background(message.isUser ? Surface.selection : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contextMenu {
             if let path = memoryPath {
-                Button(lang.text("Save to project memory")) {
-                    let note = ProjectNote(session: session, message: message, text: String(message.text.prefix(800)), kind: .decision)
-                    store.memoryRequest = ProjectMemoryRequest(path: path, note: note, shortened: message.text.utf8.count > note.text.utf8.count)
-                }
+                Button(lang.text("Save to project memory")) { saveToMemory(message, in: path) }
             }
             Button(lang.text("Copy message")) { store.copy(message.text, feedback: "Copied") }
         }
@@ -666,7 +709,7 @@ struct SessionDetail: View {
 
     private func trackedBubble(_ message: Message) -> some View {
         let visit = headingVisit
-        return bubble(message)
+        return messageRow(message)
             .onGeometryChange(for: ReadingOffset?.self, of: { proxy in
                 let rect = proxy.frame(in: .scrollView)
                 guard rect.minY <= 14, rect.maxY > 0, rect.height > 0 else { return nil }
@@ -740,6 +783,7 @@ struct SessionDetail: View {
         // A newly pinned row changes the two lazy stacks' boundaries. Avoid
         // reusing the old preview's estimates when more history is revealed.
         .id(transcript.pinnedID)
+        .onChange(of: memoryPath) { pickingMessage = false }
         .sheet(isPresented: $choosing) { PairPicker(session: session) }
         .sheet(isPresented: $planningHandoff) {
             if let path = memoryPath {

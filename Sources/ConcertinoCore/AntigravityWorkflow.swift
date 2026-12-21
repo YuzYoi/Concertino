@@ -312,6 +312,17 @@ public enum AntigravityWorkflow {
         }
     }
 
+    // Written only after we find the assistant's reply for this exact turn, but
+    // before model verification and the final receipt. This is display evidence,
+    // never permission to skip verification, retry a send or fabricate a receipt.
+    static func recordedDesktopReply(in job: URL, conversation: String) -> Bool {
+        guard UUID(uuidString: conversation) != nil,
+              let data = try? Data(contentsOf: job.appendingPathComponent("desktop-reply.json")),
+              let reply = try? JSONDecoder().decode(DesktopReply.self, from: data),
+              reply.conversation == conversation, reply.step >= 0, reply.textHash.utf8.count == 64 else { return false }
+        return reply.textHash.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
     private static let pendingLink = Data("pending".utf8)
 
     private static func prepareInitialLink(in job: URL) throws {

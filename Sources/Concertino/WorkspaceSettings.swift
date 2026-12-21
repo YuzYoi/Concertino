@@ -116,10 +116,8 @@ struct SourceSettings: View {
                     AgentIcon(agent: agent)
                 }
             }
-            let apps = PersonalApp.allCases.filter {
-                store.workspace.recordedApps.contains($0) || monitor.history[$0] != nil || $0.installation != nil
-            }
-            if !apps.isEmpty {
+            let apps = PersonalApp.allCases.filter { store.appInstallations[$0] != nil }
+            if !apps.isEmpty || !monitor.history.isEmpty {
                 metrics.divider
                 SettingsHeading(lang.text("Time")) {
                     if !monitor.history.isEmpty {
@@ -133,14 +131,12 @@ struct SourceSettings: View {
                     }
                 }
                 ForEach(apps, id: \.self) { app in
-                    let installed = app.installation != nil
                     let enabled = Binding(get: { store.workspace.recordedApps.contains(app) }, set: { active in
                         if active { store.workspace.recordedApps.insert(app) } else { store.workspace.recordedApps.remove(app) }
                     })
-                    row(app.name, status: installed ? lang.text("Recording") : nil, enabled: enabled) {
+                    row(app.name, status: lang.text("Recording"), enabled: enabled) {
                         PersonalAppIcon(app: app)
                     }
-                    .disabled(!installed && !enabled.wrappedValue)
                 }
             }
             metrics.divider

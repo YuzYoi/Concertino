@@ -14,6 +14,7 @@ public struct AgentLoopRecord: Identifiable, Equatable, Sendable {
         case syncing
         case awaitingRetry
         case completed
+        case replied
         case endedWithoutReply
         case failed
         case deliveryUnconfirmed
@@ -265,12 +266,22 @@ public enum AgentTurnMonitor {
             let failureText = (try? String(contentsOf: failedURL, encoding: .utf8)) ?? (try? String(contentsOf: errorURL, encoding: .utf8))
 
             let phase: AgentLoopRecord.Phase
-            if let receipt { phase = receipt.status == "ended_without_reply" ? .endedWithoutReply : .completed }
-            else if unconfirmed != nil { phase = .deliveryUnconfirmed }
+            if let receipt {
+                switch receipt.status {
+                case "ended_without_reply": phase = .endedWithoutReply
+                case "failed": phase = .failed
+                case nil, "completed": phase = receipt.uri == nil ? .deliveryUnconfirmed : .completed
+                default: phase = .deliveryUnconfirmed
+                }
+            } else if unconfirmed != nil { phase = .deliveryUnconfirmed }
             else if running { phase = .running }
             else if let observed = AgentTurnWorker.observedPhase(in: job) { phase = observed }
             else if fm.fileExists(atPath: syncingURL.path) { phase = .awaitingRetry }
-            else if failureText != nil || desktopID != nil || outcome != nil || ticket != nil { phase = .failed }
+            else if failureText != nil || fm.fileExists(atPath: failedURL.path) || fm.fileExists(atPath: errorURL.path) {
+                phase = .failed
+            } else if surface == "desktop", let desktopID, ticket?.target == nil || ticket?.target == desktopID,
+                      AntigravityWorkflow.recordedDesktopReply(in: job, conversation: desktopID) { phase = .replied }
+            else if desktopID != nil || outcome != nil || ticket != nil { phase = .failed }
             else { return nil }
 
             let targetID = desktopID ?? outcome?.uuid ?? ticket?.target

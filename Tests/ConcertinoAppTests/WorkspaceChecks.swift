@@ -27,6 +27,7 @@ import SystemConfiguration
         try await agentSelection(home, defaults)
         try recoverPreferences(defaults)
         try foreground(defaults)
+        try installedSources(home, defaults)
         try await vpn(home)
     }
 
@@ -127,6 +128,14 @@ import SystemConfiguration
             WorkspaceLayout(preferences: prefs, agents: agents, hasProjects: !agents.isEmpty, hasServers: servers)
         }
         let empty = presentation([])
+        try expect(!SessionCommand.messages.available(in: empty) && !SessionCommand.titles.available(in: empty) &&
+                   SessionCommand.link.available(in: empty), "Only open-link is available without a session source")
+        var hiddenLists = prefs
+        hiddenLists.set(.projects, on: .sidebar, visible: false)
+        hiddenLists.set(.chats, on: .sidebar, visible: false)
+        let noLists = WorkspaceLayout(preferences: hiddenLists, agents: [.codex], hasProjects: true, hasServers: false)
+        try expect(!SessionCommand.titles.available(in: noLists) && SessionCommand.messages.available(in: noLists),
+                   "Full-text search remains available when both sidebar lists are hidden")
         try expect(prefs.recordedApps.isEmpty && !empty.items.contains(.insights),
                    "A fresh workspace must not start personal app tracking")
         var timeOnly = WorkspacePreferences()
@@ -588,6 +597,52 @@ import SystemConfiguration
         monitor.clear()
         try expect(AppActivityMonitor(defaults: defaults).history.isEmpty && defaults.data(forKey: "personalAppMinutes.v1") == nil,
                    "Cleared app totals survived relaunch")
+    }
+
+    private static func installedSources(_ home: URL, _ defaults: UserDefaults) throws {
+        let missing = home.appendingPathComponent("Missing.app")
+        let trashed = home.appendingPathComponent(".Trash/Muse.app")
+        let externalTrash = home.appendingPathComponent(".Trashes/501/Muse.app")
+        let muse = home.appendingPathComponent("Muse.app")
+        let chat = home.appendingPathComponent("ChatGPT.app")
+        for url in [trashed, externalTrash, muse, chat] {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        }
+        func installed() -> [PersonalApp: URL] {
+            PersonalApp.installations { id in
+                switch id {
+                case PersonalApp.muse.rawValue: [missing, trashed, externalTrash, muse]
+                case PersonalApp.chatGPT.rawValue: [missing]
+                case "com.openai.chat": [chat]
+                default: []
+                }
+            }
+        }
+        var preferences = WorkspacePreferences()
+        preferences.recordedApps = [.muse]
+        preferences.save(in: defaults)
+        let today = AppActivityDay.key(Date(), calendar: .current)
+        let history: ForegroundCounter.History = [.muse: [today: AppActivityDay(seconds: 90, switches: 1)]]
+        defaults.set(try JSONEncoder().encode(history), forKey: "personalAppActivity.v1")
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home), appInstallations: installed())
+        try expect(store.appInstallations == [.chatGPT: chat, .muse: muse] && store.recordingApps == [.muse] &&
+                   store.layout(hasServers: false).shows(.insights, on: .overview),
+                   "Stale application URLs must not hide a second valid copy or opt in another app")
+        store.route = .insights
+        store.insightTab = .statistics
+        try FileManager.default.removeItem(at: muse)
+        store.updateAppInstallations(installed())
+        try expect(store.appInstallations == [.chatGPT: chat] && store.recordingApps.isEmpty &&
+                   !store.appActivity.observing && !store.insightTabs.contains(.statistics) &&
+                   store.route == .overview && !store.layout(hasServers: false).items.contains(.insights),
+                   "An uninstalled app must disappear from sources, statistics and the time card")
+        try expect(store.appActivity.history == history && store.workspace.recordedApps == [.muse] &&
+                   WorkspacePreferences.load(from: defaults).recordedApps == [.muse],
+                   "Removing an app must preserve its history and recording preference")
+        try FileManager.default.createDirectory(at: muse, withIntermediateDirectories: true)
+        let restored = AppStore(defaults: defaults, localIndex: LocalIndex(home: home), appInstallations: installed())
+        try expect(restored.recordingApps == [.muse] && restored.insightTab == .statistics &&
+                   restored.appActivity.history == history, "Reinstalling restores only the opted-in app")
     }
 
     private static func vpn(_ home: URL) async throws {

@@ -24,9 +24,25 @@ enum PersonalApp: String, CaseIterable, Codable, Sendable {
         identifier == standaloneChatGPT ? .chatGPT : Self(rawValue: identifier)
     }
 
-    @MainActor var installation: URL? {
-        NSWorkspace.shared.urlForApplication(withBundleIdentifier: rawValue)
-            ?? (self == .chatGPT ? NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.standaloneChatGPT) : nil)
+    // Launch Services can retain a stale URL or list a copy in the Trash.
+    // Keep looking for another installation, including the other ChatGPT host.
+    @MainActor static func installations(
+        lookup: (String) -> [URL] = { NSWorkspace.shared.urlsForApplications(withBundleIdentifier: $0) }
+    ) -> [Self: URL] {
+        var found: [Self: URL] = [:]
+        for app in allCases {
+            let identifiers = app == .chatGPT ? [app.rawValue, standaloneChatGPT] : [app.rawValue]
+            for id in identifiers {
+                if let url = lookup(id).first(where: { url in
+                    url.isFileURL && !url.pathComponents.contains { $0 == ".Trash" || $0 == ".Trashes" }
+                        && FileManager.default.fileExists(atPath: url.path)
+                }) {
+                    found[app] = url
+                    break
+                }
+            }
+        }
+        return found
     }
 }
 

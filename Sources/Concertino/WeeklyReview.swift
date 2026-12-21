@@ -1,7 +1,7 @@
 import SwiftUI
 import ConcertinoCore
 
-/// One section per project, with the source of each outcome one click away.
+/// Each outcome opens its sources and changes as a single target.
 struct WeeklyReview: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
@@ -21,11 +21,7 @@ struct WeeklyReview: View {
                     header(group.project)
                     let showAll = expanded.contains(group.project)
                     ForEach(group.results.prefix(showAll ? group.results.count : 3)) { result in
-                        HStack(alignment: .top, spacing: 8) {
-                            outcome(result)
-                            HeaderIconButton { selected = result } label: { Image(systemName: "list.bullet.clipboard") }
-                                .help(lang.text("Sources and changes")).accessibilityLabel(lang.text("Sources and changes"))
-                        }
+                        outcome(result)
                     }
                     if group.results.count > 3 {
                         Button {
@@ -61,7 +57,7 @@ struct WeeklyReview: View {
         let source = [result.agent.name, result.reply.topic ?? SessionReply.meaningfulTitle(store.sessionsByID[result.reply.sessionID]?.title),
                       lang.usageDates(result.reply.date...result.reply.date)].compactMap { $0 }.joined(separator: " · ")
         return Button {
-            store.openInLibrary(result.reply.sessionID, rememberRoute: true, reply: result.reply)
+            selected = result
         } label: {
             HStack(alignment: .top, spacing: 9) {
                 Circle().fill(Color.secondary.opacity(0.6)).frame(width: 4, height: 4)
@@ -70,7 +66,10 @@ struct WeeklyReview: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }.padding(.vertical, 6).padding(.horizontal, 8)
-        }.buttonStyle(DetailRowStyle()).padding(.horizontal, -8).help(source).accessibilityHint(source)
+        }
+        .buttonStyle(DetailRowStyle()).padding(.horizontal, -8)
+        .accessibilityValue(source)
+        .accessibilityHint(lang.text("Sources and changes"))
     }
 }
 

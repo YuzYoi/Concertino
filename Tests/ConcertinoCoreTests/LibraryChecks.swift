@@ -2917,6 +2917,60 @@ private enum LibraryChecks {
                   doneSnapshot?.projectPath == "/tmp/ag-project" &&
                   stoppedSnapshot?.phase == .failed && stoppedSnapshot?.phase.isActive == false,
                   "AgentTurnMonitor recovers receipt projectPath and classifies stopped leftover jobs as failed, not syncing")
+
+        // A desktop observer can leave the exact reply anchor without the final
+        // receipt. Never infer success from a conversation ID or a linked chat.
+        let request = UUID().uuidString.lowercased()
+        let job = support.appendingPathComponent("AgentTurns/Requests/\(owner)/\(request)")
+        try fm.createDirectory(at: job, withIntermediateDirectories: true)
+        try Data(thread.utf8).write(to: job.appendingPathComponent("desktop-id"))
+        try Data("desktop".utf8).write(to: job.appendingPathComponent("surface"))
+        try Data().write(to: job.appendingPathComponent("independent-review"))
+        let anchor = job.appendingPathComponent("desktop-reply.json")
+        let hash = ReplyReference.hash("A specific assistant reply")
+        func reply(_ id: String, _ step: Int, _ digest: String) throws {
+            try JSONSerialization.data(withJSONObject: ["conversation": id, "step": step, "textHash": digest]).write(to: anchor)
+        }
+        func observed() -> AgentLoopRecord? {
+            AgentTurnMonitor.snapshot(supportDirectory: support, limit: 64).first { $0.requestID == request }
+        }
+        try check(observed()?.phase == .failed, "An orphaned desktop ID is not evidence of a reply")
+        try reply(owner, 174, hash)
+        try check(observed()?.phase == .failed, "Reject a reply for another conversation")
+        try reply(thread, -1, hash)
+        try check(observed()?.phase == .failed, "Reject a negative reply step")
+        try reply(thread, 174, "invalid")
+        try check(observed()?.phase == .failed, "Reject a broken reply fingerprint")
+        try reply(thread, 174, hash)
+        let answered = observed()
+        try check(answered?.phase == .replied && answered?.phase.needsAttention == false &&
+                  answered?.isIndependentReview == true && answered?.targetURI == "concertino://session/antigravity/" + thread,
+                  "A recorded desktop reply must not be shown as a failed turn")
+        let syncing = job.appendingPathComponent("syncing")
+        try Data().write(to: syncing)
+        try check(observed()?.phase == .awaitingRetry, "The reply must not hide a pending sync")
+        try fm.removeItem(at: syncing)
+        let ticketFile = job.appendingPathComponent("ticket.json")
+        try JSONEncoder().encode(["prompt": "check", "root": "/tmp/sample", "surface": "desktop", "target": owner])
+            .write(to: ticketFile)
+        try check(observed()?.phase == .failed, "A reply cannot override a conflicting target")
+        try fm.removeItem(at: ticketFile)
+        try Data("cli".utf8).write(to: job.appendingPathComponent("surface"))
+        try check(observed()?.phase != .replied, "A desktop reply cannot confirm a CLI handoff")
+        try Data("desktop".utf8).write(to: job.appendingPathComponent("surface"))
+        let receiptFile = job.appendingPathComponent("receipt.json")
+        try Data(#"{"status":"failed"}"#.utf8).write(to: receiptFile)
+        try check(observed()?.phase == .failed, "An explicit failure receipt cannot appear completed")
+        try Data(#"{"status":"ended_without_reply"}"#.utf8).write(to: receiptFile)
+        try check(observed()?.phase == .endedWithoutReply, "Respect the terminal receipt over a stale reply")
+        try Data("{}".utf8).write(to: receiptFile)
+        try check(observed()?.phase == .deliveryUnconfirmed, "An incomplete receipt is not proof of completion")
+        try fm.removeItem(at: receiptFile)
+        try Data("Model mismatch".utf8).write(to: job.appendingPathComponent("error"))
+        try check(observed()?.phase == .failed && observed()?.error == "Model mismatch", "Explicit failure wins over reply")
+        try Data(#"{"uri":"concertino://session/antigravity/\#(thread)"}"#.utf8)
+            .write(to: job.appendingPathComponent("receipt.json"))
+        try check(observed()?.phase == .completed, "A final receipt supersedes reply-only evidence")
     }
 }
 

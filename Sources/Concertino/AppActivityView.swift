@@ -2,9 +2,10 @@ import SwiftUI
 import ConcertinoCore
 
 struct PersonalAppIcon: View {
+    @EnvironmentObject private var store: AppStore
     let app: PersonalApp
     var body: some View {
-        if let path = app.installation?.path {
+        if let path = store.appInstallations[app]?.path {
             Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().scaledToFit()
         } else {
             Image(systemName: "app")
@@ -38,7 +39,7 @@ struct AppActivityView: View {
     @ViewState private var range: AppTimeRange = .month
 
     var body: some View {
-        let enabled = store.workspace.recordedApps
+        let enabled = store.recordingApps
         let days = AppActivityPeriod(monitor.history, enabled: enabled, range: range == .month && !compact ? .month : .week,
                                      now: monitor.now)
         if compact {

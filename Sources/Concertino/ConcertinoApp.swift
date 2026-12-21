@@ -4,7 +4,7 @@ import SwiftUI
 import ConcertinoCore
 
 @main @MainActor
-final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     private let store = AppStore()
     private lazy var vps = VPSStore(journal: store.networkJournal)
     private var status: NSStatusItem?
@@ -62,7 +62,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        store.appActivity.configure(store.workspace.recordedApps)
+        store.updateAppInstallations(PersonalApp.installations())
         store.makeProxySettings = { [network = vps.network] in ProxySettingsDraft(proxy: network) }
         vps.network.confirmCoreDownload = { [weak store] in
             guard let store else { return false }
@@ -100,7 +100,13 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         store.refreshInBackground()
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.store.refreshInBackground(ifOlderThan: 45) }
+            Task { @MainActor in
+                guard let store = self?.store else { return }
+                if store.libraryVisible || !store.workspace.recordedApps.isEmpty {
+                    store.updateAppInstallations(PersonalApp.installations())
+                }
+                store.refreshInBackground(ifOlderThan: 45)
+            }
         }
         launched = true
         if let url = pendingOpenURL {
@@ -322,6 +328,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
     }
     func applicationDidBecomeActive(_ notification: Notification) {
+        store.updateAppInstallations(PersonalApp.installations())
         if store.libraryVisible { store.refreshLocalRecords(ifOlderThan: 45) }
     }
     @objc private func showInfo(_ sender: NSMenuItem) {
@@ -332,6 +339,15 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else {
             openLibrary()
         }
+    }
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard let command = item.representedObject as? SessionCommand else { return true }
+        return libraryWindow?.isKeyWindow == true && libraryWindow?.attachedSheet == nil &&
+            store.productPage == nil && command.available(in: store.layout(hasServers: !vps.servers.isEmpty))
+    }
+    @objc private func performSessionCommand(_ sender: NSMenuItem) {
+        guard validateMenuItem(sender), let command = sender.representedObject as? SessionCommand else { return }
+        store.sessionCommands.send(command)
     }
     private func installMenus(_ lang: AppLanguage) {
         let bar = NSMenu(), appItem = NSMenuItem(), editItem = NSMenuItem(), windowItem = NSMenuItem()
@@ -355,6 +371,12 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         edit.addItem(.separator())
         for (name, action, key) in [("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
             edit.addItem(withTitle: lang.text(name), action: NSSelectorFromString(action), keyEquivalent: key)
+        }
+        edit.addItem(.separator())
+        for command in SessionCommand.allCases {
+            let item = command.menuItem(lang: lang, action: #selector(performSessionCommand(_:)))
+            item.target = self
+            edit.addItem(item)
         }
         editItem.submenu = edit
         let windows = NSMenu(title: lang.text("Window"))

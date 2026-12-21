@@ -46,7 +46,7 @@ struct UsageOverview: View {
                     .font(.callout).foregroundStyle(.secondary)
                 } else {
                     if shows(.insights) { AppActivityView(monitor: store.appActivity, compact: true) }
-                    if layout.agents.isEmpty && !layout.hasServers && store.workspace.recordedApps.isEmpty
+                    if layout.agents.isEmpty && !layout.hasServers && store.recordingApps.isEmpty
                         && !store.workspace.enabledAgents.isEmpty
                         && store.workspace.isAutomaticLayout {
                         setup(title: "Local sessions appear here when detected.", tab: .sources)

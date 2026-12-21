@@ -39,6 +39,14 @@ enum ProjectToolsChecks {
                     sourceFile: URL(fileURLWithPath: "/dev/null"))
         }
         let origin = make(.codex), peer = make(.antigravity)
+        for length in [11, 800, 801] {
+            let message = Message(id: 17, isUser: false, text: String(repeating: "決", count: length))
+            let draft = ProjectMemoryRequest(path: path, session: origin, message: message)
+            try expect(draft.path == path && draft.note?.text == String(message.text.prefix(800)) &&
+                       draft.shortened == (length > 800) && draft.note?.recipients.isEmpty == true &&
+                       draft.note?.address == MessageAddress(session: origin, message: message),
+                       "The memory draft must link the original message and keep sharing off even when shortened")
+        }
         func capacity(_ agent: Agent, _ left: Double, minutes: Int = 300, age: Double = 0,
                       cached: Bool = false, group: String = "Gemini") -> HandoffCapacity {
             let reading = Quota(minutes: minutes, usedPercent: 100 - left, resets: now.addingTimeInterval(30),

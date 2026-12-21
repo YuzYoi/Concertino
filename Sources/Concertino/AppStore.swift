@@ -80,7 +80,7 @@ final class AppStore: ObservableObject {
     @Published private var selectedInsightTab: InsightTab?
     var insightTabs: [InsightTab] {
         var tabs: [InsightTab] = []
-        if !workspace.recordedApps.isEmpty { tabs.append(.statistics) }
+        if !recordingApps.isEmpty { tabs.append(.statistics) }
         tabs.append(.timeline)
         if !detectedAgents.isEmpty { tabs.append(.weekly) }
         return tabs
@@ -88,7 +88,7 @@ final class AppStore: ObservableObject {
     var insightTab: InsightTab {
         get {
             if let selectedInsightTab, insightTabs.contains(selectedInsightTab) { return selectedInsightTab }
-            return workspace.recordedApps.isEmpty ? .timeline : .statistics
+            return recordingApps.isEmpty ? .timeline : .statistics
         }
         set { selectedInsightTab = newValue }
     }
@@ -103,6 +103,7 @@ final class AppStore: ObservableObject {
     var pendingInsightReply: SessionReply?
     private(set) var messageIndex = MessageIndex()
     @Published var messageSearch: MessageSearchRequest?
+    let sessionCommands = PassthroughSubject<SessionCommand, Never>()
     @Published var memoryRequest: ProjectMemoryRequest?
     @Published private(set) var messageVisitID = 0
     var pendingMessage: (address: MessageAddress, terms: [String])?
@@ -162,15 +163,14 @@ final class AppStore: ObservableObject {
     var contentVisible: Bool { libraryVisible && productPage == nil }
     @Published private(set) var settingsTab: SettingsTab = .general
     let appActivity: AppActivityMonitor
+    @Published private(set) var appInstallations: [PersonalApp: URL]
+    var recordingApps: Set<PersonalApp> { workspace.recordedApps.intersection(appInstallations.keys) }
     @Published var workspace: WorkspacePreferences {
         didSet {
             guard workspace != oldValue else { return }
             workspace.save(in: defaults)
             if workspace.recordedApps != oldValue.recordedApps {
-                appActivity.configure(workspace.recordedApps)
-                if workspace.recordedApps.isEmpty, selectedInsightTab == .statistics {
-                    selectedInsightTab = nil
-                }
+                updateRecording()
             }
             if workspace.disabledAgents != oldValue.disabledAgents { changeSources() }
         }
@@ -214,12 +214,14 @@ final class AppStore: ObservableObject {
     private let defaults: UserDefaults
     private let linkPreferences: SessionLinkPreferences
 
-    init(defaults: UserDefaults = SessionLinks.preferences, localIndex: LocalIndex? = nil) {
+    init(defaults: UserDefaults = SessionLinks.preferences, localIndex: LocalIndex? = nil,
+         appInstallations: [PersonalApp: URL] = [:]) {
         self.defaults = defaults
         networkJournal = NetworkJournal(defaults: defaults)
         updateChannel = UpdateChannel.load(defaults)
         workspace = WorkspacePreferences.load(from: defaults)
         appActivity = AppActivityMonitor(defaults: defaults)
+        self.appInstallations = appInstallations
         linkPreferences = SessionLinkPreferences(defaults: defaults)
         autoHandoffs = AutoHandoffs(in: defaults)
         appearance = defaults.string(forKey: "interfaceAppearance").flatMap(AppAppearance.init(rawValue:)) ?? .system
@@ -321,9 +323,27 @@ final class AppStore: ObservableObject {
 
     var canCollaborate: Bool { detectedAgents.count == Agent.allCases.count }
 
+    // Installation is transient. Never rewrite opt-ins or erase history on removal.
+    func updateAppInstallations(_ apps: [PersonalApp: URL]) {
+        guard apps != appInstallations else { return }
+        appInstallations = apps
+        updateRecording()
+        if route == .insights, trail.isEmpty, recordingApps.isEmpty, detectedAgents.isEmpty {
+            setRoute(.overview)
+        }
+    }
+
+    private func updateRecording() {
+        let apps = recordingApps
+        appActivity.configure(apps)
+        if apps.isEmpty, selectedInsightTab == .statistics { selectedInsightTab = nil }
+    }
+
     func layout(hasServers: Bool) -> WorkspaceLayout {
-        WorkspaceLayout(preferences: workspace, agents: detectedAgents,
-                        hasProjects: !library.projects.isEmpty, hasServers: hasServers)
+        var visible = workspace
+        visible.recordedApps = recordingApps
+        return WorkspaceLayout(preferences: visible, agents: detectedAgents,
+                               hasProjects: !library.projects.isEmpty, hasServers: hasServers)
     }
 
     private func changeSources() {

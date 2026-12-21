@@ -49,8 +49,38 @@ enum LibraryWindowChecks {
         }
     }
 
+    private final class CommandTarget: NSObject {
+        var received: [SessionCommand] = []
+        @objc func pick(_ sender: NSMenuItem) {
+            if let command = sender.representedObject as? SessionCommand { received.append(command) }
+        }
+    }
+
+    private static func sessionMenu() throws {
+        for lang in AppLanguage.allCases {
+            let menu = NSMenu(), target = CommandTarget()
+            for command in SessionCommand.allCases {
+                let item = command.menuItem(lang: lang, action: #selector(CommandTarget.pick(_:)))
+                item.target = target
+                menu.addItem(item)
+                menu.performActionForItem(at: menu.numberOfItems - 1)
+            }
+            try expect(target.received == [.titles, .messages, .link], "All three commands must be clickable")
+            target.received.removeAll()
+            for key in ["F", "f", "l"] {
+                let event = NSEvent.keyEvent(with: .keyDown, location: .zero,
+                    modifierFlags: key == "F" ? [.command, .shift] : .command, timestamp: 0,
+                    windowNumber: 0, context: nil, characters: key.lowercased(), charactersIgnoringModifiers: key,
+                    isARepeat: false, keyCode: key == "l" ? 37 : 3)!
+                try expect(menu.performKeyEquivalent(with: event), "Missing menu shortcut for \(key)")
+            }
+            try expect(target.received == [.messages, .titles, .link], "Do not confuse ⌘⇧F with ⌘F")
+        }
+    }
+
     static func run() async throws {
         _ = NSApplication.shared
+        try sessionMenu()
         let window = Window(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         for menuFirst in [true, false] {

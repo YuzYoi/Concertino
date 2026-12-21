@@ -269,7 +269,8 @@ enum UsageChecks {
         var preferences = WorkspacePreferences()
         preferences.recordedApps = [.chatGPT]
         preferences.save(in: defaults)
-        let tracked = AppStore(defaults: defaults, localIndex: LocalIndex())
+        let tracked = AppStore(defaults: defaults, localIndex: LocalIndex(),
+                               appInstallations: [.chatGPT: URL(fileURLWithPath: "/Applications/ChatGPT.app")])
         try expect(tracked.insightTabs == [.statistics, .timeline] && tracked.insightTab == .statistics,
                    "A time-only workspace opens the chart first and keeps the network timeline available")
         tracked.library.profiles[.codex] = profile

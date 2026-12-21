@@ -283,6 +283,8 @@
 "Syncing" = "同步中";
 "Awaiting retry" = "等待重試";
 "Ended without reply" = "已結束，無回覆";
+"Replied" = "已回覆";
+"A reply was found, but the final handoff receipt is missing." = "已找到對方的回覆，缺少這次接力的最終回執。";
 "Completed" = "已完成";
 "Unconfirmed" = "待確認";
 "Idle" = "閒置";
@@ -987,6 +989,8 @@
 "WhatsNew.MenuRefresh.detail" = "主視窗右上角與選單列面板的重新整理箭頭稍微上移，對齊各自的圓形背景。";
 
 "Search messages" = "搜尋訊息";
+"Search conversations" = "跨對話搜尋";
+"Search titles" = "搜尋標題";
 "The original message changed or is no longer available." = "原訊息已變更或無法讀取。";
 "Author" = "發言者";
 "You" = "你";
@@ -1001,6 +1005,7 @@
 "%@ could not be read" = "%@ 個對話無法讀取";
 "Project memory" = "專案記憶";
 "Save to project memory" = "儲存到專案記憶";
+"Select a message" = "選擇要儲存的訊息";
 "Copy message" = "複製訊息";
 "Copied" = "已複製";
 "Project memory could not be read. Your saved data was left intact." = "無法讀取專案記憶，已保留原始資料。";
@@ -1010,7 +1015,7 @@
 "Delete" = "刪除";
 "Saved on this Mac" = "儲存在此 Mac 上";
 "Show superseded" = "顯示已取代的決定";
-"Right-click a message to save a decision, a fix or a next step." = "在訊息上按右鍵，儲存決定、已解決的問題或待辦事項。";
+"Decisions, fixes and next steps saved from conversations will appear here." = "從對話中儲存的決定、解決方法和下一步會顯示在這裡。";
 "Suggested from assistant summaries" = "來自助理摘要的建議";
 "Review" = "檢視";
 "Superseded" = "已被取代";

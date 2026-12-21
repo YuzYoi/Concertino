@@ -283,6 +283,8 @@
 "Syncing" = "Syncing";
 "Awaiting retry" = "Awaiting retry";
 "Ended without reply" = "Ended without reply";
+"Replied" = "Replied";
+"A reply was found, but the final handoff receipt is missing." = "A reply was found, but the final handoff receipt is missing.";
 "Completed" = "Completed";
 "Unconfirmed" = "Unconfirmed";
 "Idle" = "Idle";
@@ -987,6 +989,8 @@
 "WhatsNew.MenuRefresh.detail" = "The refresh arrows in the toolbar and menu bar panel sit slightly higher, centered in their circular highlights.";
 
 "Search messages" = "Search messages";
+"Search conversations" = "Search conversations";
+"Search titles" = "Search titles";
 "The original message changed or is no longer available." = "The original message changed or is no longer available.";
 "Author" = "Author";
 "You" = "You";
@@ -1001,6 +1005,7 @@
 "%@ could not be read" = "%@ could not be read";
 "Project memory" = "Project memory";
 "Save to project memory" = "Save to project memory";
+"Select a message" = "Select a message";
 "Copy message" = "Copy message";
 "Copied" = "Copied";
 "Project memory could not be read. Your saved data was left intact." = "Project memory could not be read. Your saved data was left intact.";
@@ -1010,7 +1015,7 @@
 "Delete" = "Delete";
 "Saved on this Mac" = "Saved on this Mac";
 "Show superseded" = "Show superseded";
-"Right-click a message to save a decision, a fix or a next step." = "Right-click a message to save a decision, a fix or a next step.";
+"Decisions, fixes and next steps saved from conversations will appear here." = "Decisions, fixes and next steps saved from conversations will appear here.";
 "Suggested from assistant summaries" = "Suggested from assistant summaries";
 "Review" = "Review";
 "Superseded" = "Superseded";
