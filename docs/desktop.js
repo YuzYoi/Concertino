@@ -226,17 +226,18 @@
   }
   shade.onclick = () => drawer(false)
   let lastWidth = 0
-  // Observe the unscaled container. Scale the text, chrome and hit targets together
-  // above the reference width. Narrower screens keep their readable type size.
+  // Scale the Mac layout with its frame. Phone layouts use unscaled controls.
   function fitPreview(width) {
+    // The height can change on its own when the preview reaches its width limit.
+    closeMenu(true)
     if (!width || width === lastWidth) return
     lastWidth = width
-    closeMenu()
-    ui.scale = Math.max(1, width / 963)
+    const compact = width < 760
+    ui.scale = compact ? 1 : Math.max(7 / 8, width / 963)
     desktop.style.zoom = ui.scale
-    if ((width < 760) !== small) {
+    if (compact !== small) {
       desktop.classList.remove('rail-motion')
-      small = width < 760
+      small = compact
       layout()
     }
   }
@@ -313,11 +314,12 @@
   }
 
   let menu = null, menuOwner
-  function closeMenu() {
+  function closeMenu(returnFocus = false) {
     if (!menu) return
     menu.remove()
     menuOwner.setAttribute('aria-expanded', 'false')
     menu = null
+    if (returnFocus) menuOwner.focus({ preventScroll: true })
   }
   function popover(owner, entries) {
     const repeat = menu && menuOwner === owner
@@ -488,8 +490,7 @@
     if (e.isComposing || e.defaultPrevented || !overlay.hidden) return
     if (e.key === 'Escape') {
       if (menu) {
-        closeMenu()
-        menuOwner.focus({ preventScroll: true })
+        closeMenu(true)
       } else if (!shade.hidden) {
         drawer(false)
         fold.focus({ preventScroll: true })

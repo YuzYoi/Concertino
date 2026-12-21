@@ -1,6 +1,25 @@
-/* Keep the Mac window's proportions as the browser resizes, independent of
-   each route's scrollable content. Phone layouts use their own drawer below. */
-#demo noscript img { width: 100%; height: auto }
+/* Reserve the frame before the demo loads. Size it outside the zoomed UI
+   so the title bar and footer always fit between the two anchor insets. */
+#product { container: preview / inline-size }
+#demo {
+  --available-height: calc(100svh - 2 * var(--anchor-inset));
+  margin-inline: auto;
+  height: clamp(540px, 83svh, 730px);
+  max-height: var(--available-height);
+}
+@container preview (min-width: 760px) {
+  #demo {
+    --mac-ratio: calc(963 / 799);
+    width: 100%;
+    /* At 7/8 scale the overview needs 920 layout pixels for two cards.
+       On very short screens, reduce the panes' height instead of the type. */
+    max-width: max(808px, calc(var(--available-height) * var(--mac-ratio)));
+    height: auto;
+    aspect-ratio: var(--mac-ratio);
+  }
+}
+#demo:has(noscript img) { height: auto; aspect-ratio: auto }
+#demo noscript img { margin-inline: auto; max-height: var(--available-height) }
 
 #desktop {
   --full-rail: 220px;
@@ -29,7 +48,7 @@
   display: grid;
   grid-template-rows: 40px minmax(0,1fr);
   width: 100%;
-  aspect-ratio: 963 / 799;
+  height: 100%;
   min-height: 0;
   overflow: hidden;
   outline: var(--pixel) solid rgb(0 0 0 / 19%);
@@ -64,7 +83,7 @@
 }
 #desktop.rail-motion { --transition: 230ms cubic-bezier(.42,0,.58,1) }
 #desktop.is-folded { --rail: 54px }
-#desktop.is-small { --rail: 0px; aspect-ratio: auto; border-radius: 14px; height: clamp(540px, 83svh, 730px) }
+#desktop.is-small { --rail: 0px; border-radius: 14px }
 :where(#desktop) svg { width: 16px; height: 16px; stroke-width: 1.8 }
 #desktop :where(img[src$=".svg"], img[src$="score.png"]) { filter: var(--mark) }
 #desktop :is(button,a,[tabindex]):focus-visible { outline-width: 2px; outline-offset: -2px }

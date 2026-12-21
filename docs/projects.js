@@ -142,7 +142,9 @@ function renderProject(ui, initialChat) {
         e.preventDefault()
         const buttons = [...panel.querySelectorAll('button')]
         const step = e.key === 'ArrowDown' ? 1 : -1
-        focus(buttons[(buttons.indexOf(document.activeElement) + step + buttons.length) % buttons.length])
+        const next = buttons[(buttons.indexOf(document.activeElement) + step + buttons.length) % buttons.length]
+        focus(next)
+        reveal(panel, next)
       }
     }, options)
     focus(panel.querySelector('button'))
@@ -771,8 +773,9 @@ function renderProject(ui, initialChat) {
       const listWidth = Math.round(Math.min(340, Math.max(290, width * .27)) / pixel) * pixel
       root.style.setProperty('--pj-chat', width - listWidth - pixel + 'px')
     }
-    if (next === layout && !chat) return
-    removeMenu()
+    const resizing = next === layout && !chat
+    removeMenu(resizing)
+    if (resizing) return
     remember()
     if (previous && !list.hidden) state.listY = rows.scrollTop
     layout = next

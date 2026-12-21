@@ -22,7 +22,8 @@
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   scroll-behavior: smooth;
-  scroll-padding-top: 24px;
+  --anchor-inset: 24px;
+  scroll-padding-top: var(--anchor-inset);
 }
 :root:lang(zh) { --sans: -apple-system, BlinkMacSystemFont, system-ui, "SF Pro Text", "PingFang SC", sans-serif }
 :root:lang(ja) { --sans: -apple-system, BlinkMacSystemFont, system-ui, "SF Pro Text", "Hiragino Sans", sans-serif }
