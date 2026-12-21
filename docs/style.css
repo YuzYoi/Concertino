@@ -14,8 +14,11 @@
   --stage: #e4e8ee;
   --hit: #ffe2a4;
   --content: 1200px;
-  --sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  --sans: system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  --display: "SF Pro Display", var(--sans);
   font: 16px/1.44 var(--sans);
+  font-optical-sizing: auto;
+  font-kerning: normal;
   background: var(--paper);
   color: var(--ink);
   -webkit-font-smoothing: antialiased;
@@ -23,6 +26,8 @@
   scroll-behavior: smooth;
   scroll-padding-top: 24px;
 }
+:root:lang(zh) { --sans: system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif }
+:root:lang(ja) { --sans: system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Hiragino Sans", sans-serif }
 * { box-sizing: border-box }
 body, h1, h2, h3, h4, p, figure { margin: 0 }
 button, input { color: inherit; font: inherit; letter-spacing: inherit }
@@ -42,8 +47,9 @@ svg { flex: none; width: 19px; height: 19px; fill: none; stroke: currentColor; s
 .wrap { width: min(var(--content), calc(100% - clamp(48px, 11vw, 160px))); margin-inline: auto }
 .masthead, .brand, .utilities, .masthead nav, .utility, .pill, .scenes, .gallery figcaption, .view-controls, .steps button,
 .field, .filters, .segmented, .copy-line, .subtle, .agent-name, summary, footer { display: flex; align-items: center }
-.masthead { height: 72px; justify-content: space-between; position: relative; font-size: 15px; letter-spacing: -.02em }
-.brand { gap: 6px; margin-left: -5px; font-size: 23px; letter-spacing: -.033em; font-weight: 600 }
+.masthead { height: 72px; justify-content: space-between; position: relative; font-size: 15px }
+.brand { gap: 7px; margin-left: -5px; font-size: 20px; line-height: 1.2; font-weight: 580; letter-spacing: -.01em }
+.brand img { width: 31px }
 .masthead nav { position: absolute; left: 50%; transform: translateX(-50%); gap: 35px }
 .masthead nav a { padding-block: 10px }
 .masthead nav a:hover, footer a:hover, .platform:hover, .demo-reset:hover { color: var(--accent) }
@@ -60,9 +66,9 @@ svg { flex: none; width: 19px; height: 19px; fill: none; stroke: currentColor; s
 .repo img { width: 17px; height: auto }
 .utility:hover, .language[open] summary, .expand:hover, .scenes button:hover, .steps button:hover { background: var(--tint) }
 .intro { display: flex; justify-content: space-between; align-items: flex-end; gap: 26px; padding: clamp(42px,4.9vw,72px) 0 38px }
-h1, h2 { font-weight: 500; text-wrap: balance }
-h1 { font-size: clamp(45px,5vw,74px); line-height: 1.06; letter-spacing: -.041em }
-.intro p, .stories p { text-wrap: pretty; color: var(--muted); letter-spacing: -.022em; margin-top: 19px }
+h1, h2 { font-family: var(--display); font-weight: 550; text-wrap: balance }
+h1 { font-size: clamp(45px,5vw,74px); line-height: 1.08; letter-spacing: -.022em }
+.intro p, .stories p { text-wrap: pretty; color: var(--muted); letter-spacing: -.01em; margin-top: 19px }
 .intro p { max-width: 625px; font-size: clamp(18px,1.54vw,21px); line-height: 1.43 }
 .text-action { display: inline-flex; align-items: center; gap: 7px; color: var(--accent); font-size: 15px; margin-top: 14px; padding-block: 3px }
 .text-action svg { width: 1em; height: 1em; transition: transform .18s }
@@ -98,7 +104,7 @@ html:has(dialog[open]) { overflow: hidden }
 /* Keep the demo's outer window stable when the selected view changes. */
 .demo, .faq { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.73fr); gap: 7% }
 .demo { padding: 95px 0 60px; align-items: center }
-h2 { font-size: clamp(35px,3.32vw,50px); letter-spacing: -.036em; line-height: 1.1 }
+h2 { font-size: clamp(35px,3.32vw,50px); letter-spacing: -.018em; line-height: 1.12 }
 .stories p, .features p, .faq details > p { color: var(--muted); font-size: 17px; line-height: 1.55; letter-spacing: -.012em }
 .stories p { max-width: 340px }
 .steps { margin: 36px 0 0 -13px }
@@ -178,7 +184,7 @@ h4 { font-size: 14px; font-weight: 600 }
 .spark.green i { background: #5ec8af }
 
 .features { padding-block: 44px 100px; display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 5.5% }
-.features h2 { font-size: clamp(24px,2.05vw,32px); letter-spacing: -.037em; line-height: 1.24; margin-bottom: 12px }
+.features h2 { font-size: clamp(24px,2.05vw,32px); letter-spacing: -.015em; line-height: 1.24; margin-bottom: 12px }
 .faq { border-block: 1px solid var(--rule); padding: 83px 0 }
 .faq details { border-bottom: 1px solid var(--rule) }
 .faq details:last-child { border-bottom: none }
@@ -193,7 +199,7 @@ summary::-webkit-details-marker { display: none }
 .coda .pill { margin-top: 6px }
 footer { font-size: 14px; color: var(--muted); gap: 22px; padding-block: 26px; border-top: 1px solid var(--rule); flex-wrap: wrap }
 footer span { margin-right: auto }
-html:is(:lang(zh),:lang(ja)) h1 { letter-spacing: -.04em; line-height: 1.16 }
+html:is(:lang(zh),:lang(ja)) h1 { letter-spacing: -.012em; line-height: 1.18; font-weight: 500 }
 html:is(:lang(zh),:lang(ja)) h1 span { white-space: nowrap }
 html:lang(zh) p, html:lang(zh) button, html:lang(zh) h2 { letter-spacing: 0 }
 html:is(:lang(zh),:lang(ja)) .intro p { max-width: 30em; text-wrap: balance }

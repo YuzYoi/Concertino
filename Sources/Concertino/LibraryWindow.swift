@@ -296,6 +296,7 @@ private struct RailButton<Content: View>: View {
     let icon: AppIconSource
     var connected = false
     var selected = false
+    var fillsRow = true
     let action: () -> Void
     @ViewBuilder let content: () -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -318,7 +319,7 @@ private struct RailButton<Content: View>: View {
                     }
                 }
                 content()
-                Spacer(minLength: 0)
+                if fillsRow { Spacer(minLength: 0) }
             }
             .font(.system(size: 13)).padding(.horizontal, 10).frame(minHeight: 33)
             .background {
@@ -327,7 +328,7 @@ private struct RailButton<Content: View>: View {
                     .animation(reduceMotion ? nil : AppMotion.hover, value: selected)
                     .animation(reduceMotion ? nil : AppMotion.hover, value: hovered)
             }
-            .contentShape(Rectangle())
+            .contentShape(RoundedRectangle(cornerRadius: fillsRow ? 0 : 8))
         }.buttonStyle(.plain).onHover { hovered = $0 }
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -335,12 +336,49 @@ private struct RailButton<Content: View>: View {
 
 struct SidebarFooter: View {
     let compact: Bool
+    var updateAvailable = false
+    var checkForUpdates: (() -> Void)?
     let openSettings: () -> Void
     @Environment(\.appLanguage) private var lang
 
+    private var downloadMark: some View {
+        Path { path in
+            path.move(to: CGPoint(x: 7, y: 0.75))
+            path.addLine(to: CGPoint(x: 7, y: 9))
+            path.move(to: CGPoint(x: 3.5, y: 5.5))
+            path.addLine(to: CGPoint(x: 7, y: 9))
+            path.addLine(to: CGPoint(x: 10.5, y: 5.5))
+            path.move(to: CGPoint(x: 0.75, y: 9))
+            path.addLine(to: CGPoint(x: 0.75, y: 11.25))
+            path.addQuadCurve(to: CGPoint(x: 2.75, y: 13.25), control: CGPoint(x: 0.75, y: 13.25))
+            path.addLine(to: CGPoint(x: 11.25, y: 13.25))
+            path.addQuadCurve(to: CGPoint(x: 13.25, y: 11.25), control: CGPoint(x: 13.25, y: 13.25))
+            path.addLine(to: CGPoint(x: 13.25, y: 9))
+        }
+        .stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+        .frame(width: 14, height: 14)
+    }
+
+    @ViewBuilder private var updateButton: some View {
+        if let checkForUpdates {
+            let title = lang.text(updateAvailable ? "Update available" : "Check for Updates")
+            HeaderIconButton(action: checkForUpdates) {
+                if updateAvailable {
+                    downloadMark.foregroundStyle(.white)
+                        .frame(width: 24, height: 24)
+                        .background(Color(red: 0.49, green: 0.32, blue: 0.91), in: Circle())
+                } else {
+                    downloadMark
+                }
+            }
+            .help(title)
+            .accessibilityLabel(title)
+        }
+    }
+
     private var quit: some View {
         let title = lang.text("Quit Concertino")
-        return HeaderIconButton { NSApp.terminate(nil) } label: {
+        return HeaderIconButton { QuitConfirmation.request(in: lang) } label: {
             Image(systemName: "power")
         }
         .help(title + " ⌘Q")
@@ -351,6 +389,7 @@ struct SidebarFooter: View {
         if compact {
             // Keep Settings at its familiar bottom position when the rail collapses.
             VStack(spacing: 8) {
+                updateButton
                 quit
                 HeaderIconButton(action: openSettings) {
                     Image(systemName: "gearshape")
@@ -360,16 +399,26 @@ struct SidebarFooter: View {
             }
             .padding(.bottom, 11)
         } else {
-            HStack(spacing: 12) {
-                RailButton(icon: .symbol("gearshape"), action: openSettings) {
+            HStack(spacing: 8) {
+                RailButton(icon: .symbol("gearshape"), fillsRow: false, action: openSettings) {
                     Text(lang.text("Settings"))
                 }
+                Spacer(minLength: 0)
+                updateButton
                 quit
             }
             .padding(.leading, 8)
             .padding(.trailing, DetailLayout.trailingControlCenter - DesignTokens.iconButtonSize / 2)
             .padding(.top, 6).padding(.bottom, 11)
         }
+    }
+}
+
+extension SidebarFooter {
+    init(compact: Bool, store: AppStore) {
+        self.init(compact: compact, updateAvailable: store.updateChecks.available,
+                  checkForUpdates: store.updateChecks.enabled ? { store.openProductPage(.updates) } : nil,
+                  openSettings: { store.openProductPage(.settings) })
     }
 }
 
@@ -720,7 +769,7 @@ struct LibraryView: View {
             }
             .padding(.bottom, 6)
             Hairline().padding(.horizontal, 14)
-            SidebarFooter(compact: false) { store.openProductPage(.settings) }
+            SidebarFooter(compact: false, store: store)
         }
         .task(id: search.pending) {
             if let request = search.pending { await store.loadSessionSearch(request) }
@@ -805,7 +854,7 @@ struct LibraryView: View {
                 .padding(.horizontal, 6)
             }
             .scrollIndicators(.never)
-            SidebarFooter(compact: true) { store.openProductPage(.settings) }
+            SidebarFooter(compact: true, store: store)
         }
         .frame(width: compactRailWidth)
     }

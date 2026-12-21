@@ -6,6 +6,98 @@ import SwiftUI
 #endif
 
 @MainActor enum SessionNavigationChecks {
+    static func checkDailyUpdates() async throws {
+        let suite = "io.github.idealstarry.concertino.daily." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let day: TimeInterval = 86_400
+        var calls = 0
+        var response = AppUpdate(status: .available, version: "0.1.0")
+        func checker(_ build: Int = 76) -> DailyUpdateCheck {
+            DailyUpdateCheck(defaults: defaults, build: build) {
+                calls += 1
+                return response
+            }
+        }
+        let checks = checker()
+        try expect(checks.enabled && !checks.available && calls == 0, "Creating a store must not make a request")
+        let scheduled = checks.checkIfDue(now: start)
+        try expect(scheduled != nil && checks.checkIfDue(now: start) == nil, "Coalesce launch and wake")
+        let manual = await checks.check(now: start)
+        let automatic = await scheduled?.value
+        try expect(automatic == manual && manual == response && calls == 1 && checks.available,
+                   "An overlapping manual check should share the scheduled request and badge")
+        let relaunched = checker()
+        try expect(relaunched.available && !checker(77).available &&
+                   relaunched.checkIfDue(now: start.addingTimeInterval(day - 1)) == nil,
+                   "Restore the badge for this build and respect the 24-hour limit across launches")
+        response = AppUpdate(status: .failed)
+        let failed = await relaunched.checkIfDue(now: start.addingTimeInterval(day))?.value
+        try expect(failed?.status == .failed && calls == 2 && relaunched.available &&
+                   relaunched.checkIfDue(now: start.addingTimeInterval(day + 60)) == nil,
+                   "A failed daily check must neither clear a known update nor retry every minute")
+        relaunched.enabled = false
+        let disabled = checker()
+        let later = start.addingTimeInterval(2 * day)
+        try expect(!disabled.enabled && disabled.checkIfDue(now: later) == nil, "Remember the opt-out after relaunch")
+        response = AppUpdate(status: .current)
+        let current = await disabled.check(now: later)
+        try expect(current == response && !checker().available && calls == 3,
+                   "Allow manual checks while disabled and clear an obsolete badge")
+        disabled.enabled = true
+        try expect(checker().enabled && disabled.checkIfDue(now: later) == nil,
+                   "Re-enabling should not repeat a recent manual check")
+        response = AppUpdate(status: .available)
+        let cancelled = disabled.checkIfDue(now: later.addingTimeInterval(day))
+        disabled.enabled = false
+        _ = await cancelled?.value
+        try expect(cancelled?.isCancelled == true && !disabled.available, "Opting out cancels an automatic request")
+        disabled.enabled = true
+        let quitting = disabled.checkIfDue(now: later.addingTimeInterval(2 * day))
+        disabled.stop()
+        _ = await quitting?.value
+        try expect(quitting?.isCancelled == true && !disabled.available &&
+                   disabled.checkIfDue(now: later.addingTimeInterval(3 * day)) == nil,
+                   "A queued timer or late result must not revive the checker after shutdown")
+        let resumed = checker()
+        try expect(resumed.checkIfDue(now: start) == nil,
+                   "A clock correction must not immediately start a second request")
+        let afterClockChange = resumed.checkIfDue(now: start.addingTimeInterval(day))
+        _ = await afterClockChange?.value
+        try expect(afterClockChange != nil && resumed.available,
+                   "After a clock correction the next check is still due within a day")
+
+        let interrupted = checker()
+        interrupted.enabled = true
+        let lost = interrupted.checkIfDue(now: start.addingTimeInterval(30 * day))
+        lost?.cancel()
+        _ = await lost?.value
+        let next = interrupted.checkIfDue(now: start.addingTimeInterval(31 * day))
+        let recovered = await next?.value
+        try expect(lost != nil && recovered == response, "A cancelled request must not block later checks")
+    }
+
+    private static func checkQuitConfirmation() throws {
+        for language in AppLanguage.allCases {
+            let alert = QuitConfirmation.alert(in: language)
+            try expect(alert.messageText == language.text("Quit Concertino?") &&
+                       alert.buttons.map(\.title) == [language.text("Quit"), language.text("Cancel")] &&
+                       alert.buttons[0].keyEquivalent.isEmpty && alert.buttons[1].keyEquivalent == "\r" &&
+                       alert.window.defaultButtonCell === alert.buttons[1].cell &&
+                       alert.window.initialFirstResponder === alert.buttons[1],
+                       "Return and initial focus should favor Cancel in \(language)")
+            let expanded = NSHostingView(rootView: SidebarFooter(compact: false, updateAvailable: true,
+                checkForUpdates: {}, openSettings: {}).environment(\.appLanguage, language)).fittingSize
+            let compact = NSHostingView(rootView: SidebarFooter(compact: true, updateAvailable: true,
+                checkForUpdates: {}, openSettings: {}).environment(\.appLanguage, language)).fittingSize
+            let button = DesignTokens.iconButtonSize
+            try expect(expanded.width <= DesignTokens.railExpandedWidth && expanded.height <= 50 &&
+                       compact.width == button && compact.height == 3 * button + 2 * 8 + 11,
+                       "The update button must fit beside Quit or stack above it in \(language)")
+        }
+    }
+
     private static func checkColumns() throws {
         let wide = DesignTokens.railExpandedWidth, narrow = DesignTokens.railCompactWidth
         for pixel: CGFloat in [0.5, 1] {
@@ -232,6 +324,7 @@ import SwiftUI
     }
 
     static func run() throws {
+        try checkQuitConfirmation()
         try checkColumns()
         try checkMetadata()
         try checkReadingDuringUpdates()

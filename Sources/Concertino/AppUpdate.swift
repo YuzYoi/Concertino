@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-/// The app menu checks the latest published release only on request.
+/// Every installation follows the latest published release. Checking never downloads a package.
 struct AppUpdate: Decodable, Equatable, Sendable {
     enum Status: String, Decodable, Error {
         case current, ahead, available, noPublicRelease, rateLimited, failed
@@ -40,7 +40,9 @@ struct AppUpdate: Decodable, Equatable, Sendable {
         }
     }
 
-    static func check(installed: AppRelease) async -> Self {
+    typealias Fetch = (URLRequest) async throws -> (Data, HTTPURLResponse)
+
+    static func withClient<T>(_ operation: (Fetch) async throws -> T) async rethrows -> T {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
@@ -49,7 +51,7 @@ struct AppUpdate: Decodable, Equatable, Sendable {
         config.timeoutIntervalForResource = 12
         let session = URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
-        return await check(installed: installed) { request in
+        return try await operation { request in
             let (bytes, response) = try await session.bytes(for: request)
             guard let http = response as? HTTPURLResponse else { throw Status.failed }
             guard http.statusCode == 200 else { return (Data(), http) }
@@ -62,36 +64,40 @@ struct AppUpdate: Decodable, Equatable, Sendable {
         }
     }
 
-    static func check(installed: AppRelease,
-                      fetch: (URLRequest) async throws -> (Data, HTTPURLResponse)) async -> Self {
-        func read(_ path: String, format: String, latest: Bool = false) async throws -> Data {
-            try Task.checkCancellation()
-            guard let url = URL(string: path, relativeTo: ReleaseCheck.api)?.absoluteURL else { throw Status.failed }
-            var request = URLRequest(url: url)
-            request.setValue("Concertino", forHTTPHeaderField: "User-Agent")
-            request.setValue(format, forHTTPHeaderField: "Accept")
-            request.setValue("2026-03-10", forHTTPHeaderField: "X-GitHub-Api-Version")
-            let (data, response) = try await fetch(request)
-            guard response.url == url, data.count <= 1_048_576 else { throw Status.failed }
-            switch response.statusCode {
-            case 200: return data
-            case 404 where latest: throw Status.noPublicRelease
-            case 429: throw Status.rateLimited
-            case 403 where response.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0":
-                throw Status.rateLimited
-            default: throw Status.failed
-            }
+    static func read(_ path: String, format: String = "application/vnd.github+json",
+                     fetch: Fetch) async throws -> Data {
+        try Task.checkCancellation()
+        guard let url = URL(string: path, relativeTo: ReleaseCheck.api)?.absoluteURL else { throw Status.failed }
+        var request = URLRequest(url: url)
+        request.setValue("Concertino", forHTTPHeaderField: "User-Agent")
+        request.setValue(format, forHTTPHeaderField: "Accept")
+        request.setValue("2026-03-10", forHTTPHeaderField: "X-GitHub-Api-Version")
+        let (data, response) = try await fetch(request)
+        guard response.url == url, data.count <= 1_048_576 else { throw Status.failed }
+        switch response.statusCode {
+        case 200: return data
+        case 404 where path == "releases/latest": throw Status.noPublicRelease
+        case 429: throw Status.rateLimited
+        case 403 where response.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0":
+            throw Status.rateLimited
+        default: throw Status.failed
         }
+    }
 
+    static func check(installed: AppRelease) async -> Self {
+        await withClient { fetch in await check(installed: installed, fetch: fetch) }
+    }
+
+    static func check(installed: AppRelease, fetch: Fetch) async -> Self {
         do {
-            let release = try await read("releases/latest", format: "application/vnd.github+json", latest: true)
+            let release = try await read("releases/latest", fetch: fetch)
             guard let ref = ReleaseCheck.publishedTag(in: release) else { throw Status.failed }
             // Read metadata at the resolved commit so the local installer can verify the exact same revision.
-            let revision = try await read("commits/" + ref, format: "application/vnd.github.sha")
+            let revision = try await read("commits/" + ref, format: "application/vnd.github.sha", fetch: fetch)
             let commit = String(decoding: revision, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             guard validCommit(commit) else { throw Status.failed }
             let data = try await read("contents/Resources/Info.plist?ref=" + commit,
-                                      format: "application/vnd.github.raw+json")
+                                      format: "application/vnd.github.raw+json", fetch: fetch)
             guard let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
                   info["CFBundleIdentifier"] as? String == "io.github.idealstarry.concertino",
                   let remote = AppRelease(info: info),
@@ -117,7 +123,16 @@ struct AppUpdate: Decodable, Equatable, Sendable {
     }
 
     static func install(commit: String) async -> Self {
-        guard supportsLocalInstall, validCommit(commit) else { return Self(status: .stopped) }
+        guard validCommit(commit) else { return Self(status: .stopped) }
+        guard supportsLocalInstall else { return await PublicInstaller.start(commit: commit) }
+        // Authenticate the release revision before allowing the checkout to build any code.
+        do {
+            _ = try await PublicInstaller.verifiedRelease(commit: commit)
+        } catch let status as Status {
+            return Self(status: status)
+        } catch {
+            return Self(status: .buildFailed)
+        }
         let arguments = ["install", commit, String(ProcessInfo.processInfo.processIdentifier)]
         let failed = Self(status: .stopped)
         guard let script = AppResources.bundle.url(forResource: "AppUpdates", withExtension: "py", subdirectory: "Probe")

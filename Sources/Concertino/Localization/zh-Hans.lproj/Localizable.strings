@@ -22,6 +22,7 @@
 "Done" = "完成";
 "Quit" = "退出";
 "Quit Concertino" = "退出 Concertino";
+"Quit Concertino?" = "要退出 Concertino 吗？";
 "Refresh" = "刷新";
 "Edit" = "编辑";
 "Cut" = "剪切";
@@ -488,6 +489,8 @@
 "What’s New" = "更新内容";
 "Open Source Licenses" = "开源许可";
 "Check for Updates" = "检查更新";
+"Check for updates daily" = "每天检查更新";
+"Check Now" = "立即检查";
 "Checking…" = "正在检查…";
 "View release" = "查看新版";
 "GitHub rate limit reached. Try again later." = "GitHub 请求次数已达上限，请稍后重试。";
@@ -978,8 +981,8 @@
 "Version %@ is available" = "发现新版本 %@";
 "You have a newer build than the latest release." = "你安装的版本比最新正式版更新。";
 "An update is available" = "有可用更新";
-"WhatsNew.ReleaseCheck.title" = "检查更新";
-"WhatsNew.ReleaseCheck.detail" = "在 Concertino 菜单中选择「检查更新」，即可查看最新正式版，无需登录 GitHub。";
+"WhatsNew.ReleaseCheck.title" = "每天检查更新";
+"WhatsNew.ReleaseCheck.detail" = "有新版时，侧栏的下载按钮会变紫。可在「设置 → 通用」中关闭每天检查。";
 "Update paused" = "更新已暂停";
 "Turn off TUN before updating. Your system proxy can stay on." = "更新前请关闭 TUN，系统代理可以保持开启。";
 "Wait for the network operation to finish." = "请等待当前网络操作完成。";
@@ -1100,3 +1103,10 @@
 
 "Project memory is busy. Try saving again." = "项目记忆正在写入，请再试一次。";
 "This note changed elsewhere. Your edits are a new private draft." = "这条笔记已在别处更改，你的编辑已保留为新的私密草稿。";
+"WhatsNew.InstallRelease.title" = "安装并重启";
+"WhatsNew.InstallRelease.detail" = "确认安装后才会下载。Concertino 会在重启前验证新版，并保留旧版以便出错时恢复。";
+"WhatsNew.ConfirmQuit.title" = "退出前确认";
+"WhatsNew.ConfirmQuit.detail" = "在主窗口退出时会先请你确认。菜单栏小窗里的「退出」仍可直接退出。";
+"Install and Restart" = "安装并重启";
+"Concertino will download and verify the update before restarting." = "Concertino 将下载并验证新版，然后重启。";
+"Install the latest release in Applications." = "请将最新版安装到「应用程序」。";

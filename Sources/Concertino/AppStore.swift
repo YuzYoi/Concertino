@@ -153,6 +153,7 @@ final class AppStore: ObservableObject {
     var makeProxySettings: (() -> ProxySettingsDraft)?
     private(set) var proxySettings: ProxySettingsDraft?
     private(set) var updateRequest = 0
+    let updateChecks: DailyUpdateCheck
     @Published private(set) var installation: AppUpdate?
     var contentVisible: Bool { libraryVisible && productPage == nil }
     @Published private(set) var settingsTab: SettingsTab = .general
@@ -211,6 +212,7 @@ final class AppStore: ObservableObject {
     init(defaults: UserDefaults = SessionLinks.preferences, localIndex: LocalIndex? = nil,
          appInstallations: [PersonalApp: URL] = [:]) {
         self.defaults = defaults
+        updateChecks = DailyUpdateCheck(defaults: defaults)
         networkJournal = NetworkJournal(defaults: defaults)
         workspace = WorkspacePreferences.load(from: defaults)
         appActivity = AppActivityMonitor(defaults: defaults)
@@ -254,6 +256,15 @@ final class AppStore: ObservableObject {
             }
             productPage = page
         }
+    }
+
+    func checkForUpdatesIfDue() {
+        guard installation?.status != .preparing, productPage != .updates else { return }
+        updateChecks.checkIfDue()
+    }
+
+    func checkForUpdates() async -> AppUpdate {
+        await updateChecks.check()
     }
 
     func installUpdate(_ update: AppUpdate) {

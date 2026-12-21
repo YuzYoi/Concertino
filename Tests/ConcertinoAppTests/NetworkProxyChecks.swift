@@ -27,11 +27,10 @@ import Darwin
         try await settings(MihomoFiles(root: folder.appendingPathComponent("settings", isDirectory: true)))
         try handoff()
         try updateTransfer(MihomoFiles(root: folder.appendingPathComponent("relay", isDirectory: true)))
-        #if CONCERTINO_PORTABLE_TEST
+        try await RelaunchChecks.run(in: folder.appendingPathComponent("app-replacement"))
         try await updateReadiness()
         try await updateCrash(MihomoFiles(root: folder.appendingPathComponent("crash", isDirectory: true)))
         try relayExitRecord(MihomoFiles(root: folder.appendingPathComponent("recovery", isDirectory: true)))
-        #endif
         try await latency()
         try tunnel(files)
         try await TunnelServiceChecks.run(files)
@@ -826,7 +825,6 @@ import Darwin
                    "A timed-out return must keep the relay live without queuing more writes")
     }
 
-    #if CONCERTINO_PORTABLE_TEST
     private static func updateCrash(_ files: MihomoFiles) async throws {
         try files.prepare()
         var library = ProxyLibrary()
@@ -977,7 +975,7 @@ import Darwin
         try expect(try Data(contentsOf: files.receipt) == pending, "A changed backup must never be restored")
     }
 
-    // The development launcher is compiled by the Makefile, outside the app.
+    // Both the development launcher and the installed app share these checks.
     private static func updateReadiness() async throws {
         var reads = 0, writes = 0
         let handback = UpdateRelay.Handback()
@@ -1025,7 +1023,6 @@ import Darwin
             throw AppCheckFailure("Ignored cancellation")
         } catch is CancellationError {}
     }
-    #endif
 
     private static func tunnel(_ files: MihomoFiles) throws {
         let bridge = TunnelBridge(interface: "en0", device: "utun82", port: 17897,

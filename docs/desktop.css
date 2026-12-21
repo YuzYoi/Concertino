@@ -42,7 +42,7 @@
   border-right: 1px solid var(--ui-rule); padding: 0 .72em .75em; background: var(--sheet);
   min-width: 0; overflow: hidden;
 }
-.rail-brand { padding: .9em .48em .76em; gap: .46em; font-size: 1.23em; font-weight: 600; letter-spacing: -.025em }
+.rail-brand { padding: .9em .48em .76em; gap: .46em; font-size: 1.23em; font-weight: 600; letter-spacing: -.01em }
 .rail-brand img { width: 1.48em; aspect-ratio: 1 }
 .title-search { position: relative; border-radius: 100px; margin: .2em .25em .86em; padding-right: .75em; background: var(--ui) }
 .title-search:focus-within { box-shadow: 0 0 0 2px #337bf89c }

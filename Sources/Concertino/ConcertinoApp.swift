@@ -14,6 +14,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     private var languageObserver: AnyCancellable?
     private var appearanceObserver: AnyCancellable?
     private var calendarObserver: AnyCancellable?
+    private var wakeObserver: AnyCancellable?
     private var mouseMonitor: Any?
     private var refreshTimer: Timer?
     private var launched = false
@@ -21,6 +22,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     static func main() {
         let arguments = Array(CommandLine.arguments.dropFirst())
+        if arguments.first == "--apply-release" { RelaunchConcertino.main(); return }
         if TunnelService.handle(arguments) { return }
         if ProxyBackground.handle(arguments) { return }
         if MihomoRuntime.runWorker(arguments) { return }
@@ -99,9 +101,14 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 self?.store.refreshLocalRecords()
             }
         store.refreshInBackground()
+        wakeObserver = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.store.checkForUpdatesIfDue() }
+        store.checkForUpdatesIfDue()
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let store = self?.store else { return }
+                store.checkForUpdatesIfDue()
                 if store.libraryVisible || !store.workspace.recordedApps.isEmpty {
                     store.updateAppInstallations(PersonalApp.installations())
                 }
@@ -324,12 +331,18 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        refreshTimer?.invalidate()
+        wakeObserver?.cancel()
+        store.updateChecks.stop()
         store.appActivity.configure([])
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
     }
     func applicationDidBecomeActive(_ notification: Notification) {
         store.updateAppInstallations(PersonalApp.installations())
         if store.libraryVisible { store.refreshLocalRecords(ifOlderThan: 45) }
+    }
+    @objc private func requestQuit(_ sender: NSMenuItem) {
+        QuitConfirmation.request(in: store.language)
     }
     @objc private func showInfo(_ sender: NSMenuItem) {
         guard libraryWindow?.attachedSheet == nil, let page = sender.representedObject as? ProductInfo else { return }
@@ -362,7 +375,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         app.addItem(.separator())
         app.addItem(withTitle: lang.text("Hide Concertino"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(.separator())
-        app.addItem(withTitle: lang.text("Quit Concertino"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        app.addItem(withTitle: lang.text("Quit Concertino"), action: #selector(requestQuit(_:)), keyEquivalent: "q").target = self
         appItem.submenu = app
         let edit = NSMenu(title: lang.text("Edit"))
         edit.addItem(withTitle: lang.text("Undo"), action: Selector(("undo:")), keyEquivalent: "z")

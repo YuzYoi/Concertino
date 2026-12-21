@@ -135,6 +135,18 @@ struct SettingsView: View {
                     .accessibilityLabel(lang.text("Language"))
                     .accessibilityValue(store.language.name)
                 }
+                HStack(spacing: 12) {
+                    Toggle(lang.text("Check for updates daily"), isOn: Binding(
+                        get: { store.updateChecks.enabled },
+                        set: { store.updateChecks.enabled = $0 }
+                    ))
+                    .toggleStyle(AppSwitchStyle(labeled: true))
+                    Button { store.openProductPage(.updates) } label: {
+                        Text(lang.text("Check Now")).frame(width: SettingsMenuLabel.languageWidth)
+                    }
+                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 0))
+                    .accessibilityLabel(lang.text("Check for Updates"))
+                }
             }
             .frame(minHeight: metrics.rowHeight)
             if !store.detectedAgents.isEmpty {

@@ -22,6 +22,7 @@
 "Done" = "Done";
 "Quit" = "Quit";
 "Quit Concertino" = "Quit Concertino";
+"Quit Concertino?" = "Quit Concertino?";
 "Refresh" = "Refresh";
 "Edit" = "Edit";
 "Cut" = "Cut";
@@ -488,6 +489,8 @@
 "What’s New" = "What’s New";
 "Open Source Licenses" = "Open Source Licenses";
 "Check for Updates" = "Check for Updates";
+"Check for updates daily" = "Check for updates daily";
+"Check Now" = "Check Now";
 "Checking…" = "Checking…";
 "View release" = "View release";
 "GitHub rate limit reached. Try again later." = "GitHub rate limit reached. Try again later.";
@@ -978,8 +981,8 @@
 "Version %@ is available" = "Version %@ is available";
 "You have a newer build than the latest release." = "You have a newer build than the latest release.";
 "An update is available" = "An update is available";
-"WhatsNew.ReleaseCheck.title" = "Check for updates";
-"WhatsNew.ReleaseCheck.detail" = "Choose Check for Updates in the Concertino menu to see the latest release. No GitHub sign-in is required.";
+"WhatsNew.ReleaseCheck.title" = "Daily update checks";
+"WhatsNew.ReleaseCheck.detail" = "The sidebar download button turns purple when an update is available. Turn off daily checks in Settings → General.";
 "Update paused" = "Update paused";
 "Turn off TUN before updating. Your system proxy can stay on." = "Turn off TUN before updating. Your system proxy can stay on.";
 "Wait for the network operation to finish." = "Wait for the network operation to finish.";
@@ -1100,3 +1103,10 @@
 
 "Project memory is busy. Try saving again." = "Project memory is busy. Try saving again.";
 "This note changed elsewhere. Your edits are a new private draft." = "This note changed elsewhere. Your edits are a new private draft.";
+"WhatsNew.InstallRelease.title" = "Install and restart";
+"WhatsNew.InstallRelease.detail" = "Choose when to install. Concertino verifies the release before restarting and keeps the previous copy ready for recovery.";
+"WhatsNew.ConfirmQuit.title" = "Confirm before quitting";
+"WhatsNew.ConfirmQuit.detail" = "The main window asks before quitting. Choose Quit in the menu bar panel to exit directly.";
+"Install and Restart" = "Install and Restart";
+"Concertino will download and verify the update before restarting." = "Concertino will download and verify the update before restarting.";
+"Install the latest release in Applications." = "Install the latest release in Applications.";

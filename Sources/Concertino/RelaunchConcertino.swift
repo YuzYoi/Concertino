@@ -38,9 +38,9 @@ private final class SystemRouteProbe: NSObject, URLSessionTaskDelegate, @uncheck
     }
 }
 
-/// Local development only. Run from the checkout, independently of both
-/// menu apps. No remote commands, login item or authorization dialog.
-#if !CONCERTINO_PORTABLE_TEST
+/// The installed app can only service a request from the running copy of
+/// itself. The separate development launcher retains the checkout workflow.
+#if CONCERTINO_LOCAL_RELAUNCH
 @main
 #endif
 @MainActor
@@ -48,14 +48,45 @@ struct RelaunchConcertino {
     static let files = MihomoFiles.shared
     static let bundleID = "io.github.idealstarry.concertino"
     static let fm = FileManager.default
-    static let root = URL(fileURLWithPath: fm.currentDirectoryPath, isDirectory: true)
-    static var installed = root.appendingPathComponent("build/Concertino.app")
-    static var requestingPID: pid_t?
-    static let staged = root.appendingPathComponent(".build/local-update/Concertino.app")
 
+    struct ReleaseRequest: Equatable {
+        let parent: pid_t
+        let commit: String
+
+        init?(_ args: [String], parentPID: pid_t, uid: uid_t, effectiveUID: uid_t) {
+            guard args.count == 3, args[0] == "--apply-release", parentPID > 1,
+                  args[1] == String(parentPID), uid != 0, uid == effectiveUID,
+                  AppUpdate.validCommit(args[2]) else { return nil }
+            parent = parentPID
+            commit = args[2]
+        }
+    }
+
+    enum WorkerFailure: Int32, Error {
+        case releaseChanged = 2, verification = 3, stopped = 4
+
+        static func preparing(_ error: Error) -> Self {
+            if error as? AppUpdate.Status == .changed || error as? ProxyFailure == .changed { return .releaseChanged }
+            if error as? AppUpdate.Status == .stopped || error is CancellationError { return .stopped }
+            return .verification
+        }
+    }
+
+    #if !CONCERTINO_LOCAL_RELAUNCH
+    static func main() {
+        let args = Array(CommandLine.arguments.dropFirst())
+        guard let request = ReleaseRequest(args, parentPID: getppid(), uid: getuid(), effectiveUID: geteuid())
+        else { exit(WorkerFailure.stopped.rawValue) }
+        serve(release: true) { try await apply(request) }
+    }
+
+    #else
     static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
         if MihomoRuntime.runWorker(args) { return }
+        let root = URL(fileURLWithPath: fm.currentDirectoryPath, isDirectory: true)
+        var installed = root.appendingPathComponent("build/Concertino.app")
+        var requester: pid_t?
         if args.count == 3, args[0] == "--install-from-menu", let pid = pid_t(args[1]), pid > 1 {
             let target = URL(fileURLWithPath: args[2]).standardizedFileURL
             let build = target.deletingLastPathComponent()
@@ -63,19 +94,32 @@ struct RelaunchConcertino {
                   fm.fileExists(atPath: build.deletingLastPathComponent().appendingPathComponent(".git").path)
             else { exit(64) }
             installed = target
-            requestingPID = pid
+            requester = pid
         } else if args != ["--check"] && args != ["--install"] { exit(64) }
+        serve(release: false) {
+            let staged = root.appendingPathComponent(".build/local-update/Concertino.app")
+            let lock = try claimUpdate()
+            defer { close(lock) }
+            let job = try Installation(installed: installed, staged: staged, origin: requester == nil ? .console : .menu,
+                                       expectedInfo: Data(contentsOf: root.appendingPathComponent("Resources/Info.plist")))
+            let old = try owner(of: job.installed, package: job.before, pid: requester)
+            try await run(job, old: old, install: args != ["--check"])
+        }
+    }
+    #endif
+
+    private static func serve(release: Bool, _ operation: @escaping @MainActor () async throws -> Void) {
         _ = umask(0o077)
         signal(SIGHUP, SIG_IGN)
         signal(SIGPIPE, SIG_IGN)
         setbuf(stdout, nil)
         let app = NSApplication.shared
-        app.setActivationPolicy(.prohibited)
+        guard app.setActivationPolicy(.prohibited) || app.activationPolicy() == .prohibited
+        else { exit(release ? WorkerFailure.stopped.rawValue : 1) }
         Task {
-            do { try await run(install: args != ["--check"]); exit(0) }
+            do { try await operation(); exit(0) }
             catch {
-                // A probe can fail after the replacement has started. The core
-                // updater's “unchanged” message would be misleading here.
+                if release { exit(((error as? WorkerFailure) ?? .stopped).rawValue) }
                 if case ProxyFailure.connectivity = error {
                     print("Update stopped: Could not verify connectivity through the proxy.")
                 } else {
@@ -87,54 +131,283 @@ struct RelaunchConcertino {
         app.run()
     }
 
+    private static func claimUpdate() throws -> Int32 {
+        guard ProxyBackground.consoleUser else { throw ProxyFailure.changed }
+        try files.prepare()
+        let flag = files.root.appendingPathComponent("relaunch.lock")
+        let fd = open(flag.path, O_WRONLY | O_CLOEXEC | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0o600)
+        guard fd >= 0 else { throw ProxyFailure.save }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
+              info.st_nlink == 1, info.st_mode & 0o077 == 0, flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            close(fd)
+            throw ProxyFailure.changed
+        }
+        return fd
+    }
+
+    private static func apply(_ request: ReleaseRequest) async throws {
+        let installed = Bundle.main.bundleURL.standardizedFileURL
+        guard getppid() == request.parent, PublicInstaller.canInstall(at: installed) else { throw WorkerFailure.stopped }
+        let before = try Package.read(installed, publicDestination: true)
+        let old = try authenticate(request, installed: installed, before: before)
+        let lock = try claimUpdate()
+        defer { close(lock) }
+        try requireCleanState()
+        let candidate: PublicInstaller.Candidate
+        do { candidate = try await PublicInstaller.prepare(installed: installed, commit: request.commit) }
+        catch { throw WorkerFailure.preparing(error) }
+        let staging = try Staging(directory: candidate.directory, app: candidate.app, installed: installed)
+        var operation: Installation?
+        defer { if operation?.state.canCleanUp != false { staging.cleanUp() } }
+        _ = try authenticate(request, installed: installed, before: before)
+        let job: Installation
+        do {
+            job = try Installation(installed: installed, staged: candidate.app, origin: .release,
+                                   expectedInfo: candidate.info)
+        } catch { throw WorkerFailure.verification }
+        operation = job
+        guard before == job.before else { throw WorkerFailure.stopped }
+        try await run(job, old: old, install: true)
+    }
+
+    /// No path, URL, package or code requirement is supplied by the caller.
+    private static func authenticate(_ request: ReleaseRequest, installed: URL, before: Package) throws -> NSRunningApplication {
+        var worker: SecCode?
+        guard getppid() == request.parent, before.signer == .adHoc, ProxyBackground.consoleUser,
+              Bundle.main.executableURL?.standardizedFileURL.path == installed.appendingPathComponent("Contents/MacOS/Concertino").path,
+              SecCodeCopySelf([], &worker) == errSecSuccess, let worker,
+              verifies(worker, package: before) else { throw ProxyFailure.changed }
+        return try owner(of: installed, package: before, pid: request.parent)
+    }
+
+    static func apps() -> [NSRunningApplication] {
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).filter {
+            $0.processIdentifier != getpid() && $0.activationPolicy != .prohibited && !$0.isTerminated
+        }
+    }
+
+    private static func verifies(_ code: SecCode, package: Package) -> Bool {
+        guard let requirement = TunnelRegistration(uid: getuid(), client: package.cdhash) else { return false }
+        return TunnelRegistration.matches(code, requirement.requirement)
+    }
+
+    private static func owner(of url: URL, package: Package, pid: pid_t?) throws -> NSRunningApplication {
+        let active = apps()
+        guard active.count == 1, let app = active.first, app.isFinishedLaunching,
+              app.processIdentifier > 1, pid == nil || app.processIdentifier == pid,
+              app.bundleURL?.standardizedFileURL.path == url.standardizedFileURL.path,
+              app.executableURL?.standardizedFileURL.path == url.appendingPathComponent("Contents/MacOS/Concertino").standardizedFileURL.path
+        else { throw ProxyFailure.changed }
+        let process = app.processIdentifier
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        var code: SecCode?
+        let attributes = [kSecGuestAttributePid as String: NSNumber(value: process)] as CFDictionary
+        guard proc_pidinfo(process, PROC_PIDTBSDINFO, 0, &info, size) == size,
+              info.pbi_uid == getuid(), info.pbi_ruid == getuid(),
+              SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess, let code,
+              verifies(code, package: package), !app.isTerminated else { throw ProxyFailure.changed }
+        return app
+    }
+
+    enum Origin { case console, menu, release }
+    enum Signer: Equatable {
+        case adHoc, team(String)
+
+        init?(flags: UInt32, team: String?) {
+            if flags & SecCodeSignatureFlags.adhoc.rawValue != 0 {
+                guard team == nil else { return nil }
+                self = .adHoc
+            } else {
+                guard let team, team.utf8.count == 10 else { return nil }
+                self = .team(team)
+            }
+        }
+    }
+
+    struct Directory: Equatable {
+        let device: dev_t
+        let inode: ino_t
+
+        init(_ url: URL, privateOnly: Bool = false) throws {
+            var s = stat()
+            guard lstat(url.path, &s) == 0, s.st_mode & S_IFMT == S_IFDIR, s.st_uid == getuid(),
+                  s.st_mode & (privateOnly ? 0o077 : 0o022) == 0, access(url.path, W_OK | X_OK) == 0
+            else { throw ProxyFailure.invalid }
+            device = s.st_dev
+            inode = s.st_ino
+        }
+
+        func openVerified(_ url: URL) throws -> Int32 {
+            let fd = open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard fd >= 0 else { throw ProxyFailure.changed }
+            var s = stat()
+            guard fstat(fd, &s) == 0, s.st_dev == device, s.st_ino == inode,
+                  s.st_uid == getuid(), s.st_mode & 0o022 == 0 else {
+                close(fd)
+                throw ProxyFailure.changed
+            }
+            return fd
+        }
+    }
+
+    /// Only the verified, private replacement directory can be removed. A
+    /// different folder at the same path is never ours to clean up.
+    struct Staging {
+        let directory, app: URL
+        let folder, bundle: Directory
+
+        init(directory: URL, app: URL, installed: URL) throws {
+            let path = directory.standardizedFileURL.path
+            guard directory.isFileURL, app.isFileURL, directory.path == path,
+                  app.path == directory.appendingPathComponent("Concertino.app").path,
+                  !installed.path.hasPrefix(path + "/"), !path.hasPrefix(installed.path + "/"),
+                  path != installed.path else { throw ProxyFailure.invalid }
+            self.directory = directory
+            self.app = app
+            folder = try Directory(directory, privateOnly: true)
+            bundle = try Directory(app)
+            let target = try Directory(installed)
+            guard folder.device == target.device, bundle.device == target.device,
+                  folder != target, bundle != target else { throw ProxyFailure.invalid }
+        }
+
+        func cleanUp() {
+            guard (try? Directory(directory, privateOnly: true)) == folder,
+                  (try? Directory(app)) == bundle else { return }
+            try? FileManager.default.removeItem(at: app)
+            rmdir(directory.path)
+        }
+    }
+
     @MainActor struct Package: Equatable {
         let build: Int
         let version: [Int]
         let digest: String
         let info: Data
-        let team: String?
+        let cdhash: String
+        let signer: Signer
 
-        static func signingTeam(_ url: URL) throws -> String? {
+        static func signature(_ url: URL) throws -> (Signer, String) {
             var code: SecStaticCode?, info: CFDictionary?
+            let strict = SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckNestedCode | kSecCSCheckAllArchitectures)
             guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
+                  SecStaticCodeCheckValidity(code, strict, nil) == errSecSuccess,
+                  let hash = TunnelRegistration.hash(of: code, identifier: bundleID),
                   SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
-                  let fields = info as? [String: Any] else { throw ProxyFailure.invalid }
-            guard let team = fields[kSecCodeInfoTeamIdentifier as String] as? String else { return nil }
+                  let fields = info as? [String: Any], let flags = fields[kSecCodeInfoFlags as String] as? NSNumber,
+                  let signer = Signer(flags: flags.uint32Value, team: fields[kSecCodeInfoTeamIdentifier as String] as? String)
+            else { throw ProxyFailure.invalid }
+            guard case .team(let team) = signer else { return (signer, hash) }
             var rule: SecRequirement?
-            guard team.utf8.count == 10, let registration = TunnelRegistration(uid: getuid(), client: team),
+            guard let registration = TunnelRegistration(uid: getuid(), client: team),
                   SecRequirementCreateWithString(registration.requirement as CFString, [], &rule) == errSecSuccess,
-                  SecStaticCodeCheckValidity(code, [], rule) == errSecSuccess else { throw ProxyFailure.invalid }
-            return team
+                  let rule, SecStaticCodeCheckValidity(code, [], rule) == errSecSuccess else { throw ProxyFailure.invalid }
+            return (signer, hash)
         }
-        static func read(_ url: URL) throws -> Self {
-            for directory in [url.deletingLastPathComponent(), url, url.appendingPathComponent("Contents")] {
-                var s = stat()
-                guard lstat(directory.path, &s) == 0, s.st_mode & S_IFMT == S_IFDIR,
-                      s.st_uid == getuid(), s.st_mode & 0o022 == 0 else { throw ProxyFailure.invalid }
-            }
-            let data = try Data(contentsOf: url.appendingPathComponent("Contents/Info.plist"))
+
+        static func read(_ url: URL, publicDestination: Bool = false) throws -> Self {
+            if publicDestination {
+                // /Applications itself is generally owned by root and writable by admin.
+                guard PublicInstaller.canInstall(at: url) else { throw ProxyFailure.invalid }
+            } else { _ = try Directory(url.deletingLastPathComponent()) }
+            _ = try Directory(url)
+            _ = try Directory(url.appendingPathComponent("Contents"))
             let executable = url.appendingPathComponent("Contents/MacOS/Concertino")
+            let data = try Data(contentsOf: url.appendingPathComponent("Contents/Info.plist"))
             guard let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
                   info["CFBundleIdentifier"] as? String == bundleID, info["CFBundleExecutable"] as? String == "Concertino",
-                  let release = AppRelease(info: info),
-                  info["ConcertinoReleaseDate"] is Date else { throw ProxyFailure.invalid }
-            _ = try LocalProxyHandoff.run("/usr/bin/codesign", ["--verify", "--strict", "--deep", url.path])
+                  let release = AppRelease(info: info), info["ConcertinoReleaseDate"] is Date
+            else { throw ProxyFailure.invalid }
+            let (signer, hash) = try signature(url)
             return Self(build: release.buildNumber, version: release.components,
                         digest: MihomoFiles.digest(try Data(contentsOf: executable)), info: data,
-                        team: try signingTeam(url))
+                        cdhash: hash, signer: signer)
+        }
+
+        func accepts(_ next: Package, from origin: Origin, expectedInfo: Data) -> Bool {
+            guard next.build > build, !next.version.lexicographicallyPrecedes(version), next.info == expectedInfo else {
+                return false
+            }
+            switch (origin, signer, next.signer) {
+            case (.release, .adHoc, .adHoc): return true
+            case (.release, _, _): return false
+            case (.console, .adHoc, _): return true
+            case (_, .team(let old), .team(let new)): return old == new
+            default: return false
+            }
         }
     }
 
-    static func apps() -> [NSRunningApplication] {
-        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).filter {
-            $0.activationPolicy != .prohibited && !$0.isTerminated
+    /// Keep the running app's outer bundle directory in place. The old
+    /// Contents remain the rollback copy until the replacement is stable.
+    @MainActor final class Installation {
+        enum State {
+            case prepared, swapped, rolledBack, ready, recovered
+            var canCleanUp: Bool { self == .prepared || self == .ready || self == .recovered }
         }
-    }
+        let installed, staged: URL
+        let before, next: Package
+        let origin: Origin
+        private let originalRoot, candidateRoot: Directory
+        private let originalContents, candidateContents: Directory
+        private let inspect: @MainActor (URL, Bool) throws -> Package
+        private(set) var state = State.prepared
 
-    static func swap() throws {
-        let a = installed.appendingPathComponent("Contents"), b = staged.appendingPathComponent("Contents")
-        guard renameatx_np(AT_FDCWD, a.path, AT_FDCWD, b.path, UInt32(RENAME_SWAP)) == 0
-        else { throw ProxyFailure.save }
+        init(installed: URL, staged: URL, origin: Origin, expectedInfo: Data,
+             inspect: @escaping @MainActor (URL, Bool) throws -> Package = {
+                 try Package.read($0, publicDestination: $1)
+             }) throws {
+            self.installed = installed
+            self.staged = staged
+            self.origin = origin
+            self.inspect = inspect
+            originalRoot = try Directory(installed)
+            candidateRoot = try Directory(staged)
+            originalContents = try Directory(installed.appendingPathComponent("Contents"))
+            candidateContents = try Directory(staged.appendingPathComponent("Contents"))
+            guard originalRoot.device == candidateRoot.device, originalRoot != candidateRoot,
+                  originalContents.device == originalRoot.device, candidateContents.device == candidateRoot.device,
+                  originalContents != candidateContents else { throw ProxyFailure.save }
+            before = try inspect(installed, origin == .release)
+            next = try inspect(staged, false)
+            guard before.accepts(next, from: origin, expectedInfo: expectedInfo) else { throw ProxyFailure.invalid }
+        }
+
+        func verify() throws {
+            let replaced = state == .swapped || state == .ready
+            guard try Directory(installed) == originalRoot, try Directory(staged) == candidateRoot,
+                  try inspect(installed, origin == .release) == (replaced ? next : before),
+                  try inspect(staged, false) == (replaced ? before : next),
+                  try Directory(installed.appendingPathComponent("Contents")) == (replaced ? candidateContents : originalContents),
+                  try Directory(staged.appendingPathComponent("Contents")) == (replaced ? originalContents : candidateContents)
+            else { throw ProxyFailure.changed }
+        }
+
+        func exchange() throws {
+            guard state == .prepared || state == .swapped else { throw ProxyFailure.changed }
+            try verify()
+            // Resolve both parents once. A concurrent rename must not redirect
+            // the exchange into a different bundle between verification and swap.
+            let destination = try originalRoot.openVerified(installed)
+            defer { close(destination) }
+            let source = try candidateRoot.openVerified(staged)
+            defer { close(source) }
+            guard renameatx_np(destination, "Contents", source, "Contents", UInt32(RENAME_SWAP)) == 0
+            else { throw ProxyFailure.save }
+            state = state == .prepared ? .swapped : .rolledBack
+            try verify()
+        }
+
+        func confirm() throws {
+            try verify()
+            switch state {
+            case .swapped: state = .ready
+            case .rolledBack, .prepared: state = .recovered
+            default: throw ProxyFailure.changed
+            }
+        }
     }
 
     /// Subscribe before requesting quit. AppKit can lag behind the process
@@ -195,13 +468,22 @@ struct RelaunchConcertino {
     @MainActor final class Launch {
         var result: NSRunningApplication?
         var failed = false
+        private var requested = false
+
+        // Launch Services can complete after our timeout. In that case no
+        // second launch or rollback is safe until the first one is resolved.
+        var canRecover: Bool {
+            !requested || (result?.isTerminated ?? failed)
+        }
 
         func open(_ url: URL, relay: UpdateRelay? = nil) async throws -> NSRunningApplication {
+            guard !requested else { throw ProxyFailure.changed }
             let options = NSWorkspace.OpenConfiguration()
             options.activates = false
             options.addsToRecentItems = false
             options.createsNewApplicationInstance = true
             if let relay { options.environment = [UpdateRelay.key: relay.argument] }
+            requested = true
             NSWorkspace.shared.openApplication(at: url, configuration: options) { app, error in
                 Task { @MainActor in
                     self.result = app
@@ -212,9 +494,29 @@ struct RelaunchConcertino {
             while result == nil && !failed && ContinuousClock.now < end {
                 try await Task.sleep(for: .milliseconds(20))
             }
-            guard let result, result.bundleURL?.standardizedFileURL == url.standardizedFileURL,
+            guard !failed, let result, result.bundleURL?.standardizedFileURL.path == url.standardizedFileURL.path,
                   !result.isTerminated else { throw ProxyFailure.start }
             return result
+        }
+    }
+
+    /// Opening a bundle is not a readiness signal. Even an idle GUI must
+    /// finish launching and survive a short interval before retiring its backup.
+    static func confirmLaunch(running: () -> Bool, ready: () -> Bool, verify: () throws -> Void,
+                              settle: () async throws -> Void = { try await Task.sleep(for: .seconds(3)) }) async throws {
+        try await waitForHealth(running: running) {
+            guard ready() else { throw ProxyFailure.start }
+        }
+        try verify()
+        try await settle()
+        try Task.checkCancellation()
+        guard running(), ready() else { throw ProxyFailure.start }
+        try verify()
+    }
+
+    private static func confirmLaunch(_ app: NSRunningApplication, job: Installation, package: Package) async throws {
+        try await confirmLaunch(running: { !app.isTerminated }, ready: { app.isFinishedLaunching }) {
+            _ = try owner(of: job.installed, package: package, pid: app.processIdentifier)
         }
     }
 
@@ -428,71 +730,78 @@ struct RelaunchConcertino {
         }
     }
 
-    static func replace(old: NSRunningApplication, before: Package, next: Package, route: Route) async throws {
-        var exchanged = false
-        var newApp: NSRunningApplication?
+    private static func checkOriginal(_ old: NSRunningApplication, job: Installation) throws {
+        guard !old.isTerminated, job.origin != .release || getppid() == old.processIdentifier else {
+            throw ProxyFailure.changed
+        }
+        try requireCleanState()
+        try job.verify()
+        _ = try owner(of: job.installed, package: job.before, pid: old.processIdentifier)
+    }
+
+    static func replace(old: NSRunningApplication, job: Installation, route: Route) async throws {
         let originalPID = old.processIdentifier
         let launch = Launch()
         func verifyReplacement(_ app: NSRunningApplication) throws {
-            guard !app.isTerminated, app.processIdentifier != originalPID,
-                  try Package.read(installed) == next, try Package.read(staged) == before,
-                  apps().map(\.processIdentifier) == [app.processIdentifier],
+            guard !app.isTerminated, app.processIdentifier != originalPID, job.state == .swapped,
                   try files.load() == route.library else { throw ProxyFailure.changed }
+            try job.verify()
+            _ = try owner(of: job.installed, package: job.next, pid: app.processIdentifier)
         }
         do {
             _ = NSWorkspace.shared
+            try checkOriginal(old, job: job)
             try await route.redirect()
             print("Temporary listener verified. Requesting normal quit.")
-            guard apps().map(\.processIdentifier) == [originalPID],
-                  try Package.read(staged) == next, try Package.read(installed) == before,
-                  try files.load() == route.library else { throw ProxyFailure.changed }
+            try checkOriginal(old, job: job)
+            guard try files.load() == route.library else { throw ProxyFailure.changed }
             let start = ContinuousClock.now
             guard try await route.retire(old) else { throw ProxyFailure.changed }
             let exited = ContinuousClock.now
-            // No remote call, network probe or Launch Services lookup between
-            // exit and dispatching the launch of the already verified binary.
-            try swap()
-            exchanged = true
-            let app = try await launch.open(installed, relay: route.relay)
-            newApp = app
+            try await waitForRemoval(of: originalPID) { apps().map(\.processIdentifier) }
+            try requireCleanState()
+            guard try files.load() == route.library else { throw ProxyFailure.changed }
+            try job.exchange()
+            let app = try await launch.open(job.installed, relay: route.relay)
             print("Replacement started", exited.duration(to: .now), "after exit")
+            try await confirmLaunch(app, job: job, package: job.next)
             try await waitUntilServing(app, library: route.library)
             try verifyReplacement(app)
             try await route.returnService(to: app)
-            print("Running build", next.build, "on original ports. Verified both protocols in", start.duration(to: .now))
+            try verifyReplacement(app)
+            try job.confirm()
+            print("Running build", job.next.build, "on original ports. Verified both protocols in", start.duration(to: .now))
         } catch {
-            // A timed-out system writer can still finish after its caller
-            // exits. Leave both listeners in place without a second request.
+            // A timed-out settings writer may still finish. Keep both listeners
+            // available and never send its request a second time.
             guard !route.handback.attempted, (error as? ProxyFailure) != .authorization else { throw error }
             print("Rechecking local service before recovery.")
-            // A failed transfer is not a failed launch. Never kill a working
-            // GUI or overwrite a concurrent edit simply to attempt rollback.
             if let app = apps().first, ProxyBackground.listenerOwner(route.library.port) == app.processIdentifier {
-                if let newApp {
-                    guard newApp.processIdentifier == app.processIdentifier else { throw ProxyFailure.changed }
-                    try verifyReplacement(newApp)
+                if let replacement = launch.result {
+                    guard replacement.processIdentifier == app.processIdentifier else { throw ProxyFailure.changed }
+                    try verifyReplacement(replacement)
+                } else {
+                    guard app.processIdentifier == originalPID, job.state == .prepared else { throw ProxyFailure.changed }
+                    try checkOriginal(old, job: job)
                 }
                 try await health(route.library, owner: app.processIdentifier)
                 try await route.returnService(to: app)
-                // A transient probe failure can clear on recheck. Only the
-                // exact replacement can turn that failure into a success.
-                if let failure = error as? ProxyFailure, failure == .connectivity || failure == .start, let newApp,
-                   newApp.processIdentifier == app.processIdentifier {
-                    try verifyReplacement(newApp)
-                    print("Running build", next.build, "on original ports. Both protocols verified on retry.")
+                if let failure = error as? ProxyFailure, failure == .connectivity || failure == .start,
+                   let replacement = launch.result {
+                    try verifyReplacement(replacement)
+                    try job.confirm()
+                    print("Running build", job.next.build, "on original ports. Both protocols verified on retry.")
                     return
                 }
             } else if route.referenced {
-                if let newApp, !newApp.isTerminated {
-                    _ = try await route.retire(newApp)
+                if let replacement = launch.result, !replacement.isTerminated {
+                    try verifyReplacement(replacement)
+                    _ = try await route.retire(replacement)
                 }
-                try await waitForRemoval(of: newApp?.processIdentifier ?? originalPID) { apps().map(\.processIdentifier) }
+                guard launch.canRecover else { throw ProxyFailure.changed }
+                try await waitForRemoval(of: launch.result?.processIdentifier ?? originalPID) { apps().map(\.processIdentifier) }
                 guard apps().isEmpty, try files.load() == route.library else { throw ProxyFailure.changed }
-                if exchanged {
-                    guard try Package.read(installed) == next, try Package.read(staged) == before else { throw ProxyFailure.changed }
-                    try swap()
-                }
-                try await recoverPrevious(route: route, before: before)
+                try await recoverPrevious(route: route, job: job)
             }
             throw error
         }
@@ -531,16 +840,20 @@ struct RelaunchConcertino {
         return true
     }
 
-    static func recoverPrevious(route: Route, before: Package) async throws {
+    static func recoverPrevious(route: Route, job: Installation) async throws {
+        let before = job.before
         // A worker finishing an in-flight service request can outlive the GUI.
         // The temporary listener stays available throughout the wait.
         try await waitForHealth(running: { apps().isEmpty }, timeout: .seconds(40)) {
             guard try runtimeReleased(in: files, library: route.library) else { throw ProxyFailure.start }
         }
-        guard apps().isEmpty, try Package.read(installed) == before, try files.load() == route.library,
+        guard apps().isEmpty, try files.load() == route.library,
               try !fm.contentsOfDirectory(atPath: files.root.path).contains(where: { $0.hasPrefix("tun-") }),
               ProxyBackground.listenerOwner(route.relay.port) == getpid() else { throw ProxyFailure.changed }
+        try requireCleanState()
         try route.confirm(route.relay.port)
+        if job.state == .swapped { try job.exchange() }
+        try job.verify()
         try route.receipt()
         // Pre-72 clients reject a relay without login resumption. As with
         // pre-47 clients, hold the exit receipt only while the old core boots.
@@ -550,7 +863,7 @@ struct RelaunchConcertino {
             else { throw ProxyFailure.changed }
         }
         defer { if legacy { try? route.receipt() } }
-        let app = try await Launch().open(installed, relay: route.relay)
+        let app = try await Launch().open(job.installed, relay: route.relay)
         if legacy {
             for _ in 0..<250 {
                 if fm.fileExists(atPath: files.config.path) || app.isTerminated { break }
@@ -558,18 +871,37 @@ struct RelaunchConcertino {
             }
             try route.receipt()
         }
+        try await confirmLaunch(app, job: job, package: before)
         try await waitUntilServing(app, library: route.library)
-        guard apps().map(\.processIdentifier) == [app.processIdentifier],
-              try Package.read(installed) == before, try files.load() == route.library
-        else { throw ProxyFailure.changed }
+        try job.verify()
+        guard try files.load() == route.library else { throw ProxyFailure.changed }
+        _ = try owner(of: job.installed, package: before, pid: app.processIdentifier)
         try await route.returnService(to: app)
+        try job.confirm()
         print("Prior build reopened on its original ports.")
     }
 
-    /// A user who has stopped Concertino's core can update without first
-    /// turning on the proxy. Never take this path for an active listener.
-    static func replaceIdle(old: NSRunningApplication, before: Package, next: Package,
-                            library: ProxyLibrary) async throws {
+    static func requireCleanState(in store: MihomoFiles = .shared) throws {
+        let names = try fm.contentsOfDirectory(atPath: store.root.path)
+        guard !names.contains(store.pending.lastPathComponent), !names.contains(store.resume.lastPathComponent),
+              !names.contains(where: { $0.hasPrefix("tun-") }) else { throw ProxyFailure.changed }
+    }
+
+    /// A never-configured user has no port or system route to hand over.
+    /// Still reject any evidence of an active or interrupted managed runtime.
+    static func unconfigured(_ library: ProxyLibrary, in store: MihomoFiles) throws -> Bool {
+        guard library.current == nil else { return false }
+        try requireCleanState(in: store)
+        guard library.profiles.isEmpty, library.currentID == nil, library.additionalPort == nil,
+              library.resumeService == nil, try SystemProxy.receipt(store) == nil,
+              try runtimeReleased(in: store, library: library, portFree: { _ in true }) else { throw ProxyFailure.changed }
+        return true
+    }
+
+    private static func checkIdle(_ library: ProxyLibrary) throws {
+        try requireCleanState()
+        guard try files.load() == library, try SystemProxy.receipt(files) == nil else { throw ProxyFailure.changed }
+        if try unconfigured(library, in: files) { return }
         let local = LocalProxyHandoff()
         guard try runtimeReleased(in: files, library: library),
               !local.listening(library.port),
@@ -578,58 +910,56 @@ struct RelaunchConcertino {
               let service = SystemProxy.primary() else { throw ProxyFailure.changed }
         let saved = try local.read(service.id)
         let live = LocalProxyHandoff.Snapshot(name: "", settings: settings)
-        for kind in SystemProxy.protocols {
-            for snapshot in [saved, live] {
-                if let p = snapshot.port(kind), p == library.port || p == library.additionalPort {
-                    throw ProxyFailure.changed
-                }
-            }
+        for snapshot in [saved, live] {
+            guard !snapshot.references(library.port),
+                  library.additionalPort.map({ !snapshot.references($0) }) ?? true else { throw ProxyFailure.changed }
         }
-        guard try Package.read(installed) == before, try Package.read(staged) == next,
-              try files.load() == library, try SystemProxy.receipt(files) == nil,
-              try runtimeReleased(in: files, library: library) else { throw ProxyFailure.changed }
-        try await quit(old, handback: UpdateRelay.Handback())
-        var exchanged = false
+    }
+
+    /// The injectable operations also exercise rollback without opening an
+    /// application, inspecting live processes or touching network settings.
+    static func installIdle(_ job: Installation, isolated: () async throws -> Void,
+                            start: (Package) async throws -> Void, safeToRecover: () -> Bool) async throws {
         do {
-            try swap()
-            exchanged = true
-            _ = try await Launch().open(installed)
+            try await isolated()
+            try job.exchange()
+            try await start(job.next)
+            try job.confirm()
         } catch {
-            if apps().isEmpty {
-                if exchanged { try swap() }
-                _ = try await Launch().open(installed)
-            }
+            guard safeToRecover() else { throw error }
+            try await isolated()
+            if job.state == .swapped { try job.exchange() }
+            try job.verify()
+            try await start(job.before)
+            try job.confirm()
             throw error
         }
     }
 
-    static func run(install: Bool) async throws {
+    static func replaceIdle(old: NSRunningApplication, job: Installation, library: ProxyLibrary) async throws {
+        try checkIdle(library)
+        try checkOriginal(old, job: job)
+        try await quit(old, handback: UpdateRelay.Handback())
+        let launch = Launch()
+        try await installIdle(job, isolated: {
+            try await waitForRemoval(of: launch.result?.processIdentifier ?? old.processIdentifier) {
+                apps().map(\.processIdentifier)
+            }
+            try checkIdle(library)
+        }, start: { package in
+            let attempt = package == job.next ? launch : Launch()
+            let app = try await attempt.open(job.installed)
+            try await confirmLaunch(app, job: job, package: package)
+        }, safeToRecover: { launch.canRecover })
+    }
+
+    static func run(_ job: Installation, old: NSRunningApplication, install: Bool) async throws {
+        try checkOriginal(old, job: job)
         let local = LocalProxyHandoff()
-        let before = try Package.read(installed), next = try Package.read(staged)
-        var source = stat(), destination = stat()
-        guard stat(staged.path, &source) == 0, stat(installed.path, &destination) == 0,
-              source.st_dev == destination.st_dev, source.st_ino != destination.st_ino
-        else { throw ProxyFailure.save }
-        // A console build must not silently replace an Apple-signed app with
-        // an ad hoc build. Menu installs always require a matching team.
-        guard (before.team == nil && requestingPID == nil) ||
-              (before.team != nil && before.team == next.team) else { throw ProxyFailure.invalid }
-        try files.prepare()
         let library = try files.load()
-        let flag = files.root.appendingPathComponent("relaunch.lock")
-        let fd = open(flag.path, O_WRONLY | O_CLOEXEC | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0o600)
-        guard fd >= 0 else { throw ProxyFailure.save }
-        defer { close(fd) }
-        guard flock(fd, LOCK_EX | LOCK_NB) == 0, ProxyBackground.consoleUser, next.build > before.build,
-              !next.version.lexicographicallyPrecedes(before.version),
-              try next.info == Data(contentsOf: root.appendingPathComponent("Resources/Info.plist")),
-              !fm.fileExists(atPath: files.pending.path), !fm.fileExists(atPath: files.resume.path),
-              try !fm.contentsOfDirectory(atPath: files.root.path).contains(where: { $0.hasPrefix("tun-") }),
-              let old = apps().first, apps().count == 1, old.bundleURL?.standardizedFileURL == installed.standardizedFileURL,
-              requestingPID == nil || old.processIdentifier == requestingPID,
-              old.isFinishedLaunching else { throw ProxyFailure.changed }
-        if requestingPID != nil, try SystemProxy.receipt(files) == nil {
-            try await replaceIdle(old: old, before: before, next: next, library: library)
+        let before = job.before, next = job.next
+        if job.origin != .console, try SystemProxy.receipt(files) == nil {
+            try await replaceIdle(old: old, job: job, library: library)
             return
         }
         guard let service = SystemProxy.primary(), let record = try SystemProxy.receipt(files),
@@ -673,7 +1003,7 @@ struct RelaunchConcertino {
             if install {
                 // The first write is made only after both listeners have passed.
                 attempted = true
-                try await replace(old: old, before: before, next: next, route: route)
+                try await replace(old: old, job: job, route: route)
             }
         } catch {
             if attempted && route.referenced {
@@ -688,11 +1018,11 @@ struct RelaunchConcertino {
                     if try route.protectExitReceipt(in: files, verifyOwner: {
                         try route.confirm(library.port)
                         guard let app = apps().first, apps().count == 1,
-                              app.bundleURL?.standardizedFileURL == installed.standardizedFileURL,
+                              app.bundleURL?.standardizedFileURL.path == job.installed.standardizedFileURL.path,
                               app.isFinishedLaunching, !app.isTerminated,
                               ProxyBackground.listenerOwner(port) == relay.owner,
                               ProxyBackground.listenerOwner(library.port) == app.processIdentifier,
-                              [before, next].contains(try Package.read(installed))
+                              [before, next].contains(try Package.read(job.installed, publicDestination: job.origin == .release))
                         else { throw ProxyFailure.changed }
                     }) {
                         print("Restored the original exit record. No system proxy settings changed.")

@@ -4,6 +4,9 @@ import Foundation
 #endif
 
 func checkUpdates() async throws {
+    try await SessionNavigationChecks.checkDailyUpdates()
+    try checkUpdateSignature()
+    try await checkPublicInstaller()
     try expect(AppUpdate.validCommit(String(repeating: "a", count: 40)) &&
                !AppUpdate.validCommit("alpha") && !AppUpdate.validCommit(String(repeating: "-", count: 40)),
                "Only a pinned commit can start an installation")

@@ -210,9 +210,11 @@ The root Swift package builds the macOS app and the `ConcertinoCore` library. Ru
 
 `main` holds the latest release. Development happens on `alpha`. The release tag points to the source used to build the DMG. **About** and **What’s New** show the release version. The notes are available offline.
 
-Choose **Concertino → Check for Updates**. All installations check the [latest release](https://github.com/YuzYoi/Concertino/releases/latest) on GitHub. Mihomo has a separate update check in **Settings → Network**.
+Concertino checks the [latest release](https://github.com/YuzYoi/Concertino/releases/latest) once a day while it’s running. A purple download button in the sidebar means an update is available. Turn off daily checks in **Settings → General** or check anytime from **Concertino → Check for Updates**.
 
-In the signed local checkout, **Update and restart** builds the exact commit you checked in a temporary directory. It requires the command line build tools and the installed app’s Apple Development identity. It leaves your working files and Git branches untouched. With the system proxy on, enable automatic core startup. The update preserves your proxy for this session without changing whether it resumes at login. Turn off TUN before installing. The menu uses the same verified handoff as `make update-local`. With the core stopped and no active proxy to transfer, it can restart without changing network settings.
+Choose **Install and Restart** to download the update. Concertino verifies the release signature before replacing the app and can restore the previous copy if startup fails. If you see **View release**, drag the latest copy to Applications. Check Mihomo separately in **Settings → Network**.
+
+In the signed local checkout, **Install and Restart** builds the exact commit you checked in a temporary directory. It requires the command line build tools and the installed app’s Apple Development identity. It leaves your working files and Git branches untouched. With the system proxy on, enable automatic core startup. The update preserves your proxy for this session without changing whether it resumes at login. Turn off TUN before installing. The menu uses the same verified handoff as `make update-local`. With the core stopped and no active proxy to transfer, it can restart without changing network settings.
 
 For local builds, set the optional environment variable `CONCERTINO_SIGN_IDENTITY` to an existing Apple code signing identity to keep a consistent identity across builds. Without a certificate, development builds use ad hoc signatures and macOS may request file access again after an update.
 

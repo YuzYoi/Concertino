@@ -37,7 +37,7 @@ struct AppRelease {
     }
 }
 
-/// A user-initiated check of the public release. No GitHub account or background agent.
+/// Release metadata shared by manual and scheduled checks.
 enum ReleaseCheck: Equatable {
     case available(version: String)
     case current, noPublicRelease, rateLimited, failed

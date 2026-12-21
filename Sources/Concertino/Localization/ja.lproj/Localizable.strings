@@ -22,6 +22,7 @@
 "Done" = "完了";
 "Quit" = "終了";
 "Quit Concertino" = "Concertino を終了";
+"Quit Concertino?" = "Concertino を終了しますか？";
 "Refresh" = "更新";
 "Edit" = "編集";
 "Cut" = "カット";
@@ -488,6 +489,8 @@
 "What’s New" = "アップデート履歴";
 "Open Source Licenses" = "オープンソースライセンス";
 "Check for Updates" = "アップデートを確認";
+"Check for updates daily" = "アップデートを毎日確認";
+"Check Now" = "今すぐ確認";
 "Checking…" = "確認中…";
 "View release" = "リリースを表示";
 "GitHub rate limit reached. Try again later." = "GitHub の制限に達しました。しばらくしてからお試しください。";
@@ -978,8 +981,8 @@
 "Version %@ is available" = "バージョン %@ が利用できます";
 "You have a newer build than the latest release." = "最新リリースより新しいビルドを使用しています。";
 "An update is available" = "アップデートがあります";
-"WhatsNew.ReleaseCheck.title" = "アップデートを確認";
-"WhatsNew.ReleaseCheck.detail" = "Concertino メニューの「アップデートを確認」から、GitHub にサインインせずに最新の正式版を確認できます。";
+"WhatsNew.ReleaseCheck.title" = "アップデートを毎日確認";
+"WhatsNew.ReleaseCheck.detail" = "新しいバージョンがあるとサイドバーのダウンロードボタンが紫色になります。毎日の確認は「設定」→「一般」でオフにできます。";
 "Update paused" = "アップデートを一時停止しました";
 "Turn off TUN before updating. Your system proxy can stay on." = "更新前に TUN をオフにしてください。システムプロキシはオンのままでかまいません。";
 "Wait for the network operation to finish." = "ネットワーク操作が終わるまでお待ちください。";
@@ -1100,3 +1103,10 @@
 
 "Project memory is busy. Try saving again." = "プロジェクトメモを更新中です。もう一度保存してください。";
 "This note changed elsewhere. Your edits are a new private draft." = "このメモは別の場所で変更されました。編集中の内容は新しい非公開の下書きとして残しています。";
+"WhatsNew.InstallRelease.title" = "インストールして再起動";
+"WhatsNew.InstallRelease.detail" = "インストールを選ぶとダウンロードが始まります。再起動前に新版を検証し、復旧用に以前のバージョンを保持します。";
+"WhatsNew.ConfirmQuit.title" = "終了前の確認";
+"WhatsNew.ConfirmQuit.detail" = "メインウインドウでは終了前に確認します。メニューバーのパネルからはすぐに終了できます。";
+"Install and Restart" = "インストールして再起動";
+"Concertino will download and verify the update before restarting." = "アップデートをダウンロードして検証したあと、Concertino を再起動します。";
+"Install the latest release in Applications." = "最新版を「アプリケーション」にインストールしてください。";

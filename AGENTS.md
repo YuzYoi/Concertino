@@ -39,12 +39,20 @@ Check what would become visible before changing repository visibility.
   Omit changelogs and build numbers. Keep the DMG and source in sync with
   `main`. Track development builds locally and in the Git history.
 - Always keep What’s New and Check for Updates in the application menu.
-  Use bundled notes. On explicit request, every installation checks the
-  latest published GitHub release anonymously. Keep the development branch
-  out of in-app updates. Check the numeric build even when tags match.
+  Use bundled notes. Check the latest published GitHub release anonymously
+  once per day by default. Keep manual checks available when disabled.
+  Download only after explicit install confirmation. Keep the development
+  branch out of in-app updates. Check the numeric build even when tags match.
   Never downgrade. Install only the requested commit after verification.
   Keep an existing Apple signing team across local builds. Never pass a
   personal signing identity to CI or store credentials in this repo.
   Enable `ConcertinoPublicUpdates` only after the repository is public
   and the version increases beyond `0.1.0`.
   Mihomo's verified core updates remain independent.
+- For each authorized release, sign the verified image and its exact source
+  revision with the offline tool built from Scripts/SignUpdate.swift and
+  Sources/Concertino/UpdateSignature.swift. Reuse the signing key in the
+  local login keychain. Verify the signature against the bundled public key.
+  Put the signature on the final line of the annotated release tag as
+  `Concertino-Update-Signature: <base64>`. Test anonymous downloads,
+  staging, proxy continuity and recovery before announcing an update.

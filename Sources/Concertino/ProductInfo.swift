@@ -152,9 +152,11 @@ private struct UpdateDialog: View {
     private var result: AppUpdate? { store.installation ?? check }
     private var busy: Bool { result == nil || result?.status == .preparing }
     private var offer: Bool { result?.status == .available }
-    private var local: Bool { offer && result?.commit != nil && AppUpdate.supportsLocalInstall }
+    private var canInstall: Bool {
+        offer && result?.commit != nil && (AppUpdate.supportsLocalInstall || PublicInstaller.supported)
+    }
     private var blocked: String? {
-        guard offer, local else { return nil }
+        guard canInstall else { return nil }
         if network.tunEnabled { return "Turn off TUN before updating. Your system proxy can stay on." }
         if network.locked || network.preparingUpdate || network.refreshingUsage != nil {
             return "Wait for the network operation to finish."
@@ -203,7 +205,7 @@ private struct UpdateDialog: View {
         .task {
             guard store.installation == nil else { return }
             check = nil
-            let value = await AppUpdate.check()
+            let value = await store.checkForUpdates()
             if !Task.isCancelled { check = value }
         }
     }
@@ -226,7 +228,10 @@ private struct UpdateDialog: View {
         if let blocked { return blocked }
         switch result?.status {
         case .preparing: return "You can close this window. Concertino will restart after verification."
-        case .available: return local ? "Build this version locally and verify the proxy before restarting." : nil
+        case .available:
+            if AppUpdate.supportsLocalInstall { return "Build this version locally and verify the proxy before restarting." }
+            return canInstall ? "Concertino will download and verify the update before restarting."
+                              : "Install the latest release in Applications."
         case .rateLimited: return "GitHub rate limit reached. Try again later."
         case .changed: return "The selected build changed. Check again before installing."
         case .signing: return "Check the Apple Development signing identity in Keychain Access."
@@ -238,7 +243,7 @@ private struct UpdateDialog: View {
     }
 
     private var button: String {
-        if offer && blocked == nil { return local ? "Update and restart" : "View release" }
+        if offer && blocked == nil { return canInstall ? "Install and Restart" : "View release" }
         switch result?.status {
         case .failed, .changed, .stopped, .buildFailed, .signing: return "Retry"
         default: return "OK"
@@ -248,7 +253,7 @@ private struct UpdateDialog: View {
     private func performAction() {
         guard let result else { return }
         if offer && blocked == nil {
-            if local { store.installUpdate(result) }
+            if canInstall { store.installUpdate(result) }
             else { openURL(ReleaseCheck.page) }
         } else if button == "Retry" {
             store.openProductPage(.updates)
