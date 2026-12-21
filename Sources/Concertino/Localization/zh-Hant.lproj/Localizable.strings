@@ -41,7 +41,7 @@
 "Hide sidebar" = "收合側邊欄";
 "Show sidebar" = "展開側邊欄";
 "Back" = "返回";
-"Search all projects and sessions" = "搜尋所有專案和對話";
+"Search project names, paths, session titles or IDs" = "搜尋專案名稱、路徑、對話標題或 ID";
 "Clear search" = "清除搜尋";
 "No matching results" = "沒有符合的結果";
 "Reading local records…" = "正在讀取本機紀錄…";
@@ -935,6 +935,10 @@
 "WhatsNew.OptionalProxy.detail" = "不使用「網路」時，可以在「設定」的「佈局」中隱藏。下載 Mihomo 前會先請你確認，驗證通過後才會安裝。";
 "WhatsNew.ManualProxyUpdates.title" = "更新時保留系統代理";
 "WhatsNew.ManualProxyUpdates.detail" = "手動開啟的系統代理也能在更新時繼續使用。重新啟動前會先驗證臨時代理，保留原來的啟動設定。";
+"WhatsNew.FocusSearch.title" = "聚焦搜尋";
+"WhatsNew.FocusSearch.detail" = "點按放大鏡，選擇「聚焦搜尋」，就能在本機對話記錄中尋找內文、檔名或路徑。點選結果即可回到原文。";
+"WhatsNew.TitleFilter.title" = "輸入即篩選標題";
+"WhatsNew.TitleFilter.detail" = "在側邊欄輸入就能篩選專案和對話。放大鏡和箭頭共用與搜尋欄弧度一致的膠囊形底色。";
 "WhatsNew.SidebarSearch.title" = "從側邊欄搜尋";
 "WhatsNew.SidebarSearch.detail" = "點選搜尋欄裡的放大鏡，選擇「搜尋標題」或「跨對話搜尋」。收合側邊欄後，點選放大鏡即可直接跨對話搜尋。";
 "WhatsNew.SteadyHandoff.title" = "安排交接時視窗不再跳動";
@@ -1004,8 +1008,7 @@
 "WhatsNew.MenuRefresh.title" = "重新整理圖示置中";
 "WhatsNew.MenuRefresh.detail" = "主視窗右上角與選單列面板的重新整理箭頭稍微上移，對齊各自的圓形背景。";
 
-"Search messages" = "搜尋訊息";
-"Search conversations" = "跨對話搜尋";
+"Search chat history" = "聚焦搜尋";
 "Search titles" = "搜尋標題";
 "The original message changed or is no longer available." = "原訊息已變更或無法讀取。";
 "Author" = "發言者";
@@ -1014,7 +1017,7 @@
 "All authors" = "所有發言者";
 "Date" = "日期";
 "All time" = "所有時間";
-"Words, filenames or paths" = "關鍵字、檔名或路徑";
+"Search chat text, filenames or paths" = "搜尋對話內容、檔名或路徑";
 "Search local questions and replies across enabled sources." = "搜尋已啟用資料來源中的本機提問與回覆。";
 "Use up to 256 characters." = "最多輸入 256 個字元。";
 "%@ matches · %@ sessions searched" = "找到 %@ 則訊息 · 已搜尋 %@ 個對話";

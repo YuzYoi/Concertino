@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Concertino — Codex and Antigravity on your Mac</title>
+  <meta name="description" content="A native Swift workspace for Codex and Antigravity. Search local conversations, hand off work, and check quotas from the macOS menu bar.">
+  <link rel="canonical" href="https://idealstarry.github.io/Concertino/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Concertino — Two agents, one workspace">
+  <meta property="og:description" content="Bring Codex and Antigravity together on your Mac. Find messages, connect projects and check quotas.">
+  <meta property="og:image" content="https://idealstarry.github.io/Concertino/assets/overview.webp">
+  <meta property="og:url" content="https://idealstarry.github.io/Concertino/">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="assets/concertino.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="tour.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v13M6.5 11l5.5 5.5 5.5-5.5M4 17v3h16v-3"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6.5-6.5L20 12l-6.5 6.5"/></symbol>
+    <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="cross" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></symbol>
+    <symbol id="magnifier" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="switch" viewBox="0 0 24 24"><path d="M4 7h16l-4-4M20 17H4l4 4"/></symbol>
+    <symbol id="gauge" viewBox="0 0 24 24"><path d="M3 20v-6m6 6V4m6 16V9m6 11V6"/></symbol>
+    <symbol id="copy-icon" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M5 16H4a1 1 0 0 1-1-1V5a2 2 0 0 1 2-2h10a1 1 0 0 1 1 1v1"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M4 12h16m-8-8v16"/></symbol>
+  </svg>
+  <a class="skip" href="#main" data-zh="跳到正文">Skip to content</a>
+  <header class="wrap masthead">
+    <a href="./" class="brand" aria-label="Concertino"><img src="assets/score.png" width="34" height="34" alt="">Concertino</a>
+    <nav aria-label="Main" data-zh-label="主导航">
+      <a href="#product" data-zh="产品">Product</a>
+      <a href="#demo" data-zh="在线体验" hidden>Try it</a>
+      <a href="#faq" data-zh="常见问题">FAQ</a>
+    </nav>
+    <div class="utilities">
+      <a class="language" href="?lang=zh" lang="zh-Hans" hreflang="zh-Hans">中文</a>
+      <a class="repo" href="https://github.com/idealstarry/Concertino">GitHub <svg><use href="#external"/></svg></a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="wrap intro" aria-labelledby="headline">
+      <div>
+        <h1 id="headline" data-zh="两位助手，一个工作台。">Two agents, one workspace.</h1>
+        <p data-zh="在 Mac 上串起 Codex 和 Antigravity 的对话，接着上次的工作。用 Swift 原生构建，直接在菜单栏查看剩余额度。">Pick up work across Codex and Antigravity. Search both histories, hand off tasks and check your limits in a native Swift app for macOS.</p>
+      </div>
+      <div class="get">
+        <a class="pill primary" href="https://github.com/idealstarry/Concertino/releases/download/0.1.0/Concertino-0.1.0-arm64.dmg"><span data-zh="下载 Mac 版">Download for Mac</span><svg><use href="#download"/></svg></a>
+        <a class="platform" href="#install" data-zh="macOS 14 及以上 · Apple 芯片">macOS 14+ · Apple silicon</a>
+      </div>
+    </section>
+
+    <figure id="product" class="wrap gallery">
+      <div class="picture">
+        <img id="shot" src="assets/overview.webp" fetchpriority="high" alt="Concertino Overview with Codex and Antigravity usage, projects and handoffs on a Mac desktop" width="2560" height="1664">
+        <button id="expand-shot" class="expand" aria-label="Enlarge screenshot" data-zh-label="放大截图" aria-haspopup="dialog" hidden><svg><use href="#expand"/></svg></button>
+      </div>
+      <figcaption>
+        <div class="scenes" role="group" aria-label="Screenshots" data-zh-label="窗口截图" hidden>
+          <button data-scene="overview" aria-pressed="true" data-zh="总览">Overview</button>
+          <button data-scene="project" aria-pressed="false" data-zh="项目">Projects</button>
+          <button data-scene="search" aria-pressed="false" data-zh="聚焦搜索">Search</button>
+          <button data-scene="insights" aria-pressed="false" data-zh="洞察">Insights</button>
+        </div>
+        <span id="caption" aria-live="polite" data-zh="同时查看两位助手的额度和最近的项目。">Both agents’ quotas and your recent projects at a glance.</span>
+      </figcaption>
+    </figure>
+    <dialog id="viewer" aria-labelledby="viewer-title">
+      <div class="view-controls">
+        <p id="viewer-title" aria-live="polite"></p>
+        <button aria-label="Actual pixels" data-zh-label="原始尺寸" id="zoom" aria-pressed="false">1:1</button>
+        <button aria-label="Previous screenshot" data-zh-label="上一张" id="prev"><svg class="back"><use href="#arrow"/></svg></button>
+        <button aria-label="Next screenshot" data-zh-label="下一张" id="next"><svg><use href="#arrow"/></svg></button>
+        <button aria-label="Close" data-zh-label="关闭" id="close" autofocus><svg><use href="#cross"/></svg></button>
+      </div>
+      <div class="viewport" tabindex="0"><img width="2560" height="1664" alt=""></div>
+    </dialog>
+
+    <section class="wrap demo" id="demo" aria-labelledby="demo-title" hidden>
+      <div class="stories">
+        <h2 id="demo-title" data-zh="接着上次的工作。">Pick up the thread.</h2>
+        <p data-zh="试试这个示例项目。Atlas 是一款徒步应用，你正在为它开发离线地图。">Try a sample project. You’re adding offline maps to Atlas, a hiking app.</p>
+        <div class="steps" role="group" aria-label="Interactive examples" data-zh-label="交互示例">
+          <button data-example="search" aria-pressed="true"><svg><use href="#magnifier"/></svg><span data-zh="找回一条消息">Find a message</span><svg><use href="#arrow"/></svg></button>
+          <button data-example="handoff" aria-pressed="false"><svg><use href="#switch"/></svg><span data-zh="安排接力">Plan a handoff</span><svg><use href="#arrow"/></svg></button>
+          <button data-example="quota" aria-pressed="false"><svg><use href="#gauge"/></svg><span data-zh="查看剩余额度">Check your limits</span><svg><use href="#arrow"/></svg></button>
+        </div>
+      </div>
+      <div class="stage">
+        <section class="sheet" id="search-panel" aria-labelledby="search-title">
+          <h3 id="search-title" data-zh="聚焦搜索">Search chat history</h3>
+          <div class="field">
+            <svg><use href="#magnifier"/></svg>
+            <input id="query" type="search" autocomplete="off" value="offline" aria-label="Search example conversations" data-zh-label="搜索示例对话" maxlength="100" spellcheck="false">
+          </div>
+          <div class="filters" role="group" aria-label="Filter messages" data-zh-label="筛选消息">
+            <button data-agent="all" aria-pressed="true" data-zh="全部">All</button>
+            <button data-agent="Codex" aria-pressed="false">Codex</button>
+            <button data-agent="Antigravity" aria-pressed="false">Antigravity</button>
+          </div>
+          <p id="count" role="status"></p>
+          <div class="results" id="results"></div>
+        </section>
+        <section class="sheet" id="message-panel" aria-labelledby="message-title" hidden>
+          <button id="return" class="subtle"><svg class="back"><use href="#arrow"/></svg><span data-zh="搜索结果">Search results</span></button>
+          <h3 id="message-title"></h3>
+          <div id="excerpt"></div>
+          <button id="pass" class="pill primary"><span data-zh="安排接力">Plan a handoff</span><svg><use href="#arrow"/></svg></button>
+        </section>
+        <section class="sheet" id="handoff-panel" aria-labelledby="handoff-title" hidden>
+          <h3 id="handoff-title" data-zh="安排接力">Plan a handoff</h3>
+          <p class="source" id="source"></p>
+          <div class="segmented" role="group" aria-label="Task" data-zh-label="任务">
+            <button data-task="continue" aria-pressed="false" data-zh="继续工作">Continue</button>
+            <button data-task="review" aria-pressed="true" data-zh="独立复核">Review</button>
+            <button data-task="investigate" aria-pressed="false" data-zh="调查">Investigate</button>
+          </div>
+          <label class="task-label" for="task" data-zh="任务">Task</label>
+          <input id="task" maxlength="160" type="text" autocomplete="off">
+          <h4 data-zh="草稿预览">Draft preview</h4>
+          <div id="draft" tabindex="0"></div>
+          <div class="copy-line">
+            <span id="feedback" role="status" data-zh="仅供预览，不会发送。">Preview only. Nothing is sent.</span>
+            <button class="pill" id="copy"><svg><use href="#copy-icon"/></svg><span data-zh="复制草稿">Copy draft</span></button>
+          </div>
+        </section>
+        <section class="sheet" id="quota-panel" aria-labelledby="quota-title" hidden>
+          <h3 id="quota-title" data-zh="菜单栏用量">Menu bar usage</h3>
+          <p class="source" data-zh="百分比表示剩余额度，右侧是距离重置的时间。选择助手查看本地 token 用量。">See quota left and time to reset. Choose an agent to see local token usage.</p>
+          <div id="agents"></div>
+          <div id="usage" aria-live="polite"></div>
+        </section>
+        <div class="demo-foot"><span data-zh="示例数据 · 仅在浏览器内运行">Sample data · Runs in your browser</span><button id="reset" data-zh="重置示例">Reset demo</button></div>
+      </div>
+    </section>
+
+    <div class="wrap features">
+      <article>
+        <h2 data-zh="记住当时的决定。">Keep the decision.</h2>
+        <p data-zh="把一次讨论中的决定、解决办法或下一步存进项目记忆。每条笔记都能回到原文，交给另一位助手时由你选择带上哪些。">Save a decision, a fix or a next step from a message. Each project note links back to the original conversation. Choose which notes travel with a handoff.</p>
+      </article>
+      <article>
+        <h2 data-zh="从周报回到原文。">Trace the week’s work.</h2>
+        <p data-zh="按项目回顾已完成的工作。点开一条成果，查看最初的提问、回复和独立复核，也可以关联你确认过的 Git 提交。">Review completed work by project. Follow an outcome back to the question, reply or independent review. Link a Git commit after checking its changes.</p>
+      </article>
+      <article>
+        <h2 data-zh="用量分开看。">See where tokens went.</h2>
+        <p data-zh="按项目、会话或模型查看本地记录的 token。菜单栏显示账号剩余额度，洞察单独统计你选择记录的应用使用时间。">Explore locally recorded tokens by project, session or model. The menu bar shows account quotas. Insights tracks foreground time for the apps you choose.</p>
+      </article>
+    </div>
+
+    <section class="wrap faq" id="faq" aria-labelledby="faq-title">
+      <h2 id="faq-title" data-zh="常见问题">Before you install</h2>
+      <div>
+        <details id="install" open>
+          <summary><span data-zh="支持哪些 Mac？">Which Macs are supported?</span><svg><use href="#plus"/></svg></summary>
+          <p data-zh="下载包适用于运行 macOS 14 或更高版本的 Apple 芯片 Mac。把 Concertino 拖到「应用程序」，打开后点菜单栏里的音符。应用使用 Swift、SwiftUI 和 AppKit 原生开发。">The download is for Apple silicon Macs running macOS 14 or later. Drag Concertino into Applications, open it and click the music notes in your menu bar. The app is built with Swift, SwiftUI and AppKit.</p>
+          <p><span data-zh="v0.1.0 使用临时签名，未经 Apple 公证。下载校验值见">The v0.1.0 app is ad hoc signed and has not been notarized by Apple. Check the SHA-256 digest on the</span> <a href="https://github.com/idealstarry/Concertino/releases/tag/0.1.0" data-zh="发布页">release page</a><span data-zh="。">.</span></p>
+        </details>
+        <details>
+          <summary><span data-zh="需要同时使用两位助手吗？">Do I need both agents?</span><svg><use href="#plus"/></svg></summary>
+          <p data-zh="只用一个也可以。在「设置 → 数据来源」中选择要读取的本地记录。跨助手接力需要两边打开同一个项目，并配置 Concertino MCP。">Either one works on its own. Choose local sources in Settings → Data sources. For handoffs, open the same project in both clients and set up Concertino MCP.</p>
+        </details>
+        <details>
+          <summary><span data-zh="哪些数据保存在本机？">What stays on my Mac?</span><svg><use href="#plus"/></svg></summary>
+          <p data-zh="会话搜索在本机进行，项目笔记也保存在本机。应用使用时间默认不记录。实时额度查询、确认发送的接力请求和网络检测需要连接对应服务。">Conversation search runs locally and project notes stay on your Mac. App time tracking is off by default. Live quota checks, approved handoffs and network checks contact the relevant services.</p>
+        </details>
+        <details>
+          <summary><span data-zh="必须安装 Mihomo 吗？">Is Mihomo required?</span><svg><use href="#plus"/></svg></summary>
+          <p data-zh="不需要。「网络」默认可见，可在「设置 → 布局」中隐藏。使用代理时可单独下载 Mihomo，Concertino 会验证安装包和可执行文件。">No. Network is visible by default and can be hidden in Settings → Layout. If you want proxy controls, download Mihomo separately. Concertino verifies the archive and executable.</p>
+        </details>
+        <details>
+          <summary><span data-zh="如何更新？">How do I update?</span><svg><use href="#plus"/></svg></summary>
+          <p><span data-zh="请从 GitHub 获取">Download the</span> <a href="https://github.com/idealstarry/Concertino/releases/latest" data-zh="最新版本">latest release</a><span data-zh="。v0.1.0 应用内的更新检查需要已登录的 GitHub CLI 和系统 Python 3。"> from GitHub. In v0.1.0, in-app update checks require a signed-in GitHub CLI and the system Python 3.</span></p>
+        </details>
+      </div>
+    </section>
+
+    <section class="wrap coda" aria-label="Download Concertino" data-zh-label="下载 Concertino">
+      <img width="92" height="92" src="assets/concertino.png" alt="">
+      <h2 data-zh="在 Mac 上打开 Concertino。">Get Concertino for Mac.</h2>
+      <a href="https://github.com/idealstarry/Concertino/releases/download/0.1.0/Concertino-0.1.0-arm64.dmg" class="pill primary"><span data-zh="下载 Mac 版">Download for Mac</span><svg><use href="#download"/></svg></a>
+    </section>
+  </main>
+  <footer class="wrap">
+    <span>Concertino © 2026 idealstarry</span>
+    <a href="https://github.com/idealstarry/Concertino#readme" data-zh="使用说明">Guide</a>
+    <a href="https://github.com/idealstarry/Concertino/blob/main/LICENSE">GPL-3.0</a>
+    <a href="https://github.com/idealstarry/Concertino/blob/main/NOTICE" data-zh="第三方声明">Notices</a>
+    <a href="https://github.com/idealstarry/Concertino/issues" data-zh="反馈问题">Issues</a>
+  </footer>
+</body>
+</html>

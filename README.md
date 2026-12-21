@@ -1,21 +1,73 @@
-# Concertino
+<p align="center">
+  <img src="docs/assets/concertino.png" width="100" height="100" alt="">
+</p>
 
-Concertino is an AI workspace manager for macOS. From the menu bar, you can pick up past work, coordinate agents, track AI usage and app activity, and manage network connections.
+<h1 align="center">Concertino</h1>
 
-## On a new Mac
+<p align="center">
+  <b>One Mac workspace for Codex and Antigravity.</b><br>
+  Find a conversation or hand off a task. Check your limits from the menu bar.<br>
+  Built natively in Swift with SwiftUI and AppKit.
+</p>
 
-The DMG is for Apple silicon Macs running macOS 14 or later. Copy Concertino to Applications. The current private build uses an ad hoc signature and has not been notarized.
+<p align="center">
+  <a href="https://github.com/idealstarry/Concertino/releases/download/0.1.0/Concertino-0.1.0-arm64.dmg"><b>Download for Mac</b></a> &nbsp;·&nbsp;
+  <a href="https://idealstarry.github.io/Concertino/">Website</a> &nbsp;·&nbsp;
+  <a href="https://idealstarry.github.io/Concertino/#demo">Try the demo</a> &nbsp;·&nbsp;
+  <a href="https://idealstarry.github.io/Concertino/?lang=zh">中文</a>
+</p>
 
-Concertino reads the current macOS user's local history. Open **Settings → Data sources** to choose which agents to scan.
+<p align="center">macOS 14+ &nbsp;·&nbsp; Apple silicon &nbsp;·&nbsp; GPL-3.0-only</p>
+
+[![Concertino showing both agents’ quotas, handoffs, projects and token activity on a Mac desktop](docs/assets/overview.webp)](https://idealstarry.github.io/Concertino/)
+
+## Pick up where you left off
+
+You asked Codex to save a trail map offline. Antigravity checked what happens if the download stops. A week later, all you remember is “offline.”
+
+- **Search both histories.** Type to filter titles, or choose **Search chat history** from the magnifying glass menu. Find a phrase or file path and jump to the original message.
+- **Keep the decision.** Save the answer, a fix or the next step in project memory. Each note links back to the conversation that explains it.
+- **Hand off the work.** Link the two chats, choose the notes to include and preview the draft. Ask the other agent for a fresh review when you need one.
+
+[![Project conversations from both agents with a linked review of offline trail maps](docs/assets/project.webp)](https://idealstarry.github.io/Concertino/#demo)
+
+## See what changed
+
+| In Concertino | What you can do |
+| --- | --- |
+| **Menu bar** | Check the quota left for each agent and when it resets. |
+| **Usage** | Trace local token activity by project, session and model. Compare it with an estimate at API prices. |
+| **Insights** | Walk through the week by project. Follow an outcome back to the question, reply, independent review or a Git commit you linked. |
+| **Network** | Inspect connections, compare routes and control an optional Mihomo proxy. Hide the entire module in Settings. |
+
+The screenshots and [interactive examples](https://idealstarry.github.io/Concertino/#demo) use fictional projects and sample data.
+
+## Get started
+
+1. Download the [v0.1.0 disk image](https://github.com/idealstarry/Concertino/releases/tag/0.1.0) for Apple silicon. The app is ad hoc signed and has not been notarized by Apple. The release page includes the SHA-256 checksum.
+2. Copy **Concertino** to **Applications** and open it. Click the music notes in the menu bar, then choose **Open**.
+3. Choose your local assistants under **Settings → Data sources**. Use **Settings → Layout** to keep only the sections you want.
+
+Browse existing conversations offline. Live quota checks, handoffs and network tools use their respective services. Foreground app tracking is opt-in. Mihomo downloads separately, with your confirmation.
+
+The app supports English, Simplified Chinese, Traditional Chinese and Japanese.
+
+## Using Concertino
+
+<details>
+<summary><strong>Connect local data sources</strong></summary>
+
+Concertino reads the current macOS user’s local history.
 
 - **Codex** reads `~/.codex` or the `CODEX_HOME` directory inherited when Concertino starts. Both plain and Zstandard-compressed sessions work without Homebrew.
 - **Antigravity** reads Desktop and CLI records in `~/.gemini/antigravity` and `~/.gemini/antigravity-cli`. The signed-in `agy` CLI provides Gemini quotas and, when available, Claude quotas. Claude appears only in the menu bar. Hover over a Claude row to see if the quota is shared with GPT.
 
 You can browse local history offline. For live quotas, sign in to the corresponding agent on this Mac. Project handoffs to Antigravity Desktop also require `/usr/bin/python3` from Xcode or its Command Line Tools.
 
-## Features
+</details>
 
-### Overview
+<details>
+<summary><strong>Customize Overview and understand cost estimates</strong></summary>
 
 In **Settings → Layout**, each section appears once. Use the menu to the right of a section to choose where it appears. You can show the same section in both the sidebar and Overview, or hide it. Concertino detects local Codex and Antigravity records. You can use either agent on its own, show just the network tools, or turn off individual scans in **Data sources**.
 
@@ -23,7 +75,10 @@ See token usage for today and the last seven days. Switch between daily, weekly,
 
 Select the dollar amount to see the last 30 calendar days at API rates, including today, broken down by agent and model. Unpriced records are excluded. This estimate is separate from your subscription bill.
 
-### Usage
+</details>
+
+<details>
+<summary><strong>Check quotas and use menu bar controls</strong></summary>
 
 Click the menu bar note to see each quota window (such as 5h or 7d), the percentage left, time until reset and available plan names. Select an agent for usage details.
 
@@ -37,15 +92,41 @@ Concertino uses recent work patterns and quota readings to estimate when a quota
 
 Compare projects, sessions, and models to find where your tokens went. Each agent’s breakdown separates input, cached input, and output.
 
-### Projects
+</details>
+
+<details>
+<summary><strong>Search conversations and save project notes</strong></summary>
 
 Browse both agents’ chats by folder or open **Standalone** for sessions outside a project. Filter by agent or archive status and link related conversations. Press **⌘F** to search by title or session ID, or **⌘L** to open a session link.
 
-In the sidebar search field, open the magnifying glass menu and choose **Search conversations** (⇧⌘F). You can search local questions and replies for text, filenames or paths. Narrow results by project, assistant, author or date. Select a result to see the original message in context. Date filters exclude messages without timestamps. Search reads enabled sources on demand and keeps a limited cache in memory.
+Type in the sidebar to filter project names, paths, session titles and IDs. To look inside local questions and replies, open the magnifying glass menu and choose **Search chat history** (⇧⌘F). It carries over what you’ve typed, including filenames and paths. Narrow results by project, assistant, author or date. Select a result to see the original message in context. Date filters exclude messages without timestamps. Search reads enabled sources on demand and keeps a limited cache in memory.
 
 Right-click a message in a project to save a decision, a fix or a next step. Open the project bookmark to review suggestions, edit notes or mark a decision as superseded. Saved notes stay on this Mac until you delete them. Choose which assistants can use each note in a draft, then select the notes to include when you prepare a handoff.
 
-### Insights
+</details>
+
+<details>
+<summary><strong>Set up handoffs and independent reviews</strong></summary>
+
+In a connected project, either agent can ask the other to review a change or run tests. The reviewer can start a new chat or continue a linked one. The original agent can read the reply and compare findings.
+
+Choose **Plan a handoff** in a project conversation for a recommendation based on the task, linked conversations, recent handoffs and fresh quota readings. A dash means the quota is unknown. Review the draft, copy it and paste it into the original conversation when ready. Preparing a draft never sends a request.
+
+Enable **Auto** for a connected project to let either agent suggest a review for regressions, conflicting tests or changes to permissions, data integrity or sync. Approve or skip each suggestion in the original chat. Approved proposals appear as **Auto** in the expanded handoff list. You can also request a review directly.
+
+To set up handoffs, open the same folder in both desktop clients and choose **Set up** for both agents under **Settings → General → Concertino MCP**. To install or repair the two prompt hooks for a copy in Applications, run
+
+```sh
+app="/Applications/Concertino.app"
+/usr/bin/python3 "$app/Contents/Resources/ConfigureSessionHooks.py" "$app"
+```
+
+Use your installation path if it differs. Trust **Check Concertino session links** under **UserPromptSubmit** in Codex Settings → Hooks. Restart each client’s Concertino MCP server after configuration, then select **Connect** in the shared project. If Settings shows **Other build**, restart the indicated server after its tasks finish.
+
+</details>
+
+<details>
+<summary><strong>Track app time, revisit a day or export a weekly review</strong></summary>
 
 **Statistics** compares foreground time for ChatGPT (including Codex), Antigravity, Muse and Gemini on this Mac. Choose 5 hours, 7 days or 30 days. Select a bar to see each app’s time, share and switches. The **Time** card on Overview opens Statistics. In **Settings → Layout → Insights**, choose **Sidebar** and **Overview (Time)** independently. The Overview option appears when you track at least one app.
 
@@ -63,24 +144,10 @@ Use **Copy weekly review** to copy the filtered results as Markdown, including c
 
 With Concertino MCP and its prompt hook configured, either assistant can use `record_work_summary` to save a topic and one sentence of progress or completed work for its own session. Concertino keeps these records on this Mac and trims each agent’s history to the most recent seven calendar days and 1,024 entries on its next write. It extracts other excerpts locally from enabled sources when you open Timeline or Weekly review.
 
-### Handoffs
+</details>
 
-In a connected project, either agent can ask the other to review a change or run tests. The reviewer can start a new chat or continue a linked one. The original agent can read the reply and compare findings.
-
-Choose **Plan a handoff** in a project conversation for a recommendation based on the task, linked conversations, recent handoffs and fresh quota readings. A dash means the quota is unknown. Review the draft, copy it and paste it into the original conversation when ready. Preparing a draft never sends a request.
-
-Enable **Auto** for a connected project to let either agent suggest a review for regressions, conflicting tests or changes to permissions, data integrity or sync. Approve or skip each suggestion in the original chat. Approved proposals appear as **Auto** in the expanded handoff list. You can also request a review directly.
-
-To set up handoffs, open the same folder in both desktop clients and choose **Set up** for both agents under **Settings → General → Concertino MCP**. To install or repair the two prompt hooks for a copy in Applications, run
-
-```sh
-app="/Applications/Concertino.app"
-/usr/bin/python3 "$app/Contents/Resources/ConfigureSessionHooks.py" "$app"
-```
-
-Use your installation path if it differs. Trust **Check Concertino session links** under **UserPromptSubmit** in Codex Settings → Hooks. Restart each client’s Concertino MCP server after configuration, then select **Connect** in the shared project. If Settings shows **Other build**, restart the indicated server after its tasks finish.
-
-### Network
+<details>
+<summary><strong>Configure Network, optional Mihomo and diagnostics</strong></summary>
 
 **Network** is optional and visible by default. Use **Settings → Layout → Network → Hide Network** to remove it from the sidebar, Overview and the menu bar together. You can bring back each location separately. Hiding these controls preserves your profiles and leaves a running proxy connected. The public IP check on Overview runs only when the card is visible and the check is enabled.
 
@@ -127,19 +194,27 @@ Concertino keeps recent success rates, latency and aggregate transfer measuremen
 
 **VPS** shows the last measured ping loss on Overview. Open a server to compare upload and download speeds across routes. Recommendations account for timeouts and variation across samples. With an active Concertino profile, the diagram shows one branch per app using the server and excludes direct connections. **History** keeps up to five tests per server.
 
-### Appearance and language
+</details>
 
-Choose light or dark mode, or follow macOS. Set chart colors for each agent and their combined activity. Concertino supports English, Simplified Chinese, Traditional Chinese, and Japanese.
+## Build from source
 
-### Updates
+On a Mac with Xcode or its Command Line Tools, start in a fresh checkout.
 
-The local app follows `alpha`. Run `git config --local core.hooksPath .githooks` once in a fresh clone to enable local macOS checks. Each push to `alpha` runs `make ci` on a temporary copy of the outgoing commit. A failed check stops the push. To check your working copy directly, run `make ci`. The test app stays in `.build/ci`, separate from the running app.
+```sh
+git clone https://github.com/idealstarry/Concertino.git
+cd Concertino
+make app
+open build/Concertino.app
+```
 
-When the owner requests a release, open a pull request from `alpha` to `main`. GitHub runs the same checks on macOS for that pull request. Review the changes and wait for the latest checks to pass before merging and refreshing the private **v0.1.0** release. Both branches remain available.
+The root Swift package builds the macOS app and the `ConcertinoCore` library. Run `make ci` to test both and verify the packaged app in `.build/ci`. To enable local pre-push checks for `alpha`, run `git config --local core.hooksPath .githooks`.
 
-**About** and **What’s New** show the same version in every package, such as `Version 0.1.0-alpha.54`. The last number increases with each build. The Git tag stays at `0.1.0`. **What’s New** lists each change with a short description and works offline.
+<details>
+<summary><strong>Branches, signing and proxy-safe local updates</strong></summary>
 
-Choose **Settings → General → Update channel**. Local builds in this checkout default to **Beta**, which tracks the `alpha` branch. **Stable** follows the latest published GitHub release and its tagged commit. Changing channels only saves your preference. Choose **Concertino → Check for Updates** to compare builds, including builds with the same version tag. A newer local build stays installed. Private checks use GitHub CLI signed in to an account with access to this repository. Public update checks stay disabled until public distribution starts above 0.1.0. Check for supported Mihomo updates separately in **Settings → Network**.
+`main` tracks stable releases. Development continues on `alpha`. The release tag identifies the source for the disk image. **About** and **What’s New** also show the build number, so you can match an installation to a specific build. Release notes are bundled with the app.
+
+Choose **Settings → General → Update channel**. The DMG defaults to **Stable**, which follows the latest GitHub release. Local checkouts default to **Beta**, which tracks `alpha`. Changing channels keeps the installed version. In v0.1.0, **Check for Updates** requires `/usr/bin/python3` and an authenticated GitHub CLI. You can also download the [current release](https://github.com/idealstarry/Concertino/releases/latest) directly. Mihomo has a separate update check in **Settings → Network**.
 
 In the signed local checkout, **Update and restart** builds the exact commit you checked in a temporary directory. It requires the command line build tools and the installed app’s Apple Development identity. It leaves your working files and Git branches untouched. With the system proxy on, enable automatic core startup. The update preserves your proxy for this session without changing whether it resumes at login. Turn off TUN before installing. The menu uses the same verified handoff as `make update-local`. With the core stopped and no active proxy to transfer, it can restart without changing network settings.
 
@@ -148,6 +223,8 @@ For local builds, set the optional environment variable `CONCERTINO_SIGN_IDENTIT
 For a running development copy in `build/Concertino.app`, use `make update-local` from this checkout. This command requires a newer local build, Concertino’s active system proxy on the current network, automatic core startup, and TUN off. A separate local process verifies a temporary loopback proxy before asking the old app to quit. It opens the new app immediately on exit and checks HTTP and SOCKS before returning the network service to the original port. If startup fails, it attempts to reopen the previous build. Existing connections and apps with a fixed proxy port may need to reconnect.
 
 Before asking the old app to quit, the updater checks all three protocols and verifies that a fresh HTTPS request uses the temporary port through macOS. It holds the original proxy receipt during quit and restores it before launching the new app. If returning to the original port fails, the updater keeps the temporary listener available while macOS still references it and stops writing network settings. Local updates leave TUN authorization alone.
+
+</details>
 
 ## License
 

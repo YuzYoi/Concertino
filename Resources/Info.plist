@@ -12,14 +12,14 @@
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>74</string>
+    <key>CFBundleVersion</key><string>75</string>
     <key>ConcertinoPublicUpdates</key><false/>
     <key>ConcertinoReleaseNotes</key>
     <dict>
-        <key>0.1.0-alpha.74</key>
+        <key>0.1.0-alpha.75</key>
         <array>
-            <string>WhatsNew.SidebarSearch</string>
-            <string>WhatsNew.SteadyHandoff</string>
+            <string>WhatsNew.FocusSearch</string>
+            <string>WhatsNew.TitleFilter</string>
         </array>
     </dict>
     <key>ConcertinoReleaseDate</key><date>2026-12-21T00:00:00Z</date>

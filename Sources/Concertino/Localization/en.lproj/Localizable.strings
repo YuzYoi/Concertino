@@ -41,7 +41,7 @@
 "Hide sidebar" = "Hide sidebar";
 "Show sidebar" = "Show sidebar";
 "Back" = "Back";
-"Search all projects and sessions" = "Search all projects and sessions";
+"Search project names, paths, session titles or IDs" = "Search project names, paths, session titles or IDs";
 "Clear search" = "Clear search";
 "No matching results" = "No matching results";
 "Reading local records…" = "Reading local records…";
@@ -935,6 +935,10 @@
 "WhatsNew.OptionalProxy.detail" = "Hide Network in Layout settings if you don’t use it. Concertino asks before downloading Mihomo and verifies it before installation.";
 "WhatsNew.ManualProxyUpdates.title" = "Keep your proxy during updates";
 "WhatsNew.ManualProxyUpdates.detail" = "A verified temporary proxy keeps traffic flowing during restart, even with manual activation. Startup settings stay the same.";
+"WhatsNew.FocusSearch.title" = "Search chat history";
+"WhatsNew.FocusSearch.detail" = "Choose “Search chat history” from the magnifying glass menu to find text, filenames or paths in local messages. Select a result to see the original conversation.";
+"WhatsNew.TitleFilter.title" = "Filter titles as you type";
+"WhatsNew.TitleFilter.detail" = "Type in the sidebar to filter projects and sessions. The magnifying glass and arrow now share a rounded highlight that fits the search field.";
 "WhatsNew.SidebarSearch.title" = "Search from the sidebar";
 "WhatsNew.SidebarSearch.detail" = "Open the magnifying glass menu to search titles or conversations. When the sidebar is collapsed, click the magnifying glass to search conversations directly.";
 "WhatsNew.SteadyHandoff.title" = "A steadier handoff window";
@@ -1004,8 +1008,7 @@
 "WhatsNew.MenuRefresh.title" = "Centered refresh arrows";
 "WhatsNew.MenuRefresh.detail" = "The refresh arrows in the toolbar and menu bar panel sit slightly higher, centered in their circular highlights.";
 
-"Search messages" = "Search messages";
-"Search conversations" = "Search conversations";
+"Search chat history" = "Search chat history";
 "Search titles" = "Search titles";
 "The original message changed or is no longer available." = "The original message changed or is no longer available.";
 "Author" = "Author";
@@ -1014,7 +1017,7 @@
 "All authors" = "All authors";
 "Date" = "Date";
 "All time" = "All time";
-"Words, filenames or paths" = "Words, filenames or paths";
+"Search chat text, filenames or paths" = "Search chat text, filenames or paths";
 "Search local questions and replies across enabled sources." = "Search local questions and replies across enabled sources.";
 "Use up to 256 characters." = "Use up to 256 characters.";
 "%@ matches · %@ sessions searched" = "%@ matches · %@ sessions searched";

@@ -188,7 +188,8 @@ struct MessageSearchPanel: View {
         let terms = input.valid ? MessageQuery(input.text).terms : []
         VStack(alignment: .leading, spacing: 10) {
             LibraryPanelHeader(title: SessionCommand.messages.rawValue)
-            LibrarySearchField(label: "Search messages", prompt: "Words, filenames or paths", text: $text, focused: $focused)
+            LibrarySearchField(label: SessionCommand.messages.rawValue, prompt: "Search chat text, filenames or paths",
+                               text: $text, focused: $focused)
             filters
             Hairline()
             if input.text.isEmpty || input.text.count > 256 || (result.matches.isEmpty && !searching) {

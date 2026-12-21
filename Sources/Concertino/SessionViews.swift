@@ -198,7 +198,8 @@ struct SessionListView: View {
                 )
                 .onSubmit(searchMessages)
                 HeaderIconButton(action: searchMessages) { Image(systemName: "text.magnifyingglass") }
-                    .help(lang.text("Search messages")).accessibilityLabel(lang.text("Search messages"))
+                    .help(lang.text("Search chat text, filenames or paths"))
+                    .accessibilityLabel(lang.text(SessionCommand.messages.rawValue))
                 filterMenu(list)
             }
         }
@@ -232,7 +233,7 @@ struct SessionListView: View {
                 Button(lang.text("Show all sessions")) { store.showAllSessions(for: route) }
             case .noMatches:
                 Text(lang.text("No matching sessions"))
-                Button(lang.text("Search messages"), action: searchMessages)
+                Button(lang.text(SessionCommand.messages.rawValue), action: searchMessages)
                 Button(lang.text("Clear search")) { search.wrappedValue = "" }
             case .empty:
                 Text(lang.text("No sessions yet"))

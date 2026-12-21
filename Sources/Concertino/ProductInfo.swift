@@ -127,7 +127,7 @@ private struct ProductInfoView: View {
             if let notes = release?.notes, !notes.isEmpty {
                 ForEach(notes) { note in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(verbatim: lang.text(note.titleKey)).font(AppTypography.sectionTitle)
+                        Text(verbatim: lang.text(note.titleKey)).font(.body.weight(.semibold))
                         Text(verbatim: lang.text(note.detailKey)).foregroundStyle(.secondary)
                     }
                     .fixedSize(horizontal: false, vertical: true)

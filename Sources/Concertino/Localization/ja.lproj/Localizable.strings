@@ -41,7 +41,7 @@
 "Hide sidebar" = "サイドバーを閉じる";
 "Show sidebar" = "サイドバーを開く";
 "Back" = "戻る";
-"Search all projects and sessions" = "すべてのプロジェクトとセッションを検索";
+"Search project names, paths, session titles or IDs" = "プロジェクト名、パス、セッションのタイトルまたは ID を検索";
 "Clear search" = "検索をクリア";
 "No matching results" = "一致する項目はありません";
 "Reading local records…" = "ローカルの記録を読み込み中…";
@@ -935,6 +935,10 @@
 "WhatsNew.OptionalProxy.detail" = "「ネットワーク」は「設定」の「レイアウト」で非表示にできます。Mihomo は確認後にダウンロードし、検証してからインストールします。";
 "WhatsNew.ManualProxyUpdates.title" = "更新中のシステムプロキシ";
 "WhatsNew.ManualProxyUpdates.detail" = "手動で有効にしたシステムプロキシも、起動設定を変えずに引き継げます。再起動の前に一時プロキシの接続を確認します。";
+"WhatsNew.FocusSearch.title" = "チャット履歴を検索";
+"WhatsNew.FocusSearch.detail" = "虫眼鏡のメニューから「チャット履歴を検索」を選ぶと、このMacの会話から本文、ファイル名、パスを探せます。検索結果を選ぶと元のメッセージに移動します。";
+"WhatsNew.TitleFilter.title" = "入力しながらタイトルを絞り込む";
+"WhatsNew.TitleFilter.detail" = "サイドバーに入力するだけでプロジェクトとセッションを絞り込めます。虫眼鏡と矢印を囲むハイライトは、検索欄の丸みに合わせました。";
 "WhatsNew.SidebarSearch.title" = "サイドバーから検索";
 "WhatsNew.SidebarSearch.detail" = "検索欄の虫眼鏡から「タイトルを検索」または「会話を横断して検索」を選べます。サイドバーを閉じているときは、虫眼鏡をクリックするだけで会話を横断して検索できます。";
 "WhatsNew.SteadyHandoff.title" = "引き継ぎ画面の位置を固定";
@@ -1004,8 +1008,7 @@
 "WhatsNew.MenuRefresh.title" = "更新アイコンの位置を調整";
 "WhatsNew.MenuRefresh.detail" = "ウインドウ右上とメニューバーのパネルで、更新ボタンの矢印が円の中央に見えるよう、位置を少し上げました。";
 
-"Search messages" = "メッセージを検索";
-"Search conversations" = "会話を横断して検索";
+"Search chat history" = "チャット履歴を検索";
 "Search titles" = "タイトルを検索";
 "The original message changed or is no longer available." = "元のメッセージが変更されたか、読み込めなくなりました。";
 "Author" = "発言者";
@@ -1014,7 +1017,7 @@
 "All authors" = "すべての発言者";
 "Date" = "日付";
 "All time" = "すべての期間";
-"Words, filenames or paths" = "キーワード、ファイル名、パス";
+"Search chat text, filenames or paths" = "チャットの本文、ファイル名、パスを検索";
 "Search local questions and replies across enabled sources." = "有効なデータソースの質問と回答をこのMacで検索します。";
 "Use up to 256 characters." = "256文字以内で入力してください。";
 "%@ matches · %@ sessions searched" = "%@ 件の一致 · %@ 件のセッションを検索";

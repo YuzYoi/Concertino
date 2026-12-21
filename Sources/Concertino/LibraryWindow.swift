@@ -3,7 +3,7 @@ import ConcertinoCore
 
 // Let AppKit resolve ⌘F and ⌘⇧F together, even when a text field has focus.
 enum SessionCommand: String, CaseIterable {
-    case titles = "Search titles", messages = "Search conversations", link = "Open Session Link"
+    case titles = "Search titles", messages = "Search chat history", link = "Open Session Link"
 
     func available(in layout: WorkspaceLayout) -> Bool {
         switch self {
@@ -13,11 +13,14 @@ enum SessionCommand: String, CaseIterable {
         }
     }
 
+    func menuTitle(in lang: AppLanguage) -> String {
+        lang.text(rawValue) + (self == .titles ? "" : "…")
+    }
+
     @MainActor func menuItem(lang: AppLanguage, action: Selector) -> NSMenuItem {
-        let title = lang.text(rawValue) + (self == .titles ? "" : "…")
         // AppKit keeps Shift in charactersIgnoringModifiers for letter keys.
         let key = switch self { case .titles: "f"; case .messages: "F"; case .link: "l" }
-        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        let item = NSMenuItem(title: menuTitle(in: lang), action: action, keyEquivalent: key)
         if self == .messages { item.keyEquivalentModifierMask = [.command, .shift] }
         item.representedObject = self
         return item
@@ -94,7 +97,8 @@ struct HeaderIconButton<Label: View>: View {
     }
 }
 
-struct HeaderIconMenu<Content: View, Label: View>: View {
+struct HeaderIconMenu<Content: View, Label: View, Style: ButtonStyle>: View {
+    let style: Style
     @ViewBuilder let content: () -> Content
     @ViewBuilder let label: () -> Label
     #if compiler(>=6.2)
@@ -104,7 +108,9 @@ struct HeaderIconMenu<Content: View, Label: View>: View {
     @ViewState private var anchor = NSView()
     #endif
 
-    init(@ViewBuilder content: @escaping () -> Content, @ViewBuilder label: @escaping () -> Label) {
+    init(style: Style = DetailIconStyle(), @ViewBuilder content: @escaping () -> Content,
+         @ViewBuilder label: @escaping () -> Label) {
+        self.style = style
         self.content = content
         self.label = label
     }
@@ -112,9 +118,12 @@ struct HeaderIconMenu<Content: View, Label: View>: View {
     var body: some View {
         #if compiler(>=6.2)
         if #available(macOS 26, *) {
-            HeaderIconButton(action: openMenu, label: label)
-                .background { MenuAnchor(view: anchor).allowsHitTesting(false).accessibilityHidden(true) }
-                .accessibilityAction(.showMenu, openMenu)
+            Button(action: openMenu) {
+                label().font(.system(size: DesignTokens.headerIconSize, weight: .medium))
+            }
+            .buttonStyle(style)
+            .background { MenuAnchor(view: anchor).allowsHitTesting(false).accessibilityHidden(true) }
+            .accessibilityAction(.showMenu, openMenu)
         } else {
             legacyMenu
         }
@@ -125,7 +134,7 @@ struct HeaderIconMenu<Content: View, Label: View>: View {
 
     private var legacyMenu: some View {
         Menu(content: content, label: label)
-            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(DetailIconStyle())
+            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(style)
     }
 
     #if compiler(>=6.2)
@@ -157,17 +166,17 @@ struct LibrarySearchField: View {
 
     @ViewBuilder private var searchIcon: some View {
         if let searchConversations {
-            HeaderIconMenu {
-                Button(lang.text("Search titles")) { focused = true }
-                Button(lang.text("Search conversations") + "…", action: searchConversations)
+            HeaderIconMenu(style: InlineActionStyle(inset: 9, minimumHeight: DesignTokens.iconButtonSize)) {
+                Button(SessionCommand.messages.menuTitle(in: lang), action: searchConversations)
             } label: {
                 HStack(spacing: 2) {
                     Image(systemName: symbol).font(.system(size: 12.5, weight: .medium))
                     Image(systemName: "chevron.down").font(.system(size: 8, weight: .medium))
                 }
+                .foregroundStyle(.secondary)
             }
-            .accessibilityLabel(lang.text("Search"))
-            .help(lang.text("Search conversations") + " ⇧⌘F")
+            .accessibilityLabel(lang.text(SessionCommand.messages.rawValue))
+            .help(lang.text("Search chat text, filenames or paths") + " ⇧⌘F")
         } else {
             Image(systemName: symbol)
                 .font(.system(size: 12.5, weight: .medium))
@@ -178,7 +187,7 @@ struct LibrarySearchField: View {
     }
 
     var body: some View {
-        let field = HStack(spacing: 7) {
+        let field = HStack(spacing: searchConversations == nil ? 7 : 5) {
             searchIcon
             TextField("", text: $text, prompt: prompt.map { Text(verbatim: lang.text($0)).foregroundColor(.secondary) })
                 .textFieldStyle(.plain).focused($focused).accessibilityLabel(lang.text(label)).help(lang.text(label))
@@ -187,14 +196,13 @@ struct LibrarySearchField: View {
                     .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(lang.text("Clear search"))
             }
         }.font(.system(size: 12.5))
-            .padding(.leading, searchConversations == nil ? 10 : 5)
+            .padding(.leading, searchConversations == nil ? 10 : 0)
             .padding(.trailing, 10).frame(height: DesignTokens.iconButtonSize)
         field
             .background { FieldSurface() }
             .overlay {
                 if focused {
-                    RoundedRectangle(cornerRadius: DesignTokens.iconButtonSize / 2, style: .circular)
-                        .strokeBorder(Color.accentColor, lineWidth: 1.5).allowsHitTesting(false)
+                    Capsule().strokeBorder(Color.accentColor, lineWidth: 1.5).allowsHitTesting(false)
                 }
             }
     }
@@ -616,7 +624,7 @@ struct LibraryView: View {
 
         return VStack(alignment: .leading, spacing: 0) {
             if canSearch {
-                LibrarySearchField(label: "Search all projects and sessions", prompt: "Search titles",
+                LibrarySearchField(label: "Search project names, paths, session titles or IDs", prompt: SessionCommand.titles.rawValue,
                                    text: $searching, focused: $searchFocus, searchConversations: searchMessages)
                     .padding(.horizontal, 11).padding(.bottom, 10)
                     .onSubmit(searchMessages)
@@ -624,7 +632,7 @@ struct LibraryView: View {
                     Button(action: searchMessages) {
                         HStack(spacing: 7) {
                             Image(systemName: "text.magnifyingglass")
-                            Text(lang.text("Search conversations")).lineLimit(1)
+                            Text(lang.text(SessionCommand.messages.rawValue)).lineLimit(1)
                             Spacer()
                             Image(systemName: "return").font(.caption).foregroundStyle(.secondary)
                         }.font(.callout).padding(.horizontal, 9).frame(height: 28)
@@ -634,7 +642,7 @@ struct LibraryView: View {
             } else if SessionCommand.messages.available(in: layout) {
                 // There is no title list to filter, but enabled sources are still searchable.
                 Button(action: searchMessages) {
-                    Label(lang.text("Search conversations"), systemImage: "magnifyingglass")
+                    Label(lang.text(SessionCommand.messages.rawValue), systemImage: "magnifyingglass")
                         .lineLimit(1).font(.system(size: 12.5))
                         .padding(.horizontal, 10)
                         .frame(maxWidth: .infinity, minHeight: DesignTokens.iconButtonSize, alignment: .leading)
@@ -768,7 +776,7 @@ struct LibraryView: View {
                     }
                     if SessionCommand.messages.available(in: layout) {
                         Hairline().frame(width: 20).padding(.vertical, 4)
-                        RailIconButton(icon: .symbol("magnifyingglass"), label: lang.text("Search conversations"),
+                        RailIconButton(icon: .symbol("magnifyingglass"), label: lang.text(SessionCommand.messages.rawValue),
                                        action: searchMessages)
                     }
                     if layout.shows(.projects, on: .sidebar) {

@@ -57,6 +57,10 @@ enum LibraryWindowChecks {
     }
 
     private static func sessionMenu() throws {
+        let historySearch: [AppLanguage: String] = [
+            .english: "Search chat history…", .simplifiedChinese: "聚焦搜索…",
+            .traditionalChinese: "聚焦搜尋…", .japanese: "チャット履歴を検索…"
+        ]
         for lang in AppLanguage.allCases {
             let menu = NSMenu(), target = CommandTarget()
             for command in SessionCommand.allCases {
@@ -66,6 +70,9 @@ enum LibraryWindowChecks {
                 menu.performActionForItem(at: menu.numberOfItems - 1)
             }
             try expect(target.received == [.titles, .messages, .link], "All three commands must be clickable")
+            try expect(menu.items[0].title == lang.text("Search titles") &&
+                       menu.items[1].title == historySearch[lang],
+                       "Distinguish the inline title filter from the chat search dialog in \(lang)")
             target.received.removeAll()
             for key in ["F", "f", "l"] {
                 let event = NSEvent.keyEvent(with: .keyDown, location: .zero,
