@@ -5,8 +5,11 @@ Check what would become visible before changing repository visibility.
 
 - Keep two long-lived branches. Develop, fix bugs and commit on `alpha`.
   Use `main` for stable releases. Local development stays on `alpha`.
-  Push `alpha` normally. The pre-push hook runs the full `make ci` suite
-  on the Mac in a temporary directory for the exact outgoing commit.
+  Push `alpha` normally. The pre-push hook checks the exact outgoing commit
+  in a temporary directory. If the entire push changes only `docs/` or the
+  root READMEs (`README.md`, `README.zh-CN.md`, `README.ja.md`), check the
+  download links without building the app. Run the full local `make ci` for
+  all other changes and when a fast-forward comparison is unavailable.
   Enable it in a fresh clone with
   `git config --local core.hooksPath .githooks`. Verify the pushed SHA.
 - Wait for an explicit release request from the owner. Only then open a PR

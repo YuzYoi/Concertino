@@ -1,14 +1,33 @@
 #!/bin/bash
 set -euo pipefail
 
+extract_snapshot() {
+    git archive --format=tar "$commit" "$@" | tar -xf - -C "$snapshot"
+}
+
 while read -r local_ref commit remote_ref remote_commit; do
     [[ $remote_ref == refs/heads/alpha && $local_ref != '(delete)' ]] || continue
 
-    # Test exactly what Git will send, even with uncommitted changes in the checkout.
-    echo "Running local macOS CI for alpha at ${commit:0:12}" >&2
+    # Both paths check the outgoing commit, never uncommitted files in the checkout.
     snapshot=$(mktemp -d "${TMPDIR:-/tmp}/concertino-ci.XXXXXXXX")
     trap 'rm -rf "$snapshot"' EXIT
-    git archive --format=tar "$commit" | tar -xf - -C "$snapshot"
-    make -C "$snapshot" ci </dev/null
+
+    # Compare both ends of the push. A new, unknown or rewritten base needs full CI.
+    # Treat moves into docs/ as deletions at the original path, too.
+    if [[ ! $remote_commit =~ ^0+$ ]] &&
+        git merge-base --is-ancestor "$remote_commit" "$commit" 2>/dev/null &&
+        git diff --quiet --no-renames --ignore-submodules=none "$remote_commit" "$commit" -- \
+            ':(exclude,glob)docs/**' ':(exclude)README.md' \
+            ':(exclude)README.zh-CN.md' ':(exclude)README.ja.md'; then
+        echo "Pages/README only at ${commit:0:12} — checking download links, skipping macOS CI" >&2
+        extract_snapshot 'README*.md' docs/index.html Resources/Info.plist \
+            Sources/Concertino/Probe/AppUpdates.py Tests/ProbeTests/test_app_updates.py
+        (cd "$snapshot/Tests/ProbeTests" && python3 -B -m unittest \
+            test_app_updates.AppUpdatesTests.test_download_links_match_the_release_image) </dev/null
+    else
+        echo "Running local macOS CI for alpha at ${commit:0:12}" >&2
+        extract_snapshot
+        make -C "$snapshot" ci </dev/null
+    fi
     break
 done
