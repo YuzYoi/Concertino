@@ -58,23 +58,118 @@ struct MessageHTML: View {
     @ViewState private var height: CGFloat?
     @ViewState private var failed = false
 
+    private var initialHeight: CGFloat {
+        guard mode == .math else { return 140 }
+        // Reserve roughly the space of the derivation so the first layout
+        // doesn't create dozens of web views at once in a long reply.
+        let displays = source.components(separatedBy: #"data-tex="display""#).count - 1
+        return min(600, CGFloat(40 + 52 * displays + 20 * ((fallback?.utf8.count ?? 0) / 90)))
+    }
+
     var body: some View {
         if failed {
             Text(fallback ?? lang.text("Preview unavailable.")).foregroundStyle(.secondary).textSelection(.enabled)
         } else {
-            Group {
+            ZStack {
                 if visible {
                     IsolatedHTML(source: source, mode: mode, terms: terms, height: $height, failed: $failed)
                         .id(mode).id(terms)
-                } else { Color.clear }
+                }
             }
-            .frame(height: height ?? (mode == .math ? 40 : 140))
-            .onGeometryChange(for: Bool.self) { proxy in
-                guard let viewport = proxy.bounds(of: .scrollView) else { return true }
-                return viewport.insetBy(dx: 0, dy: -300).intersects(CGRect(origin: .zero, size: proxy.size))
-            } action: { visible = $0 }
-            .onDisappear { visible = false }
+            .frame(maxWidth: .infinity)
+            .frame(height: height ?? initialHeight)
+            .overlay { if visible && height == nil { DetailLoadingIndicator().allowsHitTesting(false) } }
+            .background { PreviewVisibility(visible: $visible).allowsHitTesting(false).accessibilityHidden(true) }
         }
+    }
+}
+
+/// A lazy stack can replace its estimated height after the transcript
+/// restores a bookmark or scrolls to the bottom. SwiftUI's last geometry
+/// callback may still describe the old clip. Check the actual AppKit clip
+/// after layout, even while the web view itself is not mounted.
+struct PreviewVisibility: NSViewRepresentable {
+    @Binding var visible: Bool
+
+    func makeNSView(context: Context) -> Marker { Marker() }
+    func updateNSView(_ view: Marker, context: Context) { view.observe($visible) }
+    static func dismantleNSView(_ view: Marker, coordinator: ()) { view.stop() }
+
+    final class Marker: NSView {
+        private var binding: Binding<Bool>?
+        private weak var clip: NSClipView?
+        private var scheduled = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { schedule() }
+        }
+
+        func observe(_ binding: Binding<Bool>) {
+            self.binding = binding
+            schedule()
+        }
+
+        func stop() {
+            NotificationCenter.default.removeObserver(self)
+            binding = nil
+            clip = nil
+        }
+
+        @objc private func schedule() {
+            guard !scheduled else { return }
+            scheduled = true
+            DispatchQueue.main.async { [weak self] in self?.measure() }
+        }
+
+        private func measure() {
+            scheduled = false
+            guard let binding, window != nil else { return }
+            let viewport = enclosingScrollView?.contentView
+            if clip !== viewport {
+                let center = NotificationCenter.default
+                center.removeObserver(self)
+                clip = viewport
+                if let viewport {
+                    viewport.postsBoundsChangedNotifications = true
+                    center.addObserver(self, selector: #selector(schedule), name: NSView.boundsDidChangeNotification, object: viewport)
+                    for view in [self, viewport.documentView].compactMap({ $0 }) {
+                        view.postsFrameChangedNotifications = true
+                        center.addObserver(self, selector: #selector(schedule), name: NSView.frameDidChangeNotification, object: view)
+                    }
+                }
+            }
+            let nearby = viewport.map { $0.bounds.insetBy(dx: 0, dy: -300).intersects(convert(bounds, to: $0)) } ?? true
+            if binding.wrappedValue != nearby { binding.wrappedValue = nearby }
+        }
+    }
+}
+
+/// A page fitted to its contents has no vertical scroll range. Let the
+/// enclosing conversation handle the whole gesture, including momentum.
+/// Horizontal scrolling, selection and interaction stay with WebKit.
+final class TranscriptWebView: WKWebView {
+    var scrollsVertically = false
+    private var verticalGesture: Bool?
+
+    override func scrollWheel(with event: NSEvent) {
+        if !scrollsVertically, followsTranscript(event), let scroll = enclosingScrollView {
+            scroll.scrollWheel(with: event)
+        } else {
+            super.scrollWheel(with: event)
+        }
+    }
+
+    // A two-finger swipe can drift sideways, then end with a zero-delta
+    // event. Keep the initial axis through the momentum and end phases.
+    func followsTranscript(_ event: NSEvent) -> Bool {
+        let dx = abs(event.scrollingDeltaX), dy = abs(event.scrollingDeltaY)
+        if event.phase.isEmpty && event.momentumPhase.isEmpty { return dy >= dx }
+        if event.phase.contains(.began) || event.phase.contains(.mayBegin) { verticalGesture = nil }
+        if verticalGesture == nil && dx + dy > 0 { verticalGesture = dy >= dx }
+        let vertical = verticalGesture ?? true
+        if event.phase.contains(.cancelled) || event.momentumPhase.contains(.ended) { verticalGesture = nil }
+        return vertical
     }
 }
 
@@ -175,7 +270,7 @@ struct IsolatedHTML: NSViewRepresentable {
 
     func makeNSView(context: Context) -> WKWebView {
         let delegate = context.coordinator
-        let view = WKWebView(frame: .zero, configuration: Self.configuration(for: delegate, terms: terms))
+        let view = TranscriptWebView(frame: .zero, configuration: Self.configuration(for: delegate, terms: terms))
         view.navigationDelegate = delegate
         view.uiDelegate = delegate
         view.allowsLinkPreview = false
@@ -184,6 +279,12 @@ struct IsolatedHTML: NSViewRepresentable {
         delegate.task = Task { @MainActor [weak view, weak delegate] in
             guard let view, let delegate else { return }
             await Self.load(LocalPreview.page(source, mode: mode), into: view, delegate: delegate)
+            // Never leave an empty row if the content process opens a page
+            // but fails to post its first measurement. Preserve the original
+            // text for a failed equation and the source toggle for HTML.
+            guard !delegate.measured else { return }
+            do { try await Task.sleep(for: .seconds(8)) } catch { return }
+            if !delegate.measured, view.navigationDelegate === delegate { delegate.fail() }
         }
         return view
     }
@@ -203,6 +304,7 @@ struct IsolatedHTML: NSViewRepresentable {
         var task: Task<Void, Never>?
         private let height: Binding<CGFloat?>
         private let failed: Binding<Bool>
+        private(set) var measured = false
         private var loadedPage = false
         private var loadedFrame = false
         init(mode: LocalPreview.Mode, height: Binding<CGFloat?>, failed: Binding<Bool>) {
@@ -215,9 +317,14 @@ struct IsolatedHTML: NSViewRepresentable {
             guard message.name == "measure", message.frameInfo.isMainFrame == (mode != .figure),
                   let number = message.body as? Double, let bounded = LocalPreview.height(number) else { return }
             // A long derivation belongs to the outer scroll, like prose.
-            let measured = mode == .math ? min(12_000, max(18, ceil(number))) : bounded
-            guard measured != height.wrappedValue else { return }
-            height.wrappedValue = measured
+            if !measured {
+                measured = true
+                task?.cancel()
+            }
+            let fitted = mode == .math ? min(12_000, max(18, ceil(number))) : bounded
+            (message.webView as? TranscriptWebView)?.scrollsVertically = number > fitted
+            guard fitted != height.wrappedValue else { return }
+            height.wrappedValue = fitted
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
@@ -243,6 +350,9 @@ struct IsolatedHTML: NSViewRepresentable {
 
         func fail() { failed.wrappedValue = true }
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { fail() }
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            if (error as? URLError)?.code != .cancelled { fail() }
+        }
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             if (error as? URLError)?.code != .cancelled { fail() }
         }

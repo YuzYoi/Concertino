@@ -359,8 +359,9 @@ struct SessionTranscriptState {
         var clipY: CGFloat = 0
         var rowY: CGFloat = 0
 
-        // Ignore intermediate geometry while the stack refines its estimates.
-        var holding: Bool { pin != nil && clip?.bounds.minY == clipY }
+        // SwiftUI can also move the clip when a lazy row's estimated height
+        // changes. Keep the bookmark until the reader actually scrolls.
+        var holding: Bool { pin != nil && clip != nil }
     }
     private(set) var alignment = Position()
     private(set) var pinnedID: Int?
@@ -682,22 +683,27 @@ struct SessionDetail: View {
         }
     }
 
-    // Let only the bookmarked row participate in eager layout. A lazy stack
-    // estimates unmeasured row heights and can otherwise mount the wrong reply.
+    // A bookmark can start near the end of a paragraph. Lay out its neighbors
+    // too so the first screen doesn't fall inside an estimated (empty) part
+    // of either lazy stack while rich content changes height.
     @ViewBuilder private func rows(_ messages: ArraySlice<Message>) -> some View {
         if let pinnedID = transcript.pinnedID, let index = messages.firstIndex(where: { $0.id == pinnedID }) {
-            lazyRows(messages[..<index])
+            let start = max(messages.startIndex, index - 3)
+            let end = min(messages.endIndex, index + 4)
+            lazyRows(messages[..<start])
+            ForEach(messages[start..<index]) { trackedBubble($0) }
             trackedBubble(messages[index])
                 .background {
                     // Keep the marker mounted. Removing it after the scroll
                     // would invalidate the neighboring stacks' height estimates.
                     GeometryReader { proxy in
-                        ReadingAlignment(top: proxy.frame(in: .scrollView).minY, messageID: pinnedID,
+                        ReadingAlignment(row: proxy.frame(in: .scrollView), messageID: pinnedID,
                                          position: transcript.alignment, pending: $transcript.restoring)
                     }
                     .allowsHitTesting(false).accessibilityHidden(true)
                 }
-            lazyRows(messages[(index + 1)...])
+            ForEach(messages[(index + 1)..<end]) { trackedBubble($0) }
+            lazyRows(messages[end...])
         } else {
             lazyRows(messages)
         }
@@ -712,7 +718,7 @@ struct SessionDetail: View {
         TranscriptViewport(following: Binding(get: { followingLatest }, set: { value in
             if value { latest() }
             else { followingLatest = false }
-        }), revision: transcript.entry?.messages.count ?? 0, willReflow: {
+        }), revision: transcript.entry?.messages.count ?? 0, position: transcript.alignment, willReflow: {
             if tracksReading { transcript.restoreReadingPosition() }
         }) {
             VStack(alignment: .leading, spacing: 14) {
@@ -820,8 +826,8 @@ struct SessionDetail: View {
 /// Anchor the selected message until the user moves the viewport. A lazy
 /// stack can refine the heights of earlier messages well after the first layout.
 private struct ReadingAlignment: NSViewRepresentable {
-    // Reading the row position here invalidates the marker on a later reflow.
-    let top: CGFloat
+    // Its height can change while its top stays put, e.g. after typesetting.
+    let row: CGRect
     let messageID: Int
     let position: SessionTranscriptState.Position
     @Binding var pending: SessionReading.Anchor?
@@ -829,7 +835,7 @@ private struct ReadingAlignment: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { NSView() }
 
     func updateNSView(_ view: NSView, context: Context) {
-        guard top.isFinite else { return }
+        guard row.minY.isFinite, row.height.isFinite else { return }
         DispatchQueue.main.async { [weak view] in
             guard let view, let scroll = view.enclosingScrollView, let document = scroll.documentView else { return }
             let clip = scroll.contentView
@@ -842,7 +848,6 @@ private struct ReadingAlignment: NSViewRepresentable {
                 position.pin = pending
             } else {
                 guard position.clip === clip else { return }
-                if position.clipY != clip.bounds.minY { position.pin = nil }
             }
             defer {
                 position.clipY = clip.bounds.minY

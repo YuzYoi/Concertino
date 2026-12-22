@@ -19,7 +19,7 @@ struct MessageBody: View, Equatable {
                 switch blocks[index] {
                 case .paragraph(let paragraph): paragraphView(paragraph)
                 case .rule: Hairline().padding(.vertical, 4)
-                case .table(let table): tableView(table)
+                case .table(let table): MessageTable(table: table, terms: terms)
                 case .literal(let source): PlainMessage(text: source, terms: terms)
                 case .visualization(let path):
                     if let assistantSession {
@@ -60,26 +60,6 @@ struct MessageBody: View, Equatable {
         .padding(.leading, item.quotation ? 11 : 0)
         .overlay(alignment: .leading) { if item.quotation { Capsule().fill(.tertiary).frame(width: 3) } }
         .padding(.top, item.heading == nil ? 0 : 3)
-    }
-
-    private func tableView(_ table: MessageDocument.Table) -> some View {
-        ScrollView(.horizontal) {
-            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 7) {
-                ForEach(table.rows.indices, id: \.self) { row in
-                    GridRow {
-                        ForEach(table.columns.indices, id: \.self) { col in
-                            let alignment = table.columns[col].alignment
-                            Text(MessageHighlight.marked(table.rows[row][col], terms: terms))
-                                .font(.callout.weight(row == 0 ? .medium : .regular))
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: 235, alignment: .leading)
-                                .gridColumnAlignment(alignment == .right ? .trailing : alignment == .center ? .center : .leading)
-                        }
-                    }
-                    if row == 0 { Hairline().gridCellUnsizedAxes(.horizontal) }
-                }
-            }.padding(.vertical, 5)
-        }
     }
 }
 

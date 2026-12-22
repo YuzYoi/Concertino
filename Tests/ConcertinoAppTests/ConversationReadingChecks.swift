@@ -12,6 +12,9 @@ import WebKit
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
         try documents()
+        try tableLayout()
+        try scrollRouting()
+        try await previewVisibility()
         try files(in: home)
         try positions()
         try await delivery(in: home)
@@ -111,6 +114,95 @@ import WebKit
         let literal = MessageDocument(#"A $x < y$ and \(</span><img src=x>\)."#)
         guard case .typeset(let escaped, _) = literal.blocks.first, !escaped.contains("<img"),
               escaped.contains("&lt;") else { throw AppCheckFailure("Formulae may not insert HTML") }
+        let equation = #"\[\sum_{i=0}^n P_{i}\]"#
+        let long = MessageDocument(String(repeating: equation + "\n\n", count: 187))
+        let passages = long.blocks.compactMap { block -> String? in
+            if case .typeset(_, let original) = block { return original }
+            return nil
+        }
+        let counts = passages.map { $0.components(separatedBy: equation).count - 1 }
+        try expect(counts.reduce(0, +) == 187 && counts.allSatisfy { (1...8).contains($0) },
+                   "Break long derivations between whole equations without dropping any")
+    }
+
+    private static func tableLayout() throws {
+        _ = NSApplication.shared
+        let text = String(repeating: "保留这段跨行的**校验结果**，检查窄窗口中每一行的底部。", count: 4)
+        func height(_ rows: Int, _ width: CGFloat) throws -> CGFloat {
+            let document = MessageDocument("| 文件 | 说明 | 修改 |\n|---|---|---|\n" +
+                String(repeating: "| **A.txt** | 正文 185 词 | \(text) |\n", count: rows))
+            guard case .table(let table) = document.blocks.first else { throw AppCheckFailure("Missing table") }
+            let view = NSHostingView(rootView: MessageTable(table: table, terms: [])
+                .frame(width: width).fixedSize(horizontal: false, vertical: true))
+            return view.fittingSize.height
+        }
+        let narrow = try height(1, 320)
+        let threeRows = try height(3, 320)
+        let wide = try height(3, 720)
+        try expect(narrow > 85 && threeRows > 2 * narrow && threeRows > wide + 50,
+                   "Wrap at the final column width and reserve the full height of every row")
+    }
+
+    private final class ScrollReceiver: NSScrollView {
+        var received: NSEvent?
+        override func scrollWheel(with event: NSEvent) { received = event }
+    }
+
+    private static func scrollRouting() throws {
+        let scroll = ScrollReceiver(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let document = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 1600))
+        scroll.documentView = document
+        let web = TranscriptWebView(frame: document.bounds, configuration: WKWebViewConfiguration())
+        document.addSubview(web)
+        func wheel(_ dx: Int32, _ dy: Int32, _ phase: CGScrollPhase? = nil,
+                   momentum: CGMomentumScrollPhase = .none) throws -> NSEvent {
+            guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                                   wheel1: dy, wheel2: dx, wheel3: 0) else {
+                throw AppCheckFailure("Could not create a scroll event")
+            }
+            cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase?.rawValue ?? 0))
+            cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue))
+            guard let event = NSEvent(cgEvent: cg) else { throw AppCheckFailure("Missing wheel event") }
+            return event
+        }
+        for event in try [wheel(2, 60), wheel(-2, -60), wheel(2, 20, .began), wheel(6, 3, .changed),
+                          wheel(0, 0, .ended), wheel(5, 2, momentum: .begin), wheel(0, 0, momentum: .end)] {
+            web.scrollWheel(with: event)
+            try expect(scroll.received === event, "Pass vertical swipes, direction drift and inertia through the equation")
+        }
+        let sideways = try [wheel(20, 1, .began), wheel(3, 5, .changed), wheel(0, 0, .ended)]
+        try expect(!sideways.contains(where: web.followsTranscript), "Horizontal swipes stay on wide content")
+    }
+
+    private static func previewVisibility() async throws {
+        let frame = NSRect(x: 0, y: 0, width: 400, height: 220)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        let scroll = NSScrollView(frame: frame)
+        window.contentView = scroll
+        let document = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 2400))
+        scroll.documentView = document
+        scroll.contentView.scroll(to: .zero)
+        let marker = PreviewVisibility.Marker(frame: NSRect(x: 0, y: 1750, width: 400, height: 200))
+        document.addSubview(marker)
+        var visible = true
+        marker.observe(Binding(get: { visible }, set: { visible = $0 }))
+        // Measure after AppKit has applied the scroll or frame change.
+        func check(_ expected: Bool, _ message: String) async throws {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+            try expect(visible == expected, message)
+        }
+        try await check(false, "Keep distant equations unmounted")
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 1600))
+        try await check(true, "Mount equations after restoring the reading position")
+        marker.setFrameOrigin(.zero)
+        try await check(false, "Re-evaluate the marker when text above it reflows")
+        marker.setFrameOrigin(NSPoint(x: 0, y: 1700))
+        try await check(true, "Remount after an estimated row height is corrected without a scroll event")
+        scroll.contentView.scroll(to: .zero)
+        marker.stop()
+        try await check(true, "A queued measurement must not write back after dismantling the view")
     }
 
     private static func files(in home: URL) throws {

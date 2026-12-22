@@ -5,6 +5,7 @@ import SwiftUI
 struct TranscriptViewport<Content: View>: View {
     @Binding var following: Bool
     let revision: Int
+    let position: SessionTranscriptState.Position
     let willReflow: () -> Void
     @ViewBuilder let content: () -> Content
     @ViewState private var settledWidth: CGFloat?
@@ -20,7 +21,7 @@ struct TranscriptViewport<Content: View>: View {
                     .padding(.horizontal, DetailLayout.pageInset).padding(.vertical, 14)
                     .frame(width: max(1, frame.size.width), alignment: .topLeading)
                     .background {
-                        TranscriptEnd(following: $following, revision: revision)
+                        TranscriptEnd(following: $following, revision: revision, position: position)
                             .allowsHitTesting(false).accessibilityHidden(true)
                     }
             }
@@ -46,14 +47,17 @@ struct TranscriptViewport<Content: View>: View {
 private struct TranscriptEnd: NSViewRepresentable {
     @Binding var following: Bool
     let revision: Int
+    let position: SessionTranscriptState.Position
 
     func makeNSView(context: Context) -> Marker { Marker() }
     func updateNSView(_ view: Marker, context: Context) {
+        view.position = position
         view.install($following, revision: revision)
     }
     static func dismantleNSView(_ view: Marker, coordinator: ()) { view.stop() }
 
     final class Marker: NSView {
+        weak var position: SessionTranscriptState.Position?
         private weak var scroller: NSScrollView?
         private var binding: Binding<Bool>?
         private var following = false
@@ -136,6 +140,7 @@ private struct TranscriptEnd: NSViewRepresentable {
 
         @objc private func userScrolled() {
             guard !moving, let scroll = scroller, let document = scroll.documentView else { return }
+            if position?.clip === scroll.contentView { position?.pin = nil }
             let isAtEnd = document.frame.height - scroll.contentView.bounds.maxY < 6
             guard following != isAtEnd else { return }
             following = isAtEnd

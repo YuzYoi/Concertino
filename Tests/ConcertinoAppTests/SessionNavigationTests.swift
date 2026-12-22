@@ -359,6 +359,8 @@ import SwiftUI
         previous.pin = reopened.restoring
         reopened.restoring = nil
         try expect(previous.holding, "The restored position should be held until the reader moves")
+        clip.setBoundsOrigin(NSPoint(x: 0, y: 240))
+        try expect(previous.holding, "Remeasuring earlier rows can move the clip without a user scroll")
         var rewritten = initial
         rewritten[5] = Message(id: 1000, isUser: false, text: "Replacement")
         reopened.didRead(rewritten)

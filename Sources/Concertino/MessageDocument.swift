@@ -64,6 +64,7 @@ struct MessageDocument: Sendable {
         var currentTable: Int?
         var table: Table?
         var cells = 0
+        var passageLines = 0
 
         func typeset(_ html: String, original: String) {
             // A derivation often alternates between equations and short
@@ -79,12 +80,19 @@ struct MessageDocument: Sendable {
                 textGap = String(paragraph.content.characters) + "\n" + textGap
                 index -= 1
             }
+            // Very short TeX can occupy many screens. WebKit tiles for one
+            // tall view can go blank when the enclosing transcript scrolls.
+            // Split only between paragraphs, never inside an equation.
+            let lines = (html.contains(#"data-tex="display""#) ? 4 : 2) + original.utf8.count / 100
+            let total = passageLines + lines + 2 * (result.endIndex - index) + textGap.utf8.count / 100
             if index > 0, case .typeset(let preceding, let plain) = result[index - 1],
-               preceding.utf8.count + gap.utf8.count + html.utf8.count <= 12_000 {
+               total <= 28, preceding.utf8.count + gap.utf8.count + html.utf8.count <= 4_096 {
                 result.removeSubrange(index...)
                 result[index - 1] = .typeset(html: preceding + gap + html, original: plain + "\n" + textGap + original)
+                passageLines = total
             } else {
                 result.append(.typeset(html: html, original: original))
+                passageLines = lines
             }
         }
 
