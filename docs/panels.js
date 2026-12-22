@@ -160,10 +160,12 @@
     const panel = block('panel', header, body)
     ui.main.replaceChildren(panel)
     function change(i) {
+      const direction = Math.sign(i - state.tab)
       state.tab = i
       ui.main.scrollTop = 0
       if (i > 2 || !header.querySelector('.cp-tabs')) heading()
       content()
+      if (direction) ui.enter(body, direction * 6, 0)
     }
     function heading() {
       const detail = state.tab > 2

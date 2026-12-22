@@ -103,8 +103,17 @@
   }
 
   function normal(chat) { return !chat.archived && !chat.child && !chat.cli }
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+  const arrivals = new WeakMap()
+  function enter(element, x = 0, y = 4) {
+    if (!element?.animate || reducedMotion.matches) return
+    arrivals.get(element)?.cancel()
+    arrivals.set(element, element.animate({
+      opacity: [.62, 1], translate: [x + 'px ' + y + 'px', '0 0']
+    }, { duration: 165, easing: 'cubic-bezier(.2,.72,.3,1)' }))
+  }
   const ui = {
-    box, button, icon, named, tool, toggle, timestamp, copy, announce, chatURL, main, standalone, projects, names,
+    box, button, icon, named, tool, toggle, timestamp, copy, announce, chatURL, main, standalone, projects, names, enter,
     navigate, openChat, setHeader, drawSidebar, searchField, showPopup, dialog, closePopup, redraw,
     inProject: name => chats.filter(chat => chat.project === name),
     chats: () => chats.filter(normal),
@@ -159,6 +168,7 @@
     overlay.replaceChildren(panel)
     overlay.hidden = false
     panel.focus({ preventScroll: true })
+    enter(panel)
     return panel
   }
   function showPopup(kind, item, project) {
@@ -272,6 +282,7 @@
   }
   const section = page => projects.includes(page) ? names.projects : agents.includes(page) ? names.usage : names[page] || page
   function load(page, chat, tab, hit = null, y = 0) {
+    const changing = page !== ui.page && main.childElementCount > 0
     closePopup()
     closeMenu()
     drawer(false)
@@ -279,7 +290,7 @@
     ui.hit = hit
     header = {}
     setHeader({ crumb: section(page), refresh: redraw })
-    drawSidebar()
+    selectSidebar()
     main.setAttribute('aria-label', names[page] || page)
     main.replaceChildren()
     if (page === 'insights') renderInsights(ui, tab)
@@ -288,6 +299,7 @@
     else if (page === 'overview') renderOverview(ui)
     else renderProject(ui, chat)
     main.scrollTop = y
+    if (changing) enter(main.firstElementChild)
   }
   function redraw() {
     const current = ui.page
@@ -412,7 +424,20 @@
     }
     return tile
   }
+  // Keep sidebar focus and scroll position between routes. Search, folding
+  // and connection changes still rebuild the rows when their contents change.
+  let listedQuery = ''
+  function selectSidebar() {
+    if (listedQuery !== searchQuery) return drawSidebar()
+    const item = Array.from(rail.querySelectorAll('[data-page]')).find(row => row.dataset.page === ui.page)
+    if (!item) return drawSidebar()
+    const previous = rail.querySelector('[aria-current="page"]')
+    if (previous === item) return
+    previous?.removeAttribute('aria-current')
+    item.setAttribute('aria-current', 'page')
+  }
   function drawList(list) {
+    listedQuery = searchQuery
     const compact = folded && !small
     const term = searchQuery.trim().toLowerCase()
     list.replaceChildren()
@@ -420,6 +445,7 @@
     const entry = (page, glyph) => {
       const label = names[page] || page
       const item = named(button('desk-row', () => go(page), glyph), label)
+      item.dataset.page = page
       if (!compact) item.append(node('span', label))
       if (ui.page === page) item.setAttribute('aria-current', 'page')
       list.append(item)

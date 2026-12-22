@@ -3,13 +3,17 @@
 // Segmented controls and value menus are shared by the Mac-style sheets.
 function segments(ui, name, values, selected, change) {
   const group = ui.box('ds-segments')
+  group.style.setProperty('--ds-count', values.length)
   group.setAttribute('role', 'group')
   group.setAttribute('aria-label', name)
   function select(index) {
+    group.style.setProperty('--ds-index', index)
     for (const [i, el] of [...group.children].entries()) el.setAttribute('aria-pressed', String(i === index))
   }
   values.forEach((value, i) => {
     group.append(ui.button('ds-segment', () => {
+      if (selected === i) return
+      selected = i
       select(i)
       change(i)
     }, value))
@@ -221,7 +225,9 @@ function showHandoff(ui, chat) {
       advice.append(node('small', tr('Last used for this task in the project', '本项目同类任务上次使用的模型', 'このプロジェクトの同じタスクで前回使用') +
         ' · ' + (other === 'Antigravity' ? 'Gemini 4 Neon' : 'GPT-5.4')))
     }
+    const switching = stage.childElementCount > 0
     stage.replaceChildren(who, advice)
+    if (switching) ui.enter(stage, 0, 3)
     chosen.clear()
     chooser.open = false
     if (!target) return
