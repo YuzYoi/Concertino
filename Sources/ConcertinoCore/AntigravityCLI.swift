@@ -84,6 +84,19 @@ public enum AntigravityCLI {
 
     private static func runUsage(cli: String, timeout: TimeInterval, environment: [String: String],
                                  structured: Bool = true) -> QuotaReport? {
+        // Keep /usage in print mode: older releases don't have a standalone
+        // 'usage' subcommand. A bare positional argument could start a turn.
+        let arguments = ["--disable-slash-commands=false", "--log-file", "/dev/null", "--print-timeout", "15s"]
+            + (structured ? ["--output-format", "json"] : []) + ["-p", "/usage"]
+        guard let result = readOutput(cli: cli, arguments: arguments, timeout: timeout, environment: environment) else { return nil }
+        if structured && result.status == 2 {
+            return runUsage(cli: cli, timeout: timeout, environment: environment, structured: false)
+        }
+        return result.status == 0 ? readings(from: result.text, observed: Date()) : nil
+    }
+
+    static func readOutput(cli: String, arguments: [String], timeout: TimeInterval,
+                           environment: [String: String]) -> (status: Int32, text: String)? {
         // An anonymous file avoids pipe backpressure while waiting for a bounded CLI run.
         guard let file = tmpfile() else { return nil }
         defer { fclose(file) }
@@ -91,15 +104,11 @@ public enum AntigravityCLI {
         let finished = DispatchSemaphore(value: 0)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
-        // Keep /usage in print mode: older releases don't have a standalone
-        // 'usage' subcommand. A bare positional argument could start a turn.
-        process.arguments = ["-D", "CLI=" + cli, "-p", quotaSandbox, cli,
-                             "--disable-slash-commands=false", "--log-file", "/dev/null",
-                             "--print-timeout", "15s"] + (structured ? ["--output-format", "json"] : []) + ["-p", "/usage"]
+        process.arguments = ["-D", "CLI=" + cli, "-p", quotaSandbox, cli] + arguments
         process.environment = environment
         process.currentDirectoryURL = FileManager.default.temporaryDirectory
         process.standardInput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
+        process.standardError = arguments == ["--help"] ? output : FileHandle.nullDevice
         process.standardOutput = output
         process.terminationHandler = { _ in finished.signal() }
         do {
@@ -112,15 +121,12 @@ public enum AntigravityCLI {
                 return nil
             }
             guard process.terminationReason == .exit else { return nil }
-            if structured && process.terminationStatus == 2 {
-                return runUsage(cli: cli, timeout: timeout, environment: environment, structured: false)
-            }
-            guard process.terminationStatus == 0 else { return nil }
+            guard process.terminationStatus == 0 else { return (process.terminationStatus, "") }
             let limit = 64 * 1024
             try output.seek(toOffset: 0)
             guard let data = try output.read(upToCount: limit + 1), data.count <= limit,
                   let report = String(data: data, encoding: .utf8) else { return nil }
-            return readings(from: report, observed: Date())
+            return (0, report)
         } catch { return nil }
     }
 

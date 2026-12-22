@@ -281,6 +281,16 @@ def recover_claims(queue):
                                    "Desktop stopped while delivering the turn. Delivery is uncertain. Inspect " + str(claimed) + " before sending again."})
 
 
+def supports_reply_model(api):
+    try:
+        info = subprocess.run([api, "--help"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, timeout=3, check=True)
+        return any(line.lstrip().startswith("send-message ") and "--as-user" in line and "--model" in line
+                   for line in info.stdout.splitlines())
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return False
+
+
 def serve(project, acknowledgement_timeout=30):
     data = Path(os.environ["ANTIGRAVITY_EXECUTABLE_DATA_DIR"])
     queue = data / "concertino-turns"
@@ -296,7 +306,9 @@ def serve(project, acknowledgement_timeout=30):
         worker.write(str(os.getpid()))
         worker.flush()
         recover_claims(queue)
-        save(ready, {"project": project, "revision": os.environ.get("CONCERTINO_SIDECAR_REVISION"), "pid": os.getpid(), "modelSelection": True})
+        reply_models = supports_reply_model(api)
+        save(ready, {"project": project, "revision": os.environ.get("CONCERTINO_SIDECAR_REVISION"),
+                     "pid": os.getpid(), "modelSelection": True, "replyModelSelection": reply_models})
         finishing = []
         while True:
             finishing = [sender for sender in finishing if sender.poll() is None]
@@ -316,12 +328,12 @@ def serve(project, acknowledgement_timeout=30):
                         raise ValueError("Project mismatch.")
                     target = item.get("target")
                     model = item.get("model")
-                    if target:
-                        if model:
-                            raise ValueError("Desktop send-message cannot switch models.")
+                    if target and not model:
                         args = ["send-message", str(uuid.UUID(target)), item["prompt"]]
                     else:
-                        args = ["new-conversation"]
+                        if target and (not reply_models or str(uuid.UUID(target)) != key.split("_", 1)[0]):
+                            raise ValueError("Only an original-session reply can change the model.")
+                        args = ["send-message", "--as-user"] if target else ["new-conversation"]
                         if model:
                             # The desktop client can silently fall back when an ID is unknown.
                             # Validate the public variant against the signed-in model catalog first.
@@ -339,7 +351,7 @@ def serve(project, acknowledgement_timeout=30):
                             if model not in catalog:
                                 raise ValueError("Model variant unavailable: " + model + ". Available: " + ", ".join(catalog))
                             args.append("--model=" + model)
-                        args.extend(["--", item["prompt"]])
+                        args.extend([str(uuid.UUID(target)) if target else "--", item["prompt"]])
                     result = dispatch(api, args, item, ticket.with_suffix(".output"), finishing, acknowledgement_timeout)
                 except Exception as exc:
                     if ticket.with_suffix(".output").exists():

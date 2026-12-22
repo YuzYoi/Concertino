@@ -1171,3 +1171,23 @@
 "Figure unavailable on this Mac." = "這部 Mac 上找不到這張圖。";
 "Enable interaction" = "啟用互動";
 "Preview unavailable." = "暫時無法預覽。";
+
+"Model" = "模型";
+"Reasoning effort" = "推理強度";
+"Choose a model first" = "請先選擇模型";
+"Use session settings" = "沿用對話設定";
+"No other options for this session." = "此對話沒有其他選項。";
+"Couldn’t load models from the original client." = "無法從原用戶端取得模型列表。";
+"Default" = "預設";
+"Plan" = "計畫";
+"Minimal" = "最低";
+"Low" = "低";
+"Medium" = "中";
+"High" = "高";
+"Extra high" = "很高";
+"Max" = "最高";
+"Ultra" = "超高";
+"Persistent" = "持續";
+"These reply settings are unavailable in this session." = "目前對話不支援所選的回覆設定。";
+"Reply settings apply only to the original conversation." = "回覆設定僅適用於原對話。";
+"This Antigravity connection can’t change the model in an existing conversation." = "目前的 Antigravity 連線不支援在原對話中變更模型。";

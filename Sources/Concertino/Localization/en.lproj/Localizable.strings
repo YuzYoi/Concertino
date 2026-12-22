@@ -1171,3 +1171,23 @@
 "Figure unavailable on this Mac." = "Figure unavailable on this Mac.";
 "Enable interaction" = "Enable interaction";
 "Preview unavailable." = "Preview unavailable.";
+
+"Model" = "Model";
+"Reasoning effort" = "Reasoning effort";
+"Choose a model first" = "Choose a model first";
+"Use session settings" = "Use session settings";
+"No other options for this session." = "No other options for this session.";
+"Couldn’t load models from the original client." = "Couldn’t load models from the original client.";
+"Default" = "Default";
+"Plan" = "Plan";
+"Minimal" = "Minimal";
+"Low" = "Low";
+"Medium" = "Medium";
+"High" = "High";
+"Extra high" = "Extra high";
+"Max" = "Max";
+"Ultra" = "Ultra";
+"Persistent" = "Persistent";
+"These reply settings are unavailable in this session." = "These reply settings are unavailable in this session.";
+"Reply settings apply only to the original conversation." = "Reply settings apply only to the original conversation.";
+"This Antigravity connection can’t change the model in an existing conversation." = "This Antigravity connection can’t change the model in an existing conversation.";

@@ -58,7 +58,13 @@ def fake_agy():
         return
     conversation = os.environ["FIXTURE_CONVERSATION"]
     if os.environ.get("FIXTURE_DIRECT_CLI"):
-        assert "--model" not in sys.argv and "--effort" not in sys.argv and "--conversation" in sys.argv
+        assert "--conversation" in sys.argv
+        if sys.argv[-1] == "CLI plan":
+            assert sys.argv[sys.argv.index("--model") + 1] == "gemini-4-neon"
+            assert sys.argv[sys.argv.index("--effort") + 1] == "high"
+            assert sys.argv[sys.argv.index("--mode") + 1] == "plan"
+        else:
+            assert "--model" not in sys.argv and "--effort" not in sys.argv and "--mode" not in sys.argv
     else:
         assert sys.argv[sys.argv.index("--model") + 1] == "gemini-4-neon"
         assert sys.argv[sys.argv.index("--effort") + 1] == "high"
@@ -78,7 +84,7 @@ def fake_agy():
     else:
         raise RuntimeError("The test did not release the CLI")
     answer = "second answer" if "--conversation" in sys.argv else "first answer"
-    if sys.argv[-1] == "CLI reply missing from mirror":
+    if sys.argv[-1] in ("CLI reply missing from mirror", "CLI plan"):
         path = home / ".gemini/antigravity-cli/conversations" / (conversation + ".db")
         answer = "Confirmed response in native CLI history"
         append_cli_message(path, sys.argv[-1], user=True)
@@ -96,6 +102,9 @@ def fake_agy():
 
 
 def fake_agentapi():
+    if sys.argv[1:] == ["--help"]:
+        print("send-message [--as-user [--model=<id>]] <recipient> <content>")
+        return
     home = Path(os.environ["CFFIXED_USER_HOME"])
     target = os.environ["FIXTURE_DESKTOP_ID"]
     project = os.environ["FIXTURE_PROJECT_ID"]
@@ -104,6 +113,8 @@ def fake_agentapi():
     if action == "new-conversation":
         target = os.environ.get("FIXTURE_NEW_DESKTOP_ID", target)
         assert sys.argv[2] == ("--" if os.environ.get("FIXTURE_AUTO_REVIEW") else "--model=gemini-4-neon-high")
+    elif sys.argv[-1] == "Desktop model":
+        assert sys.argv[2:-2] == ["--as-user", "--model=gemini-4-neon-high"]
     else:
         assert len(sys.argv) == 4
     argument, prompt = sys.argv[-2:]
@@ -123,7 +134,7 @@ def fake_agentapi():
     else:
         assert action == "send-message" and argument == target
         envelope = field(2, target) + field(3, "system") + field(4, prompt) + field(12, field(2, field(1, "concertino-" + project)))
-        turn = field(114, field(4, envelope))
+        turn = field(19, field(3, field(1, prompt))) if "--as-user" in sys.argv else field(114, field(4, envelope))
         receipt = {"sendMessage": {"recipientId": target, "content": prompt}}
     with sqlite3.connect(root / "conversations" / (target + ".db")) as db:
         db.execute("CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_payload BLOB, metadata BLOB)")

@@ -1171,3 +1171,23 @@
 "Figure unavailable on this Mac." = "この Mac には図がありません。";
 "Enable interaction" = "操作を有効にする";
 "Preview unavailable." = "プレビューできません。";
+
+"Model" = "モデル";
+"Reasoning effort" = "推論の強度";
+"Choose a model first" = "先にモデルを選択";
+"Use session settings" = "会話の設定を使う";
+"No other options for this session." = "この会話で選べる他の設定はありません。";
+"Couldn’t load models from the original client." = "元のアプリからモデル一覧を取得できませんでした。";
+"Default" = "デフォルト";
+"Plan" = "プラン";
+"Minimal" = "最小";
+"Low" = "低";
+"Medium" = "中";
+"High" = "高";
+"Extra high" = "非常に高い";
+"Max" = "最大";
+"Ultra" = "超高";
+"Persistent" = "継続";
+"These reply settings are unavailable in this session." = "この会話では選択した返信設定を使えません。";
+"Reply settings apply only to the original conversation." = "返信設定は元の会話にのみ適用されます。";
+"This Antigravity connection can’t change the model in an existing conversation." = "この Antigravity 接続では既存の会話のモデルを変更できません。";

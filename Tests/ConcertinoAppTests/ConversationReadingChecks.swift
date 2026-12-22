@@ -279,22 +279,54 @@ import WebKit
         try expect(store.trail == [parent.id, child.id], "A child opens over its own parent")
         store.back()
         try expect(store.trail.last == parent.id, "Back restores the parent")
-        let turn = try ConversationTurn(source: parent, project: home.path, destination: .original, prompt: "Next")
+        let models = ReplyCatalog.antigravityModels("""
+            gemini-4-neon-high\tGemini Neon (High)
+            gemini-4-neon-low\tGemini Neon (Low)
+            gemini-4-neon-high\tGemini Neon (High)
+            gemini-pro-orchestrator\tOrchestrator (Carbon)
+            not a model
+            """)
+        try expect(models.count == 2 && models[0].title == "Gemini Neon" &&
+                   models[0].efforts == ["low", "high"] && models[0].requiredEffort == "high",
+                   "Group exact model variants, keeping the first available effort")
+        let older = ReplyCatalog.antigravityModels("model-high\tModel (High)", separateEffort: false)
+        let optional = ReplyCatalog.antigravityModels("model-high\tModel (High)\nmodel\tModel")
+        try expect(older.first?.id == "model-high" && older.first?.efforts.isEmpty == true &&
+                   optional.first?.requiredEffort == nil && optional.first?.efforts == ["high"],
+                   "Preserve literal variants on older clients and allow inheritance when a base model is listed last")
+        var choice = ReplySelection(mode: .plan)
+        choice.choose(models[0])
+        try expect(choice.options == ReplyOptions(model: "gemini-4-neon", effort: "high", mode: .plan),
+                   "A variant-only model always sends a supported effort")
+        choice.choose(models[1])
+        try expect(choice.effort == nil, "An unrelated model cannot inherit an incompatible effort")
+        choice.choose(.init(id: "local", title: "Local", efforts: ["high", "medium"], requiredEffort: nil))
+        choice.effort = "medium"
+        let turn = try ConversationTurn(source: parent, project: home.path, destination: .original, prompt: "Next",
+                                        options: choice.options)
         let outbox = ConversationOutbox { current in
-            guard current.id == turn.id else { throw AppCheckFailure("Unexpected request ID") }
+            guard current.id == turn.id, current.options == turn.options else { throw AppCheckFailure("Unexpected request") }
             throw SourceError.unavailable("Offline")
         }
+        outbox.select(choice, for: parent.id)
+        try expect(outbox.selection(parent.id) == choice && outbox.selection(child.id) == ReplySelection(),
+                   "Reply choices stay with their own conversation")
         outbox.edit("Draft", for: parent.id)
         try expect(outbox.draft(child.id).isEmpty && outbox.draft(parent.id) == "Draft", "Keep drafts with their original session")
         try expect(outbox.send(turn, store: store) && !outbox.send(turn, store: store), "Coalesce repeated clicks")
         for _ in 0..<100 where outbox.busy(parent.id) { try await Task.sleep(for: .milliseconds(10)) }
         try expect(outbox.deliveries[parent.id]?.phase.retryable == true, "Keep an interrupted request available")
+        choice.choose(nil)
+        choice.mode = nil
+        try expect(choice.options == ReplyOptions() && outbox.deliveries[parent.id]?.turn.options.effort == "medium",
+                   "Clearing the picker cannot rewrite the pending delivery")
         store.library = library
         let duplicate = try ConversationTurn(source: parent, project: home.path, destination: .original, prompt: "Next")
         try expect(!outbox.send(duplicate, store: store) && outbox.send(turn, store: store), "Retry only the previous delivery ID")
         outbox.reset()
         await Task.yield()
-        try expect(outbox.deliveries.isEmpty && outbox.draft(parent.id).isEmpty, "Changing sources drops pending UI state")
+        try expect(outbox.deliveries.isEmpty && outbox.draft(parent.id).isEmpty &&
+                   outbox.selection(parent.id) == ReplySelection(), "Changing sources drops pending UI state")
     }
 
     private static func render() async throws {

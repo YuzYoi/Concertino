@@ -8,7 +8,13 @@ enum DesktopAgentTurn {
         let prompt: String
         let model: String?
     }
-    private struct Ready: Decodable { let project: String; let revision: String?; let pid: Int32?; let modelSelection: Bool? }
+    private struct Ready: Decodable {
+        let project: String
+        let revision: String?
+        let pid: Int32?
+        let modelSelection: Bool?
+        let replyModelSelection: Bool?
+    }
     private struct Result: Decodable {
         let exitCode: Int?
         let error: String?
@@ -113,7 +119,7 @@ enum DesktopAgentTurn {
     }
 
     @discardableResult
-    static func checkWorker(project: String, needsModelSelection: Bool = false) throws -> String? {
+    static func checkWorker(project: String, needsModelSelection: Bool = false, needsReplyModel: Bool = false) throws -> String? {
         let queue = queue(for: project)
         let offline = SourceError.unavailable("The desktop sidecar is offline. Reopen Antigravity and retry the same request.")
         let fd = open(queue.appendingPathComponent("worker.lock").path, O_RDONLY | O_CLOEXEC)
@@ -128,10 +134,20 @@ enum DesktopAgentTurn {
         if needsModelSelection && info.modelSelection != true {
             throw SourceError.unavailable("Update the Concertino project sidecar before requesting a model.")
         }
+        if needsReplyModel && info.replyModelSelection != true {
+            throw SourceError.unavailable("This Antigravity connection can’t change the model in an existing conversation.")
+        }
         return info.revision
     }
 
     static func send(_ turn: Request, source: Session, request: String) throws -> Acknowledgement {
+        let override = turn.target != nil && turn.model != nil
+        guard !override || (source.agent == .antigravity && source.uuid == turn.target) else {
+            throw SourceError.unavailable("Reply settings apply only to the original conversation.")
+        }
+        func checkReady() throws {
+            try checkWorker(project: turn.project, needsModelSelection: turn.model != nil, needsReplyModel: override)
+        }
         let files = dispatchFiles(project: turn.project, owner: source.uuid, request: request)
         let file = files.file, exists = files.exists(_:)
         if !exists("output"), let data = try? Data(contentsOf: file("result")),
@@ -139,13 +155,13 @@ enum DesktopAgentTurn {
             // Older workers saved Python's agy-models failure verbatim and retained the claim.
             let legacyCatalogError = prior.error?.range(of: #"^Command '\['[^']*/agy', 'models'\]' (returned non-zero exit status|timed out after)"#, options: .regularExpression) != nil
             if prior.retryable == true || legacyCatalogError {
-                try checkWorker(project: turn.project, needsModelSelection: turn.model != nil)
+                try checkReady()
                 if exists("claimed") { try fm.removeItem(at: file("claimed")) }
                 try fm.removeItem(at: file("result"))
             }
         }
         if !exists("result") {
-            try checkWorker(project: turn.project, needsModelSelection: turn.model != nil)
+            try checkReady()
             // Check in dispatch order so a simultaneous rename cannot hide the ticket.
             if !exists("request") && !exists("claimed") && !exists("result") {
                 guard !exists("output") else {
@@ -159,7 +175,7 @@ enum DesktopAgentTurn {
         let waitStart = ProcessInfo.processInfo.systemUptime
         let deadline = waitStart + 60
         while !exists("result") {
-            try checkWorker(project: turn.project, needsModelSelection: turn.model != nil)
+            try checkReady()
             let now = ProcessInfo.processInfo.systemUptime
             guard now < deadline else {
                 throw SourceError.unavailable("The project sidecar has not confirmed this turn. Retry the same request_id to check delivery.")

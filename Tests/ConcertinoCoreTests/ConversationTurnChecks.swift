@@ -5,6 +5,17 @@ import Foundation
 /// detached worker dispatch as the app. Only the disposable test bundle runs it.
 enum ConversationTurnChecks {
     static func handle(_ args: [String]) throws -> Bool {
+        // The catalog reader permits the native CLI but no interpreters.
+        if URL(fileURLWithPath: CommandLine.arguments[0]).lastPathComponent == "agy" {
+            if args == ["--help"] {
+                print("  models   List available models\n  --model value\n  --effort value\n  --mode plan | auto | accept-edits")
+                return true
+            }
+            if args == ["models"] {
+                print("gemini-4-neon-high\tGemini 4 Neon (High)")
+                return true
+            }
+        }
         guard Bundle.main.bundleIdentifier?.hasPrefix("io.github.idealstarry.concertino.fixture.") == true else { return false }
         let home = FileManager.default.homeDirectoryForCurrentUser
         let env = ProcessInfo.processInfo.environment
@@ -17,6 +28,17 @@ enum ConversationTurnChecks {
             throw SourceError.unavailable("Refusing to test on a real conversation.")
         }
         if ConversationTurn.handleWorker(args) { return true }
+        if args.count == 2, args[0] == "--test-catalog" {
+            let catalog = try ReplyCatalog.read(for: SessionLinkReader.session(args[1]))
+            let values: [String: Any] = [
+                "models": Dictionary(uniqueKeysWithValues: catalog.models.map { ($0.id, $0.efforts) }),
+                "modes": catalog.modes.map(\.rawValue),
+                "current": catalog.currentModel ?? "",
+                "effort": catalog.currentEffort ?? ""
+            ]
+            print(String(decoding: try JSONSerialization.data(withJSONObject: values), as: UTF8.self))
+            return true
+        }
         guard args.count == 4, args[0] == "--test-conversation" else { throw SourceError.unavailable("Invalid test mode.") }
         let session = try SessionLinkReader.session(args[1])
         let project = home.appendingPathComponent("project").path
@@ -26,7 +48,9 @@ enum ConversationTurnChecks {
         case "review": destination = .newConversation(review: true)
         default: destination = .linked(try SessionLinkReader.session(args[2]))
         }
-        let turn = try ConversationTurn(source: session, project: project, destination: destination, prompt: args[3])
+        let options = ReplyOptions(model: env["FIXTURE_REPLY_MODEL"], effort: env["FIXTURE_REPLY_EFFORT"],
+                                   mode: env["FIXTURE_REPLY_MODE"].flatMap(ReplyOptions.Mode.init(rawValue:)))
+        let turn = try ConversationTurn(source: session, project: project, destination: destination, prompt: args[3], options: options)
         if args[3] == "Retry overloaded" {
             do {
                 _ = try turn.poll(waitSeconds: 5)

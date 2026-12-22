@@ -47,8 +47,21 @@ def check(binary, home):
                FIXTURE_AUTO_REVIEW="1", FIXTURE_DIRECT_CLI="1", ANTIGRAVITY_EXECUTABLE_DATA_DIR=str(data),
                CONCERTINO_SIDECAR_REVISION=hashlib.sha256(bridge.read_bytes()).hexdigest())
 
-    def send(source, text, target="original", error=None):
-        result = subprocess.run([exe, "--test-conversation", source, target, text], env=env,
+    def catalog(source):
+        script = local / "agy"
+        script.rename(local / "sender")
+        try:
+            shutil.copy2(binary, script)
+            result = subprocess.run([exe, "--test-catalog", source], env=env, cwd=project,
+                                    capture_output=True, text=True, timeout=25)
+        finally:
+            (local / "sender").replace(script)
+        assert result.returncode == 0, result
+        return json.loads(result.stdout)
+
+    def send(source, text, target="original", error=None, **options):
+        settings = {"FIXTURE_REPLY_" + key.upper(): value for key, value in options.items()}
+        result = subprocess.run([exe, "--test-conversation", source, target, text], env=dict(env, **settings),
                                 cwd=project, capture_output=True, text=True, timeout=32)
         if error:
             assert result.returncode != 0 and error in result.stderr, (result, error)
@@ -63,16 +76,34 @@ def check(binary, home):
     log.write_text(json.dumps({"type": "session_meta", "payload": {
         "id": codex, "cwd": str(project), "project_id": "codex-project"}}) + "\n")
     state = home / "codex-test-state"
-    thread = dict(id=codex, cwd=str(project), projectId="codex-project", turns=[])
+    thread = dict(id=codex, cwd=str(project), projectId="codex-project", turns=[],
+                  model="fixture-model", reasoningEffort="medium", modelProvider="native-test")
     state.write_text(json.dumps(dict(thread, turns=[{"id": str(uuid.uuid4()), "status": "inProgress"}])))
     send(source, "While busy", error="running turn")
     state.write_text(json.dumps(dict(thread, cwd=str(home))))
     send(source, "Wrong folder", error="another project or directory")
     state.write_text(json.dumps(thread))
+    assert catalog(source) == {"current": "fixture-model", "effort": "medium", "modes": ["default", "plan"],
+                               "models": {"project-model": ["high"], "fixture-model": ["low", "medium"]}}
+    assert not (home / "resume-options").exists() and json.loads(state.read_text()) == thread
     (home / "reject-turn").touch()
     send(source, "Retry overloaded")
     send(source, "Same thread")
     assert not (home / "thread-start-attempted").exists() and len(json.loads(state.read_text())["turns"]) == 2
+    send(source, "Unsupported", model="project-model", effort="low", error="does not offer")
+    send(source, "Unavailable", model="missing-model", error="not available")
+    send(source, "Explicit plan", model="project-model", effort="high", mode="plan")
+    send(source, "Inherited settings", mode="default")
+    send(source, "Effort only", effort="low")
+    send(source, "Model only", model="project-model")
+    options = json.loads(state.read_text())["replyOptions"]
+    assert options == [{}, {},
+                       {"collaborationMode": {"mode": "plan", "settings": {"model": "project-model",
+                         "reasoning_effort": "high", "developer_instructions": None}}},
+                       {"collaborationMode": {"mode": "default", "settings": {"model": "fixture-model",
+                         "reasoning_effort": "medium", "developer_instructions": None}}},
+                       {"effort": "low"}, {"model": "project-model"}], options
+    assert not (home / "thread-start-attempted").exists()
 
     projects = gemini / "config/projects"
     projects.mkdir(parents=True)
@@ -85,8 +116,12 @@ def check(binary, home):
         db.execute("INSERT INTO conversation_summaries VALUES (?, 'local', '[]', datetime('now'), 'fixture-project', 'antigravity-cli')", (cli,))
     append_cli_message(cli_root / "conversations" / (cli + ".db"), "Before", user=True)
     (home / "finish").touch()
+    assert catalog("antigravity/" + cli) == {"current": "", "effort": "", "modes": ["plan"],
+                                             "models": {"gemini-4-neon": ["high"]}}
+    assert not (home / "launches").exists()
     send("antigravity/" + cli, "CLI reply missing from mirror")
-    assert (home / "launches").read_text().splitlines() == ["one turn"]
+    send("antigravity/" + cli, "CLI plan", model="gemini-4-neon", effort="high", mode="plan")
+    assert (home / "launches").read_text().splitlines() == ["one turn"] * 2
 
     (projects / (project_id + ".json")).write_text(json.dumps({
         "id": project_id, "sidecar": {"sidecarId": name}, "projectResources": folders}))
@@ -107,12 +142,17 @@ def check(binary, home):
         subprocess.run([sys.executable, bridge, "install", project_id, "--folder", str(project)],
                        env=env, capture_output=True, text=True, timeout=20, check=True)
         peer = "antigravity/" + desktop
+        assert catalog(peer) == {"current": "", "effort": "", "modes": [], "models": {"gemini-4-neon": ["high"]}}
+        assert not (home / "desktop-launches").exists()
         send(source, "Missing pair", peer, error="session link has changed")
+        send(source, "No inherited settings", peer, model="fixture-model", error="only to the original")
+        send(peer, "No desktop plan", mode="plan", error="unavailable in this session")
         send(peer, "Continue on Desktop")
+        send(peer, "Desktop model", model="gemini-4-neon", effort="high")
         send(source, "Check local changes", "review")
         send("antigravity/" + review_id, "Send back to existing chat", source)
-        assert (home / "desktop-launches").read_text().splitlines() == ["send-message", "new-conversation"]
-        assert len(json.loads(state.read_text())["turns"]) == 3
+        assert (home / "desktop-launches").read_text().splitlines() == ["send-message", "send-message", "new-conversation"]
+        assert len(json.loads(state.read_text())["turns"]) == 7
         assert not list(home.rglob("ticket.json"))
     finally:
         process.terminate()

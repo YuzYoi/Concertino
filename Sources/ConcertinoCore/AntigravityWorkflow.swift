@@ -99,12 +99,14 @@ public enum AntigravityWorkflow {
         }
         return try submit(source: source, root: turn.directory, request: turn.id.uuidString.lowercased(),
                           prompt: turn.preview, target: turn.target?.uuid,
-                          surface: turn.target?.antigravityOrigin?.rawValue ?? "desktop", model: nil, effort: nil,
+                          surface: turn.target?.antigravityOrigin?.rawValue ?? "desktop",
+                          model: turn.options.model, effort: turn.options.effort, replyMode: turn.options.mode,
                           independentReview: turn.review, approval: nil, waitSeconds: waitSeconds, onProgress: nil)
     }
 
     private static func submit(source: Session, root: String, request: String, prompt: String, target: String?,
-                               surface: String?, model: String?, effort: String?, independentReview: Bool,
+                               surface: String?, model: String?, effort: String?, replyMode: ReplyOptions.Mode? = nil,
+                               independentReview: Bool,
                                approval: AutoHandoffs.Approval?, waitSeconds: Int,
                                onProgress: ((Int, Int) -> Void)?) throws -> AgentTurnStatus {
         let reply = source.agent == .antigravity
@@ -146,9 +148,14 @@ public enum AntigravityWorkflow {
             } else { mode = existing ?? surface ?? "desktop" }
             if let surface, surface != mode { throw SourceError.unavailable("This conversation or request belongs to the " + mode + " surface.") }
             let selection = try ModelSelection(model: model, effort: effort, desktop: mode == "desktop")
+            guard replyMode == nil || (reply && mode == "cli" && replyMode == .plan) else {
+                throw SourceError.unavailable("These reply settings are unavailable in this session.")
+            }
             let ticket = Ticket(prompt: prompt, root: root, target: target, surface: mode, selection: selection,
-                                independentReview: independentReview ? true : nil, replyProject: reply ? source.projectID : nil)
+                                independentReview: independentReview ? true : nil, replyProject: reply ? source.projectID : nil,
+                                replyMode: replyMode)
             let details = (selection?.fingerprint ?? "") + (independentReview ? "\0independent_review" : "")
+                + (replyMode.map { "\0mode=" + $0.rawValue } ?? "")
                 + (approval == nil ? "" : "\0propose_review")
             let fingerprint = digest((target ?? "create") + "\0" + root + "\0" + prompt + details)
             if legacy {
@@ -216,7 +223,7 @@ public enum AntigravityWorkflow {
     }
 
     private struct ModelSelection: Codable {
-        static let levels = ["low", "medium", "high", "xhigh", "max"]
+        static let levels = ReplyCatalog.antigravityEfforts
         let model: String?
         let effort: String?
 
@@ -250,6 +257,7 @@ public enum AntigravityWorkflow {
         let selection: ModelSelection?
         let independentReview: Bool?
         var replyProject: String?
+        var replyMode: ReplyOptions.Mode?
     }
 
     public static func work(owner: String, request: String, reply: Bool = false) {
@@ -430,6 +438,9 @@ public enum AntigravityWorkflow {
                                       observationSeconds: TimeInterval = 12) throws -> Bool {
         let project = try desktopProject(for: ticket, job: job, owner: source.uuid, request: request)
         let variant = ticket.selection?.desktopVariant
+        // Only a direct reply in the app can use agentapi's user surface.
+        // Linked turns retain their agent identity and check model evidence.
+        let userSelection = source.agent == .antigravity && ticket.target == source.uuid && variant != nil
         let lock = ticket.target.map { "chat-" + $0 } ?? "desktop-create-" + source.uuid + "-" + request
         let lockDirectory = storage.appendingPathComponent("Locks/" + lock)
         let pending = DesktopPending(project: project, owner: source.uuid, request: request, reply: source.agent == .antigravity ? true : nil)
@@ -519,7 +530,7 @@ public enum AntigravityWorkflow {
                 do {
                     try Data("desktop".utf8).write(to: job.appendingPathComponent("dispatch-surface"), options: .atomic)
                     let acknowledgement = try DesktopAgentTurn.send(.init(project: project, target: ticket.target, prompt: ticket.prompt,
-                                                                          model: ticket.target == nil ? variant : nil),
+                                                                          model: ticket.target == nil || userSelection ? variant : nil),
                                                                     source: source, request: request)
                     try Data(acknowledgement.uuid.utf8).write(to: idFile, options: .atomic)
                     uuid = acknowledgement.uuid
@@ -547,7 +558,7 @@ public enum AntigravityWorkflow {
                     let messages = transcript.messages
                     let delta = afterStep.map { step in messages.drop(while: { $0.id <= step }) } ?? messages.dropFirst(legacyCount)
                     let input = desktopInput(in: delta, prompt: prompt,
-                                             sidecarInputs: ticket.target == nil ? nil : transcript.sidecarInputs,
+                                             sidecarInputs: ticket.target == nil || userSelection ? nil : transcript.sidecarInputs,
                                              allowLegacyPrefix: acknowledged != nil && ticket.target != nil)
                     let reply: Message?
                     if let confirmed { reply = messages.first(where: confirmed.matches) }
@@ -774,7 +785,8 @@ public enum AntigravityWorkflow {
                     sender = try SessionLinks.dispatch(from: source, to: target) {
                         if target == nil { try prepareInitialLink(in: job) }
                         try Data("cli".utf8).write(to: job.appendingPathComponent("dispatch-surface"), options: .atomic)
-                        return try launch(prompt, args: args + (ticket.selection?.cliFlags ?? []), root: root, log: log)
+                        let plan = ticket.replyMode == .plan ? ["--mode", "plan"] : []
+                        return try launch(prompt, args: args + (ticket.selection?.cliFlags ?? []) + plan, root: root, log: log)
                     }
                 }
                 // The CLI writes the ID here itself, even if the MCP client disconnects.

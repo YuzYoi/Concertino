@@ -33,6 +33,7 @@ import SwiftUI
     }
 
     @Published private(set) var deliveries: [String: Delivery] = [:]
+    @Published private var selections = [String: ReplySelection]()
     private var tasks: [String: Task<Void, Never>] = [:]
     private var drafts = [String: String]()
     private var finished = [String]()
@@ -43,10 +44,15 @@ import SwiftUI
 
     func draft(_ id: String) -> String { drafts[id] ?? "" }
     func edit(_ text: String, for id: String) { drafts[id] = text.isEmpty ? nil : text }
+    func selection(_ id: String) -> ReplySelection { selections[id] ?? ReplySelection() }
+    func select(_ value: ReplySelection, for id: String) {
+        selections[id] = value == ReplySelection() ? nil : value
+    }
     func reset() {
         tasks.values.forEach { $0.cancel() }
         tasks.removeAll()
         drafts.removeAll()
+        selections.removeAll()
         finished.removeAll()
         deliveries.removeAll()
     }
@@ -143,26 +149,35 @@ struct SessionComposer: View {
                 if message.utf8.count > 64_000 {
                     Text(lang.text("Enter a message of up to 64 KB.")).font(.caption).foregroundStyle(.secondary)
                 }
-                HStack(alignment: .bottom, spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
                     TextField("", text: Binding(get: { message }, set: { value in
                         message = value
                         outbox.edit(value, for: session.id)
                     }), prompt: Text(lang.text("Reply in %@", session.clientName)).foregroundColor(.secondary), axis: .vertical)
                     .textFieldStyle(.plain).lineLimit(1...4).focused($focused)
                     .accessibilityLabel(lang.text("Reply in %@", session.clientName))
-                    .padding(.vertical, 6)
-                    Button(action: submit) {
-                        Image(systemName: "arrow.up.circle.fill").font(.system(size: 24))
-                            .frame(width: 28, height: 28).contentShape(Circle())
+                    .padding(.horizontal, 7).padding(.top, 6)
+                    HStack(spacing: 4) {
+                        ReplyControls(session: session, selection: Binding(
+                            get: { outbox.selection(session.id) },
+                            set: { outbox.select($0, for: session.id) }
+                        ))
+                        .id(session.id)
+                        .disabled(busy || delivery?.phase.retryable == true)
+                        Spacer(minLength: 0)
+                        Button(action: submit) {
+                            Image(systemName: "arrow.up.circle.fill").font(.system(size: 24))
+                                .frame(width: 28, height: 28).contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .disabled(!readable || busy || delivery?.phase.retryable == true ||
+                                  message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || message.utf8.count > 64_000)
+                        .help(lang.text("Send to this session"))
+                        .accessibilityLabel(lang.text("Send to this session"))
                     }
-                    .buttonStyle(.plain)
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(!readable || busy || delivery?.phase.retryable == true ||
-                              message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || message.utf8.count > 64_000)
-                    .help(lang.text("Send to this session"))
-                    .accessibilityLabel(lang.text("Send to this session"))
                 }
-                .padding(.leading, 13).padding(.trailing, 6).padding(.vertical, 5)
+                .padding(.horizontal, 6).padding(.vertical, 5)
                 .overlay {
                     RoundedRectangle(cornerRadius: 15, style: .continuous)
                         .strokeBorder(focused ? Color.accentColor : Surface.rule, lineWidth: focused ? 1.4 : 1)
@@ -177,7 +192,8 @@ struct SessionComposer: View {
     private func submit() {
         guard readable, !busy else { return }
         do {
-            let turn = try ConversationTurn(source: session, project: project, destination: .original, prompt: message)
+            let turn = try ConversationTurn(source: session, project: project, destination: .original, prompt: message,
+                                            options: outbox.selection(session.id).options)
             guard outbox.send(turn, store: store) else { store.alert = "Check the previous delivery first."; return }
             message = ""
             outbox.edit("", for: session.id)

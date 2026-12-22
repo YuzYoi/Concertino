@@ -30,10 +30,12 @@ public struct ConversationTurn: Sendable, Identifiable {
     public let directory: String
     public let prompt: String
     public let review: Bool
+    public let options: ReplyOptions
     public var isReply: Bool { source.id == target?.id }
     public var preview: String { get throws { try review ? IndependentReview.prompt(for: prompt) : prompt } }
 
-    public init(source: Session, project: String?, destination: Destination, prompt: String) throws {
+    public init(source: Session, project: String?, destination: Destination, prompt: String,
+                options: ReplyOptions = .init()) throws {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.utf8.count <= 64_000, !text.utf8.contains(0),
               UUID(uuidString: source.uuid)?.uuidString.lowercased() == source.uuid else {
@@ -41,8 +43,10 @@ public struct ConversationTurn: Sendable, Identifiable {
         }
         self.source = source
         self.prompt = text
+        self.options = options
         switch destination {
         case .original:
+            try options.validate(for: source)
             guard let cwd = source.replyDirectory(in: project) else {
                 throw SourceError.unavailable("Open the original client to continue this session.")
             }
@@ -51,6 +55,9 @@ public struct ConversationTurn: Sendable, Identifiable {
             target = source
             review = false
         case .linked, .newConversation:
+            guard options == ReplyOptions() else {
+                throw SourceError.unavailable("Reply settings apply only to the original conversation.")
+            }
             guard let project, source.roots.contains(project), source.canLink,
                   source.agent == .codex || source.isAntigravityDesktop else {
                 throw SourceError.unavailable("Connect both desktop clients before handing off.")

@@ -61,7 +61,11 @@ def fake_app_server():
             assert Path(params["cwd"]).samefile(project)
             setting = project / "fixture-model-setting"
             result = {"config": {"model": setting.read_text() if setting.exists() else None}}
+        elif method == "collaborationMode/list":
+            result = {"data": [{"mode": value} for value in ("plan", "default", "unknown")]}
         elif method == "model/list":
+            if state and state.get("modelProvider") and (home / "isolated-turn-fixture").exists():
+                assert params.get("modelProvider") == state["modelProvider"]
             with (home / "catalog-calls").open("a") as log:
                 log.write("model/list\n")
             if not params.get("cursor"):
@@ -85,7 +89,10 @@ def fake_app_server():
             assert params["threadId"] == state["id"]
             if method in ("thread/read", "thread/resume"):
                 result = {"thread": dict(state, turns=state["turns"] if params.get("includeTurns") else []),
-                          "model": "fixture-model"}
+                          "model": params.get("model", "fixture-model"), "reasoningEffort": "medium"}
+                if method == "thread/resume" and (home / "isolated-turn-fixture").exists():
+                    with (home / "resume-options").open("a") as log:
+                        log.write(json.dumps(params) + "\n")
             elif method == "thread/turns/list":
                 if (home / "busy-on-history").exists():
                     (home / "busy-on-history").unlink()
@@ -143,7 +150,11 @@ def fake_app_server():
                 for role, body in [("user", prompt), ("assistant", answer)]:
                     record("response_item", {"type": "message", "role": role, "content": [{"type": "text", "text": body}]})
                 state["turns"].append(turn)
-                if os.environ.get("FIXTURE_AUTO_REVIEW"):
+                if (home / "isolated-turn-fixture").exists():
+                    state.setdefault("replyOptions", []).append({
+                        k: v for k, v in params.items() if k not in ("input", "clientUserMessageId", "threadId")
+                    })
+                elif os.environ.get("FIXTURE_AUTO_REVIEW"):
                     assert "effort" not in params
                 else:
                     state.setdefault("efforts", []).append(params["effort"])
