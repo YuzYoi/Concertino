@@ -65,6 +65,12 @@ public struct TranscriptSnapshot: Sendable {
     private let sessionID: String
     private let version: TranscriptVersion?
 
+    /// Two reads are interchangeable only when both finished on a stable
+    /// revision. A missing version must always refresh the reader.
+    public func isSameRevision(as other: Self) -> Bool {
+        version != nil && version == other.version && sessionID == other.sessionID && sourceFile == other.sourceFile
+    }
+
     public static func load(_ session: Session, cached: Self? = nil) throws -> Self {
         let start = TranscriptVersion(session)
         if let start, let cached, cached.sessionID == session.id, cached.sourceFile == session.sourceFile,

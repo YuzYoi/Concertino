@@ -79,68 +79,10 @@ struct MessageHTML: View {
             .frame(maxWidth: .infinity)
             .frame(height: height ?? initialHeight)
             .overlay { if visible && height == nil { DetailLoadingIndicator().allowsHitTesting(false) } }
-            .background { PreviewVisibility(visible: $visible).allowsHitTesting(false).accessibilityHidden(true) }
-        }
-    }
-}
-
-/// A lazy stack can replace its estimated height after the transcript
-/// restores a bookmark or scrolls to the bottom. SwiftUI's last geometry
-/// callback may still describe the old clip. Check the actual AppKit clip
-/// after layout, even while the web view itself is not mounted.
-struct PreviewVisibility: NSViewRepresentable {
-    @Binding var visible: Bool
-
-    func makeNSView(context: Context) -> Marker { Marker() }
-    func updateNSView(_ view: Marker, context: Context) { view.observe($visible) }
-    static func dismantleNSView(_ view: Marker, coordinator: ()) { view.stop() }
-
-    final class Marker: NSView {
-        private var binding: Binding<Bool>?
-        private weak var clip: NSClipView?
-        private var scheduled = false
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if window != nil { schedule() }
-        }
-
-        func observe(_ binding: Binding<Bool>) {
-            self.binding = binding
-            schedule()
-        }
-
-        func stop() {
-            NotificationCenter.default.removeObserver(self)
-            binding = nil
-            clip = nil
-        }
-
-        @objc private func schedule() {
-            guard !scheduled else { return }
-            scheduled = true
-            DispatchQueue.main.async { [weak self] in self?.measure() }
-        }
-
-        private func measure() {
-            scheduled = false
-            guard let binding, window != nil else { return }
-            let viewport = enclosingScrollView?.contentView
-            if clip !== viewport {
-                let center = NotificationCenter.default
-                center.removeObserver(self)
-                clip = viewport
-                if let viewport {
-                    viewport.postsBoundsChangedNotifications = true
-                    center.addObserver(self, selector: #selector(schedule), name: NSView.boundsDidChangeNotification, object: viewport)
-                    for view in [self, viewport.documentView].compactMap({ $0 }) {
-                        view.postsFrameChangedNotifications = true
-                        center.addObserver(self, selector: #selector(schedule), name: NSView.frameDidChangeNotification, object: view)
-                    }
-                }
+            .background {
+                TranscriptVisibility(visible: $visible, kind: mode == .math ? .math : .preview, measured: height != nil)
+                    .allowsHitTesting(false).accessibilityHidden(true)
             }
-            let nearby = viewport.map { $0.bounds.insetBy(dx: 0, dy: -300).intersects(convert(bounds, to: $0)) } ?? true
-            if binding.wrappedValue != nearby { binding.wrappedValue = nearby }
         }
     }
 }
@@ -193,11 +135,24 @@ struct IsolatedHTML: NSViewRepresentable {
         configuration.allowsAirPlayForMediaPlayback = false
         let controller = configuration.userContentController
         controller.add(delegate, contentWorld: .defaultClient, name: "measure")
+        if delegate.mode == .math, terms.isEmpty {
+            controller.addUserScript(mathScript)
+        } else {
+            controller.addUserScript(script(mode: delegate.mode, terms: terms))
+        }
+        return configuration
+    }
+
+    // Reuse only the bundled renderer. Search terms, page content, script
+    // handlers and web storage remain private to the individual preview.
+    private static let mathScript = script(mode: .math, terms: [])
+
+    private static func script(mode: LocalPreview.Mode, terms: [String]) -> WKUserScript {
         let script = """
         (() => {
-          if (!document.body || (window === top) === \(delegate.mode == .figure)) return;
-          \(delegate.mode == .math ? FormulaResources.assets?.script ?? "" : "")
-          \(delegate.mode == .math ? searchScript(terms) : "")
+          if (!document.body || (window === top) === \(mode == .figure)) return;
+          \(mode == .math ? FormulaResources.assets?.script ?? "" : "")
+          \(mode == .math ? searchScript(terms) : "")
           let previous = -1;
           const measure = () => {
             const height = Math.ceil(document.body.getBoundingClientRect().height);
@@ -206,14 +161,16 @@ struct IsolatedHTML: NSViewRepresentable {
               window.webkit.messageHandlers.measure.postMessage(height);
             }
           };
-          new ResizeObserver(measure).observe(document.body);
-          document.fonts.ready.then(measure);
-          measure();
+          // Use the final font metrics for the first layout as well. Measuring
+          // fallback fonts first moves equations a second time during a swipe.
+          document.body.getBoundingClientRect();
+          document.fonts.ready.then(() => {
+            new ResizeObserver(measure).observe(document.body);
+            measure();
+          });
         })();
         """
-        controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd,
-                                              forMainFrameOnly: false, in: .defaultClient))
-        return configuration
+        return WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: false, in: .defaultClient)
     }
 
     /// Highlight just the prose. Replacing the contents of a typeset span
@@ -262,8 +219,9 @@ struct IsolatedHTML: NSViewRepresentable {
     }
 
     @MainActor static func load(_ page: String, into view: WKWebView, delegate: PreviewDelegate) async {
-        guard let rules = await rules.value else { delegate.fail(); return }
+        let rules = await rules.value
         guard !Task.isCancelled, view.navigationDelegate === delegate else { return }
+        guard let rules else { delegate.fail(); return }
         view.configuration.userContentController.add(rules)
         view.loadHTMLString(page, baseURL: nil)
     }
@@ -292,7 +250,7 @@ struct IsolatedHTML: NSViewRepresentable {
     func updateNSView(_ view: WKWebView, context: Context) {}
 
     static func dismantleNSView(_ view: WKWebView, coordinator: PreviewDelegate) {
-        coordinator.task?.cancel()
+        coordinator.stop()
         view.configuration.userContentController.removeScriptMessageHandler(forName: "measure", contentWorld: .defaultClient)
         view.navigationDelegate = nil
         view.uiDelegate = nil
@@ -305,6 +263,7 @@ struct IsolatedHTML: NSViewRepresentable {
         private let height: Binding<CGFloat?>
         private let failed: Binding<Bool>
         private(set) var measured = false
+        private var stopped = false
         private var loadedPage = false
         private var loadedFrame = false
         init(mode: LocalPreview.Mode, height: Binding<CGFloat?>, failed: Binding<Bool>) {
@@ -314,7 +273,7 @@ struct IsolatedHTML: NSViewRepresentable {
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.name == "measure", message.frameInfo.isMainFrame == (mode != .figure),
+            guard !stopped, message.name == "measure", message.frameInfo.isMainFrame == (mode != .figure),
                   let number = message.body as? Double, let bounded = LocalPreview.height(number) else { return }
             // A long derivation belongs to the outer scroll, like prose.
             if !measured {
@@ -348,7 +307,15 @@ struct IsolatedHTML: NSViewRepresentable {
             decisionHandler(.deny)
         }
 
-        func fail() { failed.wrappedValue = true }
+        func stop() {
+            stopped = true
+            task?.cancel()
+            task = nil
+        }
+
+        func fail() {
+            if !stopped { failed.wrappedValue = true }
+        }
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { fail() }
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             if (error as? URLError)?.code != .cancelled { fail() }

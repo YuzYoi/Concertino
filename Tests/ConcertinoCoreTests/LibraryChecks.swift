@@ -243,6 +243,28 @@ private enum LibraryChecks {
                   reader.read(footer + "\nMore text", isUser: false) == nil &&
                   reader.read(String(footer.dropLast()), isUser: false) == nil,
                   "Keep literal, incomplete and user-provided markup intact")
+        let browser = #"::browser-complete{title="Checked \"Preview\" in Safari"}"#
+        let title = #"Checked "Preview" in Safari"#
+        let note = reader.read(browser + "\n" + footer, isUser: false)
+        try check(note?.isBrowserStatus == true && note?.plainText == title && note?.body == title,
+                  "A standalone browser result displays and copies only its unescaped title")
+        for literal in [fence + "\n" + browser + "\n" + fence, "    " + browser, browser + "\nNext",
+                        String(browser.dropLast()), #"::browser-complete{title=""}"#,
+                        #"::browser-complete{title="Two\nlines"}"#, #"::browser-complete{title="Bad" data="more"}"#] {
+            try check(reader.read(literal, isUser: false) == nil, "Preserve code and incomplete browser examples")
+        }
+        try check(reader.read(browser, isUser: true) == nil, "Do not reinterpret a user's example as a status")
+        let event = try JSONSerialization.data(withJSONObject: ["type": "event_msg", "payload": [
+            "type": "agent_message", "message": browser
+        ]])
+        try event.write(to: session.sourceFile)
+        let browserSnapshot = try TranscriptSnapshot.load(session)
+        let browserIndex = MessageIndex()
+        let result = try await browserIndex.search(MessageQuery("Preview"), sessions: [session])
+        let hiddenTag = try await browserIndex.search(MessageQuery("browser-complete"), sessions: [session])
+        try check(result.matches.first?.address.messageID(in: browserSnapshot.messages, sessionID: session.id) == 0 &&
+                  browserSnapshot.messages.first?.text == browser && hiddenTag.matches.isEmpty,
+                  "Index the title, but retain the exact original message as the destination")
         try await attachmentMessages(in: session, footer: footer)
     }
 

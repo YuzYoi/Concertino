@@ -6,6 +6,7 @@ struct TranscriptViewport<Content: View>: View {
     @Binding var following: Bool
     let revision: Int
     let position: SessionTranscriptState.Position
+    let didScroll: (SessionReading.Anchor) -> Void
     let willReflow: () -> Void
     @ViewBuilder let content: () -> Content
     @ViewState private var settledWidth: CGFloat?
@@ -17,12 +18,13 @@ struct TranscriptViewport<Content: View>: View {
             let width = min(840, max(1, frame.size.width - 2 * DetailLayout.pageInset))
             DetailScrollView {
                 content()
+                    .environment(\.transcriptLandmarks, position)
                     .frame(width: settledWidth ?? width, alignment: .leading)
                     .padding(.horizontal, DetailLayout.pageInset).padding(.vertical, 14)
                     .frame(width: max(1, frame.size.width), alignment: .topLeading)
                     .frame(minHeight: frame.size.height, alignment: .topLeading)
                     .background {
-                        TranscriptEnd(following: $following, revision: revision, position: position)
+                        TranscriptEnd(following: $following, revision: revision, position: position, didScroll: didScroll)
                             .allowsHitTesting(false).accessibilityHidden(true)
                     }
             }
@@ -57,23 +59,34 @@ private struct InitialTranscriptAnchor: ViewModifier {
     }
 }
 
-/// The document height changes as lazy rows replace estimates and as rich
+/// The document height changes as older rows replace estimates and as rich
 /// content is measured. Follow its real bottom until the reader scrolls away.
 /// Observing the clip avoids updating the whole SwiftUI tree on each scroll.
-private struct TranscriptEnd: NSViewRepresentable {
+struct TranscriptEnd: NSViewRepresentable {
     @Binding var following: Bool
     let revision: Int
     let position: SessionTranscriptState.Position
 
+    let didScroll: (SessionReading.Anchor) -> Void
     func makeNSView(context: Context) -> Marker { Marker() }
     func updateNSView(_ view: Marker, context: Context) {
+        view.didScroll = didScroll
         view.position = position
         view.install($following, revision: revision)
     }
     static func dismantleNSView(_ view: Marker, coordinator: ()) { view.stop() }
 
-    final class Marker: NSView {
-        weak var position: SessionTranscriptState.Position?
+    final class Marker: NSView, TranscriptPositionObserver {
+        var didScroll: ((SessionReading.Anchor) -> Void)?
+        weak var position: SessionTranscriptState.Position? {
+            didSet {
+                guard oldValue !== position else { return }
+                // SwiftUI may mount the replacement before dismantling the
+                // outgoing marker. Only its owner can detach the observer.
+                if oldValue?.observer === self { oldValue?.observer = nil }
+                position?.observer = self
+            }
+        }
         private weak var scroller: NSScrollView?
         private var binding: Binding<Bool>?
         private var following = false
@@ -101,6 +114,8 @@ private struct TranscriptEnd: NSViewRepresentable {
             NotificationCenter.default.removeObserver(self)
             scroller = nil
             binding = nil
+            didScroll = nil
+            position = nil
         }
 
         private func schedule() {
@@ -128,9 +143,13 @@ private struct TranscriptEnd: NSViewRepresentable {
             }
             documentHeight = document.frame.height
             clipHeight = clip.bounds.height
-            guard following, clipHeight > 0, documentHeight > 0 else { return }
+            guard clipHeight > 0, documentHeight > 0 else { return }
             var bounds = clip.bounds
-            bounds.origin.y = documentHeight - clipHeight
+            if following {
+                bounds.origin.y = documentHeight - clipHeight
+            } else if let position, !position.holding, let y = position.origin(in: clip, height: documentHeight) {
+                bounds.origin.y = y
+            } else { return }
             let destination = clip.constrainBoundsRect(bounds).origin
             hasPosition = true
             guard abs(destination.y - clip.bounds.minY) > 0.5 else { return }
@@ -140,7 +159,12 @@ private struct TranscriptEnd: NSViewRepresentable {
             moving = false
         }
 
-        @objc private func resized() { if following { schedule() } }
+        func readingLineMoved() {
+            guard !moving, !following else { return }
+            settle()
+        }
+
+        @objc private func resized() { schedule() }
 
         @objc private func scrolled() {
             guard !moving, let scroll = scroller, let document = scroll.documentView else { return }
@@ -156,11 +180,17 @@ private struct TranscriptEnd: NSViewRepresentable {
 
         @objc private func userScrolled() {
             guard !moving, let scroll = scroller, let document = scroll.documentView else { return }
+            if !following, document.frame.height != documentHeight { settle() }
             position?.userScrolled(in: scroll.contentView)
             let isAtEnd = document.frame.height - scroll.contentView.bounds.maxY < 6
-            guard following != isAtEnd else { return }
-            following = isAtEnd
-            binding?.wrappedValue = isAtEnd
+            if following != isAtEnd {
+                following = isAtEnd
+                binding?.wrappedValue = isAtEnd
+            }
+            if !isAtEnd, let position, let anchor = position.remember(in: scroll.contentView) {
+                position.observer = self
+                didScroll?(anchor)
+            }
         }
     }
 }

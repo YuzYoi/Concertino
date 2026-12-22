@@ -343,7 +343,7 @@ struct SessionTranscriptState {
         var remaining = 8 * 1024
         var start = messages.endIndex
         for message in messages.suffix(previewCount).reversed() {
-            let bytes = message.text.utf8.count
+            let bytes = message.displayText.utf8.count + (message.annotations?.attachments.count ?? 0) * 256
             if bytes > remaining, messages.endIndex - start >= 2 { break }
             remaining -= bytes
             start -= 1
@@ -352,32 +352,9 @@ struct SessionTranscriptState {
     }
     let reading: SessionReading
 
-    // These belong to the mounted reader, never to the cached transcript.
-    @MainActor final class Position {
-        weak var clip: NSClipView?
-        var pin: SessionReading.Anchor?
-        var clipY: CGFloat = 0
-        var rowY: CGFloat = 0
-
-        // SwiftUI can also move the clip when a lazy row's estimated height
-        // changes. Keep the bookmark until the reader actually scrolls.
-        var holding: Bool { pin != nil && clip != nil }
-
-        func userScrolled(in view: NSClipView) {
-            guard view === clip else { return }
-            pin = nil
-            clipY = view.bounds.minY
-        }
-
-        func origin(for row: CGRect, in bounds: CGRect, documentHeight: CGFloat) -> CGFloat? {
-            if let pin { return row.minY + row.height * pin.fraction }
-            // If a shorter estimate forced the viewport against the bottom,
-            // preserve the user's offset from the bookmark before that clamp.
-            let clamped = clipY + bounds.height > documentHeight && abs(bounds.maxY - documentHeight) <= 1
-            guard rowY < clipY + bounds.height, clipY == bounds.minY || clamped else { return nil }
-            return clipY + row.minY - rowY
-        }
-    }
+    // Only the bookmark lives in the cached transcript. Geometry belongs
+    // to the mounted reader and is discarded with its scroll view.
+    typealias Position = TranscriptPosition
     private(set) var alignment = Position()
     private(set) var pinnedID: Int?
     var restoring: SessionReading.Anchor?
@@ -413,6 +390,9 @@ struct SessionTranscriptState {
         reading = cached?.reading ?? SessionReading()
         restoring = reading.anchor
         pinnedID = reading.anchor?.messageID
+        if let cached {
+            firstRow = reading.expanded ? 0 : Self.previewStart(cached.messages)
+        }
     }
 
     // Keep the first rendered row stable while this view is open. On reopening,
@@ -433,7 +413,7 @@ struct SessionTranscriptState {
     }
 
     mutating func showEarlier() {
-        if earlierCount > 0, let messages = entry?.messages {
+        if earlierCount > 0, let messages = entry?.messages, messages.indices.contains(earlierCount) {
             // Retain the first visible reply when inserting older history.
             reading.anchor = .init(messageID: messages[earlierCount].id, fraction: 0)
             restoreReadingPosition()
@@ -608,10 +588,11 @@ struct SessionDetail: View {
     }
 
     private func bubble(_ message: Message) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        let browserStatus = message.annotations?.isBrowserStatus == true
+        return VStack(alignment: .leading, spacing: 5) {
             if message.isDelegatedTask {
                 Text(lang.text("From the parent session")).font(.caption).foregroundStyle(.secondary)
-            } else if !message.isUser {
+            } else if !message.isUser && !browserStatus {
                 HStack(spacing: 6) {
                     Text(session.agent.name).font(.caption).foregroundStyle(.secondary)
                     if let references = message.annotations?.references, !references.isEmpty {
@@ -630,7 +611,14 @@ struct SessionDetail: View {
                 if let attachments = message.annotations?.attachments, !attachments.isEmpty {
                     MessageAttachments(files: attachments, terms: terms)
                 }
-                if !message.bodyText.isEmpty {
+                if browserStatus {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: "globe").accessibilityLabel(lang.text("Browser"))
+                        Text(MessageHighlight.string(message.bodyText, terms: terms))
+                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    }
+                    .font(.callout).foregroundStyle(.secondary)
+                } else if !message.bodyText.isEmpty {
                     MessageBody(text: message.bodyText, terms: terms, documents: documents,
                                 assistantSession: message.isUser ? nil : session.id)
                         .equatable()
@@ -659,61 +647,34 @@ struct SessionDetail: View {
         return store.trail.last == session.id
     }
 
-    private struct ReadingOffset: Equatable {
-        let fraction: CGFloat
-        let visit: Int
-    }
-
     private func trackedBubble(_ message: Message) -> some View {
-        let visit = followingLatest ? 0 : 1
-        return bubble(message)
-            .onGeometryChange(for: ReadingOffset?.self, of: { proxy in
-                let rect = proxy.frame(in: .scrollView)
-                guard rect.minY <= 14, rect.maxY > 0, rect.height > 0 else { return nil }
-                return ReadingOffset(fraction: max(0, -rect.minY / rect.height), visit: visit)
-            }) { offset in
-                if let offset, tracksReading {
-                    transcript.reading.anchor = .init(messageID: message.id, fraction: offset.fraction)
-                }
+        bubble(message)
+            .background {
+                TranscriptLandmark(position: transcript.alignment, messageID: message.id)
+                    .allowsHitTesting(false).accessibilityHidden(true)
             }
     }
 
-    @ViewBuilder private func lazyRows(_ messages: ArraySlice<Message>) -> some View {
-        if !messages.isEmpty {
-            LazyVStack(alignment: .leading, spacing: 14) {
-                // Estimate a few messages together. A short prompt followed by
-                // a long answer otherwise makes the lazy stack alternate between
-                // very different height estimates as we jump through history.
-                let groupSize = 4
-                ForEach(0..<((messages.count + groupSize - 1) / groupSize), id: \.self) { group in
-                    let start = messages.startIndex + group * groupSize
-                    VStack(alignment: .leading, spacing: 14) {
-                        ForEach(messages[start..<min(messages.endIndex, start + groupSize)]) { message in
-                            trackedBubble(message)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // A bookmark can start near the end of a paragraph. Lay out its neighbors
-    // too so the first screen doesn't fall inside an estimated (empty) part
-    // of either lazy stack while rich content changes height.
     @ViewBuilder private func rows(_ messages: ArraySlice<Message>) -> some View {
         let range = transcript.measuredRange(in: messages)
-        lazyRows(messages[..<range.lowerBound])
-        ForEach(messages[range]) { message in
-            trackedBubble(message)
-                .background {
-                    if message.id == transcript.pinnedID {
-                        ReadingAlignment(messageID: message.id, position: transcript.alignment,
-                                         pending: $transcript.restoring)
-                            .allowsHitTesting(false).accessibilityHidden(true)
+        let groupSize = 8
+        ForEach(Array(stride(from: messages.startIndex, to: messages.endIndex, by: groupSize)), id: \.self) { start in
+            let block = messages[start..<min(messages.endIndex, start + groupSize)]
+            TranscriptBand(count: block.count, required: range.overlaps(block.indices)) {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(block) { message in
+                        trackedBubble(message)
+                            .background {
+                                if message.id == transcript.pinnedID {
+                                    ReadingAlignment(messageID: message.id, position: transcript.alignment,
+                                                     pending: $transcript.restoring)
+                                        .allowsHitTesting(false).accessibilityHidden(true)
+                                }
+                            }
                     }
                 }
+            }
         }
-        lazyRows(messages[range.upperBound...])
     }
 
     private func latest() {
@@ -725,7 +686,9 @@ struct SessionDetail: View {
         TranscriptViewport(following: Binding(get: { followingLatest }, set: { value in
             if value { latest() }
             else { followingLatest = false }
-        }), revision: transcript.entry?.messages.count ?? 0, position: transcript.alignment, willReflow: {
+        }), revision: transcript.entry?.messages.count ?? 0, position: transcript.alignment, didScroll: { anchor in
+            if tracksReading { transcript.reading.anchor = anchor }
+        }, willReflow: {
             if tracksReading { transcript.restoreReadingPosition() }
         }) {
             VStack(alignment: .leading, spacing: 14) {
@@ -798,8 +761,7 @@ struct SessionDetail: View {
                         ?? (target?.sessionID == session.id ? target?.messageID(in: result.messages) : nil)
                     let appended = result.sourceFile == cached?.sourceFile &&
                         SessionTranscriptState.appends(result.messages, to: cached?.messages)
-                    // Prepare the visible end outside the main actor. Earlier
-                    // lazy rows pay no cost until the reader requests them.
+                    // Prepare the visible end without blocking window events.
                     if let jump, let target = result.messages.first(where: { $0.id == jump }) {
                         _ = renderer.document(target.bodyText, assistant: !target.isUser)
                     }
@@ -826,6 +788,10 @@ struct SessionDetail: View {
                         store.alert = "The original message changed or is no longer available."
                     }
                 }
+                // A periodic library scan must not rebuild an unchanged
+                // conversation or move the reader back to its end.
+                if visit == nil, target?.sessionID != session.id, let cached,
+                   result.isSameRevision(as: cached) { return }
                 // During a column change both readers can finish the same visit.
                 // Acknowledge the request once, but mark the match in each reader.
                 transcript.didRead(result.messages, snapshot: result, appended: appended,
@@ -841,8 +807,7 @@ struct SessionDetail: View {
 
 }
 
-/// Anchor the selected message until the user moves the viewport. A lazy
-/// stack can refine the heights of earlier messages well after the first layout.
+/// Anchor the selection until the user moves the viewport.
 private struct ReadingAlignment: NSViewRepresentable {
     let messageID: Int
     let position: SessionTranscriptState.Position
@@ -857,8 +822,8 @@ private struct ReadingAlignment: NSViewRepresentable {
 
     static func dismantleNSView(_ view: Marker, coordinator: ()) { view.alignment = nil }
 
-    // Track the row and the containing document. A lazy stack may revise its
-    // estimated height even when the row itself hasn't been laid out again.
+    // Both the target and the document can change size as a search result
+    // or a saved reading position acquires its surrounding messages.
     final class Marker: NSView {
         var alignment: ReadingAlignment?
         private var scheduled = false
@@ -896,13 +861,10 @@ private struct ReadingAlignment: NSViewRepresentable {
             // A previous marker may still have a queued callback during a jump.
             guard pending.messageID == messageID else { return }
             position.clip = clip
+            position.forget()
             position.pin = pending
         } else {
-            guard position.clip === clip else { return }
-        }
-        defer {
-            position.clipY = clip.bounds.minY
-            position.rowY = frame.minY
+            guard position.clip === clip, position.holding else { return }
         }
         var bounds = clip.bounds
         guard let y = position.origin(for: frame, in: bounds, documentHeight: document.frame.height) else { return }

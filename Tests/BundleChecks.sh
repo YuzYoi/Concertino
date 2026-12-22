@@ -16,7 +16,19 @@ if [[ -n "$(find "$app/Contents" \( -iname mihomo -o -iname 'mihomo-darwin-*' -o
 fi
 if [[ ${CONCERTINO_PRIVATE:-true} == true ]]; then
     test "$(plutil -extract CFBundleShortVersionString raw "$info")" = 0.2.0
-    test "$(plutil -extract ConcertinoPrerelease raw "$info")" = alpha.3
+    # Keep one source of truth for the alpha number. The app checks also
+    # verify the current list and each localized title and description.
+    python3 -B - "$info" <<'PY'
+import plistlib, re, sys
+
+with open(sys.argv[1], "rb") as file:
+    info = plistlib.load(file)
+prefix = re.escape(info["CFBundleShortVersionString"]) + r"-alpha\.([1-9][0-9]*)"
+numbers = [int(match[1]) for version in info["ConcertinoReleaseNotes"]
+           if (match := re.fullmatch(prefix, version))]
+if not numbers or info.get("ConcertinoPrerelease") != f"alpha.{max(numbers)}":
+    sys.exit("Expected the latest alpha with bundled release notes")
+PY
     test "$(plutil -extract ConcertinoPublicUpdates raw "$info")" = false
 fi
 

@@ -1100,6 +1100,18 @@
 "Concertino will download and verify the update before restarting." = "Concertino will download and verify the update before restarting.";
 "Install the latest release in Applications." = "Install the latest release in Applications.";
 
+"WhatsNew.ReadingLine.title" = "Smoother scrolling";
+"WhatsNew.ReadingLine.detail" = "Keep your place as you scroll back through long conversations, with fewer blank gaps, overlapping messages and sudden jumps.";
+"WhatsNew.InlineMath.title" = "Equations and charts";
+"WhatsNew.InlineMath.detail" = "Equations and charts start loading just before you reach them. Charts keep their state when you scroll a short way past them and back.";
+"WhatsNew.SteadyPhotos.title" = "Screenshots in conversations";
+"WhatsNew.SteadyPhotos.detail" = "Concertino reserves space for screenshots so the text below stays put when thumbnails appear.";
+"WhatsNew.BrowserProgress.title" = "Browser activity";
+"WhatsNew.BrowserProgress.detail" = "Codex browser actions now appear as a small icon and a short description. You can search and copy the description, too.";
+"WhatsNew.ReaderRefresh.title" = "Background refresh";
+"WhatsNew.ReaderRefresh.detail" = "Checking for new messages leaves your reading position and open charts alone when the conversation hasn’t changed.";
+"WhatsNew.DividerTone.title" = "Session divider and menu bar";
+"WhatsNew.DividerTone.detail" = "The divider stays a thin gray line as you drag it. The System Proxy button in the menu bar is highlighted only when you hover over it.";
 "WhatsNew.SessionPanes.title" = "Adjustable session list";
 "WhatsNew.SessionPanes.detail" = "Drag the divider to give the session list or conversation more room. Concertino remembers the width. Double-click the divider to reset it.";
 "WhatsNew.TrafficChart.title" = "Network speeds and totals";

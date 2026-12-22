@@ -8,16 +8,38 @@ public struct MessageAttachment: Hashable, Sendable {
     public let isImage: Bool
     let record: Record?
     let imageIndex: Int
+    public struct ImageSize: Hashable, Sendable {
+        public let width: Int
+        public let height: Int
+    }
+    public var imageSize: ImageSize? { record?.size }
 
     struct Record: Hashable, Sendable {
         let file: URL
         let offset: Int64
         let digest: SHA256.Digest
+        let size: ImageSize?
 
-        init(file: URL, offset: Int64, line: Data) {
+        init(file: URL, offset: Int64, line: Data, singleImage: String?) {
             self.file = file
             self.offset = offset
             digest = SHA256.hash(data: line)
+            size = singleImage.flatMap(Self.pngSize)
+        }
+
+        // Clipboard screenshots carry their dimensions in the first 24 bytes.
+        // Reserve their space without decoding (or retaining) the full image.
+        // This is only a layout hint. ImageIO still validates the actual bytes.
+        static func pngSize(_ url: String) -> ImageSize? {
+            let prefix = "data:image/png;base64,"
+            guard url.prefix(prefix.count).lowercased() == prefix,
+                  let header = Data(base64Encoded: String(url.dropFirst(prefix.count).prefix(32))),
+                  header.count == 24,
+                  header.starts(with: [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82]) else { return nil }
+            let width = header[16..<20].reduce(0) { $0 * 256 + Int($1) }
+            let height = header[20..<24].reduce(0) { $0 * 256 + Int($1) }
+            guard (1...32_768).contains(width), (1...32_768).contains(height), width * height <= 100_000_000 else { return nil }
+            return ImageSize(width: width, height: height)
         }
     }
 

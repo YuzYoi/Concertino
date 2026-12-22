@@ -14,6 +14,7 @@ public final class ResponseAnnotations: Sendable {
     public let references: [Selection]
     public let attachments: [MessageAttachment]
     public let plainText: String
+    public let isBrowserStatus: Bool
 
     var storageBytes: Int {
         let rows = (selections.count + references.count) * MemoryLayout<Selection>.stride
@@ -22,11 +23,12 @@ public final class ResponseAnnotations: Sendable {
     }
 
     private init(body: String, selections: [Selection] = [], references: [Selection] = [],
-                 attachments: [MessageAttachment] = []) {
+                 attachments: [MessageAttachment] = [], isBrowserStatus: Bool = false) {
         self.body = body
         self.selections = selections
         self.references = references
         self.attachments = attachments
+        self.isBrowserStatus = isBrowserStatus
         if selections.isEmpty && attachments.isEmpty {
             plainText = body
         } else {
@@ -84,8 +86,25 @@ public final class ResponseAnnotations: Sendable {
             }
             let cleaned = ResponseAnnotations.removingMemoryFooter(raw)
             let text = cleaned ?? raw
+            if let title = Self.browserTitle(text) {
+                return ResponseAnnotations(body: title, isBrowserStatus: true)
+            }
             if text.utf8.count <= 256 * 1024, let response = reply(text) { return response }
             return cleaned.map { ResponseAnnotations(body: $0) }
+        }
+
+        // The browser sends a standalone status, with a JSON-quoted title.
+        // Leave prose, code samples, other attributes and user input alone.
+        private static func browserTitle(_ raw: String) -> String? {
+            guard raw.utf8.count <= 4096, raw.utf8.first(where: { $0 > 32 }) == UInt8(ascii: ":") else { return nil }
+            let prefix = "::browser-complete{title="
+            let line = raw.trimmingCharacters(in: .newlines)
+            guard line.hasPrefix(prefix), line.hasSuffix("}"),
+                  !line.contains(where: \.isNewline),
+                  let title = try? JSONDecoder().decode(String.self, from: Data(line.dropFirst(prefix.count).dropLast().utf8))
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                  !title.isEmpty, !title.contains(where: \.isNewline) else { return nil }
+            return title
         }
 
         private mutating func request(_ raw: String) -> ResponseAnnotations? {

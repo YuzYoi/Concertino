@@ -1100,6 +1100,18 @@
 "Concertino will download and verify the update before restarting." = "Concertino 将下载并验证新版，然后重启。";
 "Install the latest release in Applications." = "请将最新版安装到「应用程序」。";
 
+"WhatsNew.ReadingLine.title" = "滚动长对话";
+"WhatsNew.ReadingLine.detail" = "加载更早的消息时，尽量保持当前阅读位置，减少画面闪白、文字重叠和跳动。";
+"WhatsNew.InlineMath.title" = "公式和图表";
+"WhatsNew.InlineMath.detail" = "公式和图表会在进入视野前加载。往回滚动一小段，图表仍保持刚才的状态。";
+"WhatsNew.SteadyPhotos.title" = "对话中的截图";
+"WhatsNew.SteadyPhotos.detail" = "先按截图比例留出位置，缩略图加载完成后，下方的文字不会被推开。";
+"WhatsNew.BrowserProgress.title" = "浏览器操作记录";
+"WhatsNew.BrowserProgress.detail" = "Codex 的浏览器操作现在显示为图标和简短说明。也可以搜索和复制这段说明。";
+"WhatsNew.ReaderRefresh.title" = "后台刷新";
+"WhatsNew.ReaderRefresh.detail" = "如果会话没有新内容，后台刷新会保留你的阅读位置和图表状态。";
+"WhatsNew.DividerTone.title" = "分栏与菜单栏";
+"WhatsNew.DividerTone.detail" = "拖动会话分界线时只显示一条细灰线。菜单栏的「系统代理」按钮只在指针经过时显示底色。";
 "WhatsNew.SessionPanes.title" = "会话分栏";
 "WhatsNew.SessionPanes.detail" = "拖动会话列表和对话之间的分界线，给想看的内容多留些空间。宽度会自动记住，双击分界线可恢复默认。";
 "WhatsNew.TrafficChart.title" = "网速和累计流量";

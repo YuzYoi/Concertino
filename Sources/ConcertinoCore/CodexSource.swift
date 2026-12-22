@@ -731,7 +731,8 @@ enum CodexSource {
             } else { return true }
             guard !text.isEmpty || images > 0 else { return true }
             let record = includeSettings && images > 0
-                ? MessageAttachment.Record(file: session.sourceFile, offset: offset, line: line) : nil
+                ? MessageAttachment.Record(file: session.sourceFile, offset: offset, line: line,
+                                           singleImage: images == 1 ? MessageAttachment.images(in: payload).first : nil) : nil
             if let origin = lastWasItem, origin != fromItem, let last = messages.last, last.isUser == isUser && last.text == text {
                 if images > 0, includeSettings || forSearch,
                    fromItem || last.annotations?.attachments.contains(where: { $0.record != nil }) != true {

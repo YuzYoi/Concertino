@@ -1100,6 +1100,18 @@
 "Concertino will download and verify the update before restarting." = "アップデートをダウンロードして検証したあと、Concertino を再起動します。";
 "Install the latest release in Applications." = "最新版を「アプリケーション」にインストールしてください。";
 
+"WhatsNew.ReadingLine.title" = "長い会話のスクロール";
+"WhatsNew.ReadingLine.detail" = "過去のメッセージを読み込む際に、表示が一瞬消えたり、文字が重なったり、読んでいる位置がずれたりする問題を改善しました。";
+"WhatsNew.InlineMath.title" = "数式とグラフ";
+"WhatsNew.InlineMath.detail" = "画面に入る少し前から数式やグラフを読み込みます。少しスクロールして戻っても、グラフの表示状態が保たれます。";
+"WhatsNew.SteadyPhotos.title" = "会話内のスクリーンショット";
+"WhatsNew.SteadyPhotos.detail" = "画像の縦横比に合わせて表示スペースを確保し、サムネイルが読み込まれても下の文章がずれないようにしました。";
+"WhatsNew.BrowserProgress.title" = "ブラウザの操作履歴";
+"WhatsNew.BrowserProgress.detail" = "Codex がブラウザで行った操作を、アイコンと短い説明で表示します。説明文は検索やコピーもできます。";
+"WhatsNew.ReaderRefresh.title" = "バックグラウンド更新";
+"WhatsNew.ReaderRefresh.detail" = "会話に変更がなければ、新着メッセージの確認後も読んでいる位置やグラフの表示が保たれます。";
+"WhatsNew.DividerTone.title" = "区切り線とメニューバー";
+"WhatsNew.DividerTone.detail" = "セッション一覧の幅を調整するときも、区切り線は細いグレーのままです。メニューバーのシステムプロキシのボタンは、ポインタを重ねたときだけ背景が付きます。";
 "WhatsNew.SessionPanes.title" = "セッション一覧の幅";
 "WhatsNew.SessionPanes.detail" = "一覧と会話の間の境界線をドラッグして幅を変更できます。変更した幅は保存され、境界線をダブルクリックすると元に戻ります。";
 "WhatsNew.TrafficChart.title" = "通信速度と累計通信量";

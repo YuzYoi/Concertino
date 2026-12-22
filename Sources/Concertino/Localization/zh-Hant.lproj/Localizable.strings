@@ -1100,6 +1100,18 @@
 "Concertino will download and verify the update before restarting." = "Concertino 會下載並驗證新版本，然後重新啟動。";
 "Install the latest release in Applications." = "請將最新版安裝到「應用程式」。";
 
+"WhatsNew.ReadingLine.title" = "捲動長對話";
+"WhatsNew.ReadingLine.detail" = "往上翻閱舊訊息時，正在閱讀的那一行會留在原位，減少畫面空白、文字重疊和跳動。";
+"WhatsNew.InlineMath.title" = "公式與圖表";
+"WhatsNew.InlineMath.detail" = "公式和圖表會在捲動到之前預先載入。短距離來回捲動時，圖表會保留目前的狀態。";
+"WhatsNew.SteadyPhotos.title" = "對話中的截圖";
+"WhatsNew.SteadyPhotos.detail" = "先依截圖比例預留空間，縮圖載入後，下方的文字不會跟著移動。";
+"WhatsNew.BrowserProgress.title" = "瀏覽器操作記錄";
+"WhatsNew.BrowserProgress.detail" = "Codex 的瀏覽器操作現在只顯示圖示和簡短說明。搜尋和複製訊息時也能直接看到說明。";
+"WhatsNew.ReaderRefresh.title" = "背景重新整理";
+"WhatsNew.ReaderRefresh.detail" = "如果對話沒有變更，Concertino 會保留目前的閱讀位置和圖表畫面。";
+"WhatsNew.DividerTone.title" = "分欄與選單列";
+"WhatsNew.DividerTone.detail" = "拖移對話分隔線時只顯示一條細灰線。選單列的「系統代理」按鈕只在游標移上去時顯示底色。";
 "WhatsNew.SessionPanes.title" = "對話分欄";
 "WhatsNew.SessionPanes.detail" = "拖移列表和對話之間的分隔線來調整寬度。Concertino 會記住你的設定，按兩下分隔線即可恢復預設寬度。";
 "WhatsNew.TrafficChart.title" = "網速與累計流量";

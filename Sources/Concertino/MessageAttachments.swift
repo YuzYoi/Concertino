@@ -73,31 +73,45 @@ private struct AttachmentThumbnail: View {
         let title = file.name ?? lang.text("Image %@", lang.number(index + 1))
         let single = pictures.count == 1
         VStack(alignment: .leading, spacing: 4) {
-            if let image {
-                Button { previewing = true } label: {
-                    let picture = Image(decorative: image, scale: 2).resizable()
-                    if single {
-                        picture.scaledToFit().frame(maxWidth: min(300, CGFloat(image.width) / 2), maxHeight: 168)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    } else {
-                        Color.clear.frame(height: 96)
-                            .overlay { picture.scaledToFill() }
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            // Keep exactly the same layout while loading and on failure.
+            // Unsupported dimensions use a fixed slot with an aspect-fit image.
+            let size = file.imageSize
+            let aspect = size.map { CGFloat($0.width) / CGFloat($0.height) } ?? 1.9
+            let width = min(300, CGFloat(size?.width ?? 540) / 2, 168 * aspect)
+            Group {
+                if single {
+                    Color.clear.aspectRatio(aspect, contentMode: .fit).frame(maxWidth: width)
+                } else {
+                    Color.clear.frame(height: 96)
+                }
+            }
+            .overlay {
+                if let image {
+                    Button { previewing = true } label: {
+                        let picture = Image(decorative: image, scale: 2).resizable()
+                        if single {
+                            picture.scaledToFit().clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        } else {
+                            Color.clear.overlay { picture.scaledToFill() }
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
                     }
+                    .buttonStyle(.plain).help(lang.text("View image"))
+                    .accessibilityLabel(lang.text("View image") + " " + title)
+                    .sheet(isPresented: $previewing) {
+                        AttachmentPreview(pictures: pictures, initial: index)
+                    }
+                } else {
+                    RoundedRectangle(cornerRadius: 8).fill(.quaternary)
+                        .overlay {
+                            if failed {
+                                Label(lang.text("Image unavailable"), systemImage: "photo")
+                                    .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                            } else {
+                                Image(systemName: "photo").foregroundStyle(.secondary).accessibilityLabel(title)
+                            }
+                        }
                 }
-                .buttonStyle(.plain).help(lang.text("View image"))
-                .accessibilityLabel(lang.text("View image") + " " + title)
-                .sheet(isPresented: $previewing) {
-                    AttachmentPreview(pictures: pictures, initial: index)
-                }
-            } else if failed {
-                Label(lang.text("Image unavailable"), systemImage: "photo")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else {
-                RoundedRectangle(cornerRadius: 8).fill(.quaternary)
-                    .frame(maxWidth: single ? 200 : .infinity).frame(height: 96)
-                    .overlay { Image(systemName: "photo").foregroundStyle(.secondary) }
-                    .accessibilityLabel(title)
             }
             if let name = file.name {
                 Text(MessageHighlight.string(name, terms: terms)).font(.caption).foregroundStyle(.secondary)
@@ -137,11 +151,11 @@ private struct AttachmentPreview: View {
                     .font(.headline).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 if pictures.count > 1 {
-                    Button { index -= 1 } label: { Image(systemName: "chevron.left") }
+                    Button { if index > 0 { index -= 1 } } label: { Image(systemName: "chevron.left") }
                         .keyboardShortcut(.leftArrow, modifiers: []).disabled(index == 0)
                         .accessibilityLabel(lang.text("Previous image"))
                     Text(verbatim: "\(index + 1) / \(pictures.count)").monospacedDigit().foregroundStyle(.secondary)
-                    Button { index += 1 } label: { Image(systemName: "chevron.right") }
+                    Button { if index + 1 < pictures.count { index += 1 } } label: { Image(systemName: "chevron.right") }
                         .keyboardShortcut(.rightArrow, modifiers: []).disabled(index + 1 == pictures.count)
                         .accessibilityLabel(lang.text("Next image"))
                 }

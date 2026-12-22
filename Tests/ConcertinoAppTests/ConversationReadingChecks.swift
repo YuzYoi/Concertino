@@ -18,6 +18,7 @@ import WebKit
         try await attachments(in: home)
         try files(in: home)
         try positions()
+        try readingLine()
         try await delivery(in: home)
         try await render()
     }
@@ -48,6 +49,21 @@ import WebKit
         let invalid = await TranscriptPictures.shared.load(files[1], preview: true)
         try expect(small?.width == 600 && small?.height == 250 && full?.width == 1200 && full?.height == 500 &&
                    invalid == nil, "Bound thumbnail resolution, preserve the enlarged image and reject invalid data")
+        let single = try JSONSerialization.data(withJSONObject: ["type": "response_item", "payload": [
+            "type": "message", "role": "user", "content": [parts[0]]
+        ]])
+        try single.write(to: session.sourceFile)
+        let refreshed = try TranscriptSnapshot.load(session, cached: snapshot)
+        let unchanged = try TranscriptSnapshot.load(session, cached: refreshed)
+        try expect(!refreshed.isSameRevision(as: snapshot) && unchanged.isSameRevision(as: refreshed),
+                   "Skip unchanged scans, never skip a replaced transcript")
+        let photo = refreshed.messages.first?.annotations?.attachments.first
+        try expect(photo?.imageSize?.width == 1200 && photo?.imageSize?.height == 500 &&
+                   files[0].imageSize == nil && files[0].imageData() == nil,
+                   "Reserve the exact screenshot size before decoding, retaining fixed grid cells and rejecting stale records")
+        try expect(MessageAttachment.Record.pngSize(sources[1]) == nil &&
+                   MessageAttachment.Record.pngSize("https://example.invalid/clipboard.png") == nil,
+                   "A malformed or remote image cannot supply a layout hint")
     }
 
     private static func documents() throws {
@@ -211,20 +227,26 @@ import WebKit
         let document = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 2400))
         scroll.documentView = document
         scroll.contentView.scroll(to: .zero)
-        let marker = PreviewVisibility.Marker(frame: NSRect(x: 0, y: 1750, width: 400, height: 200))
+        let marker = TranscriptVisibility.Marker(frame: NSRect(x: 0, y: 1750, width: 400, height: 200))
         document.addSubview(marker)
         var visible = true
-        marker.observe(Binding(get: { visible }, set: { visible = $0 }))
+        marker.observe(Binding(get: { visible }, set: { visible = $0 }), kind: .math)
         // Measure after AppKit has applied the scroll or frame change.
         func check(_ expected: Bool, _ message: String) async throws {
             await withCheckedContinuation { continuation in
                 DispatchQueue.main.async { continuation.resume() }
             }
+            if !expected { try await Task.sleep(for: .milliseconds(150)) }
             try expect(visible == expected, message)
         }
         try await check(false, "Keep distant equations unmounted")
         scroll.contentView.scroll(to: NSPoint(x: 0, y: 1600))
         try await check(true, "Mount equations after restoring the reading position")
+        marker.setFrameOrigin(.zero)
+        try await check(true, "A transient change in document height should not unload an equation")
+        marker.setFrameOrigin(NSPoint(x: 0, y: 1750))
+        try await Task.sleep(for: .milliseconds(150))
+        try await check(true, "A visible equation survives the pending removal")
         marker.setFrameOrigin(.zero)
         try await check(false, "Re-evaluate the marker when text above it reflows")
         marker.setFrameOrigin(NSPoint(x: 0, y: 1700))
@@ -281,6 +303,55 @@ import WebKit
         state.followLatest()
         try expect(state.reading.highlight == nil && state.pinnedID == nil &&
                    SessionTranscriptState(sessionID: id).restoring == nil, "Jump to latest should clear a remembered position")
+    }
+
+    private static func readingLine() throws {
+        final class Document: NSView { override var isFlipped: Bool { true } }
+        let frame = NSRect(x: 0, y: 0, width: 420, height: 400)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        let scroll = NSScrollView(frame: frame)
+        window.contentView = scroll
+        let document = Document(frame: NSRect(x: 0, y: 0, width: 420, height: 2_000))
+        let marker = TranscriptLandmark.Marker(frame: NSRect(x: 0, y: 600, width: 420, height: 1_200))
+        marker.messageID = 31
+        document.addSubview(marker)
+        scroll.documentView = document
+        let clip = scroll.contentView
+        clip.scroll(to: NSPoint(x: 0, y: 900))
+        let rows = TranscriptPosition()
+        let outgoing = TranscriptEnd.Marker()
+        let incoming = TranscriptEnd.Marker()
+        outgoing.position = rows
+        incoming.position = rows
+        outgoing.stop()
+        try expect(rows.observer === incoming, "Dismantling a previous reader must not detach its replacement")
+        incoming.stop()
+        try expect(rows.observer == nil, "Detach the last observer when the reader closes")
+        rows.add(marker)
+        let line = rows.remember(in: clip)
+        try expect(line?.messageID == 31 && line?.fraction == 0.25, "Remember the actual visible line")
+        marker.setFrameOrigin(NSPoint(x: 0, y: 919))
+        try expect(rows.origin(in: clip, height: 2_319) == 1_219, "Compensate for earlier rows growing above the viewport")
+        marker.setFrameOrigin(NSPoint(x: 0, y: 600))
+        let equation = NSView(frame: NSRect(x: 0, y: 625, width: 420, height: 125))
+        document.addSubview(equation)
+        rows.addPreview(equation)
+        _ = rows.remember(in: clip)
+        equation.setFrameSize(NSSize(width: 420, height: 150))
+        try expect(rows.origin(in: clip, height: 2_025) == 925, "Follow an equation inside the same reply")
+        _ = rows.remember(in: clip)
+        clip.scroll(to: NSPoint(x: 0, y: 800))
+        marker.setFrameOrigin(NSPoint(x: 0, y: 350))
+        equation.setFrameOrigin(NSPoint(x: 0, y: 375))
+        try expect(rows.origin(in: clip, height: clip.bounds.maxY) == 650, "Do not subtract a bottom clamp twice")
+        let next = CGRect(x: 0, y: 540, width: 420, height: 80)
+        let rounded = CGRect(x: 0, y: 650.5, width: 420, height: 400)
+        try expect(rows.origin(for: next, in: rounded, documentHeight: 2_000) == 665,
+                   "Keep tracking the reading line across half-point rounding")
+        try expect(rows.origin(for: next, in: rounded.offsetBy(dx: 0, dy: 5), documentHeight: 2_000) == nil,
+                   "Do not resist a new scroll gesture")
+        rows.forget()
+        try expect(rows.origin(in: clip, height: 2_000) == nil, "An old reading line must not undo a search jump")
     }
 
     private static func replyControls(_ session: Session) throws {
@@ -534,6 +605,9 @@ import WebKit
             } else {
                 try expect(height == (mode == .figure ? 117 : 59), "An isolated interactive figure should execute without access to the app")
             }
+            delegate.stop()
+            delegate.fail()
+            try expect(!failed, "Ignore late failures after a conversation preview has been removed")
         }
     }
 }
