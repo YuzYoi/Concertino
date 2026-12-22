@@ -81,9 +81,25 @@ svg { flex: none; width: 19px; height: 19px; fill: none; stroke: currentColor; s
 .intro:is(:lang(zh),:lang(ja)) h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.005em; font-weight: 530 }
 :lang(ja) { line-break: strict }
 .features { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 44px 3%; padding-block: 76px }
-.features picture { display: block; border-radius: 12px; overflow: hidden; background: var(--sheet);
-  outline: 1px solid var(--rule); outline-offset: -1px; margin-bottom: 18px }
-.features img { width: 100%; aspect-ratio: 8 / 5 }
+/* Let each column look onto the adjoining part of the same desktop. */
+.features picture {
+  display: block;
+  margin-bottom: 18px;
+  padding: 5% 4.5%;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--tint) url(assets/features/desktop.webp) var(--wall-x, 0%) var(--wall-y, 14%) / 300% auto no-repeat;
+}
+.features article:nth-child(3n+2) { --wall-x: 50% }
+.features article:nth-child(3n) { --wall-x: 100% }
+.features article:nth-child(n+4) { --wall-y: 46% }
+.features img {
+  width: 100%;
+  aspect-ratio: 8 / 5;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px #0002, 0 5px 16px #0004;
+}
+:root[data-theme=dark] .features picture { background-color: #b1afbb; background-blend-mode: multiply }
 .features h2 { font-size: 20px; line-height: 1.32; margin-bottom: 7px }
 .features p { font-size: 15px; line-height: 1.58 }
 .faq { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.73fr); gap: 7% }
@@ -113,6 +129,11 @@ footer span { margin-right: auto }
 @media (max-width: 1040px) {
   .wrap { width: calc(100% - 64px) }
   .features { grid-template-columns: repeat(2, minmax(0,1fr)) }
+  .features picture { background-size: 200% auto }
+  .features article:nth-child(odd) { --wall-x: 0% }
+  .features article:nth-child(even) { --wall-x: 100% }
+  .features article:nth-child(n+3) { --wall-y: 36% }
+  .features article:nth-child(n+5) { --wall-y: 68% }
   .masthead nav { position: static; transform: none; gap: 22px }
 }
 @media (max-width: 860px) {
@@ -140,7 +161,7 @@ footer span { margin-right: auto }
   .platform { font-size: 12px }
   #product { width: calc(100% - 20px) }
   .features { grid-template-columns: 1fr; padding-block: 42px; gap: 32px }
-  .features picture { margin-bottom: 14px }
+  .features picture { margin-bottom: 14px; background-size: 122% auto; background-position: 0% 38% }
   .features h2 { font-size: 18px; margin-bottom: 6px }
   .features p, .faq details > p { font-size: 15px }
   .faq summary { font-size: 17px; padding-block: 18px }
