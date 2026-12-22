@@ -6,8 +6,8 @@ import ConcertinoCore
 /// A pull-down anchored to the control. AppKit handles keyboard navigation,
 /// the checkmark, dismissal and scrolling without resizing the status menu.
 private struct NetworkPullDown<Label: View>: View {
-    enum Appearance { case plain, capsule }
-    var appearance: Appearance = .plain
+    var trailing = false
+    var labelInset: CGFloat = 0
     let menu: () -> NSMenu
     @ViewBuilder let label: () -> Label
     @ViewState private var anchor = NSView()
@@ -15,18 +15,12 @@ private struct NetworkPullDown<Label: View>: View {
     @ViewState private var presenting = false
 
     var body: some View {
-        trigger
-            .background { Anchor(view: anchor).allowsHitTesting(false).accessibilityHidden(true) }
-            .accessibilityAction(.showMenu, present)
-    }
-
-    @ViewBuilder private var trigger: some View {
-        let button = Button(action: present, label: label)
-        if appearance == .capsule {
-            button.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 8, minimumHeight: 22, presented: presenting))
-        } else {
-            button.buttonStyle(TextActionStyle(presented: presenting))
+        Button(action: present) {
+            label().padding(.horizontal, labelInset)
         }
+        .buttonStyle(TextActionStyle(labelInset: labelInset, presented: presenting))
+        .background { Anchor(view: anchor).allowsHitTesting(false).accessibilityHidden(true) }
+        .accessibilityAction(.showMenu, present)
     }
 
     private func present() {
@@ -40,7 +34,7 @@ private struct NetworkPullDown<Label: View>: View {
         }
         let options = menu()
         let below = anchor.isFlipped ? anchor.bounds.maxY + 2 : anchor.bounds.minY - 2
-        let x = appearance == .plain ? anchor.bounds.minX : anchor.bounds.maxX - options.size.width
+        let x = trailing ? anchor.bounds.maxX - options.size.width : anchor.bounds.minX
         options.popUp(positioning: nil, at: NSPoint(x: x, y: below), in: anchor)
     }
 
@@ -161,7 +155,7 @@ struct MenuAccessControl: View {
 
     var body: some View {
         let label = status.summary
-        NetworkPullDown(appearance: .capsule, menu: { status.menu(in: lang, choose: choose) }) {
+        NetworkPullDown(trailing: true, labelInset: 8, menu: { status.menu(in: lang, choose: choose) }) {
             HStack(spacing: 5) {
                 Image(systemName: label.symbol)
                     .font(.system(size: 11, weight: .medium)).frame(width: 13)
@@ -173,6 +167,7 @@ struct MenuAccessControl: View {
                     .font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)
                     .accessibilityHidden(true)
             }
+            .frame(minHeight: 22)
         }
         .accessibilityLabel(lang.text("Proxy"))
         .accessibilityValue(lang.text(label.title))
