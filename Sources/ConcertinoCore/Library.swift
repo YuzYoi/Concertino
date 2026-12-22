@@ -10,7 +10,7 @@ public struct Session: Identifiable, Hashable, Sendable {
     public static let untitledTitle = "Untitled session"
     public let agent: Agent
     public let uuid: String
-    public let title: String
+    public internal(set) var title: String
     public let roots: [String]
     public internal(set) var created: Date?
     public let updated: Date
@@ -346,6 +346,7 @@ public struct Message: Identifiable, Sendable {
     public let id: Int
     public let isUser: Bool
     public let text: String
+    public internal(set) var isDelegatedTask = false
     public internal(set) var timestamp: Date? = nil
     public internal(set) var annotations: ResponseAnnotations? = nil
 

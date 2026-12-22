@@ -78,6 +78,11 @@ import SwiftUI
         }
         finished.removeAll { $0 == source }
         deliveries[source] = Delivery(turn: turn, targetID: turn.target?.id)
+        if turn.options.speed != nil {
+            var next = selection(source)
+            next.speed = nil
+            select(next, for: source)
+        }
         let generation = store.sourceGeneration
         tasks[source] = Task { [weak self, weak store, transport] in
             let started = ContinuousClock.now
@@ -132,9 +137,14 @@ struct SessionComposer: View {
     let readable: Bool
     let followLatest: () -> Void
     @ViewState private var message = ""
+    @ViewState private var showingReplySettings = false
     @FocusState private var focused: Bool
 
     private var delivery: ConversationOutbox.Delivery? { outbox.deliveries[session.id] }
+    private var desktopIssue: ReplyCatalog.DesktopIssue? {
+        guard session.isAntigravityDesktop, let path = session.replyDirectory(in: project) else { return nil }
+        return .status(for: session, connection: store.desktopConnections[path])
+    }
     private var busy: Bool {
         outbox.busy(session.id) || store.agentLoops.contains {
             $0.phase.isActive && $0.targetURI == session.link.absoluteString
@@ -160,7 +170,8 @@ struct SessionComposer: View {
                     .padding(.horizontal, 7).padding(.top, 6)
                     HStack(spacing: 4) {
                         Spacer(minLength: 0)
-                        ReplyControls(session: session, recorded: recorded, tint: store.combinedActivityColor, selection: Binding(
+                        ReplyControls(session: session, recorded: recorded, tint: store.combinedActivityColor,
+                                      project: project, issue: desktopIssue, showing: $showingReplySettings, selection: Binding(
                             get: { outbox.selection(session.id) },
                             set: { outbox.select($0, for: session.id) }
                         ))
@@ -174,8 +185,8 @@ struct SessionComposer: View {
                         .keyboardShortcut(.return, modifiers: .command)
                         .disabled(!readable || busy || delivery?.phase.retryable == true ||
                                   message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || message.utf8.count > 64_000)
-                        .help(lang.text("Send to this session"))
-                        .accessibilityLabel(lang.text("Send to this session"))
+                        .help(lang.text(desktopIssue?.errorDescription ?? "Send to this session"))
+                        .accessibilityLabel(lang.text(desktopIssue?.action ?? "Send to this session"))
                     }
                 }
                 .padding(.horizontal, 6).padding(.vertical, 5)
@@ -186,12 +197,19 @@ struct SessionComposer: View {
                 }
             }
             .onAppear { message = outbox.draft(session.id) }
-            .onChange(of: session.id) { _, id in message = outbox.draft(id) }
+            .onChange(of: session.id) { _, id in
+                showingReplySettings = false
+                message = outbox.draft(id)
+            }
         }
     }
 
     private func submit() {
         guard readable, !busy else { return }
+        if desktopIssue != nil {
+            showingReplySettings = true
+            return
+        }
         do {
             let turn = try ConversationTurn(source: session, project: project, destination: .original, prompt: message,
                                             options: outbox.selection(session.id).options)

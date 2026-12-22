@@ -30,12 +30,16 @@ enum ConversationTurnChecks {
         if ConversationTurn.handleWorker(args) { return true }
         if args.count == 2, args[0] == "--test-catalog" {
             let catalog = try ReplyCatalog.read(for: SessionLinkReader.session(args[1]))
-            let values: [String: Any] = [
+            var values: [String: Any] = [
                 "models": Dictionary(uniqueKeysWithValues: catalog.models.map { ($0.id, $0.efforts) }),
                 "modes": catalog.modes.map(\.rawValue),
                 "current": catalog.currentModel ?? "",
                 "effort": catalog.currentEffort ?? ""
             ]
+            if args[1].hasPrefix("codex/") {
+                values["speeds"] = Dictionary(uniqueKeysWithValues: catalog.models.map { ($0.id, $0.speeds.map(\.rawValue)) })
+                values["speed"] = (catalog.currentSpeed ?? catalog.projectSpeed)?.rawValue ?? ""
+            }
             print(String(decoding: try JSONSerialization.data(withJSONObject: values), as: UTF8.self))
             return true
         }
@@ -49,7 +53,8 @@ enum ConversationTurnChecks {
         default: destination = .linked(try SessionLinkReader.session(args[2]))
         }
         let options = ReplyOptions(model: env["FIXTURE_REPLY_MODEL"], effort: env["FIXTURE_REPLY_EFFORT"],
-                                   mode: env["FIXTURE_REPLY_MODE"].flatMap(ReplyOptions.Mode.init(rawValue:)))
+                                   mode: env["FIXTURE_REPLY_MODE"].flatMap(ReplyOptions.Mode.init(rawValue:)),
+                                   speed: env["FIXTURE_REPLY_SPEED"].flatMap(ReplyOptions.Speed.init(tier:)))
         let turn = try ConversationTurn(source: session, project: project, destination: destination, prompt: args[3], options: options)
         if args[3] == "Retry overloaded" {
             do {

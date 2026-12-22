@@ -180,9 +180,15 @@ enum AntigravitySource {
                     let archived = previous.archived || session.archived
                     let parents = Set([previous.parentSessionID, session.parentSessionID].compactMap { $0 })
                     let isChild = previous.isChild || session.isChild
+                    let other = previous.updated >= session.updated ? session : previous
                     if previous.updated >= session.updated { session = previous }
                     session.isChild = isChild
                     session.parentSessionID = parents.count == 1 ? parents.first : nil
+                    if isChild, session.parentSessionID != nil {
+                        // A newer mirror can lack the native child metadata.
+                        session.agentNickname = session.agentNickname ?? other.agentNickname
+                        if session.title == Session.untitledTitle { session.title = other.title }
+                    }
                     // Dates choose fresh metadata. Conflicting origin evidence must never dispatch a turn.
                     session.antigravityOrigin = desktop != nil && mirror != nil && desktop != mirror ? nil : desktop ?? mirror
                     // Never resurrect an archived conversation when a desktop/CLI mirror updates later.
@@ -326,6 +332,12 @@ enum AntigravitySource {
             }
             let workspace = columns.contains("workspace_uris") ? "workspace_uris" : "''"
             let title = columns.contains("title") ? "title" : "''"
+            let nickname = columns.contains("agent_name") ? "agent_name" : "''"
+            // Desktop stores a short task name in the native summary, independently
+            // of the agent's role. Don't scan each child's transcript at startup.
+            let summary = columns.contains("raw_summary") && columns.contains("parent_conversation_id")
+                ? "CASE WHEN parent_conversation_id <> '' AND length(raw_summary) BETWEEN 1 AND 65536 THEN raw_summary END"
+                : "NULL"
             // Some local databases use epoch seconds or milliseconds instead of ISO 8601.
             let modified = """
                 CASE WHEN typeof(last_modified_time) IN ('integer', 'real') OR
@@ -334,7 +346,10 @@ enum AntigravitySource {
                                THEN CAST(last_modified_time AS INTEGER) / 1000 ELSE last_modified_time END
                      ELSE strftime('%s', last_modified_time) END
                 """
-            try db.rows("SELECT conversation_id, \(title), \(workspace), \(modified), \(project), \(parent), \(archiveFlag), \(source), \(directory) FROM conversation_summaries" + filter) { row in
+            try db.rows("""
+                SELECT conversation_id, \(title), \(workspace), \(modified), \(project), \(parent), \(archiveFlag),
+                       \(source), \(directory), \(nickname), \(summary) FROM conversation_summaries
+                """ + filter) { row in
                 guard let uuid = UUID(uuidString: row.string(0))?.uuidString.lowercased() else { return }
                 let raw = row.string(2)
                 let uris = (try? JSONDecoder().decode([String].self, from: Data(raw.utf8))) ?? [raw]
@@ -344,15 +359,18 @@ enum AntigravitySource {
                 let roots = isProjectless ? [] : (direct.isEmpty ? projectPaths[pid] ?? [] : direct)
                 let file = root.appendingPathComponent("conversations/\(uuid).db")
                 let updated = Date(timeIntervalSince1970: Double(row.number(3)))
+                let parent = UUID(uuidString: row.string(5))?.uuidString.lowercased()
+                let owner = parent.flatMap { $0 == uuid ? nil : $0 }
+                let task = owner.flatMap { childMetadata(row.bytes(10), owner: $0) }
+                let agent = owner == nil ? nil : shortLabel(row.string(9)) ?? task?.role
+                let name = row.string(1).trimmingCharacters(in: .whitespacesAndNewlines)
                 index.sessions.append(Session(agent: .antigravity, uuid: uuid,
-                    title: row.string(1).isEmpty ? "Untitled session" : row.string(1), roots: roots,
+                    title: name.isEmpty || name == Session.untitledTitle
+                        ? task?.title ?? Session.untitledTitle : name, roots: roots,
                     created: nil, updated: updated, archived: row.number(6) != 0 || archivedIDs.contains(uuid),
                     isChild: !row.string(5).isEmpty, isSideChat: false, projectID: pid, sourceFile: file,
                     isProjectless: isProjectless, antigravityOrigin: Origin(source: row.string(7), dataDirectory: row.string(8)),
-                    parentSessionID: UUID(uuidString: row.string(5)).flatMap {
-                        let parent = $0.uuidString.lowercased()
-                        return parent == uuid ? nil : "antigravity/" + parent
-                    }))
+                    parentSessionID: owner.map { "antigravity/" + $0 }, agentNickname: agent))
             }
             index.available = true
         } catch {
@@ -360,6 +378,18 @@ enum AntigravitySource {
             index.usageIndexIncomplete = true
         }
         return index
+    }
+
+    private static func shortLabel(_ text: String?) -> String? {
+        guard let value = text?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty,
+              value.utf8.count <= 512, value.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        return value
+    }
+
+    private static func childMetadata(_ data: Data, owner: String) -> (role: String?, title: String?)? {
+        guard let child = WireMessage(data).message(17), child.text(5)?.lowercased() == owner else { return nil }
+        let task = child.message(8)
+        return (shortLabel(child.message(4)?.text(1)) ?? shortLabel(task?.text(1)), shortLabel(task?.text(2)))
     }
 
     static func created(in db: ReadDatabase) throws -> Date? {
@@ -477,7 +507,7 @@ enum AntigravitySource {
     }
 
     static func transcript(in session: Session, checkTermination: Bool = false, forSearch: Bool = false,
-                           includeSettings: Bool = false) throws -> Transcript {
+                           includeSettings: Bool = false, includeAssignments: Bool = false) throws -> Transcript {
         let db = try ReadDatabase(session.sourceFile)
         var transcript = Transcript()
         var currentInput: Int?
@@ -506,6 +536,7 @@ enum AntigravitySource {
             }
             let text: String?
             let isUser: Bool
+            var delegated = false
             if let input {
                 let parts = input.messages(3).compactMap { $0.text(1) }.joined(separator: "\n")
                 text = parts.isEmpty ? input.text(1) ?? input.text(2) : parts
@@ -513,6 +544,16 @@ enum AntigravitySource {
             } else if let response {
                 text = response.nonemptyText(8) ?? response.nonemptyText(1)
                 isUser = false
+            } else if includeAssignments, session.isChild, let parent = session.parentSessionID,
+                      let envelope = systemMessage?.message(4), envelope.text(2)?.lowercased() == session.uuid,
+                      let sender = envelope.text(3)?.lowercased(), "antigravity/" + sender == parent,
+                      let source = envelope.message(12), source.text(4)?.lowercased() == sender,
+                      source.message(1) != nil {
+                // Show the addressed instruction only in the child's reader.
+                // It isn't a human prompt, a sidecar receipt or part of the MCP transcript.
+                text = envelope.text(4)
+                isUser = true
+                delegated = true
             } else if let envelope = systemMessage?.message(4),
                       let project = session.projectID,
                       envelope.text(2)?.lowercased() == session.uuid,
@@ -526,6 +567,7 @@ enum AntigravitySource {
             } else { return }
             if let text, !text.isEmpty {
                 var message = Message(id: id, isUser: isUser, text: text)
+                message.isDelegatedTask = delegated
                 if !metadata.isEmpty {
                     let meta = WireMessage(r.bytes(4))
                     message.timestamp = meta.message(8)?.timestamp ?? meta.message(7)?.timestamp ?? meta.message(1)?.timestamp

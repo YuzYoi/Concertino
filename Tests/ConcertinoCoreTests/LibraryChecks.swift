@@ -877,7 +877,7 @@ private enum LibraryChecks {
         {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_complete","turn_id":"b","last_agent_message":"Added a note."}}
         {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Updated password for test@example.com"}}
         {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_started","turn_id":"c","collaboration_mode_kind":"plan"}}
-        {"type":"turn_context","payload":{"turn_id":"c","model":"gpt-6.3-astra","effort":"persistent"}}
+        {"type":"turn_context","payload":{"turn_id":"c","model":"gpt-6.3-astra","effort":"persistent","service_tier":"priority"}}
         {"type":"response_item","payload":{"type":"function_call_output","output":{"type":"turn_context","model":"unrelated","effort":"low"}}}
         {"timestamp":"\#(stamp)","type":"response_item","payload":{"role":"assistant","type":"message","phase":"final_answer","content":[{"type":"output_text","text":"Fixed an icon."}]}}
         {"timestamp":"\#(stamp)","type":"response_item","payload":{"role":"user","type":"message","phase":"commentary","content":[{"type":"output_text","text":"Updated a prompt."}]}}
@@ -899,7 +899,8 @@ private enum LibraryChecks {
         let snapshot = try TranscriptSnapshot.load(test)
         let cached = try TranscriptSnapshot.load(test, cached: snapshot)
         let messages = cached.messages
-        try check(cached.replySettings == RecordedReplySettings(model: "gpt-6.3-astra", effort: "persistent", mode: "plan"),
+        try check(cached.replySettings == RecordedReplySettings(model: "gpt-6.3-astra", effort: "persistent",
+                                                                mode: "plan", speed: "priority"),
                   "use the current turn's metadata, ignoring tool output and retaining settings on cache hits")
         try check(messages.map(\.text) == snapshot.messages.map(\.text) && snapshot.byteCost > 0,
                   "a cached transcript must match its original read")
@@ -1987,9 +1988,64 @@ private enum LibraryChecks {
         let first = AntigravitySource.index(at: ag).sessions
         try check(first.first { $0.uuid == child }?.parentSessionID == "antigravity/" + parent &&
                   first.first { $0.uuid == unrelated }?.parentSessionID == nil, "Keep Antigravity IDs in their own namespace")
+        let db = ag.appendingPathComponent("conversation_summaries.db")
+        let task = field(8, string(1, "image-generator") + string(2, "Map legend"))
+        let descriptor = field(17, field(4, string(1, "image-generator")) + string(5, parent) + task)
+        let mismatched = field(17, string(5, unrelated) + task)
+        let second = UUID().uuidString.lowercased()
+        try database(db, """
+            ALTER TABLE conversation_summaries ADD COLUMN agent_name TEXT;
+            ALTER TABLE conversation_summaries ADD COLUMN raw_summary BLOB;
+            UPDATE conversation_summaries SET agent_name='image-generator', raw_summary=\(blob(descriptor))
+                WHERE conversation_id IN ('\(child)', '\(parent)');
+            INSERT INTO conversation_summaries VALUES ('\(second)', '', '[]', 2, 'p', '\(parent)', 'browser', \(blob(mismatched)));
+            """)
+        let titled = AntigravitySource.index(at: ag).sessions
+        try check(titled.first { $0.uuid == child }?.title == "Worker" &&
+                  titled.first { $0.uuid == parent }?.agentNickname == nil &&
+                  titled.first { $0.uuid == second }?.title == Session.untitledTitle,
+                  "Keep explicit titles and ignore child metadata unrelated to the indexed parent")
+        try database(db, "UPDATE conversation_summaries SET title='  ' WHERE conversation_id='\(child)'")
+        guard let worker = AntigravitySource.index(at: ag, conversation: UUID(uuidString: child)).sessions.first else {
+            throw CheckFailed("Missing Antigravity subagent")
+        }
+        try check(worker.title == "Map legend" && worker.agentNickname == "image-generator" && worker.replyDirectory() == nil,
+                  "Recover the distinct task title and role without reading or enabling the child conversation")
+        func assignment(_ sender: String, to: String, from: String, text: String) -> Data {
+            let source = field(12, field(1, string(1, "origin")) + string(4, from))
+            let addressed = string(2, to) + string(3, sender) + string(4, text) + source
+            return field(114, string(1, "Hidden agent context") + field(4, addressed))
+        }
+        try fm.createDirectory(at: worker.sourceFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try database(worker.sourceFile, """
+            CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_payload BLOB);
+            INSERT INTO steps VALUES
+                (0, \(blob(assignment(parent, to: unrelated, from: parent, text: "Wrong target")))),
+                (1, \(blob(assignment(unrelated, to: child, from: parent, text: "Wrong sender")))),
+                (2, \(blob(assignment(parent, to: child, from: unrelated, text: "Unrelated event")))),
+                (3, \(blob(assignment(parent, to: child, from: parent, text: "Draw the map legend")))),
+                (4, \(blob(field(20, string(8, "Done")))));
+            """)
+        let transcript = try TranscriptSnapshot.load(worker)
+        let external = try AntigravitySource.transcript(in: worker)
+        try check(transcript.messages.map(\.text) == ["Draw the map legend", "Done"] &&
+                  transcript.messages.map(\.isDelegatedTask) == [true, false] && external.sidecarInputs.isEmpty &&
+                  external.messages.map(\.text) == ["Done"],
+                  "Display only parent assignments addressed to this child, separate from sidecar replies")
+        var detached = worker
+        detached.parentSessionID = nil
+        let refreshed = try TranscriptSnapshot.load(detached, cached: transcript)
+        try check(refreshed.messages.map(\.text) == ["Done"], "Changing parent metadata invalidates cached assignments")
         try mirror(cli, owner: unrelated)
         let merged = AntigravitySource.index(at: ag).sessions.first { $0.uuid == child }
         try check(merged?.isChild == true && merged?.parentSessionID == nil, "Do not guess when two clients disagree")
+        try database(cli.appendingPathComponent("conversation_summaries.db"), """
+            UPDATE conversation_summaries SET title='Untitled session', last_modified_time=9,
+                parent_conversation_id='\(parent)' WHERE conversation_id='\(child)';
+            """)
+        let fresh = AntigravitySource.index(at: ag).sessions.first { $0.uuid == child }
+        try check(fresh?.title == "Map legend" && fresh?.agentNickname == "image-generator" &&
+                  fresh?.parentSessionID == worker.parentSessionID, "Keep native task metadata across a newer untitled mirror")
     }
 
     static func codexSessionVisibility() throws {

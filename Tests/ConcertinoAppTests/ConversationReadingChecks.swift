@@ -255,9 +255,19 @@ import WebKit
     }
 
     private static func replyControls(_ session: Session) throws {
+        try expect(ReplySummary.displayName("GPT-6.3-Astra") == "GPT-6.3 Astra" &&
+                   ReplySummary.displayName("gpt-6.3-astra") == "GPT-6.3 Astra" &&
+                   ReplySummary.displayName("GPT-6.3 Astra") == "GPT-6.3 Astra" &&
+                   ReplySummary.displayName("Non-GPT-Model") == "Non-GPT-Model",
+                   "Use natural model labels without changing provider identifiers")
+        try expect(CodexAppServer.replySpeeds(["additionalSpeedTiers": ["fast", "ultrafast"]]) == [.standard, .fast, .ultrafast] &&
+                   CodexAppServer.replySpeeds([:]).isEmpty &&
+                   CodexAppServer.replySpeeds(["serviceTiers": [["id": "priority"]], "additionalSpeedTiers": ["ultrafast"]]) ==
+                        [.standard, .fast], "Modern per-model speed tiers take precedence over legacy capabilities")
         let model = ReplyCatalog.Model(id: "gpt-6.3-astra", title: "GPT-6.3 Astra",
-                                       efforts: ["high", "persistent"], requiredEffort: nil)
-        let alternate = ReplyCatalog.Model(id: "other", title: "Other", efforts: ["low"], requiredEffort: nil)
+                                       efforts: ["high", "persistent"], requiredEffort: nil, speeds: [.standard, .fast])
+        let alternate = ReplyCatalog.Model(id: "other", title: "Other", efforts: ["low"], requiredEffort: nil,
+                                           speeds: [.standard, .fast, .ultrafast])
         let saved = RecordedReplySettings(model: model.id, effort: "persistent", mode: "default")
         var current = session
         current.recordedReply = saved
@@ -265,11 +275,45 @@ import WebKit
         let first = ReplySummary(session: current, recorded: nil, catalog: nil, selection: selection)
         try expect(first.model == model.title && first.effort == "persistent" && first.mode == .standard &&
                    selection.options == ReplyOptions(), "Show indexed settings without starting a client or pinning overrides")
-        let catalog = ReplyCatalog(models: [model, alternate], modes: [.standard, .plan],
-                                   currentModel: nil, currentEffort: nil)
+        let catalog = ReplyCatalog(models: [model, alternate], modes: [],
+                                   currentModel: nil, currentEffort: nil, currentSpeed: .fast)
         let recorded = ReplySummary(session: session, recorded: saved, catalog: catalog, selection: selection)
-        try expect(recorded.effectiveModel == model && recorded.effort == first.effort,
+        try expect(recorded.effectiveModel == model && recorded.effort == first.effort && recorded.speed == .fast &&
+                   recorded.speed?.symbol == "bolt.fill" && selection.options.speed == nil,
                    "A matching local model can offer efforts even if the client omits its current model")
+        let defaults = ReplyCatalog(models: [model], modes: [], currentModel: model.id, currentEffort: nil, projectSpeed: .fast)
+        let local = RecordedReplySettings(model: model.id, speed: "default")
+        try expect(ReplySummary(session: current, recorded: local, catalog: defaults, selection: selection).speed == .standard &&
+                   ReplySummary(session: current, recorded: nil, catalog: defaults, selection: selection).speed == .fast &&
+                   ReplySummary(session: current, recorded: local, catalog: catalog, selection: selection).speed == .fast,
+                   "Prefer the live session speed, then its local record, then the project default")
+        var speed = ReplySelection(speed: .standard)
+        let normal = ReplySummary(session: current, recorded: saved, catalog: catalog, selection: speed)
+        try expect(normal.speed == .standard && normal.speed?.symbol == nil && speed.options == ReplyOptions(speed: .standard),
+                   "Standard must explicitly override Fast without setting a collaboration mode")
+        speed.choose(alternate)
+        speed.speed = .ultrafast
+        speed.choose(model)
+        try expect(speed.speed == nil, "Drop an unavailable speed when changing models")
+        let pid = UUID().uuidString.lowercased()
+        let desktop = Session(agent: .antigravity, uuid: UUID().uuidString.lowercased(), title: "Map",
+                              roots: current.roots, updated: Date(), archived: false, isChild: false,
+                              isSideChat: false, projectID: pid, sourceFile: current.sourceFile, antigravityOrigin: .desktop)
+        typealias Issue = ReplyCatalog.DesktopIssue
+        try expect(Issue.status(for: desktop, connection: .available(pid)) == .notConnected &&
+                   Issue.status(for: desktop, connection: .offline(pid)) == .offline &&
+                   Issue.status(for: desktop, connection: .update(pid)) == .needsUpdate &&
+                   Issue.status(for: desktop, connection: .connected(pid)) == nil &&
+                   Issue.status(for: desktop, connection: .available("different")) == .wrongProject &&
+                   Issue.status(for: desktop, connection: .conflict)?.action == nil &&
+                   Issue.status(for: current, connection: .offline(pid)) == nil,
+                   "Expose a connection action only for the project that owns this Antigravity session")
+        let prior = RecordedReplySettings(model: "gemini-4-helium", title: "Gemini Helium", effort: "medium")
+        let variants = ReplyCatalog.antigravityModels("gemini-helium-medium\tGemini Helium (Medium)")
+        let aliases = ReplyCatalog(models: variants, modes: [], currentModel: nil, currentEffort: nil)
+        let alias = ReplySummary(session: desktop, recorded: prior, catalog: aliases, selection: selection)
+        try expect(alias.effectiveModel?.id == "gemini-helium" && alias.effort == "medium" && selection.options == ReplyOptions(),
+                   "Match a unique Desktop display name without forcing an explicit model")
         let live = ReplyCatalog(models: [model, alternate], modes: [.standard, .plan],
                                 currentModel: alternate.id, currentEffort: nil, currentMode: .plan)
         let fresh = ReplySummary(session: current, recorded: saved, catalog: live, selection: selection)
@@ -304,6 +348,10 @@ import WebKit
             let size = panel(ReplySelection())
             try expect(size == panel(selection) && size.width < 320 && size.height < 200,
                        "Changing a reply override should not move or resize the settings panel in \(language)")
+            let unavailable = ReplySettingsPanel(session: desktop, recorded: prior, catalog: nil, loading: false,
+                selection: .constant(.init()), reload: {}, issue: .notConnected, connect: {}).environment(\.appLanguage, language)
+            let waiting = NSHostingView(rootView: unavailable).fittingSize
+            try expect(waiting.width == size.width && waiting.height < 230, "Fit last reply and Connect in \(language)")
         }
     }
 
@@ -381,6 +429,9 @@ import WebKit
                    optional.first?.requiredEffort == nil && optional.first?.efforts == ["high"],
                    "Preserve literal variants on older clients and allow inheritance when a base model is listed last")
         var choice = ReplySelection(mode: .plan)
+        choice.choose(models[0], preferring: "low")
+        try expect(choice.effort == "low", "Reselecting the same Antigravity model preserves the last supported effort")
+        choice.choose(nil)
         choice.choose(models[0])
         try expect(choice.options == ReplyOptions(model: "gemini-4-neon", effort: "high", mode: .plan),
                    "A variant-only model always sends a supported effort")
@@ -388,6 +439,7 @@ import WebKit
         try expect(choice.effort == nil, "An unrelated model cannot inherit an incompatible effort")
         choice.choose(.init(id: "local", title: "Local", efforts: ["high", "medium"], requiredEffort: nil))
         choice.effort = "medium"
+        choice.speed = .fast
         let turn = try ConversationTurn(source: parent, project: home.path, destination: .original, prompt: "Next",
                                         options: choice.options)
         let outbox = ConversationOutbox { current in
@@ -400,6 +452,8 @@ import WebKit
         outbox.edit("Draft", for: parent.id)
         try expect(outbox.draft(child.id).isEmpty && outbox.draft(parent.id) == "Draft", "Keep drafts with their original session")
         try expect(outbox.send(turn, store: store) && !outbox.send(turn, store: store), "Coalesce repeated clicks")
+        try expect(outbox.selection(parent.id).speed == nil && outbox.deliveries[parent.id]?.turn.options.speed == .fast,
+                   "A one-turn speed is retained for retries and cleared for the next draft")
         for _ in 0..<100 where outbox.busy(parent.id) { try await Task.sleep(for: .milliseconds(10)) }
         try expect(outbox.deliveries[parent.id]?.phase.retryable == true, "Keep an interrupted request available")
         choice.choose(nil)

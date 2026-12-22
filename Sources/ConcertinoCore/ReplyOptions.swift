@@ -7,14 +7,16 @@ public struct RecordedReplySettings: Hashable, Sendable {
     public let title: String?
     public let effort: String?
     public let mode: ReplyOptions.Mode?
+    public let speed: ReplyOptions.Speed?
 
-    init(model: String? = nil, title: String? = nil, effort: String? = nil, mode: String? = nil) {
+    init(model: String? = nil, title: String? = nil, effort: String? = nil, mode: String? = nil, speed: String? = nil) {
         self.model = model.flatMap { ReplyOptions.validID($0) ? $0 : nil }
         self.title = title.flatMap {
             !$0.isEmpty && $0.utf8.count <= 160 && $0.rangeOfCharacter(from: .controlCharacters) == nil ? $0 : nil
         }
         self.effort = effort.flatMap { ReplyOptions.validID($0) ? $0.lowercased() : nil }
         self.mode = mode.flatMap(ReplyOptions.Mode.init(rawValue:))
+        self.speed = speed.flatMap(ReplyOptions.Speed.init(tier:))
     }
 }
 
@@ -25,14 +27,30 @@ public struct ReplyOptions: Equatable, Sendable {
         case standard = "default", plan
     }
 
+    /// Codex service tiers are independent of both collaboration and effort.
+    public enum Speed: String, Codable, CaseIterable, Sendable {
+        case standard = "default", fast = "priority", ultrafast
+
+        init?(tier: String) {
+            switch tier {
+            case "standard", "default": self = .standard
+            case "fast", "priority": self = .fast
+            case "ultrafast": self = .ultrafast
+            default: return nil
+            }
+        }
+    }
+
     public var model: String?
     public var effort: String?
     public var mode: Mode?
+    public var speed: Speed?
 
-    public init(model: String? = nil, effort: String? = nil, mode: Mode? = nil) {
+    public init(model: String? = nil, effort: String? = nil, mode: Mode? = nil, speed: Speed? = nil) {
         self.model = model
         self.effort = effort
         self.mode = mode
+        self.speed = speed
     }
 
     static func validID(_ value: String) -> Bool {
@@ -42,7 +60,7 @@ public struct ReplyOptions: Equatable, Sendable {
 
     func validate(for session: Session) throws {
         guard model.map(Self.validID) != false, effort.map(Self.validID) != false,
-              session.agent == .codex || ((effort == nil || model != nil) &&
+              session.agent == .codex || (speed == nil && (effort == nil || model != nil) &&
                   (mode == nil || (session.isAntigravityCLI && mode == .plan))) else {
             throw SourceError.unavailable("These reply settings are unavailable in this session.")
         }
@@ -51,12 +69,27 @@ public struct ReplyOptions: Equatable, Sendable {
 
 /// Read on demand. Listing choices never resumes a thread or starts a turn.
 public struct ReplyCatalog: Sendable {
+    public enum DesktopIssue: LocalizedError, Equatable, Sendable {
+        case notConnected, wrongProject, offline, needsUpdate
+
+        public var errorDescription: String? {
+            switch self {
+            case .notConnected: "Connect this project to reply in Antigravity."
+            case .wrongProject: "Open the original project in Antigravity to continue."
+            case .offline: "Antigravity is offline for this project."
+            case .needsUpdate: "Update the Antigravity connection to change models."
+            }
+        }
+    }
+
     public struct Model: Identifiable, Equatable, Sendable {
         public let id: String
         public let title: String
         public internal(set) var efforts: [String]
         // Some clients publish only concrete model/effort pairs.
         public let requiredEffort: String?
+        public internal(set) var speeds: [ReplyOptions.Speed] = []
+        public internal(set) var defaultSpeed: ReplyOptions.Speed?
     }
 
     public let models: [Model]
@@ -64,8 +97,10 @@ public struct ReplyCatalog: Sendable {
     public let currentModel: String?
     public let currentEffort: String?
     public internal(set) var currentMode: ReplyOptions.Mode? = nil
+    public internal(set) var currentSpeed: ReplyOptions.Speed?
+    public internal(set) var projectSpeed: ReplyOptions.Speed?
 
-    public static func read(for session: Session) throws -> Self {
+    public static func read(for session: Session, project: String? = nil) throws -> Self {
         let unavailable = SourceError.unavailable("Couldn’t load models from the original client.")
         if session.agent == .codex {
             let home = FileManager.default.homeDirectoryForCurrentUser
@@ -79,17 +114,28 @@ public struct ReplyCatalog: Sendable {
             let current = thread?["id"] as? String == session.uuid ? thread : nil
             let models = try server.replyModels(provider: current?["modelProvider"] as? String)
             guard !models.isEmpty else { throw unavailable }
-            let modes = (try? server.replyModes()) ?? []
-            let collaboration = current?["collaborationMode"] as? CodexAppServer.Object
+            // thread/read can omit the tier. Resolve the effective project
+            // configuration without resuming a thread or writing settings.
             let settings = RecordedReplySettings(model: current?["model"] as? String,
-                effort: current?["reasoningEffort"] as? String,
-                mode: collaboration?["mode"] as? String ?? current?["collaborationMode"] as? String)
-            return Self(models: models, modes: modes, currentModel: settings.model,
-                        currentEffort: settings.effort, currentMode: settings.mode)
+                effort: current?["reasoningEffort"] as? String, speed: current?["serviceTier"] as? String)
+            var projectSpeed: ReplyOptions.Speed?
+            if settings.speed == nil {
+                let response = try? server.request("config/read", ["cwd": directory, "includeLayers": false])
+                let tier = (response?["config"] as? CodexAppServer.Object)?["service_tier"] as? String
+                projectSpeed = tier.flatMap(ReplyOptions.Speed.init(tier:))
+            }
+            return Self(models: models, modes: [], currentModel: settings.model,
+                        currentEffort: settings.effort, currentSpeed: settings.speed, projectSpeed: projectSpeed)
         }
         if session.isAntigravityDesktop {
-            guard let project = session.projectID else { throw unavailable }
-            try DesktopAgentTurn.checkWorker(project: project, needsReplyModel: true)
+            guard let id = session.projectID, let path = session.replyDirectory(in: project) else {
+                throw DesktopIssue.wrongProject
+            }
+            guard DesktopAgentTurn.configured(project: id) else { throw DesktopIssue.notConnected }
+            guard (try? AntigravityWorkflow.connectedDesktopProject(for: path)) == id else {
+                throw DesktopIssue.wrongProject
+            }
+            try DesktopAgentTurn.checkReplySupport(project: id)
         }
         guard let command = AntigravityCLI.executable, let cli = AntigravityCLI.physicalPath(command) else { throw unavailable }
         let environment = AntigravityCLI.quotaEnvironment
@@ -145,6 +191,17 @@ public struct ReplyCatalog: Sendable {
 }
 
 extension CodexAppServer {
+    static func replySpeeds(_ entry: Object) -> [ReplyOptions.Speed] {
+        let tiers: [String]
+        if let advertised = entry["serviceTiers"] as? [Object] {
+            tiers = advertised.compactMap { $0["id"] as? String }
+        } else if let legacy = entry["additionalSpeedTiers"] as? [String] {
+            tiers = legacy
+        } else { return [] }
+        let offered = tiers.compactMap(ReplyOptions.Speed.init(tier:))
+        return ReplyOptions.Speed.allCases.filter { $0 == .standard || offered.contains($0) }
+    }
+
     func replyModes() throws -> [ReplyOptions.Mode] {
         let rows = try request("collaborationMode/list", [:])["data"] as? [Object] ?? []
         return [ReplyOptions.Mode.standard, .plan].filter { mode in
@@ -168,7 +225,9 @@ extension CodexAppServer {
                 let levels = row["supportedReasoningEfforts"] as? [Object] ?? []
                 let efforts = levels.compactMap { $0["reasoningEffort"] as? String }.filter(ReplyOptions.validID)
                 let title = row["displayName"] as? String ?? ""
-                result.append(.init(id: id, title: title.isEmpty ? id : title, efforts: efforts, requiredEffort: nil))
+                let speed = (row["defaultServiceTier"] as? String).flatMap(ReplyOptions.Speed.init(tier:))
+                result.append(.init(id: id, title: title.isEmpty ? id : title, efforts: efforts, requiredEffort: nil,
+                                    speeds: Self.replySpeeds(row), defaultSpeed: speed))
                 if matches != nil { return result }
             }
             guard let next = page["nextCursor"] as? String, !next.isEmpty else { break }

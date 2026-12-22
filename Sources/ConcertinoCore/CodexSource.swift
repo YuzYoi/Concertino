@@ -134,7 +134,7 @@ enum CodexSource {
             let projection = ["id", name, field("cwd"), seconds("created_at"), seconds("updated_at"),
                               "rollout_path", field("archived", or: "0"), "source", field("thread_source"),
                               field("project_id"), field("attached_thread_parent_id"), parent, field("agent_nickname"),
-                              field("model"), field("reasoning_effort"), field("collaboration_mode_kind")]
+                              field("model"), field("reasoning_effort"), field("collaboration_mode_kind"), field("service_tier")]
             query = "SELECT " + projection.joined(separator: ", ") + " FROM threads"
         }
     }
@@ -146,7 +146,8 @@ enum CodexSource {
         let edge = row?.string(11) ?? ""
         let nickname = row?.string(12) ?? ""
         if let row {
-            result.recordedReply = RecordedReplySettings(model: row.string(13), effort: row.string(14), mode: row.string(15))
+            result.recordedReply = RecordedReplySettings(model: row.string(13), effort: row.string(14),
+                                                         mode: row.string(15), speed: row.string(16))
         }
         result.codexDirectory = cwd
         result.codexProjectID = project.isEmpty ? nil : project
@@ -638,7 +639,8 @@ enum CodexSource {
                     model: payload["model"] as? String ?? settings?["model"] as? String,
                     effort: payload["effort"] as? String ?? payload["reasoning_effort"] as? String
                         ?? settings?["reasoning_effort"] as? String,
-                    mode: mode ?? (id != nil && id == startID ? startMode : nil))
+                    mode: mode ?? (id != nil && id == startID ? startMode : nil),
+                    speed: payload["service_tier"] as? String ?? settings?["service_tier"] as? String)
             }
             pending.removeAll(keepingCapacity: true)
             bytes = 0

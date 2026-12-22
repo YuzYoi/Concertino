@@ -17,6 +17,7 @@ public enum CodexWorkflow {
         var replyProject: String?
         var replyCLI: Bool?
         var replyMode: ReplyOptions.Mode?
+        var replySpeed: ReplyOptions.Speed?
     }
     private struct FinalFailure: LocalizedError {
         let message: String
@@ -86,7 +87,7 @@ public enum CodexWorkflow {
         }
         return try submit(chat: chat, root: turn.directory, key: turn.id.uuidString.lowercased(),
                           prompt: turn.preview, target: turn.target?.uuid, model: turn.options.model, effort: turn.options.effort,
-                          replyMode: turn.options.mode,
+                          replyMode: turn.options.mode, replySpeed: turn.options.speed,
                           independentReview: turn.review, approval: nil, waitSeconds: waitSeconds, onProgress: nil)
     }
 
@@ -117,14 +118,15 @@ public enum CodexWorkflow {
     }
 
     private static func submit(chat: Session, root: String, key: String, prompt: String, target: String?,
-                               model: String?, effort: String?, replyMode: ReplyOptions.Mode? = nil, independentReview: Bool,
+                               model: String?, effort: String?, replyMode: ReplyOptions.Mode? = nil,
+                               replySpeed: ReplyOptions.Speed? = nil, independentReview: Bool,
                                approval: AutoHandoffs.Approval?, waitSeconds: Int,
                                onProgress: ((Int, Int) -> Void)?) throws -> AgentTurnStatus {
         let reply = chat.agent == .codex
         let ticket = Ticket(prompt: prompt, root: root, target: target, model: model, effort: effort,
                             independentReview: independentReview ? true : nil,
                             replyProject: reply ? chat.codexProjectID : nil, replyCLI: reply ? chat.isCodexCLI : nil,
-                            replyMode: replyMode)
+                            replyMode: replyMode, replySpeed: replySpeed)
         let job = storage.appendingPathComponent(reply ? "Replies" : "Requests").appendingPathComponent("\(chat.uuid)/\(key)")
         let receipt = job.appendingPathComponent("receipt.json")
         // The first request also waits for the user's decision. Follow-up polls
@@ -277,7 +279,8 @@ public enum CodexWorkflow {
         return id
     }
 
-    private static func checkedModel(_ rpc: CodexAppServer, model: String?, effort: String?, provider: String? = nil) throws -> String {
+    private static func checkedModel(_ rpc: CodexAppServer, model: String?, effort: String?,
+                                     speed: ReplyOptions.Speed? = nil, provider: String? = nil) throws -> String {
         let selected = try rpc.replyModels(provider: provider) { entry in
             if let model { return entry["model"] as? String == model }
             return entry["isDefault"] as? Bool == true
@@ -285,6 +288,9 @@ public enum CodexWorkflow {
         guard let selected else { throw FinalFailure(message: "The model is not available in this Codex installation.") }
         if let effort, !selected.efforts.contains(effort) {
             throw FinalFailure(message: "Codex does not offer that reasoning effort for " + selected.id + ".")
+        }
+        if let speed, !selected.speeds.contains(speed) {
+            throw FinalFailure(message: "This Codex model doesn’t support the selected speed.")
         }
         return selected.id
     }
@@ -406,7 +412,8 @@ public enum CodexWorkflow {
             if reply {
                 provider = info?["modelProvider"] as? String
                 if let model = ticket.model {
-                    selectedModel = try checkedModel(rpc, model: model, effort: ticket.effort, provider: provider)
+                    selectedModel = try checkedModel(rpc, model: model, effort: ticket.effort,
+                                                     speed: ticket.replySpeed, provider: provider)
                 }
             }
             let latest = try rpc.request("thread/turns/list", history.merging(["limit": 1]) { _, last in last })["data"] as? [Object]
@@ -451,11 +458,14 @@ public enum CodexWorkflow {
         }
         guard let target = progress.thread else { throw SourceError.unavailable("Missing Codex thread ID.") }
         if let selectedModel, selectedModel != progress.model { throw SourceError.unavailable("Codex did not select the requested model.") }
-        if selectedModel == nil, let effort = ticket.effort {
+        if selectedModel == nil, ticket.effort != nil || ticket.replySpeed != nil {
             guard let model = progress.model else { throw SourceError.unavailable("Codex did not report the resumed chat’s model.") }
-            _ = try checkedModel(rpc, model: model, effort: effort, provider: provider)
+            _ = try checkedModel(rpc, model: model, effort: ticket.effort, speed: ticket.replySpeed, provider: provider)
         }
         var turnParams: Object = ["threadId": target, "input": [["type": "text", "text": ticket.prompt]], "clientUserMessageId": request]
+        // This override belongs to this reply alone. Leaving it out inherits
+        // the session speed, including on a retry after a client-side change.
+        if reply, let speed = ticket.replySpeed { turnParams["serviceTierForTurn"] = speed.rawValue }
         if let mode = ticket.replyMode {
             // Codex gives collaborationMode precedence over top-level model
             // and effort. Supply the resolved settings in that object only.

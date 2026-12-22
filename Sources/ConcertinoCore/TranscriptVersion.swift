@@ -27,6 +27,7 @@ struct TranscriptVersion: Equatable, Sendable {
     private let wal: Stamp?
     private let created: Date?
     private let project: String?
+    private let parent: String?
     var lastWrite: Date {
         Date(timeIntervalSince1970: TimeInterval(max(file.modified, wal?.modified ?? 0)) + 1)
     }
@@ -39,6 +40,7 @@ struct TranscriptVersion: Equatable, Sendable {
         file = Stamp(info)
         created = session.created
         project = session.projectID
+        parent = sqlite && session.isChild ? session.parentSessionID : nil
         if sqlite {
             guard stat(path + "-journal", &info) != 0, errno == ENOENT else { return nil }
             if stat(path + "-wal", &info) == 0 {
@@ -75,7 +77,7 @@ public struct TranscriptSnapshot: Sendable {
             let transcript = try CodexSource.transcript(in: session, turn: nil, answer: nil, includeSettings: true)
             (messages, settings) = (transcript.messages, transcript.settings)
         case .antigravity:
-            let transcript = try AntigravitySource.transcript(in: session, includeSettings: true)
+            let transcript = try AntigravitySource.transcript(in: session, includeSettings: true, includeAssignments: true)
             (messages, settings) = (transcript.messages, transcript.settings)
         }
         let stable = start != nil && start == TranscriptVersion(session)

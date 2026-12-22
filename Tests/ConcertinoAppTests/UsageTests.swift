@@ -766,6 +766,18 @@ enum UsageChecks {
             let measured = NSHostingView(rootView: row).fittingSize.height
             try expect(measured + 2 * LiveLoopsCard.compactSpacing + 0.5 + LiveLoopsCard.compactRowHeight <= OverviewDisclosure.previewHeight,
                        "The project and handoff do not fit in the paired preview for \(lang)")
+            for width in [240.0, 300.0, 412.0] {
+                func preview(route: Bool) -> CGFloat {
+                    let item = HandoffProjectRow(label: "A long connected project with a descriptive name",
+                        path: "/Projects/Review", status: lang.text("Connected"), ready: true, automatic: .constant(true),
+                        compact: !route, showRoute: route, open: {})
+                        .environment(\.appLanguage, lang).frame(width: width)
+                    return NSHostingView(rootView: item).fittingSize.height
+                }
+                try expect(preview(route: true) <= OverviewDisclosure.previewHeight &&
+                           2 * preview(route: false) + 4 <= OverviewDisclosure.previewHeight,
+                           "A single connection or two compact projects must fit at \(width) in \(lang)")
+            }
         }
     }
 

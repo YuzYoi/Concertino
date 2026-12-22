@@ -118,8 +118,7 @@ enum DesktopAgentTurn {
         }
     }
 
-    @discardableResult
-    static func checkWorker(project: String, needsModelSelection: Bool = false, needsReplyModel: Bool = false) throws -> String? {
+    private static func readyWorker(project: String) throws -> Ready {
         let queue = queue(for: project)
         let offline = SourceError.unavailable("The desktop sidecar is offline. Reopen Antigravity and retry the same request.")
         let fd = open(queue.appendingPathComponent("worker.lock").path, O_RDONLY | O_CLOEXEC)
@@ -131,6 +130,19 @@ enum DesktopAgentTurn {
         // Earlier bridges held the same lock but did not write their PID into it.
         let owner = try FileHandle(fileDescriptor: fd, closeOnDealloc: false).readToEnd() ?? Data()
         guard owner.isEmpty || String(decoding: owner, as: UTF8.self) == String(pid) else { throw offline }
+        return info
+    }
+
+    static func checkReplySupport(project: String) throws {
+        guard let worker = try? readyWorker(project: project) else { throw ReplyCatalog.DesktopIssue.offline }
+        guard worker.modelSelection == true, worker.replyModelSelection == true else {
+            throw ReplyCatalog.DesktopIssue.needsUpdate
+        }
+    }
+
+    @discardableResult
+    static func checkWorker(project: String, needsModelSelection: Bool = false, needsReplyModel: Bool = false) throws -> String? {
+        let info = try readyWorker(project: project)
         if needsModelSelection && info.modelSelection != true {
             throw SourceError.unavailable("Update the Concertino project sidecar before requesting a model.")
         }

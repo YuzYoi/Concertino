@@ -137,7 +137,10 @@ struct LiveLoopsCard: View {
 
         let available = projects.filter { $0.target != nil || activeCount == 0 }
         let singleProject = available.count == 1 ? available.first?.project.path : nil
-        let hasDetails = available.count > 1 || !items.isEmpty
+        let previewLimit = items.isEmpty ? 2 : 1
+        let twoProjects = !expanded && items.isEmpty && available.count >= 2
+        let hasDetails = available.count > previewLimit || !items.isEmpty
+        let spacing: CGFloat = twoProjects ? 4 : (expanded || items.isEmpty ? 8 : Self.compactSpacing)
         return SectionCard {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
@@ -159,9 +162,10 @@ struct LiveLoopsCard: View {
                     }
                 }
                 .frame(height: OverviewDisclosure.headerHeight)
-                VStack(alignment: .leading, spacing: expanded || items.isEmpty ? 8 : Self.compactSpacing) {
-                    ForEach(available.prefix(expanded ? available.count : 1)) { row in
-                        projectRow(row, compact: !expanded && !items.isEmpty)
+                VStack(alignment: .leading, spacing: spacing) {
+                    ForEach(available.prefix(expanded ? available.count : previewLimit)) { row in
+                        projectRow(row, compact: !expanded && (!items.isEmpty || twoProjects),
+                                   showRoute: singleProject != nil && items.isEmpty)
                     }
                     if items.isEmpty && available.isEmpty {
                         Text(setup.description(in: lang)).font(.callout).foregroundStyle(.secondary)
@@ -185,7 +189,7 @@ struct LiveLoopsCard: View {
         .animation(reduceMotion ? nil : AppMotion.hover, value: setup)
     }
 
-    private func projectRow(_ row: HandoffSetup.Row, compact: Bool) -> some View {
+    private func projectRow(_ row: HandoffSetup.Row, compact: Bool, showRoute: Bool) -> some View {
         let path = row.project.path
         let label = store.projectLabel(for: path)
         let pending = store.pendingConnections[path]
@@ -198,7 +202,7 @@ struct LiveLoopsCard: View {
             )
         }
         return HandoffProjectRow(label: label, path: path, status: status, ready: ready, automatic: automatic,
-                                 compact: compact, expanded: expanded) {
+                                 compact: compact, expanded: expanded, showRoute: showRoute) {
             store.select(.project(path), recordHistory: true)
         }
     }
@@ -222,22 +226,66 @@ struct HandoffProjectRow: View {
     let automatic: Binding<Bool>?
     var compact = false
     var expanded = false
+    var showRoute = false
     let open: () -> Void
 
     private let entryInset: CGFloat = 6
     private let controlHeight: CGFloat = 28
 
     var body: some View {
+        if showRoute && ready {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 12) {
+                    projectButton.help(displayPath(path))
+                    Spacer(minLength: 0)
+                    reviewSwitch
+                }
+                Hairline()
+                HStack(spacing: 10) {
+                    ViewThatFits(in: .horizontal) {
+                        route(names: true)
+                        route(names: false)
+                    }
+                    Spacer(minLength: 0)
+                    connection
+                }.frame(minHeight: 22)
+            }
+        } else {
+            projectRow
+        }
+    }
+
+    private func route(names: Bool) -> some View {
+        HStack(spacing: 5) {
+            AgentIcon(agent: .codex, size: .inline)
+            if names { Text(Agent.codex.name) }
+            Image(systemName: "arrow.left.arrow.right").font(.caption2)
+                .foregroundStyle(.secondary).padding(.horizontal, 2)
+            AgentIcon(agent: .antigravity, size: .inline)
+            if names { Text(Agent.antigravity.name) }
+        }
+        .font(.callout).fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(lang.text("Codex and Antigravity"))
+    }
+
+    private var projectRow: some View {
         HStack(spacing: 16) {
             ViewThatFits(in: .horizontal) {
-                if expanded {
+                if compact && ready {
+                    HStack(spacing: 8) {
+                        projectButton
+                        Spacer(minLength: 0)
+                        connection.fixedSize()
+                    }
+                } else if expanded {
                     HStack(spacing: 14) {
                         projectButton
                         connection
                     }
                     .fixedSize()
                 }
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: compact ? 0 : 2) {
                     projectButton
                     connection
                 }
@@ -245,23 +293,27 @@ struct HandoffProjectRow: View {
             .help(displayPath(path))
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            if let automatic {
-                Toggle(isOn: automatic) {
-                    Text(lang.text("Manual")).hidden()
-                        .overlay(alignment: .trailing) {
-                            Text(lang.text(automatic.wrappedValue ? "Auto" : "Manual")).fixedSize()
-                        }
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-                .toggleStyle(AppSwitchStyle(labeled: true))
-                .controlSize(.mini)
-                .fixedSize()
-                .frame(minHeight: controlHeight)
-                .disabled(!ready && !automatic.wrappedValue)
-                .accessibilityLabel(lang.text("Suggest reviews for %@", label))
-                .accessibilityValue(lang.text(automatic.wrappedValue ? "Auto" : "Manual"))
-                .help(lang.text("Suggest a review for regressions or conflicting tests. Send only after approval."))
+            reviewSwitch
+        }
+    }
+
+    @ViewBuilder private var reviewSwitch: some View {
+        if let automatic {
+            Toggle(isOn: automatic) {
+                Text(lang.text("Manual")).hidden()
+                    .overlay(alignment: .trailing) {
+                        Text(lang.text(automatic.wrappedValue ? "Auto" : "Manual")).fixedSize()
+                    }
+                    .font(.callout).foregroundStyle(.secondary)
             }
+            .toggleStyle(AppSwitchStyle(labeled: true))
+            .controlSize(.mini)
+            .fixedSize()
+            .frame(minHeight: controlHeight)
+            .disabled(!ready && !automatic.wrappedValue)
+            .accessibilityLabel(lang.text("Suggest reviews for %@", label))
+            .accessibilityValue(lang.text(automatic.wrappedValue ? "Auto" : "Manual"))
+            .help(lang.text("Suggest a review for regressions or conflicting tests. Send only after approval."))
         }
     }
 

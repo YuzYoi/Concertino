@@ -427,7 +427,9 @@ final class AppStore: ObservableObject {
                   source.agent == child.agent, parent != child.id else { continue }
             children[parent, default: []].append(child)
         }
-        childrenBySession = children.mapValues { $0.sorted { $0.updated > $1.updated } }
+        childrenBySession = children.mapValues { $0.sorted {
+            $0.updated == $1.updated ? $0.id < $1.id : $0.updated > $1.updated
+        } }
         SessionTranscriptState.retain(sessions: sessionsByID)
         projectsByPath = Dictionary(library.projects.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         var byAgent: [Agent: [Project]] = [:]

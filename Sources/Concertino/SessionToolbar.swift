@@ -117,11 +117,15 @@ struct SessionToolbar: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
-                                    Text(child.agentNickname ?? child.clientName).font(.callout.weight(.medium)).lineLimit(1)
+                                    Text(child.agent == .antigravity ? child.displayTitle(in: lang) : child.childRole(in: lang))
+                                        .font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
                                     Spacer()
                                     Text(lang.timestamp(child.updated)).foregroundStyle(.secondary).font(.caption)
                                 }
-                                Text(child.displayTitle(in: lang)).lineLimit(1).foregroundStyle(.secondary)
+                                if child.agent != .antigravity || child.title != Session.untitledTitle {
+                                    Text(child.agent == .antigravity ? child.childRole(in: lang) : child.displayTitle(in: lang))
+                                        .lineLimit(1).foregroundStyle(.secondary)
+                                }
                             }
                             .padding(8).contentShape(Rectangle())
                         }.buttonStyle(DetailRowStyle())

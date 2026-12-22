@@ -60,7 +60,7 @@ def fake_app_server():
         elif method == "config/read":
             assert Path(params["cwd"]).samefile(project)
             setting = project / "fixture-model-setting"
-            result = {"config": {"model": setting.read_text() if setting.exists() else None}}
+            result = {"config": {"model": setting.read_text() if setting.exists() else None, "service_tier": "priority"}}
         elif method == "collaborationMode/list":
             result = {"data": [{"mode": value} for value in ("plan", "default", "unknown")]}
         elif method == "model/list":
@@ -70,9 +70,11 @@ def fake_app_server():
                 log.write("model/list\n")
             if not params.get("cursor"):
                 result = {"data": [{"model": "project-model", "isDefault": False,
+                                    "serviceTiers": [{"id": "ultrafast"}, {"id": "priority"}, {"id": "unrecognized"}],
                                     "supportedReasoningEfforts": [{"reasoningEffort": "high"}]}], "nextCursor": "next"}
             else:
-                result = {"data": [{"model": "fixture-model", "isDefault": True, "supportedReasoningEfforts": [
+                result = {"data": [{"model": "fixture-model", "isDefault": True, "serviceTiers": [{"id": "priority"}],
+                                    "additionalSpeedTiers": ["fast", "ultrafast"], "supportedReasoningEfforts": [
                     {"reasoningEffort": e} for e in ("low", "medium")]}]}
         elif method == "thread/start":
             (home / "thread-start-attempted").touch()
@@ -91,6 +93,7 @@ def fake_app_server():
                 result = {"thread": dict(state, turns=state["turns"] if params.get("includeTurns") else []),
                           "model": params.get("model", "fixture-model"), "reasoningEffort": "medium"}
                 if method == "thread/resume" and (home / "isolated-turn-fixture").exists():
+                    assert "serviceTier" not in params and "serviceTierForTurn" not in params
                     with (home / "resume-options").open("a") as log:
                         log.write(json.dumps(params) + "\n")
             elif method == "thread/turns/list":

@@ -8,8 +8,24 @@ extension SessionQuery {
 }
 
 extension Session {
+    func childRole(in lang: AppLanguage) -> String {
+        guard agent == .antigravity, isChild else { return agentNickname ?? clientName }
+        switch agentNickname {
+        case "browser": return lang.text("Browser")
+        case "image-generator": return lang.text("Image generation")
+        case "research": return lang.text("Research")
+        case "monitor": return lang.text("Monitoring")
+        case "verifier": return lang.text("Verification")
+        case "self": return lang.text("Subagent")
+        default: return agentNickname ?? clientName
+        }
+    }
+
     func displayTitle(in lang: AppLanguage) -> String {
-        title == Self.untitledTitle ? lang.text(Self.untitledTitle) : title
+        if isChild && agent == .antigravity && title == Self.untitledTitle {
+            return childRole(in: lang) + " · " + uuid.prefix(6)
+        }
+        return title == Self.untitledTitle ? lang.text(Self.untitledTitle) : title
     }
 
     fileprivate func statusLabels(in lang: AppLanguage) -> [String] {
@@ -637,7 +653,9 @@ struct SessionDetail: View {
 
     private func bubble(_ message: Message) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            if !message.isUser {
+            if message.isDelegatedTask {
+                Text(lang.text("From the parent session")).font(.caption).foregroundStyle(.secondary)
+            } else if !message.isUser {
                 HStack(spacing: 6) {
                     Text(session.agent.name).font(.caption).foregroundStyle(.secondary)
                     if let references = message.annotations?.references, !references.isEmpty {

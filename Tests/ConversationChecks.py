@@ -47,7 +47,7 @@ def check(binary, home):
                FIXTURE_AUTO_REVIEW="1", FIXTURE_DIRECT_CLI="1", ANTIGRAVITY_EXECUTABLE_DATA_DIR=str(data),
                CONCERTINO_SIDECAR_REVISION=hashlib.sha256(bridge.read_bytes()).hexdigest())
 
-    def catalog(source):
+    def catalog(source, error=None):
         script = local / "agy"
         script.rename(local / "sender")
         try:
@@ -56,6 +56,9 @@ def check(binary, home):
                                     capture_output=True, text=True, timeout=25)
         finally:
             (local / "sender").replace(script)
+        if error:
+            assert result.returncode != 0 and error in result.stderr, (result, error)
+            return
         assert result.returncode == 0, result
         return json.loads(result.stdout)
 
@@ -83,8 +86,13 @@ def check(binary, home):
     state.write_text(json.dumps(dict(thread, cwd=str(home))))
     send(source, "Wrong folder", error="another project or directory")
     state.write_text(json.dumps(thread))
-    assert catalog(source) == {"current": "fixture-model", "effort": "medium", "modes": ["default", "plan"],
+    assert catalog(source) == {"current": "fixture-model", "effort": "medium", "modes": [], "speed": "priority",
+                               "speeds": {"fixture-model": ["default", "priority"],
+                                          "project-model": ["default", "priority", "ultrafast"]},
                                "models": {"project-model": ["high"], "fixture-model": ["low", "medium"]}}
+    state.write_text(json.dumps(dict(thread, serviceTier="default")))
+    assert catalog(source)["speed"] == "default"
+    state.write_text(json.dumps(thread))
     assert not (home / "resume-options").exists() and json.loads(state.read_text()) == thread
     (home / "reject-turn").touch()
     send(source, "Retry overloaded")
@@ -96,13 +104,21 @@ def check(binary, home):
     send(source, "Inherited settings", mode="default")
     send(source, "Effort only", effort="low")
     send(source, "Model only", model="project-model")
+    send(source, "Reset speed", speed="standard")
+    send(source, "Faster reply", speed="fast", effort="low")
+    send(source, "Unsupported speed", speed="ultrafast", error="selected speed")
+    send(source, "Unsupported speed on selected model", model="fixture-model", speed="ultrafast", error="selected speed")
+    send(source, "Fastest reply", model="project-model", speed="ultrafast")
+    send(source, "Continue with session defaults")
     options = json.loads(state.read_text())["replyOptions"]
     assert options == [{}, {},
                        {"collaborationMode": {"mode": "plan", "settings": {"model": "project-model",
                          "reasoning_effort": "high", "developer_instructions": None}}},
                        {"collaborationMode": {"mode": "default", "settings": {"model": "fixture-model",
                          "reasoning_effort": "medium", "developer_instructions": None}}},
-                       {"effort": "low"}, {"model": "project-model"}], options
+                       {"effort": "low"}, {"model": "project-model"},
+                       {"serviceTierForTurn": "default"}, {"serviceTierForTurn": "priority", "effort": "low"},
+                       {"serviceTierForTurn": "ultrafast", "model": "project-model"}, {}], options
     assert not (home / "thread-start-attempted").exists()
 
     projects = gemini / "config/projects"
@@ -119,6 +135,7 @@ def check(binary, home):
     assert catalog("antigravity/" + cli) == {"current": "", "effort": "", "modes": ["plan"],
                                              "models": {"gemini-4-neon": ["high"]}}
     assert not (home / "launches").exists()
+    send("antigravity/" + cli, "No Codex tier", speed="fast", error="unavailable in this session")
     send("antigravity/" + cli, "CLI reply missing from mirror")
     send("antigravity/" + cli, "CLI plan", model="gemini-4-neon", effort="high", mode="plan")
     assert (home / "launches").read_text().splitlines() == ["one turn"] * 2
@@ -133,6 +150,13 @@ def check(binary, home):
                    (desktop, project_id))
     with sqlite3.connect(root / "conversations" / (desktop + ".db")) as db:
         db.execute("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_payload BLOB, metadata BLOB)")
+    peer = "antigravity/" + desktop
+    config = projects.parent / "config.json"
+    enabled = config.read_bytes()
+    config.write_text("{}")
+    catalog(peer, error="notConnected")
+    config.write_bytes(enabled)
+    catalog(peer, error="offline")
     process = subprocess.Popen([sys.executable, bridge, "serve", project_id], env=env)
     try:
         for _ in range(100):
@@ -141,7 +165,11 @@ def check(binary, home):
             time.sleep(0.05)
         subprocess.run([sys.executable, bridge, "install", project_id, "--folder", str(project)],
                        env=env, capture_output=True, text=True, timeout=20, check=True)
-        peer = "antigravity/" + desktop
+        ready = data / "concertino-turns/ready.json"
+        saved = ready.read_bytes()
+        ready.write_text(json.dumps(dict(json.loads(saved), replyModelSelection=False)))
+        catalog(peer, error="needsUpdate")
+        ready.write_bytes(saved)
         assert catalog(peer) == {"current": "", "effort": "", "modes": [], "models": {"gemini-4-neon": ["high"]}}
         assert not (home / "desktop-launches").exists()
         send(source, "Missing pair", peer, error="session link has changed")
@@ -152,7 +180,7 @@ def check(binary, home):
         send(source, "Check local changes", "review")
         send("antigravity/" + review_id, "Send back to existing chat", source)
         assert (home / "desktop-launches").read_text().splitlines() == ["send-message", "send-message", "new-conversation"]
-        assert len(json.loads(state.read_text())["turns"]) == 7
+        assert len(json.loads(state.read_text())["turns"]) == len(options) + 1
         assert not list(home.rglob("ticket.json"))
     finally:
         process.terminate()
