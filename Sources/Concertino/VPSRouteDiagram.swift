@@ -525,9 +525,6 @@ private struct ApplicationOutletButton: View {
     private var title: String {
         URL(fileURLWithPath: app.bundlePath).deletingPathExtension().lastPathComponent
     }
-    private func rate(_ value: Double) -> String {
-        VPSByteRate.formatted(value, locale: lang.locale)
-    }
 
     var body: some View {
         Button { showing.toggle() } label: {
@@ -549,8 +546,10 @@ private struct ApplicationOutletButton: View {
         VStack(alignment: .leading, spacing: 7) {
             Text(lang.text("Apps using this VPS")).font(AppTypography.sectionTitle)
             Text(verbatim: title)
-            Text(verbatim: "↓ " + rate(app.rate.download) + "   ↑ " + rate(app.rate.upload))
-                .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                TransferSpeed(direction: .download, value: app.rate.download)
+                TransferSpeed(direction: .upload, value: app.rate.upload)
+            }.font(.caption)
         }.padding(12)
     }
 }
@@ -574,17 +573,39 @@ private struct LiveFrame: Identifiable {
     let frame: RouteTrack.Frame
 }
 
+struct TransferSpeed: View {
+    @Environment(\.appLanguage) private var lang
+    let direction: VPSTransferFlow.Direction
+    let value: Double?
+
+    var body: some View {
+        let down = direction == .download
+        let title = lang.text(down ? "Download" : "Upload")
+        let speed = value.map { VPSByteRate.formatted($0, locale: lang.locale) }
+        HStack(spacing: 4) {
+            Image(systemName: down ? "arrow.down" : "arrow.up")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(TransferColor(direction: direction))
+            Text(verbatim: speed ?? "—").monospacedDigit().lineLimit(1).minimumScaleFactor(0.88)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(speed ?? lang.text("Unavailable"))
+        .help(title)
+    }
+}
+
 struct TransferColor: ShapeStyle {
     let direction: VPSTransferFlow.Direction
 
     static func color(direction: VPSTransferFlow.Direction, dark: Bool) -> Color {
         switch direction {
         case .upload:
-            return dark ? Color(.sRGB, red: 0.32, green: 0.82, blue: 0.69)
-                        : Color(.sRGB, red: 0.025, green: 0.47, blue: 0.40)
+            return dark ? Color(.sRGB, red: 1.00, green: 0.56, blue: 0.44)
+                        : Color(.sRGB, red: 1.00, green: 0.33, blue: 0.22)
         case .download:
-            return dark ? Color(.sRGB, red: 0.48, green: 0.70, blue: 1)
-                        : Color(.sRGB, red: 0.18, green: 0.38, blue: 0.74)
+            return dark ? Color(.sRGB, red: 0.39, green: 0.70, blue: 1.00)
+                        : Color(.sRGB, red: 0.04, green: 0.39, blue: 0.88)
         }
     }
 

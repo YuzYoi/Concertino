@@ -34,7 +34,7 @@ import Darwin
         try await latency()
         try tunnel(files)
         try await TunnelServiceChecks.run(files)
-        try socketRecovery(files)
+        try await socketRecovery(files)
         try updateGuards(MihomoFiles(root: folder.appendingPathComponent("updates", isDirectory: true)))
         try await optionalCore(MihomoFiles(root: folder.appendingPathComponent("optional", isDirectory: true)))
         try await menu(files)
@@ -1051,7 +1051,45 @@ import Darwin
                    "Forward only validated interface and port numbers to the TUN service")
     }
 
-    private static func socketRecovery(_ files: MihomoFiles) throws {
+    private static func trafficStream(_ fd: Int32, path: String) async throws {
+        guard let api = MihomoController.local(configured: path) else { throw AppCheckFailure("Missing test controller") }
+        let server = Task.detached {
+            func readable(_ socket: Int32) -> Bool {
+                var descriptor = pollfd(fd: socket, events: Int16(POLLIN), revents: 0)
+                return poll(&descriptor, 1, 4000) == 1
+            }
+            guard readable(fd) else { return false }
+            let client = accept(fd, nil, nil)
+            guard client >= 0 else { return false }
+            defer { close(client) }
+            var ignorePipe: Int32 = 1
+            setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &ignorePipe, socklen_t(MemoryLayout<Int32>.size))
+            var buffer = [UInt8](repeating: 0, count: 2048)
+            guard readable(client), recv(client, &buffer, buffer.count, 0) > 0,
+                  buffer.starts(with: "GET /traffic HTTP/".utf8) else { return false }
+            let response = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" +
+                "{\"up\":13,\"down\":988}\n{\"up\":0,\"down\":0}\n"
+            guard send(client, response, response.utf8.count, 0) == response.utf8.count else { return false }
+            // Keep the response open. The reader should disconnect without
+            // waiting for another sample, the server EOF or the idle timeout.
+            return readable(client) && recv(client, &buffer, buffer.count, 0) == 0
+        }
+        let (stream, samples) = AsyncStream.makeStream(of: VPSByteRate.self)
+        let task = Task {
+            await api.observeTraffic { rate in samples.yield(rate) }
+            samples.finish()
+        }
+        var rates: [VPSByteRate] = []
+        for await rate in stream {
+            rates.append(rate)
+            if rates.count == 2 { task.cancel() }
+        }
+        let disconnected = await server.value
+        try expect(rates.count == 2 && rates.first?.download == 988 && rates.first?.upload == 13 &&
+                   rates.last == VPSByteRate() && disconnected, "Live menu receives idle readings and cancels the open stream")
+    }
+
+    private static func socketRecovery(_ files: MihomoFiles) async throws {
         try files.prepare()
         let path = files.socket
         var address = sockaddr_un()
@@ -1067,6 +1105,7 @@ import Darwin
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, length) }
         }
         guard result == 0, listen(fd, 1) == 0 else { close(fd); throw AppCheckFailure("Local test socket") }
+        do { try await trafficStream(fd, path: path) } catch { close(fd); throw error }
         let live: Void? = try? MihomoRuntime.clearStaleSocket(path)
         close(fd)
         try expect(live == nil && FileManager.default.fileExists(atPath: path), "Do not remove a live controller")
@@ -1228,6 +1267,12 @@ import Darwin
     }
 
     private static func menu(_ files: MihomoFiles) async throws {
+        let sample = MihomoController.trafficRate(#"{"up":1220,"down":3524000,"upTotal":8100,"downTotal":9402000}"#)
+        try expect(sample?.download == 3_524_000 && sample?.upload == 1_220 &&
+                   MihomoController.trafficRate(#"{"up":0,"down":0}"#) == VPSByteRate() &&
+                   MihomoController.trafficRate(#"{"up":0}"#) == nil &&
+                   MihomoController.trafficRate(#"{"up":-1,"down":2}"#) == nil,
+                   "Use per-second counts, distinguish idle from missing readings and ignore totals")
         let suite = "io.github.idealstarry.concertino.network." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -1288,13 +1333,15 @@ import Darwin
         guard visible.count == 5, visible[1].isSeparatorItem, visible[3].isSeparatorItem,
               let card = visible[2].view as? NSHostingView<MenuNetworkCard>,
               visible[4].view is NSHostingView<MenuFooter> else { throw AppCheckFailure("Missing in-menu controls") }
-        try expect(card.frame.width == 272 && card.frame.height == 131 && card.frame.height == card.rootView.height &&
-                   visible[2].submenu == nil, "Network is an in-place panel between quotas and the footer")
+        try expect(card.frame.width == 272 && card.frame.height == 161 && card.frame.height == card.rootView.height &&
+                   card.rootView.presentation?.isOpen == false && visible[2].submenu == nil,
+                   "Reserve a usage row for a subscription without observing traffic in a closed menu")
         let raw = ["日本 | AnyTLS", "Tokyo 01｜VLESS", "A | B", "Tokyo | 01 | VLESS", "🇭🇰 Hong Kong · 02", "日本 |"]
         let options = card.rootView.nodeMenu(ProxyGroup(name: "Routes", type: "select", proxies: raw))
         try expect(options.items.filter { $0.representedObject is String }.map(\.title) == raw,
                    "Preserve user names and punctuation in every dropdown option")
         let panel = try UsageChecks.panel(menu, popup)
+        try expect(card.rootView.presentation?.isOpen == true, "Only the presented menu can read live traffic")
         guard let content = panel.contentView as? UsageMenuContent else { throw AppCheckFailure("Missing menu rows") }
         let rows = content.rows.map(\.frame)
         let separated = zip(rows, rows.dropFirst()).allSatisfy { $0.maxY <= $1.minY }
@@ -1308,6 +1355,7 @@ import Darwin
         try expect(menu.panel === panel, "Keep the panel open for a native selector")
         panel.selecting = false
         card.rootView.command(.open(.proxy))
+        try expect(card.rootView.presentation?.isOpen == false, "Stop live readings even when the panel is retained")
         try expect(menu.panel == nil && destinations == [.proxy] && store.route == .network && !proxy.active,
                    "Dismiss before navigation without starting a core")
         let direct: [AppLanguage: String] = [.english: "Direct", .simplifiedChinese: "直连",

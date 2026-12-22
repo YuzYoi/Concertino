@@ -458,7 +458,7 @@ extension NetworkProxy.UsagePhase {
     }
 }
 
-private struct SubscriptionUsageButton: View {
+struct SubscriptionUsageButton: View {
     @Environment(\.appLanguage) private var lang
     let proxy: NetworkProxy
     let profileID: UUID

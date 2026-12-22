@@ -498,7 +498,8 @@ private enum LibraryChecks {
         let locale = Locale(identifier: "en_US")
         for (rate, expected) in [(0.0, "0 B/s"), (-5.0, "0 B/s"), (Double.nan, "0 B/s"),
                                  (0.01, "<1 B/s"), (13, "13 B/s"), (27, "27 B/s"),
-                                 (999, "999 B/s"), (999.96, "1 KB/s"), (1000, "1 KB/s"), (1250, "1.2 KB/s")] {
+                                 (999, "999 B/s"), (999.96, "1 KB/s"), (1000, "1 KB/s"), (1250, "1.2 KB/s"),
+                                 (999_950, "1 MB/s"), (3_140_000, "3.1 MB/s"), (1_000_000_000, "1 GB/s")] {
             try check(VPSByteRate.formatted(rate, locale: locale) == expected, "show the application rate as " + expected)
         }
     }

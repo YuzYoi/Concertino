@@ -1191,3 +1191,6 @@
 "These reply settings are unavailable in this session." = "These reply settings are unavailable in this session.";
 "Reply settings apply only to the original conversation." = "Reply settings apply only to the original conversation.";
 "This Antigravity connection can’t change the model in an existing conversation." = "This Antigravity connection can’t change the model in an existing conversation.";
+
+"Profile" = "Profile";
+"Speed" = "Speed";

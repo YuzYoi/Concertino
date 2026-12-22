@@ -10,6 +10,7 @@ final class UsageMenu: NSObject, NSWindowDelegate {
 
     private let store: AppStore
     private let network: NetworkProxy?
+    private var presentation = MenuPresentation()
     private let canNavigate: () -> Bool
     private let showWindow: () -> Void
     private let quit: @MainActor () -> Void
@@ -87,6 +88,7 @@ final class UsageMenu: NSObject, NSWindowDelegate {
         let panel = UsageControlsPanel(menu: menu, button: button, screen: screen)
         panel.delegate = self
         self.panel = panel
+        presentation.isOpen = true
         return panel
     }
 
@@ -107,6 +109,8 @@ final class UsageMenu: NSObject, NSWindowDelegate {
         if let outsideClick { NSEvent.removeMonitor(outsideClick) }
         localClick = nil
         outsideClick = nil
+        presentation.isOpen = false
+        presentation = MenuPresentation()
         self.panel = nil
         source?.highlight(false)
         source = nil
@@ -212,7 +216,7 @@ final class UsageMenu: NSObject, NSWindowDelegate {
 
     private func networkItem(_ proxy: NetworkProxy) -> NSMenuItem {
         let item = NSMenuItem(title: store.language.text("Network"), action: nil, keyEquivalent: "")
-        let card = MenuNetworkCard(proxy: proxy, lang: store.language, resize: { [weak self, weak item] height in
+        let card = MenuNetworkCard(proxy: proxy, lang: store.language, presentation: presentation, resize: { [weak self, weak item] height in
             guard let item, let view = item.view, view.frame.height != height else { return }
             view.setFrameSize(NSSize(width: view.frame.width, height: height))
             item.menu?.itemChanged(item)
@@ -238,6 +242,12 @@ final class UsageMenu: NSObject, NSWindowDelegate {
     @objc private func refresh(_ item: NSMenuItem) {
         if let agents = item.representedObject as? [Agent] { store.refreshMenuQuotas(agents) }
     }
+}
+
+/// A closed panel can be retained by AppKit while its child menu finishes
+/// tracking. End live readings immediately, even if that view is still alive.
+@MainActor @Observable final class MenuPresentation {
+    var isOpen = false
 }
 
 /// A status item should not activate Concertino or move the user's main

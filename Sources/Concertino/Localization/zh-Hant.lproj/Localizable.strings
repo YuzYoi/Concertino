@@ -1191,3 +1191,6 @@
 "These reply settings are unavailable in this session." = "目前對話不支援所選的回覆設定。";
 "Reply settings apply only to the original conversation." = "回覆設定僅適用於原對話。";
 "This Antigravity connection can’t change the model in an existing conversation." = "目前的 Antigravity 連線不支援在原對話中變更模型。";
+
+"Profile" = "設定檔";
+"Speed" = "速率";

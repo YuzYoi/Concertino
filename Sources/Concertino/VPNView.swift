@@ -230,7 +230,6 @@ struct VPNRoute: Identifiable {
 }
 
 private struct ActiveVPNCard: View {
-    @Environment(\.appLanguage) private var lang
     let nodes: [VPNRoute]
 
     var body: some View {
@@ -243,12 +242,10 @@ private struct ActiveVPNCard: View {
                             .font(.callout).foregroundStyle(.primary).lineLimit(1)
                         Spacer(minLength: 8)
                         HStack(spacing: 10) {
-                            Text(verbatim: "↓ " + VPSByteRate.formatted(node.download, locale: lang.locale))
-                                .foregroundStyle(TransferColor(direction: .download))
-                            Text(verbatim: "↑ " + VPSByteRate.formatted(node.upload, locale: lang.locale))
-                                .foregroundStyle(TransferColor(direction: .upload))
+                            TransferSpeed(direction: .download, value: node.download)
+                            TransferSpeed(direction: .upload, value: node.upload)
                         }
-                        .font(.caption.monospacedDigit())
+                        .font(.caption)
                     }
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 14) {

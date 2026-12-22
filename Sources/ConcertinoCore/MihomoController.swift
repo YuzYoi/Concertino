@@ -9,6 +9,46 @@ public struct MihomoController: RouteController, Equatable {
 
     public var isCurrent: Bool { Identity(path) == socket }
 
+    static func trafficRate(_ line: String) -> VPSByteRate? {
+        struct Sample: Decodable { let up, down: UInt64 }
+        guard line.utf8.count <= 1024,
+              let sample = try? JSONDecoder().decode(Sample.self, from: Data(line.utf8)) else { return nil }
+        var rate = VPSByteRate()
+        rate.download = Double(sample.down)
+        rate.upload = Double(sample.up)
+        return rate
+    }
+
+    /// One read-only stream for the lifetime of the open menu. Unlike a
+    /// connections snapshot this contains no site, IP or application names.
+    public func observeTraffic(_ receive: @Sendable (VPSByteRate) async -> Void) async {
+        guard !Task.isCancelled, isCurrent else { return }
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+        process.arguments = ["--disable", "--silent", "--fail", "--no-buffer", "--noproxy", "*",
+                             "--connect-timeout", "2", "--speed-limit", "1", "--speed-time", "5",
+                             "--max-filesize", "1048576", "--unix-socket", path, "--url", "http://localhost/traffic"]
+        process.standardInput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        process.standardOutput = pipe
+        do { try process.run() } catch { return }
+        await withTaskCancellationHandler {
+            defer {
+                if process.isRunning { process.terminate() }
+                try? pipe.fileHandleForReading.close()
+            }
+            do {
+                for try await line in pipe.fileHandleForReading.bytes.lines {
+                    guard !Task.isCancelled, isCurrent, let rate = Self.trafficRate(line) else { break }
+                    await receive(rate)
+                }
+            } catch { return }
+        } onCancel: {
+            if process.isRunning { process.terminate() }
+        }
+    }
+
     private struct Identity: Equatable, Sendable {
         let device: dev_t
         let inode: ino_t

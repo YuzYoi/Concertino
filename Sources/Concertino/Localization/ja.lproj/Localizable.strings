@@ -1191,3 +1191,6 @@
 "These reply settings are unavailable in this session." = "この会話では選択した返信設定を使えません。";
 "Reply settings apply only to the original conversation." = "返信設定は元の会話にのみ適用されます。";
 "This Antigravity connection can’t change the model in an existing conversation." = "この Antigravity 接続では既存の会話のモデルを変更できません。";
+
+"Profile" = "プロファイル";
+"Speed" = "速度";
