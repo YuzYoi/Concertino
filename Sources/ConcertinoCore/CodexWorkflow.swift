@@ -14,6 +14,8 @@ public enum CodexWorkflow {
         let model: String?
         let effort: String?
         let independentReview: Bool?
+        var replyProject: String?
+        var replyCLI: Bool?
     }
     private struct FinalFailure: LocalizedError {
         let message: String
@@ -56,7 +58,34 @@ public enum CodexWorkflow {
     }
 
     private static func linked(_ target: String, source: Session) -> Bool {
-        SessionLinks.pairs(in: SessionLinks.preferences).contains(SessionPair(source.id, "codex/" + target))
+        if source.agent == .codex { return source.uuid == target }
+        return SessionLinks.pairs(in: SessionLinks.preferences).contains(SessionPair(source.id, "codex/" + target))
+    }
+
+    private static func replySource(_ uuid: String, root: String, project: String?, cli: Bool?) throws -> Session {
+        guard let session = CodexSource.session(uuid: uuid, at: codexHome),
+              session.replyDirectory() == root, session.codexProjectID == project, session.isCodexCLI == cli else {
+            throw SourceError.unavailable("The original Codex conversation or its directory changed.")
+        }
+        return session
+    }
+
+    static func fromApp(_ turn: ConversationTurn, waitSeconds: Int) throws -> AgentTurnStatus {
+        let original = turn.source
+        let chat: Session
+        if turn.isReply {
+            chat = try replySource(original.uuid, root: turn.directory, project: original.codexProjectID, cli: original.isCodexCLI)
+        } else {
+            guard let id = UUID(uuidString: original.uuid) else { throw SourceError.unavailable("Invalid conversation ID.") }
+            chat = try source(id, projectPath: turn.directory).chat
+        }
+        guard chat.id == original.id, chat.projectID == original.projectID,
+              turn.target.map({ linked($0.uuid, source: chat) }) != false else {
+            throw SourceError.unavailable("The calling project or session link has changed.")
+        }
+        return try submit(chat: chat, root: turn.directory, key: turn.id.uuidString.lowercased(),
+                          prompt: turn.preview, target: turn.target?.uuid, model: nil, effort: nil,
+                          independentReview: turn.review, approval: nil, waitSeconds: waitSeconds, onProgress: nil)
     }
 
     public static func run(prompt: String, requestID: String, callerContext: String?, projectPath: String?,
@@ -80,9 +109,20 @@ public enum CodexWorkflow {
                   linked(String(id.dropFirst(6)), source: chat) else { throw SourceError.unavailable("Use a Codex link paired with this Antigravity chat.") }
             target = String(id.dropFirst(6))
         } else { target = nil }
+        return try submit(chat: chat, root: root, key: key, prompt: prompt, target: target, model: model,
+                          effort: effort, independentReview: independentReview, approval: approval,
+                          waitSeconds: waitSeconds, onProgress: onProgress)
+    }
+
+    private static func submit(chat: Session, root: String, key: String, prompt: String, target: String?,
+                               model: String?, effort: String?, independentReview: Bool,
+                               approval: AutoHandoffs.Approval?, waitSeconds: Int,
+                               onProgress: ((Int, Int) -> Void)?) throws -> AgentTurnStatus {
+        let reply = chat.agent == .codex
         let ticket = Ticket(prompt: prompt, root: root, target: target, model: model, effort: effort,
-                            independentReview: independentReview ? true : nil)
-        let job = storage.appendingPathComponent("Requests/\(chat.uuid)/\(key)")
+                            independentReview: independentReview ? true : nil,
+                            replyProject: reply ? chat.codexProjectID : nil, replyCLI: reply ? chat.isCodexCLI : nil)
+        let job = storage.appendingPathComponent(reply ? "Replies" : "Requests").appendingPathComponent("\(chat.uuid)/\(key)")
         let receipt = job.appendingPathComponent("receipt.json")
         // The first request also waits for the user's decision. Follow-up polls
         // can use the full wait budget once the approved input exists.
@@ -98,11 +138,12 @@ public enum CodexWorkflow {
             if fm.fileExists(atPath: input.path) {
                 guard try Data(contentsOf: input) == hash else { throw SourceError.unavailable("This request_id belongs to a different turn.") }
             } else {
-                try IndependentReview.checkCaller(chat.link.absoluteString)
+                if !reply { try IndependentReview.checkCaller(chat.link.absoluteString) }
                 try AutoHandoffs.authorize(approval, caller: chat, path: root, request: key, job: job)
                 try hash.write(to: input, options: .atomic)
             }
-            try AgentTurnWorker.start(ticket: ticket, job: job, owner: chat.uuid, request: key, command: "--codex-turn-worker", review: independentReview)
+            try AgentTurnWorker.start(ticket: ticket, job: job, owner: chat.uuid, request: key,
+                                      command: reply ? "--codex-reply-worker" : "--codex-turn-worker", review: independentReview)
         }
         let started = ProcessInfo.processInfo.systemUptime
         let deadline = started + Double(waitSeconds)
@@ -131,7 +172,7 @@ public enum CodexWorkflow {
             Thread.sleep(forTimeInterval: now - started < 2.0 ? 0.03 : 0.1)
         } while true
         let progress = try load(job)
-        return AgentTurnStatus(surface: "desktop", status: fm.fileExists(atPath: job.appendingPathComponent("syncing").path) ? "syncing" : "running",
+        return AgentTurnStatus(surface: chat.isCodexCLI ? "cli" : "desktop", status: fm.fileExists(atPath: job.appendingPathComponent("syncing").path) ? "syncing" : "running",
             requestID: key, callerURI: chat.link.absoluteString, projectPath: root,
             uri: (progress.thread ?? target).map { "concertino://session/codex/" + $0 }, projectID: progress.project)
     }
@@ -141,17 +182,27 @@ public enum CodexWorkflow {
         return fm.fileExists(atPath: file.path) ? try JSONDecoder().decode(Progress.self, from: Data(contentsOf: file)) : Progress()
     }
 
-    public static func work(owner: String, request: String) {
+    public static func work(owner: String, request: String, reply: Bool = false) {
         guard let id = UUID(uuidString: owner), id.uuidString.lowercased() == owner, UUID(uuidString: request)?.uuidString.lowercased() == request else { return }
-        let job = storage.appendingPathComponent("Requests/\(owner)/\(request)")
+        let job = storage.appendingPathComponent(reply ? "Replies" : "Requests").appendingPathComponent("\(owner)/\(request)")
         let file = job.appendingPathComponent("ticket.json")
         defer { try? fm.removeItem(at: file) }
         do {
             let ticket = try JSONDecoder().decode(Ticket.self, from: Data(contentsOf: file))
             let lock = storage.appendingPathComponent("Locks/" + (ticket.target ?? request))
-            try SessionLinks.withLock(at: lock) {
-                let (chat, root) = try source(id, projectPath: ticket.root)
-                guard root == ticket.root, ticket.target.map({ linked($0, source: chat) }) != false else {
+            try SessionLinks.withLock(at: lock, wait: !reply, busyError: SourceError.unavailable("The Codex chat already has a running turn.")) {
+                let chat: Session
+                if reply {
+                    guard ticket.target == owner, ticket.independentReview == nil else {
+                        throw SourceError.unavailable("Could not verify the destination of this message.")
+                    }
+                    chat = try replySource(owner, root: ticket.root, project: ticket.replyProject, cli: ticket.replyCLI)
+                } else {
+                    let origin = try source(id, projectPath: ticket.root)
+                    guard origin.root == ticket.root else { throw SourceError.unavailable("The calling project or session link has changed.") }
+                    chat = origin.chat
+                }
+                guard ticket.target.map({ linked($0, source: chat) }) != false else {
                     throw SourceError.unavailable("The calling project or session link has changed.")
                 }
                 var progress = try load(job)
@@ -169,13 +220,14 @@ public enum CodexWorkflow {
                 while true {
                     let candidate = CodexSource.session(uuid: target, at: codexHome)
                     let native: Session?
-                    if let candidate, candidate.canLink, candidate.roots.contains(ticket.root) {
+                    if let candidate, reply ? (candidate.id == chat.id && candidate.replyDirectory() == ticket.root)
+                        : (candidate.canLink && candidate.roots.contains(ticket.root)) {
                         native = candidate
-                    } else {
+                    } else if !reply {
                         native = CodexSource.index(at: codexHome).sessions.first(where: {
                             $0.uuid == target && $0.canLink && $0.roots.contains(ticket.root)
                         })
-                    }
+                    } else { native = nil }
                     if let native,
                        let transcript = try? CodexSource.transcript(in: native, turn: turn, answer: answer),
                        let reply = transcript.reply,
@@ -194,7 +246,7 @@ public enum CodexWorkflow {
                     // The user may have unlinked the new chat while Codex was answering.
                     SessionLinks.updateTitles(sessions: [chat, ready.native], in: SessionLinks.preferences)
                 }
-                let result = AgentTurnStatus(surface: "desktop", status: "completed", requestID: request, callerURI: chat.link.absoluteString,
+                let result = AgentTurnStatus(surface: chat.isCodexCLI ? "cli" : "desktop", status: "completed", requestID: request, callerURI: chat.link.absoluteString,
                     projectPath: ticket.root, uri: ready.native.link.absoluteString, projectID: progress.project, observedModel: progress.model,
                     replyOffset: ready.offset, replyLength: ready.reply.text.count, replyRef: ReplyReference(sessionID: ready.native.id, message: ready.reply).token)
                 try JSONEncoder().encode(result).write(to: job.appendingPathComponent("receipt.json"), options: .atomic)
@@ -311,7 +363,8 @@ public enum CodexWorkflow {
                 throw error
             }
         }
-        let project = try matchingProject(rpc, root: ticket.root)
+        let reply = chat.agent == .codex
+        let project = try reply ? chat.codexProjectID : matchingProject(rpc, root: ticket.root)
         guard progress.project == nil || progress.project == project else { throw SourceError.unavailable("The Codex project assignment changed.") }
         progress.project = project
         var selectedModel = ticket.model
@@ -321,8 +374,10 @@ public enum CodexWorkflow {
         var params: Object = ["cwd": ticket.root]
         params["model"] = ticket.model
         if let target = progress.thread ?? ticket.target {
+            guard !reply || target == chat.uuid else { throw SourceError.unavailable("Codex resumed a different chat.") }
             let info = try rpc.request("thread/read", ["threadId": target, "includeTurns": false])["thread"] as? Object
-            guard info?["projectId"] as? String == project, (info?["cwd"] as? String).flatMap(canonicalRoot) == ticket.root else {
+            guard info?["id"] as? String == target, info?["projectId"] as? String == project,
+                  (info?["cwd"] as? String).flatMap(canonicalRoot) == ticket.root else {
                 throw SourceError.unavailable("This Codex chat belongs to another project or directory.")
             }
             let history: Object = ["threadId": target, "sortDirection": "desc", "itemsView": "notLoaded", "limit": 20]
@@ -345,16 +400,22 @@ public enum CodexWorkflow {
                 try save(progress)
                 return
             }
-            guard ticket.target == nil || CodexSource.index(at: codexHome).sessions.contains(where: { $0.uuid == target && $0.canLink }) else {
+            guard reply || ticket.target == nil || CodexSource.index(at: codexHome).sessions.contains(where: { $0.uuid == target && $0.canLink }) else {
                 throw SourceError.unavailable("Choose an active main Codex chat.")
             }
             let latest = try rpc.request("thread/turns/list", history.merging(["limit": 1]) { _, last in last })["data"] as? [Object]
             guard let latest, latest.first?["status"] as? String != "inProgress",
+                  try latest.first.map({ row in
+                      guard reply, let id = row["id"] as? String else { return true }
+                      return try !unconfirmedInterruption(row, thread: target, turn: id)
+                  }) ?? true,
                   (info?["status"] as? Object)?["type"] as? String != "active" else { throw SourceError.unavailable("The Codex chat already has a running turn.") }
             params["excludeTurns"] = true
             params["threadId"] = target
             let response = try rpc.request("thread/resume", params, timeout: 45)
-            guard (response["thread"] as? Object)?["id"] as? String == target else { throw SourceError.unavailable("Codex resumed a different chat.") }
+            guard let resumed = response["thread"] as? Object, resumed["id"] as? String == target,
+                  !reply || ((resumed["cwd"] as? String).flatMap(canonicalRoot) == ticket.root &&
+                      resumed["projectId"] as? String == project) else { throw SourceError.unavailable("Codex resumed a different chat.") }
             progress.thread = target
             progress.model = response["model"] as? String
         } else {

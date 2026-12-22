@@ -57,8 +57,11 @@ def fake_agy():
         print("gemini-4-neon-high\tGemini 4 Neon (High)")
         return
     conversation = os.environ["FIXTURE_CONVERSATION"]
-    assert sys.argv[sys.argv.index("--model") + 1] == "gemini-4-neon"
-    assert sys.argv[sys.argv.index("--effort") + 1] == "high"
+    if os.environ.get("FIXTURE_DIRECT_CLI"):
+        assert "--model" not in sys.argv and "--effort" not in sys.argv and "--conversation" in sys.argv
+    else:
+        assert sys.argv[sys.argv.index("--model") + 1] == "gemini-4-neon"
+        assert sys.argv[sys.argv.index("--effort") + 1] == "high"
     assert "--print-timeout" not in sys.argv
     if "--conversation" in sys.argv:
         assert sys.argv[sys.argv.index("--conversation") + 1] == conversation

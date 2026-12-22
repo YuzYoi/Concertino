@@ -47,10 +47,15 @@ public enum SessionLinks {
 
     // Recheck under the same lock as unlink, immediately before handing off a new
     // prompt. Never hold this lock while waiting for a response or an idle chat.
-    static func dispatch<T>(from owner: String, to target: String?, _ submit: () throws -> T) throws -> T {
+    static func canSendToAntigravity(from source: Session, to target: String) -> Bool {
+        if source.agent == .antigravity { return source.uuid == target }
+        return pairs(in: preferences).contains(SessionPair(source.id, "antigravity/" + target))
+    }
+
+    static func dispatch<T>(from source: Session, to target: String?, _ submit: () throws -> T) throws -> T {
         guard let target else { return try submit() }
         return try withLock(at: supportDirectory) {
-            guard pairs(in: preferences).contains(SessionPair("codex/" + owner, "antigravity/" + target)) else {
+            guard canSendToAntigravity(from: source, to: target) else {
                 throw SourceError.unavailable("The conversation is no longer linked to this caller.")
             }
             return try submit()

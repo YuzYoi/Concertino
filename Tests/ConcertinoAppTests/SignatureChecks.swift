@@ -71,6 +71,7 @@ func checkUpdateSignature() throws {
     for build in ["0", "-1", "076", "1.0", "1000000000", "76\nname=other"] {
         try expect(try rejects("CFBundleVersion", build), "Only canonical positive builds can be signed")
     }
+    try expect(try rejects("ConcertinoPrerelease", "alpha.1"), "Development builds must remain outside signed releases")
     try expect(try rejects("CFBundleIdentifier", "other") && rejects("CFBundleShortVersionString", "0.1.1") &&
                rejects("ConcertinoUpdatePublicKey", nil) && rejects("ConcertinoUpdatePublicKey", trusted + " "),
                "Require the release bundle ID, matching version and canonical key")

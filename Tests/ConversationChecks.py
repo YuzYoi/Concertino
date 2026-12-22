@@ -1,0 +1,125 @@
+"""Send from the native reader to disposable local Codex and Antigravity fixtures."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+from WorkflowChecks import append_cli_message
+
+
+def check(binary, home):
+    project = home / "project"
+    project.mkdir()
+    contents = home / "Fixture.app/Contents"
+    exe = contents / "MacOS/Concertino"
+    exe.parent.mkdir(parents=True)
+    shutil.copy2(binary, exe)
+    domain = "io.github.idealstarry.concertino.fixture." + uuid.uuid4().hex
+    (contents / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": domain, "CFBundleExecutable": "Concertino"}))
+    (home / "isolated-turn-fixture").touch()
+    codex, desktop, cli, project_id, review_id = [str(uuid.uuid4()) for _ in range(5)]
+    name = "concertino-" + project_id
+    gemini = home / ".gemini"
+    root = gemini / "antigravity"
+    data = root / "sidecar_data" / name / "data"
+    data.mkdir(parents=True)
+    local = home / ".local/bin"
+    server = home / "Applications/Codex.app/Contents/Resources/codex"
+    for target, script in [(server, "CodexWorkflowChecks.py"), (local / "agy", "WorkflowChecks.py"),
+                           (local / "agentapi", "WorkflowChecks.py")]:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("#!" + sys.executable + "\n" + Path(__file__).with_name(script).read_text())
+        target.chmod(0o700)
+    bridge = contents / "Resources/Probe/DesktopSidecar.py"
+    bridge.parent.mkdir(parents=True)
+    shutil.copy2("Sources/Concertino/Probe/DesktopSidecar.py", bridge)
+    env = dict(HOME=str(home), CFFIXED_USER_HOME=str(home), CODEX_HOME=str(home / ".codex"),
+               PATH=str(local) + os.pathsep + os.environ["PATH"], FIXTURE_CONVERSATION=cli,
+               FIXTURE_DESKTOP_ID=desktop, FIXTURE_PROJECT_ID=project_id, FIXTURE_NEW_DESKTOP_ID=review_id,
+               FIXTURE_AUTO_REVIEW="1", FIXTURE_DIRECT_CLI="1", ANTIGRAVITY_EXECUTABLE_DATA_DIR=str(data),
+               CONCERTINO_SIDECAR_REVISION=hashlib.sha256(bridge.read_bytes()).hexdigest())
+
+    def send(source, text, target="original", error=None):
+        result = subprocess.run([exe, "--test-conversation", source, target, text], env=env,
+                                cwd=project, capture_output=True, text=True, timeout=32)
+        if error:
+            assert result.returncode != 0 and error in result.stderr, (result, error)
+            return
+        expected = {"original": source, "review": "antigravity/" + review_id}.get(target, target)
+        surface = "cli" if expected == "antigravity/" + cli else "desktop"
+        assert result.returncode == 0 and result.stdout.strip() == f"{surface} concertino://session/{expected}", result
+
+    source = "codex/" + codex
+    log = home / ".codex/sessions" / ("rollout-" + codex + ".jsonl")
+    log.parent.mkdir(parents=True)
+    log.write_text(json.dumps({"type": "session_meta", "payload": {
+        "id": codex, "cwd": str(project), "project_id": "codex-project"}}) + "\n")
+    state = home / "codex-test-state"
+    thread = dict(id=codex, cwd=str(project), projectId="codex-project", turns=[])
+    state.write_text(json.dumps(dict(thread, turns=[{"id": str(uuid.uuid4()), "status": "inProgress"}])))
+    send(source, "While busy", error="running turn")
+    state.write_text(json.dumps(dict(thread, cwd=str(home))))
+    send(source, "Wrong folder", error="another project or directory")
+    state.write_text(json.dumps(thread))
+    (home / "reject-turn").touch()
+    send(source, "Retry overloaded")
+    send(source, "Same thread")
+    assert not (home / "thread-start-attempted").exists() and len(json.loads(state.read_text())["turns"]) == 2
+
+    projects = gemini / "config/projects"
+    projects.mkdir(parents=True)
+    folders = {"resources": [{"folderUri": project.as_uri()}]}
+    (projects / "fixture.json").write_text(json.dumps({"id": "fixture-project", "projectResources": folders}))
+    cli_root = gemini / "antigravity-cli"
+    (cli_root / "conversations").mkdir(parents=True)
+    with sqlite3.connect(cli_root / "conversation_summaries.db") as db:
+        db.execute("CREATE TABLE conversation_summaries (conversation_id, title, workspace_uris, last_modified_time, project_id, app_data_dir)")
+        db.execute("INSERT INTO conversation_summaries VALUES (?, 'local', '[]', datetime('now'), 'fixture-project', 'antigravity-cli')", (cli,))
+    append_cli_message(cli_root / "conversations" / (cli + ".db"), "Before", user=True)
+    (home / "finish").touch()
+    send("antigravity/" + cli, "CLI reply missing from mirror")
+    assert (home / "launches").read_text().splitlines() == ["one turn"]
+
+    (projects / (project_id + ".json")).write_text(json.dumps({
+        "id": project_id, "sidecar": {"sidecarId": name}, "projectResources": folders}))
+    (projects.parent / "config.json").write_text(json.dumps({"sidecars": {name: {"enabled": True, "projectId": project_id}}}))
+    (root / "conversations").mkdir(exist_ok=True)
+    with sqlite3.connect(root / "conversation_summaries.db") as db:
+        db.execute("CREATE TABLE conversation_summaries (conversation_id, title, workspace_uris, last_modified_time, project_id, parent_conversation_id, source, status, not_fully_idle)")
+        db.execute("INSERT INTO conversation_summaries VALUES (?, 'desktop', '[]', datetime('now'), ?, '', 'desktop', 'CASCADE_RUN_STATUS_IDLE', 0)",
+                   (desktop, project_id))
+    with sqlite3.connect(root / "conversations" / (desktop + ".db")) as db:
+        db.execute("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_payload BLOB, metadata BLOB)")
+    process = subprocess.Popen([sys.executable, bridge, "serve", project_id], env=env)
+    try:
+        for _ in range(100):
+            if (data / "concertino-turns/ready.json").exists():
+                break
+            time.sleep(0.05)
+        subprocess.run([sys.executable, bridge, "install", project_id, "--folder", str(project)],
+                       env=env, capture_output=True, text=True, timeout=20, check=True)
+        peer = "antigravity/" + desktop
+        send(source, "Missing pair", peer, error="session link has changed")
+        send(peer, "Continue on Desktop")
+        send(source, "Check local changes", "review")
+        send("antigravity/" + review_id, "Send back to existing chat", source)
+        assert (home / "desktop-launches").read_text().splitlines() == ["send-message", "new-conversation"]
+        assert len(json.loads(state.read_text())["turns"]) == 3
+        assert not list(home.rglob("ticket.json"))
+    finally:
+        process.terminate()
+        process.wait(timeout=10)
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as folder:
+        check(Path(sys.argv[1]).resolve(), Path(folder).resolve())
+    print("Original conversation, client identity, busy rejection, same-ID retry, review and linked handoff checks passed.")

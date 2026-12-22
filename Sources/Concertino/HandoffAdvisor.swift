@@ -97,6 +97,19 @@ struct HandoffAdvice: Equatable {
     }
 }
 
+enum HandoffChoice: Equatable {
+    case original, fresh, linked(String)
+
+    func resolve(source: Session, peers: [Session], review: Bool) -> ConversationTurn.Destination? {
+        if review { return self == .fresh ? .newConversation(review: true) : nil }
+        switch self {
+        case .original: return .original
+        case .fresh: return .newConversation(review: false)
+        case .linked(let id): return peers.first { $0.id == id && $0.agent != source.agent }.map(ConversationTurn.Destination.linked)
+        }
+    }
+}
+
 struct HandoffAdvisor: View {
     let path: String
     let session: Session
@@ -106,7 +119,10 @@ struct HandoffAdvisor: View {
     @ViewState private var task: HandoffTask = .review
     @ViewState private var scope = ""
     @ViewState private var included = Set<UUID>()
-    @ViewState private var copied: String?
+    @Environment(\.dismiss) private var dismiss
+    @ViewState private var choice: HandoffChoice?
+    @ViewState private var sending = false
+    @ViewState private var problem: String?
     @ViewState private var turns: [AgentLoopRecord]?
     @FocusState private var editing: Bool
 
@@ -148,6 +164,8 @@ struct HandoffAdvisor: View {
             }
         }
         .padding(22).frame(width: 552, height: 460, alignment: .topLeading).background(Surface.paper)
+        .disabled(sending)
+        .interactiveDismissDisabled(sending)
         .task {
             await model.load(path)
             turns = await Task.detached(priority: .utility) {
@@ -163,44 +181,104 @@ struct HandoffAdvisor: View {
                                     cached: store.usesCachedQuota(for: agent), now: now))
         })
         let live = Set(store.agentLoops.map(\.id))
-        let advice = HandoffAdvice(task: task, session: session, path: path, connected: connected, peers: context,
+        let peers = context
+        let advice = HandoffAdvice(task: task, session: session, path: path, connected: connected, peers: peers,
                                    capacity: capacity, loops: store.agentLoops + turns.filter { !live.contains($0.id) })
-        return VStack(alignment: .leading, spacing: 10) {
+        let other: Agent = session.agent == .codex ? .antigravity : .codex
+        let recommended: HandoffChoice = advice.recipient == session.agent ? .original
+            : peers.first(where: { $0.link.absoluteString == advice.continuation }).map { .linked($0.id) } ?? .fresh
+        let selected: HandoffChoice = task == .review ? .fresh : choice ?? recommended
+        let destination = selected.resolve(source: session, peers: peers, review: task == .review)
+        let canSwitch = connected && (capacity[other]?.remaining ?? 100) >= 1
+        let allowed = selected == .original ? capacity[session.agent]?.remaining != 0 : canSwitch
+        let recipient = selected == .original ? session.agent : other
+        return VStack(alignment: .leading, spacing: 9) {
             HStack {
-                Text(advice.recipient?.name ?? lang.text("Hold off")).font(AppTypography.sectionTitle)
+                if advice.recipient != nil && task != .review {
+                    InlineValueMenu(title: lang.text("Destination"), value: label(selected, peers: peers, other: other)) {
+                        Button(label(.original, peers: peers, other: other)) { choose(.original) }
+                            .disabled(capacity[session.agent]?.remaining == 0)
+                        if canSwitch {
+                            Divider()
+                            Button(label(.fresh, peers: peers, other: other)) { choose(.fresh) }
+                            ForEach(peers) { peer in
+                                Button(label(.linked(peer.id), peers: peers, other: other)) { choose(.linked(peer.id)) }
+                            }
+                        }
+                    }
+                } else {
+                    Text(advice.recipient == nil ? lang.text("Hold off") : label(.fresh, peers: peers, other: other))
+                        .font(AppTypography.sectionTitle).lineLimit(1)
+                }
                 Spacer()
                 ForEach(Agent.allCases, id: \.self) { agent in
                     let remaining = capacity[agent]?.remaining.map { lang.quotaPercent($0) } ?? "—"
                     Text(verbatim: (agent == .codex ? "Codex" : "Gemini") + " " + remaining)
-                        .font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                        .font(.callout).monospacedDigit().foregroundStyle(.secondary).fixedSize()
                 }
-            }.help(lang.text("Lowest fresh quota remaining. A dash means unknown."))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(lang.text(advice.reason)).font(.callout)
-                if let name = advice.model, let recipient = advice.recipient, recipient != session.agent {
+            }.frame(minHeight: 26).help(lang.text("Lowest fresh quota remaining. A dash means unknown."))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(lang.text(selected == recommended || advice.recipient == nil ? advice.reason : "You chose the destination."))
+                    .font(.callout).lineLimit(2)
+                if let name = advice.model, recipient != session.agent, advice.recipient != nil {
                     let detail = lang.text("Last used for this task in the project · %@", name)
                     Text(detail).font(.caption).lineLimit(1).help(detail)
                 }
-            }
-            .foregroundStyle(.secondary)
-            // Reserve both lines even when this task has no previous model.
-            .frame(minHeight: 36, alignment: .topLeading)
-            if let recipient = advice.recipient {
-                Hairline()
-                draft(recipient, peer: advice.continuation)
+            }.foregroundStyle(.secondary).frame(minHeight: 34, alignment: .topLeading)
+            Hairline()
+            if advice.recipient != nil, let destination, allowed {
+                draft(recipient, destination: destination)
+            } else if !connected {
+                Button(lang.text("Connection details")) {
+                    dismiss()
+                    store.openSettings(.general)
+                }.buttonStyle(InlineActionStyle(appearance: .tinted))
+            } else if advice.recipient != nil {
+                Text(lang.text("The calling project or session link has changed.")).foregroundStyle(.secondary)
             }
         }
-        .onChange(of: advice.recipient) { included.removeAll() }
-        .onChange(of: task) { included.removeAll() }
+        // Freeze the proposed destination while the user types, even on a quota refresh.
+        .onAppear { if choice == nil, advice.recipient != nil { choice = recommended } }
+        .onChange(of: task) { choose(recommended) }
+        .onChange(of: advice.recipient) { _, value in if choice == nil, value != nil { choose(recommended) } }
     }
 
-    private func draft(_ recipient: Agent, peer: String?) -> some View {
+    private func choose(_ target: HandoffChoice) {
+        included.removeAll()
+        problem = nil
+        choice = target
+    }
+
+    private func label(_ choice: HandoffChoice, peers: [Session], other: Agent) -> String {
+        switch choice {
+        case .original: return lang.text("%@ · This session", session.clientName)
+        case .fresh: return lang.text("%@ · New session", other.name)
+        case .linked(let id):
+            guard let peer = peers.first(where: { $0.id == id }) else { return lang.text("Session source unverified") }
+            return peer.clientName + " · " + peer.displayTitle(in: lang)
+        }
+    }
+
+    private func draft(_ recipient: Agent, destination: ConversationTurn.Destination) -> some View {
         let sessionIDs = Set(store.projectsByPath[path]?.sessions.map(\.id) ?? [])
         let notes = model.book?.draft(for: recipient, enabled: store.workspace.enabledAgents, sourceIDs: sessionIDs) ?? []
         let selected = notes.filter { included.contains($0.id) }
-        let request = text(recipient, peer: peer, notes: selected)
-        let tooLong = request.utf8.count > 12_000
-        return VStack(alignment: .leading, spacing: 10) {
+        let text = scope.trimmingCharacters(in: .whitespacesAndNewlines)
+        var lines = [text]
+        if task == .investigate { lines.insert(lang.text("Investigate the cause and report the evidence."), at: 0) }
+        if recipient != session.agent && task != .review {
+            // Show the exact reference before dispatch. A review stays independent,
+            // and no conversation transcript is silently appended to the task.
+            lines.append(lang.text("Source session · %@", session.link.absoluteString))
+        }
+        if !selected.isEmpty {
+            lines.append(lang.text("Project notes for reference only"))
+            lines += selected.map { "• " + lang.text($0.kind.rawValue) + " · " + $0.text }
+        }
+        let request = lines.joined(separator: "\n")
+        let turn = text.isEmpty ? nil : try? ConversationTurn(source: session, project: path, destination: destination, prompt: request)
+        let tooLong = ((try? turn?.preview) ?? request).utf8.count > 12_000
+        return VStack(alignment: .leading, spacing: 9) {
             TextField("", text: $scope, prompt: Text(lang.text("Describe the task")).foregroundColor(.secondary), axis: .vertical)
                 .focused($editing).accessibilityLabel(lang.text("Describe the task"))
                 .textFieldStyle(.plain).lineLimit(1...3).padding(9)
@@ -208,11 +286,8 @@ struct HandoffAdvisor: View {
                     RoundedRectangle(cornerRadius: 9).strokeBorder(editing ? Color.accentColor : Surface.rule,
                                                                    lineWidth: editing ? 1.5 : 1).allowsHitTesting(false)
                 }
-            if let failure = model.failure {
-                Text(lang.text(failure)).font(.caption).foregroundStyle(.secondary)
-            }
             HStack {
-                Text(lang.text("Draft preview")).font(AppTypography.sectionTitle)
+                Text(lang.text("Message preview")).font(AppTypography.sectionTitle)
                 Spacer()
                 if !notes.isEmpty {
                     InlineValueMenu(title: lang.text("Project memory"),
@@ -224,38 +299,50 @@ struct HandoffAdvisor: View {
                         }
                     }
                 }
-            }
-            .frame(minHeight: 26)
+            }.frame(minHeight: 26)
             DetailScrollView {
-                Text(verbatim: request).textSelection(.enabled).lineSpacing(2.5)
+                Text(verbatim: (try? turn?.preview) ?? request).textSelection(.enabled).lineSpacing(2.5)
                     .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
             }.frame(maxHeight: .infinity)
             HStack {
-                Text(lang.text(tooLong ? "Shorten the task or include fewer notes." :
-                                    "Paste this into the original conversation to confirm."))
-                    .font(.caption).foregroundStyle(.secondary)
+                let hint = tooLong ? "Shorten the task or include fewer notes." :
+                    (problem ?? model.failure ?? (recipient == session.agent ? "Continue in this conversation." : "Send the preview and link the two sessions."))
+                Text(lang.text(hint)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 Spacer()
-                Button(lang.text(copied == request ? "Copied" : "Copy draft")) {
-                    store.copy(request, feedback: "Copied")
-                    copied = request
+                Button(lang.text("Send to %@", recipient.name)) {
+                    guard let turn, !sending else { return }
+                    send(turn, selected: selected)
                 }
-                .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
-                .disabled(scope.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || tooLong)
+                .buttonStyle(InlineActionStyle(appearance: .primary, inset: 12))
+                .fixedSize()
+                .disabled(turn == nil || tooLong || sending || selected.count != included.count)
             }
         }
     }
 
-    private func text(_ recipient: Agent, peer: String?, notes: [ProjectNote]) -> String {
-        let lead: String
-        if recipient == session.agent { lead = lang.text("Continue in this conversation.") }
-        else if task == .review { lead = lang.text("Ask %@ for an independent read-only review in a new chat. Report evidence and limitations.", recipient.name) }
-        else if let peer { lead = lang.text("Continue with %@ in the linked conversation %@.", recipient.name, peer) }
-        else { lead = lang.text("Ask %@ to take over in a new conversation.", recipient.name) }
-        var lines = [lead, scope.trimmingCharacters(in: .whitespacesAndNewlines)]
-        if !notes.isEmpty {
-            lines.append(lang.text("Project notes for reference only"))
-            lines += notes.map { "• " + lang.text($0.kind.rawValue) + " · " + $0.text }
+    private func send(_ turn: ConversationTurn, selected: [ProjectNote]) {
+        sending = true
+        problem = nil
+        let path = path
+        Task { @MainActor in
+            defer { sending = false }
+            if !selected.isEmpty {
+                let latest = await Task.detached { try? ProjectNotebook.load(project: path) }.value
+                let ids = Set(store.projectsByPath[path]?.sessions.map(\.id) ?? [])
+                let notes = latest?.draft(for: turn.agent, enabled: store.workspace.enabledAgents, sourceIDs: ids) ?? []
+                guard selected.allSatisfy({ notes.contains($0) }) else {
+                    problem = "Project memory has changed. Reload before editing."
+                    included.removeAll()
+                    await model.load(path)
+                    return
+                }
+            }
+            guard turn.isReply || connected else { problem = "Connect both desktop clients before handing off."; return }
+            guard store.conversationOutbox.send(turn, store: store) else {
+                problem = "Check the previous delivery first."
+                return
+            }
+            dismiss()
         }
-        return lines.joined(separator: "\n")
     }
 }

@@ -52,6 +52,8 @@ final class AppStore: ObservableObject {
         didSet { rebuildLibraryCaches() }
     }
     private(set) var sessionsByID: [String: Session] = [:]
+    private(set) var childrenBySession: [String: [Session]] = [:]
+    let conversationOutbox = ConversationOutbox()
     private(set) var projectsByPath: [String: Project] = [:]
     private(set) var projectsByAgent: [Agent: [Project]] = [:]
     private(set) var recentSessionsByAgent: [Agent: [Session]] = [:]
@@ -352,6 +354,7 @@ final class AppStore: ObservableObject {
 
     private func changeSources() {
         sourceGeneration += 1
+        conversationOutbox.reset()
         insightProject = nil
         insightFilter = .all
         insightDay = nil
@@ -404,6 +407,13 @@ final class AppStore: ObservableObject {
         }
         combinedUsage = CombinedUsage(library, agents: detectedAgents)
         sessionsByID = Dictionary(library.sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var children: [String: [Session]] = [:]
+        for child in library.sessions where child.isChild {
+            guard let parent = child.parentSessionID, let source = sessionsByID[parent],
+                  source.agent == child.agent, parent != child.id else { continue }
+            children[parent, default: []].append(child)
+        }
+        childrenBySession = children.mapValues { $0.sorted { $0.updated > $1.updated } }
         SessionTranscriptState.retain(sessions: sessionsByID)
         projectsByPath = Dictionary(library.projects.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         var byAgent: [Agent: [Project]] = [:]

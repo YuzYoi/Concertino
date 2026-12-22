@@ -35,6 +35,17 @@ func checkUpdates() async throws {
     info["CFBundleShortVersionString"] = "0.2.0"
     try expect(release()?.label(in: .english) == "Version 0.2.0" && release()?.notes.map(\.id) == ["New"],
                "Show only this version’s notes")
+    info["ConcertinoPrerelease"] = "alpha.1"
+    try expect(release() == nil, "A development bundle may not opt in to public distribution")
+    info["ConcertinoPublicUpdates"] = false
+    info["ConcertinoReleaseNotes"] = ["0.2.0-alpha.1": ["Alpha"], "0.2.0": ["Stable"]]
+    try expect(release()?.label(in: .english) == "Version 0.2.0-alpha.1" && release()?.notes.map(\.id) == ["Alpha"] &&
+               release()?.components == [0, 2, 0] && release()?.isPrerelease == true, "Preserve the development label and notes")
+    for suffix in ["", "alpha.01", "alpha.0", "alpha.-1", "alpha.1x", "alpha.9999999999", "beta.1"] {
+        info["ConcertinoPrerelease"] = suffix
+        try expect(release() == nil, "Unexpected development suffix accepted")
+    }
+    info.removeValue(forKey: "ConcertinoPrerelease")
     info["CFBundleShortVersionString"] = "0.2.1"
     info["ConcertinoReleaseNotes"] = ["0.2.1": ["", " A ", "A", "B", "   "]]
     try expect(release()?.notes.map(\.id) == ["A", "B"], "Avoid duplicate rows and empty note keys")

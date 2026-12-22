@@ -1,0 +1,247 @@
+import AppKit
+import SwiftUI
+import WebKit
+@testable import ConcertinoCore
+#if !CONCERTINO_PORTABLE_TEST
+@testable import Concertino
+#endif
+
+@MainActor enum ConversationReadingChecks {
+    static func run() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        try documents()
+        try files(in: home)
+        try positions()
+        try await delivery(in: home)
+        try await render()
+    }
+
+    private static func documents() throws {
+        let document = MessageDocument("""
+        ## Reading
+
+        **Decision** and *evidence*
+        second line
+
+        > Quote
+
+        1. One
+        2. Two
+
+        | Entry | Count |
+        | --- | ---: |
+        | Atlas | 2 |
+
+        ```swift
+        print("Hello")
+        ```
+
+        ```html
+        <button>Go</button>
+        ```
+        """)
+        var headings = 0, quotes = 0, tables = 0, code = 0, previews = 0, softBreaks = 0
+        var markers: [String] = []
+        for block in document.blocks {
+            switch block {
+            case .paragraph(let paragraph):
+                if paragraph.heading == 2 { headings += 1 }
+                if paragraph.quotation { quotes += 1 }
+                if let marker = paragraph.marker { markers.append(marker) }
+                if String(paragraph.content.characters).contains("evidence\nsecond line") { softBreaks += 1 }
+            case .table(let table):
+                if table.rows.count == 2, table.columns.count == 2, String(table.rows[1][0].characters) == "Atlas" { tables += 1 }
+            case .code(let language, _, let preview):
+                if language == "swift" && !preview { code += 1 }
+                if language == "html" && preview { previews += 1 }
+            default: break
+            }
+        }
+        try expect(headings == 1 && quotes == 1 && markers == ["1.", "2."] && softBreaks == 1 &&
+                   tables == 1 && code == 1 && previews == 1, "Preserve Markdown block types, line breaks and code language")
+        let links = MessageDocument("[ok](https://example.org) [bad](file:///tmp/file) [app](concertino://host)")
+        guard case .paragraph(let paragraph) = links.blocks.first else { throw AppCheckFailure("Expected Markdown links") }
+        try expect(paragraph.content.runs.compactMap(\.link).map(\.absoluteString) == ["https://example.org"],
+                   "Only normal web links should be active in prose")
+        let oversized = String(repeating: "x", count: MessageDocument.maxBytes + 1)
+        guard case .literal(oversized) = MessageDocument(oversized).blocks.first else {
+            throw AppCheckFailure("Oversized prose should stay readable as plain text")
+        }
+        let marker = VisualizationFile.start + #"{"path":"/a.html"}"# + VisualizationFile.end
+        let text = "Before\n\(marker)\nAfter\n<oai-mem-citation>\nCitation\n</oai-mem-citation>"
+        let cache = MessageDocuments()
+        let agent = cache.document(text)
+        guard agent.blocks.count == 3, case .visualization(path: "/a.html") = agent.blocks[1],
+              case .paragraph(let tail) = agent.blocks.last, String(tail.content.characters) == "After" else {
+            throw AppCheckFailure("A Codex figure belongs in the prose at the original marker")
+        }
+        for doc in [cache.document(text, assistant: false), MessageDocument("```\n\(marker)\n```"), MessageDocument("`\(marker)`")] {
+            try expect(!doc.blocks.contains { if case .visualization = $0 { return true }; return false },
+                       "User text and literal code must never activate a figure")
+        }
+        let literalFigure = MessageDocument("```text\n\(marker)\n```")
+        guard case .code(_, let example, _) = literalFigure.blocks.first, example == marker || example == marker + "\n" else {
+            throw AppCheckFailure("Do not add empty lines to a literal example of a figure")
+        }
+        let joined = MessageDocument("$$x^2$$\n\n**Then**\n\nA $y$ value.")
+        try expect(joined.blocks.count == 1, "Use one renderer for a sequence of equations and prose")
+        let unfinished = String(repeating: #"\(open "#, count: 4000)
+        let next = MessageMath(unfinished + #"\(x\)"#)
+        try expect(next.markdown == unfinished + "\u{e360}0\u{e361}", "Recover at the next valid equation after incomplete math")
+        let matrix = #"\[\begin{pmatrix}1&2\\[4pt]3&4\end{pmatrix}\]"#
+        try expect(MessageMath(matrix).markdown.contains("\u{e360}"), "Row spacing is not a second equation opener")
+        let source = #"""
+        \[P=\begin{pmatrix}0.8&0.2\\0.3&0.7\end{pmatrix}\]
+
+        例如 \(P_{12}=0.2\)，**概率**为 20%。`$value$`
+
+        ```tex
+        $a$ and \[b\]
+        ```
+        """#
+        let math = MessageDocument(source)
+        guard case .typeset(let html, let original) = math.blocks.first,
+              case .code(_, let codeSource, false) = math.blocks.last else { throw AppCheckFailure("Missing inline math") }
+        try expect(html.contains(#"data-tex="display""#) && html.contains(#"data-tex="inline""#) &&
+                   html.contains("0.8&amp;0.2") && html.contains("<strong>概率</strong>") &&
+                   html.contains("<code>$value$</code>") && original.contains(#"\(P_{12}=0.2\)"#) &&
+                   codeSource.contains(#"$a$ and \[b\]"#), "Preserve TeX and leave code untouched")
+        let literal = MessageDocument(#"A $x < y$ and \(</span><img src=x>\)."#)
+        guard case .typeset(let escaped, _) = literal.blocks.first, !escaped.contains("<img"),
+              escaped.contains("&lt;") else { throw AppCheckFailure("Formulae may not insert HTML") }
+    }
+
+    private static func files(in home: URL) throws {
+        let id = UUID().uuidString.lowercased()
+        let session = "codex/" + id
+        let dir = home.appendingPathComponent("visualizations/2026/12/21/" + id)
+        let fm = FileManager.default
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("figure.html")
+        let html = "<b>local</b>"
+        try Data(html.utf8).write(to: file)
+        func read(_ url: URL) -> String? { VisualizationFile.read(url.path, sessionID: session, home: home) }
+        try expect(read(file) == html && read(home.appendingPathComponent("figure.html")) == nil &&
+                   VisualizationFile.read(file.path, sessionID: "codex/" + UUID().uuidString, home: home) == nil &&
+                   VisualizationFile.read(file.path, sessionID: "antigravity/" + id, home: home) == nil &&
+                   VisualizationFile.read(file.path + "\u{0}.html", sessionID: session, home: home) == nil,
+                   "Read figures only for the correct native session")
+        let alias = dir.appendingPathComponent("alias.html")
+        try fm.createSymbolicLink(at: alias, withDestinationURL: file)
+        try expect(read(alias) == nil, "Reject symlinked figures")
+        let otherDay = home.appendingPathComponent("visualizations/2026/12/22")
+        try fm.createSymbolicLink(at: otherDay, withDestinationURL: dir.deletingLastPathComponent())
+        try expect(read(otherDay.appendingPathComponent(id + "/figure.html")) == nil, "Reject a symlinked directory")
+        let hard = dir.appendingPathComponent("shared.html")
+        try fm.linkItem(at: file, to: hard)
+        try expect(read(hard) == nil, "Reject hard links")
+        try fm.removeItem(at: hard)
+        try Data(repeating: 32, count: VisualizationFile.byteLimit + 1).write(to: file)
+        try expect(read(file) == nil, "Reject oversized figure sources")
+    }
+
+    private static func positions() throws {
+        let id = UUID().uuidString
+        var state = SessionTranscriptState(sessionID: id)
+        var messages = (0..<65).map { Message(id: $0, isUser: $0.isMultiple(of: 2), text: "Message \($0)") }
+        state.didRead(messages)
+        try expect(state.earlierCount == 45 && state.restoring == nil && state.reading.anchor == nil,
+                   "Open the recent suffix at its end")
+        state.showEarlier()
+        try expect(state.earlierCount == 0 && state.restoring?.messageID == 45, "Keep the reading line on prepend")
+        state.didRead(messages, jumpTo: 5, highlightTerms: ["Message"])
+        messages.append(Message(id: 65, isUser: false, text: "New"))
+        state.didRead(messages, appended: true)
+        let reopened = SessionTranscriptState(sessionID: id)
+        try expect(reopened.pinnedID == 5 && reopened.reading.highlight?.message.id == 5,
+                   "Returning from another conversation should keep a search result")
+        state.followLatest()
+        try expect(state.reading.highlight == nil && state.pinnedID == nil &&
+                   SessionTranscriptState(sessionID: id).restoring == nil, "Jump to latest should clear a remembered position")
+    }
+
+    private static func delivery(in home: URL) async throws {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home))
+        func session(_ title: String, parent: String? = nil) -> Session {
+            var value = Session(agent: .codex, uuid: UUID().uuidString.lowercased(), title: title, roots: [home.path],
+                                updated: Date(), archived: false, isChild: parent != nil, isSideChat: false,
+                                projectID: nil, sourceFile: home.appendingPathComponent(title))
+            value.codexDirectory = home.path
+            value.parentSessionID = parent
+            return value
+        }
+        let parent = session("Main"), child = session("Review", parent: parent.id)
+        let unknown = session("Main", parent: "codex/missing")
+        var library = Library()
+        library.sessions = [parent, child, unknown]
+        library.projects = [Project(path: home.path, agents: [.codex], sessions: [parent])]
+        store.library = library
+        try expect(store.childrenBySession[parent.id]?.map(\.id) == [child.id] &&
+                   child.replyDirectory() == nil && store.childrenBySession.count == 1, "Only native edges identify a child")
+        store.showLinked(child, from: parent)
+        try expect(store.trail == [parent.id, child.id], "A child opens over its own parent")
+        store.back()
+        try expect(store.trail.last == parent.id, "Back restores the parent")
+        let turn = try ConversationTurn(source: parent, project: home.path, destination: .original, prompt: "Next")
+        let outbox = ConversationOutbox { current in
+            guard current.id == turn.id else { throw AppCheckFailure("Unexpected request ID") }
+            throw SourceError.unavailable("Offline")
+        }
+        outbox.edit("Draft", for: parent.id)
+        try expect(outbox.draft(child.id).isEmpty && outbox.draft(parent.id) == "Draft", "Keep drafts with their original session")
+        try expect(outbox.send(turn, store: store) && !outbox.send(turn, store: store), "Coalesce repeated clicks")
+        for _ in 0..<100 where outbox.busy(parent.id) { try await Task.sleep(for: .milliseconds(10)) }
+        try expect(outbox.deliveries[parent.id]?.phase.retryable == true, "Keep an interrupted request available")
+        store.library = library
+        let duplicate = try ConversationTurn(source: parent, project: home.path, destination: .original, prompt: "Next")
+        try expect(!outbox.send(duplicate, store: store) && outbox.send(turn, store: store), "Retry only the previous delivery ID")
+        outbox.reset()
+        await Task.yield()
+        try expect(outbox.deliveries.isEmpty && outbox.draft(parent.id).isEmpty, "Changing sources drops pending UI state")
+    }
+
+    private static func render() async throws {
+        _ = NSApplication.shared
+        try expect(!LocalPreview.allowed(URL(string: "https://example.org"), mainFrame: true) &&
+                   !LocalPreview.allowed(URL(string: "file:///tmp/a"), mainFrame: false) &&
+                   LocalPreview.height(.infinity) == nil && LocalPreview.height(5000) == 1200, "Constrain preview navigation and size")
+        try expect(FormulaResources.assets != nil, "Bundle the local equation renderer")
+        for mode in [LocalPreview.Mode.staticHTML, .figure, .math] {
+            var height: CGFloat?, failed = false
+            let delegate = IsolatedHTML.PreviewDelegate(mode: mode, height: Binding(get: { height }, set: { height = $0 }),
+                                                        failed: Binding(get: { failed }, set: { failed = $0 }))
+            let configuration = IsolatedHTML.configuration(for: delegate, terms: ["example", "P_"])
+            try expect(!configuration.websiteDataStore.isPersistent &&
+                       configuration.defaultWebpagePreferences.allowsContentJavaScript == (mode == .figure),
+                       "Only the isolated figure can execute page scripts")
+            let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 410, height: 170), configuration: configuration)
+            defer { IsolatedHTML.dismantleNSView(view, coordinator: delegate) }
+            view.navigationDelegate = delegate
+            view.uiDelegate = delegate
+            let source = mode == .math
+                ? #"<p>Example <span data-tex="inline">P_{12}</span></p><span data-tex="display">\begin{pmatrix}0.8&amp;0.2\\0.3&amp;0.7\end{pmatrix}</span>"#
+                : """
+                <div style="height:59px"></div><script>
+                if (self !== top && self.origin === 'null' && !window.webkit?.messageHandlers?.measure)
+                  document.body.firstElementChild.style.height='117px';
+                </script>
+                """
+            await IsolatedHTML.load(LocalPreview.page(source, mode: mode), into: view, delegate: delegate)
+            for _ in 0..<240 where height == nil && !failed { try await Task.sleep(for: .milliseconds(25)) }
+            try expect(!failed && height != nil, "Local preview should finish measuring \(mode)")
+            if mode == .math {
+                let count = try await view.evaluateJavaScript("document.querySelectorAll('.katex').length") as? Int
+                try expect(count == 2, "Render the equation and the matrix without external resources")
+                let marked = try await view.evaluateJavaScript("Array.from(document.querySelectorAll('mark'), m => m.textContent)") as? [String]
+                try expect(marked == ["Example"], "Searching the prose must not dismantle the equation")
+            } else {
+                try expect(height == (mode == .figure ? 117 : 59), "An isolated interactive figure should execute without access to the app")
+            }
+        }
+    }
+}

@@ -407,8 +407,27 @@ struct SessionTranscriptState {
     }
 
     mutating func showEarlier() {
+        if earlierCount > 0, let messages = entry?.messages {
+            // Retain the first visible reply when inserting older history.
+            reading.anchor = .init(messageID: messages[earlierCount].id, fraction: 0)
+            restoreReadingPosition()
+        }
         reading.expanded = true
         firstRow = 0
+    }
+
+    mutating func restoreReadingPosition() {
+        guard let anchor = reading.anchor else { return }
+        pinnedID = anchor.messageID
+        restoring = anchor
+    }
+
+    mutating func followLatest() {
+        reading.anchor = nil
+        reading.highlight = nil
+        restoring = nil
+        pinnedID = nil
+        alignment = Position()
     }
 
     nonisolated static func appends(_ messages: [Message], to previous: [Message]?) -> Bool {
@@ -525,121 +544,57 @@ struct SessionDetail: View {
     @ViewState private var choosing = false
     @ViewState private var planningHandoff = false
     @ViewState private var pickingMessage = false
-    @ViewState private var headingVisit = 0
+    @ViewState private var followingLatest: Bool
+    @ViewState private var documents = MessageDocuments()
 
     init(session: Session, splitRoute: Route? = nil) {
         self.session = session
         self.splitRoute = splitRoute
-        _transcript = ViewState(initialValue: SessionTranscriptState(sessionID: session.id))
+        let reader = SessionTranscriptState(sessionID: session.id)
+        _transcript = ViewState(initialValue: reader)
+        _followingLatest = ViewState(initialValue: reader.reading.anchor == nil)
     }
 
     private var heading: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            SessionMetadata(session: session)
-            Text(session.displayTitle(in: lang))
-                .font(.system(size: 22, weight: .medium)).textSelection(.enabled)
-            HStack(alignment: .center, spacing: 10) {
-                if !session.roots.isEmpty {
-                    VStack(alignment: .leading, spacing: 3) {
-                        ForEach(session.roots, id: \.self) { path in
-                            if let proj = store.projectsByPath[path], proj.agents.contains(session.agent) {
-                                Button { store.select(.project(path)) } label: { Label(displayPath(path), systemImage: "folder") }
-                                    .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                            } else {
-                                Text(displayPath(path)).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                            }
-                        }
-                    }
-                }
-                Spacer(minLength: 8)
-                if let destination = session.desktopDestination(in: lang) {
-                    HeaderIconButton { NSWorkspace.shared.open(destination.url) } label: {
-                        Image(systemName: "arrow.up.forward.square")
-                    }
-                    .help(destination.title).accessibilityLabel(destination.title)
-                }
-                Button { store.copy(session.link.absoluteString, feedback: "Session link copied") } label: {
-                    Label(lang.text("Copy session link"), systemImage: "link").font(.callout)
-                }
-                .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
-                .fixedSize()
-            }
-            let linked = store.linked(to: session)
-            if store.canCollaborate && (session.canLink || !linked.isEmpty) {
-                let hasCandidates = !store.library.linkCandidates(for: session.id).isEmpty
-                SectionCard(padding: 12) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        let title = Label(lang.text("Linked sessions"), systemImage: "link").font(AppTypography.sectionTitle)
-                        let actions = HStack(spacing: 8) {
-                            if memoryPath != nil && session.canLink {
-                                Button(lang.text("Plan a handoff")) { planningHandoff = true }
-                                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10))
-                            }
-                            if hasCandidates {
-                                Button(lang.text("Link")) { choosing = true }
-                                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10))
-                            }
-                        }.font(.callout).fixedSize()
-                        ViewThatFits(in: .horizontal) {
-                            HStack { title.fixedSize(); Spacer(minLength: 8); actions }
-                            VStack(alignment: .leading, spacing: 8) { title; actions }
-                        }
-                        if linked.isEmpty {
-                            Text(lang.text(hasCandidates ? "Share the title and link with the other agent." :
-                                           "No active sessions to link in this project."))
-                                .font(.caption).foregroundStyle(.secondary)
-                        } else {
-                            ForEach(Array(linked.enumerated()), id: \.element.id) { index, pair in
-                                if index > 0 { Hairline() }
-                                HStack(spacing: 8) {
-                                    if let other = session.agent == .codex ? pair.antigravity : pair.codex {
-                                        Button { store.showLinked(other, from: session) } label: {
-                                            SessionRow(session: other, compact: splitRoute != nil)
-                                        }.buttonStyle(.plain)
-                                    } else {
-                                        let codex = session.agent == .antigravity
-                                        UnavailableLinkedSession(id: codex ? pair.codexID : pair.antigravityID,
-                                                                 agent: codex ? .codex : .antigravity)
-                                    }
-                                    UnlinkSessionButton { store.unlink(pair.id) }
-                                }
-                                .contextMenu {
-                                    Button(lang.text("Unlink session")) { store.unlink(pair.id) }
-                                }
-                                if pair.codex != nil && pair.antigravity != nil {
-                                    SessionContinuationLabel(pair: pair).padding(.leading, 35)
-                                }
-                            }
-                        }
-                    }
-                }
-            } else if session.isCodexCLI || session.isAntigravityCLI || session.archived ||
-                        session.isHeadlessExec || session.isChild || session.isSideChat {
-                Text(lang.text("No linked continuation for this session.")).font(.callout).foregroundStyle(.secondary)
-            }
+        VStack(alignment: .leading, spacing: 10) {
+            SessionToolbar(session: session, project: memoryPath,
+                           link: { choosing = true }, handoff: { planningHandoff = true })
             Hairline()
-            HStack(spacing: 12) {
-                Text(lang.text(pickingMessage ? "Select a message" : "Conversation")).font(AppTypography.sectionTitle)
+            HStack(spacing: 10) {
+                Text(lang.text(pickingMessage ? "Select a message" : "Conversation"))
+                    .font(AppTypography.sectionTitle).lineLimit(1)
                 Spacer(minLength: 0)
                 if pickingMessage {
-                    Button(lang.text("Cancel")) { pickingMessage = false }
-                        .keyboardShortcut(.cancelAction)
+                    Button(lang.text("Cancel")) { pickingMessage = false }.keyboardShortcut(.cancelAction)
                 } else if let path = memoryPath {
                     if splitRoute == nil { ProjectMemoryButton(path: path) }
                     if transcript.entry?.messages.isEmpty == false {
-                        Button(lang.text("Save to project memory")) { pickingMessage = true }
+                        Button { pickingMessage = true } label: {
+                            Label(lang.text("Save a note"), systemImage: "bookmark")
+                        }
+                        .help(lang.text("Save a decision, fix or next step from a message."))
                     }
                 }
             }
             .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: 26))
             .font(.callout)
+            if pickingMessage {
+                Text(lang.text("Save a decision, fix or next step from a message."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if let readError = transcript.readError {
-                Label(lang.diagnostic(readError), systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
-                if let cached = transcript.entry {
-                    Text(lang.text("Showing messages last read %@.", lang.timestamp(cached.readAt)))
-                        .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        let reason = lang.diagnostic(readError)
+                        Text(verbatim: reason).lineLimit(2).help(reason)
+                        if let cached = transcript.entry {
+                            Text(lang.text("Showing messages last read %@.", lang.timestamp(cached.readAt))).font(.caption)
+                        }
+                    }.foregroundStyle(.secondary)
+                    Spacer()
+                    Button(lang.text("Retry")) { retryCount += 1 }
+                        .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
                 }
-                Button(lang.text("Retry")) { retryCount += 1 }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
             }
         }
     }
@@ -670,15 +625,14 @@ struct SessionDetail: View {
             if !message.isUser {
                 Text(session.agent.name).font(.caption).foregroundStyle(.secondary)
             }
-            if let highlight = transcript.reading.highlight, highlight.message.id == message.id,
-               highlight.message.isUser == message.isUser, highlight.message.text == message.text {
-                Text(MessageHighlight.string(message.text, terms: highlight.terms))
-                    .textSelection(.enabled).lineSpacing(2.5)
-                    .padding(.leading, 8)
-                    .overlay(alignment: .leading) { Capsule().fill(.blue).frame(width: 2) }
-            } else {
-                Text(verbatim: message.text).textSelection(.enabled).lineSpacing(2.5)
-            }
+            let highlight = transcript.reading.highlight
+            let marked = highlight?.message.id == message.id && highlight?.message.isUser == message.isUser &&
+                highlight?.message.text == message.text
+            MessageBody(text: message.text, terms: marked ? highlight?.terms ?? [] : [], documents: documents,
+                        assistantSession: message.isUser ? nil : session.id)
+                .equatable()
+                .padding(.leading, marked ? 8 : 0)
+                .overlay(alignment: .leading) { if marked { Capsule().fill(.blue).frame(width: 2) } }
         }
         .padding(.horizontal, message.isUser ? 14 : 0)
         .padding(.vertical, message.isUser ? 10 : 3)
@@ -696,7 +650,7 @@ struct SessionDetail: View {
     // The outgoing page still receives geometry events as it animates out.
     // Those coordinates must not replace the user's last reading position.
     private var tracksReading: Bool {
-        guard transcript.restoring == nil, !transcript.alignment.holding else { return false }
+        guard !followingLatest, transcript.restoring == nil, !transcript.alignment.holding else { return false }
         if let splitRoute { return store.trail.isEmpty && store.route == splitRoute }
         return store.trail.last == session.id
     }
@@ -707,7 +661,7 @@ struct SessionDetail: View {
     }
 
     private func trackedBubble(_ message: Message) -> some View {
-        let visit = headingVisit
+        let visit = followingLatest ? 0 : 1
         return messageRow(message)
             .onGeometryChange(for: ReadingOffset?.self, of: { proxy in
                 let rect = proxy.frame(in: .scrollView)
@@ -749,39 +703,62 @@ struct SessionDetail: View {
         }
     }
 
+    private func latest() {
+        transcript.followLatest()
+        followingLatest = true
+    }
+
     private var conversation: some View {
-        DetailScrollView {
+        TranscriptViewport(following: Binding(get: { followingLatest }, set: { value in
+            if value { latest() }
+            else { followingLatest = false }
+        }), revision: transcript.entry?.messages.count ?? 0, willReflow: {
+            if tracksReading { transcript.restoreReadingPosition() }
+        }) {
             VStack(alignment: .leading, spacing: 14) {
-                heading
-                    .onGeometryChange(for: Bool.self, of: { $0.frame(in: .scrollView).maxY >= 0 }) { visible in
-                        if visible && tracksReading && transcript.reading.anchor != nil {
-                            // A lazy row can reappear at exactly its last offset after a jump to the heading.
-                            headingVisit += 1
-                            transcript.reading.anchor = nil
-                        }
-                    }
                 if let messages = transcript.entry?.messages {
                     let earlier = transcript.earlierCount
                     if messages.isEmpty { Text(lang.text("No local messages to display.")).foregroundStyle(.secondary) }
                     if earlier > 0 {
                         Button(lang.text(earlier == 1 ? "Show %@ earlier message" : "Show %@ earlier messages", lang.number(earlier))) {
+                            followingLatest = false
                             transcript.showEarlier()
                         }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).font(.callout)
                     }
                     rows(messages.dropFirst(earlier))
                 } else if transcript.readError == nil { DetailLoadingIndicator() }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if !followingLatest && transcript.entry?.messages.isEmpty == false {
+                Button(action: latest) {
+                    Image(systemName: "arrow.down").frame(width: 28, height: 28)
+                        .background(Surface.paper, in: Circle())
+                        .overlay(Circle().strokeBorder(Surface.rule))
+                }
+                .buttonStyle(.plain).help(lang.text("Jump to latest")).accessibilityLabel(lang.text("Jump to latest"))
+                .padding(.trailing, 16).padding(.bottom, 8)
             }
-            .frame(maxWidth: 960, alignment: .leading)
-            .padding(.horizontal, DetailLayout.pageInset).padding(.vertical, 18)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     var body: some View {
-        conversation
-        // A newly pinned row changes the two lazy stacks' boundaries. Avoid
-        // reusing the old preview's estimates when more history is revealed.
-        .id(transcript.pinnedID)
+        VStack(spacing: 0) {
+            heading
+                .frame(maxWidth: 840, alignment: .leading)
+                .padding(.horizontal, DetailLayout.pageInset).padding(.top, 15).padding(.bottom, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            // Only remount the scroll view when revealing a distant bookmark.
+            conversation.id(transcript.pinnedID)
+            if session.replyDirectory(in: memoryPath) != nil {
+                SessionComposer(outbox: store.conversationOutbox, session: session, project: memoryPath,
+                                readable: transcript.entry != nil && transcript.readError == nil,
+                                followLatest: latest)
+                    .frame(maxWidth: 840).padding(.horizontal, DetailLayout.pageInset)
+                    .padding(.top, 7).padding(.bottom, 14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
         .onChange(of: memoryPath) { pickingMessage = false }
         .sheet(isPresented: $choosing) { PairPicker(session: session) }
         .sheet(isPresented: $planningHandoff) {
@@ -797,12 +774,21 @@ struct SessionDetail: View {
                 let target = store.pendingInsightReply
                 let visit = store.pendingMessage.flatMap { $0.address.sessionID == session.id ? $0 : nil }
                 let cached = transcript.readError == nil ? transcript.entry?.snapshot : nil
+                let renderer = documents
                 let (result, messageID, appended) = try await Task.detached(priority: .userInitiated) {
                     let result = try TranscriptSnapshot.load(session, cached: cached)
                     let jump = visit?.address.messageID(in: result.messages, sessionID: session.id)
                         ?? (target?.sessionID == session.id ? target?.messageID(in: result.messages) : nil)
                     let appended = result.sourceFile == cached?.sourceFile &&
                         SessionTranscriptState.appends(result.messages, to: cached?.messages)
+                    // Prepare the visible end outside the main actor. Earlier
+                    // lazy rows pay no cost until the reader requests them.
+                    if let jump, let target = result.messages.first(where: { $0.id == jump }) {
+                        _ = renderer.document(target.text, assistant: !target.isUser)
+                    }
+                    if cached == nil || appended || cached?.messages.count != result.messages.count {
+                        for message in result.messages.suffix(12) { _ = renderer.document(message.text, assistant: !message.isUser) }
+                    }
                     return (result, jump, appended)
                 }.value
                 guard !Task.isCancelled, store.sourceGeneration == generation, store.messageVisitID == visitID,
@@ -820,6 +806,8 @@ struct SessionDetail: View {
                 // Acknowledge the request once, but mark the match in each reader.
                 transcript.didRead(result.messages, snapshot: result, appended: appended,
                                    jumpTo: messageID, highlightTerms: visit?.terms)
+                if messageID != nil { followingLatest = false }
+                else if transcript.reading.anchor == nil && !appended { followingLatest = true }
             } catch {
                 guard !Task.isCancelled, store.sourceGeneration == generation else { return }
                 transcript.didFail(error)

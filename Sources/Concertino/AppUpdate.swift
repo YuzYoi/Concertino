@@ -100,7 +100,7 @@ struct AppUpdate: Decodable, Equatable, Sendable {
                                       format: "application/vnd.github.raw+json", fetch: fetch)
             guard let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
                   info["CFBundleIdentifier"] as? String == "io.github.idealstarry.concertino",
-                  let remote = AppRelease(info: info),
+                  let remote = AppRelease(info: info), !remote.isPrerelease,
                   ReleaseCheck.components(ref) == remote.components else { throw Status.failed }
 
             // A new build can replace the same version, but an older release can never be an upgrade.

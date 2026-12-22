@@ -9,7 +9,11 @@ struct MessageSearchRequest: Identifiable {
 
 enum MessageHighlight {
     static func string(_ text: String, terms: [String]) -> AttributedString {
-        var value = AttributedString(text)
+        marked(AttributedString(text), terms: terms)
+    }
+
+    static func marked(_ text: AttributedString, terms: [String]) -> AttributedString {
+        var value = text
         // Bound the number of style runs, including repeated single-character hits.
         var remaining = 80
         for term in terms where !term.isEmpty && remaining > 0 {

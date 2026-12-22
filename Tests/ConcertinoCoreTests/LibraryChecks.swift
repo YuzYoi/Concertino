@@ -1817,6 +1817,87 @@ private enum LibraryChecks {
                   "a CLI session hidden from the default project view still opens its transcript")
     }
 
+    static func subagentFamilies() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let codex = root.appendingPathComponent("codex")
+        let logs = codex.appendingPathComponent("sessions")
+        try fm.createDirectory(at: logs, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let parent = UUID().uuidString.lowercased()
+        let child = UUID().uuidString.lowercased()
+        let unrelated = UUID().uuidString.lowercased()
+        let spawn = ["subagent": ["thread_spawn": ["parent_thread_id": parent, "agent_nickname": "Reviewer"]]]
+        for id in [parent, child, unrelated] {
+            var payload: [String: Any] = ["id": id, "cwd": root.path]
+            if id == child { payload["source"] = spawn } else { payload["source"] = "cli" }
+            if id == unrelated { payload["forked_from_id"] = parent }
+            let data = try JSONSerialization.data(withJSONObject: ["type": "session_meta", "payload": payload])
+            try data.write(to: logs.appendingPathComponent("rollout-" + id + ".jsonl"))
+        }
+        func checkCodex(_ nickname: String) throws {
+            let sessions = CodexSource.index(at: codex).sessions
+            let agent = sessions.first { $0.uuid == child }
+            try check(sessions.count == 3 && sessions.filter(\.isChild).count == 1 &&
+                      agent?.agentNickname == nickname && agent?.parentSessionID == "codex/" + parent &&
+                      sessions.first { $0.uuid == unrelated }?.parentSessionID == nil,
+                      "Match the native spawn, never a fork or similar title")
+            try check(CodexSource.session(uuid: child, at: codex)?.parentSessionID == agent?.parentSessionID,
+                      "Single-thread and full scans must agree on the parent")
+        }
+        try checkCodex("Reviewer")
+        let state = codex.appendingPathComponent("state_5.sqlite")
+        try database(state, """
+            CREATE TABLE threads (id TEXT, title TEXT, cwd TEXT, created_at INTEGER, updated_at INTEGER,
+                rollout_path TEXT, source TEXT, agent_nickname TEXT, attached_thread_parent_id TEXT);
+            CREATE TABLE thread_spawn_edges (child_thread_id TEXT, parent_thread_id TEXT);
+            INSERT INTO thread_spawn_edges VALUES ('\(child)','\(parent)');
+            """)
+        for id in [parent, child, unrelated] {
+            try database(state, """
+                INSERT INTO threads VALUES ('\(id)', 'Same title', \(sqlString(root.path)), 0, 0,
+                    'sessions/rollout-\(id).jsonl', 'desktop', 'Reader', '');
+                """)
+        }
+        try checkCodex("Reader")
+        let source = String(decoding: try JSONEncoder().encode(spawn), as: UTF8.self)
+        try database(state, """
+            UPDATE threads SET source = \(sqlString(source)) WHERE id = '\(child)';
+            UPDATE thread_spawn_edges SET parent_thread_id = '\(unrelated)';
+            """)
+        try check(CodexSource.session(uuid: child, at: codex)?.parentSessionID == nil, "Reject conflicting spawn records")
+        try database(state, """
+            INSERT INTO thread_spawn_edges VALUES ('\(child)','\(parent)');
+            UPDATE threads SET source = 'desktop' WHERE id = '\(child)';
+            """)
+        try check(CodexSource.session(uuid: child, at: codex)?.parentSessionID == nil, "Reject ambiguous native parents")
+        try database(state, """
+            DELETE FROM thread_spawn_edges WHERE parent_thread_id = '\(unrelated)';
+            UPDATE threads SET attached_thread_parent_id = '\(parent)' WHERE id = '\(child)';
+            """)
+        try check(CodexSource.session(uuid: child, at: codex)?.parentSessionID == nil, "A side conversation is not an agent")
+
+        let ag = root.appendingPathComponent("antigravity")
+        let cli = root.appendingPathComponent("antigravity-cli")
+        func mirror(_ location: URL, owner: String) throws {
+            try fm.createDirectory(at: location, withIntermediateDirectories: true)
+            try database(location.appendingPathComponent("conversation_summaries.db"), """
+                CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, workspace_uris TEXT,
+                    last_modified_time INTEGER, project_id TEXT, parent_conversation_id TEXT);
+                INSERT INTO conversation_summaries VALUES ('\(parent)','Main','[]',1,'p',''),
+                    ('\(child)','Worker','[]',2,'p','\(owner)'),
+                    ('\(unrelated)','Other','[]',2,'p','\(unrelated)');
+                """)
+        }
+        try mirror(ag, owner: parent)
+        let first = AntigravitySource.index(at: ag).sessions
+        try check(first.first { $0.uuid == child }?.parentSessionID == "antigravity/" + parent &&
+                  first.first { $0.uuid == unrelated }?.parentSessionID == nil, "Keep Antigravity IDs in their own namespace")
+        try mirror(cli, owner: unrelated)
+        let merged = AntigravitySource.index(at: ag).sessions.first { $0.uuid == child }
+        try check(merged?.isChild == true && merged?.parentSessionID == nil, "Do not guess when two clients disagree")
+    }
+
     static func codexSessionVisibility() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -3035,6 +3116,7 @@ private enum LibraryChecks {
 
     static func main() async {
         do {
+            if try ConversationTurnChecks.handle(Array(CommandLine.arguments.dropFirst())) { return }
             if Array(CommandLine.arguments.dropFirst()) == ["--log-file", "/dev/null"] {
                 guard isatty(STDIN_FILENO) == 1, isatty(STDOUT_FILENO) == 1,
                       !FileManager.default.createFile(atPath: "forbidden-history", contents: Data()) else { return }
@@ -3085,6 +3167,7 @@ private enum LibraryChecks {
             try await LibraryChecks.messageSearchAndNotes()
             try await LibraryChecks.adapters()
             try LibraryChecks.codexSessionVisibility()
+            try LibraryChecks.subagentFamilies()
             try LibraryChecks.projectMembershipAndRecents()
             try LibraryChecks.linkCandidates()
             try LibraryChecks.linksAndHistory()
@@ -3115,6 +3198,7 @@ final class LibraryTests: XCTestCase {
     func testProfileAccents() throws { try LibraryChecks.profileAccents() }
     func testAdapters() async throws { try await LibraryChecks.adapters() }
     func testCodexSessionVisibility() throws { try LibraryChecks.codexSessionVisibility() }
+    func testSubagentFamilies() throws { try LibraryChecks.subagentFamilies() }
     func testProjectMembershipAndRecents() throws { try LibraryChecks.projectMembershipAndRecents() }
     func testLinkCandidates() throws { try LibraryChecks.linkCandidates() }
     func testLinksAndHistory() throws { try LibraryChecks.linksAndHistory() }

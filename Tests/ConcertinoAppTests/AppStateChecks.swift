@@ -26,6 +26,8 @@ func expect(_ condition: Bool, _ message: String) throws {
             print("Passed: transcript refresh failure and recovery")
             try SessionNavigationChecks.run()
             print("Passed: split and compact navigation, transcript bookmarks, handoff readiness and retry diagnostics")
+            try await ConversationReadingChecks.run()
+            print("Passed: Markdown, equations, local figures, reading position, subagents and conversation deliveries")
             try ReviewElicitationChecks.run()
             print("Passed: project opt-in, review form support, cancellation, timeout and exact approval")
             try UsageChecks.sevenDayUsage()
@@ -88,6 +90,7 @@ final class AppStateTests: XCTestCase {
     @MainActor func testMenuPlans() async throws { try await UsageChecks.menuPlans() }
     @MainActor func testTranscriptRefresh() throws { try UsageChecks.transcriptRefresh() }
     @MainActor func testSessionNavigation() throws { try SessionNavigationChecks.run() }
+    @MainActor func testConversationReading() async throws { try await ConversationReadingChecks.run() }
     func testReviewElicitation() throws { try ReviewElicitationChecks.run() }
     @MainActor func testSevenDayUsage() throws { try UsageChecks.sevenDayUsage() }
     @MainActor func testProfileLayout() throws { try UsageChecks.profileLayout() }

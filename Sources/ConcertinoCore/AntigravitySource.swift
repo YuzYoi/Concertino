@@ -178,7 +178,11 @@ enum AntigravitySource {
                     let desktop = previous.antigravityOrigin
                     let mirror = session.antigravityOrigin
                     let archived = previous.archived || session.archived
+                    let parents = Set([previous.parentSessionID, session.parentSessionID].compactMap { $0 })
+                    let isChild = previous.isChild || session.isChild
                     if previous.updated >= session.updated { session = previous }
+                    session.isChild = isChild
+                    session.parentSessionID = parents.count == 1 ? parents.first : nil
                     // Dates choose fresh metadata. Conflicting origin evidence must never dispatch a turn.
                     session.antigravityOrigin = desktop != nil && mirror != nil && desktop != mirror ? nil : desktop ?? mirror
                     // Never resurrect an archived conversation when a desktop/CLI mirror updates later.
@@ -344,7 +348,11 @@ enum AntigravitySource {
                     title: row.string(1).isEmpty ? "Untitled session" : row.string(1), roots: roots,
                     created: nil, updated: updated, archived: row.number(6) != 0 || archivedIDs.contains(uuid),
                     isChild: !row.string(5).isEmpty, isSideChat: false, projectID: pid, sourceFile: file,
-                    isProjectless: isProjectless, antigravityOrigin: Origin(source: row.string(7), dataDirectory: row.string(8))))
+                    isProjectless: isProjectless, antigravityOrigin: Origin(source: row.string(7), dataDirectory: row.string(8)),
+                    parentSessionID: UUID(uuidString: row.string(5)).flatMap {
+                        let parent = $0.uuidString.lowercased()
+                        return parent == uuid ? nil : "antigravity/" + parent
+                    }))
             }
             index.available = true
         } catch {

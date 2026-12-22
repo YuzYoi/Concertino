@@ -26,14 +26,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if TunnelService.handle(arguments) { return }
         if ProxyBackground.handle(arguments) { return }
         if MihomoRuntime.runWorker(arguments) { return }
-        if arguments.count == 3, arguments.first == "--codex-turn-worker" {
-            CodexWorkflow.work(owner: arguments[1], request: arguments[2])
-            return
-        }
-        if arguments.count == 3, arguments.first == "--antigravity-turn-worker" {
-            AntigravityWorkflow.work(owner: arguments[1], request: arguments[2])
-            return
-        }
+        if ConversationTurn.handleWorker(arguments) { return }
         if arguments.first == "--mcp" {
             let client = arguments.count == 2 ? Agent(rawValue: arguments[1]) : nil
             guard arguments.count == 1 || client != nil else { return }

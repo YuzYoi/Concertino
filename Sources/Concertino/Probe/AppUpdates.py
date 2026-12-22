@@ -70,9 +70,11 @@ def api(path, accept="application/vnd.github+json"):
         raise UpdateError("failed")
 
 
-def version(data):
+def version(data, *, published=False):
     info = plistlib.loads(data)
     if not isinstance(info, dict) or info.get("CFBundleIdentifier") != APP_ID:
+        raise UpdateError("failed")
+    if published and "ConcertinoPrerelease" in info:
         raise UpdateError("failed")
     base, build = info.get("CFBundleShortVersionString"), info.get("CFBundleVersion")
     if not isinstance(base, str) or not VERSION.fullmatch(base) or not isinstance(build, str) or not re.fullmatch(r"[1-9][0-9]{0,8}", build):
@@ -92,7 +94,7 @@ def target(local):
     if not SHA.fullmatch(commit):
         raise UpdateError("failed")
     data = api("contents/Resources/Info.plist?ref=" + commit, "application/vnd.github.raw+json")
-    remote = version(data)
+    remote = version(data, published=True)
     base = ".".join(map(str, remote[0]))
     if base != name.removeprefix("v"):
         raise UpdateError("failed")

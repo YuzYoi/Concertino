@@ -131,8 +131,8 @@ enum DesktopAgentTurn {
         return info.revision
     }
 
-    static func send(_ turn: Request, owner: String, request: String) throws -> Acknowledgement {
-        let files = dispatchFiles(project: turn.project, owner: owner, request: request)
+    static func send(_ turn: Request, source: Session, request: String) throws -> Acknowledgement {
+        let files = dispatchFiles(project: turn.project, owner: source.uuid, request: request)
         let file = files.file, exists = files.exists(_:)
         if !exists("output"), let data = try? Data(contentsOf: file("result")),
            let prior = try? JSONDecoder().decode(Result.self, from: data) {
@@ -151,7 +151,7 @@ enum DesktopAgentTurn {
                 guard !exists("output") else {
                     throw SourceError.unavailable("The earlier desktop delivery is uncertain. Inspect the original conversation before sending again.")
                 }
-                try SessionLinks.dispatch(from: owner, to: turn.target) {
+                try SessionLinks.dispatch(from: source, to: turn.target) {
                     try JSONEncoder().encode(turn).write(to: file("request"), options: .atomic)
                 }
             }

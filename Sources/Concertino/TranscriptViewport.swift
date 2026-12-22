@@ -1,0 +1,145 @@
+import SwiftUI
+
+/// Let the window track the pointer without measuring every paragraph at
+/// every intermediate width. The title, controls and scroll bars remain live.
+struct TranscriptViewport<Content: View>: View {
+    @Binding var following: Bool
+    let revision: Int
+    let willReflow: () -> Void
+    @ViewBuilder let content: () -> Content
+    @ViewState private var settledWidth: CGFloat?
+
+    static var reflowDelay: Duration { .milliseconds(105) }
+
+    var body: some View {
+        GeometryReader { frame in
+            let width = min(840, max(1, frame.size.width - 2 * DetailLayout.pageInset))
+            DetailScrollView {
+                content()
+                    .frame(width: settledWidth ?? width, alignment: .leading)
+                    .padding(.horizontal, DetailLayout.pageInset).padding(.vertical, 14)
+                    .frame(width: max(1, frame.size.width), alignment: .topLeading)
+                    .background {
+                        TranscriptEnd(following: $following, revision: revision)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+            }
+            .frame(width: frame.size.width, height: frame.size.height)
+            .clipped()
+            .onAppear { if width > 1 { settledWidth = width } }
+            .task(id: width) {
+                guard width > 1, settledWidth != width else { return }
+                if settledWidth != nil {
+                    do { try await Task.sleep(for: Self.reflowDelay) } catch { return }
+                }
+                guard !Task.isCancelled else { return }
+                if settledWidth != nil { willReflow() }
+                settledWidth = width
+            }
+        }
+    }
+}
+
+/// The document height changes as lazy rows replace estimates and as rich
+/// content is measured. Follow its real bottom until the reader scrolls away.
+/// Observing the clip avoids updating the whole SwiftUI tree on each scroll.
+private struct TranscriptEnd: NSViewRepresentable {
+    @Binding var following: Bool
+    let revision: Int
+
+    func makeNSView(context: Context) -> Marker { Marker() }
+    func updateNSView(_ view: Marker, context: Context) {
+        view.install($following, revision: revision)
+    }
+    static func dismantleNSView(_ view: Marker, coordinator: ()) { view.stop() }
+
+    final class Marker: NSView {
+        private weak var scroller: NSScrollView?
+        private var binding: Binding<Bool>?
+        private var following = false
+        private var revision = -1
+        private var scheduled = false
+        private var documentHeight: CGFloat = 0
+        private var clipHeight: CGFloat = 0
+        private var moving = false
+        private var hasPosition = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { schedule() }
+        }
+
+        func install(_ binding: Binding<Bool>, revision: Int) {
+            self.binding = binding
+            let newPosition = self.revision != revision || following != binding.wrappedValue
+            self.revision = revision
+            following = binding.wrappedValue
+            if newPosition || scroller == nil { schedule() }
+        }
+
+        func stop() {
+            NotificationCenter.default.removeObserver(self)
+            scroller = nil
+            binding = nil
+        }
+
+        private func schedule() {
+            guard !scheduled else { return }
+            scheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                scheduled = false
+                settle()
+            }
+        }
+
+        private func settle() {
+            guard binding != nil, let scroll = enclosingScrollView, let document = scroll.documentView else { return }
+            let clip = scroll.contentView
+            if scroller !== scroll {
+                let center = NotificationCenter.default
+                center.removeObserver(self)
+                scroller = scroll
+                clip.postsBoundsChangedNotifications = true
+                document.postsFrameChangedNotifications = true
+                center.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: document)
+                center.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: clip)
+                center.addObserver(self, selector: #selector(userScrolled), name: NSScrollView.didLiveScrollNotification, object: scroll)
+            }
+            documentHeight = document.frame.height
+            clipHeight = clip.bounds.height
+            guard following, clipHeight > 0, documentHeight > 0 else { return }
+            var bounds = clip.bounds
+            bounds.origin.y = documentHeight - clipHeight
+            let destination = clip.constrainBoundsRect(bounds).origin
+            hasPosition = true
+            guard abs(destination.y - clip.bounds.minY) > 0.5 else { return }
+            moving = true
+            clip.scroll(to: destination)
+            scroll.reflectScrolledClipView(clip)
+            moving = false
+        }
+
+        @objc private func resized() { if following { schedule() } }
+
+        @objc private func scrolled() {
+            guard !moving, let scroll = scroller, let document = scroll.documentView else { return }
+            if document.frame.height != documentHeight || scroll.contentView.bounds.height != clipHeight {
+                schedule()
+            } else if hasPosition || !following {
+                let event = NSApp.currentEvent?.type
+                if event == .scrollWheel || event == .leftMouseDragged || event == .keyDown {
+                    userScrolled()
+                }
+            }
+        }
+
+        @objc private func userScrolled() {
+            guard !moving, let scroll = scroller, let document = scroll.documentView else { return }
+            let isAtEnd = document.frame.height - scroll.contentView.bounds.maxY < 6
+            guard following != isAtEnd else { return }
+            following = isAtEnd
+            binding?.wrappedValue = isAtEnd
+        }
+    }
+}

@@ -27,7 +27,9 @@ def package(build="100", base="0.1.0", identifier=updates.APP_ID):
 class AppUpdatesTests(unittest.TestCase):
     def test_download_links_match_the_release_image(self):
         root = Path(__file__).resolve().parents[2]
-        version = plistlib.loads((root / "Resources/Info.plist").read_bytes())["CFBundleShortVersionString"]
+        info = plistlib.loads((root / "Resources/Info.plist").read_bytes())
+        # In development the site and READMEs still distribute the stable release.
+        version = RELEASE["tag_name"] if "ConcertinoPrerelease" in info else info["CFBundleShortVersionString"]
         asset = f"https://github.com/{updates.REPO}/releases/download/{version}/Concertino-{version}-arm64.dmg"
         # Both Mac buttons and the manual download in the FAQ.
         site = (root / "docs/index.html").read_text(encoding="utf-8")
@@ -37,6 +39,14 @@ class AppUpdatesTests(unittest.TestCase):
                 readme = (root / page).read_text(encoding="utf-8")
                 self.assertIn(f'href="{asset}"', readme)  # Header
                 self.assertIn(f']({asset})', readme)  # Quick start
+
+    def test_development_bundle_is_never_a_published_target(self):
+        info = plistlib.loads(package(base="0.2.0"))
+        info["ConcertinoPrerelease"] = "alpha.1"
+        data = plistlib.dumps(info)
+        self.assertEqual(updates.version(data), ((0, 2, 0), 100))
+        with self.assertRaises(updates.UpdateError):
+            updates.version(data, published=True)
 
     def test_install_rechecks_the_public_repository_without_credentials(self):
         with patch.object(updates, "build_opener") as opener, patch.object(updates, "run") as run:

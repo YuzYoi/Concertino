@@ -21,6 +21,10 @@ Third-party materials
 * Bravura is distributed under the SIL Open Font License 1.1. See
   Sources/Concertino/Marks/Bravura/LICENSE.txt in the repository or
   Marks/Bravura/LICENSE.txt in the app resources.
+* KaTeX 0.19.1 is distributed under the MIT License. The browser renderer,
+  stylesheet and WOFF2 fonts come from https://registry.npmjs.org/katex/-/katex-0.19.1.tgz
+  and are bundled for offline use. See Sources/Concertino/KaTeX/LICENSE or
+  KaTeX/LICENSE in the app resources.
 * The optional Mihomo executable is installed separately on this Mac.
   It is not bundled with Concertino. The pinned release and its GNU GPL v3
   license are available at https://github.com/MetaCubeX/mihomo/tree/v1.19.35.

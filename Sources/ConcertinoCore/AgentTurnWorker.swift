@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-public struct AgentTurnStatus: Codable {
+public struct AgentTurnStatus: Codable, Sendable {
     public let surface: String
     public let status: String
     public let requestID: String

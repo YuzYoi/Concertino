@@ -190,8 +190,8 @@ struct ProjectMemoryPanel: View {
                     ForEach(store.detectedAgents.filter { item.recipients.contains($0) }, id: \.self) { agent in
                         OpticalIcon(source: .agent(agent), symbolSize: 12, weight: .regular, boxSize: 14)
                             .foregroundStyle(.secondary)
-                            .help(lang.text("Offer in drafts for") + " " + agent.name)
-                            .accessibilityLabel(lang.text("Offer in drafts for") + " " + agent.name)
+                            .help(lang.text("Available for handoffs to") + " " + agent.name)
+                            .accessibilityLabel(lang.text("Available for handoffs to") + " " + agent.name)
                     }
                 }
                 Spacer()
@@ -224,6 +224,10 @@ struct ProjectMemoryPanel: View {
         return VStack(alignment: .leading, spacing: 12) {
             SettingsModePicker(selection: binding.kind, modes: ProjectNote.Kind.allCases,
                                label: lang.text("Note type"), symbol: nil, title: { lang.text($0.rawValue) })
+            if seeded {
+                Text(lang.text("This note links to the original message. You choose which notes to include in each handoff."))
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             if recovered {
                 Text(lang.text("This note changed elsewhere. Your edits are a new private draft."))
                     .font(.caption).foregroundStyle(.secondary)
@@ -250,7 +254,7 @@ struct ProjectMemoryPanel: View {
                     .foregroundStyle(note.text.count > 800 ? Color.red : .secondary)
             }
             HStack(spacing: 14) {
-                Text(lang.text("Offer in drafts for")).foregroundStyle(.secondary)
+                Text(lang.text("Available for handoffs to")).foregroundStyle(.secondary)
                 ForEach(store.detectedAgents, id: \.self) { agent in
                     Toggle(agent.name, isOn: Binding(get: { binding.wrappedValue.recipients.contains(agent) }, set: { allowed in
                         if allowed { binding.wrappedValue.recipients.insert(agent) }

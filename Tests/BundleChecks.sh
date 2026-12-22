@@ -15,7 +15,8 @@ if [[ -n "$(find "$app/Contents" \( -iname mihomo -o -iname 'mihomo-darwin-*' -o
     exit 1
 fi
 if [[ ${CONCERTINO_PRIVATE:-true} == true ]]; then
-    test "$(plutil -extract CFBundleShortVersionString raw "$info")" = 0.1.0
+    test "$(plutil -extract CFBundleShortVersionString raw "$info")" = 0.2.0
+    test "$(plutil -extract ConcertinoPrerelease raw "$info")" = alpha.1
     test "$(plutil -extract ConcertinoPublicUpdates raw "$info")" = false
 fi
 
@@ -25,6 +26,7 @@ cmp Sources/CTOML/LICENSE "$resources/tomlc17-LICENSE.txt"
 cmp Sources/CZstd/LICENSE "$resources/zstd-LICENSE.txt"
 cmp Scripts/ConfigureSessionHooks.py "$resources/ConfigureSessionHooks.py"
 diff -r Sources/Concertino/Marks "$resources/Marks"
+diff -r Sources/Concertino/KaTeX "$resources/KaTeX"
 for script in Sources/Concertino/Probe/*.{py,rb}; do
     cmp "$script" "$resources/Probe/${script##*/}"
 done

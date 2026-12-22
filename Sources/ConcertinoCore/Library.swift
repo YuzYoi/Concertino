@@ -15,7 +15,7 @@ public struct Session: Identifiable, Hashable, Sendable {
     public internal(set) var created: Date?
     public let updated: Date
     public internal(set) var archived: Bool
-    public let isChild: Bool
+    public internal(set) var isChild: Bool
     public let isSideChat: Bool
     public let projectID: String?
     public internal(set) var sourceFile: URL
@@ -24,6 +24,11 @@ public struct Session: Identifiable, Hashable, Sendable {
     public var isCodexCLI = false
     var antigravityOrigin: AntigravitySource.Origin? = nil
     var antigravityMeteringFile: URL? = nil
+    // Native identity, independent of the display folder or session title.
+    public internal(set) var parentSessionID: String? = nil
+    public internal(set) var agentNickname: String? = nil
+    var codexDirectory: String? = nil
+    var codexProjectID: String? = nil
     var meteringFile: URL { antigravityMeteringFile ?? sourceFile }
     public var isAntigravityCLI: Bool { antigravityOrigin == .cli }
     public var isAntigravityDesktop: Bool { antigravityOrigin == .desktop }
