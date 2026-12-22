@@ -539,6 +539,7 @@ function renderProject(ui, initialChat) {
   function read(chat) {
     if (!chat) return
     remember()
+    const switching = viewed && viewed !== chat
     if (viewed !== chat) {
       picking = false
       if (target?.chat !== chat) target = null
@@ -587,6 +588,7 @@ function renderProject(ui, initialChat) {
       reveal(reader, source, true)
       target.revealed = true
     } else reader.scrollTop = state.positions.get(chat) || 0
+    if (switching) ui.enter(reader)
   }
 
   function openMemory(seed) {
@@ -782,6 +784,9 @@ function renderProject(ui, initialChat) {
     reader.hidden = layout === 'list'
     list.hidden = layout === 'detail'
     if (previous !== layout) viewed = null
+    if (previous && previous !== layout && previous !== 'split' && layout !== 'split') {
+      ui.enter(layout === 'detail' ? reader : list, layout === 'detail' ? 8 : -8, 0)
+    }
     if (layout === 'detail') {
       ui.setHeader({ back, crumb: sessionLabel })
       read(chat || state.selected)

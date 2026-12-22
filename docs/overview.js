@@ -542,11 +542,26 @@ const overviewPages = (() => {
     const handoffProjects = box('ov-columns')
     const links = box('ov-links')
     function refresh(key) {
+      // Expanding one card does not change the project count, its sibling or
+      // the linked sessions. Keep those elements and their controls mounted.
+      if (key === 'handoffs' || key === 'projects') {
+        const card = key === 'handoffs' ? handoffs(ui, refresh) : projects(ui, refresh)
+        const old = key === 'handoffs' ? handoffProjects.firstElementChild : handoffProjects.lastElementChild
+        old.replaceWith(card)
+        handoffProjects.classList.toggle('ov-full', !!(stats.handoffs || stats.projects))
+        finishDisclosure(key, card)
+        return
+      }
       const projectsCount = ui.connected.size
       const pairs = []
       for (const [chat, targets] of ui.session.pairs) {
         if (chat.agent !== 'Codex') continue
         for (const target of targets) pairs.push([chat, target])
+      }
+      if (key === 'pairs') {
+        links.replaceChildren(linked(ui, pairs, refresh))
+        finishDisclosure(key, links)
+        return
       }
       const pairCount = pairs.length
       status.replaceChildren()
@@ -563,12 +578,13 @@ const overviewPages = (() => {
       handoffProjects.replaceChildren(handoffs(ui, refresh), projects(ui, refresh))
       handoffProjects.classList.toggle('ov-full', !!(stats.handoffs || stats.projects))
       links.replaceChildren(linked(ui, pairs, refresh))
-      if (key) {
-        const control = page.querySelector('[data-disclosure="' + key + '"]')
-        control?.focus({ preventScroll: true })
-        const arrow = control?.querySelector('.ov-chevron')
-        if (arrow) transition(arrow, { transform: stats[key] ? ['rotate(0deg)', 'rotate(180deg)'] : ['rotate(180deg)', 'rotate(0deg)'] }, 220)
-      }
+    }
+    function finishDisclosure(key, card) {
+      const control = card.querySelector('[data-disclosure="' + key + '"]')
+      control?.focus({ preventScroll: true })
+      const arrow = control?.querySelector('.ov-chevron')
+      if (arrow) transition(arrow, { transform: stats[key] ? ['rotate(0deg)', 'rotate(180deg)'] : ['rotate(180deg)', 'rotate(0deg)'] }, 220)
+      ui.enter(card)
     }
     heading.append(status)
     page.append(heading, box('ov-columns', ...profiles.map(entry => hero(ui, entry))), timeRow(ui),

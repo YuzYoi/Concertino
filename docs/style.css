@@ -112,7 +112,21 @@ svg { flex: none; width: 19px; height: 19px; fill: none; stroke: currentColor; s
 summary { cursor: pointer; list-style: none }
 summary::-webkit-details-marker { display: none }
 .faq details:first-child > summary { padding-top: 8px }
-.faq details[open] summary svg { transform: rotate(45deg) scale(.75) }
+.faq summary svg { width: 20px; height: 20px; transform-origin: center }
+.faq details[open] summary svg { transform: rotate(45deg) }
+@media (prefers-reduced-motion: no-preference) {
+  .faq summary svg { transition: transform .22s cubic-bezier(.2,.7,.25,1) }
+  @supports (interpolate-size: allow-keywords) and selector(details::details-content) {
+    .faq details { interpolate-size: allow-keywords }
+    .faq details::details-content {
+      overflow: clip;
+      block-size: 0;
+      opacity: 0;
+      transition: block-size .22s cubic-bezier(.2,.7,.25,1), opacity .16s, content-visibility .22s allow-discrete;
+    }
+    .faq details[open]::details-content { block-size: auto; opacity: 1 }
+  }
+}
 .faq details > p { margin: -4px 30px 20px 0; max-width: 620px }
 .faq details a { text-decoration: underline; text-underline-offset: 3px }
 #whats-new { border-top: 0 }
