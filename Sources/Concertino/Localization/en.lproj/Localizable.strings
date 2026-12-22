@@ -1121,8 +1121,8 @@
 "WhatsNew.MarkdownLayout.detail" = "Scroll over formulas with two fingers. Table rows grow to fit wrapped text.";
 "WhatsNew.MenuNetwork.title" = "Network in the menu bar";
 "WhatsNew.MenuNetwork.detail" = "Switch proxy modes at the top and see live download and upload speeds below.";
-"WhatsNew.MenuControls.title" = "Two refresh controls";
-"WhatsNew.MenuControls.detail" = "Refresh subscription usage beside the balance. Use Refresh at the bottom to check agent quotas.";
+"WhatsNew.MenuControls.title" = "Refresh usage and quotas together";
+"WhatsNew.MenuControls.detail" = "Click Refresh at the bottom of the menu to update the subscription usage and agent quotas shown there.";
 "WhatsNew.SlimApp.title" = "Smaller app";
 "WhatsNew.SlimApp.detail" = "The app takes up less disk space. Live network speeds update only while the menu is open.";
 "WhatsNew.OriginalSession.title" = "Reply in the original session";

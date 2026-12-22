@@ -420,13 +420,13 @@ extension MihomoController.Delay {
 struct NodeLatency: View {
     let result: MihomoController.Delay
     let lang: AppLanguage
-    var compact = false
+    var compactFont: Font?
 
     var body: some View {
         Group {
             switch result {
             case .milliseconds(let ms):
-                if compact {
+                if compactFont != nil {
                     Text(verbatim: result.label(lang))
                         .foregroundStyle(ms > 300 ? AppPalette.amber : Color.secondary)
                 } else {
@@ -441,7 +441,7 @@ struct NodeLatency: View {
                 Text(verbatim: result.label(lang)).foregroundStyle(AppPalette.coral)
             }
         }
-        .font((compact ? Font.system(size: 11.5) : .callout).monospacedDigit())
+        .font(compactFont ?? .callout).monospacedDigit()
         .lineLimit(1).fixedSize()
     }
 }
@@ -458,7 +458,7 @@ extension NetworkProxy.UsagePhase {
     }
 }
 
-struct SubscriptionUsageButton: View {
+private struct SubscriptionUsageButton: View {
     @Environment(\.appLanguage) private var lang
     let proxy: NetworkProxy
     let profileID: UUID

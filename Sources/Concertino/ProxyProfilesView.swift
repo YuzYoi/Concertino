@@ -190,6 +190,7 @@ struct SubscriptionUsage: View {
     let quota: ProxyQuota
     var previous: Date?
     var compact = false
+    var valueFont: Font?
 
     private func bytes(_ value: Int64) -> String {
         value.formatted(.byteCount(style: .binary, spellsOutZero: false).locale(lang.locale))
@@ -218,7 +219,7 @@ struct SubscriptionUsage: View {
             if !compact { SubscriptionRing(quota: quota, previous: previous, diameter: 42) }
             VStack(alignment: .leading, spacing: 4) {
                 if let left {
-                    Text(verbatim: left).font(.body.weight(.medium))
+                    Text(verbatim: left).font(valueFont ?? .body.weight(.medium))
                 }
                 if !compact || left == nil {
                     if let detail { Text(verbatim: detail).foregroundStyle(.secondary) }
@@ -228,7 +229,7 @@ struct SubscriptionUsage: View {
             }
             .lineLimit(1).minimumScaleFactor(0.86)
         }
-        .font(.callout).monospacedDigit()
+        .font(valueFont ?? .callout).monospacedDigit()
         .help(tooltip)
         .accessibilityElement(children: .combine)
     }

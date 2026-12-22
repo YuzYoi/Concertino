@@ -1121,8 +1121,8 @@
 "WhatsNew.MarkdownLayout.detail" = "数式の上でも2本指でスクロールできます。表は折り返した文章に合わせて行の高さを調整します。";
 "WhatsNew.MenuNetwork.title" = "メニューバーのネットワーク";
 "WhatsNew.MenuNetwork.detail" = "上部でシステムプロキシと TUN を切り替え、下部でダウンロードとアップロードの速度を確認できます。";
-"WhatsNew.MenuControls.title" = "使用量と利用枠の更新";
-"WhatsNew.MenuControls.detail" = "残量の横のボタンで通信量を更新します。下部の「更新」ではエージェントの利用枠を確認できます。";
+"WhatsNew.MenuControls.title" = "通信量と利用枠をまとめて更新";
+"WhatsNew.MenuControls.detail" = "メニュー下部の「更新」をクリックすると、表示中のサブスクリプションの通信量とエージェントの利用枠をまとめて確認できます。";
 "WhatsNew.SlimApp.title" = "アプリを軽量化";
 "WhatsNew.SlimApp.detail" = "インストール後のディスク使用量を削減しました。通信速度はメニューを開いている間だけ更新します。";
 "WhatsNew.OriginalSession.title" = "元のセッションで続ける";

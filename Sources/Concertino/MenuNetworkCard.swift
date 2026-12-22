@@ -168,7 +168,7 @@ struct MenuAccessControl: View {
                     .foregroundStyle(status.system == .restore ? Color.orange : .secondary)
                     .accessibilityHidden(true)
                 Text(lang.text(label.title))
-                    .font(.system(size: 11.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.92)
+                    .lineLimit(1).minimumScaleFactor(0.92)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)
                     .accessibilityHidden(true)
@@ -193,7 +193,6 @@ private struct MenuTrafficRow: View {
             TransferSpeed(direction: .upload, value: rate?.upload)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .font(.system(size: 11.5, weight: .medium))
         .task(id: controller) {
             rate = nil
             guard let controller else { return }
@@ -212,6 +211,7 @@ private struct MenuTrafficRow: View {
 }
 
 struct MenuNetworkCard: View {
+    private static let rowFont = Font.system(size: 12, weight: .regular)
     let proxy: NetworkProxy
     let lang: AppLanguage
     var presentation: MenuPresentation? = nil
@@ -259,7 +259,7 @@ struct MenuNetworkCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .font(.system(size: 12.5)).lineLimit(1)
+        .font(Self.rowFont).lineLimit(1)
         .buttonStyle(TextActionStyle())
         .environment(\.appLanguage, lang)
         .padding(.horizontal, MenuQuotaGroup.inset)
@@ -313,11 +313,11 @@ struct MenuNetworkCard: View {
                 HStack(spacing: 0) {
                     label("Usage")
                     if let quota = profile.quota, quota.reported {
-                        SubscriptionUsage(quota: quota, previous: profile.quotaUpdated, compact: true)
+                        SubscriptionUsage(quota: quota, previous: profile.quotaUpdated, compact: true,
+                                          valueFont: Self.rowFont)
                     } else {
-                        Text(lang.text("No usage data")).font(.callout).foregroundStyle(.secondary)
+                        Text(lang.text("No usage data")).foregroundStyle(.secondary)
                     }
-                    SubscriptionUsageButton(proxy: proxy, profileID: profile.id).id(profile.id)
                     Spacer(minLength: 0)
                 }
                 .frame(height: MenuQuotaGroup.rowHeight)
@@ -396,7 +396,7 @@ struct MenuNetworkCard: View {
     }
 
     private func label(_ key: String) -> some View {
-        Text(lang.text(key)).font(.system(size: 12)).foregroundStyle(.secondary)
+        Text(lang.text(key)).foregroundStyle(.secondary)
             .frame(width: labelWidth, alignment: .leading)
     }
 
@@ -443,7 +443,7 @@ struct MenuNetworkCard: View {
                         Text(verbatim: "\(proxy.testCount - proxy.pendingTests.count)/\(proxy.testCount)").monospacedDigit()
                         Image(systemName: "xmark.circle")
                     }
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .foregroundStyle(.secondary)
                 }
                 .help(lang.text("Cancel")).accessibilityHint(lang.text("Cancel"))
             } else if let node = proxy.measuredNode(for: choice) {
@@ -452,7 +452,7 @@ struct MenuNetworkCard: View {
                     HStack(spacing: 4) {
                         if pending { ProgressView().controlSize(.mini) }
                         if let result = proxy.delays[node] {
-                            NodeLatency(result: result, lang: lang, compact: true)
+                            NodeLatency(result: result, lang: lang, compactFont: Self.rowFont)
                         } else if !pending {
                             Image(systemName: "waveform.path.ecg").foregroundStyle(.secondary)
                         }

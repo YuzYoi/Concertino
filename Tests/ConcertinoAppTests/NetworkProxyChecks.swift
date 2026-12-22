@@ -1325,6 +1325,14 @@ import Darwin
         try expect(proxy.disableBoth() == nil && !proxy.busy, "A stale request to turn off both paths must do nothing")
         var destinations: [NetworkTab] = []
         let menu = UsageMenu(store: store, network: proxy) { destinations.append(store.networkTab) }
+        let networkOnly = menu.makeMenu()
+        let networkKey = networkOnly.items.first { $0.keyEquivalent == "r" }
+        guard let networkRefresh = networkKey?.representedObject as? MenuRefresh else {
+            throw AppCheckFailure("Missing menu refresh action")
+        }
+        try expect(networkKey?.isEnabled == true && networkRefresh.agents.isEmpty &&
+                   networkRefresh.subscriptionID(in: store) == first.id && networkRefresh.canRefresh(in: store) &&
+                   proxy.refreshingUsage == nil, "A subscription alone allows manual refresh without fetching on open")
         var codex = Profile()
         codex.sessions = 1
         store.library.profiles[.codex] = codex
@@ -1332,7 +1340,18 @@ import Darwin
         let visible = popup.items.filter { !$0.isHidden }
         guard visible.count == 5, visible[1].isSeparatorItem, visible[3].isSeparatorItem,
               let card = visible[2].view as? NSHostingView<MenuNetworkCard>,
-              visible[4].view is NSHostingView<MenuFooter> else { throw AppCheckFailure("Missing in-menu controls") }
+              let footer = (visible[4].view as? NSHostingView<MenuFooter>)?.rootView else {
+            throw AppCheckFailure("Missing in-menu controls")
+        }
+        try expect(footer.refresh.agents == [.codex] && footer.refresh.subscriptionID(in: store) == first.id &&
+                   footer.refresh.canRefresh(in: store), "One footer refresh covers both visible sections")
+        let pending = proxy.refreshUsage(first.id, using: { _ in nil })
+        try expect(footer.refresh.isRefreshing(in: store) && !footer.refresh.canRefresh(in: store) &&
+                   !networkRefresh.canRefresh(in: store), "An in-flight balance check also guards the keyboard shortcut")
+        footer.refresh.perform(in: store)
+        try expect(!store.refreshingCodexQuota, "Repeated clicks must not restart part of the same refresh")
+        _ = try await pending?.value
+        try expect(footer.refresh.canRefresh(in: store), "Re-enable refresh even if no balance was reported")
         try expect(card.frame.width == 272 && card.frame.height == 161 && card.frame.height == card.rootView.height &&
                    card.rootView.presentation?.isOpen == false && visible[2].submenu == nil,
                    "Reserve a usage row for a subscription without observing traffic in a closed menu")
@@ -1413,6 +1432,10 @@ import Darwin
         store.workspace.showNetworkMenu = false
         let quotas = menu.makeMenu()
         let remaining = quotas.items.filter { !$0.isHidden }
+        let quotaRefresh = quotas.items.first { $0.keyEquivalent == "r" }?.representedObject as? MenuRefresh
+        try expect(quotaRefresh?.network == nil && quotaRefresh?.agents == [.codex] &&
+                   !networkRefresh.canRefresh(in: store) && footer.refresh.subscriptionID(in: store) == nil,
+                   "Hidden network usage must not be queried by either a new or an open menu")
         let compact = try UsageChecks.panel(menu, quotas)
         menu.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: compact))
         try expect(menu.panel == nil && remaining.count == 3 && remaining[2].view is NSHostingView<MenuFooter> &&

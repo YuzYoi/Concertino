@@ -216,6 +216,7 @@ struct DetailPageTabs<Mode: Hashable>: View {
 }
 
 struct SettingsModePicker<Mode: Hashable>: View {
+    @Environment(\.font) private var inheritedFont
     @Environment(\.controlSize) private var controlSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var direction
@@ -251,7 +252,7 @@ struct SettingsModePicker<Mode: Hashable>: View {
                             Image(systemName: symbol(mode)).font(.system(size: 14))
                         } else {
                             Text(name)
-                                .font((mini ? Font.system(size: 11.5) : .body).weight(selection == mode ? .medium : .regular))
+                                .font(mini ? inheritedFont : .body.weight(selection == mode ? .medium : .regular))
                                 .lineLimit(1).minimumScaleFactor(mini ? 0.8 : 1)
                                 .padding(.horizontal, mini ? 3 : 0)
                         }

@@ -1121,8 +1121,8 @@
 "WhatsNew.MarkdownLayout.detail" = "雙指滑過公式也能捲動對話。表格會隨文字換行調整列高，長段落不再重疊。";
 "WhatsNew.MenuNetwork.title" = "選單列網路";
 "WhatsNew.MenuNetwork.detail" = "在頂端切換系統代理和 TUN，下方可查看即時下載和上傳速度。";
-"WhatsNew.MenuControls.title" = "分別更新用量與額度";
-"WhatsNew.MenuControls.detail" = "按一下剩餘流量旁的圖示更新訂閱用量，按下方的「重新整理」查看代理程式的最新額度。";
+"WhatsNew.MenuControls.title" = "一併更新用量與額度";
+"WhatsNew.MenuControls.detail" = "按一下選單下方的「重新整理」，即可更新選單中顯示的訂閱用量和代理程式額度。";
 "WhatsNew.SlimApp.title" = "更輕巧的 App";
 "WhatsNew.SlimApp.detail" = "安裝後佔用的磁碟空間更少。選單列只在面板開啟時更新即時網速。";
 "WhatsNew.OriginalSession.title" = "在原對話繼續";

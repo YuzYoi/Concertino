@@ -181,13 +181,16 @@ final class UsageMenu: NSObject, NSWindowDelegate {
             menu.addItem(item)
         }
         if !agents.isEmpty { menu.addItem(.separator()) }
-        if let network, store.workspace.showNetworkMenu {
-            menu.addItem(networkItem(network))
+        let visibleNetwork = store.workspace.showNetworkMenu ? network : nil
+        if let visibleNetwork {
+            menu.addItem(networkItem(visibleNetwork))
             menu.addItem(.separator())
         }
         let footer = NSMenuItem(title: lang.text("Open"), action: #selector(openWindow), keyEquivalent: "1")
         footer.target = self
-        let controls = MenuFooter(store: store, agents: agents,
+        let targets = MenuRefresh(agents: agents, network: visibleNetwork)
+        let shortcut = NSMenuItem(title: lang.text("Refresh"), action: #selector(refresh(_:)), keyEquivalent: "r")
+        let controls = MenuFooter(store: store, refresh: targets, refreshShortcut: shortcut,
                                   openWindow: { [weak self] in self?.openWindow() },
                                   quit: { [weak self] in self?.quitApplication() })
         let view = NSHostingView(rootView: controls)
@@ -197,12 +200,12 @@ final class UsageMenu: NSObject, NSWindowDelegate {
         footer.view = view
         menu.addItem(footer)
         // The panel forwards keyboard shortcuts to these hidden menu items.
-        let shortcut = menu.addItem(withTitle: lang.text("Refresh"), action: #selector(refresh(_:)), keyEquivalent: "r")
         shortcut.target = self
-        shortcut.representedObject = agents
+        shortcut.representedObject = targets
         shortcut.isHidden = true
         shortcut.allowsKeyEquivalentWhenHidden = true
-        shortcut.isEnabled = !agents.isEmpty
+        shortcut.isEnabled = targets.canRefresh(in: store)
+        menu.addItem(shortcut)
         let quitKey = menu.addItem(withTitle: lang.text("Quit"), action: #selector(quitApplication), keyEquivalent: "q")
         quitKey.target = self
         quitKey.isHidden = true
@@ -240,7 +243,7 @@ final class UsageMenu: NSObject, NSWindowDelegate {
     @objc private func openSettings() { perform(.settings) }
     @objc private func quitApplication() { perform(.quit) }
     @objc private func refresh(_ item: NSMenuItem) {
-        if let agents = item.representedObject as? [Agent] { store.refreshMenuQuotas(agents) }
+        (item.representedObject as? MenuRefresh)?.perform(in: store)
     }
 }
 
@@ -360,9 +363,45 @@ final class UsageMenuContent: NSView {
     }
 }
 
+/// Both the footer and ⌘R refresh only the sections present in this menu.
+/// Resolve the current subscription at click time, since the profile can change in place.
+@MainActor struct MenuRefresh {
+    let agents: [Agent]
+    let network: NetworkProxy?
+
+    func subscriptionID(in store: AppStore) -> UUID? {
+        guard store.workspace.showNetworkMenu, let profile = network?.current,
+              profile.subscription != nil else { return nil }
+        return profile.id
+    }
+
+    func hasTargets(in store: AppStore) -> Bool {
+        !agents.isEmpty || subscriptionID(in: store) != nil
+    }
+
+    func isRefreshing(in store: AppStore) -> Bool {
+        (agents.contains(.codex) && store.refreshingCodexQuota) ||
+        (agents.contains(.antigravity) && store.refreshingGeminiQuota) ||
+        (subscriptionID(in: store) != nil && network?.refreshingUsage != nil)
+    }
+
+    func canRefresh(in store: AppStore) -> Bool {
+        guard !isRefreshing(in: store) else { return false }
+        if subscriptionID(in: store) != nil { return network?.locked == false }
+        return !agents.isEmpty
+    }
+
+    func perform(in store: AppStore) {
+        guard canRefresh(in: store) else { return }
+        if !agents.isEmpty { store.refreshMenuQuotas(agents) }
+        if let id = subscriptionID(in: store) { network?.refreshUsage(id) }
+    }
+}
+
 struct MenuFooter: View {
     @ObservedObject var store: AppStore
-    let agents: [Agent]
+    let refresh: MenuRefresh
+    weak var refreshShortcut: NSMenuItem?
     let openWindow: () -> Void
     let quit: () -> Void
 
@@ -398,17 +437,17 @@ struct MenuFooter: View {
     }
 
     private var refreshButton: some View {
-        let refreshing = (agents.contains(.codex) && store.refreshingCodexQuota) ||
-            (agents.contains(.antigravity) && store.refreshingGeminiQuota)
-        return command("Refresh", shortcut: "⌘R", action: { store.refreshMenuQuotas(agents) }) {
-            if refreshing {
+        let enabled = refresh.canRefresh(in: store)
+        return command("Refresh", shortcut: "⌘R", action: { refresh.perform(in: store) }) {
+            if refresh.isRefreshing(in: store) {
                 ProgressView().controlSize(.small)
             } else {
                 RefreshGlyph(placement: .menu)
             }
         }
-        .disabled(agents.isEmpty || refreshing)
-        .opacity(agents.isEmpty ? 0.45 : 1)
+        .disabled(!enabled)
+        .onChange(of: enabled) { _, value in refreshShortcut?.isEnabled = value }
+        .opacity(refresh.hasTargets(in: store) ? 1 : 0.45)
     }
 }
 

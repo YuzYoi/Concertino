@@ -339,7 +339,7 @@ enum UsageChecks {
         }
         for lang in AppLanguage.allCases {
             store.language = lang
-            let footer = MenuFooter(store: store, agents: [.codex, .antigravity],
+            let footer = MenuFooter(store: store, refresh: MenuRefresh(agents: [.codex, .antigravity], network: nil),
                                     openWindow: {}, quit: {})
             let size = NSHostingView(rootView: footer).fittingSize
             try expect(size.height == footer.height && size.width <= MenuQuotaGroup.width &&
