@@ -1113,6 +1113,18 @@
 "Concertino will download and verify the update before restarting." = "Concertino 會下載並驗證新版本，然後重新啟動。";
 "Install the latest release in Applications." = "請將最新版安裝到「應用程式」。";
 
+"WhatsNew.ReplyOptions.title" = "選擇回覆方式";
+"WhatsNew.ReplyOptions.detail" = "在原對話中選擇模型、推理強度和模式。可選項目取決於原用戶端。";
+"WhatsNew.LatestFirst.title" = "直接查看最新訊息";
+"WhatsNew.LatestFirst.detail" = "首次開啟對話時從最新訊息開始。回看記錄時保留閱讀位置，搜尋結果仍可直達原文。";
+"WhatsNew.MarkdownLayout.title" = "順暢閱讀圖文";
+"WhatsNew.MarkdownLayout.detail" = "雙指滑過公式也能捲動對話。表格會隨文字換行調整列高，長段落不再重疊。";
+"WhatsNew.MenuNetwork.title" = "選單列網路";
+"WhatsNew.MenuNetwork.detail" = "在頂端切換系統代理和 TUN，下方可查看即時下載和上傳速度。";
+"WhatsNew.MenuControls.title" = "分別更新用量與額度";
+"WhatsNew.MenuControls.detail" = "按一下剩餘流量旁的圖示更新訂閱用量，按下方的「重新整理」查看代理程式的最新額度。";
+"WhatsNew.SlimApp.title" = "更輕巧的 App";
+"WhatsNew.SlimApp.detail" = "安裝後佔用的磁碟空間更少。選單列只在面板開啟時更新即時網速。";
 "WhatsNew.OriginalSession.title" = "在原對話繼續";
 "WhatsNew.OriginalSession.detail" = "在支援續聊的對話底部輸入訊息，直接傳回原用戶端的同一段對話。";
 "WhatsNew.SendHandoff.title" = "直接傳送交接任務";

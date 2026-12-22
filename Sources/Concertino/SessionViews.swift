@@ -343,13 +343,27 @@ final class SessionReading {
             return
         }
         // New replies can push the message we were reading out of the default suffix.
-        if index < messages.count - SessionTranscriptState.previewCount { expanded = true }
+        if index < SessionTranscriptState.previewStart(messages) { expanded = true }
     }
 }
 
 @MainActor
 struct SessionTranscriptState {
-    static let previewCount = 20
+    nonisolated static let previewCount = 20
+
+    // Keep the newest exchange together, even if the reply alone exceeds
+    // the budget. Long Markdown transcripts should not all be typeset at open.
+    nonisolated static func previewStart(_ messages: [Message]) -> Int {
+        var remaining = 8 * 1024
+        var start = messages.endIndex
+        for message in messages.suffix(previewCount).reversed() {
+            let bytes = message.text.utf8.count
+            if bytes > remaining, messages.endIndex - start >= 2 { break }
+            remaining -= bytes
+            start -= 1
+        }
+        return start
+    }
     let reading: SessionReading
 
     // These belong to the mounted reader, never to the cached transcript.
@@ -404,7 +418,7 @@ struct SessionTranscriptState {
     // the cached bookmark can still expand the latest preview if necessary.
     private var firstRow: Int?
     var earlierCount: Int {
-        firstRow ?? (reading.expanded ? 0 : max(0, (entry?.messages.count ?? 0) - Self.previewCount))
+        firstRow ?? (reading.expanded ? 0 : entry.map { Self.previewStart($0.messages) } ?? 0)
     }
 
     mutating func showEarlier() {
@@ -448,7 +462,7 @@ struct SessionTranscriptState {
         }
         reading.reconcile(messages)
         if realign || firstRow == nil {
-            firstRow = reading.expanded ? 0 : max(0, messages.count - Self.previewCount)
+            firstRow = reading.expanded ? 0 : Self.previewStart(messages)
         }
         // Repinning changes the scroll view's identity and clears native text selection.
         if realign, let anchor = reading.anchor {
@@ -705,7 +719,13 @@ struct SessionDetail: View {
             ForEach(messages[(index + 1)..<end]) { trackedBubble($0) }
             lazyRows(messages[end...])
         } else {
-            lazyRows(messages)
+            // Give the first screen real row heights. Estimates for the last
+            // reply can otherwise cancel the first upward trackpad gesture.
+            let start = max(messages.startIndex, transcript.entry.map {
+                SessionTranscriptState.previewStart($0.messages)
+            } ?? messages.startIndex)
+            lazyRows(messages[..<start])
+            ForEach(messages[start...]) { trackedBubble($0) }
         }
     }
 
@@ -754,8 +774,8 @@ struct SessionDetail: View {
                 .frame(maxWidth: 840, alignment: .leading)
                 .padding(.horizontal, DetailLayout.pageInset).padding(.top, 15).padding(.bottom, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            // Only remount the scroll view when revealing a distant bookmark.
-            conversation.id(transcript.pinnedID)
+            // A loading indicator must not consume the initial scroll anchor.
+            conversation.id(transcript.entry != nil).id(transcript.pinnedID)
             if session.replyDirectory(in: memoryPath) != nil {
                 SessionComposer(outbox: store.conversationOutbox, session: session, project: memoryPath,
                                 readable: transcript.entry != nil && transcript.readError == nil,
@@ -781,8 +801,10 @@ struct SessionDetail: View {
                 let visit = store.pendingMessage.flatMap { $0.address.sessionID == session.id ? $0 : nil }
                 let cached = transcript.readError == nil ? transcript.entry?.snapshot : nil
                 let renderer = documents
-                let (result, messageID, appended) = try await Task.detached(priority: .userInitiated) {
+                let load = Task.detached(priority: .userInitiated) {
+                    try Task.checkCancellation()
                     let result = try TranscriptSnapshot.load(session, cached: cached)
+                    try Task.checkCancellation()
                     let jump = visit?.address.messageID(in: result.messages, sessionID: session.id)
                         ?? (target?.sessionID == session.id ? target?.messageID(in: result.messages) : nil)
                     let appended = result.sourceFile == cached?.sourceFile &&
@@ -792,11 +814,18 @@ struct SessionDetail: View {
                     if let jump, let target = result.messages.first(where: { $0.id == jump }) {
                         _ = renderer.document(target.text, assistant: !target.isUser)
                     }
-                    if cached == nil || appended || cached?.messages.count != result.messages.count {
-                        for message in result.messages.suffix(12) { _ = renderer.document(message.text, assistant: !message.isUser) }
+                    if jump == nil && (cached == nil || appended || cached?.messages.count != result.messages.count) {
+                        let start = SessionTranscriptState.previewStart(result.messages)
+                        for message in result.messages[start...].reversed() {
+                            try Task.checkCancellation()
+                            _ = renderer.document(message.text, assistant: !message.isUser)
+                        }
                     }
                     return (result, jump, appended)
-                }.value
+                }
+                let (result, messageID, appended) = try await withTaskCancellationHandler {
+                    try await load.value
+                } onCancel: { load.cancel() }
                 guard !Task.isCancelled, store.sourceGeneration == generation, store.messageVisitID == visitID,
                       store.sessionsByID[session.id]?.sourceFile == session.sourceFile else { return }
                 if target?.sessionID == session.id, store.pendingInsightReply?.id == target?.id {

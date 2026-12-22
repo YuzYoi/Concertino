@@ -20,11 +20,15 @@ struct TranscriptViewport<Content: View>: View {
                     .frame(width: settledWidth ?? width, alignment: .leading)
                     .padding(.horizontal, DetailLayout.pageInset).padding(.vertical, 14)
                     .frame(width: max(1, frame.size.width), alignment: .topLeading)
+                    .frame(minHeight: frame.size.height, alignment: .topLeading)
                     .background {
                         TranscriptEnd(following: $following, revision: revision, position: position)
                             .allowsHitTesting(false).accessibilityHidden(true)
                     }
             }
+            // Give SwiftUI the starting edge before it realizes the lazy rows.
+            // A bookmark or a search jump owns its own initial position.
+            .modifier(InitialTranscriptAnchor(atEnd: following))
             .frame(width: frame.size.width, height: frame.size.height)
             .clipped()
             .onAppear { if width > 1 { settledWidth = width } }
@@ -37,6 +41,18 @@ struct TranscriptViewport<Content: View>: View {
                 if settledWidth != nil { willReflow() }
                 settledWidth = width
             }
+        }
+    }
+}
+
+private struct InitialTranscriptAnchor: ViewModifier {
+    let atEnd: Bool
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.defaultScrollAnchor(atEnd ? .bottom : nil, for: .initialOffset)
+        } else {
+            content.defaultScrollAnchor(atEnd ? .bottom : nil)
         }
     }
 }

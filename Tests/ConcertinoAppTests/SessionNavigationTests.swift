@@ -299,6 +299,23 @@ import SwiftUI
         let earlier = initial.count - SessionTranscriptState.previewCount
         try expect(state.earlierCount == earlier, "The first read should show the normal preview")
 
+        var heavy = SessionTranscriptState(sessionID: UUID().uuidString)
+        let exchange = [
+            Message(id: 130, isUser: true, text: "What changed?"),
+            Message(id: 131, isUser: false, text: String(repeating: "長", count: 4_096))
+        ]
+        let history = initial + exchange
+        heavy.didRead(history)
+        try expect(heavy.earlierCount == initial.count && heavy.pinnedID == nil,
+                   "A large answer opens at the latest exchange without laying out its entire history")
+        heavy.showEarlier()
+        try expect(heavy.earlierCount == 0 && heavy.restoring?.messageID == exchange[0].id,
+                   "Showing older messages keeps the start of the previous page visible")
+        var linked = SessionTranscriptState(sessionID: UUID().uuidString)
+        linked.didRead(history, jumpTo: initial[2].id)
+        try expect(linked.earlierCount == 0 && linked.pinnedID == initial[2].id,
+                   "A search match takes precedence over the latest exchange")
+
         for (count, row) in [(41, 23), (43, 30), (70, 33)] {
             let bookmark = SessionReading.Anchor(messageID: messages[row].id, fraction: 0.42)
             state.reading.anchor = bookmark

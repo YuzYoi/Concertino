@@ -1113,6 +1113,18 @@
 "Concertino will download and verify the update before restarting." = "アップデートをダウンロードして検証したあと、Concertino を再起動します。";
 "Install the latest release in Applications." = "最新版を「アプリケーション」にインストールしてください。";
 
+"WhatsNew.ReplyOptions.title" = "返信の設定";
+"WhatsNew.ReplyOptions.detail" = "元のクライアントが対応しているモデル、推論の強度、モードを会話ごとに選べます。";
+"WhatsNew.LatestFirst.title" = "最新のメッセージから表示";
+"WhatsNew.LatestFirst.detail" = "初めて開く会話では最新のメッセージを表示します。読みかけの位置や検索結果にも直接戻れます。";
+"WhatsNew.MarkdownLayout.title" = "数式や表も読みやすく";
+"WhatsNew.MarkdownLayout.detail" = "数式の上でも2本指でスクロールできます。表は折り返した文章に合わせて行の高さを調整します。";
+"WhatsNew.MenuNetwork.title" = "メニューバーのネットワーク";
+"WhatsNew.MenuNetwork.detail" = "上部でシステムプロキシと TUN を切り替え、下部でダウンロードとアップロードの速度を確認できます。";
+"WhatsNew.MenuControls.title" = "使用量と利用枠の更新";
+"WhatsNew.MenuControls.detail" = "残量の横のボタンで通信量を更新します。下部の「更新」ではエージェントの利用枠を確認できます。";
+"WhatsNew.SlimApp.title" = "アプリを軽量化";
+"WhatsNew.SlimApp.detail" = "インストール後のディスク使用量を削減しました。通信速度はメニューを開いている間だけ更新します。";
 "WhatsNew.OriginalSession.title" = "元のセッションで続ける";
 "WhatsNew.OriginalSession.detail" = "対応する会話の下部から、元のクライアントの同じセッションにメッセージを送れます。";
 "WhatsNew.SendHandoff.title" = "作業を引き継ぐ";

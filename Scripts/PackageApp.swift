@@ -134,7 +134,14 @@ import Security
         for folder in try fm.contentsOfDirectory(at: localization, includingPropertiesForKeys: nil) where folder.pathExtension == "lproj" {
             try fm.copyItem(at: folder, to: resources.appendingPathComponent(folder.lastPathComponent))
         }
-        try fm.copyItem(at: URL(fileURLWithPath: args[1]), to: bundle.appendingPathComponent("Contents/MacOS/Concertino"))
+        // Keep SwiftPM's original executable for symbolication. Only the
+        // packaged copy drops debug and local symbols, before code signing.
+        let strip = Process()
+        strip.executableURL = URL(fileURLWithPath: "/usr/bin/strip")
+        strip.arguments = ["-S", "-x", "-o", bundle.appendingPathComponent("Contents/MacOS/Concertino").path, args[1]]
+        try strip.run()
+        strip.waitUntilExit()
+        guard strip.terminationStatus == 0 else { throw CocoaError(.fileReadCorruptFile) }
         try fm.copyItem(at: URL(fileURLWithPath: args[2]), to: bundle.appendingPathComponent("Contents/Info.plist"))
         guard let mark = ScoreMark(fontURL: resources.appendingPathComponent("Marks/Bravura/Bravura.otf")) else {
             throw CocoaError(.fileReadCorruptFile)

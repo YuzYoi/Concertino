@@ -16,7 +16,7 @@ if [[ -n "$(find "$app/Contents" \( -iname mihomo -o -iname 'mihomo-darwin-*' -o
 fi
 if [[ ${CONCERTINO_PRIVATE:-true} == true ]]; then
     test "$(plutil -extract CFBundleShortVersionString raw "$info")" = 0.2.0
-    test "$(plutil -extract ConcertinoPrerelease raw "$info")" = alpha.1
+    test "$(plutil -extract ConcertinoPrerelease raw "$info")" = alpha.2
     test "$(plutil -extract ConcertinoPublicUpdates raw "$info")" = false
 fi
 

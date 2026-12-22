@@ -1113,6 +1113,18 @@
 "Concertino will download and verify the update before restarting." = "Concertino will download and verify the update before restarting.";
 "Install the latest release in Applications." = "Install the latest release in Applications.";
 
+"WhatsNew.ReplyOptions.title" = "Reply options";
+"WhatsNew.ReplyOptions.detail" = "Choose a model, reasoning effort or mode when the original client supports it.";
+"WhatsNew.LatestFirst.title" = "Open at the latest message";
+"WhatsNew.LatestFirst.detail" = "New conversations open at the bottom. Return to a previous reading position or jump straight to a search result.";
+"WhatsNew.MarkdownLayout.title" = "Scroll through rich messages";
+"WhatsNew.MarkdownLayout.detail" = "Scroll over formulas with two fingers. Table rows grow to fit wrapped text.";
+"WhatsNew.MenuNetwork.title" = "Network in the menu bar";
+"WhatsNew.MenuNetwork.detail" = "Switch proxy modes at the top and see live download and upload speeds below.";
+"WhatsNew.MenuControls.title" = "Two refresh controls";
+"WhatsNew.MenuControls.detail" = "Refresh subscription usage beside the balance. Use Refresh at the bottom to check agent quotas.";
+"WhatsNew.SlimApp.title" = "Smaller app";
+"WhatsNew.SlimApp.detail" = "The app takes up less disk space. Live network speeds update only while the menu is open.";
 "WhatsNew.OriginalSession.title" = "Reply in the original session";
 "WhatsNew.OriginalSession.detail" = "Write at the bottom of a supported conversation. Concertino sends your message to the same session in the original client.";
 "WhatsNew.SendHandoff.title" = "Send a handoff";
