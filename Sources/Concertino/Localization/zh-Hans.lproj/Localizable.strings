@@ -97,7 +97,7 @@
 "Search this list" = "搜索当前列表";
 "No matching sessions" = "没有匹配的会话";
 "Hidden by filters" = "筛选后无结果";
-"%@ shown of %@ total, including archived sessions and subagents" = "显示 %@ 条，共 %@ 条（含归档及子会话）";
+"%@ shown of %@ total, including archived sessions and subagents" = "已显示 %@ 个会话，共 %@ 个（含归档会话和子智能体）";
 "Sessions hidden by filters" = "会话已被当前筛选条件隐藏";
 "Show all sessions" = "显示全部会话";
 "No projects yet" = "暂无项目";
@@ -431,6 +431,10 @@
 "Sidebar" = "侧边栏";
 "Not detected" = "未检测到";
 "Detected" = "已检测到";
+"Last 60 seconds" = "最近 60 秒";
+"Mihomo traffic" = "Mihomo 实时流量";
+"Since Mihomo started" = "启动后累计";
+"Totals reset when Mihomo restarts or its counters are cleared." = "重启 Mihomo 或清空流量统计后，下载量和上传量会重新累计。";
 "App traffic" = "应用流量";
 "Automatic" = "自动";
 "System only" = "仅系统";
@@ -1014,7 +1018,7 @@
 "The original message changed or is no longer available." = "原消息已更改或无法读取。";
 "Author" = "发言者";
 "You" = "你";
-"Assistant" = "助手";
+"Assistant" = "智能体";
 "All authors" = "所有发言者";
 "Date" = "日期";
 "All time" = "全部时间";
@@ -1023,6 +1027,16 @@
 "Use up to 256 characters." = "最多输入 256 个字符。";
 "%@ matches · %@ sessions searched" = "找到 %@ 条消息 · 已搜索 %@ 个会话";
 "%@ could not be read" = "%@ 个会话无法读取";
+"Image %@" = "图片 %@";
+"View image" = "查看图片";
+"Previous image" = "上一张";
+"Next image" = "下一张";
+"Image unavailable" = "图片不可用";
+"Zoom in" = "放大";
+"Fit to window" = "适应窗口";
+"Drag to resize. Double-click to reset." = "拖动调整宽度，双击恢复默认。";
+"Session list width" = "会话列表宽度";
+"Reset width" = "恢复默认宽度";
 "Copy message" = "复制消息";
 "Copied" = "已复制";
 "Could not load linked commits." = "无法读取关联的提交。";
@@ -1053,22 +1067,17 @@
 "Use a fresh conversation for an independent read-only review." = "在新会话中独立复核，仅查看内容，不做修改。";
 "Refresh quotas before switching." = "请刷新额度后再切换。";
 "The current assistant has no quota left." = "当前智能体的额度已用完。";
-"The most recent handoff to this assistant failed." = "上次与此智能体的交接失败。";
-"The other assistant has more room in the same quota window." = "在同一统计周期内，另一个智能体的剩余额度更多。";
+"The last handoff ended without a reply." = "上次交接已结束，未收到回复。";
+"The most recent handoff to this assistant failed." = "此会话上次发起的交接失败。";
+"The other assistant has more room in the same quota window." = "同一周期内，另一个智能体的剩余额度更多。";
 "A linked assistant has context and a recent successful handoff." = "关联会话保留了任务背景，最近一次交接也已完成。";
 "Keep the context of the current conversation." = "在当前会话中继续，保留已有上下文。";
 "Task" = "任务";
-"Hold off" = "暂缓交接";
+"Hold off" = "暂时无法交接";
 "Lowest fresh quota remaining. A dash means unknown." = "显示各周期中最低的剩余额度。横线表示暂无最新数据。";
-"Last used for this task in the project · %@" = "本项目同类任务上次使用的模型 · %@";
+"Last used for this task in the project · %@" = "项目中同类任务上次使用的模型 · %@";
 "Describe the task" = "输入任务说明";
-"Draft preview" = "草稿预览";
-"Paste this into the original conversation to confirm." = "将草稿粘贴到原会话，确认后发送。";
-"Copy draft" = "复制草稿";
 "Continue in this conversation." = "请在当前会话继续。";
-"Ask %@ for an independent read-only review in a new chat. Report evidence and limitations." = "请让 %@ 在新会话中进行独立复核（只读），说明证据和局限。";
-"Continue with %@ in the linked conversation %@." = "请让 %@ 在关联会话 %@ 中继续。";
-"Ask %@ to take over in a new conversation." = "请让 %@ 在新会话中接手。";
 
 "Question" = "提问";
 "Reply" = "回复";
@@ -1091,6 +1100,28 @@
 "Concertino will download and verify the update before restarting." = "Concertino 将下载并验证新版，然后重启。";
 "Install the latest release in Applications." = "请将最新版安装到「应用程序」。";
 
+"WhatsNew.SessionPanes.title" = "会话分栏";
+"WhatsNew.SessionPanes.detail" = "拖动会话列表和对话之间的分界线，给想看的内容多留些空间。宽度会自动记住，双击分界线可恢复默认。";
+"WhatsNew.TrafficChart.title" = "网速和累计流量";
+"WhatsNew.TrafficChart.detail" = "在「网络」的「代理」页查看最近 60 秒的网速和 Mihomo 启动以来的下载量、上传量。将指针移到曲线上可查看当时的网速。";
+"WhatsNew.IndependentRefresh.title" = "额度独立刷新";
+"WhatsNew.IndependentRefresh.detail" = "智能体额度更新后会立即显示在菜单栏中。如果订阅用量超过 5 秒还没返回，菜单会保留上次的读数。";
+"WhatsNew.ReadingResize.title" = "对话阅读位置";
+"WhatsNew.ReadingResize.detail" = "调整窗口宽度时，保留正在读的段落。连续打开同一会话里的搜索结果时，修复了偶尔出现的空白和错位。";
+"WhatsNew.MessageAttachments.title" = "对话中的图片和引用";
+"WhatsNew.MessageAttachments.detail" = "Codex 会话里的图片可以点开放大。搜索和复制消息时，不再夹杂剪贴板临时路径和回复末尾的记忆引用。";
+"WhatsNew.CodexSpeed.title" = "Codex 回复速度";
+"WhatsNew.CodexSpeed.detail" = "在回复设置中选择模型支持的速度。切换速度只影响下一条消息。";
+"WhatsNew.EffortAccent.title" = "推理强度配色";
+"WhatsNew.EffortAccent.detail" = "回复框中的推理强度跟随当前智能体的颜色。你可以在设置中分别调整 Codex 和 Antigravity 的配色。";
+"WhatsNew.AgentTasks.title" = "Antigravity 子任务";
+"WhatsNew.AgentTasks.detail" = "在原会话中查看子任务的名称和类型，点击即可查看任务内容。";
+"WhatsNew.DesktopStatus.title" = "Antigravity 连接状态";
+"WhatsNew.DesktopStatus.detail" = "回复设置会区分项目尚未连接、桌面应用离线和会话信息已变化。";
+"WhatsNew.HandoffsOverview.title" = "任务交接";
+"WhatsNew.HandoffsOverview.detail" = "总览中可以直接查看连接状态和最近的交接结果。交接建议会区分「未收到回复」和「交接失败」，也不会把其他会话的失败算到当前会话里。";
+"WhatsNew.NotesRemoved.title" = "移除项目笔记";
+"WhatsNew.NotesRemoved.detail" = "移除了笔记编辑器和交接中的笔记选项，解决取消编辑时的闪退。已保存的笔记仍留在本机。";
 "WhatsNew.ReplyPicker.title" = "回复设置";
 "WhatsNew.ReplyPicker.detail" = "点击发送按钮旁的模型名称，即可选择模型、推理强度和模式。";
 "WhatsNew.SessionDefaults.title" = "沿用会话设置";
@@ -1143,11 +1174,9 @@
 "Jump to latest" = "回到最新消息";
 "Open the original client to continue this session." = "请返回原应用继续对话。";
 "Parent session" = "父会话";
-"Preview unavailable. Open the source code to view this block." = "预览不可用，可以查看源码。";
 "Reply in %@" = "在 %@ 原会话中回复";
 "Reply received" = "已收到回复";
 "Retry the same request" = "重新发送";
-"Run embedded scripts" = "运行内嵌脚本";
 "Send the preview and link the two sessions." = "发送草稿并关联两个会话。";
 "Send to %@" = "发送给 %@";
 "Send to this session" = "发送到当前会话";
@@ -1167,7 +1196,7 @@
 
 "Source session · %@" = "来源会话 · %@";
 "Message preview" = "发送预览";
-"Figure unavailable on this Mac." = "这台 Mac 上找不到这张图。";
+"Figure unavailable on this Mac." = "这台 Mac 上找不到该图片。";
 "Enable interaction" = "开启交互";
 "Preview unavailable." = "暂时无法预览。";
 
@@ -1178,9 +1207,9 @@
 "Research" = "调研";
 "Monitoring" = "监测";
 "Verification" = "验证";
-"From the parent session" = "来自父会话";
+"From the parent session" = "父会话分配的任务";
 "Last reply" = "上次回复";
-"Connect this project to reply in Antigravity." = "连接此项目后即可在 Antigravity 中续聊。";
+"Connect this project to reply in Antigravity." = "回复前，请先将这个项目连接到 Antigravity。";
 "Open the original project in Antigravity to continue." = "请在 Antigravity 中打开原项目后再试。";
 "Antigravity is offline for this project." = "此项目与 Antigravity 的连接已断开。";
 "Update the Antigravity connection to change models." = "更新 Antigravity 连接后即可切换模型。";
@@ -1191,8 +1220,7 @@
 "Reasoning effort" = "推理强度";
 "Choose a model first" = "请先选择模型";
 "Use session settings" = "沿用会话设置";
-"No other options for this session." = "此会话没有其他可选项。";
-"Couldn’t load models from the original client." = "无法从原客户端获取模型列表。";
+"Couldn’t load models from the original client." = "无法从原应用获取模型列表。";
 "Default" = "默认";
 "Plan" = "计划";
 "Minimal" = "最低";

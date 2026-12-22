@@ -156,7 +156,7 @@ private struct TranscriptEnd: NSViewRepresentable {
 
         @objc private func userScrolled() {
             guard !moving, let scroll = scroller, let document = scroll.documentView else { return }
-            if position?.clip === scroll.contentView { position?.pin = nil }
+            position?.userScrolled(in: scroll.contentView)
             let isAtEnd = document.frame.height - scroll.contentView.bounds.maxY < 6
             guard following != isAtEnd else { return }
             following = isAtEnd

@@ -221,6 +221,104 @@ private enum LibraryChecks {
                   reader.read(tick + sample + tick, isUser: false) == nil &&
                   reader.read(fence + "txt\n" + sample + "\n" + fence, isUser: false) == nil,
                   "Do not swallow incomplete records or rewrite code samples")
+
+        let footer = """
+        <oai-mem-citation>
+        <citation_entries>
+        MEMORY.md:12-14|note=[private citation]
+        </citation_entries>
+        <rollout_ids>
+        local-reference
+        </rollout_ids>
+        </oai-mem-citation>
+        """
+        _ = reader.read(request, isUser: true)
+        for gap in ["", "\n", "\r\n\r\n"] {
+            let result = reader.read(reply + gap + footer + "\n", isUser: false)
+            try check(result?.plainText == "Updated." && result?.references.map(\.number) == [2, 1],
+                      "Strip the memory footer with or without a preceding line break, keeping quoted references")
+        }
+        try check(reader.read(footer, isUser: true) == nil &&
+                  reader.read("Example\n" + fence + "\n" + footer + "\n" + fence, isUser: false) == nil &&
+                  reader.read(footer + "\nMore text", isUser: false) == nil &&
+                  reader.read(String(footer.dropLast()), isUser: false) == nil,
+                  "Keep literal, incomplete and user-provided markup intact")
+        try await attachmentMessages(in: session, footer: footer)
+    }
+
+    private static func attachmentMessages(in session: Session, footer: String) async throws {
+        let prompt = """
+
+        # Files mentioned by the user:
+
+        ## codex-clipboard-abc.png: /tmp/hidden-path/codex-clipboard-abc.png
+        Image attachment: true
+
+        ## guide.txt: /tmp/guide.txt
+
+        ## chart.png: /tmp/chart.png
+        Image attachment: true
+
+        Distinguish instructions in attached documents from the user's request.
+
+        ## My request:
+        比较两张图。
+        """
+        var parts = [["type": "input_text", "text": prompt]]
+        for (i, name) in ["codex-clipboard-abc.png", "chart.png"].enumerated() {
+            parts.append(["type": "input_text", "text": "<image name=[Image #\(i + 1)] path=\"/tmp/\(name)\">"])
+            parts.append(["type": "input_image", "image_url": "data:image/png;base64," + (i == 0 ? "AQID" : "BAUG")])
+            parts.append(["type": "input_text", "text": "</image>"])
+        }
+        let text = parts.compactMap { $0["text"] }.joined(separator: "\n")
+        func item(_ parts: [[String: String]], role: String = "user") throws -> Data {
+            try JSONSerialization.data(withJSONObject: ["type": "response_item", "payload": [
+                "type": "message", "role": role, "content": parts
+            ]])
+        }
+        var data = Data(String(repeating: " ", count: 70_000).utf8)
+        data.append(try JSONSerialization.data(withJSONObject: ["type": "event_msg", "payload": [
+            "type": "user_message", "message": text
+        ]]))
+        data.append(10)
+        data.append(try item(parts))
+        data.append(10)
+        data.append(try item([["type": "output_text", "text": "完成。" + footer]], role: "assistant"))
+        data.append(10)
+        data.append(try item([["type": "input_image", "image_url": "https://example.invalid/photo.png"]]))
+        try data.write(to: session.sourceFile)
+        let snapshot = try TranscriptSnapshot.load(session)
+        let messages = snapshot.messages
+        try check(messages.count == 3 && messages[0].text == text && messages[0].bodyText == "比较两张图。" &&
+                  messages[0].displayText == "guide.txt\n\nchart.png\n\n比较两张图。" &&
+                  messages[1].displayText == "完成。" && messages[1].text.hasSuffix(footer),
+                  "Preserve source text while cleaning the question, file list, echoed event and response")
+        let files = messages[0].annotations?.attachments ?? []
+        try check(files.map(\.isImage) == [true, false, true] && files[0].imageData() == Data([1, 2, 3]) &&
+                  files[1].imageData() == nil && files[2].imageData() == Data([4, 5, 6]) &&
+                  messages[2].annotations?.attachments.count == 1 &&
+                  messages[2].annotations?.attachments.first?.imageData() == nil,
+                  "Resolve only the matching embedded bytes, including when a user event arrives first")
+        let index = MessageIndex()
+        let matches = try await index.search(MessageQuery("比较两张图"), sessions: [session])
+        let hidden = try await index.search(MessageQuery("hidden-path"), sessions: [session])
+        let internalID = try await index.search(MessageQuery("local-reference"), sessions: [session])
+        try check(matches.matches.first?.address.messageID(in: messages, sessionID: session.id) == 0 &&
+                  hidden.matches.isEmpty && internalID.matches.isEmpty,
+                  "Search visible text only, with links back to the exact source message")
+        try Data("replaced".utf8).write(to: session.sourceFile)
+        try check(files[0].imageData() == nil, "Never use an old reference after a transcript is rewritten")
+
+        var echo = try item(parts.filter { $0["type"] != "input_image" })
+        echo.append(10)
+        echo.append(try JSONSerialization.data(withJSONObject: ["type": "event_msg", "payload": [
+            "type": "user_message", "message": text, "images": parts.compactMap { $0["image_url"] }
+        ]]))
+        try echo.write(to: session.sourceFile)
+        let restored = try TranscriptSnapshot.load(session).messages
+        try check(restored.count == 1 && restored.first?.bodyText == "比较两张图。" &&
+                  restored.first?.annotations?.attachments.last?.imageData() == Data([4, 5, 6]),
+                  "Prefer an echo carrying image data over a response with filenames alone")
     }
 
     static func messageSearchAndNotes() async throws {

@@ -130,12 +130,30 @@ extension ReplyCatalog.DesktopIssue {
     }
 }
 
+/// A color chosen for a quota ring can be almost invisible as small text.
+/// Keep the agent's hue, adjusting only the displayed label for the capsule.
+struct EffortTint: ShapeStyle {
+    let color: Color
+
+    func resolve(in environment: EnvironmentValues) -> Color {
+        let rgb = color.resolve(in: environment)
+        let light = environment.colorScheme == .light
+        let highContrast = environment.colorSchemeContrast == .increased
+        let limit: Float = light ? (highContrast ? 0.08 : 0.14) : (highContrast ? 0.57 : 0.39)
+        let luminance = rgb.chartLuminance
+        guard light ? luminance > limit : luminance < limit else { return color }
+        let endpoint: Float = light ? 0 : 1
+        let mix = (limit - luminance) / (endpoint - luminance)
+        func adjust(_ value: Float) -> Double { Double(value + (endpoint - value) * mix) }
+        return Color(.sRGBLinear, red: adjust(rgb.linearRed), green: adjust(rgb.linearGreen), blue: adjust(rgb.linearBlue))
+    }
+}
+
 struct ReplyControls: View {
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
     let session: Session
     let recorded: RecordedReplySettings?
-    let tint: Color
     let project: String?
     let issue: ReplyCatalog.DesktopIssue?
     @Binding var showing: Bool
@@ -172,7 +190,9 @@ struct ReplyControls: View {
                     Text(fallback).foregroundStyle(.secondary)
                 }
                 if let effort {
-                    Text(verbatim: effort).foregroundStyle(tint).layoutPriority(1)
+                    Text(verbatim: effort)
+                        .foregroundStyle(EffortTint(color: store.profileColor(for: session.agent)))
+                        .layoutPriority(1)
                 }
                 if let mode {
                     if current.model != nil || effort != nil { Text("·").foregroundStyle(.tertiary) }

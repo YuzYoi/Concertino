@@ -416,13 +416,17 @@ private struct RouteTrack {
 }
 
 @MainActor
-private enum AppIconCache {
-    private static var cache: [String: NSImage] = [:]
+enum AppIconCache {
+    private static let cache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 64
+        return cache
+    }()
 
     static func icon(for bundlePath: String) -> NSImage {
-        if let cached = cache[bundlePath] { return cached }
+        if let cached = cache.object(forKey: bundlePath as NSString) { return cached }
         let image = NSWorkspace.shared.icon(forFile: bundlePath)
-        cache[bundlePath] = image
+        cache.setObject(image, forKey: bundlePath as NSString)
         return image
     }
 }
@@ -579,18 +583,27 @@ struct TransferSpeed: View {
     let value: Double?
 
     var body: some View {
+        TransferReading(direction: direction, value: value.map { VPSByteRate.formatted($0, locale: lang.locale) })
+    }
+}
+
+struct TransferReading: View {
+    @Environment(\.appLanguage) private var lang
+    let direction: VPSTransferFlow.Direction
+    let value: String?
+
+    var body: some View {
         let down = direction == .download
         let title = lang.text(down ? "Download" : "Upload")
-        let speed = value.map { VPSByteRate.formatted($0, locale: lang.locale) }
         HStack(spacing: 4) {
             Image(systemName: down ? "arrow.down" : "arrow.up")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(TransferColor(direction: direction))
-            Text(verbatim: speed ?? "—").monospacedDigit().lineLimit(1).minimumScaleFactor(0.88)
+            Text(verbatim: value ?? "—").monospacedDigit().lineLimit(1).minimumScaleFactor(0.88)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
-        .accessibilityValue(speed ?? lang.text("Unavailable"))
+        .accessibilityValue(value ?? lang.text("Unavailable"))
         .help(title)
     }
 }

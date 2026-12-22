@@ -88,7 +88,7 @@ struct SessionListView: View {
     @Environment(\.appLanguage) private var lang
     private static let headerSpacing: CGFloat = 10
     let project: Project?
-    let chatWidth: CGFloat?
+    let panes: SessionPaneLayout?
     @EnvironmentObject private var store: AppStore
     @FocusState private var searchFocused: Bool
     private var route: Route { project.map { .project($0.path) } ?? .chats }
@@ -143,8 +143,8 @@ struct SessionListView: View {
 
     var body: some View {
         let list = store.sessionList(for: route)
-        if let chatWidth {
-            splitBody(list, chatWidth: chatWidth)
+        if let panes {
+            splitBody(list, panes: panes)
         } else {
             singleColumnBody(list)
         }
@@ -232,10 +232,10 @@ struct SessionListView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func splitBody(_ list: AppStore.SessionList, chatWidth: CGFloat) -> some View {
+    private func splitBody(_ list: AppStore.SessionList, panes: SessionPaneLayout) -> some View {
         let rows = list.rows
         let selected = store.splitSelection(for: route, in: rows)
-        return HStack(spacing: 0) {
+        return ResizableSessionPanes(layout: panes, preferred: $store.sessionListWidth) {
             VStack(alignment: .leading, spacing: Self.headerSpacing) {
                 listHeader(list, compact: true)
                 if !rows.isEmpty {
@@ -257,7 +257,7 @@ struct SessionListView: View {
             .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 8)
             .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .clipped()
-            Hairline(axis: .vertical)
+        } conversation: {
             Group {
                 if let selected {
                     SessionDetail(session: selected, splitRoute: route).id(selected.id)
@@ -265,7 +265,6 @@ struct SessionListView: View {
                     emptyList(list.emptyReason)
                 }
             }
-            .frame(width: chatWidth)
             .frame(maxHeight: .infinity)
         }
     }
@@ -363,6 +362,21 @@ struct SessionTranscriptState {
         // SwiftUI can also move the clip when a lazy row's estimated height
         // changes. Keep the bookmark until the reader actually scrolls.
         var holding: Bool { pin != nil && clip != nil }
+
+        func userScrolled(in view: NSClipView) {
+            guard view === clip else { return }
+            pin = nil
+            clipY = view.bounds.minY
+        }
+
+        func origin(for row: CGRect, in bounds: CGRect, documentHeight: CGFloat) -> CGFloat? {
+            if let pin { return row.minY + row.height * pin.fraction }
+            // If a shorter estimate forced the viewport against the bottom,
+            // preserve the user's offset from the bookmark before that clamp.
+            let clamped = clipY + bounds.height > documentHeight && abs(bounds.maxY - documentHeight) <= 1
+            guard rowY < clipY + bounds.height, clipY == bounds.minY || clamped else { return nil }
+            return clipY + row.minY - rowY
+        }
     }
     private(set) var alignment = Position()
     private(set) var pinnedID: Int?
@@ -408,6 +422,16 @@ struct SessionTranscriptState {
         firstRow ?? (reading.expanded ? 0 : entry.map { Self.previewStart($0.messages) } ?? 0)
     }
 
+    // Keep the same real rows mounted when resizing near the latest reply.
+    // Only a bookmark outside that suffix needs a different group of rows.
+    func measuredRange(in messages: ArraySlice<Message>) -> Range<Int> {
+        let start = max(messages.startIndex, entry.map { Self.previewStart($0.messages) } ?? messages.startIndex)
+        let tail = start..<messages.endIndex
+        guard let pinnedID, !messages[tail].contains(where: { $0.id == pinnedID }),
+              let index = messages[..<start].firstIndex(where: { $0.id == pinnedID }) else { return tail }
+        return max(messages.startIndex, index - 3)..<min(messages.endIndex, index + 4)
+    }
+
     mutating func showEarlier() {
         if earlierCount > 0, let messages = entry?.messages {
             // Retain the first visible reply when inserting older history.
@@ -451,7 +475,8 @@ struct SessionTranscriptState {
         if realign || firstRow == nil {
             firstRow = reading.expanded ? 0 : Self.previewStart(messages)
         }
-        // Repinning changes the scroll view's identity and clears native text selection.
+        // Only restore an explicit destination or recover a lost position.
+        // An ordinary refresh must preserve selection and scroll momentum.
         if realign, let anchor = reading.anchor {
             pinnedID = anchor.messageID
             restoring = anchor
@@ -602,6 +627,9 @@ struct SessionDetail: View {
                 if let selections = message.annotations?.selections, !selections.isEmpty {
                     AnnotationQuotes(selections: selections, terms: terms)
                 }
+                if let attachments = message.annotations?.attachments, !attachments.isEmpty {
+                    MessageAttachments(files: attachments, terms: terms)
+                }
                 if !message.bodyText.isEmpty {
                     MessageBody(text: message.bodyText, terms: terms, documents: documents,
                                 assistantSession: message.isUser ? nil : session.id)
@@ -615,7 +643,9 @@ struct SessionDetail: View {
         .padding(.vertical, message.isUser ? 10 : 3)
         .background(message.isUser ? Surface.selection : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contextMenu {
-            Button(lang.text("Copy message")) { store.copy(message.displayText, feedback: "Copied") }
+            if !message.displayText.isEmpty {
+                Button(lang.text("Copy message")) { store.copy(message.displayText, feedback: "Copied") }
+            }
         }
         .frame(maxWidth: message.isUser ? 680 : .infinity, alignment: message.isUser ? .trailing : .leading)
         .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
@@ -651,7 +681,18 @@ struct SessionDetail: View {
     @ViewBuilder private func lazyRows(_ messages: ArraySlice<Message>) -> some View {
         if !messages.isEmpty {
             LazyVStack(alignment: .leading, spacing: 14) {
-                ForEach(messages) { message in trackedBubble(message) }
+                // Estimate a few messages together. A short prompt followed by
+                // a long answer otherwise makes the lazy stack alternate between
+                // very different height estimates as we jump through history.
+                let groupSize = 4
+                ForEach(0..<((messages.count + groupSize - 1) / groupSize), id: \.self) { group in
+                    let start = messages.startIndex + group * groupSize
+                    VStack(alignment: .leading, spacing: 14) {
+                        ForEach(messages[start..<min(messages.endIndex, start + groupSize)]) { message in
+                            trackedBubble(message)
+                        }
+                    }
+                }
             }
         }
     }
@@ -660,32 +701,19 @@ struct SessionDetail: View {
     // too so the first screen doesn't fall inside an estimated (empty) part
     // of either lazy stack while rich content changes height.
     @ViewBuilder private func rows(_ messages: ArraySlice<Message>) -> some View {
-        if let pinnedID = transcript.pinnedID, let index = messages.firstIndex(where: { $0.id == pinnedID }) {
-            let start = max(messages.startIndex, index - 3)
-            let end = min(messages.endIndex, index + 4)
-            lazyRows(messages[..<start])
-            ForEach(messages[start..<index]) { trackedBubble($0) }
-            trackedBubble(messages[index])
+        let range = transcript.measuredRange(in: messages)
+        lazyRows(messages[..<range.lowerBound])
+        ForEach(messages[range]) { message in
+            trackedBubble(message)
                 .background {
-                    // Keep the marker mounted. Removing it after the scroll
-                    // would invalidate the neighboring stacks' height estimates.
-                    GeometryReader { proxy in
-                        ReadingAlignment(row: proxy.frame(in: .scrollView), messageID: pinnedID,
-                                         position: transcript.alignment, pending: $transcript.restoring)
+                    if message.id == transcript.pinnedID {
+                        ReadingAlignment(messageID: message.id, position: transcript.alignment,
+                                         pending: $transcript.restoring)
+                            .allowsHitTesting(false).accessibilityHidden(true)
                     }
-                    .allowsHitTesting(false).accessibilityHidden(true)
                 }
-            ForEach(messages[(index + 1)..<end]) { trackedBubble($0) }
-            lazyRows(messages[end...])
-        } else {
-            // Give the first screen real row heights. Estimates for the last
-            // reply can otherwise cancel the first upward trackpad gesture.
-            let start = max(messages.startIndex, transcript.entry.map {
-                SessionTranscriptState.previewStart($0.messages)
-            } ?? messages.startIndex)
-            lazyRows(messages[..<start])
-            ForEach(messages[start...]) { trackedBubble($0) }
         }
+        lazyRows(messages[range.upperBound...])
     }
 
     private func latest() {
@@ -734,7 +762,9 @@ struct SessionDetail: View {
                 .padding(.horizontal, DetailLayout.pageInset).padding(.top, 15).padding(.bottom, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
             // A loading indicator must not consume the initial scroll anchor.
-            conversation.id(transcript.entry != nil).id(transcript.pinnedID)
+            // A new reading marker must not destroy the scroll view and its
+            // live WebKit content while the window is changing width.
+            conversation.id(transcript.entry != nil)
             if session.replyDirectory(in: projectPath) != nil {
                 SessionComposer(outbox: store.conversationOutbox, session: session,
                                 recorded: transcript.entry?.snapshot?.replySettings, project: projectPath,
@@ -814,47 +844,75 @@ struct SessionDetail: View {
 /// Anchor the selected message until the user moves the viewport. A lazy
 /// stack can refine the heights of earlier messages well after the first layout.
 private struct ReadingAlignment: NSViewRepresentable {
-    // Its height can change while its top stays put, e.g. after typesetting.
-    let row: CGRect
     let messageID: Int
     let position: SessionTranscriptState.Position
     @Binding var pending: SessionReading.Anchor?
 
-    func makeNSView(context: Context) -> NSView { NSView() }
+    func makeNSView(context: Context) -> Marker { Marker() }
 
-    func updateNSView(_ view: NSView, context: Context) {
-        guard row.minY.isFinite, row.height.isFinite else { return }
-        DispatchQueue.main.async { [weak view] in
-            guard let view, let scroll = view.enclosingScrollView, let document = scroll.documentView else { return }
-            let clip = scroll.contentView
-            let frame = view.convert(view.bounds, to: document)
-            guard frame.height > 0 else { return }
-            if let pending {
-                // A previous marker may still have a queued callback during a jump.
-                guard pending.messageID == messageID else { return }
-                position.clip = clip
-                position.pin = pending
-            } else {
-                guard position.clip === clip else { return }
+    func updateNSView(_ view: Marker, context: Context) {
+        view.alignment = self
+        view.schedule()
+    }
+
+    static func dismantleNSView(_ view: Marker, coordinator: ()) { view.alignment = nil }
+
+    // Track the row and the containing document. A lazy stack may revise its
+    // estimated height even when the row itself hasn't been laid out again.
+    final class Marker: NSView {
+        var alignment: ReadingAlignment?
+        private var scheduled = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self, name: NSView.frameDidChangeNotification, object: nil)
+            guard window != nil, let document = enclosingScrollView?.documentView else { return }
+            for source in [self, document] {
+                source.postsFrameChangedNotifications = true
+                center.addObserver(self, selector: #selector(schedule),
+                                   name: NSView.frameDidChangeNotification, object: source)
             }
-            defer {
-                position.clipY = clip.bounds.minY
-                position.rowY = frame.minY
-            }
-            var bounds = clip.bounds
-            if let anchor = position.pin {
-                bounds.origin.y = frame.minY + frame.height * anchor.fraction
-            } else if position.clipY == bounds.minY, position.rowY < bounds.minY {
-                // Below the bookmark, a remeasured prefix shifts every visible row equally.
-                bounds.origin.y += frame.minY - position.rowY
-            } else { return }
-            let origin = clip.constrainBoundsRect(bounds).origin
-            if abs(origin.y - clip.bounds.minY) > 0.25 {
-                clip.scroll(to: origin)
-                scroll.reflectScrolledClipView(clip)
-            }
-            if pending != nil { pending = nil }
+            schedule()
         }
+
+        @objc func schedule() {
+            guard !scheduled else { return }
+            scheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                scheduled = false
+                alignment?.align(self)
+            }
+        }
+    }
+
+    private func align(_ view: Marker) {
+        guard let scroll = view.enclosingScrollView, let document = scroll.documentView else { return }
+        let clip = scroll.contentView
+        let frame = view.convert(view.bounds, to: document)
+        guard frame.minY.isFinite, frame.height.isFinite, frame.height > 0 else { return }
+        if let pending {
+            // A previous marker may still have a queued callback during a jump.
+            guard pending.messageID == messageID else { return }
+            position.clip = clip
+            position.pin = pending
+        } else {
+            guard position.clip === clip else { return }
+        }
+        defer {
+            position.clipY = clip.bounds.minY
+            position.rowY = frame.minY
+        }
+        var bounds = clip.bounds
+        guard let y = position.origin(for: frame, in: bounds, documentHeight: document.frame.height) else { return }
+        bounds.origin.y = y
+        let origin = clip.constrainBoundsRect(bounds).origin
+        if abs(origin.y - clip.bounds.minY) > 0.25 {
+            clip.scroll(to: origin)
+            scroll.reflectScrolledClipView(clip)
+        }
+        if pending != nil { pending = nil }
     }
 }
 

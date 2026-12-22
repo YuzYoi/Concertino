@@ -15,10 +15,39 @@ import WebKit
         try tableLayout()
         try scrollRouting()
         try await previewVisibility()
+        try await attachments(in: home)
         try files(in: home)
         try positions()
         try await delivery(in: home)
         try await render()
+    }
+
+    private static func attachments(in home: URL) async throws {
+        guard let context = CGContext(data: nil, width: 1200, height: 500, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let bitmap = context.makeImage(),
+              let png = NSBitmapImageRep(cgImage: bitmap).representation(using: .png, properties: [:]) else {
+            throw AppCheckFailure("Prepare an embedded image")
+        }
+        let session = Session(agent: .codex, uuid: UUID().uuidString, title: "Attachments", roots: [],
+                              updated: Date(), archived: false, isChild: false, isSideChat: false, projectID: nil,
+                              sourceFile: home.appendingPathComponent("images.jsonl"))
+        let sources = ["data:image/png;base64," + png.base64EncodedString(), "data:image/png;base64,AQID"]
+        let parts = sources.map { ["type": "input_image", "image_url": $0] }
+        let data = try JSONSerialization.data(withJSONObject: ["type": "response_item", "payload": [
+            "type": "message", "role": "user", "content": parts
+        ]])
+        try data.write(to: session.sourceFile)
+        let snapshot = try TranscriptSnapshot.load(session)
+        guard let files = snapshot.messages.first?.annotations?.attachments, files.count == 2 else {
+            throw AppCheckFailure("Keep image-only messages and the order of their attachments")
+        }
+        let small = await TranscriptPictures.shared.load(files[0], preview: false)
+        let full = await TranscriptPictures.shared.load(files[0], preview: true)
+        let invalid = await TranscriptPictures.shared.load(files[1], preview: true)
+        try expect(small?.width == 600 && small?.height == 250 && full?.width == 1200 && full?.height == 500 &&
+                   invalid == nil, "Bound thumbnail resolution, preserve the enlarged image and reject invalid data")
     }
 
     private static func documents() throws {

@@ -70,6 +70,17 @@ enum ProjectToolsChecks {
                    advice(.review, right: 0).recipient == nil && advice(.review, right: 0.5).recipient == nil &&
                    advice(.resume, left: 0, right: 0).recipient == nil,
                    "Continuity, reviewer, disconnected and exhausted decisions")
+        try expect(advice(.resume, turns: [turn(.endedWithoutReply)]).reason == "The last handoff ended without a reply." &&
+                   advice(.resume, turns: [turn(.failed)]).reason == "The most recent handoff to this assistant failed." &&
+                   advice(.resume, left: 5, turns: [turn(.failed, review: true)]).recipient == .antigravity,
+                   "A missing reply is not a delivery failure, and reviews do not change continuation history")
+        let otherSession = HandoffAdvice(task: .resume, session: make(.codex), path: path, connected: true, peers: [],
+                                         capacity: [.codex: low, .antigravity: ample], loops: [turn(.failed)])
+        try expect(otherSession.recipient == .antigravity, "A failure from another chat must not block this handoff")
+        try expect(HandoffChoice.original.quotaWarning(current: 0, other: 10) == "The current assistant has no quota left." &&
+                   HandoffChoice.fresh.quotaWarning(current: 0, other: 20) == nil &&
+                   HandoffChoice.linked(peer.id).quotaWarning(current: 50, other: 0.5) == "The other assistant has less than 1% left.",
+                   "A quota change while editing should not be reported as a broken session link")
         for phase in [AgentLoopRecord.Phase.running, .syncing, .deliveryUnconfirmed, .awaitingRetry] {
             try expect(advice(.review, turns: [turn(phase)]).recipient == nil, "Duplicate handoff while \(phase)")
         }

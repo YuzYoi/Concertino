@@ -443,6 +443,12 @@ struct LibraryColumns {
     let readingWidth: CGFloat
     let chatWidth: CGFloat?
 
+    var sessionPanes: SessionPaneLayout? {
+        guard let chatWidth else { return nil }
+        let available = detailWidth - pixel
+        return SessionPaneLayout(available: available, automatic: available - chatWidth, pixel: pixel)
+    }
+
     // Change navigation content only after the other layout has faded away.
     // The mark stays outside both layouts, including when a toggle reverses.
     private var labelThreshold: CGFloat { DesignTokens.railExpandedWidth * 0.8 }
@@ -1132,10 +1138,10 @@ struct LibraryView: View {
         // animation frame. The cards still fill the entire moving pane.
         let layoutWidth = sizes.readingWidth
         switch route {
-        case .chats: SessionListView(project: nil, chatWidth: sizes.chatWidth)
+        case .chats: SessionListView(project: nil, panes: sizes.sessionPanes)
         case .project(let path):
             if let project = store.projectsByPath[path] {
-                SessionListView(project: project, chatWidth: sizes.chatWidth)
+                SessionListView(project: project, panes: sizes.sessionPanes)
             } else {
                 ContentUnavailableView(lang.text("Select an agent or project"), systemImage: "sidebar.left")
             }

@@ -25,6 +25,8 @@ enum DesignTokens {
     static let railExpandedWidth: CGFloat = 220
     static let railCompactWidth: CGFloat = 54
     static let masterListWidth: CGFloat = 290
+    static let minimumSessionListWidth: CGFloat = 248
+    static let minimumConversationWidth: CGFloat = 384
     static let splitDetailBreakpoint: CGFloat = 680
     static let twoColumnBreakpoint: CGFloat = 700
     static let profileTwoColumnBreakpoint: CGFloat = 720

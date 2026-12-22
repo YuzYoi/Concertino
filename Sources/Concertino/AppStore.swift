@@ -140,6 +140,12 @@ final class AppStore: ObservableObject {
     @Published var appearance: AppAppearance {
         didSet { defaults.set(appearance.rawValue, forKey: "interfaceAppearance") }
     }
+    @Published var sessionListWidth: CGFloat? {
+        didSet {
+            if let sessionListWidth { defaults.set(Double(sessionListWidth), forKey: "sessionListWidth") }
+            else { defaults.removeObject(forKey: "sessionListWidth") }
+        }
+    }
     @Published var libraryVisible = false
     @Published var isFullScreen = false
     @Published private(set) var desktopConnections: [String: DesktopProjectConnection] = [:]
@@ -235,6 +241,8 @@ final class AppStore: ObservableObject {
         linkPreferences = SessionLinkPreferences(defaults: defaults)
         autoHandoffs = AutoHandoffs(in: defaults)
         appearance = defaults.string(forKey: "interfaceAppearance").flatMap(AppAppearance.init(rawValue:)) ?? .system
+        let width = defaults.double(forKey: "sessionListWidth")
+        sessionListWidth = width.isFinite && width > 0 ? CGFloat(width) : nil
         language = defaults.string(forKey: "interfaceLanguage").flatMap(AppLanguage.init(rawValue:)) ?? .english
         let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
             .appendingPathComponent("io.github.idealstarry.concertino/activity-v1", isDirectory: true)

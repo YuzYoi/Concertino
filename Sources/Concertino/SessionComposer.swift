@@ -170,7 +170,7 @@ struct SessionComposer: View {
                     .padding(.horizontal, 7).padding(.top, 6)
                     HStack(spacing: 4) {
                         Spacer(minLength: 0)
-                        ReplyControls(session: session, recorded: recorded, tint: store.combinedActivityColor,
+                        ReplyControls(session: session, recorded: recorded,
                                       project: project, issue: desktopIssue, showing: $showingReplySettings, selection: Binding(
                             get: { outbox.selection(session.id) },
                             set: { outbox.select($0, for: session.id) }

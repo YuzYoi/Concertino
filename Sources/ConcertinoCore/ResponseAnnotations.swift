@@ -12,24 +12,51 @@ public final class ResponseAnnotations: Sendable {
     public let body: String
     public let selections: [Selection]
     public let references: [Selection]
+    public let attachments: [MessageAttachment]
     public let plainText: String
 
     var storageBytes: Int {
         let rows = (selections.count + references.count) * MemoryLayout<Selection>.stride
-        return rows + plainText.utf8.count + (selections.isEmpty ? 0 : plainText.utf8.count)
+        let files = attachments.count * MemoryLayout<MessageAttachment>.stride
+        return rows + files + plainText.utf8.count + (selections.isEmpty && attachments.isEmpty ? 0 : plainText.utf8.count)
     }
 
-    private init(body: String, selections: [Selection] = [], references: [Selection] = []) {
+    private init(body: String, selections: [Selection] = [], references: [Selection] = [],
+                 attachments: [MessageAttachment] = []) {
         self.body = body
         self.selections = selections
         self.references = references
-        if selections.isEmpty {
+        self.attachments = attachments
+        if selections.isEmpty && attachments.isEmpty {
             plainText = body
         } else {
             var parts = selections.flatMap { [$0.text, $0.comment].compactMap { $0 } }
+            parts += attachments.compactMap(\.name)
             if !body.isEmpty { parts.append(body) }
             plainText = parts.joined(separator: "\n\n")
         }
+    }
+
+    /// The desktop client sometimes appends this block to the last word
+    /// without a newline. Never match a partial block or one inside prose.
+    public static func removingMemoryFooter(_ raw: String) -> String? {
+        let close = "</oai-mem-citation>"
+        guard raw.utf8.count >= close.utf8.count else { return nil }
+        if let byte = raw.utf8.last, (33...126).contains(byte), byte != UInt8(ascii: ">") { return nil }
+        var text = raw[...]
+        while text.last?.isWhitespace == true { text.removeLast() }
+        guard text.hasSuffix(close),
+              let open = text.range(of: "<oai-mem-citation>", options: .backwards) else { return nil }
+        let content = text[open.upperBound..<text.index(text.endIndex, offsetBy: -close.count)]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let structured = content.hasPrefix("<citation_entries>") && content.contains("</citation_entries>") &&
+            (content.hasSuffix("</citation_entries>") || content.hasSuffix("</rollout_ids>"))
+        var prefix = text[..<open.lowerBound]
+        // The older, plain-text form occupies its own lines.
+        guard structured || (prefix.last?.isNewline == true && !content.contains("<") &&
+                             text[open.upperBound].isNewline) else { return nil }
+        while prefix.last?.isNewline == true { prefix.removeLast() }
+        return String(prefix)
     }
 
     private struct Input: Decodable {
@@ -44,11 +71,21 @@ public final class ResponseAnnotations: Sendable {
         private var latest: [Selection] = []
         private var byID: [String: Selection] = [:]
 
-        mutating func read(_ raw: String, isUser: Bool) -> ResponseAnnotations? {
-            if isUser { latest = [] }
-            guard raw.utf8.count <= 256 * 1024 else { return nil }
-            if isUser { return request(raw) }
-            return reply(raw)
+        mutating func read(_ raw: String, isUser: Bool, imageCount: Int = 0,
+                           record: MessageAttachment.Record? = nil) -> ResponseAnnotations? {
+            if isUser {
+                latest = []
+                let selections = raw.utf8.count <= 256 * 1024 ? request(raw) : nil
+                let text = selections?.body ?? raw
+                if let files = AttachmentRequest(text, imageCount: imageCount, record: record) {
+                    return ResponseAnnotations(body: files.body, selections: latest, attachments: files.files)
+                }
+                return selections
+            }
+            let cleaned = ResponseAnnotations.removingMemoryFooter(raw)
+            let text = cleaned ?? raw
+            if text.utf8.count <= 256 * 1024, let response = reply(text) { return response }
+            return cleaned.map { ResponseAnnotations(body: $0) }
         }
 
         private mutating func request(_ raw: String) -> ResponseAnnotations? {

@@ -1,3 +1,4 @@
+import ConcertinoCore
 import Foundation
 
 /// Render the system Markdown parser's block structure. Transcript text and
@@ -41,12 +42,8 @@ struct MessageDocument: Sendable {
     }
 
     init(_ raw: String, assistant: Bool = true) {
-        guard raw.utf8.count <= Self.maxBytes else { blocks = [.literal(raw)]; return }
-        var text = raw
-        if assistant, let footer = text.range(of: "\n<oai-mem-citation>", options: .backwards),
-           text[footer.lowerBound...].trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("</oai-mem-citation>") {
-            text = String(text[..<footer.lowerBound])
-        }
+        let text = assistant ? ResponseAnnotations.removingMemoryFooter(raw) ?? raw : raw
+        guard text.utf8.count <= Self.maxBytes else { blocks = [.literal(text)]; return }
         // A complete HTML document may contain blank lines and Markdown-like
         // syntax. Keep it as one document before parsing surrounding prose.
         let start = text.prefix(80).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

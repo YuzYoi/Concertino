@@ -97,7 +97,7 @@
 "Search this list" = "このリストを検索";
 "No matching sessions" = "一致するセッションはありません";
 "Hidden by filters" = "絞り込みで非表示";
-"%@ shown of %@ total, including archived sessions and subagents" = "%@ 件を表示、全 %@ 件（アーカイブとサブエージェントを含む）";
+"%@ shown of %@ total, including archived sessions and subagents" = "全%2$@件中%1$@件を表示（アーカイブ済みセッションとサブエージェントを含む）";
 "Sessions hidden by filters" = "フィルタでセッションが非表示になっています";
 "Show all sessions" = "すべてのセッションを表示";
 "No projects yet" = "プロジェクトはまだありません";
@@ -431,6 +431,10 @@
 "Sidebar" = "サイドバー";
 "Not detected" = "未検出";
 "Detected" = "検出済み";
+"Last 60 seconds" = "直近60秒";
+"Mihomo traffic" = "Mihomo の通信量";
+"Since Mihomo started" = "起動後の合計";
+"Totals reset when Mihomo restarts or its counters are cleared." = "Mihomo を再起動するか、通信量の記録を消去すると、合計はゼロに戻ります。";
 "App traffic" = "アプリの通信";
 "Automatic" = "自動";
 "System only" = "システムのみ";
@@ -1014,7 +1018,7 @@
 "The original message changed or is no longer available." = "元のメッセージが変更されたか、読み込めなくなりました。";
 "Author" = "発言者";
 "You" = "あなた";
-"Assistant" = "アシスタント";
+"Assistant" = "エージェント";
 "All authors" = "すべての発言者";
 "Date" = "日付";
 "All time" = "すべての期間";
@@ -1023,6 +1027,16 @@
 "Use up to 256 characters." = "256文字以内で入力してください。";
 "%@ matches · %@ sessions searched" = "%@ 件の一致 · %@ 件のセッションを検索";
 "%@ could not be read" = "%@ 件を読み込めませんでした";
+"Image %@" = "画像 %@";
+"View image" = "画像を表示";
+"Previous image" = "前の画像";
+"Next image" = "次の画像";
+"Image unavailable" = "画像を表示できません";
+"Zoom in" = "拡大";
+"Fit to window" = "ウインドウに合わせる";
+"Drag to resize. Double-click to reset." = "ドラッグで幅を調整し、ダブルクリックで元に戻します。";
+"Session list width" = "セッション一覧の幅";
+"Reset width" = "幅を元に戻す";
 "Copy message" = "メッセージをコピー";
 "Copied" = "コピーしました";
 "Could not load linked commits." = "関連付けたコミットを読み込めませんでした。";
@@ -1053,22 +1067,17 @@
 "Use a fresh conversation for an independent read-only review." = "新しい会話で独立したレビューを行います。ファイルは変更しません。";
 "Refresh quotas before switching." = "切り替える前に残りの利用枠を更新してください。";
 "The current assistant has no quota left." = "現在のエージェントは利用上限に達しています。";
-"The most recent handoff to this assistant failed." = "このエージェントへの前回の引き継ぎに失敗しました。";
-"The other assistant has more room in the same quota window." = "同じ期間で比べると、もう一方のエージェントの利用枠が多く残っています。";
+"The last handoff ended without a reply." = "前回の引き継ぎは返信がないまま終了しました。";
+"The most recent handoff to this assistant failed." = "このセッションからの前回の引き継ぎに失敗しました。";
+"The other assistant has more room in the same quota window." = "同じ期間で比べると、もう一方のエージェントの方が残りの利用枠に余裕があります。";
 "A linked assistant has context and a recent successful handoff." = "リンク先に作業の経緯が残っており、直近の引き継ぎも完了しています。";
 "Keep the context of the current conversation." = "この会話を続けると、これまでのやり取りを引き継げます。";
 "Task" = "タスク";
-"Hold off" = "引き継ぎを保留";
+"Hold off" = "現在は引き継げません";
 "Lowest fresh quota remaining. A dash means unknown." = "残りの割合が最も少ない利用枠を表示します。最近のデータがない場合は「—」と表示します。";
 "Last used for this task in the project · %@" = "このプロジェクトで同じ種類の作業に前回使ったモデル · %@";
 "Describe the task" = "作業内容を入力";
-"Draft preview" = "下書きのプレビュー";
-"Paste this into the original conversation to confirm." = "下書きを元の会話に貼り付け、内容を確認してから送信してください。";
-"Copy draft" = "下書きをコピー";
 "Continue in this conversation." = "この会話で続けてください。";
-"Ask %@ for an independent read-only review in a new chat. Report evidence and limitations." = "%@ に新しい会話で独立した読み取り専用のレビューを依頼し、根拠と制約を報告してください。";
-"Continue with %@ in the linked conversation %@." = "%@ にリンク済みの会話 %@ で続きを依頼してください。";
-"Ask %@ to take over in a new conversation." = "%@ に新しい会話で作業の引き継ぎを依頼してください。";
 
 "Question" = "質問";
 "Reply" = "回答";
@@ -1091,6 +1100,28 @@
 "Concertino will download and verify the update before restarting." = "アップデートをダウンロードして検証したあと、Concertino を再起動します。";
 "Install the latest release in Applications." = "最新版を「アプリケーション」にインストールしてください。";
 
+"WhatsNew.SessionPanes.title" = "セッション一覧の幅";
+"WhatsNew.SessionPanes.detail" = "一覧と会話の間の境界線をドラッグして幅を変更できます。変更した幅は保存され、境界線をダブルクリックすると元に戻ります。";
+"WhatsNew.TrafficChart.title" = "通信速度と累計通信量";
+"WhatsNew.TrafficChart.detail" = "「ネットワーク」の「プロキシ」で、直近60秒の通信速度と Mihomo 起動後のダウンロード量、アップロード量を確認できます。グラフにポインタを合わせると、その時点の速度がわかります。";
+"WhatsNew.IndependentRefresh.title" = "利用枠を個別に更新";
+"WhatsNew.IndependentRefresh.detail" = "エージェントの利用枠は取得でき次第、メニューに表示されます。通信量の取得に5秒以上かかる場合は、前回の値を残します。";
+"WhatsNew.ReadingResize.title" = "会話の表示位置";
+"WhatsNew.ReadingResize.detail" = "ウインドウの幅を変えても、読んでいた箇所が表示されたままになります。同じ会話で検索結果を切り替えると、表示が空白になったり位置がずれたりする問題を修正しました。";
+"WhatsNew.MessageAttachments.title" = "会話内の画像と引用";
+"WhatsNew.MessageAttachments.detail" = "Codex の会話に添付された画像をクリックして拡大できます。メッセージや検索結果、コピーした文章に、クリップボードの一時保存先やメモリの参照情報が混ざらなくなりました。";
+"WhatsNew.CodexSpeed.title" = "Codex の返信速度";
+"WhatsNew.CodexSpeed.detail" = "返信設定でモデルが対応する速度を選べます。変更は次のメッセージにのみ適用されます。";
+"WhatsNew.EffortAccent.title" = "推論の強度の表示色";
+"WhatsNew.EffortAccent.detail" = "返信欄の「推論の強度」には、現在のエージェントの色を使います。設定で Codex と Antigravity の色を個別に選べます。";
+"WhatsNew.AgentTasks.title" = "Antigravity のサブタスク";
+"WhatsNew.AgentTasks.detail" = "作業内容と種類を表示し、元の会話から目的のサブタスクを探しやすくしました。";
+"WhatsNew.DesktopStatus.title" = "Antigravity の接続状況";
+"WhatsNew.DesktopStatus.detail" = "返信設定で、プロジェクトの未接続、アプリのオフライン、セッション情報の変更を見分けられます。";
+"WhatsNew.HandoffsOverview.title" = "タスクの引き継ぎ";
+"WhatsNew.HandoffsOverview.detail" = "概要で接続状況と直近の引き継ぎ結果を確認できます。引き継ぎ先の提案では、返信がなかった場合と失敗した場合を区別し、他の会話での失敗は考慮しません。";
+"WhatsNew.NotesRemoved.title" = "プロジェクトメモの廃止";
+"WhatsNew.NotesRemoved.detail" = "メモの編集機能と引き継ぎ時の添付機能を削除し、編集をキャンセルした際のクラッシュを解消しました。保存済みのメモは Mac に残ります。";
 "WhatsNew.ReplyPicker.title" = "返信の設定";
 "WhatsNew.ReplyPicker.detail" = "送信ボタンの横にあるメニューで、モデル、推論の強度、モードをまとめて選べます。";
 "WhatsNew.SessionDefaults.title" = "会話の設定を引き継ぐ";
@@ -1143,11 +1174,9 @@
 "Jump to latest" = "最新のメッセージへ";
 "Open the original client to continue this session." = "元のアプリで会話を続けてください。";
 "Parent session" = "親セッション";
-"Preview unavailable. Open the source code to view this block." = "プレビューできません。ソースコードを確認してください。";
 "Reply in %@" = "%@ の元の会話に返信";
-"Reply received" = "返信を受信";
+"Reply received" = "返信を受け取りました";
 "Retry the same request" = "再送信";
-"Run embedded scripts" = "埋め込みスクリプトを実行";
 "Send the preview and link the two sessions." = "下書きを送信し、両方のセッションをリンクします。";
 "Send to %@" = "%@ に送信";
 "Send to this session" = "このセッションに送信";
@@ -1159,7 +1188,7 @@
 "The calling project or session link has changed." = "プロジェクトまたは会話のリンクが変わりました。送信先をもう一度確認してください。";
 "The original Codex conversation or its directory changed." = "元の Codex セッションまたは作業ディレクトリが変更されました。";
 "View session" = "セッションを開く";
-"Waiting for a reply" = "返信を待機中";
+"Waiting for a reply" = "返信待ち";
 "You chose the destination." = "選択した会話に送信します。";
 "Subagents" = "サブエージェント";
 "Preview" = "プレビュー";
@@ -1167,7 +1196,7 @@
 
 "Source session · %@" = "元のセッション · %@";
 "Message preview" = "送信内容";
-"Figure unavailable on this Mac." = "この Mac には図がありません。";
+"Figure unavailable on this Mac." = "この Mac で画像が見つかりません。";
 "Enable interaction" = "操作を有効にする";
 "Preview unavailable." = "プレビューできません。";
 
@@ -1180,7 +1209,7 @@
 "Verification" = "検証";
 "From the parent session" = "親セッションからの依頼";
 "Last reply" = "前回の返信";
-"Connect this project to reply in Antigravity." = "このプロジェクトに接続すると、Antigravity で返信できます。";
+"Connect this project to reply in Antigravity." = "返信するには、このプロジェクトを Antigravity に接続してください。";
 "Open the original project in Antigravity to continue." = "Antigravity で元のプロジェクトを開いてください。";
 "Antigravity is offline for this project." = "このプロジェクトと Antigravity の接続が切れています。";
 "Update the Antigravity connection to change models." = "Antigravity との接続を更新すると、モデルを変更できます。";
@@ -1190,8 +1219,7 @@
 "Reply settings" = "返信設定";
 "Reasoning effort" = "推論の強度";
 "Choose a model first" = "先にモデルを選択";
-"Use session settings" = "会話の設定を使う";
-"No other options for this session." = "この会話で選べる他の設定はありません。";
+"Use session settings" = "セッションの設定を使う";
 "Couldn’t load models from the original client." = "元のアプリからモデル一覧を取得できませんでした。";
 "Default" = "デフォルト";
 "Plan" = "プラン";

@@ -47,6 +47,9 @@ struct HandoffAdvice: Equatable {
             .sorted { $0.updatedAt > $1.updatedAt }
         let compatible = recent.first { $0.phase == .completed && $0.isIndependentReview == (task == .review) }
         model = compatible?.model
+        // Model history is project-wide. An unsuccessful delivery belongs to
+        // its originating conversation, not every chat in the same folder.
+        let prior = recent.first { $0.callerURI == origin && !$0.isIndependentReview }
         let source = capacity[current], target = capacity[other]
         let fallback: Agent? = task != .review && source?.remaining != 0 ? current : nil
         let related = loops.filter { $0.callerURI == origin || $0.targetURI == origin }
@@ -78,9 +81,12 @@ struct HandoffAdvice: Equatable {
         } else if source?.remaining == 0 {
             recipient = (target?.remaining ?? 0) > 0 ? other : nil
             reason = recipient == nil ? "Refresh quotas before switching." : "The current assistant has no quota left."
-        } else if recent.first?.phase == .failed || recent.first?.phase == .endedWithoutReply {
+        } else if prior?.phase == .failed {
             recipient = current
             reason = "The most recent handoff to this assistant failed."
+        } else if prior?.phase == .endedWithoutReply {
+            recipient = current
+            reason = "The last handoff ended without a reply."
         } else if let source, target?.hasRoom(comparedTo: source) == true {
             recipient = other
             reason = "The other assistant has more room in the same quota window."
@@ -99,6 +105,12 @@ struct HandoffAdvice: Equatable {
 
 enum HandoffChoice: Equatable {
     case original, fresh, linked(String)
+
+    func quotaWarning(current: Double?, other: Double?) -> String? {
+        if self == .original { return current == 0 ? "The current assistant has no quota left." : nil }
+        guard let other, other < 1 else { return nil }
+        return other == 0 ? "The other assistant has no quota left." : "The other assistant has less than 1% left."
+    }
 
     func resolve(source: Session, peers: [Session], review: Bool) -> ConversationTurn.Destination? {
         if review { return self == .fresh ? .newConversation(review: true) : nil }
@@ -187,7 +199,7 @@ struct HandoffAdvisor: View {
         let selected: HandoffChoice = task == .review ? .fresh : choice ?? recommended
         let destination = selected.resolve(source: session, peers: peers, review: task == .review)
         let canSwitch = connected && (capacity[other]?.remaining ?? 100) >= 1
-        let allowed = selected == .original ? capacity[session.agent]?.remaining != 0 : canSwitch
+        let warning = selected.quotaWarning(current: capacity[session.agent]?.remaining, other: capacity[other]?.remaining)
         let recipient = selected == .original ? session.agent : other
         return VStack(alignment: .leading, spacing: 9) {
             HStack {
@@ -223,7 +235,7 @@ struct HandoffAdvisor: View {
                 }
             }.foregroundStyle(.secondary).frame(minHeight: 34, alignment: .topLeading)
             Hairline()
-            if advice.recipient != nil, let destination, allowed {
+            if advice.recipient != nil, let destination, warning == nil, selected == .original || connected {
                 draft(recipient, destination: destination)
             } else if !connected {
                 Button(lang.text("Connection details")) {
@@ -231,7 +243,7 @@ struct HandoffAdvisor: View {
                     store.openSettings(.general)
                 }.buttonStyle(InlineActionStyle(appearance: .tinted))
             } else if advice.recipient != nil {
-                Text(lang.text("The calling project or session link has changed.")).foregroundStyle(.secondary)
+                Text(lang.text(warning ?? "The calling project or session link has changed.")).foregroundStyle(.secondary)
             }
         }
         // Freeze the proposed destination while the user types, even on a quota refresh.

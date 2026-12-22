@@ -92,12 +92,16 @@ public struct VPSApplicationSnapshot: Sendable {
 
     private struct Response: Decodable {
         let connections: [Entry]
-        private enum CodingKeys: String, CodingKey { case connections }
+        let uploadTotal, downloadTotal: UInt64?
+        private enum CodingKeys: String, CodingKey { case connections, uploadTotal, downloadTotal }
 
         init(from decoder: Decoder) throws {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
             // Mihomo can encode its empty list as null. A missing key is an invalid response.
             connections = try fields.decode([Entry]?.self, forKey: .connections) ?? []
+            // Partial controller implementations must not break the connections list.
+            uploadTotal = try? fields.decode(UInt64.self, forKey: .uploadTotal)
+            downloadTotal = try? fields.decode(UInt64.self, forKey: .downloadTotal)
         }
     }
     private struct Connection: Sendable {
@@ -108,6 +112,14 @@ public struct VPSApplicationSnapshot: Sendable {
     private let connections: [String: Connection]
     private let observedIDs: Set<String>
     public var count: Int { observedIDs.count }
+    /// Controller-wide totals include short-lived and direct connections that
+    /// aren't in the per-application table by the time we read it.
+    public struct Totals: Sendable {
+        public let upload, download: UInt64
+        public let uptime: TimeInterval
+        public let date: Date
+    }
+    public let totals: Totals?
     /// Only the visible Connections sheet asks for destinations.
     public let details: [MihomoConnection]?
     private let time: TimeInterval
@@ -168,6 +180,11 @@ public struct VPSApplicationSnapshot: Sendable {
                                           startedAt: entry.start?.date)
         }
         self.time = time
+        if let upload = response.uploadTotal, let download = response.downloadTotal {
+            totals = Totals(upload: upload, download: download, uptime: time, date: sampledAt)
+        } else {
+            totals = nil
+        }
         self.requestStartedAt = requestStartedAt ?? sampledAt
         self.sampledAt = sampledAt
         self.connections = result

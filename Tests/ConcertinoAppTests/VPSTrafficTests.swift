@@ -5,6 +5,52 @@ import Foundation
 #endif
 
 enum VPSTrafficChecks {
+    static func proxyTrafficHistory() throws {
+        var history = ProxyTrafficHistory()
+        func observe(_ time: Double, up: Any, down: Any, afterSleep: Double = 0) throws {
+            let data = try JSONSerialization.data(withJSONObject: [
+                "connections": NSNull(), "uploadTotal": up, "downloadTotal": down
+            ])
+            guard let snapshot = VPSApplicationSnapshot(data: data, sockets: nil, time: time,
+                    sampledAt: Date(timeIntervalSince1970: time + afterSleep)) else {
+                throw AppCheckFailure("An invalid traffic counter broke the connection list")
+            }
+            history.record(snapshot.totals)
+        }
+        try observe(0, up: 300, down: 100)
+        try expect(history.totals?.upload == 300 && history.totals?.download == 100 && history.samples.isEmpty,
+                   "Show both totals immediately, even before the first rate")
+        try observe(2.5, up: 325, down: 5100)
+        try expect(history.samples.last?.rate.upload == 10 && history.samples.last?.rate.download == 2_000 &&
+                   history.nearest(to: 0.9) == nil && history.nearest(to: 1)?.rate.download == 2_000,
+                   "Use elapsed time and full totals even when every connection has already closed")
+        try observe(4.5, up: 0, down: 5300)
+        try expect(history.totals?.upload == 0 && history.totals?.download == 5300 && history.samples.isEmpty,
+                   "Respect controller resets without inventing a rate or carrying over old totals")
+        try observe(6.5, up: 0, down: 5300)
+        try expect(history.samples.last?.rate == VPSByteRate() && history.ceiling > 0, "Represent idle traffic as zero")
+        try observe(8.5, up: 200, down: 6000, afterSleep: 30)
+        try expect(history.samples.isEmpty, "A sleeping Mac must not produce a phantom transfer")
+        try observe(10.5, up: 400, down: 6500, afterSleep: 30)
+        try observe(25, up: 500, down: 7000, afterSleep: 30)
+        try expect(history.samples.isEmpty, "Do not join across a missed polling interval")
+        for value in [NSNull() as Any, -1, "unknown"] {
+            try observe(27, up: value, down: 7020)
+            try expect(history.totals == nil, "Missing or invalid totals should hide the graph only")
+        }
+        for t in stride(from: 100, through: 1_000, by: 2) {
+            try observe(Double(t), up: t * 1500, down: t * 72)
+        }
+        try expect(history.samples.count == 31 && history.nearest(to: 0)?.uptime == 940 &&
+                   history.nearest(to: 0.51)?.uptime == 970 && history.nearest(to: 1)?.uptime == 1_000 &&
+                   history.ceiling >= 1500, "Keep a bounded minute and use one scale for both directions")
+        history.record(nil)
+        try expect(history.totals == nil && history.samples.isEmpty, "Remove stale totals when the source disconnects")
+        try observe(1_002, up: 8_000_000, down: 9_000_000)
+        try expect(history.samples.isEmpty && history.totals?.upload == 8_000_000 && history.totals?.download == 9_000_000,
+                   "Use the full controller counters after reconnecting, independent of the one-minute sample window")
+    }
+
     static func outletOrder() throws {
         func app(_ name: String, sending: Bool = false) -> VPSApplicationRate {
             var rate = VPSByteRate()

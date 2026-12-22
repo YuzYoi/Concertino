@@ -1085,10 +1085,20 @@ enum UsageChecks {
         store.setProfileAccent(combined, for: .combinedActivity)
         try expect(store.combinedActivityColor == Color(profileRGB: 0x018673),
                    "The combined grid must immediately reflect a custom color")
+        try expect(store.profileColor(for: .codex) == Color(profileRGB: codex.rgb) &&
+                   store.profileColor(for: .antigravity) == Color(profileRGB: antigravity.rgb),
+                   "Reply labels must keep their own agent color after editing combined activity")
         for scheme in [ColorScheme.dark, .light] {
             environment.colorScheme = scheme
-            for rgb in [0x000000, 0xFFFFFF, 0x018673, 0x6266CE, 0xFCE729] {
+            for rgb in [0x000000, 0xFFFFFF, 0x018673, 0x6266CE, 0xFCE729, codex.rgb, antigravity.rgb] {
                 let tint = Color(profileRGB: rgb)
+                let label = EffortTint(color: tint).resolve(in: environment)
+                let level = label.resolve(in: environment).chartLuminance
+                try expect(scheme == .dark ? level >= 0.389 : level <= 0.141,
+                           "A custom accent must remain legible as an effort label")
+                if (scheme == .light && rgb == 0) || (scheme == .dark && rgb == 0xFFFFFF) {
+                    try expect(label == tint, "An already legible effort must retain the original color")
+                }
                 let badge = SidebarFooter.UpdateBadge(tint: tint) {}
                 let colors = badge.colors(in: environment)
                 let fill = colors.fill.resolve(in: environment)

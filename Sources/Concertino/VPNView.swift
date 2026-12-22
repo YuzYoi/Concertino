@@ -18,6 +18,7 @@ struct NetworkVPNView: View {
     @ViewState private var connectionCount: Int?
     @ViewState private var connections: [MihomoConnection]?
     @ViewState private var sampledAt = Date()
+    @ViewState private var traffic = ProxyTrafficHistory()
 
     private var showsTraffic: Bool {
         preferences.showsAppTraffic(hasProfile: proxy.current != nil, managed: store.managed)
@@ -96,7 +97,10 @@ struct NetworkVPNView: View {
             // A frozen sample must never carry over to a different route.
             connections = nil
             paused = false
+            traffic = ProxyTrafficHistory()
         }
+        .onChange(of: preferences) { _, _ in traffic = ProxyTrafficHistory() }
+        .onChange(of: store.managed) { _, _ in traffic = ProxyTrafficHistory() }
         .task(id: Poll(visible: visible, preferences: preferences, revision: proxy.revision,
                        managed: store.managed, showsTraffic: showsTraffic, details: showingConnections,
                        paused: paused && showingConnections)) {
@@ -109,7 +113,10 @@ struct NetworkVPNView: View {
                 routes = nil
             }
             checking = true
-            guard visible else { return }
+            guard visible else {
+                traffic = ProxyTrafficHistory()
+                return
+            }
             var last: VPSApplicationSnapshot?
             var profile: VPSRouteProfileRevision?
             if preferences.source == .mihomo {
@@ -134,6 +141,7 @@ struct NetworkVPNView: View {
                                                                managed: store.managed, includeDetails: details)
                     guard !Task.isCancelled else { return }
                     connectionCount = sample?.count
+                    traffic.record(sample?.totals)
                     if details {
                         sampledAt = Date()
                         connections = sample?.details
@@ -150,6 +158,9 @@ struct NetworkVPNView: View {
     @ViewBuilder private var diagnostics: some View {
         if showsTraffic {
             VStack(alignment: .leading, spacing: 10) {
+                if traffic.totals != nil {
+                    ProxyTrafficChart(history: traffic)
+                }
                 HStack {
                     Text(lang.text("App traffic")).font(AppTypography.sectionTitle)
                     Spacer(minLength: 6)
@@ -250,14 +261,7 @@ private struct ActiveVPNCard: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 14) {
                             ForEach(node.apps) { app in
-                                let appName = FileManager.default.displayName(atPath: app.bundlePath)
-                                    .replacingOccurrences(of: ".app", with: "")
-                                HStack(spacing: 5) {
-                                    Image(nsImage: NSWorkspace.shared.icon(forFile: app.bundlePath))
-                                        .resizable().frame(width: 14, height: 14)
-                                    Text(verbatim: appName).font(.caption2).lineLimit(1)
-                                }
-                                .padding(.vertical, 2)
+                                RouteAppLabel(path: app.bundlePath).equatable()
                             }
                         }
                     }
@@ -266,5 +270,22 @@ private struct ActiveVPNCard: View {
                 .background { CardSurface(nested: true) }
             }
         }
+    }
+}
+
+/// Updating a rate should not ask the file system for each application's
+/// localized name and icon on every poll.
+private struct RouteAppLabel: View, Equatable {
+    let path: String
+
+    var body: some View {
+        let name = FileManager.default.displayName(atPath: path)
+        HStack(spacing: 5) {
+            Image(nsImage: AppIconCache.icon(for: path))
+                .resizable().scaledToFit().frame(width: 14, height: 14)
+            Text(verbatim: name.hasSuffix(".app") ? String(name.dropLast(4)) : name)
+                .font(.caption2).lineLimit(1)
+        }
+        .padding(.vertical, 2)
     }
 }

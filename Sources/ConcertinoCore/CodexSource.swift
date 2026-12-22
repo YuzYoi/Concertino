@@ -553,6 +553,25 @@ enum CodexSource {
         try transcript(in: session, turn: nil, answer: nil).messages
     }
 
+    /// Live JSONL files support a direct seek. For an archived transcript
+    /// the same offsets refer to the stream after decompression.
+    static func record(in file: URL, at offset: Int64) throws -> Data? {
+        var cursor: Int64 = 0
+        var result: Data?
+        try readLines(file, prepare: { fd in
+            cursor = lseek(fd, offset, SEEK_SET)
+        }) { line in
+            guard cursor >= 0, !Task.isCancelled else { return false }
+            if cursor == offset {
+                result = line
+                return false
+            }
+            cursor += Int64(line.count)
+            return cursor <= offset
+        }
+        return result
+    }
+
     static func recordedInterruption(in session: Session, turn: String) throws -> Bool {
         try recordedLifecycleEvent("turn_aborted", in: session, turn: turn)
     }
@@ -675,7 +694,9 @@ enum CodexSource {
         var reply: Message?
         var messages: [Message] = []
         var lastWasItem: Bool?
+        var offset: Int64 = 0
         try readLines(session.sourceFile) { line in
+            defer { offset += Int64(line.count) }
             if (forSearch || includeSettings) && Task.isCancelled { return false }
             if isLargeNonChatRecord(line) { return true }
             if includeSettings { settings.read(line) }
@@ -692,7 +713,7 @@ enum CodexSource {
             if isBoundary, obj["type"] as? String == "turn_context" || payload["type"] as? String == "task_started",
                let id = payload["turn_id"] as? String { active = id }
             guard let type = payload["type"] as? String else { return true }
-            let text: String, isUser: Bool, fromItem: Bool
+            let text: String, isUser: Bool, fromItem: Bool, images: Int
             if obj["type"] as? String == "response_item", type == "message",
                let role = payload["role"] as? String, ["user", "assistant"].contains(role),
                let content = payload["content"] as? [[String: Any]] {
@@ -700,20 +721,28 @@ enum CodexSource {
                 text = messageText(content, assistant: !isUser)
                 fromItem = true
                 if isUser && (text.hasPrefix("<environment_context>") || text.hasPrefix("# AGENTS.md instructions") || text.hasPrefix("<subagent_notification>")) { return true }
+                images = isUser ? content.lazy.filter { $0["type"] as? String == "input_image" }.count : 0
             } else if obj["type"] as? String == "event_msg", ["user_message", "agent_message"].contains(type),
                       let body = payload["message"] as? String {
                 text = body
                 isUser = type == "user_message"
                 fromItem = false
+                images = isUser ? (payload["images"] as? [String])?.count ?? 0 : 0
             } else { return true }
-            guard !text.isEmpty else { return true }
+            guard !text.isEmpty || images > 0 else { return true }
+            let record = includeSettings && images > 0
+                ? MessageAttachment.Record(file: session.sourceFile, offset: offset, line: line) : nil
             if let origin = lastWasItem, origin != fromItem, let last = messages.last, last.isUser == isUser && last.text == text {
+                if images > 0, includeSettings || forSearch,
+                   fromItem || last.annotations?.attachments.contains(where: { $0.record != nil }) != true {
+                    messages[messages.count - 1].annotations = annotations.read(text, isUser: true, imageCount: images, record: record)
+                }
                 lastWasItem = nil
                 return true
             }
             var message = Message(id: messages.count, isUser: isUser, text: text)
             if includeSettings || forSearch {
-                message.annotations = annotations.read(text, isUser: isUser)
+                message.annotations = annotations.read(text, isUser: isUser, imageCount: images, record: record)
             }
             if let clock, let stamp = obj["timestamp"] as? String { message.timestamp = clock.read(stamp) }
             messages.append(message)

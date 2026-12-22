@@ -147,6 +147,24 @@ import SwiftUI
                            "Both navigation layouts should finish fully visible")
                 try expect((open.chatWidth != nil) == (width >= threshold) && open.readingWidth == open.detailWidth &&
                            closed.detailWidth == open.detailWidth + wide - narrow, "Split and page widths must match the usable window")
+                for columns in [open, closed] {
+                    guard let panes = columns.sessionPanes else {
+                        try expect(width < threshold, "Compact navigation must have no divider")
+                        continue
+                    }
+                    let automatic = panes.listWidth(nil)
+                    try expect(panes.available - automatic == columns.chatWidth && panes.listWidth(.nan) == automatic,
+                               "Resetting the divider should restore the automatic split")
+                    let minimum = panes.listWidth(-500), maximum = panes.listWidth(5000)
+                    try expect(minimum == DesignTokens.minimumSessionListWidth && maximum > minimum &&
+                               panes.available - maximum == DesignTokens.minimumConversationWidth,
+                               "The divider must stop at both limits with either sidebar layout")
+                    for desired: CGFloat in [0, 253.83, 291.12, 750, 3000] {
+                        let result = panes.listWidth(desired)
+                        try expect(result >= minimum && result <= maximum && result.truncatingRemainder(dividingBy: pixel) == 0,
+                                   "Dragging must stay pixel aligned across screen scales")
+                    }
+                }
                 if let chat = open.chatWidth {
                     let list = open.detailWidth - pixel - chat
                     try expect((DesignTokens.masterListWidth...340).contains(list) &&
@@ -170,8 +188,7 @@ import SwiftUI
     }
 
     private static func checkMetadata() throws {
-        let width = DesignTokens.splitDetailBreakpoint - DesignTokens.masterListWidth -
-            Hairline.thickness - 2 * DetailLayout.pageInset
+        let width = DesignTokens.minimumConversationWidth - 2 * DetailLayout.pageInset
         let session = Session(agent: .antigravity, uuid: UUID().uuidString,
                               title: String(repeating: "Archived child • 子会话 ", count: 10), roots: [],
                               updated: Date(timeIntervalSince1970: 1_798_000_000), archived: true,
@@ -180,7 +197,7 @@ import SwiftUI
         for language in AppLanguage.allCases {
             for compact in [false, true] {
                 let row = SessionRow(session: session, compact: compact).environment(\.appLanguage, language)
-                let base = compact ? DesignTokens.masterListWidth - 32 : 510
+                let base = compact ? DesignTokens.minimumSessionListWidth - 32 : 510
                 let closed = base + DesignTokens.railExpandedWidth - DesignTokens.railCompactWidth
                 let before = NSHostingView(rootView: row.frame(width: base)).fittingSize
                 let after = NSHostingView(rootView: row.frame(width: closed)).fittingSize
@@ -299,6 +316,16 @@ import SwiftUI
         let earlier = initial.count - SessionTranscriptState.previewCount
         try expect(state.earlierCount == earlier, "The first read should show the normal preview")
 
+        var resized = SessionTranscriptState(sessionID: UUID().uuidString)
+        resized.didRead(initial)
+        let visible = initial.dropFirst(earlier)
+        let rendered = resized.measuredRange(in: visible)
+        resized.reading.anchor = .init(messageID: initial[38].id, fraction: 0.53)
+        resized.restoreReadingPosition()
+        try expect(resized.measuredRange(in: visible) == rendered && rendered == earlier..<initial.count &&
+                   resized.restoring == resized.reading.anchor,
+                   "Resizing near the end must keep the same messages mounted, including their rich previews")
+
         var heavy = SessionTranscriptState(sessionID: UUID().uuidString)
         let exchange = [
             Message(id: 130, isUser: true, text: "What changed?"),
@@ -315,6 +342,8 @@ import SwiftUI
         linked.didRead(history, jumpTo: initial[2].id)
         try expect(linked.earlierCount == 0 && linked.pinnedID == initial[2].id,
                    "A search match takes precedence over the latest exchange")
+        try expect(linked.measuredRange(in: history[...]) == 0..<6,
+                   "An older match must be measured with its neighbors without loading the whole transcript")
 
         for (count, row) in [(41, 23), (43, 30), (70, 33)] {
             let bookmark = SessionReading.Anchor(messageID: messages[row].id, fraction: 0.42)
@@ -378,6 +407,25 @@ import SwiftUI
         try expect(previous.holding, "The restored position should be held until the reader moves")
         clip.setBoundsOrigin(NSPoint(x: 0, y: 240))
         try expect(previous.holding, "Remeasuring earlier rows can move the clip without a user scroll")
+        previous.userScrolled(in: NSClipView())
+        try expect(previous.holding, "An outgoing reader must not release the new reader's bookmark")
+
+        // A long lazy prefix can shrink past the current scroll position in
+        // the very first frame after a trackpad gesture over a table.
+        let viewport = NSClipView(frame: CGRect(x: 0, y: 0, width: 500, height: 600))
+        viewport.documentView = NSView(frame: CGRect(x: 0, y: 0, width: 500, height: 12_000))
+        let position = SessionTranscriptState.Position()
+        position.clip = viewport
+        position.pin = .init(messageID: reply, fraction: 0)
+        position.rowY = 10_000
+        viewport.scroll(to: CGPoint(x: 0, y: 10_070))
+        position.userScrolled(in: viewport)
+        let row = CGRect(x: 0, y: 7000, width: 500, height: 500)
+        let bottom = CGRect(x: 0, y: 8400, width: 500, height: 600)
+        try expect(!position.holding && position.origin(for: row, in: bottom, documentHeight: 9000) == 7070,
+                   "A shorter document must preserve the 70-point scroll from the match, not jump to the end")
+        try expect(position.origin(for: row, in: bottom, documentHeight: 12_000) == nil,
+                   "A new scroll position inside the document must not be mistaken for clamping")
         var rewritten = initial
         rewritten[5] = Message(id: 1000, isUser: false, text: "Replacement")
         reopened.didRead(rewritten)
@@ -413,6 +461,10 @@ import SwiftUI
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = AppStore(defaults: defaults)
+        store.sessionListWidth = 332.5
+        try expect(AppStore(defaults: defaults).sessionListWidth == 332.5, "Restore the chosen session divider after reopening")
+        store.sessionListWidth = nil
+        try expect(defaults.object(forKey: "sessionListWidth") == nil, "A double click should restore automatic sizing")
         var library = Library()
         library.sessions = [other, codex]
         library.projects = [Project(path: path, agents: [.codex, .antigravity], sessions: library.sessions)]
