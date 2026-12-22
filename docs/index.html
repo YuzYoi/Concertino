@@ -15,13 +15,14 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="assets/concertino.png">
   <script src="appearance.js?v=5"></script>
-  <link rel="stylesheet" href="style.css?v=8">
+  <link rel="stylesheet" href="style.css?v=9">
   <link rel="stylesheet" href="desktop.css?v=9">
   <link rel="stylesheet" href="dialogs.css?v=6">
   <link rel="stylesheet" href="overview.css?v=6">
   <link rel="stylesheet" href="projects.css?v=7">
   <link rel="stylesheet" href="panels.css?v=6">
   <script src="tour.js?v=5" defer></script>
+  <script src="releases.js" defer></script>
   <script src="activity.js?v=5" defer></script>
   <script src="project-samples.js?v=5" defer></script>
   <script src="samples.js?v=5" defer></script>
@@ -78,6 +79,7 @@
       <a href="#product" data-zh="产品体验" data-ja="製品">Product</a>
       <a href="#features" data-zh="功能" data-ja="機能">Features</a>
       <a href="#faq" data-zh="常见问题" data-ja="よくある質問">FAQ</a>
+      <a href="#whats-new" data-zh="更新日志" data-ja="更新履歴">What’s New</a>
     </nav>
     <div class="utilities">
       <details class="appearance" hidden>
@@ -220,6 +222,19 @@
       </div>
     </section>
 
+    <section class="wrap faq" id="whats-new" aria-labelledby="release-title">
+      <h2 id="release-title" data-zh="更新日志" data-ja="更新履歴">What’s New</h2>
+      <div class="release-list" role="region" aria-labelledby="release-title" tabindex="0">
+        <template>
+          <details>
+            <summary><span></span><time></time><svg aria-hidden="true"><use href="#plus"/></svg></summary>
+            <dl></dl>
+          </details>
+        </template>
+        <noscript><a href="https://github.com/YuzYoi/Concertino/releases">View releases on GitHub</a></noscript>
+      </div>
+    </section>
+
     <section class="wrap coda" aria-label="Download Concertino" data-zh-label="下载 Concertino" data-ja-label="Concertino をダウンロード">
       <img width="92" height="92" src="assets/concertino.png" alt="">
       <h2 data-zh="在 Mac 上打开 Concertino。" data-ja="Concertino を Mac で。">Get Concertino for Mac.</h2>
@@ -229,6 +244,7 @@
   <footer class="wrap">
     <span>Concertino © 2026 YuzYoi</span>
     <a class="guide" href="https://github.com/YuzYoi/Concertino#readme" data-zh="使用说明" data-ja="使い方">Guide</a>
+    <a href="#whats-new" data-zh="更新日志" data-ja="更新履歴">What’s New</a>
     <a href="https://github.com/YuzYoi/Concertino/blob/main/LICENSE">GPL-3.0</a>
     <a href="https://github.com/YuzYoi/Concertino/blob/main/NOTICE" data-zh="第三方声明" data-ja="第三者の権利表示">Notices</a>
     <a href="https://github.com/YuzYoi/Concertino/issues" data-zh="反馈问题" data-ja="問題を報告">Issues</a>
