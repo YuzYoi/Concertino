@@ -202,7 +202,7 @@ final class AppStore: ObservableObject {
     private var codexQuotaFailedAt: Date?
     @Published private(set) var codexReport: CodexQuotaReport?
     private var quotaTrends = QuotaTrends()
-    private let codexHome: URL
+    private let fetchCodexQuota: @Sendable () -> CodexQuotaReport?
     private var lastQuotaAttempt: ContinuousClock.Instant?
     private var lastQuotaSuccess: ContinuousClock.Instant?
     private var lastCodexAttempt: ContinuousClock.Instant?
@@ -225,7 +225,7 @@ final class AppStore: ObservableObject {
     private let linkPreferences: SessionLinkPreferences
 
     init(defaults: UserDefaults = SessionLinks.preferences, localIndex: LocalIndex? = nil,
-         appInstallations: [PersonalApp: URL] = [:]) {
+         appInstallations: [PersonalApp: URL] = [:], fetchCodexQuota: (@Sendable () -> CodexQuotaReport?)? = nil) {
         self.defaults = defaults
         updateChecks = DailyUpdateCheck(defaults: defaults)
         networkJournal = NetworkJournal(defaults: defaults)
@@ -239,9 +239,9 @@ final class AppStore: ObservableObject {
         let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
             .appendingPathComponent("io.github.idealstarry.concertino/activity-v1", isDirectory: true)
         let root = LocalIndex.codexDirectory()
-        codexHome = root
+        self.fetchCodexQuota = fetchCodexQuota ?? { CodexQuotaReport.fetch(codexHome: root) }
         overviewCache = localIndex == nil ? cache.map { CombinedUsage.cacheURL(in: $0, codexHome: root) } : nil
-        index = localIndex ?? LocalIndex(codexHome: codexHome, activityCacheDirectory: cache)
+        index = localIndex ?? LocalIndex(codexHome: root, activityCacheDirectory: cache)
         profileAccents = Dictionary(uniqueKeysWithValues: ProfileAccent.Target.allCases.map {
             ($0, ProfileAccent.load(for: $0, from: defaults))
         })
@@ -680,9 +680,7 @@ final class AppStore: ObservableObject {
         let generation = sourceGeneration
         Task {
             defer { codexRequest = .idle }
-            let report = await Task.detached(priority: .utility) { [codexHome] in
-                CodexQuotaReport.fetch(codexHome: codexHome)
-            }.value
+            let report = await Task.detached(priority: .utility, operation: fetchCodexQuota).value
             guard generation == sourceGeneration else { return }
             if let report {
                 acceptQuotaReport(report)

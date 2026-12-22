@@ -368,6 +368,7 @@ final class UsageMenuContent: NSView {
 @MainActor struct MenuRefresh {
     let agents: [Agent]
     let network: NetworkProxy?
+    static let subscriptionTimeout: Duration = .seconds(5)
 
     func subscriptionID(in store: AppStore) -> UUID? {
         guard store.workspace.showNetworkMenu, let profile = network?.current,
@@ -380,21 +381,27 @@ final class UsageMenuContent: NSView {
     }
 
     func isRefreshing(in store: AppStore) -> Bool {
-        (agents.contains(.codex) && store.codexRequest == .menu) ||
-        (agents.contains(.antigravity) && store.geminiRequest == .menu) ||
-        (subscriptionID(in: store) != nil && network?.refreshingUsage != nil)
+        // A slow subscription must never own the footer while quotas are visible.
+        if !agents.isEmpty {
+            return (agents.contains(.codex) && store.codexRequest == .menu) ||
+                (agents.contains(.antigravity) && store.geminiRequest == .menu)
+        }
+        return subscriptionID(in: store) != nil && network?.refreshingUsage != nil
     }
 
     func canRefresh(in store: AppStore) -> Bool {
         guard !isRefreshing(in: store) else { return false }
-        if subscriptionID(in: store) != nil { return network?.locked == false }
-        return !agents.isEmpty
+        return !agents.isEmpty || (subscriptionID(in: store) != nil && network?.locked == false)
     }
 
-    func perform(in store: AppStore) {
-        guard canRefresh(in: store) else { return }
+    @discardableResult
+    func perform(in store: AppStore, readUsage: @escaping (URL) async throws -> ProxyQuota? = MihomoFiles.fetchUsage)
+        -> Task<Bool, Error>? {
+        guard canRefresh(in: store) else { return nil }
         if !agents.isEmpty { store.refreshMenuQuotas(agents) }
-        if let id = subscriptionID(in: store) { network?.refreshUsage(id) }
+        guard let id = subscriptionID(in: store) else { return nil }
+        // NetworkProxy coalesces pending reads and skips locked profiles.
+        return network?.refreshUsage(id, timeout: Self.subscriptionTimeout, using: readUsage)
     }
 }
 

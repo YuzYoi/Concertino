@@ -667,10 +667,42 @@ import ConcertinoCore
         }
     }
 
+    // A timed-out transport may still deliver headers. Only the caller can
+    // save a report, and it stops listening as soon as this deadline expires.
+    private static func usageReport(until deadline: ContinuousClock.Instant?,
+                                    read: @escaping @MainActor () async throws -> ProxyQuota?) async throws -> ProxyQuota? {
+        guard let deadline else { return try await read() }
+        let (results, reply) = AsyncThrowingStream<ProxyQuota?, Error>.makeStream()
+        let transfer = Task {
+            do {
+                try Task.checkCancellation()
+                let report = try await read()
+                try Task.checkCancellation()
+                reply.yield(report)
+                reply.finish()
+            } catch { reply.finish(throwing: error) }
+        }
+        let timer = Task {
+            try await Task.sleep(until: deadline, clock: .continuous)
+            reply.finish(throwing: ProxyFailure.download)
+        }
+        defer {
+            transfer.cancel()
+            timer.cancel()
+        }
+        for try await report in results {
+            try Task.checkCancellation()
+            guard ContinuousClock.now < deadline else { throw ProxyFailure.download }
+            return report
+        }
+        throw CancellationError()
+    }
+
     // The request belongs to the profile, so navigating to Profiles must not
     // cancel it. The server reports usage independently from the node list.
     @discardableResult
-    func refreshUsage(_ id: UUID, using read: @escaping (URL) async throws -> ProxyQuota? = MihomoFiles.fetchUsage)
+    func refreshUsage(_ id: UUID, timeout: Duration? = nil,
+                      using read: @escaping (URL) async throws -> ProxyQuota? = MihomoFiles.fetchUsage)
         -> Task<Bool, Error>? {
         guard !locked, refreshingUsage == nil, let source = current, source.id == id,
               let url = source.subscription else { return nil }
@@ -678,6 +710,7 @@ import ConcertinoCore
         usageNotice = nil
         refreshingUsage = id
         let updated = source.updated
+        let deadline = timeout.map { ContinuousClock.now.advanced(by: $0) }
         let request = Task {
             var phase = UsagePhase.failed
             defer {
@@ -689,12 +722,15 @@ import ConcertinoCore
                 }
             }
             try Task.checkCancellation()
-            let report = try await read(url)
-            // Let a concurrent route selection finish first. A superseded
-            // response is not a failed network request.
+            let report = try await Self.usageReport(until: deadline) { [weak proxy = self] in
+                let value = try await read(url)
+                // Wait within the same budget without cancelling a route switch.
+                await proxy?.operation?.value
+                await proxy?.advisor.pendingCommit?.value
+                return value
+            }
+            // A superseded response is not a failed network request.
             phase = .idle
-            await operation?.value
-            await advisor.pendingCommit?.value
             guard !locked, var profile = current, profile.id == id, profile.subscription == url,
                   profile.updated == updated else { throw ProxyFailure.changed }
             try Task.checkCancellation()
@@ -714,6 +750,7 @@ import ConcertinoCore
                 phase = .idle
                 throw ProxyFailure.changed
             }
+            if let deadline, ContinuousClock.now >= deadline { throw ProxyFailure.download }
             try save()
             library = next
             phase = .updated

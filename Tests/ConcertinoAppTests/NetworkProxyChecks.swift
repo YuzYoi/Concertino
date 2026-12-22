@@ -329,6 +329,7 @@ import Darwin
         } catch is CancellationError {}
         try expect(try Data(contentsOf: files.library) == bytes && proxy.refreshingUsage == nil,
                    "Explicit cancellation must not change the saved profile")
+        try await delayedUsage(proxy, files: files, id: id)
         var changed = saved
         changed.update(try profile("Added elsewhere"))
         do {
@@ -365,15 +366,15 @@ import Darwin
         guard let group = proxy.selectors.first(where: { $0.name == "Routes" }) else {
             throw AppCheckFailure("Missing adjustable group")
         }
-        let concurrent = try await check(id) { _ in
+        let concurrent = proxy.refreshUsage(id, timeout: MenuRefresh.subscriptionTimeout) { _ in
             try expect(proxy.choose("Alpha", in: group) != nil && proxy.busy,
                        "A user choice can start while the usage response is in flight")
             return fresh
         }
-        try expect(try concurrent && proxy.current?.selected[group.name] == "Alpha" &&
+        try expect(try await concurrent?.value == true && proxy.current?.selected[group.name] == "Alpha" &&
                    proxy.usagePhase(for: id) == .updated && files.load() == proxy.library,
                    "Keep both the user's new node and the response, without reporting a failure")
-        let shuttingDown = proxy.refreshUsage(id) { _ in
+        let shuttingDown = proxy.refreshUsage(id, timeout: MenuRefresh.subscriptionTimeout) { _ in
             try await Task.sleep(for: .seconds(30))
             return fresh
         }
@@ -386,6 +387,45 @@ import Darwin
             _ = try await shuttingDown?.value
             throw AppCheckFailure("Usage request survived shutdown")
         } catch is CancellationError {}
+    }
+
+    private static func delayedUsage(_ proxy: NetworkProxy, files: MihomoFiles, id: UUID) async throws {
+        let original = proxy.library
+        let bytes = try Data(contentsOf: files.library)
+        // Model a transport which ignores cancellation and returns after the retry.
+        let (replies, reply) = AsyncStream<Void>.makeStream()
+        let late = Task {
+            for await _ in replies { break }
+            return ProxyQuota(header: "upload=1;download=2;total=100")
+        }
+        let (done, finish) = AsyncStream<Bool>.makeStream()
+        let fallback = Task {
+            try await Task.sleep(for: .seconds(2))
+            reply.finish()
+            finish.finish()
+        }
+        defer { reply.finish(); finish.finish(); fallback.cancel() }
+        let started = ContinuousClock.now
+        let pending = proxy.refreshUsage(id, timeout: .milliseconds(60)) { _ in
+            let value = await late.value
+            finish.yield(Task.isCancelled)
+            finish.finish()
+            return value
+        }
+        do {
+            _ = try await pending?.value
+            throw AppCheckFailure("An overdue usage request succeeded")
+        } catch ProxyFailure.download {}
+        try expect(try started.duration(to: .now) < .seconds(1) && proxy.refreshingUsage == nil &&
+                   proxy.usagePhase(for: id) == .failed && proxy.library == original &&
+                   Data(contentsOf: files.library) == bytes, "Release the menu on time and retain the last good balance and timestamp")
+        let retry = proxy.refreshUsage(id, timeout: MenuRefresh.subscriptionTimeout) { _ in nil }
+        try expect(try await retry?.value == false, "Accept another check immediately after timeout")
+        reply.finish()
+        var results = done.makeAsyncIterator()
+        try expect(await results.next() == true, "Cancel the expired transfer even when it ignores cancellation")
+        try expect(try proxy.library == original && proxy.usagePhase(for: id) == .unavailable &&
+                   Data(contentsOf: files.library) == bytes, "A late reply must not replace the retry or change the last good balance")
     }
 
     private static func stagedUsage(_ files: MihomoFiles, saved: ProxyLibrary, changed: ProxyLibrary) async throws {
@@ -1266,6 +1306,58 @@ import Darwin
         }
     }
 
+    private static func menuRefresh(_ menu: UsageMenu, store: AppStore, proxy: NetworkProxy,
+                                    profile: ProxyProfile, networkOnly: MenuRefresh) async throws {
+        func waitForQuota() async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+            while store.refreshingCodexQuota, ContinuousClock.now < deadline { await Task.yield() }
+            try expect(!store.refreshingCodexQuota && store.readings(for: .codex, at: Date()).first?.remainingPercent == 77,
+                       "Show the new quota independently of the subscription")
+        }
+        let popup = menu.makeMenu()
+        let panel = try UsageChecks.panel(menu, popup)
+        guard let refresh = popup.items.first(where: { $0.keyEquivalent == "r" })?.representedObject as? MenuRefresh else {
+            throw AppCheckFailure("Missing refresh command")
+        }
+        let (responses, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
+        let pending = refresh.perform(in: store) { _ in
+            for await _ in responses { break }
+            return nil
+        }
+        try expect(pending != nil && store.codexRequest == .menu && !refresh.canRefresh(in: store) &&
+                   proxy.refreshingUsage == profile.id, "One click starts both visible sections")
+        panel.close()
+        try await waitForQuota()
+        let reopened = menu.makeMenu()
+        let retryPanel = try UsageChecks.panel(menu, reopened)
+        guard let command = reopened.items.first(where: { $0.keyEquivalent == "r" }),
+              let retry = command.representedObject as? MenuRefresh else {
+            throw AppCheckFailure("Missing refresh command after reopening")
+        }
+        try expect(command.isEnabled && retry.canRefresh(in: store) && !retry.isRefreshing(in: store) &&
+                   networkOnly.isRefreshing(in: store) && !networkOnly.canRefresh(in: store),
+                   "Only a subscription-only menu waits for the balance")
+        reopened.performActionForItem(at: reopened.index(of: command))
+        try expect(store.codexRequest == .menu && !retry.canRefresh(in: store) && proxy.refreshingUsage == profile.id,
+                   "Retry via the shortcut without a duplicate subscription read")
+        try await waitForQuota()
+        try expect(retry.canRefresh(in: store) && proxy.refreshingUsage == profile.id,
+                   "Re-enable the footer while the subscription is stalled")
+        retryPanel.close()
+        release.finish()
+        _ = try await pending?.value
+        try expect(networkOnly.canRefresh(in: store), "Re-enable refresh even if no balance was reported")
+        let changing = proxy.edit(profile.id, name: profile.name, subscription: profile.subscription,
+                                  interval: profile.interval, keepRules: true)
+        try expect(proxy.locked && !networkOnly.canRefresh(in: store) && retry.canRefresh(in: store),
+                   "Network operations must not lock agent checks")
+        let blocked = retry.perform(in: store) { _ in throw AppCheckFailure("Read a locked profile") }
+        try expect(blocked == nil && store.codexRequest == .menu, "Start only the quota check when Network is busy")
+        await changing?.value
+        try await waitForQuota()
+    }
+
     private static func menu(_ files: MihomoFiles) async throws {
         let sample = MihomoController.trafficRate(#"{"up":1220,"down":3524000,"upTotal":8100,"downTotal":9402000}"#)
         try expect(sample?.download == 3_524_000 && sample?.upload == 1_220 &&
@@ -1276,7 +1368,10 @@ import Darwin
         let suite = "io.github.idealstarry.concertino.network." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let store = AppStore(defaults: defaults, localIndex: LocalIndex())
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex(), fetchCodexQuota: {
+            CodexQuotaReport(reply: ["rateLimits": ["primary": ["windowDurationMins": 300, "usedPercent": 23]]],
+                             observed: Date())
+        })
         let advisor = RouteAdvisor(journal: store.networkJournal)
         func makeProxy() -> NetworkProxy {
             NetworkProxy(files: files, script: files.root, advisor: advisor, changed: { _ in })
@@ -1345,13 +1440,6 @@ import Darwin
         }
         try expect(footer.refresh.agents == [.codex] && footer.refresh.subscriptionID(in: store) == first.id &&
                    footer.refresh.canRefresh(in: store), "One footer refresh covers both visible sections")
-        let pending = proxy.refreshUsage(first.id, using: { _ in nil })
-        try expect(footer.refresh.isRefreshing(in: store) && !footer.refresh.canRefresh(in: store) &&
-                   !networkRefresh.canRefresh(in: store), "An in-flight balance check also guards the keyboard shortcut")
-        footer.refresh.perform(in: store)
-        try expect(!store.refreshingCodexQuota, "Repeated clicks must not restart part of the same refresh")
-        _ = try await pending?.value
-        try expect(footer.refresh.canRefresh(in: store), "Re-enable refresh even if no balance was reported")
         try expect(card.frame.width == 272 && card.frame.height == 161 && card.frame.height == card.rootView.height &&
                    card.rootView.presentation?.isOpen == false && visible[2].submenu == nil,
                    "Reserve a usage row for a subscription without observing traffic in a closed menu")
@@ -1377,6 +1465,7 @@ import Darwin
         try expect(card.rootView.presentation?.isOpen == false, "Stop live readings even when the panel is retained")
         try expect(menu.panel == nil && destinations == [.proxy] && store.route == .network && !proxy.active,
                    "Dismiss before navigation without starting a core")
+        try await menuRefresh(menu, store: store, proxy: proxy, profile: first, networkOnly: networkRefresh)
         let direct: [AppLanguage: String] = [.english: "Direct", .simplifiedChinese: "直连",
             .traditionalChinese: "直連", .japanese: "直接"]
         let latency: [AppLanguage: String] = [.english: "Test all nodes", .simplifiedChinese: "批量测延迟",

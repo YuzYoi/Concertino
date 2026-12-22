@@ -310,6 +310,7 @@ struct MenuNetworkCard: View {
                 }
             }.frame(height: MenuQuotaGroup.rowHeight)
             if profile.subscription != nil {
+                let phase = proxy.usagePhase(for: profile.id)
                 HStack(spacing: 0) {
                     label("Usage")
                     if let quota = profile.quota, quota.reported {
@@ -319,6 +320,13 @@ struct MenuNetworkCard: View {
                         Text(lang.text("No usage data")).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
+                    if phase == .loading {
+                        ProgressView().controlSize(.mini)
+                            .accessibilityLabel(lang.text(phase.label))
+                    } else if phase == .failed || phase == .unavailable {
+                        Image(systemName: "info.circle").foregroundStyle(.secondary)
+                            .accessibilityLabel(lang.text(phase.label)).help(lang.text(phase.label))
+                    }
                 }
                 .frame(height: MenuQuotaGroup.rowHeight)
             }
