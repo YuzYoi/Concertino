@@ -133,16 +133,21 @@ enum CodexSource {
                     """ : "''"
             let projection = ["id", name, field("cwd"), seconds("created_at"), seconds("updated_at"),
                               "rollout_path", field("archived", or: "0"), "source", field("thread_source"),
-                              field("project_id"), field("attached_thread_parent_id"), parent, field("agent_nickname")]
+                              field("project_id"), field("attached_thread_parent_id"), parent, field("agent_nickname"),
+                              field("model"), field("reasoning_effort"), field("collaboration_mode_kind")]
             query = "SELECT " + projection.joined(separator: ", ") + " FROM threads"
         }
     }
 
     // Attached side chats and forks are not agent spawns. Only trust native
     // edges or the structured spawn field, never text in a prompt or title.
-    private static func identity(_ session: Session, cwd: String?, project: String, source: Any?,
-                                 edge: String = "", nickname: String = "") -> Session {
+    private static func identity(_ session: Session, cwd: String?, project: String, source: Any?, row: Row? = nil) -> Session {
         var result = session
+        let edge = row?.string(11) ?? ""
+        let nickname = row?.string(12) ?? ""
+        if let row {
+            result.recordedReply = RecordedReplySettings(model: row.string(13), effort: row.string(14), mode: row.string(15))
+        }
         result.codexDirectory = cwd
         result.codexProjectID = project.isEmpty ? nil : project
         guard !session.isSideChat, session.isChild || !edge.isEmpty else { return result }
@@ -212,7 +217,7 @@ enum CodexSource {
                     isChild: r.string(8) == "subagent" || r.string(7).contains("\"subagent\""),
                     isSideChat: isSideChat, projectID: nil, sourceFile: file, isProjectless: cwd == nil,
                     isHeadlessExec: r.string(7) == "exec", isCodexCLI: r.string(7) == "cli"),
-                    cwd: cwd, project: r.string(9), source: r.string(7), edge: r.string(11), nickname: r.string(12))
+                    cwd: cwd, project: r.string(9), source: r.string(7), row: r)
             }
             if let found { return found }
         }
@@ -334,7 +339,7 @@ enum CodexSource {
                         isChild: r.string(8) == "subagent" || r.string(7).contains("\"subagent\""),
                         isSideChat: isSideChat, projectID: nil, sourceFile: file, isProjectless: isProjectless,
                         isHeadlessExec: r.string(7) == "exec", isCodexCLI: r.string(7) == "cli"),
-                        cwd: cwd, project: r.string(9), source: r.string(7), edge: r.string(11), nickname: r.string(12)))
+                        cwd: cwd, project: r.string(9), source: r.string(7), row: r))
                 }
                 index.available = true
             } catch {
@@ -591,14 +596,49 @@ enum CodexSource {
         }.joined(separator: "\n")
     }
 
-    static func transcript(in session: Session, turn: String?, answer: String?, forSearch: Bool = false) throws -> (messages: [Message], reply: Message?) {
+    /// Some clients only store the mode on task_started. Keep it paired with
+    /// its turn and never infer settings from a message or tool output.
+    private struct TurnSettings {
+        var startID: String?
+        var startMode: String?
+        var value = RecordedReplySettings()
+
+        mutating func read(_ line: Data) {
+            // Avoid a second scan through large tool results and images.
+            let header = line.prefix(2048)
+            guard line.count <= 1_048_576,
+                  header.containsMarker("\"turn_context\"") || header.containsMarker("\"task_started\""),
+                  let record = try? JSONSerialization.jsonObject(with: line) as? NSDictionary,
+                  let payload = record["payload"] as? NSDictionary else { return }
+            let id = payload["turn_id"] as? String
+            if record["type"] as? String == "event_msg", payload["type"] as? String == "task_started" {
+                startID = id
+                startMode = payload["collaboration_mode_kind"] as? String
+                value = RecordedReplySettings(mode: startMode)
+            } else if record["type"] as? String == "turn_context" {
+                let collaboration = payload["collaboration_mode"] as? NSDictionary
+                let settings = collaboration?["settings"] as? NSDictionary
+                let mode = collaboration?["mode"] as? String ?? payload["collaboration_mode_kind"] as? String
+                value = RecordedReplySettings(
+                    model: payload["model"] as? String ?? settings?["model"] as? String,
+                    effort: payload["effort"] as? String ?? payload["reasoning_effort"] as? String
+                        ?? settings?["reasoning_effort"] as? String,
+                    mode: mode ?? (id != nil && id == startID ? startMode : nil))
+            }
+        }
+    }
+
+    static func transcript(in session: Session, turn: String?, answer: String?, forSearch: Bool = false,
+                           includeSettings: Bool = false) throws -> (messages: [Message], reply: Message?, settings: RecordedReplySettings) {
         let clock = forSearch ? TimestampReader() : nil
+        var settings = TurnSettings()
         var active: String?
         var reply: Message?
         var messages: [Message] = []
         var lastWasItem: Bool?
         try readLines(session.sourceFile) { line in
-            if forSearch && Task.isCancelled { return false }
+            if (forSearch || includeSettings) && Task.isCancelled { return false }
+            if includeSettings { settings.read(line) }
             // Every supported chat record contains "message". Skip long tool
             // outputs in one pass, but still inspect turn boundaries for handoffs.
             guard turn != nil || line.containsMarker("message") else { return true }
@@ -638,7 +678,8 @@ enum CodexSource {
             lastWasItem = fromItem
             return true
         }
-        return (messages, reply)
+        if includeSettings { try Task.checkCancellation() }
+        return (messages, reply, settings.value)
     }
 }
 

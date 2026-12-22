@@ -391,6 +391,35 @@ enum AntigravitySource {
             }
             return id == variant || normalized(label) == normalized(variant)
         }
+
+        /// Only the generation that produced this specific assistant reply
+        /// counts. A more recent generation can be a tool call or a summary.
+        static func read(in db: ReadDatabase, reply: Int, recentOnly: Bool) throws -> Self? {
+            var requestID: Data?
+            try db.rows("SELECT metadata FROM steps WHERE idx=\(reply)") {
+                requestID = WireMessage($0.bytes(0)).message(9)?.message(11)?.data
+            }
+            guard let requestID, !requestID.isEmpty, requestID.count <= 512 else { return nil }
+            let hex = requestID.map { String(format: "%02x", $0) }.joined()
+            // The composer is advisory. Bound its work without limiting delivery verification.
+            let recent = recentOnly
+                ? "idx IN (SELECT idx FROM gen_metadata ORDER BY idx DESC LIMIT 16) AND length(data) BETWEEN 1 AND 4194304 AND "
+                : ""
+            var observed: Self?
+            try db.rows("SELECT data FROM gen_metadata WHERE \(recent)instr(data, X'\(hex)') > 0 ORDER BY idx DESC") { row in
+                guard observed == nil, let model = Self(row.bytes(0)), model.requestID == requestID else { return }
+                observed = model
+            }
+            return observed
+        }
+
+        var replySettings: RecordedReplySettings {
+            let suffix = ReplyCatalog.antigravityEfforts.first { id.hasSuffix("-" + $0) }
+            let level = ReplyCatalog.antigravityEfforts.first { label.lowercased().hasSuffix(" (" + $0 + ")") }
+            let model = suffix.map { String(id.dropLast($0.count + 1)) } ?? id
+            let title = level.map { String(label.dropLast($0.count + 3)) } ?? (label == id ? model : label)
+            return RecordedReplySettings(model: model, title: title, effort: level ?? suffix)
+        }
     }
 
     private static func modelLabels(in db: ReadDatabase) -> [String: String] {
@@ -442,11 +471,13 @@ enum AntigravitySource {
 
     struct Transcript {
         var messages: [Message] = []
+        var settings = RecordedReplySettings()
         var sidecarInputs: Set<Int> = []
         var endedInputs: Set<Int> = []
     }
 
-    static func transcript(in session: Session, checkTermination: Bool = false, forSearch: Bool = false) throws -> Transcript {
+    static func transcript(in session: Session, checkTermination: Bool = false, forSearch: Bool = false,
+                           includeSettings: Bool = false) throws -> Transcript {
         let db = try ReadDatabase(session.sourceFile)
         var transcript = Transcript()
         var currentInput: Int?
@@ -454,7 +485,7 @@ enum AntigravitySource {
         let statusColumns = columns.isSuperset(of: ["step_type", "status"]) ? "step_type, status" : "0, 0"
         let metadata = forSearch && columns.contains("metadata") ? ", metadata" : ""
         try db.rows("SELECT idx, step_payload, \(statusColumns)\(metadata) FROM steps ORDER BY idx") { r in
-            if forSearch { try Task.checkCancellation() }
+            if forSearch || includeSettings { try Task.checkCancellation() }
             let id = Int(r.number(0))
             let step = WireMessage(r.bytes(1))
             let input = step.message(19), response = step.message(20), systemMessage = step.message(114)
@@ -501,6 +532,10 @@ enum AntigravitySource {
                 }
                 transcript.messages.append(message)
             }
+        }
+        if includeSettings, let reply = transcript.messages.last(where: { !$0.isUser }),
+           let model = try? GenerationModel.read(in: db, reply: reply.id, recentOnly: true) {
+            transcript.settings = model.replySettings
         }
         return transcript
     }

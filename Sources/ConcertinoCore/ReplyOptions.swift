@@ -1,5 +1,23 @@
 import Foundation
 
+/// Display evidence only. An inherited value must never become an explicit
+/// override, even when the native client changes settings between turns.
+public struct RecordedReplySettings: Hashable, Sendable {
+    public let model: String?
+    public let title: String?
+    public let effort: String?
+    public let mode: ReplyOptions.Mode?
+
+    init(model: String? = nil, title: String? = nil, effort: String? = nil, mode: String? = nil) {
+        self.model = model.flatMap { ReplyOptions.validID($0) ? $0 : nil }
+        self.title = title.flatMap {
+            !$0.isEmpty && $0.utf8.count <= 160 && $0.rangeOfCharacter(from: .controlCharacters) == nil ? $0 : nil
+        }
+        self.effort = effort.flatMap { ReplyOptions.validID($0) ? $0.lowercased() : nil }
+        self.mode = mode.flatMap(ReplyOptions.Mode.init(rawValue:))
+    }
+}
+
 /// Overrides for an explicit original-session reply. Missing fields stay
 /// with the native client. These never change approval or execution policies.
 public struct ReplyOptions: Equatable, Sendable {
@@ -45,6 +63,7 @@ public struct ReplyCatalog: Sendable {
     public let modes: [ReplyOptions.Mode]
     public let currentModel: String?
     public let currentEffort: String?
+    public internal(set) var currentMode: ReplyOptions.Mode? = nil
 
     public static func read(for session: Session) throws -> Self {
         let unavailable = SourceError.unavailable("Couldn’t load models from the original client.")
@@ -61,8 +80,12 @@ public struct ReplyCatalog: Sendable {
             let models = try server.replyModels(provider: current?["modelProvider"] as? String)
             guard !models.isEmpty else { throw unavailable }
             let modes = (try? server.replyModes()) ?? []
-            return Self(models: models, modes: modes, currentModel: current?["model"] as? String,
-                        currentEffort: current?["reasoningEffort"] as? String)
+            let collaboration = current?["collaborationMode"] as? CodexAppServer.Object
+            let settings = RecordedReplySettings(model: current?["model"] as? String,
+                effort: current?["reasoningEffort"] as? String,
+                mode: collaboration?["mode"] as? String ?? current?["collaborationMode"] as? String)
+            return Self(models: models, modes: modes, currentModel: settings.model,
+                        currentEffort: settings.effort, currentMode: settings.mode)
         }
         if session.isAntigravityDesktop {
             guard let project = session.projectID else { throw unavailable }

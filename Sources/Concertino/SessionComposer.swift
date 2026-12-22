@@ -127,6 +127,7 @@ struct SessionComposer: View {
     @Environment(\.appLanguage) private var lang
     @ObservedObject var outbox: ConversationOutbox
     let session: Session
+    let recorded: RecordedReplySettings?
     let project: String?
     let readable: Bool
     let followLatest: () -> Void
@@ -158,13 +159,13 @@ struct SessionComposer: View {
                     .accessibilityLabel(lang.text("Reply in %@", session.clientName))
                     .padding(.horizontal, 7).padding(.top, 6)
                     HStack(spacing: 4) {
-                        ReplyControls(session: session, selection: Binding(
+                        Spacer(minLength: 0)
+                        ReplyControls(session: session, recorded: recorded, tint: store.combinedActivityColor, selection: Binding(
                             get: { outbox.selection(session.id) },
                             set: { outbox.select($0, for: session.id) }
                         ))
                         .id(session.id)
                         .disabled(busy || delivery?.phase.retryable == true)
-                        Spacer(minLength: 0)
                         Button(action: submit) {
                             Image(systemName: "arrow.up.circle.fill").font(.system(size: 24))
                                 .frame(width: 28, height: 28).contentShape(Circle())

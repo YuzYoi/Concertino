@@ -1185,6 +1185,7 @@
 "Preview unavailable." = "プレビューできません。";
 
 "Model" = "モデル";
+"Reply settings" = "返信設定";
 "Reasoning effort" = "推論の強度";
 "Choose a model first" = "先にモデルを選択";
 "Use session settings" = "会話の設定を使う";

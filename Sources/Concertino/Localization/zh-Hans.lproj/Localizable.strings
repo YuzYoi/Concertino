@@ -1185,6 +1185,7 @@
 "Preview unavailable." = "暂时无法预览。";
 
 "Model" = "模型";
+"Reply settings" = "回复设置";
 "Reasoning effort" = "推理强度";
 "Choose a model first" = "请先选择模型";
 "Use session settings" = "沿用会话设置";

@@ -818,7 +818,9 @@ private enum LibraryChecks {
         {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"turn_aborted","turn_id":"b"}}
         {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_complete","turn_id":"b","last_agent_message":"Added a note."}}
         {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Updated password for test@example.com"}}
-        {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_started","turn_id":"c"}}
+        {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_started","turn_id":"c","collaboration_mode_kind":"plan"}}
+        {"type":"turn_context","payload":{"turn_id":"c","model":"gpt-6.3-astra","effort":"persistent"}}
+        {"type":"response_item","payload":{"type":"function_call_output","output":{"type":"turn_context","model":"unrelated","effort":"low"}}}
         {"timestamp":"\#(stamp)","type":"response_item","payload":{"role":"assistant","type":"message","phase":"final_answer","content":[{"type":"output_text","text":"Fixed an icon."}]}}
         {"timestamp":"\#(stamp)","type":"response_item","payload":{"role":"user","type":"message","phase":"commentary","content":[{"type":"output_text","text":"Updated a prompt."}]}}
         {"timestamp":"\#(stamp)","type":"response_item","payload":{"role":"assistant","type":"reasoning","phase":"commentary","content":[{"type":"output_text","text":"Updated a plan."}]}}
@@ -839,6 +841,8 @@ private enum LibraryChecks {
         let snapshot = try TranscriptSnapshot.load(test)
         let cached = try TranscriptSnapshot.load(test, cached: snapshot)
         let messages = cached.messages
+        try check(cached.replySettings == RecordedReplySettings(model: "gpt-6.3-astra", effort: "persistent", mode: "plan"),
+                  "use the current turn's metadata, ignoring tool output and retaining settings on cache hits")
         try check(messages.map(\.text) == snapshot.messages.map(\.text) && snapshot.byteCost > 0,
                   "a cached transcript must match its original read")
         try check(first[0].messageID(in: messages) == 2 && first[0].messageID(in: messages + messages) == nil,
@@ -851,6 +855,16 @@ private enum LibraryChecks {
         try check(replacement.messages[2].text == "Fixed the table position.", "same-size replacements invalidate full transcripts")
         let latest = await history.read([test], agents: [.codex], during: interval)
         try check(latest.first?.preview == "Fixed the table position.", "a same-size replacement must bypass cached excerpts")
+        let nextTurn = #"{"type":"turn_context","payload":{"turn_id":"d","model":"new-model"}}"#
+        try Data((revised + "\n" + nextTurn).utf8).write(to: file)
+        let next = try TranscriptSnapshot.load(test, cached: replacement)
+        try check(next.replySettings == RecordedReplySettings(model: "new-model"),
+                  "a different turn may not inherit old mode or effort evidence")
+        let nested = #"{"type":"turn_context","payload":{"collaboration_mode":{"mode":"default","settings":{"model":"next","reasoning_effort":"low"}}}}"#
+        try Data(nested.utf8).write(to: file)
+        let nestedSettings = try TranscriptSnapshot.load(test).replySettings
+        try check(nestedSettings == RecordedReplySettings(model: "next", effort: "low", mode: "default"),
+                  "read collaboration settings from clients that store them together")
         try fm.removeItem(at: file)
         let missing = try? TranscriptSnapshot.load(test, cached: replacement)
         try check(missing == nil, "a removed source must not produce a successful cached read")
@@ -1402,6 +1416,9 @@ private enum LibraryChecks {
             INSERT INTO projects VALUES ('registered');
             INSERT INTO project_roots VALUES ('registered',\(sqlString(alias.path)),0);
             INSERT INTO threads VALUES ('\(one)','Codex sample',\(sqlString(alias.path)),\(sqlNow + priceCutoff - 60),\(sqlNow),\(sqlString(rollout.path)),'cli');
+            ALTER TABLE threads ADD COLUMN model TEXT;
+            ALTER TABLE threads ADD COLUMN reasoning_effort TEXT;
+            UPDATE threads SET model='gpt-6.3-astra', reasoning_effort='persistent';
             """)
         let projectsDir = home.appendingPathComponent(".gemini/config/projects")
         try fm.createDirectory(at: projectsDir, withIntermediateDirectories: true)
@@ -1555,6 +1572,13 @@ private enum LibraryChecks {
             """)
         let scanner = LocalIndex(home: home)
         let library = await scanner.scan(now: now)
+        let settings = RecordedReplySettings(model: "gpt-6.3-astra", effort: "persistent")
+        let direct = CodexSource.session(uuid: one, at: codex.deletingLastPathComponent())
+        try check(library.sessions.first(where: { $0.uuid == one })?.recordedReply == settings &&
+                  direct?.recordedReply == settings, "both index and direct navigation keep the thread’s recorded settings")
+        let agSettings = try library.sessions.first(where: { $0.uuid == two }).map { try TranscriptSnapshot.load($0).replySettings }
+        try check(agSettings == RecordedReplySettings(model: "variant-id", title: "Fixture", effort: "high"),
+                  "show the matching Antigravity reply’s model and effort, not an unrelated newer generation")
         for agent in Agent.allCases {
             let subset = await scanner.scan(now: now, agents: [agent])
             try check(Set(subset.profiles.keys) == [agent] && !subset.sessions.isEmpty &&
@@ -1725,7 +1749,8 @@ private enum LibraryChecks {
 
         let otherLog = codex.appendingPathComponent("other.jsonl")
         try database(codex.deletingLastPathComponent().appendingPathComponent("state_5.sqlite"), """
-            INSERT INTO threads VALUES ('\(UUID().uuidString)','Quota fixture','',\(sqlNow-800000),\(sqlNow-10),\(sqlString(otherLog.path)),'cli');
+            INSERT INTO threads (id,title,cwd,created_at,updated_at,rollout_path,source)
+            VALUES ('\(UUID().uuidString)','Quota fixture','',\(sqlNow-800000),\(sqlNow-10),\(sqlString(otherLog.path)),'cli');
             """)
         try line(-3500, bothWindows).write(to: otherLog, atomically: true, encoding: .utf8)
         let weeklyOnly = await scanner.scan(now: now)

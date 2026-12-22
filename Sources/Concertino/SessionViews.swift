@@ -777,7 +777,8 @@ struct SessionDetail: View {
             // A loading indicator must not consume the initial scroll anchor.
             conversation.id(transcript.entry != nil).id(transcript.pinnedID)
             if session.replyDirectory(in: memoryPath) != nil {
-                SessionComposer(outbox: store.conversationOutbox, session: session, project: memoryPath,
+                SessionComposer(outbox: store.conversationOutbox, session: session,
+                                recorded: transcript.entry?.snapshot?.replySettings, project: memoryPath,
                                 readable: transcript.entry != nil && transcript.readError == nil,
                                 followLatest: latest)
                     .frame(maxWidth: 840).padding(.horizontal, DetailLayout.pageInset)

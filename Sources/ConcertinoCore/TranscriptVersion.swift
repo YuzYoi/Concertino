@@ -57,6 +57,7 @@ struct TranscriptVersion: Equatable, Sendable {
 /// Check the file itself, not just the timestamp reported by a session index.
 public struct TranscriptSnapshot: Sendable {
     public let messages: [Message]
+    public let replySettings: RecordedReplySettings
     public let sourceFile: URL
     public let byteCost: Int
     private let sessionID: String
@@ -68,10 +69,18 @@ public struct TranscriptSnapshot: Sendable {
            cached.version == start {
             return cached
         }
-        let messages = try LocalIndex.messages(for: session)
+        let messages: [Message], settings: RecordedReplySettings
+        switch session.agent {
+        case .codex:
+            let transcript = try CodexSource.transcript(in: session, turn: nil, answer: nil, includeSettings: true)
+            (messages, settings) = (transcript.messages, transcript.settings)
+        case .antigravity:
+            let transcript = try AntigravitySource.transcript(in: session, includeSettings: true)
+            (messages, settings) = (transcript.messages, transcript.settings)
+        }
         let stable = start != nil && start == TranscriptVersion(session)
         let cost = messages.reduce(messages.count * MemoryLayout<Message>.stride) { $0 + $1.text.utf8.count }
-        return Self(messages: messages, sourceFile: session.sourceFile, byteCost: cost,
+        return Self(messages: messages, replySettings: settings, sourceFile: session.sourceFile, byteCost: cost,
                     sessionID: session.id, version: stable ? start : nil)
     }
 }

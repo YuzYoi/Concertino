@@ -254,6 +254,59 @@ import WebKit
                    SessionTranscriptState(sessionID: id).restoring == nil, "Jump to latest should clear a remembered position")
     }
 
+    private static func replyControls(_ session: Session) throws {
+        let model = ReplyCatalog.Model(id: "gpt-6.3-astra", title: "GPT-6.3 Astra",
+                                       efforts: ["high", "persistent"], requiredEffort: nil)
+        let alternate = ReplyCatalog.Model(id: "other", title: "Other", efforts: ["low"], requiredEffort: nil)
+        let saved = RecordedReplySettings(model: model.id, effort: "persistent", mode: "default")
+        var current = session
+        current.recordedReply = saved
+        var selection = ReplySelection()
+        let first = ReplySummary(session: current, recorded: nil, catalog: nil, selection: selection)
+        try expect(first.model == model.title && first.effort == "persistent" && first.mode == .standard &&
+                   selection.options == ReplyOptions(), "Show indexed settings without starting a client or pinning overrides")
+        let catalog = ReplyCatalog(models: [model, alternate], modes: [.standard, .plan],
+                                   currentModel: nil, currentEffort: nil)
+        let recorded = ReplySummary(session: session, recorded: saved, catalog: catalog, selection: selection)
+        try expect(recorded.effectiveModel == model && recorded.effort == first.effort,
+                   "A matching local model can offer efforts even if the client omits its current model")
+        let live = ReplyCatalog(models: [model, alternate], modes: [.standard, .plan],
+                                currentModel: alternate.id, currentEffort: nil, currentMode: .plan)
+        let fresh = ReplySummary(session: current, recorded: saved, catalog: live, selection: selection)
+        try expect(fresh.model == alternate.title && fresh.effort == nil && fresh.mode == .plan,
+                   "A live model change must not inherit the previous model’s reasoning effort")
+        selection.choose(model)
+        let same = ReplySummary(session: current, recorded: saved, catalog: catalog, selection: selection)
+        try expect(same.effort == saved.effort && selection.options.effort == nil,
+                   "Picking the same model still shows its inherited effort without pinning it")
+        selection.choose(nil)
+        selection.chooseEffort("high", for: .codex, using: recorded.effectiveModel)
+        try expect(selection.options == ReplyOptions(effort: "high"), "Codex can override just the effort")
+        selection.chooseEffort("low", for: .codex, using: recorded.effectiveModel)
+        try expect(selection.effort == "high", "Reject effort levels unsupported by the current model")
+        selection.chooseEffort("high", for: .antigravity, using: recorded.effectiveModel)
+        try expect(selection.options == ReplyOptions(model: model.id, effort: "high"),
+                   "Antigravity pairs an effort override with the corresponding model")
+        selection.choose(alternate)
+        selection.mode = .plan
+        let manual = ReplySummary(session: current, recorded: saved, catalog: catalog, selection: selection)
+        try expect(manual.model == alternate.title && manual.mode == .plan && manual.effort == nil &&
+                   manual.inheritedTitle == model.title, "Show overrides and keep the session’s value available to restore")
+        let empty = ReplySummary(session: session, recorded: nil, catalog: nil, selection: ReplySelection())
+        try expect(empty.model == nil && empty.effort == nil && empty.mode == nil,
+                   "A session with missing evidence must not pick a default model or mode")
+        for language in AppLanguage.allCases {
+            func panel(_ choice: ReplySelection) -> NSSize {
+                let view = ReplySettingsPanel(session: current, recorded: saved, catalog: catalog,
+                    loading: false, selection: .constant(choice), reload: {}).environment(\.appLanguage, language)
+                return NSHostingView(rootView: view).fittingSize
+            }
+            let size = panel(ReplySelection())
+            try expect(size == panel(selection) && size.width < 320 && size.height < 200,
+                       "Changing a reply override should not move or resize the settings panel in \(language)")
+        }
+    }
+
     private static func delivery(in home: URL) async throws {
         let suite = UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
@@ -268,6 +321,7 @@ import WebKit
             return value
         }
         let parent = session("Main"), child = session("Review", parent: parent.id)
+        try replyControls(parent)
         let unknown = session("Main", parent: "codex/missing")
         var library = Library()
         library.sessions = [parent, child, unknown]

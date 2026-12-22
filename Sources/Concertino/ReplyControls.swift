@@ -15,32 +15,113 @@ struct ReplySelection: Equatable {
         if let effort, next?.efforts.contains(effort) == true { return }
         effort = next?.requiredEffort
     }
+
+    mutating func chooseEffort(_ level: String, for agent: Agent, using model: ReplyCatalog.Model?) {
+        guard let model, model.efforts.contains(level) else { return }
+        // Antigravity requires an explicit pair. Codex can inherit the model.
+        if agent == .antigravity { choose(model) }
+        effort = level
+    }
+}
+
+/// A compact description of what will be used. Recorded values stay separate
+/// from the draft, so viewing a conversation never pins a model or an effort.
+struct ReplySummary {
+    let inheritedTitle: String?
+    let inheritedEffort: String?
+    let inheritedMode: ReplyOptions.Mode?
+    let effectiveModel: ReplyCatalog.Model?
+    let model: String?
+    let effort: String?
+    let mode: ReplyOptions.Mode?
+
+    init(session: Session, recorded: RecordedReplySettings?, catalog: ReplyCatalog?, selection: ReplySelection) {
+        let indexed = session.recordedReply
+        let id = catalog?.currentModel ?? indexed.model ?? recorded?.model
+        let matching = catalog?.models.first { $0.id == id }
+        let title = matching?.title ?? (recorded?.model == id ? recorded?.title : nil) ?? id
+        inheritedTitle = title.map(Self.displayName)
+        let recordedEffort = catalog?.currentEffort
+            ?? (indexed.model == id ? indexed.effort : nil)
+            ?? (recorded?.model == id ? recorded?.effort : nil)
+        inheritedMode = catalog?.currentMode ?? indexed.mode ?? recorded?.mode
+        if let chosen = selection.model {
+            effectiveModel = catalog?.models.first { $0.id == chosen.id }
+            inheritedEffort = chosen.id == id ? recordedEffort.flatMap { chosen.efforts.contains($0) ? $0 : nil } : nil
+        } else {
+            effectiveModel = matching
+            inheritedEffort = recordedEffort
+        }
+        model = selection.model.map { Self.displayName($0.title) } ?? inheritedTitle
+        effort = selection.effort ?? inheritedEffort
+        mode = selection.mode ?? inheritedMode
+    }
+
+    static func displayName(_ name: String) -> String {
+        guard name.hasPrefix("gpt-"), !name.contains(" ") else { return name }
+        let parts = name.dropFirst(4).split(separator: "-")
+        guard let version = parts.first, version.first?.isNumber == true else { return name }
+        return (["GPT-" + version] + parts.dropFirst().map { $0.capitalized }).joined(separator: " ")
+    }
 }
 
 struct ReplyControls: View {
-    private enum Field: String { case model = "Model", effort = "Reasoning effort", mode = "Mode" }
     @Environment(\.appLanguage) private var lang
     let session: Session
+    let recorded: RecordedReplySettings?
+    let tint: Color
     @Binding var selection: ReplySelection
-    @ViewState private var showing: Field?
+    @ViewState private var showing = false
     @ViewState private var catalog: ReplyCatalog?
     @ViewState private var fetched: ContinuousClock.Instant?
     @ViewState private var request = 0
     @ViewState private var loading = false
 
-    private var effectiveModel: ReplyCatalog.Model? {
-        catalog?.models.first { $0.id == (selection.model?.id ?? catalog?.currentModel) }
+    private var summary: ReplySummary {
+        ReplySummary(session: session, recorded: recorded, catalog: catalog, selection: selection)
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            control(.model, value: selection.model?.title)
-            if selection.model?.efforts.isEmpty != true || selection.effort != nil {
-                control(.effort, value: selection.effort.map(effortName)).layoutPriority(1)
+        let current = summary
+        let inherited = selection == ReplySelection()
+        let title = lang.text("Reply settings")
+        let fallback = lang.text("Use session settings")
+        let effort = current.effort.map(lang.replyEffort)
+        let mode = current.mode.map(lang.replyMode)
+        let showMode = current.mode == .plan || selection.mode != nil
+        let details = [current.model, effort, mode, inherited ? fallback : nil].compactMap { $0 }.joined(separator: " · ")
+        return Button {
+            showing = true
+            if fetched.map({ $0.duration(to: .now) >= .seconds(120) }) ?? true { reload() }
+        } label: {
+            HStack(spacing: 5) {
+                if let model = current.model {
+                    Text(verbatim: model).truncationMode(.middle)
+                } else if effort == nil && !showMode {
+                    Text(fallback).foregroundStyle(.secondary)
+                }
+                if let effort {
+                    Text(verbatim: effort).foregroundStyle(tint).layoutPriority(1)
+                }
+                if showMode, let mode {
+                    if current.model != nil || effort != nil { Text("·").foregroundStyle(.tertiary) }
+                    Text(verbatim: mode).foregroundStyle(.secondary).layoutPriority(1)
+                }
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .medium))
+                    .foregroundStyle(.secondary).accessibilityHidden(true).fixedSize()
             }
-            if !session.isAntigravityDesktop && (catalog?.modes.isEmpty != true || selection.mode != nil || showing == .mode) {
-                control(.mode, value: selection.mode.map(modeName)).layoutPriority(1)
-            }
+            .font(.callout).lineLimit(1).frame(height: 25)
+        }
+        .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 9, minimumHeight: 25, presented: showing))
+        .accessibilityLabel(title).accessibilityValue(details)
+        .help(title + "\n" + details)
+        .popover(isPresented: $showing, arrowEdge: .bottom) { picker }
+        .onChange(of: session.updated) { _, _ in
+            fetched = nil
+            if !showing { catalog = nil }
+        }
+        .onChange(of: showing) { _, open in
+            if !open && fetched == nil { catalog = nil }
         }
         .task(id: request) {
             // Opening a transcript, typing and resizing must never launch a client.
@@ -61,135 +142,119 @@ struct ReplyControls: View {
         request += 1
     }
 
-    private func control(_ field: Field, value: String?) -> some View {
-        let label = lang.text(field.rawValue)
-        return Button {
-            showing = field
-            if fetched.map({ $0.duration(to: .now) >= .seconds(120) }) ?? true { reload() }
-        } label: {
-            HStack(spacing: 4) {
-                Text(verbatim: value ?? label).lineLimit(1).truncationMode(.middle)
-                Image(systemName: "chevron.down").font(.system(size: 8, weight: .medium))
-            }
-            .font(.callout).foregroundStyle(value == nil ? Color.secondary : Color.primary)
-            .padding(.horizontal, 7).frame(height: 25)
-        }
-        .buttonStyle(DetailRowStyle())
-        .accessibilityLabel(label)
-        .accessibilityValue(value ?? lang.text("Use session settings"))
-        .help(value.map { label + " · " + $0 } ?? label)
-        .popover(isPresented: Binding(get: { showing == field }, set: { if !$0 { showing = nil } }), arrowEdge: .bottom) {
-            picker(field)
-        }
+    private var picker: some View {
+        ReplySettingsPanel(session: session, recorded: recorded, catalog: catalog, loading: loading,
+                           selection: $selection, reload: reload)
     }
+}
 
-    private func picker(_ field: Field) -> some View {
-        let needsModel = field == .effort && effectiveModel == nil
-        return VStack(alignment: .leading, spacing: 3) {
+struct ReplySettingsPanel: View {
+    @Environment(\.appLanguage) private var lang
+    let session: Session
+    let recorded: RecordedReplySettings?
+    let catalog: ReplyCatalog?
+    let loading: Bool
+    @Binding var selection: ReplySelection
+    let reload: () -> Void
+
+    var body: some View {
+        let current = ReplySummary(session: session, recorded: recorded, catalog: catalog, selection: selection)
+        let choices = current.effectiveModel?.efforts ?? []
+        let modes = catalog?.modes ?? []
+        return VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(lang.text(needsModel && catalog != nil ? "Choose a model first" : field.rawValue))
-                    .font(.callout.weight(.medium)).foregroundStyle(.secondary)
+                Text(lang.text("Reply settings")).font(.body.weight(.medium))
                 Spacer()
+                if selection != ReplySelection() {
+                    Button(lang.text("Use session settings")) { selection = ReplySelection() }
+                        .buttonStyle(TextActionStyle(color: .secondary))
+                        .font(.callout).lineLimit(1).minimumScaleFactor(0.9)
+                }
                 if loading {
-                    ProgressView().controlSize(.mini)
+                    ProgressView().controlSize(.mini).frame(width: 24, height: 24)
                 } else {
-                    Button(action: reload) { Image(systemName: "arrow.clockwise") }
-                        .buttonStyle(.plain).help(lang.text("Refresh")).accessibilityLabel(lang.text("Refresh"))
+                    Button(action: reload) {
+                        Image(systemName: "arrow.clockwise").frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .help(lang.text("Refresh")).accessibilityLabel(lang.text("Refresh"))
                 }
             }
-            .padding(.horizontal, 9).frame(height: 26)
-            if field != .effort || selection.model?.requiredEffort == nil {
-                choice(lang.text("Use session settings"), selected: inherited(field), detail: inheritedValue(field)) {
-                    switch field {
-                    case .model: selection.choose(nil)
-                    case .effort: selection.effort = nil
-                    case .mode: selection.mode = nil
+            .padding(.bottom, 4)
+            row("Model", current.model, locked: catalog?.models.isEmpty != false) {
+                inherit(current.inheritedTitle, selected: selection.model == nil) { selection.choose(nil) }
+                ForEach(catalog?.models ?? []) { model in
+                    choice(ReplySummary.displayName(model.title), selected: model.id == selection.model?.id) {
+                        selection.choose(model)
                     }
-                    showing = nil
                 }
             }
-            if let catalog {
-                Hairline().padding(.vertical, 2)
-                if field == .model || needsModel {
-                    ScrollView {
-                        VStack(spacing: 1) {
-                            ForEach(catalog.models) { model in
-                                choice(model.title, selected: model.id == selection.model?.id) {
-                                    selection.choose(model)
-                                    if !needsModel || model.efforts.isEmpty { showing = nil }
-                                }
-                                .disabled(needsModel && model.efforts.isEmpty)
-                                .help(model.id)
-                            }
+            if !choices.isEmpty || current.effort != nil || (current.effectiveModel == nil && session.agent == .codex) {
+                let needsModel = catalog != nil && current.effectiveModel == nil
+                let value = current.effort.map(lang.replyEffort) ?? (needsModel ? lang.text("Choose a model first") : nil)
+                row("Reasoning effort", value, locked: choices.isEmpty) {
+                    if selection.model?.requiredEffort == nil {
+                        inherit(current.inheritedEffort.map(lang.replyEffort),
+                                selected: selection.effort == nil) { selection.effort = nil }
+                    }
+                    ForEach(choices, id: \.self) { effort in
+                        choice(lang.replyEffort(effort), selected: selection.effort == effort) {
+                            selection.chooseEffort(effort, for: session.agent, using: current.effectiveModel)
                         }
                     }
-                    .frame(height: min(280, CGFloat(catalog.models.count) * 29))
-                } else if field == .effort, let model = effectiveModel, !model.efforts.isEmpty {
-                    ForEach(model.efforts, id: \.self) { effort in
-                        choice(effortName(effort), selected: selection.effort == effort) {
-                            selection.effort = effort
-                            showing = nil
-                        }
-                    }
-                } else if field == .mode, !catalog.modes.isEmpty {
-                    ForEach(catalog.modes, id: \.rawValue) { mode in
-                        choice(modeName(mode), selected: selection.mode == mode) {
-                            selection.mode = mode
-                            showing = nil
-                        }
-                    }
-                } else {
-                    notice("No other options for this session.")
                 }
-            } else if !loading {
-                notice(session.isAntigravityDesktop ? "Check the Antigravity connection for this folder." :
-                       "Couldn’t load models from the original client.")
+            }
+            if !session.isAntigravityDesktop && (!modes.isEmpty || current.mode != nil || catalog == nil) {
+                row("Mode", current.mode.map(lang.replyMode), locked: modes.isEmpty) {
+                    inherit(current.inheritedMode.map(lang.replyMode), selected: selection.mode == nil) { selection.mode = nil }
+                    ForEach(modes, id: \.rawValue) { mode in
+                        choice(lang.replyMode(mode), selected: selection.mode == mode) { selection.mode = mode }
+                    }
+                }
+            }
+            if catalog == nil && !loading {
+                Text(lang.text(session.isAntigravityDesktop ? "Check the Antigravity connection for this folder." :
+                               "Couldn’t load models from the original client."))
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true).padding(.top, 5)
             }
         }
-        .padding(7).frame(width: 244)
+        .padding(.vertical, 12).padding(.horizontal, 16).frame(width: 294)
     }
 
-    private func notice(_ text: String) -> some View {
-        Text(lang.text(text)).font(.callout).foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true).padding(9)
+    private func row<Items: View>(_ key: String, _ value: String?, locked: Bool,
+                                  @ViewBuilder items: @escaping () -> Items) -> some View {
+        HStack(spacing: 8) {
+            Text(lang.text(key)).foregroundStyle(.secondary).fixedSize()
+            Spacer(minLength: 0)
+            InlineValueMenu(title: lang.text(key), value: value ?? lang.text("Use session settings"),
+                            locked: locked || loading, items: items)
+        }
+        .font(.callout).frame(height: 28)
     }
 
-    private func choice(_ title: String, selected: Bool, detail: String? = nil, action: @escaping () -> Void) -> some View {
+    @ViewBuilder private func inherit(_ detail: String?, selected: Bool, action: @escaping () -> Void) -> some View {
+        let title = lang.text("Use session settings")
+        choice(detail.map { title + " · " + $0 } ?? title, selected: selected, action: action)
+        Divider()
+    }
+
+    private func choice(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                Text(verbatim: title).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 0)
-                if let detail { Text(verbatim: detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                if selected { Image(systemName: "checkmark").font(.caption.weight(.semibold)) }
-            }
-            .padding(.horizontal, 9).frame(height: 28)
-        }
-        .buttonStyle(DetailRowStyle()).accessibilityAddTraits(selected ? .isSelected : [])
+            if selected { Label(title, systemImage: "checkmark") }
+            else { Text(verbatim: title) }
+        }.accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private extension AppLanguage {
+    func replyMode(_ mode: ReplyOptions.Mode) -> String {
+        text(mode == .plan ? "Plan" : "Default")
     }
 
-    private func inherited(_ field: Field) -> Bool {
-        switch field {
-        case .model: selection.model == nil
-        case .effort: selection.effort == nil
-        case .mode: selection.mode == nil
-        }
-    }
-
-    private func inheritedValue(_ field: Field) -> String? {
-        switch field {
-        case .model: catalog?.currentModel
-        case .effort: selection.model == nil ? catalog?.currentEffort.map(effortName) : nil
-        case .mode: nil
-        }
-    }
-
-    private func modeName(_ mode: ReplyOptions.Mode) -> String {
-        lang.text(mode == .plan ? "Plan" : "Default")
-    }
-
-    private func effortName(_ effort: String) -> String {
+    func replyEffort(_ effort: String) -> String {
         let labels = ["none": "None", "minimal": "Minimal", "low": "Low", "medium": "Medium", "high": "High",
                       "xhigh": "Extra high", "max": "Max", "ultra": "Ultra", "persistent": "Persistent"]
-        return labels[effort].map { lang.text($0) } ?? effort
+        return labels[effort].map { text($0) } ?? effort
     }
 }

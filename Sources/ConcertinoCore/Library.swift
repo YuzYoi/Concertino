@@ -27,6 +27,7 @@ public struct Session: Identifiable, Hashable, Sendable {
     // Native identity, independent of the display folder or session title.
     public internal(set) var parentSessionID: String? = nil
     public internal(set) var agentNickname: String? = nil
+    public internal(set) var recordedReply = RecordedReplySettings()
     var codexDirectory: String? = nil
     var codexProjectID: String? = nil
     var meteringFile: URL { antigravityMeteringFile ?? sourceFile }

@@ -208,22 +208,7 @@ enum DesktopAgentTurn {
     }
 
     static func model(in file: URL, reply: Int) throws -> AntigravitySource.GenerationModel? {
-        let db = try ReadDatabase(file)
-        var requestID: Data?
-        try db.rows("SELECT metadata FROM steps WHERE idx=\(reply)") {
-            requestID = WireMessage($0.bytes(0)).message(9)?.message(11)?.data
-        }
-        guard let requestID, !requestID.isEmpty, requestID.count <= 512 else { return nil }
-        let hex = requestID.map { String(format: "%02x", $0) }.joined()
-        var observed: AntigravitySource.GenerationModel?
-        // Match the generation of this reply, excluding prior replies, internal
-        // calls and model names quoted in the prompt.
-        try db.rows("SELECT data FROM gen_metadata WHERE instr(data, X'\(hex)') > 0 ORDER BY idx DESC") { row in
-            guard observed == nil, let model = AntigravitySource.GenerationModel(row.bytes(0)),
-                  model.requestID == requestID else { return }
-            observed = model
-        }
-        return observed
+        try AntigravitySource.GenerationModel.read(in: ReadDatabase(file), reply: reply, recentOnly: false)
     }
 
     enum Activity { case running, syncing, idle }
