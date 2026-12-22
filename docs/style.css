@@ -133,11 +133,12 @@ summary::-webkit-details-marker { display: none }
   outline-offset: -3px;
 }
 .release-list time { color: var(--muted); font-size: 14px; font-weight: 400; letter-spacing: 0; margin-inline-end: auto }
-.release-list dl { margin: 0 30px 22px 0; max-width: 620px }
-.release-list dt { font-size: 16px; font-weight: 550; margin-top: 17px }
-.release-list dt:first-child { margin-top: 0 }
-.release-list dd { color: var(--muted); margin: 3px 0 0; font-size: 15px; line-height: 1.55; text-wrap: pretty }
-.release-list details:last-of-type dl { margin-bottom: 0 }
+.release-list ol { margin: 0 16px 22px 0; padding-inline-start: 1.5em; font-size: 16px; line-height: 1.68 }
+.release-list li { padding-inline-start: .22em; color: color-mix(in srgb, var(--ink) 78%, var(--muted)); text-wrap: pretty }
+.release-list li + li { margin-top: .95em }
+.release-list li::marker { color: var(--muted); font-variant-numeric: tabular-nums }
+.release-list strong { font-weight: 550; color: var(--ink); margin-inline-end: .25em }
+.release-list details:last-of-type ol { margin-bottom: 0 }
 .coda { text-align: center; display: grid; justify-items: center; gap: 22px; padding: 96px 0 106px }
 .coda .pill { margin-top: 6px }
 footer { font-size: 14px; color: var(--muted); gap: 22px; padding-block: 26px; border-top: 1px solid var(--rule); flex-wrap: wrap }
@@ -189,7 +190,7 @@ footer span { margin-right: auto }
   .features p, .faq details > p { font-size: 15px }
   .faq summary { font-size: 17px; padding-block: 18px }
   .faq details > p { margin-right: 0 }
-  .release-list dl { margin-right: 0 }
+  .release-list ol { margin-right: 0; font-size: 15px }
   .coda { padding: 56px 0 70px; gap: 18px }
   .coda img { width: 70px }
   footer { gap: 12px 18px; font-size: 13px }
