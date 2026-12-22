@@ -1038,9 +1038,6 @@ struct LibraryView: View {
         .sheet(item: $store.messageSearch) { request in
             MessageSearchPanel(request).environmentObject(store).environment(\.appLanguage, lang)
         }
-        .sheet(item: $store.memoryRequest) { request in
-            ProjectMemoryPanel(request).environmentObject(store).environment(\.appLanguage, lang)
-        }
         .alert(lang.text("Open Session Link"), isPresented: $enteringLink) {
             TextField("concertino://session/…", text: $enteredLink)
             Button(lang.text("Open")) {

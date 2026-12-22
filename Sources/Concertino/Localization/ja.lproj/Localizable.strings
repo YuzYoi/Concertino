@@ -1023,34 +1023,16 @@
 "Use up to 256 characters." = "256文字以内で入力してください。";
 "%@ matches · %@ sessions searched" = "%@ 件の一致 · %@ 件のセッションを検索";
 "%@ could not be read" = "%@ 件を読み込めませんでした";
-"Project memory" = "プロジェクトメモ";
-"Save to project memory" = "プロジェクトメモに追加";
-"Select a message" = "メッセージを選択";
 "Copy message" = "メッセージをコピー";
 "Copied" = "コピーしました";
-"Project memory could not be read. Your saved data was left intact." = "プロジェクトメモを開けません。保存済みのメモに変更はありません。";
-"Project memory has changed. Reload before editing." = "プロジェクトメモが更新されました。再読み込みしてから編集してください。";
-"Could not save project memory." = "プロジェクトメモを保存できませんでした。";
-"Delete this note?" = "このメモを削除しますか？";
+"Could not load linked commits." = "関連付けたコミットを読み込めませんでした。";
+"Linked commits have changed. Reload to continue." = "関連付けたコミットが変更されました。再読み込みしてください。";
+"Could not save the commit link." = "コミットの関連付けを保存できませんでした。";
 "Delete" = "削除";
-"Saved on this Mac" = "このMacに保存済み";
-"Show superseded" = "以前の決定事項を表示";
-"Decisions, fixes and next steps saved from conversations will appear here." = "会話で「メモを追加」を選ぶと、決定事項や解決策、今後の作業をここに保存できます。";
-"Suggested from assistant summaries" = "会話の要約からの候補";
 "Review" = "確認";
-"Superseded" = "変更前";
-"Decision" = "決定事項";
 "Resolved" = "解決済み";
-"To do" = "未完了";
 "Source" = "元の会話";
 "Source unavailable" = "元のメッセージを表示できません";
-"Note type" = "メモの種類";
-"Note" = "メモ";
-"Replaces" = "置き換える決定事項";
-"Replaces %@" = "「%@」を置き換える";
-"Keep other decisions" = "ほかの決定を残す";
-"Offer in drafts for" = "引き継ぎの下書きで使用";
-"Nothing is sent automatically." = "自動送信は行いません。";
 
 "Sources and changes" = "参照元と変更";
 "Open conversation" = "会話を開く";
@@ -1081,30 +1063,26 @@
 "Last used for this task in the project · %@" = "このプロジェクトで同じ種類の作業に前回使ったモデル · %@";
 "Describe the task" = "作業内容を入力";
 "Draft preview" = "下書きのプレビュー";
-"Project memory · %@" = "プロジェクトメモ · %@";
 "Paste this into the original conversation to confirm." = "下書きを元の会話に貼り付け、内容を確認してから送信してください。";
 "Copy draft" = "下書きをコピー";
 "Continue in this conversation." = "この会話で続けてください。";
 "Ask %@ for an independent read-only review in a new chat. Report evidence and limitations." = "%@ に新しい会話で独立した読み取り専用のレビューを依頼し、根拠と制約を報告してください。";
 "Continue with %@ in the linked conversation %@." = "%@ にリンク済みの会話 %@ で続きを依頼してください。";
 "Ask %@ to take over in a new conversation." = "%@ に新しい会話で作業の引き継ぎを依頼してください。";
-"Project notes for reference only" = "参考用のプロジェクトメモ";
 
 "Question" = "質問";
 "Reply" = "回答";
 
-"The draft starts with the first 800 characters." = "下書きには元のメッセージの先頭 800 文字を使用しています。";
 "The other assistant has less than 1% left." = "もう一方のエージェントの利用枠は残り 1% 未満です。";
 
 "Start Mihomo automatically and use the current network’s system proxy, or stop the core before updating." = "Mihomo の自動起動と現在のネットワークのシステムプロキシを有効にするか、コアを停止してから更新してください。";
 
-"Shorten the task or include fewer notes." = "タスクの説明を短くするか、メモを減らしてください。";
+"Shorten the task." = "タスクの説明を短くしてください。";
 
 "Commit found. Could not load the changes." = "コミットは見つかりましたが、変更を読み込めませんでした。";
 "No file changes to preview." = "プレビューできるファイルの変更はありません。";
 
-"Project memory is busy. Try saving again." = "プロジェクトメモを更新中です。しばらくしてから保存してください。";
-"This note changed elsewhere. Your edits are a new private draft." = "このメモは別の場所で更新されました。編集中の内容は非公開の下書きとして別に保存しました。";
+"Commit links are being updated. Try again." = "コミットの関連付けを更新中です。しばらくしてからやり直してください。";
 "WhatsNew.InstallRelease.title" = "インストールして再起動";
 "WhatsNew.InstallRelease.detail" = "インストールを選ぶとダウンロードが始まります。再起動前に新版を検証し、復旧用に以前のバージョンを保持します。";
 "WhatsNew.ConfirmQuit.title" = "終了前の確認";
@@ -1152,7 +1130,6 @@
 "WhatsNew.MemoryNotes.detail" = "「メモを追加」で保存するメッセージを選びます。メモから元のメッセージに戻れます。";
 "%@ · New session" = "%@ · 新規セッション";
 "%@ · This session" = "%@ · このセッション";
-"Available for handoffs to" = "引き継ぎ先";
 "Check delivery" = "送信状況を確認";
 "Check the previous delivery first." = "前のメッセージの送信状況を確認してください。";
 "Codex resumed a different chat." = "Codex が別の会話を開いたため、送信を中止しました。";
@@ -1171,8 +1148,6 @@
 "Reply received" = "返信を受信";
 "Retry the same request" = "再送信";
 "Run embedded scripts" = "埋め込みスクリプトを実行";
-"Save a decision, fix or next step from a message." = "プロジェクトメモに保存するメッセージを選びます。";
-"Save a note" = "メモを追加";
 "Send the preview and link the two sessions." = "下書きを送信し、両方のセッションをリンクします。";
 "Send to %@" = "%@ に送信";
 "Send to this session" = "このセッションに送信";
@@ -1183,7 +1158,6 @@
 "The Codex chat already has a running turn." = "Codex がこの会話で作業中です。完了してから送信してください。";
 "The calling project or session link has changed." = "プロジェクトまたは会話のリンクが変わりました。送信先をもう一度確認してください。";
 "The original Codex conversation or its directory changed." = "元の Codex セッションまたは作業ディレクトリが変更されました。";
-"This note links to the original message. You choose which notes to include in each handoff." = "メモから元のメッセージに戻れます。引き継ぎの際は選んだメモだけが送信されます。";
 "View session" = "セッションを開く";
 "Waiting for a reply" = "返信を待機中";
 "You chose the destination." = "選択した会話に送信します。";
@@ -1199,7 +1173,6 @@
 
 "Model" = "モデル";
 "View annotations" = "注釈を表示";
-"Available for handoffs to %@" = "%@ に引き継ぐ際に選択できます";
 "Browser" = "ブラウザ";
 "Image generation" = "画像生成";
 "Research" = "調査";

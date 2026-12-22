@@ -74,13 +74,51 @@ struct WeeklySource: Sendable {
     }
 }
 
+@MainActor private final class WeeklyRevisionLinks: ObservableObject {
+    @Published private(set) var book: ProjectNotebook?
+    @Published private(set) var failure: String?
+    @Published private(set) var busy = false
+    @Published private(set) var needsReload = false
+
+    func load(_ path: String) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            book = try await Task.detached(priority: .userInitiated) { try ProjectNotebook.load(project: path) }.value
+            needsReload = false
+            failure = nil
+        } catch {
+            needsReload = true
+            failure = "Could not load linked commits."
+        }
+    }
+
+    func save(result: String, revision: String?) async {
+        guard let current = book, !busy, !needsReload else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            book = try await Task.detached(priority: .userInitiated) {
+                try current.saving(.commit(result: result, revision: revision))
+            }.value
+            failure = nil
+        } catch ProjectNotebook.Failure.conflict {
+            failure = "Linked commits have changed. Reload to continue."
+            needsReload = true
+        } catch ProjectNotebook.Failure.busy {
+            failure = "Commit links are being updated. Try again."
+        } catch { failure = "Could not save the commit link." }
+    }
+}
+
 struct WeeklySourcesPanel: View {
     let result: WeeklyResult
     let reviews: [String]
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var model = NotebookModel()
+    @StateObject private var model = WeeklyRevisionLinks()
     @ViewState private var source: WeeklySource?
     @ViewState private var revision = ""
     @ViewState private var commit: LocalCommit?
@@ -227,7 +265,7 @@ struct WeeklySourcesPanel: View {
             Spacer()
             if saved != nil {
                 Button(lang.text("Unlink")) {
-                    Task { _ = await model.save(.commit(result: result.id, revision: nil)) }
+                    Task { await model.save(result: result.id, revision: nil) }
                 }.buttonStyle(TextActionStyle()).disabled(model.busy || model.needsReload).fixedSize()
             }
         }.font(.callout)
@@ -262,7 +300,7 @@ struct WeeklySourcesPanel: View {
                 Spacer()
                 if !commit.previewUnavailable && saved != commit.revision {
                     Button(lang.text(saved == nil ? "Link commit" : "Replace link")) {
-                        Task { _ = await model.save(.commit(result: result.id, revision: commit.revision)) }
+                        Task { await model.save(result: result.id, revision: commit.revision) }
                     }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
                         .disabled(model.busy || model.needsReload || model.book == nil).fixedSize()
                 }

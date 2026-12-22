@@ -115,10 +115,8 @@ struct HandoffAdvisor: View {
     let session: Session
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
-    @StateObject private var model = NotebookModel()
     @ViewState private var task: HandoffTask = .review
     @ViewState private var scope = ""
-    @ViewState private var included = Set<UUID>()
     @Environment(\.dismiss) private var dismiss
     @ViewState private var choice: HandoffChoice?
     @ViewState private var sending = false
@@ -167,7 +165,6 @@ struct HandoffAdvisor: View {
         .disabled(sending)
         .interactiveDismissDisabled(sending)
         .task {
-            await model.load(path)
             turns = await Task.detached(priority: .utility) {
                 AgentTurnMonitor.snapshot(limit: 100, since: Date().addingTimeInterval(-7 * 86400),
                                           includingPendingReviews: true)
@@ -244,7 +241,6 @@ struct HandoffAdvisor: View {
     }
 
     private func choose(_ target: HandoffChoice) {
-        included.removeAll()
         problem = nil
         choice = target
     }
@@ -260,9 +256,6 @@ struct HandoffAdvisor: View {
     }
 
     private func draft(_ recipient: Agent, destination: ConversationTurn.Destination) -> some View {
-        let sessionIDs = Set(store.projectsByPath[path]?.sessions.map(\.id) ?? [])
-        let notes = model.book?.draft(for: recipient, enabled: store.workspace.enabledAgents, sourceIDs: sessionIDs) ?? []
-        let selected = notes.filter { included.contains($0.id) }
         let text = scope.trimmingCharacters(in: .whitespacesAndNewlines)
         var lines = [text]
         if task == .investigate { lines.insert(lang.text("Investigate the cause and report the evidence."), at: 0) }
@@ -270,10 +263,6 @@ struct HandoffAdvisor: View {
             // Show the exact reference before dispatch. A review stays independent,
             // and no conversation transcript is silently appended to the task.
             lines.append(lang.text("Source session · %@", session.link.absoluteString))
-        }
-        if !selected.isEmpty {
-            lines.append(lang.text("Project notes for reference only"))
-            lines += selected.map { "• " + lang.text($0.kind.rawValue) + " · " + $0.text }
         }
         let request = lines.joined(separator: "\n")
         let turn = text.isEmpty ? nil : try? ConversationTurn(source: session, project: path, destination: destination, prompt: request)
@@ -286,63 +275,37 @@ struct HandoffAdvisor: View {
                     RoundedRectangle(cornerRadius: 9).strokeBorder(editing ? Color.accentColor : Surface.rule,
                                                                    lineWidth: editing ? 1.5 : 1).allowsHitTesting(false)
                 }
-            HStack {
-                Text(lang.text("Message preview")).font(AppTypography.sectionTitle)
-                Spacer()
-                if !notes.isEmpty {
-                    InlineValueMenu(title: lang.text("Project memory"),
-                                    value: lang.text("Project memory · %@", lang.number(selected.count))) {
-                        ForEach(notes) { note in
-                            Toggle(String(note.text.prefix(65)), isOn: Binding(get: { included.contains(note.id) }, set: { on in
-                                if on { included.insert(note.id) } else { included.remove(note.id) }
-                            }))
-                        }
-                    }
-                }
-            }.frame(minHeight: 26)
+            Text(lang.text("Message preview")).font(AppTypography.sectionTitle)
             DetailScrollView {
                 Text(verbatim: (try? turn?.preview) ?? request).textSelection(.enabled).lineSpacing(2.5)
                     .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
             }.frame(maxHeight: .infinity)
             HStack {
-                let hint = tooLong ? "Shorten the task or include fewer notes." :
-                    (problem ?? model.failure ?? (recipient == session.agent ? "Continue in this conversation." : "Send the preview and link the two sessions."))
+                let hint = tooLong ? "Shorten the task." :
+                    (problem ?? (recipient == session.agent ? "Continue in this conversation." : "Send the preview and link the two sessions."))
                 Text(lang.text(hint)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 Spacer()
                 Button(lang.text("Send to %@", recipient.name)) {
                     guard let turn, !sending else { return }
-                    send(turn, selected: selected)
+                    send(turn)
                 }
                 .buttonStyle(InlineActionStyle(appearance: .primary, inset: 12))
                 .fixedSize()
-                .disabled(turn == nil || tooLong || sending || selected.count != included.count)
+                .disabled(turn == nil || tooLong || sending)
             }
         }
     }
 
-    private func send(_ turn: ConversationTurn, selected: [ProjectNote]) {
-        sending = true
-        problem = nil
-        let path = path
-        Task { @MainActor in
-            defer { sending = false }
-            if !selected.isEmpty {
-                let latest = await Task.detached { try? ProjectNotebook.load(project: path) }.value
-                let ids = Set(store.projectsByPath[path]?.sessions.map(\.id) ?? [])
-                let notes = latest?.draft(for: turn.agent, enabled: store.workspace.enabledAgents, sourceIDs: ids) ?? []
-                guard selected.allSatisfy({ notes.contains($0) }) else {
-                    problem = "Project memory has changed. Reload before editing."
-                    included.removeAll()
-                    await model.load(path)
-                    return
-                }
-            }
-            guard turn.isReply || connected else { problem = "Connect both desktop clients before handing off."; return }
-            guard store.conversationOutbox.send(turn, store: store) else {
-                problem = "Check the previous delivery first."
-                return
-            }
-            dismiss()
+    private func send(_ turn: ConversationTurn) {
+        guard turn.isReply || connected else {
+            problem = "Connect both desktop clients before handing off."
+            return
         }
+        guard store.conversationOutbox.send(turn, store: store) else {
+            problem = "Check the previous delivery first."
+            return
+        }
+        sending = true
+        dismiss()
     }
 }

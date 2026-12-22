@@ -1023,34 +1023,16 @@
 "Use up to 256 characters." = "最多输入 256 个字符。";
 "%@ matches · %@ sessions searched" = "找到 %@ 条消息 · 已搜索 %@ 个会话";
 "%@ could not be read" = "%@ 个会话无法读取";
-"Project memory" = "项目笔记";
-"Save to project memory" = "添加到项目笔记";
-"Select a message" = "选择消息";
 "Copy message" = "复制消息";
 "Copied" = "已复制";
-"Project memory could not be read. Your saved data was left intact." = "无法打开项目笔记。已保存的笔记未受影响。";
-"Project memory has changed. Reload before editing." = "项目笔记已更新。请重新载入后再编辑。";
-"Could not save project memory." = "无法保存项目笔记。";
-"Delete this note?" = "删除这条笔记？";
+"Could not load linked commits." = "无法读取关联的提交。";
+"Linked commits have changed. Reload to continue." = "关联的提交已更改，请重新载入。";
+"Could not save the commit link." = "无法保存提交关联。";
 "Delete" = "删除";
-"Saved on this Mac" = "保存在此 Mac 上";
-"Show superseded" = "显示已替换的决定";
-"Decisions, fixes and next steps saved from conversations will appear here." = "在对话中选择「添加笔记」，可将决定、解决方案或待办事项保存在这里。";
-"Suggested from assistant summaries" = "会话摘要中的建议";
 "Review" = "查看";
-"Superseded" = "已替换";
-"Decision" = "决定";
 "Resolved" = "已解决";
-"To do" = "待办";
 "Source" = "原文";
 "Source unavailable" = "原消息不可用";
-"Note type" = "笔记类型";
-"Note" = "笔记";
-"Replaces" = "替换";
-"Replaces %@" = "替换「%@」";
-"Keep other decisions" = "保留其他决定";
-"Offer in drafts for" = "可用于交接草稿";
-"Nothing is sent automatically." = "不会自动发送。";
 
 "Sources and changes" = "来源与改动";
 "Open conversation" = "打开会话";
@@ -1081,30 +1063,26 @@
 "Last used for this task in the project · %@" = "本项目同类任务上次使用的模型 · %@";
 "Describe the task" = "输入任务说明";
 "Draft preview" = "草稿预览";
-"Project memory · %@" = "项目笔记 · %@";
 "Paste this into the original conversation to confirm." = "将草稿粘贴到原会话，确认后发送。";
 "Copy draft" = "复制草稿";
 "Continue in this conversation." = "请在当前会话继续。";
 "Ask %@ for an independent read-only review in a new chat. Report evidence and limitations." = "请让 %@ 在新会话中进行独立复核（只读），说明证据和局限。";
 "Continue with %@ in the linked conversation %@." = "请让 %@ 在关联会话 %@ 中继续。";
 "Ask %@ to take over in a new conversation." = "请让 %@ 在新会话中接手。";
-"Project notes for reference only" = "项目笔记，仅供参考";
 
 "Question" = "提问";
 "Reply" = "回复";
 
-"The draft starts with the first 800 characters." = "草稿仅截取了原文的前 800 个字符。";
 "The other assistant has less than 1% left." = "另一个智能体的剩余额度不足 1%。";
 
 "Start Mihomo automatically and use the current network’s system proxy, or stop the core before updating." = "请启用 Mihomo 自动启动并在当前网络使用系统代理，或先停止内核再更新。";
 
-"Shorten the task or include fewer notes." = "请缩短任务描述或减少引用的笔记。";
+"Shorten the task." = "请缩短任务描述。";
 
 "Commit found. Could not load the changes." = "已找到提交，暂时无法加载改动。";
 "No file changes to preview." = "没有可预览的文件改动。";
 
-"Project memory is busy. Try saving again." = "项目笔记正在更新，请稍后再保存。";
-"This note changed elsewhere. Your edits are a new private draft." = "这条笔记已在其他位置更新。当前修改已另存为私密草稿。";
+"Commit links are being updated. Try again." = "正在更新提交关联，请稍后重试。";
 "WhatsNew.InstallRelease.title" = "安装并重启";
 "WhatsNew.InstallRelease.detail" = "确认安装后才会下载。Concertino 会在重启前验证新版，并保留旧版以便出错时恢复。";
 "WhatsNew.ConfirmQuit.title" = "退出前确认";
@@ -1152,7 +1130,6 @@
 "WhatsNew.MemoryNotes.detail" = "选择「添加笔记」后，选取要保存的消息。每条笔记都附有原文链接。";
 "%@ · New session" = "%@ · 新会话";
 "%@ · This session" = "%@ · 当前会话";
-"Available for handoffs to" = "可选交接对象";
 "Check delivery" = "检查发送状态";
 "Check the previous delivery first." = "请先检查上条消息的发送状态。";
 "Codex resumed a different chat." = "Codex 返回的会话与原会话不符，已停止发送。";
@@ -1171,8 +1148,6 @@
 "Reply received" = "已收到回复";
 "Retry the same request" = "重新发送";
 "Run embedded scripts" = "运行内嵌脚本";
-"Save a decision, fix or next step from a message." = "选择一条消息，保存为项目笔记。";
-"Save a note" = "添加笔记";
 "Send the preview and link the two sessions." = "发送草稿并关联两个会话。";
 "Send to %@" = "发送给 %@";
 "Send to this session" = "发送到当前会话";
@@ -1183,7 +1158,6 @@
 "The Codex chat already has a running turn." = "Codex 正在处理当前任务，请在完成后发送。";
 "The calling project or session link has changed." = "项目或会话链接已更改，请重新确认发送目标。";
 "The original Codex conversation or its directory changed." = "原 Codex 会话或工作目录已变更。";
-"This note links to the original message. You choose which notes to include in each handoff." = "笔记附有原文链接。交接任务时，只会发送选中的笔记。";
 "View session" = "查看会话";
 "Waiting for a reply" = "等待回复";
 "You chose the destination." = "消息将发送到所选会话。";
@@ -1199,7 +1173,6 @@
 
 "Model" = "模型";
 "View annotations" = "查看批注";
-"Available for handoffs to %@" = "交接给 %@ 时可选用";
 "Browser" = "浏览器";
 "Image generation" = "图片生成";
 "Research" = "调研";

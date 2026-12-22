@@ -84,25 +84,6 @@ struct SessionRow: View {
     }
 }
 
-private struct ProjectMemoryButton: View {
-    @Environment(\.appLanguage) private var lang
-    @EnvironmentObject private var store: AppStore
-    let path: String
-
-    var body: some View {
-        Button {
-            store.memoryRequest = ProjectMemoryRequest(path: path)
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "bookmark")
-                Text(lang.text("Project memory"))
-            }
-            .font(.callout).fixedSize().frame(minHeight: 26)
-        }
-        .buttonStyle(TextActionStyle(color: .secondary))
-    }
-}
-
 struct SessionListView: View {
     @Environment(\.appLanguage) private var lang
     private static let headerSpacing: CGFloat = 10
@@ -181,16 +162,12 @@ struct SessionListView: View {
                         Text(verbatim: project?.name ?? lang.text("Standalone"))
                             .font(.system(size: 18, weight: .medium)).lineLimit(1)
                         Spacer(minLength: 0)
-                        memoryButton
                     }
                 } else {
-                    HStack {
-                        DetailPageTitle(
-                            title: project?.name ?? lang.text("Standalone"),
-                            symbol: project == nil ? "bubble.left.and.bubble.right" : "folder"
-                        ).frame(maxWidth: .infinity, alignment: .leading)
-                        memoryButton
-                    }
+                    DetailPageTitle(
+                        title: project?.name ?? lang.text("Standalone"),
+                        symbol: project == nil ? "bubble.left.and.bubble.right" : "folder"
+                    ).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if let project, !project.path.isEmpty {
                     Text(displayPath(project.path))
@@ -216,12 +193,6 @@ struct SessionListView: View {
                 .onSubmit(searchMessages)
                 filterMenu(list)
             }
-        }
-    }
-
-    @ViewBuilder private var memoryButton: some View {
-        if let project, !project.path.isEmpty {
-            ProjectMemoryButton(path: project.path)
         }
     }
 
@@ -574,7 +545,6 @@ struct SessionDetail: View {
     }
     @ViewState private var choosing = false
     @ViewState private var planningHandoff = false
-    @ViewState private var pickingMessage = false
     @ViewState private var followingLatest: Bool
     @ViewState private var documents = MessageDocuments()
 
@@ -588,31 +558,9 @@ struct SessionDetail: View {
 
     private var heading: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SessionToolbar(session: session, project: memoryPath,
+            SessionToolbar(session: session, project: projectPath,
                            link: { choosing = true }, handoff: { planningHandoff = true })
             Hairline()
-            HStack(spacing: 10) {
-                Text(lang.text(pickingMessage ? "Select a message" : "Conversation"))
-                    .font(AppTypography.sectionTitle).lineLimit(1)
-                Spacer(minLength: 0)
-                if pickingMessage {
-                    Button(lang.text("Cancel")) { pickingMessage = false }.keyboardShortcut(.cancelAction)
-                } else if let path = memoryPath {
-                    if splitRoute == nil { ProjectMemoryButton(path: path) }
-                    if transcript.entry?.messages.isEmpty == false {
-                        Button { pickingMessage = true } label: {
-                            Label(lang.text("Save a note"), systemImage: "bookmark")
-                        }
-                        .help(lang.text("Save a decision, fix or next step from a message."))
-                    }
-                }
-            }
-            .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: 26))
-            .font(.callout)
-            if pickingMessage {
-                Text(lang.text("Save a decision, fix or next step from a message."))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
             if let readError = transcript.readError {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
@@ -630,25 +578,8 @@ struct SessionDetail: View {
         }
     }
 
-    private var memoryPath: String? {
-        store.memoryProject(for: session, route: splitRoute ?? store.route)
-    }
-
-    private func saveToMemory(_ message: Message, in path: String) {
-        pickingMessage = false
-        store.memoryRequest = ProjectMemoryRequest(path: path, session: session, message: message)
-    }
-
-    @ViewBuilder private func messageRow(_ message: Message) -> some View {
-        if pickingMessage, let path = memoryPath {
-            Button { saveToMemory(message, in: path) } label: {
-                bubble(message).allowsHitTesting(false).padding(6)
-            }
-            .buttonStyle(DetailRowStyle()).padding(-6)
-            .accessibilityHint(lang.text("Save to project memory"))
-        } else {
-            bubble(message)
-        }
+    private var projectPath: String? {
+        store.sessionProject(for: session, route: splitRoute ?? store.route)
     }
 
     private func bubble(_ message: Message) -> some View {
@@ -684,9 +615,6 @@ struct SessionDetail: View {
         .padding(.vertical, message.isUser ? 10 : 3)
         .background(message.isUser ? Surface.selection : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contextMenu {
-            if let path = memoryPath {
-                Button(lang.text("Save to project memory")) { saveToMemory(message, in: path) }
-            }
             Button(lang.text("Copy message")) { store.copy(message.displayText, feedback: "Copied") }
         }
         .frame(maxWidth: message.isUser ? 680 : .infinity, alignment: message.isUser ? .trailing : .leading)
@@ -708,7 +636,7 @@ struct SessionDetail: View {
 
     private func trackedBubble(_ message: Message) -> some View {
         let visit = followingLatest ? 0 : 1
-        return messageRow(message)
+        return bubble(message)
             .onGeometryChange(for: ReadingOffset?.self, of: { proxy in
                 let rect = proxy.frame(in: .scrollView)
                 guard rect.minY <= 14, rect.maxY > 0, rect.height > 0 else { return nil }
@@ -807,9 +735,9 @@ struct SessionDetail: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             // A loading indicator must not consume the initial scroll anchor.
             conversation.id(transcript.entry != nil).id(transcript.pinnedID)
-            if session.replyDirectory(in: memoryPath) != nil {
+            if session.replyDirectory(in: projectPath) != nil {
                 SessionComposer(outbox: store.conversationOutbox, session: session,
-                                recorded: transcript.entry?.snapshot?.replySettings, project: memoryPath,
+                                recorded: transcript.entry?.snapshot?.replySettings, project: projectPath,
                                 readable: transcript.entry != nil && transcript.readError == nil,
                                 followLatest: latest)
                     .frame(maxWidth: 840).padding(.horizontal, DetailLayout.pageInset)
@@ -817,10 +745,9 @@ struct SessionDetail: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .onChange(of: memoryPath) { pickingMessage = false }
         .sheet(isPresented: $choosing) { PairPicker(session: session) }
         .sheet(isPresented: $planningHandoff) {
-            if let path = memoryPath {
+            if let path = projectPath {
                 HandoffAdvisor(path: path, session: session).environmentObject(store).environment(\.appLanguage, lang)
             }
         }

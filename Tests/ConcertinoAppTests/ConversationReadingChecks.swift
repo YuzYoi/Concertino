@@ -355,7 +355,7 @@ import WebKit
         }
     }
 
-    private static func annotations(_ session: Session, in home: URL) throws {
+    private static func annotations(_ session: Session) throws {
         let source = """
         <response-annotations>
         [{"id":"row","text":"Keep the map","annotation":"离线时也能打开吗？"}]
@@ -367,10 +367,10 @@ import WebKit
         var reader = ResponseAnnotations.Reader()
         var message = Message(id: 0, isUser: true, text: source)
         message.annotations = reader.read(source, isUser: true)
-        let draft = ProjectMemoryRequest(path: home.path, session: session, message: message)
-        try expect(draft.note?.text == "Keep the map\n\n离线时也能打开吗？\n\nCheck the saved copy." &&
-                   draft.note?.address?.messageID(in: [message], sessionID: session.id) == 0 && !draft.shortened,
-                   "A project note includes the readable annotation but still opens the exact source message")
+        let address = MessageAddress(session: session, message: message)
+        try expect(message.displayText == "Keep the map\n\n离线时也能打开吗？\n\nCheck the saved copy." &&
+                   address.messageID(in: [message], sessionID: session.id) == 0,
+                   "Copy the readable annotation without changing the message locator")
         func size(_ message: Message) -> NSSize {
             NSHostingView(rootView: AnnotationPopover(references: message.annotations?.selections ?? [])).fittingSize
         }
@@ -381,9 +381,8 @@ import WebKit
         let long = size(message)
         try expect(short.width == 304 && short.height > 40 && short.height < long.height && long.height <= 300,
                    "The quotation popover fits short comments and scrolls long passages: \(short), \(long)")
-        let clipped = ProjectMemoryRequest(path: home.path, session: session, message: message)
-        try expect(clipped.shortened && clipped.note?.text.count == 800 && clipped.note?.text.hasPrefix("Keep the map") == true,
-                   "Long notes clip visible text, never the annotation envelope")
+        try expect(message.displayText.hasPrefix("Keep the map") && message.displayText.contains("Check the saved copy.") &&
+                   !message.displayText.contains("response-annotations"), "Keep long quotations readable when copied")
     }
 
     private static func delivery(in home: URL) async throws {
@@ -401,7 +400,7 @@ import WebKit
         }
         let parent = session("Main"), child = session("Review", parent: parent.id)
         try replyControls(parent)
-        try annotations(parent, in: home)
+        try annotations(parent)
         let unknown = session("Main", parent: "codex/missing")
         var library = Library()
         library.sessions = [parent, child, unknown]

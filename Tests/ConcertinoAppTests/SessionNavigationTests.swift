@@ -641,9 +641,9 @@ import SwiftUI
                               Project(path: a, agents: [.codex], sessions: [original])]
         store.library = snapshot
         defer { store.select(.overview); store.library = library }
-        try expect(store.memoryProject(for: found, route: .profile(.codex)) == b &&
-                   store.memoryProject(for: original, route: .profile(.codex)) == nil &&
-                   store.memoryProject(for: original, route: .project(a)) == a,
+        try expect(store.sessionProject(for: found, route: .profile(.codex)) == b &&
+                   store.sessionProject(for: original, route: .profile(.codex)) == nil &&
+                   store.sessionProject(for: original, route: .project(a)) == a,
                    "Usage must expose project tools only for sessions with unambiguous ownership")
         try expect(store.projectLabel(for: a) == "A/Design/JP" && store.projectLabel(for: b) == "B/Design/JP"
                    && store.projectLabel(for: library.projects[0].path) == library.projects[0].name,

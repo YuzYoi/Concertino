@@ -1023,34 +1023,16 @@
 "Use up to 256 characters." = "Use up to 256 characters.";
 "%@ matches · %@ sessions searched" = "%@ matches · %@ sessions searched";
 "%@ could not be read" = "%@ could not be read";
-"Project memory" = "Project notes";
-"Save to project memory" = "Add to project notes";
-"Select a message" = "Select a message";
 "Copy message" = "Copy message";
 "Copied" = "Copied";
-"Project memory could not be read. Your saved data was left intact." = "Couldn’t open project notes. Your saved notes are unchanged.";
-"Project memory has changed. Reload before editing." = "Project notes have changed. Reload them before editing.";
-"Could not save project memory." = "Couldn’t save project notes.";
-"Delete this note?" = "Delete this note?";
+"Could not load linked commits." = "Could not load linked commits.";
+"Linked commits have changed. Reload to continue." = "Linked commits have changed. Reload to continue.";
+"Could not save the commit link." = "Could not save the commit link.";
 "Delete" = "Delete";
-"Saved on this Mac" = "Saved on this Mac";
-"Show superseded" = "Show previous decisions";
-"Decisions, fixes and next steps saved from conversations will appear here." = "In a conversation, choose “Add note” to save a decision, solution or task here.";
-"Suggested from assistant summaries" = "Suggestions from conversation summaries";
 "Review" = "Review";
-"Superseded" = "Replaced";
-"Decision" = "Decision";
 "Resolved" = "Resolved";
-"To do" = "To do";
 "Source" = "Source";
 "Source unavailable" = "Original message unavailable";
-"Note type" = "Note type";
-"Note" = "Note";
-"Replaces" = "Replace";
-"Replaces %@" = "Replaces “%@”";
-"Keep other decisions" = "Keep other decisions";
-"Offer in drafts for" = "Include in handoff drafts for";
-"Nothing is sent automatically." = "Nothing is sent automatically.";
 
 "Sources and changes" = "Sources and changes";
 "Open conversation" = "Open conversation";
@@ -1081,30 +1063,26 @@
 "Last used for this task in the project · %@" = "Last model used for similar tasks in this project · %@";
 "Describe the task" = "Describe the task";
 "Draft preview" = "Draft preview";
-"Project memory · %@" = "Project notes · %@";
 "Paste this into the original conversation to confirm." = "Paste the draft into the original conversation and review it before sending.";
 "Copy draft" = "Copy draft";
 "Continue in this conversation." = "Continue in this conversation.";
 "Ask %@ for an independent read-only review in a new chat. Report evidence and limitations." = "Ask %@ for an independent read-only review in a new chat. Report evidence and limitations.";
 "Continue with %@ in the linked conversation %@." = "Continue with %@ in the linked conversation %@.";
 "Ask %@ to take over in a new conversation." = "Ask %@ to take over in a new conversation.";
-"Project notes for reference only" = "Project notes for reference only";
 
 "Question" = "Question";
 "Reply" = "Reply";
 
-"The draft starts with the first 800 characters." = "The draft starts with the first 800 characters.";
 "The other assistant has less than 1% left." = "The other agent has less than 1% of its quota left.";
 
 "Start Mihomo automatically and use the current network’s system proxy, or stop the core before updating." = "Start Mihomo automatically and use the current network’s system proxy, or stop the core before updating.";
 
-"Shorten the task or include fewer notes." = "Shorten the task or include fewer notes.";
+"Shorten the task." = "Shorten the task.";
 
 "Commit found. Could not load the changes." = "Commit found. Could not load the changes.";
 "No file changes to preview." = "No file changes to preview.";
 
-"Project memory is busy. Try saving again." = "Project notes are being updated. Try saving again.";
-"This note changed elsewhere. Your edits are a new private draft." = "This note was edited elsewhere. Your changes are saved as a separate private draft.";
+"Commit links are being updated. Try again." = "Commit links are being updated. Try again.";
 "WhatsNew.InstallRelease.title" = "Install and restart";
 "WhatsNew.InstallRelease.detail" = "Choose when to install. Concertino verifies the release before restarting and keeps the previous copy ready for recovery.";
 "WhatsNew.ConfirmQuit.title" = "Confirm before quitting";
@@ -1152,7 +1130,6 @@
 "WhatsNew.MemoryNotes.detail" = "Choose “Add note” and select a message. Each note links to the original message.";
 "%@ · New session" = "%@ · New session";
 "%@ · This session" = "%@ · This session";
-"Available for handoffs to" = "Handoff recipients";
 "Check delivery" = "Check delivery";
 "Check the previous delivery first." = "Check the status of the last message first.";
 "Codex resumed a different chat." = "Codex resumed a different chat.";
@@ -1171,8 +1148,6 @@
 "Reply received" = "Reply received";
 "Retry the same request" = "Retry sending";
 "Run embedded scripts" = "Run embedded scripts";
-"Save a decision, fix or next step from a message." = "Select a message to save as a project note.";
-"Save a note" = "Add note";
 "Send the preview and link the two sessions." = "Send the draft and link the two sessions.";
 "Send to %@" = "Send to %@";
 "Send to this session" = "Send to this session";
@@ -1183,7 +1158,6 @@
 "The Codex chat already has a running turn." = "Codex is still working in this conversation. Wait for it to finish before sending.";
 "The calling project or session link has changed." = "The project or session link changed. Check the destination again.";
 "The original Codex conversation or its directory changed." = "The original Codex conversation or its directory changed.";
-"This note links to the original message. You choose which notes to include in each handoff." = "Each note links to its original message. Only selected notes are included in a handoff.";
 "View session" = "View session";
 "Waiting for a reply" = "Waiting for a reply";
 "You chose the destination." = "The message will go to the selected conversation.";
@@ -1199,7 +1173,6 @@
 
 "Model" = "Model";
 "View annotations" = "View annotations";
-"Available for handoffs to %@" = "Available for handoffs to %@";
 "Browser" = "Browser";
 "Image generation" = "Image generation";
 "Research" = "Research";

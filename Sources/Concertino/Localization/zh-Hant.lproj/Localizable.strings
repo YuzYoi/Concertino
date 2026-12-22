@@ -1023,34 +1023,16 @@
 "Use up to 256 characters." = "最多輸入 256 個字元。";
 "%@ matches · %@ sessions searched" = "找到 %@ 則訊息 · 已搜尋 %@ 個對話";
 "%@ could not be read" = "%@ 個對話無法讀取";
-"Project memory" = "專案筆記";
-"Save to project memory" = "加入專案筆記";
-"Select a message" = "選取訊息";
 "Copy message" = "複製訊息";
 "Copied" = "已複製";
-"Project memory could not be read. Your saved data was left intact." = "無法開啟專案筆記。已儲存的筆記未受影響。";
-"Project memory has changed. Reload before editing." = "專案筆記已更新。請重新載入後再編輯。";
-"Could not save project memory." = "無法儲存專案筆記。";
-"Delete this note?" = "刪除這則筆記？";
+"Could not load linked commits." = "無法讀取已連結的提交。";
+"Linked commits have changed. Reload to continue." = "已連結的提交有變更，請重新載入。";
+"Could not save the commit link." = "無法儲存提交連結。";
 "Delete" = "刪除";
-"Saved on this Mac" = "儲存在此 Mac 上";
-"Show superseded" = "顯示已取代的決定";
-"Decisions, fixes and next steps saved from conversations will appear here." = "在對話中選擇「新增筆記」，即可在這裡儲存決定、解決方案或待辦事項。";
-"Suggested from assistant summaries" = "對話摘要中的建議";
 "Review" = "檢視";
-"Superseded" = "已取代";
-"Decision" = "決定";
 "Resolved" = "已解決";
-"To do" = "待辦";
 "Source" = "原文";
 "Source unavailable" = "原始訊息無法顯示";
-"Note type" = "筆記類型";
-"Note" = "筆記";
-"Replaces" = "取代";
-"Replaces %@" = "取代「%@」";
-"Keep other decisions" = "保留其他決定";
-"Offer in drafts for" = "可用於交接草稿";
-"Nothing is sent automatically." = "不會自動傳送。";
 
 "Sources and changes" = "來源與變更";
 "Open conversation" = "開啟對話";
@@ -1081,30 +1063,26 @@
 "Last used for this task in the project · %@" = "本專案同類任務上次使用的模型 · %@";
 "Describe the task" = "輸入任務說明";
 "Draft preview" = "草稿預覽";
-"Project memory · %@" = "專案筆記 · %@";
 "Paste this into the original conversation to confirm." = "將草稿貼到原始對話，確認後傳送。";
 "Copy draft" = "複製草稿";
 "Continue in this conversation." = "請在目前對話中繼續。";
 "Ask %@ for an independent read-only review in a new chat. Report evidence and limitations." = "請讓 %@ 在新對話中進行獨立複核（唯讀），說明證據與限制。";
 "Continue with %@ in the linked conversation %@." = "請讓 %@ 在關聯對話 %@ 中繼續。";
 "Ask %@ to take over in a new conversation." = "請讓 %@ 在新對話中接手。";
-"Project notes for reference only" = "專案筆記，僅供參考";
 
 "Question" = "提問";
 "Reply" = "回覆";
 
-"The draft starts with the first 800 characters." = "草稿僅擷取了原文的前 800 個字元。";
 "The other assistant has less than 1% left." = "另一個代理程式的剩餘額度不足 1%。";
 
 "Start Mihomo automatically and use the current network’s system proxy, or stop the core before updating." = "請啟用 Mihomo 自動啟動並在目前網路使用系統代理，或先停止核心再更新。";
 
-"Shorten the task or include fewer notes." = "請縮短任務描述或減少引用的筆記。";
+"Shorten the task." = "請縮短任務說明。";
 
 "Commit found. Could not load the changes." = "已找到提交，暫時無法載入改動。";
 "No file changes to preview." = "沒有可預覽的檔案變更。";
 
-"Project memory is busy. Try saving again." = "專案筆記正在更新，請稍後再儲存。";
-"This note changed elsewhere. Your edits are a new private draft." = "這則筆記已在其他位置更新。目前的修改已另存為私人草稿。";
+"Commit links are being updated. Try again." = "正在更新提交連結，請稍後再試。";
 "WhatsNew.InstallRelease.title" = "安裝並重新啟動";
 "WhatsNew.InstallRelease.detail" = "確認安裝後才會下載。Concertino 會在重新啟動前驗證新版本，並保留舊版以便發生錯誤時復原。";
 "WhatsNew.ConfirmQuit.title" = "結束前確認";
@@ -1152,7 +1130,6 @@
 "WhatsNew.MemoryNotes.detail" = "選擇「新增筆記」後，選取要儲存的訊息。每則筆記都附有原文連結。";
 "%@ · New session" = "%@ · 新對話";
 "%@ · This session" = "%@ · 目前的對話";
-"Available for handoffs to" = "可選的交接對象";
 "Check delivery" = "檢查傳送狀態";
 "Check the previous delivery first." = "請先檢查上一則訊息的傳送狀態。";
 "Codex resumed a different chat." = "Codex 回傳的對話與原對話不符，已停止傳送。";
@@ -1171,8 +1148,6 @@
 "Reply received" = "已收到回覆";
 "Retry the same request" = "重新傳送";
 "Run embedded scripts" = "執行內嵌指令碼";
-"Save a decision, fix or next step from a message." = "選取一則訊息，儲存為專案筆記。";
-"Save a note" = "新增筆記";
 "Send the preview and link the two sessions." = "傳送草稿並關聯兩個對話。";
 "Send to %@" = "傳送給 %@";
 "Send to this session" = "傳送到目前的對話";
@@ -1183,7 +1158,6 @@
 "The Codex chat already has a running turn." = "Codex 正在處理目前的任務，請在完成後傳送。";
 "The calling project or session link has changed." = "專案或對話連結已變更，請重新確認傳送對象。";
 "The original Codex conversation or its directory changed." = "原 Codex 對話或工作目錄已變更。";
-"This note links to the original message. You choose which notes to include in each handoff." = "筆記附有原文連結。交接任務時，只會傳送選取的筆記。";
 "View session" = "查看對話";
 "Waiting for a reply" = "等待回覆";
 "You chose the destination." = "訊息將傳送到所選對話。";
@@ -1199,7 +1173,6 @@
 
 "Model" = "模型";
 "View annotations" = "檢視註解";
-"Available for handoffs to %@" = "交接給 %@ 時可選用";
 "Browser" = "瀏覽器";
 "Image generation" = "圖片生成";
 "Research" = "研究";

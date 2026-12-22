@@ -106,7 +106,6 @@ final class AppStore: ObservableObject {
     private(set) var messageIndex = MessageIndex()
     @Published var messageSearch: MessageSearchRequest?
     let sessionCommands = PassthroughSubject<SessionCommand, Never>()
-    @Published var memoryRequest: ProjectMemoryRequest?
     @Published private(set) var messageVisitID = 0
     var pendingMessage: (address: MessageAddress, terms: [String])?
     @Published var sessionFilters: [Route: SessionFilter] = [:]
@@ -375,7 +374,6 @@ final class AppStore: ObservableObject {
         pendingInsightReply = nil
         pendingMessage = nil
         messageSearch = nil
-        memoryRequest = nil
         messageIndex = MessageIndex()
         historyReader = SessionHistory()
         quotaTrends = QuotaTrends()
@@ -1094,8 +1092,8 @@ final class AppStore: ObservableObject {
         if route != owner { route = owner }
     }
     /// An explicit project wins. From an agent's Usage page only an
-    /// unambiguous project can receive a note or a handoff.
-    func memoryProject(for session: Session, route: Route?) -> String? {
+    /// unambiguous project can be used for replies and handoffs.
+    func sessionProject(for session: Session, route: Route?) -> String? {
         if case .project(let path) = route, !path.isEmpty, session.roots.contains(path),
            projectsByPath[path]?.agents.contains(session.agent) == true { return path }
         guard session.roots.count == 1, let path = session.roots.first, !path.isEmpty,

@@ -39,14 +39,6 @@ enum ProjectToolsChecks {
                     sourceFile: URL(fileURLWithPath: "/dev/null"))
         }
         let origin = make(.codex), peer = make(.antigravity)
-        for length in [11, 800, 801] {
-            let message = Message(id: 17, isUser: false, text: String(repeating: "決", count: length))
-            let draft = ProjectMemoryRequest(path: path, session: origin, message: message)
-            try expect(draft.path == path && draft.note?.text == String(message.text.prefix(800)) &&
-                       draft.shortened == (length > 800) && draft.note?.recipients.isEmpty == true &&
-                       draft.note?.address == MessageAddress(session: origin, message: message),
-                       "The memory draft must link the original message and keep sharing off even when shortened")
-        }
         func capacity(_ agent: Agent, _ left: Double, minutes: Int = 300, age: Double = 0,
                       cached: Bool = false, group: String = "Gemini") -> HandoffCapacity {
             let reading = Quota(minutes: minutes, usedPercent: 100 - left, resets: now.addingTimeInterval(30),
@@ -111,10 +103,10 @@ enum ProjectToolsChecks {
         try expect(source?.request?.step == 3 && source?.reply.step == 7 && source?.candidate == "c01cafe" &&
                    WeeklySource(session: origin, outcome: reply, messages: messages + messages) == nil &&
                    WeeklySource.candidate(in: text + " Also acde444.") == nil, "Locate only unambiguous source messages and hints")
-        try await git()
+        try await git(origin: origin)
     }
 
-    private static func git() async throws {
+    private static func git(origin: Session) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("Git fixture \(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -157,9 +149,15 @@ enum ProjectToolsChecks {
         let missing = await LocalCommit.read(hash, at: nested.path)
         try expect(missing == nil && !LocalCommit.accepts("--all") && !LocalCommit.accepts("f00dcaf;id") &&
                    !LocalCommit.accepts("HEAD") && !LocalCommit.accepts("12"), "No parent discovery or revision expressions")
-        let book = try ProjectNotebook(project: root.path).saving(.commit(result: "explicit", revision: hash), root: root)
+        // Stable builds share this file with the weekly review. Linking a commit must
+        // preserve existing private data, even though the app no longer offers notes.
+        let legacy = ProjectNote(session: origin, text: "Existing private text", kind: .decision)
+        let original = try ProjectNotebook(project: root.path).saving(.save(legacy), root: root)
+        let book = try original.saving(.commit(result: "explicit", revision: hash), root: root)
         let unlink = try book.saving(.commit(result: "explicit", revision: nil), root: root)
+        let reopened = try ProjectNotebook.load(project: root.path, root: root)
         try expect(book.revisions["explicit"] == hash && unlink.revisions.isEmpty, "Only user-linked commits are stored")
+        try expect(book.notes == original.notes && reopened == original, "Preserve existing data when linking or unlinking a commit")
     }
 }
 
