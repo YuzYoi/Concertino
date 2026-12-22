@@ -15,6 +15,7 @@ struct SessionPaneLayout {
 
 struct ResizableSessionPanes<List: View, Conversation: View>: View {
     @Environment(\.appLanguage) private var lang
+    @Environment(\.colorSchemeContrast) private var contrast
     let layout: SessionPaneLayout
     @Binding var preferred: CGFloat?
     @ViewBuilder let list: () -> List
@@ -29,7 +30,8 @@ struct ResizableSessionPanes<List: View, Conversation: View>: View {
             Hairline(axis: .vertical)
                 .overlay {
                     if hovered || dragging != nil {
-                        Rectangle().fill(Color.accentColor.opacity(0.55)).frame(width: 1.5)
+                        Rectangle().fill(Color.primary.opacity(contrast == .increased ? 0.24 : 0.10))
+                            .frame(width: 1).allowsHitTesting(false)
                     }
                     SessionDivider(width: width) { value in
                         let next = layout.listWidth(value)
