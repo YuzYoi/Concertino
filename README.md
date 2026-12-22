@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://yuzyoi.github.io/Concertino/?lang=en">Website</a> ·
   <a href="https://yuzyoi.github.io/Concertino/?lang=en#product">Try Concertino</a> ·
-  <a href="https://github.com/YuzYoi/Concertino/releases/latest"><strong>Download for Mac</strong></a>
+  <a href="https://github.com/YuzYoi/Concertino/releases/download/0.1.0/Concertino-0.1.0-arm64.dmg"><strong>Download for Mac</strong></a>
 </p>
 
 [![Concertino on macOS with agent quotas, handoffs and projects](docs/assets/overview.webp)](https://yuzyoi.github.io/Concertino/?lang=en#product)
@@ -24,7 +24,7 @@ Concertino groups conversations by project on your Mac. It currently supports Co
 
 ## Quick start
 
-1. [Download the DMG](https://github.com/YuzYoi/Concertino/releases/latest) for Apple silicon and macOS 14 or later. Drag **Concertino** into **Applications** and open it.
+1. [Download the DMG](https://github.com/YuzYoi/Concertino/releases/download/0.1.0/Concertino-0.1.0-arm64.dmg) for Apple silicon and macOS 14 or later. Drag **Concertino** into **Applications** and open it.
 2. Click the music notes in the menu bar to see your limits. Choose **Open** to browse projects.
 3. Choose either or both agents in **Settings → Data sources**. For handoffs, open the same folder in both clients and set up **Settings → General → Concertino MCP**.
 

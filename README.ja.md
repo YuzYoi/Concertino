@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://yuzyoi.github.io/Concertino/?lang=ja">公式サイト</a> ·
   <a href="https://yuzyoi.github.io/Concertino/?lang=ja#product">ブラウザで試す</a> ·
-  <a href="https://github.com/YuzYoi/Concertino/releases/latest"><strong>Mac 版をダウンロード</strong></a>
+  <a href="https://github.com/YuzYoi/Concertino/releases/download/0.1.0/Concertino-0.1.0-arm64.dmg"><strong>Mac 版をダウンロード</strong></a>
 </p>
 
 [![Mac で両方のエージェントの利用枠、引き継ぎ、プロジェクトを確認できる概要画面](docs/assets/overview.webp)](https://yuzyoi.github.io/Concertino/?lang=ja#product)
@@ -24,7 +24,7 @@ Concertino は、エージェントとの会話を Mac 上でプロジェクト�
 
 ## はじめに
 
-1. [DMG をダウンロード](https://github.com/YuzYoi/Concertino/releases/latest)し、**Concertino** を「アプリケーション」にドラッグして開きます。macOS 14 以降の Apple シリコン搭載 Mac に対応しています。
+1. [DMG をダウンロード](https://github.com/YuzYoi/Concertino/releases/download/0.1.0/Concertino-0.1.0-arm64.dmg)し、**Concertino** を「アプリケーション」にドラッグして開きます。macOS 14 以降の Apple シリコン搭載 Mac に対応しています。
 2. メニューバーの音符をクリックすると残りの利用枠がわかります。「開く」を選ぶと、プロジェクトを確認できます。
 3. 「設定 → データソース」で片方または両方のエージェントを選びます。作業を引き継ぐには、両方のクライアントで同じフォルダを開き、「設定 → 一般 → Concertino MCP」で設定します。
 

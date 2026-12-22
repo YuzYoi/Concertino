@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://yuzyoi.github.io/Concertino/?lang=zh">官网</a> ·
   <a href="https://yuzyoi.github.io/Concertino/?lang=zh#product">在线体验</a> ·
-  <a href="https://github.com/YuzYoi/Concertino/releases/latest"><strong>下载 Mac 版</strong></a>
+  <a href="https://github.com/YuzYoi/Concertino/releases/download/0.1.0/Concertino-0.1.0-arm64.dmg"><strong>下载 Mac 版</strong></a>
 </p>
 
 [![Mac 上的 Concertino 总览，显示智能体的额度、接力记录和项目](docs/assets/overview.webp)](https://yuzyoi.github.io/Concertino/?lang=zh#product)
@@ -24,7 +24,7 @@ Concertino 按项目整理智能体的对话，目前支持 Codex 和 Antigravit
 
 ## 快速上手
 
-1. [下载 DMG](https://github.com/YuzYoi/Concertino/releases/latest)，将 **Concertino** 拖入「应用程序」后打开。支持搭载 Apple 芯片、运行 macOS 14 或更高版本的 Mac。
+1. [下载 DMG](https://github.com/YuzYoi/Concertino/releases/download/0.1.0/Concertino-0.1.0-arm64.dmg)，将 **Concertino** 拖入「应用程序」后打开。支持搭载 Apple 芯片、运行 macOS 14 或更高版本的 Mac。
 2. 点击菜单栏里的音符查看剩余额度，点「打开」浏览项目。
 3. 在「设置 → 数据来源」选择需要的智能体。需要接力时，在两个客户端打开同一文件夹，再到「设置 → 通用 → Concertino MCP」完成配置。
 
