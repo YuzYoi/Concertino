@@ -10,8 +10,7 @@
   container: ov / inline-size;
   width: 100%; max-width: 1168px; margin-inline: auto; padding: 18px var(--ov-gutter) 28px; min-height: 100%; background: var(--canvas);
   display: flex; flex-direction: column; gap: 14px;
-  color: var(--ui-ink); font-size: 13px; font-variant-numeric: tabular-nums;
-  line-height: 1.25; letter-spacing: -.012em;
+  color: var(--ui-ink); font-size: 13px; line-height: 1.25;
 }
 .ov-usage { max-width: 1068px }
 .ov-codex { --ov-swatch: var(--codex, #3566f0) }
@@ -19,9 +18,9 @@
 .ov-page, .ov-codex, .ov-antigravity { --ov-tint: var(--ov-swatch) }
 .ov-line, .ov-baseline { display: flex; align-items: center; gap: 8px; min-width: 0 }
 .ov-baseline { align-items: baseline; gap: 5px }
-.ov-note { color: var(--ui-dim); font-size: 11px; font-weight: 400; letter-spacing: -.005em }
-.ov-heading { font-size: 13px; font-weight: 520; line-height: 17px }
-.ov-value { font-family: ui-rounded, var(--sans); font-size: 24px; line-height: 1.15; font-weight: 440; letter-spacing: -.018em }
+.ov-note { color: var(--ui-dim); font-size: 11px; font-weight: 400 }
+.ov-heading { font-size: 13px; font-weight: 500; line-height: 17px }
+.ov-value { font: 400 24px/1.15 var(--desk-rounded) }
 .ov-spacer { flex: 1 1 auto }
 .ov-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ov-green); flex: none }
 .ov-rule { height: var(--pixel); background: var(--ui-rule); flex: none }
@@ -31,13 +30,13 @@
   width: 18px; height: 18px; stroke-width: 1.9;
 }
 
-.ov-title { height: 34px; font: 510 25px/1.12 var(--display); letter-spacing: -.01em; gap: 10px }
+.ov-title { height: 34px; font-size: 25px; line-height: 1.16; font-weight: 500; gap: 10px }
 #desktop .ov-title > :is(svg,img) { width: 24px; height: 24px; color: var(--ui-dim) }
 #desktop .ov-title > img { padding: 1px }
-.ov-status { font: 450 12px/1.25 var(--sans); letter-spacing: -.01em; color: var(--ui-dim); gap: 16px }
+.ov-status { font-size: 12px; line-height: 1.25; font-weight: 400; color: var(--ui-dim); gap: 16px }
 .ov-status .ov-line, .ov-usage .ov-status { gap: 5px }
 .ov-usage .ov-status .ov-dot { background: var(--ov-tint) }
-#desktop .ov-status svg { width: 14px; height: 14px; color: var(--ov-blue); stroke-width: 2.1 }
+#desktop .ov-status svg { width: 14px; height: 14px; color: var(--ov-blue); stroke-width: 1.8 }
 .ov-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; gap: 14px }
 .ov-columns > :only-child, .ov-columns.ov-full > * { grid-column: 1 / -1 }
 /* Swift's CardSurface uses a one-device-pixel inset stroke with no drop shadow. */
@@ -79,12 +78,28 @@
   display: grid; grid-template-columns: repeat(2, minmax(0,1fr)) clamp(112px, 14cqw, 156px);
   align-items: end; gap: 10px; margin-top: 11px;
 }
+.ov-hero-body > .ov-quota { align-self: start }
 .ov-hero-body > .ov-quota:only-of-type { grid-column: span 2 }
 .ov-window-rings > .ov-quota:only-child { grid-column: 1 / -1 }
 .ov-quota { text-align: center; font-size: 12px; min-width: 0; position: relative; border-radius: 8px; cursor: help; overflow: visible }
-.ov-quota > .ov-note { display: block; margin-top: 2px; text-wrap: balance }
-.ov-ring { position: relative; width: 58px; height: 58px; display: grid; place-items: center; margin: 0 auto 3px; font: 550 13px/1 ui-rounded, var(--sans) }
+.ov-quota > .ov-note { display: block; margin-top: 2px; container: reset / inline-size; text-wrap: balance }
+.ov-reset-brief, .ov-reset-time { display: none }
+@container reset (width < 13em) {
+  .ov-reset-full { display: none }
+  .ov-reset-brief { display: inline }
+}
+@container reset (width < 10em) {
+  .ov-reset-brief:lang(ja) { display: none }
+  .ov-reset-time:lang(ja) { display: inline }
+}
+@container reset (width < 7.5em) {
+  .ov-reset-brief { display: none }
+  .ov-reset-time { display: inline }
+}
+.ov-ring { position: relative; width: 58px; height: 58px; display: grid; place-items: center; margin: 0 auto 3px; font: 500 13px/1 var(--desk-rounded) }
 #desktop .ov-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; color: var(--ov-tint); fill: none; stroke-linecap: round }
+.ov-ring, .ov-value, .ov-status, .ov-jump .ov-note, .ov-mini .ov-note, .ov-reading span:last-child,
+.ov-metric .ov-heading, .ov-estimate, .ov-switches, .ov-bars, .ov-table { font-variant-numeric: tabular-nums }
 .ov-track { stroke: var(--ui-ink); opacity: .08 }
 .ov-mini { display: grid; align-content: end; gap: 6px; white-space: nowrap; min-width: 0 }
 .ov-mini .spark { display: flex; align-items: flex-end; width: min(107px, 100%); gap: 5px; height: 30px }
@@ -153,15 +168,14 @@
 .ov-combined { display: grid; gap: 8px }
 .ov-totals { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; row-gap: 7px }
 .ov-metric { display: grid; gap: 3px }
-.ov-metric .ov-heading { font-weight: 520 }
 .ov-estimate { font-size: 11px; color: var(--ui-dim); justify-content: space-between; gap: 5px }
-.ov-estimate > :last-child { color: var(--ui-ink); font-weight: 550 }
+.ov-estimate > :last-child { color: var(--ui-ink); font-weight: 500 }
 .ov-estimate.ov-pill { margin-left: auto; font-size: 12px }
 .ov-activity { min-width: 0 }
 .ov-activity-head { display: flex; align-items: center; gap: 10px; min-height: 30px; margin-bottom: 10px }
 .ov-controls { gap: 1px; margin-left: auto }
 .ov-mode-button { height: 26px; padding-inline: 6px; border-radius: 99px; color: var(--ui-dim); font-size: 12px }
-#desktop :is(.ov-mode-button,.ov-tab)[aria-pressed=true] { color: var(--ui-ink); font-weight: 550 }
+#desktop :is(.ov-mode-button,.ov-tab)[aria-pressed=true] { color: var(--ui-ink); font-weight: 500 }
 .ov-pages { gap: 1px; border-left: var(--pixel) solid var(--ui-rule); height: 12px; margin-left: 5px; padding-left: 4px }
 .ov-step:disabled { opacity: .45 }
 .ov-plot { position: relative; cursor: default; user-select: none; border-radius: 3px }
@@ -176,7 +190,7 @@
 .ov-months > * { position: absolute; top: 0 }
 .ov-prices { display: grid; gap: 8px; line-height: 1.3; font-variant-numeric: tabular-nums; min-width: 0 }
 .ov-prices .ov-rule { margin-block: 2px }
-.ov-price-agent { font-size: 12px; font-weight: 550; gap: 6px }
+.ov-price-agent { font-size: 12px; font-weight: 500; gap: 6px }
 .ov-price-agent img { width: 16px; height: 16px }
 .ov-price { font-size: 11px }
 .ov-price > .ov-note { white-space: nowrap }
@@ -203,7 +217,7 @@
 .ov-bar { display: block; width: 100%; border-radius: 4px; transition: background .13s, opacity .13s }
 .ov-days { height: 96px }
 .ov-days .ov-bar { height: calc(62px * var(--ov-fraction)) }
-#desktop .ov-column:is(.ov-primary, .ov-lit) { color: var(--ui-ink); font-weight: 550 }
+#desktop .ov-column:is(.ov-primary, .ov-lit) { color: var(--ui-ink); font-weight: 500 }
 .ov-days .ov-lit > :last-child { color: var(--ov-tint) }
 .ov-days.ov-active .ov-column:not(.ov-lit) .ov-bar { opacity: .46 }
 .ov-days .ov-lit:not(.ov-zero) .ov-bar { background: linear-gradient(var(--ov-tint),color-mix(in srgb, var(--ov-tint) 72%,transparent)) }

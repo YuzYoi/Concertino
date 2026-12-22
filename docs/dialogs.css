@@ -13,15 +13,15 @@
   display: flex; align-items: center; gap: 9px; min-width: 0;
 }
 .dialog-heading { flex: none; justify-content: space-between; min-height: 30px }
-.dialog-heading h3 { font-size: 17px; font-weight: 600; line-height: 1.24; letter-spacing: -.013em }
+.dialog-heading h3 { font-size: 17px; font-weight: 500; line-height: 1.24 }
 .dialog-heading .desk-tool { margin-right: 0 }
 .dialog-heading svg { width: 13px; height: 13px; stroke-width: 2.2 }
 .dialog-content { display: flex; flex: 1; flex-direction: column; overflow: auto; min-height: 0; overscroll-behavior: contain }
 .desk-dialog :where(small) { font-size: 11px; color: var(--ui-dim) }
-.desk-dialog :where(strong) { font-weight: 580 }
+.desk-dialog :where(strong) { font-weight: 500 }
 .desk-copy { resize: none; flex: 1; padding: 9px; background: none; border: 1px solid var(--edge); border-radius: 9px }
 .ds-pill { background: var(--ui); border-radius: 999px; min-height: 30px; padding: 6px 12px;
-  display: inline-flex; justify-content: center; align-items: center; flex-shrink: 0; font-size: 12px; font-weight: 520 }
+  display: inline-flex; justify-content: center; align-items: center; flex-shrink: 0; font-size: 12px; font-weight: 500 }
 .ds-pill:not(:disabled):hover { background: var(--ui-selected) }
 .ds-segments { padding: 3px 4px; display: flex; flex: none; border-radius: 22px; min-height: 32px; background: var(--ui-selected) }
 .ds-segment { padding: 3px 5px; flex: 1 1 0; border-radius: 18px; font-size: 13px; line-height: 1.22; color: var(--ui-dim); font-weight: 500 }

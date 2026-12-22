@@ -88,8 +88,11 @@ const overviewPages = (() => {
     const reset = new Date(now.getTime() + minutes * 60000)
     const stamp = date.format(reset) + tr(' at ', ' ', ' ') + time.format(reset)
     const resetLabel = value => tr('Resets ' + value, value + ' 重置', value + ' にリセット')
-    const brief = resetLabel(entry.data.windows.length === 1 ? stamp
-      : now.toDateString() === reset.toDateString() ? time.format(reset) : date.format(reset))
+    const compact = now.toDateString() === reset.toDateString() ? time.format(reset) : date.format(reset)
+    // QuotaRingTile shows the longest reset label that fits beneath each ring.
+    const caption = note('')
+    caption.append(label(resetLabel(stamp), 'ov-reset-full'), label(resetLabel(compact), 'ov-reset-brief'),
+      label(compact, 'ov-reset-time'))
     const circle = svgElement('svg', { viewBox: '0 0 58 58', 'aria-hidden': true })
     const paint = entry.tint + (weekly ? '-weekly' : '-5h')
     const gradient = svgElement('linearGradient', { id: paint, x1: '65%', x2: '25%', y1: '100%', y2: '0%' })
@@ -109,7 +112,7 @@ const overviewPages = (() => {
     const tile = ui.button('ov-quota', () => {
       tile.focus({ preventScroll: true })
       inspect(help.hidden)
-    }, ring, label(windowLabel), note(brief), help)
+    }, ring, label(windowLabel), caption, help)
     function inspect(show) {
       help.hidden = !show
       tile.title = show ? '' : description.join('\n')

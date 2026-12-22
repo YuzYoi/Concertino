@@ -44,7 +44,7 @@
   text-overflow: ellipsis;
   min-width: 0;
 }
-.pj-heading h3 { font-size: 18px; line-height: 22px; letter-spacing: -.025em }
+.pj-heading h3 { font-size: 18px; line-height: 22px }
 #desktop .pj-heading > svg { width: 20px; height: 20px; color: var(--ui-dim) }
 .pj-path, .pj-caption, .pj-row-sub, .pj-badge, .pj-row > .pj-timestamp {
   font-size: 10px;
@@ -128,7 +128,7 @@
 .pj-meta, .pj-dim, .pj-continuation { color: var(--ui-dim); font-size: 12px; line-height: 16px }
 .pj-meta { gap: 7px; flex-wrap: wrap; row-gap: 3px; align-items: flex-start }
 .pj-meta > span:first-of-type { min-width: 0; overflow-wrap: anywhere }
-.pj-title { font-size: 22px; line-height: 1.2; letter-spacing: -.022em; overflow-wrap: anywhere; user-select: text }
+.pj-title { font-size: 22px; line-height: 1.2; overflow-wrap: anywhere; user-select: text }
 .pj-folder-line { gap: 10px }
 .pj-dir { color: var(--ui-dim); font-size: 10px; text-align: left }
 #desktop .pj-dir > svg { width: 13px; height: 13px }

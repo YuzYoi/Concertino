@@ -57,8 +57,11 @@
   background: var(--canvas);
   color: var(--ui-ink);
   box-shadow: 0 2px 6px #00000012, 0 14px 36px -7px #00000024;
+  /* Match SwiftUI's regular and medium system text without a second bold pass. */
+  --desk-rounded: ui-rounded, "SF Pro Rounded", var(--sans);
   font: 400 13px/1.34 var(--sans);
-  letter-spacing: 0;
+  font-synthesis-weight: none;
+  letter-spacing: normal;
   container: desktop / inline-size;
   text-align: left;
 }
@@ -150,13 +153,13 @@
 .desk-left:has(> :nth-child(2)) { margin-left: max(84px, calc(var(--rail) - 78px)) }
 .desk-left:has(> :nth-child(2)) .desk-fold { order: 1 }
 .desk-title { flex: 1; min-width: 0; margin-left: clamp(4px, calc(var(--rail) - 80px), 29px);
-  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 450; transition: margin-left var(--transition) }
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; transition: margin-left var(--transition) }
 .desk-right { flex: none; gap: 6px }
 #desk-body { min-height: 0; min-width: 0; display: grid; grid-template-columns: var(--rail) minmax(0,1fr); transition: grid-template-columns var(--transition) }
 #desk-rail { min-height: 0; overflow: hidden; display: flex; flex-direction: column; position: relative; box-shadow: inset calc(-1 * var(--pixel)) 0 var(--ui-rule); background: var(--canvas) }
 #desk-view { min-width: 0; min-height: 0; position: relative; overflow: auto; background: var(--canvas); grid-column: 2; grid-row: 1 }
 .desk-head, .desk-list, .desk-foot { width: var(--full-rail); flex: none }
-.desk-brand { display: flex; align-items: center; gap: 7px; height: 50px; font-weight: 550; font-size: 16px; padding: 0 14px; letter-spacing: -.015em }
+.desk-brand { display: flex; align-items: center; gap: 7px; height: 50px; font-weight: 500; font-size: 16px; padding: 0 14px }
 .desk-brand img { flex: none; width: 26px; height: 26px }
 .desk-head .desk-search { margin: 0 11px 10px }
 .desk-search {
@@ -189,7 +192,7 @@
 .desk-row[aria-current] svg { color: var(--ui-ink) }
 .desk-project-icon { display: grid; place-items: center; position: relative; flex-shrink: 0 }
 .desk-project-icon i { position: absolute; bottom: -1px; right: -1px; width: 6px; height: 6px; border-radius: 50%; background: #34c759; box-shadow: 0 0 0 1px var(--canvas) }
-.desk-project-icon.monogram { border-radius: 7px; width: 26px; height: 26px; background: var(--ui); font-size: 12px; font-weight: 550; color: var(--ui-dim); border: 1px solid var(--ui-rule) }
+.desk-project-icon.monogram { border-radius: 7px; width: 26px; height: 26px; background: var(--ui); font-size: 12px; font-weight: 500; color: var(--ui-dim); border: 1px solid var(--ui-rule) }
 .desk-wide-search { font-weight: 500 }
 .desk-wide-search svg:last-child { width: 14px; height: 14px }
 .desk-small-result { display: grid; gap: 2px; min-width: 0 }

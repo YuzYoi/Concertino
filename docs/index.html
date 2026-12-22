@@ -16,17 +16,17 @@
   <link rel="icon" href="assets/concertino.png">
   <script src="appearance.js?v=5"></script>
   <link rel="stylesheet" href="style.css?v=7">
-  <link rel="stylesheet" href="desktop.css?v=7">
-  <link rel="stylesheet" href="dialogs.css?v=5">
-  <link rel="stylesheet" href="overview.css?v=5">
-  <link rel="stylesheet" href="projects.css?v=6">
-  <link rel="stylesheet" href="panels.css?v=5">
+  <link rel="stylesheet" href="desktop.css?v=8">
+  <link rel="stylesheet" href="dialogs.css?v=6">
+  <link rel="stylesheet" href="overview.css?v=6">
+  <link rel="stylesheet" href="projects.css?v=7">
+  <link rel="stylesheet" href="panels.css?v=6">
   <script src="tour.js?v=5" defer></script>
   <script src="activity.js?v=5" defer></script>
   <script src="project-samples.js?v=5" defer></script>
   <script src="samples.js?v=5" defer></script>
-  <script src="overview.js?v=5" defer></script>
-  <script src="projects.js?v=7" defer></script>
+  <script src="overview.js?v=6" defer></script>
+  <script src="projects.js?v=8" defer></script>
   <script src="panels.js?v=5" defer></script>
   <script src="dialogs.js?v=5" defer></script>
   <script src="desktop.js?v=7" defer></script>
@@ -42,15 +42,21 @@
     <symbol id="sidebar-detail" viewBox="0 0 15 12"><path d="M2 3.5h1.6M2 6h1.6M2 8.5h1.6" stroke-width=".85"/></symbol>
     <symbol id="grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.2" height="6.2" rx="1.05"/><rect x="13.8" y="4" width="6.2" height="6.2" rx="1.05"/><rect x="4" y="13.8" width="6.2" height="6.2" rx="1.05"/><rect x="13.8" y="13.8" width="6.2" height="6.2" rx="1.05"/></symbol>
     <symbol id="history" viewBox="0 0 24 24"><path d="M3.1 11.5A8.95 8.95 0 1 1 5.2 18M12 6.8v5.3l2.7 3.4"/><path fill="currentColor" stroke="none" d="M.4 10.2H6c.55 0 .7.48.45.84L3.6 14.7c-.25.31-.62.31-.9 0L.02 11c-.25-.37-.06-.8.38-.8Z"/></symbol>
-    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.2"/><path d="M12 6v6H7" /></symbol>
+    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" opacity=".5"/><path d="M12 6.5v5.5H7.5" /></symbol>
     <symbol id="folder" viewBox="0 0 24 24"><path d="M2.2 6a1.7 1.7 0 0 1 1.7-1.7h3.9c1.6 0 1.8 1.7 3.4 1.7h8.9a1.7 1.7 0 0 1 1.7 1.7v10.1a1.8 1.8 0 0 1-1.8 1.8H4a1.8 1.8 0 0 1-1.8-1.8Z"/><path d="M5 9h14" opacity=".73"/></symbol>
     <symbol id="bubbles" viewBox="0 0 24 24"><path d="M8.6 16H8l-3.6 3.3V16H3.3C1.8 16 1 15 1 13.5V6.4C1 4.8 1.9 4 3.5 4h10C15 4 16 5 16 6.4v2"/><path d="M12 8.4h8.3c1.5 0 2.3.9 2.3 2.4v5.3c0 1.6-.8 2.4-2.3 2.4h-1v2.8l-3.4-2.8H12c-1.7 0-2.5-.8-2.5-2.4v-5.3c0-1.5.8-2.4 2.5-2.4Z"/></symbol>
-    <symbol id="link" viewBox="0 0 24 24"><path d="m9 10-3.8 3.8a4 4 0 0 0 5.6 5.6l3.8-3.8a4 4 0 0 0 0-5.6m.4 4 3.8-3.8a4 4 0 1 0-5.6-5.6L9.4 8.4a4 4 0 0 0 0 5.6"/></symbol>
+    <symbol id="link" viewBox="0 0 24 24">
+      <path d="M11.3 14.9a4.4 4.4 0 0 1-1.2-7.1L13 4.9a4.4 4.4 0 0 1 6.2 6.2l-1.5 1.5"/>
+      <path d="M12.7 9.1a4.4 4.4 0 0 1 1.2 7.1L11 19.1a4.4 4.4 0 0 1-6.2-6.2l1.5-1.5"/>
+    </symbol>
     <symbol id="refresh" viewBox="0 0 24 24"><path d="M11 1.8 15 5.7 11 9.6M14.5 5.7H12A7.65 7.65 0 1 0 19.65 13.35"/></symbol>
     <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 6"/></symbol>
     <symbol id="cross" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
     <symbol id="magnifier" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
-    <symbol id="switch" viewBox="0 0 24 24"><path d="M20 6.8H3.7l5-5"/><path opacity=".52" d="M3.7 17.2H20l-5 5"/></symbol>
+    <symbol id="switch" viewBox="0 0 24 24">
+      <path d="M20 7H4m4.6-4.6L4 7l4.6 4.6"/>
+      <path opacity=".5" d="M4 17h16m-4.6-4.6L20 17l-4.6 4.6"/>
+    </symbol>
     <symbol id="copy-icon" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M5 16H4a1 1 0 0 1-1-1V5a2 2 0 0 1 2-2h10a1 1 0 0 1 1 1v1"/></symbol>
     <symbol id="plus" viewBox="0 0 24 24"><path d="M4 12h16m-8-8v16"/></symbol>
     <symbol id="prev" viewBox="0 0 24 24"><path d="M15.5 4 7.8 12l7.7 8"/></symbol>

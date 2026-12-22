@@ -37,7 +37,6 @@ function renderProject(ui, initialChat) {
     bookmark: 'M6 21.5V4q0-2 2-2h8q2 0 2 2v17.5l-6-5Z',
     filter: 'M2.5 6.5h19M5.5 12h13M8.5 17.5h7',
     external: 'M7 3.5h10q3.5 0 3.5 3.5v10q0 3.5-3.5 3.5H7q-3.5 0-3.5-3.5V7q0-3.5 3.5-3.5ZM8.5 15.5l7-7m-6 0h6v6',
-    exchange: 'M20 7H4m4-4L4 7l4 4M4 17h16m-4-4 4 4-4 4',
     warning: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 6.5v6.8m0 3.5v.1'
   }
   function glyph(name) {
@@ -464,7 +463,7 @@ function renderProject(ui, initialChat) {
       const line = box('pj-linked-row', item, tool('cross', unlink, detach))
       const connected = ui.connected.has(page)
       const status = connected
-        ? box('pj-continuation', glyph('exchange'), tr('Two-way handoff configured', '已配置双向续聊', '双方向の連携を設定済み'))
+        ? box('pj-continuation', glyph('switch'), tr('Two-way handoff configured', '已配置双向续聊', '双方向の連携を設定済み'))
         : button('pj-continuation', () => connection(status), glyph('warning'),
           tr('Connect this project', '连接此项目', 'このプロジェクトに接続'), glyph('next'))
       card.append(line, status)
