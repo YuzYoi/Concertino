@@ -482,7 +482,7 @@
     const foot = box('desk-foot')
     foot.setAttribute('aria-hidden', 'true')
     if (compact) foot.append(icon('power'), icon('gear'))
-    else foot.append(icon('gear'), box('desk-spacer'), icon('power'))
+    else foot.append(icon('gear'), node('span', tr('Settings', '设置', '設定')), box('desk-spacer'), icon('power'))
     rail.replaceChildren(head, list, foot)
     list.scrollTop = position
   }

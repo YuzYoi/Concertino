@@ -202,6 +202,7 @@
 .desk-foot { position: relative; height: 50px; padding: 6px 19px 11px 18px; display: flex; align-items: center; color: var(--ui-dim) }
 .desk-foot::before { position: absolute; content: ""; top: 0; inset-inline: 14px; height: var(--pixel); background: var(--ui-rule) }
 .desk-foot svg { width: 18px; height: 18px; stroke-width: 1.65 }
+.desk-foot > span { margin-inline-start: 10px; color: var(--ui-ink); user-select: none }
 .desk-mini-rule { height: var(--pixel); flex: none; width: 20px; align-self: center; margin-block: 4px; background: var(--ui-rule) }
 .is-folded :is(.desk-list,.desk-head,.desk-foot) { width: var(--rail); align-items: center }
 .is-folded .desk-list { padding-inline: 0; gap: 4px }
