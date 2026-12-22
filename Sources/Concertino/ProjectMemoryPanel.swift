@@ -10,8 +10,8 @@ struct ProjectMemoryRequest: Identifiable {
 
 extension ProjectMemoryRequest {
     init(path: String, session: Session, message: Message) {
-        let note = ProjectNote(session: session, message: message, text: String(message.text.prefix(800)), kind: .decision)
-        self.init(path: path, note: note, shortened: message.text.utf8.count > note.text.utf8.count)
+        let note = ProjectNote(session: session, message: message, text: String(message.displayText.prefix(800)), kind: .decision)
+        self.init(path: path, note: note, shortened: message.displayText.utf8.count > note.text.utf8.count)
     }
 }
 
@@ -190,8 +190,8 @@ struct ProjectMemoryPanel: View {
                     ForEach(store.detectedAgents.filter { item.recipients.contains($0) }, id: \.self) { agent in
                         OpticalIcon(source: .agent(agent), symbolSize: 12, weight: .regular, boxSize: 14)
                             .foregroundStyle(.secondary)
-                            .help(lang.text("Available for handoffs to") + " " + agent.name)
-                            .accessibilityLabel(lang.text("Available for handoffs to") + " " + agent.name)
+                            .help(lang.text("Available for handoffs to %@", agent.name))
+                            .accessibilityLabel(lang.text("Available for handoffs to %@", agent.name))
                     }
                 }
                 Spacer()

@@ -638,16 +638,29 @@ struct SessionDetail: View {
     private func bubble(_ message: Message) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             if !message.isUser {
-                Text(session.agent.name).font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Text(session.agent.name).font(.caption).foregroundStyle(.secondary)
+                    if let references = message.annotations?.references, !references.isEmpty {
+                        AnnotationReferences(references: references)
+                    }
+                }
             }
             let highlight = transcript.reading.highlight
             let marked = highlight?.message.id == message.id && highlight?.message.isUser == message.isUser &&
                 highlight?.message.text == message.text
-            MessageBody(text: message.text, terms: marked ? highlight?.terms ?? [] : [], documents: documents,
-                        assistantSession: message.isUser ? nil : session.id)
-                .equatable()
-                .padding(.leading, marked ? 8 : 0)
-                .overlay(alignment: .leading) { if marked { Capsule().fill(.blue).frame(width: 2) } }
+            let terms = marked ? highlight?.terms ?? [] : []
+            VStack(alignment: .leading, spacing: 9) {
+                if let selections = message.annotations?.selections, !selections.isEmpty {
+                    AnnotationQuotes(selections: selections, terms: terms)
+                }
+                if !message.bodyText.isEmpty {
+                    MessageBody(text: message.bodyText, terms: terms, documents: documents,
+                                assistantSession: message.isUser ? nil : session.id)
+                        .equatable()
+                }
+            }
+            .padding(.leading, marked ? 8 : 0)
+            .overlay(alignment: .leading) { if marked { Capsule().fill(.blue).frame(width: 2) } }
         }
         .padding(.horizontal, message.isUser ? 14 : 0)
         .padding(.vertical, message.isUser ? 10 : 3)
@@ -656,7 +669,7 @@ struct SessionDetail: View {
             if let path = memoryPath {
                 Button(lang.text("Save to project memory")) { saveToMemory(message, in: path) }
             }
-            Button(lang.text("Copy message")) { store.copy(message.text, feedback: "Copied") }
+            Button(lang.text("Copy message")) { store.copy(message.displayText, feedback: "Copied") }
         }
         .frame(maxWidth: message.isUser ? 680 : .infinity, alignment: message.isUser ? .trailing : .leading)
         .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
@@ -813,13 +826,13 @@ struct SessionDetail: View {
                     // Prepare the visible end outside the main actor. Earlier
                     // lazy rows pay no cost until the reader requests them.
                     if let jump, let target = result.messages.first(where: { $0.id == jump }) {
-                        _ = renderer.document(target.text, assistant: !target.isUser)
+                        _ = renderer.document(target.bodyText, assistant: !target.isUser)
                     }
                     if jump == nil && (cached == nil || appended || cached?.messages.count != result.messages.count) {
                         let start = SessionTranscriptState.previewStart(result.messages)
                         for message in result.messages[start...].reversed() {
                             try Task.checkCancellation()
-                            _ = renderer.document(message.text, assistant: !message.isUser)
+                            _ = renderer.document(message.bodyText, assistant: !message.isUser)
                         }
                     }
                     return (result, jump, appended)

@@ -380,8 +380,8 @@ final class UsageMenuContent: NSView {
     }
 
     func isRefreshing(in store: AppStore) -> Bool {
-        (agents.contains(.codex) && store.refreshingCodexQuota) ||
-        (agents.contains(.antigravity) && store.refreshingGeminiQuota) ||
+        (agents.contains(.codex) && store.codexRequest == .menu) ||
+        (agents.contains(.antigravity) && store.geminiRequest == .menu) ||
         (subscriptionID(in: store) != nil && network?.refreshingUsage != nil)
     }
 

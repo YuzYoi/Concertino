@@ -166,6 +166,63 @@ private final class RecoveringDropFixture: QualityFixture {
 }
 
 private enum LibraryChecks {
+    private static func responseAnnotations(in session: Session) async throws {
+        let request = """
+        # Response annotations:
+        Instructions for the client
+        <response-annotations>
+        [{"id":"a","text":"Keep the selected row","annotation":"保留高亮","source":{"messageId":"private-id"}},{"id":"b","text":"Open **Atlas**"}]
+        </response-annotations>
+
+        ## My request:
+        切换窗口时保持位置。
+        """
+        let reply = #":codex-annotation{index="2" id="b"} Updated. :codex-annotation{index="1"}"#
+        let saved = try [request, reply].enumerated().map { index, text in
+            let json = try JSONSerialization.data(withJSONObject: [
+                "type": "response_item", "payload": ["type": "message", "role": index == 0 ? "user" : "assistant",
+                    "content": [["type": index == 0 ? "input_text" : "output_text", "text": text]]]
+            ])
+            return String(decoding: json, as: UTF8.self)
+        }.joined(separator: "\n")
+        try Data(saved.utf8).write(to: session.sourceFile)
+        let messages = try TranscriptSnapshot.load(session).messages
+        try check(messages.map(\.text) == [request, reply] && messages.map(\.id) == [0, 1],
+                  "Retain the original messages and offsets for source verification")
+        try check(messages[0].bodyText == "切换窗口时保持位置。" &&
+                  messages[0].displayText == "Keep the selected row\n\n保留高亮\n\nOpen **Atlas**\n\n切换窗口时保持位置。" &&
+                  messages[1].bodyText == "Updated." && messages[1].annotations?.references.map(\.number) == [2, 1],
+                  "Display selections and comments in order, including citations without IDs")
+        let index = MessageIndex()
+        let results = try await index.search(MessageQuery("保留高亮"), sessions: [session])
+        let hidden = try await index.search(MessageQuery("private-id"), sessions: [session])
+        try check(results.matches.count == 1 && results.matches[0].excerpt.contains("保留高亮") &&
+                  !results.matches[0].excerpt.contains("annotation") && hidden.matches.isEmpty &&
+                  results.matches[0].address.messageID(in: messages, sessionID: session.id) == 0,
+                  "Search visible annotations and jump to the unmodified source")
+        var reader = ResponseAnnotations.Reader()
+        let only = request.replacingOccurrences(of: "切换窗口时保持位置。", with: "")
+        try check(reader.read(only, isUser: true)?.plainText.contains("保留高亮") == true,
+                  "A comment without a separate request remains visible")
+        let sample = #":codex-annotation{index="1"}"#
+        try check(reader.read(sample, isUser: false)?.plainText == "Keep the selected row" &&
+                  reader.read("    code\n\nA \(sample) B", isUser: false)?.body == "    code\n\nA B",
+                  "Citation-only replies remain readable and citations do not change Markdown indentation")
+        _ = reader.read("Another question", isUser: true)
+        try check(reader.read(sample, isUser: false)?.plainText == "〔1〕",
+                  "A missing original should not produce a blank or refer to another question")
+        let delayed = reader.read(reply, isUser: false)
+        try check(delayed?.references.map(\.text) == ["Open **Atlas**"],
+                  "Only an exact ID can link an older selection across user messages")
+        let malformed = request.replacingOccurrences(of: "</response-annotations>", with: "")
+        let tick = String(UnicodeScalar(96))
+        let fence = String(repeating: tick, count: 3)
+        try check(reader.read(malformed, isUser: true) == nil && reader.read(sample, isUser: true) == nil &&
+                  reader.read(tick + sample + tick, isUser: false) == nil &&
+                  reader.read(fence + "txt\n" + sample + "\n" + fence, isUser: false) == nil,
+                  "Do not swallow incomplete records or rewrite code samples")
+    }
+
     static func messageSearchAndNotes() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
@@ -177,6 +234,7 @@ private enum LibraryChecks {
                     isChild: false, isSideChat: false, projectID: nil, sourceFile: dir.appendingPathComponent(agent.rawValue))
         }
         let left = session(.codex), right = session(.antigravity)
+        try await responseAnnotations(in: left)
         let transcript = """
         {"type":"event_msg","timestamp":"2023-11-14T22:13:20.000Z","payload":{"type":"user_message","message":"TUN 指纹 /Sources/Ｐroxy.swift"}}
         {"type":"response_item","payload":{"type":"function_call_output","output":"private tool text"}}
@@ -865,6 +923,16 @@ private enum LibraryChecks {
         let nestedSettings = try TranscriptSnapshot.load(test).replySettings
         try check(nestedSettings == RecordedReplySettings(model: "next", effort: "low", mode: "default"),
                   "read collaboration settings from clients that store them together")
+        let start = #"{"type":"event_msg","payload":{"type":"task_started","turn_id":"d","collaboration_mode_kind":"plan"}}"#
+        let split = Array(repeating: nested, count: 31) + [start, nextTurn]
+        try Data(split.joined(separator: "\n").utf8).write(to: file)
+        let splitSettings = try TranscriptSnapshot.load(test).replySettings
+        try check(splitSettings == RecordedReplySettings(model: "new-model", mode: "plan"),
+                  "join a turn and its mode even when the settings records straddle a read batch")
+        try Data((split + [start]).joined(separator: "\n").utf8).write(to: file)
+        let pending = try TranscriptSnapshot.load(test).replySettings
+        try check(pending == RecordedReplySettings(mode: "plan"),
+                  "a new task without context clears the preceding model and effort")
         try fm.removeItem(at: file)
         let missing = try? TranscriptSnapshot.load(test, cached: replacement)
         try check(missing == nil, "a removed source must not produce a successful cached read")
@@ -2234,10 +2302,12 @@ private enum LibraryChecks {
         defer { try? fm.removeItem(at: home) }
         let id = UUID().uuidString.lowercased()
         let file = sessions.appendingPathComponent("rollout-" + id + ".jsonl")
-        let answer = String(repeating: "A long, valid answer. ", count: 60)
+        let answer = String(repeating: "A long, valid answer. ", count: 500)
         let lines = [
             #"{"type":"session_meta","payload":{"id":"\#(id)"}}"#,
             #"{"type":"event_msg","payload":{"type":"user_message","message":"Question"}}"#,
+            #"{"timestamp":"2026-12-22T12:00:00Z","ordinal":42,"type":"compacted","payload":{"replacement_history":[{"type":"response_item","payload":{"type":"message","role":"assistant","content":"\#(answer)"}}]}}"#,
+            #"{"type":"response_item","payload":{"type":"function_call_output","output":"\#(answer)","data":{"type":"message","role":"user"}}}"#,
             #"{"payload":{"metadata":"\#(answer)","turn_id":"current"},"type":"turn_context"}"#,
             #"{"payload":{"content":[{"text":"\#(answer)","type":"output_text"}],"role":"assistant","type":"message"},"type":"response_item"}"#,
             #"{"payload":{"message":"\#(answer)","type":"agent_message"},"type":"event_msg"}"#
@@ -2249,7 +2319,12 @@ private enum LibraryChecks {
         try check(transcript.messages.map(\.text) == ["Question", answer] && transcript.reply?.text == answer,
                   "decode long messages and the active turn regardless of key order, and deduplicate fallback events")
         let page = try SessionLinkReader.read(session.link.absoluteString, home: home)
-        try check(page.messages.map(\.text) == ["Question", answer], "return the long assistant reply through read_session")
+        guard let offset = page.nextOffset else { throw CheckFailed("the long reply should span two pages") }
+        let rest = try SessionLinkReader.read(session.link.absoluteString, offset: offset, home: home)
+        try check(page.messages.count == 2 && page.messages[0].text == "Question" &&
+                  rest.messages.count == 1 && rest.nextOffset == nil &&
+                  page.messages[1].text + rest.messages[0].text == answer,
+                  "return the entire long assistant reply across read_session pages")
     }
 
     static func codexQuotaRefresh() throws {

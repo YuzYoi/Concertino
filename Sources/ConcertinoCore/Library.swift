@@ -347,6 +347,11 @@ public struct Message: Identifiable, Sendable {
     public let isUser: Bool
     public let text: String
     public internal(set) var timestamp: Date? = nil
+    public internal(set) var annotations: ResponseAnnotations? = nil
+
+    public var displayText: String { annotations?.plainText ?? text }
+    public var bodyText: String { annotations?.body ?? text }
+    var storageBytes: Int { text.utf8.count + (annotations?.storageBytes ?? 0) }
 }
 
 /// Project registrations are names supplied by the two clients. A background

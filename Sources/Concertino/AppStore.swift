@@ -183,8 +183,22 @@ final class AppStore: ObservableObject {
     @Published private(set) var antigravityMenuPlan: String?
     private var planLookup: Task<String?, Never>?
     private var lastPlanLookup: ContinuousClock.Instant?
-    @Published private(set) var refreshingGeminiQuota = false
-    @Published private(set) var refreshingCodexQuota = false
+    // Opening the menu can trigger a background check. A click joins that
+    // request and refreshes the other visible sources without starting it twice.
+    enum QuotaRequest {
+        case idle, checking, menu
+
+        mutating func begin(fromMenu: Bool) -> Bool {
+            let start = self == .idle
+            if fromMenu { self = .menu }
+            else if start { self = .checking }
+            return start
+        }
+    }
+    @Published private(set) var geminiRequest = QuotaRequest.idle
+    @Published private(set) var codexRequest = QuotaRequest.idle
+    var refreshingGeminiQuota: Bool { geminiRequest != .idle }
+    var refreshingCodexQuota: Bool { codexRequest != .idle }
     @Published private(set) var codexQuotaRefreshFailed = false
     private var codexQuotaFailedAt: Date?
     @Published private(set) var codexReport: CodexQuotaReport?
@@ -641,7 +655,7 @@ final class AppStore: ObservableObject {
     }
 
     func refreshMenuQuotas(_ visible: [Agent]) {
-        refreshQuotas(Set(visible).intersection(menuAgents))
+        refreshQuotas(Set(visible).intersection(menuAgents), fromMenu: true)
     }
 
     func refreshMenuIfNeeded() {
@@ -658,15 +672,14 @@ final class AppStore: ObservableObject {
         }
     }
 
-    private func refreshQuotas(_ agents: Set<Agent>) {
+    private func refreshQuotas(_ agents: Set<Agent>, fromMenu: Bool = false) {
         let quotas = agents.intersection(workspace.enabledAgents)
-        if quotas.contains(.antigravity) { refreshGeminiQuota(manual: true) }
-        guard quotas.contains(.codex), !refreshingCodexQuota else { return }
+        if quotas.contains(.antigravity) { refreshGeminiQuota(manual: true, fromMenu: fromMenu) }
+        guard quotas.contains(.codex), codexRequest.begin(fromMenu: fromMenu) else { return }
         lastCodexAttempt = .now
-        refreshingCodexQuota = true
         let generation = sourceGeneration
         Task {
-            defer { refreshingCodexQuota = false }
+            defer { codexRequest = .idle }
             let report = await Task.detached(priority: .utility) { [codexHome] in
                 CodexQuotaReport.fetch(codexHome: codexHome)
             }.value
@@ -686,16 +699,15 @@ final class AppStore: ObservableObject {
         quotaTrends.record(readings, for: .codex)
     }
 
-    private func refreshGeminiQuota(manual: Bool = false) {
-        guard !workspace.disabledAgents.contains(.antigravity), !refreshingGeminiQuota else { return }
+    private func refreshGeminiQuota(manual: Bool = false, fromMenu: Bool = false) {
+        guard !workspace.disabledAgents.contains(.antigravity), geminiRequest.begin(fromMenu: fromMenu) else { return }
         let generation = sourceGeneration
-        refreshingGeminiQuota = true
         lastQuotaAttempt = .now
         Task {
-            defer { refreshingGeminiQuota = false }
+            defer { geminiRequest = .idle }
             let report = await Task.detached(priority: .utility) { AntigravityCLI.fetchReport() }.value
             guard generation == sourceGeneration else { return }
-            acceptAntigravityReport(report, manual: manual)
+            acceptAntigravityReport(report, manual: manual || geminiRequest == .menu)
         }
     }
 

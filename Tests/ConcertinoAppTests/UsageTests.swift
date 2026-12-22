@@ -7,6 +7,15 @@ import SwiftUI
 
 enum UsageChecks {
     @MainActor static func menuReopen() throws {
+        var request = AppStore.QuotaRequest.idle
+        try expect(request.begin(fromMenu: false) && request == .checking,
+                   "An automatic check must leave the menu refresh button available")
+        try expect(!request.begin(fromMenu: true) && request == .menu,
+                   "A click joins the automatic request without fetching the same quota twice")
+        try expect(!request.begin(fromMenu: false) && !request.begin(fromMenu: true) && request == .menu,
+                   "A later automatic check cannot hide an ongoing manual refresh")
+        request = .idle
+        try expect(request.begin(fromMenu: true) && request == .menu, "Start a fresh check after completion")
         let event = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEReopenApplication),
                                            targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID),
                                            transactionID: AETransactionID(kAnyTransactionID))

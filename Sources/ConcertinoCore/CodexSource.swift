@@ -599,23 +599,38 @@ enum CodexSource {
     /// Some clients only store the mode on task_started. Keep it paired with
     /// its turn and never infer settings from a message or tool output.
     private struct TurnSettings {
-        var startID: String?
-        var startMode: String?
-        var value = RecordedReplySettings()
+        private var startID: String?
+        private var startMode: String?
+        private var value = RecordedReplySettings()
+        private var pending: [Data] = []
+        private var bytes = 0
 
         mutating func read(_ line: Data) {
-            // Avoid a second scan through large tool results and images.
+            guard line.count <= 1_048_576 else { return }
             let header = line.prefix(2048)
-            guard line.count <= 1_048_576,
-                  header.containsMarker("\"turn_context\"") || header.containsMarker("\"task_started\""),
-                  let record = try? JSONSerialization.jsonObject(with: line) as? NSDictionary,
-                  let payload = record["payload"] as? NSDictionary else { return }
-            let id = payload["turn_id"] as? String
-            if record["type"] as? String == "event_msg", payload["type"] as? String == "task_started" {
-                startID = id
-                startMode = payload["collaboration_mode_kind"] as? String
-                value = RecordedReplySettings(mode: startMode)
-            } else if record["type"] as? String == "turn_context" {
+            guard header.containsMarker("\"turn_context\"") || header.containsMarker("\"task_started\"") else { return }
+            // Resolve only the newest turn in a small batch. Copy the slice
+            // so the streaming JSONL buffer remains reusable across reads.
+            if pending.count == 32 || bytes + line.count > 256 * 1024 { resolve() }
+            pending.append(line.withUnsafeBytes { Data($0) })
+            bytes += line.count
+        }
+
+        @discardableResult mutating func resolve() -> RecordedReplySettings {
+            var context: NSDictionary?
+            for line in pending.reversed() {
+                guard let record = try? JSONSerialization.jsonObject(with: line) as? NSDictionary,
+                      let payload = record["payload"] as? NSDictionary else { continue }
+                if record["type"] as? String == "event_msg", payload["type"] as? String == "task_started" {
+                    startID = payload["turn_id"] as? String
+                    startMode = payload["collaboration_mode_kind"] as? String
+                    value = RecordedReplySettings(mode: startMode)
+                    break
+                }
+                if context == nil, record["type"] as? String == "turn_context" { context = payload }
+            }
+            if let payload = context {
+                let id = payload["turn_id"] as? String
                 let collaboration = payload["collaboration_mode"] as? NSDictionary
                 let settings = collaboration?["settings"] as? NSDictionary
                 let mode = collaboration?["mode"] as? String ?? payload["collaboration_mode_kind"] as? String
@@ -625,19 +640,42 @@ enum CodexSource {
                         ?? settings?["reasoning_effort"] as? String,
                     mode: mode ?? (id != nil && id == startID ? startMode : nil))
             }
+            pending.removeAll(keepingCapacity: true)
+            bytes = 0
+            return value
         }
+    }
+
+    // Compaction records can embed megabytes of previous "message" items.
+    // Match only a known outer JSONL header. Nonstandard key order and any
+    // unfamiliar record still go through the normal message decoder below.
+    private static let nonChatHeader = try? NSRegularExpression(pattern: #"""
+        (?x) ^\{ (?:"timestamp":"[0-9T.:Z+-]+",)? (?:"ordinal":[0-9]+,)?
+        "type":(?:
+            "compacted"
+          | "response_item","payload":\{"type":"(?:reasoning|(?:custom_tool|function)_call(?:_output)?)"
+          | "event_msg","payload":\{"type":"(?:item_started|item_completed|token_count)"
+        )
+        """#)
+
+    private static func isLargeNonChatRecord(_ line: Data) -> Bool {
+        guard line.count >= 8 * 1024, let nonChatHeader else { return false }
+        let header = String(decoding: line.prefix(256), as: UTF8.self)
+        return nonChatHeader.firstMatch(in: header, range: NSRange(header.startIndex..., in: header)) != nil
     }
 
     static func transcript(in session: Session, turn: String?, answer: String?, forSearch: Bool = false,
                            includeSettings: Bool = false) throws -> (messages: [Message], reply: Message?, settings: RecordedReplySettings) {
         let clock = forSearch ? TimestampReader() : nil
         var settings = TurnSettings()
+        var annotations = ResponseAnnotations.Reader()
         var active: String?
         var reply: Message?
         var messages: [Message] = []
         var lastWasItem: Bool?
         try readLines(session.sourceFile) { line in
             if (forSearch || includeSettings) && Task.isCancelled { return false }
+            if isLargeNonChatRecord(line) { return true }
             if includeSettings { settings.read(line) }
             // Every supported chat record contains "message". Skip long tool
             // outputs in one pass, but still inspect turn boundaries for handoffs.
@@ -672,6 +710,9 @@ enum CodexSource {
                 return true
             }
             var message = Message(id: messages.count, isUser: isUser, text: text)
+            if includeSettings || forSearch {
+                message.annotations = annotations.read(text, isUser: isUser)
+            }
             if let clock, let stamp = obj["timestamp"] as? String { message.timestamp = clock.read(stamp) }
             messages.append(message)
             if let turn, active == turn, !isUser, text == answer { reply = messages.last }
@@ -679,7 +720,7 @@ enum CodexSource {
             return true
         }
         if includeSettings { try Task.checkCancellation() }
-        return (messages, reply, settings.value)
+        return (messages, reply, settings.resolve())
     }
 }
 

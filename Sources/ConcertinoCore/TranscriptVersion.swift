@@ -79,7 +79,7 @@ public struct TranscriptSnapshot: Sendable {
             (messages, settings) = (transcript.messages, transcript.settings)
         }
         let stable = start != nil && start == TranscriptVersion(session)
-        let cost = messages.reduce(messages.count * MemoryLayout<Message>.stride) { $0 + $1.text.utf8.count }
+        let cost = messages.reduce(messages.count * MemoryLayout<Message>.stride) { $0 + $1.storageBytes }
         return Self(messages: messages, replySettings: settings, sourceFile: session.sourceFile, byteCost: cost,
                     sessionID: session.id, version: stable ? start : nil)
     }
