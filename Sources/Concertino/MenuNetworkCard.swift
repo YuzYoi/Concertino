@@ -317,8 +317,8 @@ struct MenuNetworkCard: View {
                     } else {
                         Text(lang.text("No usage data")).font(.callout).foregroundStyle(.secondary)
                     }
-                    Spacer(minLength: 4)
                     SubscriptionUsageButton(proxy: proxy, profileID: profile.id).id(profile.id)
+                    Spacer(minLength: 0)
                 }
                 .frame(height: MenuQuotaGroup.rowHeight)
             }

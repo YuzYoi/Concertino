@@ -368,53 +368,47 @@ struct MenuFooter: View {
 
     let height: CGFloat = 30
 
-    private func command(_ key: String, icon: String, shortcut: String,
-                         action: @escaping () -> Void) -> some View {
+    private func command<Icon: View>(_ key: String, shortcut: String, action: @escaping () -> Void,
+                                     @ViewBuilder icon: () -> Icon) -> some View {
         let title = store.language.text(key)
         return Button(action: action) {
             HStack(spacing: 6) {
-                Image(systemName: icon).frame(width: 16).foregroundStyle(.secondary).accessibilityHidden(true)
+                icon().frame(width: 16, height: 18).foregroundStyle(.secondary).accessibilityHidden(true)
                 Text(title).lineLimit(1).minimumScaleFactor(0.9)
             }
-            .padding(.horizontal, 10)
-            .frame(minHeight: 30)
+            .padding(.horizontal, 8)
+            .frame(minHeight: height)
         }
         .help(title + " (" + shortcut + ")")
+        .frame(maxWidth: .infinity)
     }
 
     var body: some View {
-        HStack(spacing: 7) {
-            command("Open", icon: "macwindow", shortcut: "⌘1", action: openWindow)
-            Spacer(minLength: 8)
+        HStack(spacing: 0) {
+            command("Open", shortcut: "⌘1", action: openWindow) { Image(systemName: "macwindow") }
+            Divider().frame(height: 13)
             refreshButton
             Divider().frame(height: 13)
-            command("Quit", icon: "power", shortcut: "⌘Q", action: quit)
-                .buttonStyle(TextActionStyle(color: .secondary, labelInset: 10))
+            command("Quit", shortcut: "⌘Q", action: quit) { Image(systemName: "power") }
         }
-        .buttonStyle(TextActionStyle(labelInset: 10))
+        .buttonStyle(TextActionStyle(labelInset: 8))
         .font(.system(size: 12.5))
-        .padding(.horizontal, MenuQuotaGroup.inset - 10)
+        .padding(.horizontal, 4)
         .frame(height: height)
     }
 
     private var refreshButton: some View {
         let refreshing = (agents.contains(.codex) && store.refreshingCodexQuota) ||
             (agents.contains(.antigravity) && store.refreshingGeminiQuota)
-        let refresh = store.language.text("Refresh")
-        return Button { store.refreshMenuQuotas(agents) } label: {
-            Group {
-                if refreshing {
-                    ProgressView().controlSize(.small)
-                } else {
-                    RefreshGlyph(placement: .menu)
-                }
+        return command("Refresh", shortcut: "⌘R", action: { store.refreshMenuQuotas(agents) }) {
+            if refreshing {
+                ProgressView().controlSize(.small)
+            } else {
+                RefreshGlyph(placement: .menu)
             }
-            .frame(width: DesignTokens.iconButtonSize, height: DesignTokens.iconButtonSize)
         }
-        .buttonStyle(DetailIconStyle())
         .disabled(agents.isEmpty || refreshing)
-        .accessibilityLabel(Text(refresh))
-        .help(refresh + " (⌘R)")
+        .opacity(agents.isEmpty ? 0.45 : 1)
     }
 }
 
