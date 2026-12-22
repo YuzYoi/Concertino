@@ -9,40 +9,46 @@
       date: '2026-12-12',
       changes: [
         [
-          tr('Filter titles as you type', '按标题筛选', 'タイトルで絞り込み'),
-          tr('Type in the sidebar or a session list to narrow the results. Your search terms and scope carry over to chat history.',
-             '在侧栏或会话列表输入关键词就能筛选标题。切换到聚焦搜索时会保留关键词和范围。',
-             'サイドバーや会話一覧に入力すると、タイトルを絞り込めます。履歴検索に切り替えても、検索語と範囲はそのままです。')
+          tr('Projects and search', '项目与搜索', 'プロジェクトと検索'),
+          tr('Codex and Antigravity conversations appear together under each project. Type a title in the sidebar, or choose “Search chat history” under the magnifying glass to find a phrase or filename and jump to the message.',
+             '打开一个项目，就能一起看 Codex 和 Antigravity 的会话。记得标题，直接在侧栏搜。只记得半句话或一个文件名，点放大镜选「聚焦搜索」，也能找到当时那条消息。',
+             '同じプロジェクトの Codex と Antigravity の会話をまとめて表示します。タイトルはサイドバーで検索できます。会話の一節やファイル名しか覚えていないときは、虫眼鏡から「チャット履歴を検索」を選ぶと、該当する発言に移動できます。')
         ],
         [
-          tr('Search chat history', '聚焦搜索', 'チャット履歴を検索'),
-          tr('Use the magnifying glass menu to find a phrase, filename or path in local chats. Select a match to read the original message.',
-             '从放大镜菜单搜索本机对话里的文字、文件名或路径。点击结果即可回到原文。',
-             '虫眼鏡のメニューから会話の本文やファイル名、パスを検索できます。結果を選ぶと元の発言に移動します。')
+          tr('Handoffs', '任务接力', '引き継ぎ'),
+          tr('To have Antigravity review a change you made with Codex, choose “Independent review” in “Plan a handoff”. Pick the project notes to include, then copy the draft and send it in the original conversation.',
+             '用 Codex 改完代码，想让 Antigravity 再看一遍，可以在「安排接力」里选「独立复核」。选好要附上的项目笔记，复制草稿，回到原会话发送。',
+             'Codex で変更したコードを Antigravity にも見てもらうには、「引き継ぎの準備」で「独立レビュー」を選びます。添付するプロジェクトメモを選んで下書きをコピーし、元の会話に貼り付けて送信します。')
         ],
         [
-          tr('Window size', '记住窗口大小', 'ウインドウサイズを記憶'),
-          tr('The window fits your screen on first launch, then remembers the size you set.',
-             '首次打开时，窗口会根据屏幕大小自动调整。之后会记住你设置的尺寸。',
-             '初回は画面に合わせてウインドウが開きます。サイズを変えると、次回もその大きさで開きます。')
+          tr('Usage and limits', '用量与额度', '使用量と利用枠'),
+          tr('Click the music note in the menu bar to see how much quota you have left and when it resets. Open Usage to see which projects, sessions and models used the most tokens.',
+             '点菜单栏里的音符，就能看到额度还剩多少、什么时候重置。想知道哪些项目用的 token 最多，打开「用量」就能比较，也可以按会话或模型查看。',
+             'メニューバーの音符をクリックすると、利用枠の残りとリセット時刻がわかります。トークンの使用量は、プロジェクト別、セッション別、モデル別に比較できます。')
         ],
         [
-          tr('Daily update checks', '每天检查更新', '毎日のアップデート確認'),
-          tr('Concertino checks daily by default. The sidebar shows a download button only when an update is available.',
-             'Concertino 默认每天检查一次更新。发现新版本时，侧栏才会显示下载按钮。',
-             '毎日の確認を有効にすると、新しいバージョンがあるときだけサイドバーにダウンロードボタンが表示されます。')
+          tr('Weekly review', '周报', '週間レポート'),
+          tr('Open a project’s weekly review and pick an item to see the question that started it, the reply, any review and the Git commits you linked.',
+             '周报按项目列出这周完成的工作。点开其中一项，可以回看最初的提问、回复和复核意见，以及你关联的 Git 提交。',
+             '今週の作業をプロジェクトごとに振り返れます。レポートの項目を開くと、最初の質問や回答、レビューの内容、関連付けた Git コミットを確認できます。')
         ],
         [
-          tr('Install and restart', '安装并重启', 'インストールして再起動'),
-          tr('Concertino downloads and verifies the update after you confirm. If installation fails, it can restore the previous version.',
-             '确认安装后，Concertino 会下载并验证新版本。安装失败时可恢复到原版本。',
-             '確認後にアップデートをダウンロードして検証します。インストールに失敗した場合に備え、以前のバージョンを残します。')
+          tr('Network diagnostics', '网络诊断', 'ネットワーク診断'),
+          tr('See which route an app is using and compare latency while idle, downloading and uploading. If you don’t use these tools, you can hide Network in Settings.',
+             '在「网络」里能看到每个应用走的是哪条线路。如果一上传文件，网页就打开得很慢，可以对比空闲、下载和上传时的延迟。不常用的话，可以在设置里隐藏「网络」。',
+             'アプリごとの通信経路を確認できます。ファイルの送信中にページの読み込みが遅くなったら、通信していないときと、ダウンロード中、アップロード中の応答時間を比べられます。「ネットワーク」は設定で非表示にできます。')
         ],
         [
-          tr('Confirm before quitting', '退出前确认', '終了前の確認'),
-          tr('The main window asks for confirmation before quitting. You can still quit directly from the menu bar.',
-             '从主窗口退出时需要确认。菜单栏小窗里的「退出」仍可直接退出应用。',
-             'メインウインドウから終了するときは確認を求めます。メニューバーからはそのまま終了できます。')
+          tr('Window and quit controls', '窗口与退出', 'ウインドウと終了操作'),
+          tr('The window fits your screen the first time you open Concertino and remembers any changes you make to its size. Quitting from the main window asks for confirmation. The menu bar lets you quit immediately.',
+             '窗口第一次打开时会适应屏幕，以后会记住你调好的大小。点主窗口的退出键会先让你确认，在菜单栏里点「退出」就能直接退出。',
+             '初回は画面に合わせてウインドウが開きます。サイズを変えると、次回もその大きさで開きます。メインウインドウから終了するときは確認画面が表示されます。メニューバーからはすぐに終了できます。')
+        ],
+        [
+          tr('App updates', '应用更新', 'アップデート'),
+          tr('Concertino checks for updates daily by default. A download button appears in the sidebar when a new version is available. Choose “Install and Restart” to download and verify it. Concertino keeps the previous version in case installation fails.',
+             '默认每天检查一次更新，有新版时侧栏才会出现下载按钮。点「安装并重启」后，Concertino 会下载并验证安装包。安装失败时可以恢复到上一版。',
+             '初期設定では毎日アップデートを確認し、新しいバージョンがあるときだけサイドバーにダウンロードボタンが表示されます。「インストールして再起動」を選ぶと、ダウンロードと検証が始まります。インストールに失敗した場合に備えて旧版も残します。')
         ]
       ]
     }
@@ -58,9 +64,11 @@
     const time = entry.querySelector('time')
     time.dateTime = release.date
     time.textContent = format.format(new Date(release.date))
-    const notes = entry.querySelector('dl')
+    const notes = entry.querySelector('ol')
     for (const [title, detail] of release.changes) {
-      notes.append(node('dt', title), node('dd', detail))
+      const item = node('li')
+      item.append(node('strong', title), ' ', detail)
+      notes.append(item)
     }
     return entry
   })
