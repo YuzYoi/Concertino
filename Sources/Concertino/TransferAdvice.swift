@@ -73,7 +73,7 @@ struct TransferAdviceRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 14) {
+        HStack(spacing: 14) {
             InlineValueMenu(title: lang.text("Priority"), value: lang.text(use.rawValue)) {
                 Picker(lang.text("Priority"), selection: $use) {
                     ForEach(TransferAdvice.Use.allCases, id: \.self) { item in
@@ -83,8 +83,10 @@ struct TransferAdviceRow: View {
                 .pickerStyle(.inline).labelsHidden()
             }
             .fixedSize()
-            Text(verbatim: summary).font(.callout).foregroundStyle(.secondary)
+            Text(verbatim: summary).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-        }.help(lang.text("Ranks median speed by success rate. Balanced accounts for both directions."))
+        }
+        .font(.callout)
+        .help(lang.text("Ranks median speed by success rate. Balanced accounts for both directions."))
     }
 }

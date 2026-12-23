@@ -22,6 +22,20 @@ struct SessionAgentBadges: View {
 struct DesktopConnectionRow: View {
     let path: String
     let agents: [Agent]
+
+    var body: some View {
+        let control = DesktopConnectionButton(path: path, agents: agents)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { SessionAgentBadges(agents: agents); control }
+                .fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 5) { SessionAgentBadges(agents: agents); control }
+        }
+    }
+}
+
+struct DesktopConnectionButton: View {
+    let path: String
+    let agents: [Agent]
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
 
@@ -30,14 +44,6 @@ struct DesktopConnectionRow: View {
     private let purpose = "Connect this project and allow Antigravity to create, continue, read, and look up linked chats through Concertino."
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { SessionAgentBadges(agents: agents); control }
-                .fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: 5) { SessionAgentBadges(agents: agents); control }
-        }
-    }
-
-    @ViewBuilder private var control: some View {
         if let action = store.pendingConnections[path] {
             connectButton(id: nil, progress: action)
         } else {

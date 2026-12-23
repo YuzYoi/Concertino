@@ -87,9 +87,11 @@ public enum NetworkDiagnostics {
         NetworkSite("chatgpt", "ChatGPT", host: "chatgpt.com"),
         NetworkSite("muse", "Muse", host: "muse.ai"),
         NetworkSite("gemini", "Gemini", host: "gemini.google.com", path: "/generate_204"),
+        NetworkSite("claude", "Claude", host: "claude.ai"),
         NetworkSite("x", "X", host: "x.com"),
         NetworkSite("facebook", "Facebook", host: "www.facebook.com"),
         NetworkSite("threads", "Threads", host: "www.threads.com"),
+        NetworkSite("microsoft", "Microsoft", host: "www.microsoft.com"),
         NetworkSite("apple", "Apple", host: "apple.com")
     ]
 

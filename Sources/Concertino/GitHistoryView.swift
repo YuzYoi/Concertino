@@ -26,7 +26,7 @@ struct GitHistoryButton: View {
                             Image(systemName: "arrow.triangle.branch")
                             Text(verbatim: "Git")
                         }.font(.callout).foregroundStyle(.secondary).fixedSize()
-                    }.buttonStyle(InlineActionStyle())
+                    }.buttonStyle(InlineActionStyle(minimumHeight: DesignTokens.sessionMetadataHeight))
                 } else {
                     HeaderIconButton(action: { opened = first }) { Image(systemName: "arrow.triangle.branch") }
                 }

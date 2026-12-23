@@ -814,9 +814,12 @@ private enum LibraryChecks {
                   HTTPReading(milliseconds: 1000, status: 200).signal == .slow, "latency thresholds and HTTP error priority")
         try check(NetworkDiagnostics.sites.map(\.id) == [
             "google", "youtube", "bilibili", "github", "cloudflare", "chatgpt", "muse", "gemini",
-            "x", "facebook", "threads", "apple"
+            "claude", "x", "facebook", "threads", "microsoft", "apple"
         ], "only the selected sites are probed")
         let sites = NetworkDiagnostics.sites
+        try check(sites.first { $0.id == "claude" }?.url.host == "claude.ai" &&
+                  sites.first { $0.id == "microsoft" }?.url.host == "www.microsoft.com" &&
+                  sites.count.isMultiple(of: 2), "Keep both columns balanced with the official service hosts")
         try check(sites.last?.name == "Apple" && sites.last?.url.absoluteString == "https://apple.com/robots.txt",
                   "Apple completes the second column with a lightweight probe on apple.com")
         let gemini = sites.first { $0.id == "gemini" }

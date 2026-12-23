@@ -168,10 +168,12 @@ struct SessionListView: View {
                             symbol: project == nil ? "bubble.left.and.bubble.right" : "folder"
                         ).frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    if let project, !project.path.isEmpty {
-                        GitHistoryButton(paths: [project.path], labeled: true)
+                    if store.canCollaborate, let project, !project.path.isEmpty {
+                        DesktopConnectionButton(path: project.path, agents: agents)
+                            .fixedSize().layoutPriority(1).id(project.path)
                     }
                 }
+                .frame(minHeight: DesignTokens.sessionMetadataHeight)
                 if let project, !project.path.isEmpty {
                     Text(displayPath(project.path))
                         .font(compact ? .caption : .callout).foregroundStyle(.secondary)
@@ -182,10 +184,12 @@ struct SessionListView: View {
                         .font(compact ? .caption : .callout).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            if store.canCollaborate, let project, !project.path.isEmpty {
-                DesktopConnectionRow(path: project.path, agents: agents)
-            } else {
+            HStack(spacing: 6) {
                 SessionAgentBadges(agents: agents)
+                if let project, !project.path.isEmpty {
+                    Spacer(minLength: 0)
+                    GitHistoryButton(paths: [project.path], labeled: true)
+                }
             }
             HStack(spacing: 8) {
                 LibrarySearchField(

@@ -599,6 +599,7 @@ struct NetworkIPView: View {
                         if let selectedEntry, let selectedQuality {
                             SectionCard {
                                 IPEvidenceView(ip: selectedEntry.ip, quality: selectedQuality, server: selectedServer, inline: true)
+                                    .frame(maxHeight: .infinity, alignment: .top)
                             }
                         } else if selectedEntry != nil, !measurements.addressCheckFailed {
                             SectionCard {
@@ -613,10 +614,11 @@ struct NetworkIPView: View {
 
                     SectionCard {
                         ResponseBoard(sites: measurements.sites, checkedAt: measurements.sitesCheckedAt,
-                                      twoColumns: false, trend: measurements.trend)
+                                      twoColumns: false, trend: measurements.trend, balanceRows: selectedQuality != nil)
                     }
                     .frame(width: min(max(340, availableWidth * 0.44), 560), alignment: .top)
                 }
+                .fixedSize(horizontal: false, vertical: true)
             } else {
                 SectionCard {
                     IPAddressBlock(servers: servers, observations: measurements.addresses, quality: measurements.quality,

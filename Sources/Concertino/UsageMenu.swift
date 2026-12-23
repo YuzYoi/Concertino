@@ -419,7 +419,8 @@ struct MenuFooter: View {
         let title = store.language.text(key)
         return Button(action: action) {
             HStack(spacing: 7) {
-                icon().frame(width: 16, height: 18).foregroundStyle(.secondary).accessibilityHidden(true)
+                icon().frame(width: 16, height: 18, alignment: .trailing)
+                    .foregroundStyle(.secondary).accessibilityHidden(true)
                 Text(title).lineLimit(1).minimumScaleFactor(0.9)
             }
             .frame(maxWidth: .infinity, minHeight: height)

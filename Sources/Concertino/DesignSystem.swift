@@ -513,7 +513,7 @@ struct RefreshGlyph: View {
         let lift: CGFloat = placement == .toolbar ? 1.5 : 1
         Image(systemName: "arrow.clockwise")
             .offset(y: -(lift / pixel).rounded() * pixel)
-            .frame(width: 18, height: 18)
+            .frame(width: placement == .menu ? nil : 18, height: 18)
     }
 }
 

@@ -260,6 +260,7 @@ struct ResponseBoard: View {
     let checkedAt: Date?
     let twoColumns: Bool
     var trend: SiteTrend?
+    var balanceRows = false
     @ViewState private var onlyIssues = false
 
     var body: some View {
@@ -302,7 +303,7 @@ struct ResponseBoard: View {
                     column(Array(items.dropFirst(split)))
                 }
             } else {
-                column(items, inline: true)
+                column(items, inline: true, fill: balanceRows && !filtered)
             }
             if let checkedAt {
                 if let trend, !filtered {
@@ -341,10 +342,11 @@ struct ResponseBoard: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func column(_ items: [NetworkSite], inline: Bool = false) -> some View {
+    private func column(_ items: [NetworkSite], inline: Bool = false, fill: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(items) { site in
                 WebsiteResponseRow(site: site, report: sites[site.id], inline: inline)
+                    .frame(maxHeight: fill ? .infinity : nil)
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }

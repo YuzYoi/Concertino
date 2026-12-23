@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import os
 @testable import ConcertinoCore
@@ -40,9 +41,23 @@ enum IPMeasurementChecks {
                    "A fast median alone should not count as a green signal")
         let apple = SiteReport(samples: [90, 42, 40, 41].map { HTTPReading(milliseconds: $0, status: 301) })
         let appleSummary = IPMeasurements.latencySummary(for: ["apple": apple])
-        try expect(appleSummary?.fast == 1 && appleSummary?.median == 41 && appleSummary?.total == 12 &&
+        try expect(appleSummary?.fast == 1 && appleSummary?.median == 41 && appleSummary?.total == NetworkDiagnostics.sites.count &&
                    SiteCheck(["apple": apple]).attention.isEmpty,
-                   "Include the Apple origin’s redirect response in the 12-site summary without following it")
+                   "Include the Apple origin’s redirect response in the site summary without following it")
+        let services = IPMeasurements.latencySummary(for: ["claude": measured([60, 45, 48, 50]),
+                                                           "microsoft": measured([80, 65, 68, 69])])
+        try expect(services?.fast == 2 && services?.median == 58, "Count both additional services")
+        for site in NetworkDiagnostics.sites {
+            guard let image = SiteIcons.images[site.id]?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                throw AppCheckFailure("Missing website icon for \(site.id)")
+            }
+            // A valid image can still be nearly invisible after converting an indexed ICO.
+            let pixels = NSBitmapImageRep(cgImage: image)
+            let visible = (0..<image.height).contains { y in
+                (0..<image.width).contains { x in (pixels.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.7 }
+            }
+            try expect(visible, "The \(site.id) icon is too transparent")
+        }
         for lang in AppLanguage.allCases {
             try expect(WebsiteResponseRow.context(for: slowStart, in: lang) == lang.text("First") + " 553 ms" &&
                        WebsiteResponseRow.context(for: variable, in: lang) == lang.text("Variable") &&

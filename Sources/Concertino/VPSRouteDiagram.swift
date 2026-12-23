@@ -1,5 +1,6 @@
 import SwiftUI
 import ConcertinoCore
+import UniformTypeIdentifiers
 
 // Preserve occupied rows when another app arrives or leaves. Only paths are
 // remembered. Rates always come from the latest poll, including zero deltas.
@@ -194,7 +195,11 @@ struct VPSRouteDiagram: View {
                     }
                     device("VPS", detail: lang.text("Relay") + " · " + server.name + "\n" + server.id,
                            center: graph.vps, width: graph.labelWidth, scale: arrivalScale(at: .vps, test: frame, live: liveFrames)) {
-                        Image(systemName: "server.rack").font(.system(size: 17, weight: .medium)).foregroundStyle(.teal)
+                        if let rack = Self.rack {
+                            Image(nsImage: rack).resizable().interpolation(.high).scaledToFit().frame(width: 22, height: 22)
+                        } else {
+                            Image(systemName: "server.rack").font(.system(size: 17)).foregroundStyle(.secondary)
+                        }
                     }
                     if testing {
                         Group {
@@ -237,6 +242,7 @@ struct VPSRouteDiagram: View {
     }
 
     private static let computer = NSImage(named: NSImage.computerName)
+    private static let rack = UTType("com.apple.xserve").map { NSWorkspace.shared.icon(for: $0) }
 
     private var nodeBorder: Color {
         colorScheme == .dark ? Color.primary.opacity(0.24) : Surface.rule

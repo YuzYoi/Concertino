@@ -305,12 +305,9 @@ private struct ActivityCalendar: View {
         }
         context.stroke(lines, with: .color(.primary.opacity(contrast == .increased ? 0.27 : 0.11)), lineWidth: 0.65)
 
-        let head = ScoreMark.noteheadCenter
-        let scale = layout.noteScale
-        let rise = scale * 0.90
         for (index, sample) in series.samples.enumerated() {
             let point = layout.noteCenter(column: index, count: sample.count, peak: series.peak)
-            if sample.count == 0 || (sample.increment == 0 && sample.coverage == .complete) {
+            if !sample.hasNote {
                 if sample.coverage == .complete {
                     zeros.addEllipse(in: CGRect(x: point.x - 1.5, y: point.y - 1.5, width: 3, height: 3))
                 } else {
@@ -319,10 +316,7 @@ private struct ActivityCalendar: View {
                 }
                 continue
             }
-            let transform = CGAffineTransform(a: scale, b: 0, c: 0, d: rise,
-                                              tx: point.x - head.x * scale, ty: point.y - head.y * rise)
-            let glyph = ScoreMark.shared.outline(for: series.note(for: sample), stemDown: point.y < layout.height / 2)
-            notes.addPath(Path(glyph), transform: transform)
+            layout.addNote(series.note(for: sample), at: point, to: &notes)
         }
         context.fill(zeros, with: .color(.secondary.opacity(contrast == .increased ? 0.76 : 0.32)))
         context.stroke(missing, with: .color(.secondary), lineWidth: 1)
@@ -331,6 +325,18 @@ private struct ActivityCalendar: View {
             context.stroke(notes, with: .color(.black.opacity(borderStrength)), lineWidth: 1)
         }
         context.fill(notes, with: .color(tint))
+    }
+}
+
+private extension ActivityGridLayout {
+    func addNote(_ note: ScoreMark.Note, at point: CGPoint, to path: inout Path) {
+        let head = ScoreMark.noteheadCenter
+        let scale = noteScale
+        let rise = scale * 0.90
+        let transform = CGAffineTransform(a: scale, b: 0, c: 0, d: rise,
+                                          tx: point.x - head.x * scale, ty: point.y - head.y * rise)
+        let glyph = ScoreMark.shared.outline(for: note, stemDown: point.y < height / 2)
+        path.addPath(Path(glyph), transform: transform)
     }
 }
 
@@ -346,17 +352,32 @@ private struct ActivityHoverOverlay: View {
 
     // Repaint only the hovered day or column. Do not rebuild 364 cells on
     // every mouse movement or change the sample selected under the pointer.
-    private func highlight(_ index: Int) -> some View {
+    @ViewBuilder private func highlight(_ index: Int) -> some View {
+        if layout.style == .score {
+            let sample = series.samples[index]
+            let point = layout.noteCenter(column: index, count: sample.count, peak: series.peak)
+            if sample.hasNote {
+                // Keep the original pitch, open counters and flags, even when a
+                // flag extends beyond the column's hit area.
+                Path { layout.addNote(series.note(for: sample), at: point, to: &$0) }
+                    .stroke(tint, style: StrokeStyle(lineWidth: 0.8, lineJoin: .round))
+            } else if sample.coverage == .complete {
+                Path(ellipseIn: CGRect(x: point.x - 1.5, y: point.y - 1.5, width: 3, height: 3))
+                    .fill(.secondary)
+            } else {
+                Path {
+                    $0.move(to: CGPoint(x: point.x - 2, y: point.y))
+                    $0.addLine(to: CGPoint(x: point.x + 2, y: point.y))
+                }.stroke(.secondary, lineWidth: 1.8)
+            }
+        } else {
+            heatmapHighlight(index)
+        }
+    }
+
+    private func heatmapHighlight(_ index: Int) -> some View {
         let rect = layout.frame(at: index, mode: mode)
         return Canvas { context, _ in
-            if layout.style == .score {
-                let point = layout.noteCenter(column: index, count: series.samples[index].count, peak: series.peak)
-                let size = layout.notePitch * 0.82
-                let halo = CGRect(x: point.x - rect.minX - size / 2, y: point.y - size / 2, width: size, height: size)
-                context.fill(Path(ellipseIn: halo), with: .color(tint.opacity(0.2)))
-                context.stroke(Path(ellipseIn: halo), with: .color(tint), lineWidth: 1)
-                return
-            }
             for row in 0..<(mode == .daily ? 1 : 7) {
                 let lit = mode == .daily ? series.samples[index].count > 0 : series.shade(at: index, row: row) > 0
                 let path = Path(roundedRect: layout.cell(column: 0, row: row), cornerRadius: layout.radius)

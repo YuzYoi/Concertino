@@ -27,6 +27,9 @@ enum ActivitySeriesChecks {
                    && running.samples.map(\.count) == [18, 31] && running.samples.map(\.increment) == [18, 13],
                    "Switching chart modes must preserve the visible total")
         let shapes: [ScoreMark.Note] = [.whole, .half, .quarter, .eighth, .sixteenth]
+        let idle = ActivitySeries.Sample(start: asOf, end: asOf, count: 31, increment: 0, coverage: .complete)
+        try expect(days.samples.filter(\.hasNote).count == rows.count && !idle.hasNote,
+                   "Hovering an idle day or a flat cumulative week must not add a note")
         let ordered = days.samples.filter { $0.increment > 0 }.sorted { $0.increment < $1.increment }
         try expect(ordered.map { days.note(for: $0) } == Array(shapes.prefix(4)),
                    "A short page still shows whole, half, quarter and eighth notes")

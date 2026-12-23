@@ -35,6 +35,8 @@ struct ActivitySeries {
         let count: Int
         let increment: Int
         let coverage: TokenActivity.Coverage
+
+        var hasNote: Bool { count > 0 && (increment > 0 || coverage != .complete) }
     }
 
     let samples: [Sample]
