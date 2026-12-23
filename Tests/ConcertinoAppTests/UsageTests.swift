@@ -1070,6 +1070,18 @@ enum UsageChecks {
             }
         }
         var environment = EnvironmentValues()
+        for scheme in [ColorScheme.light, .dark] {
+            environment.colorScheme = scheme
+            for swatch in [Color.black, .white, .yellow, .purple, AppPalette.cobalt] {
+                let palette = ActivityNotePalette(tint: swatch.chartTint(in: environment), environment: environment)
+                let tones = [0.0, 0.5, 1.0].map { palette.color(intensity: $0) } + [palette.selected]
+                let lightness = tones.map { $0.resolve(in: environment).chartLuminance }
+                try expect(zip(lightness, lightness.dropFirst()).allSatisfy { $0 > $1 },
+                           "Busier notes should be darker, with a distinct darkest tone for hover")
+                try expect(scheme == .light || lightness.last! > 0.15,
+                           "Selected notes should remain visible against the dark canvas")
+            }
+        }
         environment.colorScheme = .dark
         try expect(Color.black.chartTint(in: environment).resolve(in: environment).chartLuminance >= 0.299 &&
                    Color.white.chartTint(in: environment) == Color.white, "Lift dark marks without changing bright colors")

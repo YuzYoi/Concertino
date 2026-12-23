@@ -42,7 +42,15 @@ struct ActivitySeries {
     let samples: [Sample]
     let total: Int
     let peak: Int
+    private let peakIncrement: Int
     private let noteThresholds: (whole: Int, half: Int, quarter: Int, eighth: Int)?
+
+    // The same week has the same ink in weekly and cumulative views.
+    // Soften the scale so a spike doesn't wash out quieter days.
+    func noteIntensity(for sample: Sample) -> Double {
+        guard peakIncrement > 0, sample.increment > 0 else { return 0 }
+        return (Double(sample.increment) / Double(peakIncrement)).squareRoot()
+    }
 
     // Pitch is quantitative. The note shape reflects the individual day or
     // week's relative activity, even when pitch is a running total.
@@ -95,6 +103,7 @@ struct ActivitySeries {
         // Ignore silent periods and avoid a single spike turning the rest of
         // the score into identical notes. Equal readings keep the same shape.
         let active = style == .score ? values.lazy.map(\.increment).filter { $0 > 0 }.sorted() : []
+        peakIncrement = active.last ?? 0
         if active.count < 4 || active.first == active.last {
             noteThresholds = nil
         } else {

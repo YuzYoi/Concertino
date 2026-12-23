@@ -30,6 +30,8 @@ enum ActivitySeriesChecks {
         let idle = ActivitySeries.Sample(start: asOf, end: asOf, count: 31, increment: 0, coverage: .complete)
         try expect(days.samples.filter(\.hasNote).count == rows.count && !idle.hasNote,
                    "Hovering an idle day or a flat cumulative week must not add a note")
+        try expect(days.noteIntensity(for: idle) == 0 && days.noteIntensity(for: days.samples[6]) == 1,
+                   "Daily note shading should span idle through peak usage")
         let ordered = days.samples.filter { $0.increment > 0 }.sorted { $0.increment < $1.increment }
         try expect(ordered.map { days.note(for: $0) } == Array(shapes.prefix(4)),
                    "A short page still shows whole, half, quarter and eighth notes")
@@ -43,6 +45,9 @@ enum ActivitySeriesChecks {
             let chart = ActivitySeries(varied.recentWeeks(4), mode: mode)
             try expect(chart.samples.map { chart.note(for: $0) } == [.eighth, .whole, .quarter, .half],
                        "Running totals and weekly readings use the same notes for the same weekly increments")
+            let ink = chart.samples.map { chart.noteIntensity(for: $0) }
+            try expect(ink[0] == 1 && ink[0] > ink[2] && ink[2] > ink[3] && ink[3] > ink[1] && ink[1] > 0,
+                       "Cumulative pitch must not make a quieter week darker than a busier week")
         }
         varied.add([UsageEvent(date: fourWeeks.dates[1], tokens: 16, requestID: nil)], seen: &seen)
         let complete = ActivitySeries(varied.recentWeeks(4), mode: .daily)

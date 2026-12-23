@@ -82,6 +82,7 @@ private struct ActivityCalendar: View {
     let navigate: (Int) -> Void
     private let borderStrength: Double
     private let thresholds: [Int]
+    private let score: ActivityScore?
 
     init(activity: TokenActivity, mode: ActivityMode, select: @escaping (ActivityMode) -> Void,
          tint: Color, title: String, environment: EnvironmentValues, layout: ActivityGridLayout,
@@ -100,6 +101,9 @@ private struct ActivityCalendar: View {
         let luminance = tint.resolve(in: environment).chartLuminance
         borderStrength = environment.colorScheme == .light ? max(0, Double(luminance) - 0.62) : 0
         self.layout = layout
+        score = layout.style == .score
+            ? ActivityScore(series: series, layout: layout, tint: self.tint, environment: environment)
+            : nil
         let positive = layout.style == .grid && mode == .daily ? activity.tokens.values.filter { $0 > 0 }.sorted() : []
         thresholds = positive.isEmpty ? [] : [0.25, 0.50, 0.75].map {
             positive[Int(ceil(Double(positive.count) * $0)) - 1]
@@ -235,8 +239,8 @@ private struct ActivityCalendar: View {
     private var plot: some View {
         let empty = Color(nsColor: .quaternaryLabelColor).opacity(contrast == .increased ? 0.8 : 0.44)
         return Canvas { context, _ in
-            if layout.style == .score {
-                staff(in: &context)
+            if let score {
+                staff(in: &context, score: score)
                 return
             }
             // The grid resizes with the sidebar. Batch cells of the same shade
@@ -271,7 +275,7 @@ private struct ActivityCalendar: View {
         }
         .frame(width: layout.width, height: layout.height)
         .overlay {
-            ActivityHoverOverlay(series: series, mode: mode, layout: layout, tint: tint,
+            ActivityHoverOverlay(series: series, mode: mode, layout: layout, tint: tint, score: score,
                                  dateLabel: dateLabel, usageLabel: usageLabel)
         }
         .accessibilityRepresentation {
@@ -295,8 +299,8 @@ private struct ActivityCalendar: View {
         }
     }
 
-    private func staff(in context: inout GraphicsContext) {
-        var lines = Path(), notes = Path(), zeros = Path(), missing = Path()
+    private func staff(in context: inout GraphicsContext, score: ActivityScore) {
+        var lines = Path()
         let span = layout.height - 2 * layout.staffInset
         for row in 0...4 {
             let y = layout.staffInset + CGFloat(row) * span / 4
@@ -305,6 +309,62 @@ private struct ActivityCalendar: View {
         }
         context.stroke(lines, with: .color(.primary.opacity(contrast == .increased ? 0.27 : 0.11)), lineWidth: 0.65)
 
+        context.fill(score.zeros, with: .color(.secondary.opacity(contrast == .increased ? 0.76 : 0.32)))
+        context.stroke(score.missing, with: .color(.secondary), lineWidth: 1)
+        context.stroke(score.outlines, with: .color(Surface.canvas), lineWidth: 1.4)
+    }
+}
+
+// Resolve the configured accent once. Reserve a darker tone for the pointer
+// even at peak usage, and keep pale or dark custom swatches legible.
+struct ActivityNotePalette {
+    private let rgb: Color.Resolved
+    private let scale: Double
+    private let fade: Double
+    private let minimumWhite: Double
+    let selected: Color
+
+    init(tint: Color, environment: EnvironmentValues) {
+        let dark = environment.colorScheme == .dark
+        let highContrast = environment.colorSchemeContrast == .increased
+        let rgb = tint.resolve(in: environment)
+        let limit = dark ? 0.56 : (highContrast ? 0.23 : 0.38)
+        let luma = Double(rgb.chartLuminance)
+        let scale = min(1, sqrt(limit / max(0.001, luma)))
+        let focus = scale * (dark ? 0.82 : 0.68)
+        selected = Color(.sRGB, red: Double(rgb.red) * focus, green: Double(rgb.green) * focus,
+                         blue: Double(rgb.blue) * focus)
+        self.rgb = rgb
+        self.scale = scale
+        // Leave room for hover even when the swatch itself is black.
+        minimumWhite = max(0.05, 0.22 - sqrt(max(0, luma)))
+        fade = highContrast ? 0.28 : (dark ? 0.36 : 0.52)
+    }
+
+    func color(intensity: Double) -> Color {
+        let white = minimumWhite + (1 - intensity) * fade
+        func channel(_ value: Float) -> Double { Double(value) * scale * (1 - white) + white }
+        return Color(.sRGB, red: channel(rgb.red), green: channel(rgb.green), blue: channel(rgb.blue))
+    }
+}
+
+private struct ActivityScore {
+    struct Note {
+        let index: Int
+        let path: Path
+        let color: Color
+    }
+
+    var zeros = Path(), missing = Path(), outlines = Path()
+    var notes: [Note] = []
+    let selectedColor: Color
+
+    init(series: ActivitySeries, layout: ActivityGridLayout, tint: Color, environment: EnvironmentValues) {
+        let palette = ActivityNotePalette(tint: tint, environment: environment)
+        selectedColor = palette.selected
+        let head = ScoreMark.noteheadCenter
+        let scale = layout.noteScale
+        let rise = scale * 0.90
         for (index, sample) in series.samples.enumerated() {
             let point = layout.noteCenter(column: index, count: sample.count, peak: series.peak)
             if !sample.hasNote {
@@ -316,27 +376,13 @@ private struct ActivityCalendar: View {
                 }
                 continue
             }
-            layout.addNote(series.note(for: sample), at: point, to: &notes)
+            let transform = CGAffineTransform(a: scale, b: 0, c: 0, d: rise,
+                                              tx: point.x - head.x * scale, ty: point.y - head.y * rise)
+            let glyph = ScoreMark.shared.outline(for: series.note(for: sample), stemDown: point.y < layout.height / 2)
+            let path = Path(glyph).applying(transform)
+            outlines.addPath(path)
+            notes.append(Note(index: index, path: path, color: palette.color(intensity: series.noteIntensity(for: sample))))
         }
-        context.fill(zeros, with: .color(.secondary.opacity(contrast == .increased ? 0.76 : 0.32)))
-        context.stroke(missing, with: .color(.secondary), lineWidth: 1)
-        context.stroke(notes, with: .color(Surface.canvas), lineWidth: 1.4)
-        if borderStrength > 0 {
-            context.stroke(notes, with: .color(.black.opacity(borderStrength)), lineWidth: 1)
-        }
-        context.fill(notes, with: .color(tint))
-    }
-}
-
-private extension ActivityGridLayout {
-    func addNote(_ note: ScoreMark.Note, at point: CGPoint, to path: inout Path) {
-        let head = ScoreMark.noteheadCenter
-        let scale = noteScale
-        let rise = scale * 0.90
-        let transform = CGAffineTransform(a: scale, b: 0, c: 0, d: rise,
-                                          tx: point.x - head.x * scale, ty: point.y - head.y * rise)
-        let glyph = ScoreMark.shared.outline(for: note, stemDown: point.y < height / 2)
-        path.addPath(Path(glyph), transform: transform)
     }
 }
 
@@ -345,36 +391,13 @@ private struct ActivityHoverOverlay: View {
     let mode: ActivityMode
     let layout: ActivityGridLayout
     let tint: Color
+    let score: ActivityScore?
     let dateLabel: (ActivitySeries.Sample) -> String
     let usageLabel: (ActivitySeries.Sample) -> String
     @ViewState private var hovered: Int?
     @ViewState private var spaceAbove = true
 
-    // Repaint only the hovered day or column. Do not rebuild 364 cells on
-    // every mouse movement or change the sample selected under the pointer.
-    @ViewBuilder private func highlight(_ index: Int) -> some View {
-        if layout.style == .score {
-            let sample = series.samples[index]
-            let point = layout.noteCenter(column: index, count: sample.count, peak: series.peak)
-            if sample.hasNote {
-                // Keep the original pitch, open counters and flags, even when a
-                // flag extends beyond the column's hit area.
-                Path { layout.addNote(series.note(for: sample), at: point, to: &$0) }
-                    .stroke(tint, style: StrokeStyle(lineWidth: 0.8, lineJoin: .round))
-            } else if sample.coverage == .complete {
-                Path(ellipseIn: CGRect(x: point.x - 1.5, y: point.y - 1.5, width: 3, height: 3))
-                    .fill(.secondary)
-            } else {
-                Path {
-                    $0.move(to: CGPoint(x: point.x - 2, y: point.y))
-                    $0.addLine(to: CGPoint(x: point.x + 2, y: point.y))
-                }.stroke(.secondary, lineWidth: 1.8)
-            }
-        } else {
-            heatmapHighlight(index)
-        }
-    }
-
+    // Repaint only the hovered day or column on the heatmap.
     private func heatmapHighlight(_ index: Int) -> some View {
         let rect = layout.frame(at: index, mode: mode)
         return Canvas { context, _ in
@@ -390,6 +413,19 @@ private struct ActivityHoverOverlay: View {
 
     var body: some View {
         Color.clear
+            .background {
+                if let score {
+                    let selected = hovered
+                    // Fill each cached outline exactly once. A second pass over
+                    // antialiased edges would change the apparent stem weight.
+                    Canvas { context, _ in
+                        for note in score.notes {
+                            let color = note.index == selected ? score.selectedColor : note.color
+                            context.fill(note.path, with: .color(color))
+                        }
+                    }
+                }
+            }
             .contentShape(Rectangle())
             .onContinuousHover(coordinateSpace: .local) { phase in
                 switch phase {
@@ -406,7 +442,7 @@ private struct ActivityHoverOverlay: View {
                     let sample = series.samples[hovered]
                     let canPlaceAbove = spaceAbove
                     ZStack(alignment: .topLeading) {
-                        highlight(hovered)
+                        if score == nil { heatmapHighlight(hovered) }
                         VStack(alignment: .leading, spacing: 2) {
                             Text(dateLabel(sample))
                             Text(usageLabel(sample)).monospacedDigit()
