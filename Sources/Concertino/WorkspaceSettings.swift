@@ -141,6 +141,10 @@ struct SourceSettings: View {
             }
             metrics.divider
             VPNSourcePicker(metrics: metrics)
+            Toggle(lang.text("Keep traffic totals for 7 days"), isOn: $store.workspace.keepTrafficHistory)
+                .toggleStyle(AppSwitchStyle(labeled: true))
+                .frame(minHeight: metrics.rowHeight)
+                .help(lang.text("Save five minutes of speeds and seven days of totals on this Mac. Turning this off clears saved traffic."))
             Toggle(lang.text("Keep network events for 7 days"), isOn: Binding(
                 get: { store.networkJournal.saving },
                 set: { store.networkJournal.setSaving($0) }

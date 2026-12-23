@@ -68,7 +68,8 @@ struct AppActivityView: View {
                     }
                     Spacer(minLength: 4)
                     Text(lang.text("Today")).font(.callout).foregroundStyle(.secondary)
-                    Text(verbatim: lang.duration(today.seconds)).font(.body).monospacedDigit()
+                    Text(verbatim: lang.duration(today.seconds, compact: true)).font(.body).monospacedDigit()
+                        .accessibilityLabel(lang.duration(today.seconds))
                     Text(lang.text(today.switches == 1 ? "%@ switch" : "%@ switches", lang.number(today.switches))).font(.callout).foregroundStyle(.secondary)
                     Image(systemName: "chevron.forward").font(.caption).foregroundStyle(.secondary)
                 }.lineLimit(1)

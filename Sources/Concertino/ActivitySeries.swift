@@ -96,6 +96,14 @@ struct ActivityGridLayout {
         return CGRect(x: CGFloat(index) * pitch, y: 0, width: side, height: height)
     }
 
+    // Keep the head at the measured height. Only the stem changes direction.
+    var staffInset: CGFloat { pitch * 0.5 }
+    func noteCenter(week: Int, count: Int, peak: Int) -> CGPoint {
+        let ratio = CGFloat(count) / CGFloat(max(1, peak))
+        return CGPoint(x: cell(column: week, row: 0).midX,
+                       y: height - staffInset - (height - 2 * staffInset) * ratio)
+    }
+
     func index(at point: CGPoint, mode: ActivityMode, count: Int) -> Int? {
         guard count > 0, (0...width).contains(point.x), (0...height).contains(point.y) else { return nil }
         let column = min(weeks - 1, Int((point.x + gap / 2) / pitch))

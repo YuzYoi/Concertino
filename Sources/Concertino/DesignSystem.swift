@@ -234,8 +234,8 @@ struct SectionCard<Content: View>: View {
 /// Optically hinted SF Symbols card header icon using uniform 13.5pt medium weight
 /// and hierarchical rendering so every card header shares crisp native macOS refinement.
 struct CardIcon: View {
-    enum Kind {
-        case projects, links, handoffs, network, vpn, connection, profiles, nodes
+    enum Kind: CaseIterable {
+        case projects, links, handoffs, network, vpn, connection, profiles, nodes, subagents
         case windows, recent, breakdown, rhythm
 
         var symbolName: String {
@@ -246,6 +246,7 @@ struct CardIcon: View {
             case .network: NetworkTab.symbol
             case .connection: "shield.lefthalf.filled"
             case .nodes: "point.3.connected.trianglepath.dotted"
+            case .subagents: "person.2"
             case .profiles: "square.stack"
             case .vpn: "airplane.departure"
             case .windows: "gauge.with.needle"
@@ -318,9 +319,16 @@ struct ChartModeButton: View {
 
     var body: some View {
         Button(action: action) {
-            Text(verbatim: title)
-                .font(.callout.weight(selected ? .medium : .regular))
-                .foregroundStyle(selected ? Color.primary : Color.secondary)
+            // Reserve both widths so changing weight can't move the other
+            // labels or cause the chart header to wrap at a breakpoint.
+            ZStack(alignment: .leading) {
+                Text(verbatim: title).font(.callout).foregroundStyle(.secondary)
+                    .opacity(selected ? 0 : 1)
+                Text(verbatim: title).font(.callout.weight(.medium))
+                    .opacity(selected ? 1 : 0)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
         }
         .buttonStyle(InlineActionStyle(inset: 6))
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -724,11 +732,36 @@ struct QuotaRingTile: View {
     }
 }
 
+/// One shape and scale for the small seven-day charts. Each caller keeps
+/// its own units, availability and accessibility labels.
+struct DailyUsageBar: View {
+    @Environment(\.colorScheme) private var scheme
+    let fraction: CGFloat
+    let tint: Color
+    let height: CGFloat
+    var width: CGFloat?
+    var today = false
+    var active = false
+    var dimmed = false
+
+    var body: some View {
+        let radius = width.map { min(4, $0 * 0.28) } ?? 4
+        let top = fraction == 0 ? Color.primary.opacity(active ? 0.16 : 0.07)
+            : tint.opacity(active ? 1 : dimmed ? 0.30 : today ? 0.92 : 0.66)
+        let bottom = fraction == 0 ? Color.primary.opacity(active ? 0.12 : 0.07)
+            : tint.opacity(active ? 0.72 : dimmed ? 0.18 : today ? 0.62 : scheme == .dark ? 0.54 : 0.36)
+        let ratio = fraction == 0 ? 0.14 : max(0.20, fraction)
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .fill(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom))
+            .frame(width: width, height: max(4, height * ratio))
+            .frame(maxWidth: width == nil ? .infinity : nil)
+    }
+}
+
 /// Shared 7-Day Visual Bar Chart used in Overview (compact) and Usage pages (interactive).
 struct SevenDayBarChart: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var scheme
     private static let minimumLabelScale: CGFloat = 0.82
     let intervals: [CombinedUsage.Interval]
     let tint: Color
@@ -820,17 +853,8 @@ struct SevenDayBarChart: View {
     private func dayBar(index: Int, interval: CombinedUsage.Interval, peak: Int, isToday: Bool,
                         activeIndex: Int?, value: String?) -> some View {
         let count = interval.usage.count
-        let ratio = count == 0 ? 0.14 : max(0.20, CGFloat(count) / CGFloat(peak))
         let barHeight = maxHeight - (value == nil ? 0 : 16)
         let isActive = activeIndex == index
-        let dimmed = activeIndex != nil && !isActive
-        let radius = barWidth.map { min(4, $0 * 0.28) } ?? 4
-        let topColor: Color = count == 0
-            ? Color.primary.opacity(isActive ? 0.16 : 0.07)
-            : tint.opacity(isActive ? 1.0 : (dimmed ? 0.30 : (isToday ? 0.92 : 0.66)))
-        let bottomColor: Color = count == 0
-            ? Color.primary.opacity(isActive ? 0.12 : 0.07)
-            : tint.opacity(isActive ? 0.72 : (dimmed ? 0.18 : (isToday ? 0.62 : (scheme == .dark ? 0.54 : 0.36))))
         let labelColor: Color = isActive ? tint : (isToday ? .primary : .secondary)
 
         return VStack(spacing: 4) {
@@ -839,10 +863,8 @@ struct SevenDayBarChart: View {
                     .foregroundStyle(isActive || isToday ? .primary : .secondary)
                     .lineLimit(1).minimumScaleFactor(Self.minimumLabelScale).frame(height: 12)
             }
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(LinearGradient(colors: [topColor, bottomColor], startPoint: .top, endPoint: .bottom))
-                .frame(width: barWidth, height: max(4, barHeight * ratio))
-                .frame(maxWidth: barWidth == nil ? .infinity : nil)
+            DailyUsageBar(fraction: CGFloat(count) / CGFloat(peak), tint: tint, height: barHeight,
+                          width: barWidth, today: isToday, active: isActive, dimmed: activeIndex != nil && !isActive)
             if showDayLabels {
                 Text(interval.day.formatted(.dateTime.weekday(.narrow).locale(lang.locale)))
                     .font(.subheadline.weight(isActive || isToday ? .medium : .regular))

@@ -14,6 +14,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     private var languageObserver: AnyCancellable?
     private var appearanceObserver: AnyCancellable?
     private var calendarObserver: AnyCancellable?
+    private var trafficObserver: AnyCancellable?
     private var wakeObserver: AnyCancellable?
     private var mouseMonitor: Any?
     private var refreshTimer: Timer?
@@ -67,6 +68,12 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         vps.advisor.didSelect = { [weak self] in
             Task { @MainActor in await self?.vps.network.syncChoices() }
         }
+        trafficObserver = store.$workspace.removeDuplicates().sink { [weak self] workspace in
+            guard let self else { return }
+            vps.vpn = workspace.vpn
+            vps.network.trafficMonitor.configure(workspace: workspace, managed: vps.network.api,
+                                                 profile: vps.network.current?.trafficScope)
+        }
         let agentCheck = Task.detached(priority: .utility) { await ProxyBackground.checkForUpdate() }
         vps.network.launchIfRequested(agentCheck: agentCheck, relay: UpdateRelay.fromLaunch())
         appearanceObserver = store.$appearance.removeDuplicates().sink { NSApp.appearance = $0.native }
@@ -90,18 +97,23 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 self?.store.networkJournal.prune()
+                self?.vps.network.trafficMonitor.prune()
                 self?.store.appActivity.checkpoint()
                 self?.store.refreshLocalRecords()
             }
         store.refreshInBackground()
         wakeObserver = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.store.checkForUpdatesIfDue() }
+            .sink { [weak self] _ in
+                self?.vps.network.trafficMonitor.prune()
+                self?.store.checkForUpdatesIfDue()
+            }
         store.checkForUpdatesIfDue()
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let store = self?.store else { return }
                 store.checkForUpdatesIfDue()
+                self?.vps.network.trafficMonitor.prune()
                 if store.libraryVisible || !store.workspace.recordedApps.isEmpty {
                     store.updateAppInstallations(PersonalApp.installations())
                 }
@@ -325,6 +337,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     func applicationWillTerminate(_ notification: Notification) {
         refreshTimer?.invalidate()
+        vps.network.trafficMonitor.finish()
         wakeObserver?.cancel()
         store.updateChecks.stop()
         store.appActivity.configure([])

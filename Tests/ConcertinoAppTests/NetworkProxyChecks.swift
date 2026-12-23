@@ -1091,9 +1091,8 @@ import Darwin
                    "Forward only validated interface and port numbers to the TUN service")
     }
 
-    private static func trafficStream(_ fd: Int32, path: String) async throws {
-        guard let api = MihomoController.local(configured: path) else { throw AppCheckFailure("Missing test controller") }
-        let server = Task.detached {
+    private static func trafficServer(_ fd: Int32, counters: Bool) -> Task<Bool, Never> {
+        Task.detached {
             func readable(_ socket: Int32) -> Bool {
                 var descriptor = pollfd(fd: socket, events: Int16(POLLIN), revents: 0)
                 return poll(&descriptor, 1, 4000) == 1
@@ -1107,13 +1106,25 @@ import Darwin
             var buffer = [UInt8](repeating: 0, count: 2048)
             guard readable(client), recv(client, &buffer, buffer.count, 0) > 0,
                   buffer.starts(with: "GET /traffic HTTP/".utf8) else { return false }
-            let response = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" +
+            let header = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n"
+            let first = counters ? "{\"up\":13,\"down\":988,\"upTotal\":100,\"downTotal\":2500}\n" :
                 "{\"up\":13,\"down\":988}\n{\"up\":0,\"down\":0}\n"
+            let response = header + first
             guard send(client, response, response.utf8.count, 0) == response.utf8.count else { return false }
+            if counters {
+                try? await Task.sleep(for: .milliseconds(900))
+                let last = "{\"up\":8,\"down\":123,\"upTotal\":170,\"downTotal\":2788}\n"
+                guard send(client, last, last.utf8.count, 0) == last.utf8.count else { return false }
+            }
             // Keep the response open. The reader should disconnect without
             // waiting for another sample, the server EOF or the idle timeout.
             return readable(client) && recv(client, &buffer, buffer.count, 0) == 0
         }
+    }
+
+    private static func trafficStream(_ fd: Int32, path: String) async throws {
+        guard let api = MihomoController.local(configured: path) else { throw AppCheckFailure("Missing test controller") }
+        let server = trafficServer(fd, counters: false)
         let (stream, samples) = AsyncStream.makeStream(of: VPSByteRate.self)
         let task = Task {
             await api.observeTraffic { rate in samples.yield(rate) }
@@ -1127,6 +1138,49 @@ import Darwin
         let disconnected = await server.value
         try expect(rates.count == 2 && rates.first?.download == 988 && rates.first?.upload == 13 &&
                    rates.last == VPSByteRate() && disconnected, "Live menu receives idle readings and cancels the open stream")
+    }
+
+    private static func sharedTraffic(_ fd: Int32, files: MihomoFiles) async throws {
+        guard let api = MihomoController.local(configured: files.socket) else { throw AppCheckFailure("Missing meter") }
+        let monitor = ProxyTrafficMonitor(files: files)
+        var workspace = WorkspacePreferences()
+        var subscription = try profile("Local")
+        subscription.subscription = URL(string: "https://example.org/test-a")
+        let scope = subscription.trafficScope
+        subscription.name = "Renamed"
+        subscription.mode = .global
+        try expect(subscription.trafficScope == scope, "Do not split one subscription on a rename or routing change")
+        subscription.subscription = URL(string: "https://example.org/test-b")
+        try expect(subscription.trafficScope != scope, "Replacing a subscription starts a separate meter")
+
+        let server = trafficServer(fd, counters: true)
+        monitor.configure(workspace: workspace, managed: api, profile: scope)
+        for _ in 0..<200 where monitor.history.live == nil { try await Task.sleep(for: .milliseconds(20)) }
+        try expect(monitor.controller == api && monitor.history.live?.download == 988,
+                   "A background meter needs no visible network page")
+        // Changing the open tab or an unrelated preference must not restart the stream.
+        monitor.configure(workspace: workspace, managed: api, profile: scope)
+        monitor.supplement(.init(upload: 99999, download: 99999, uptime: 0, date: Date()))
+        try expect(monitor.history.totals?.upload == 100, "Do not double count a foreground snapshot")
+        for _ in 0..<200 where monitor.history.live?.upload != 8 { try await Task.sleep(for: .milliseconds(20)) }
+        try expect(monitor.history.samples.count == 2 && monitor.history.days.values.first?.profiles?[scope] == 358,
+                   "Use deltas of both counters and keep the same open stream across tabs")
+        workspace.hideNetwork()
+        monitor.configure(workspace: workspace, managed: api, profile: scope)
+        let stopped = await server.value
+        try expect(stopped && monitor.controller == nil && monitor.history.live == nil,
+                   "Hiding all network surfaces stops the idle meter")
+        monitor.finish()
+
+        let reopened = ProxyTrafficMonitor(files: files)
+        reopened.configure(workspace: WorkspacePreferences(), managed: nil)
+        try expect(reopened.history.samples.count == 2 && reopened.history.days == monitor.history.days &&
+                   reopened.history.live == nil, "A restart restores the trace and daily volumes but no stale live speed")
+        workspace.keepTrafficHistory = false
+        reopened.configure(workspace: workspace, managed: nil)
+        reopened.finish()
+        try expect(reopened.history.days.isEmpty && ProxyTrafficFile(files: files).load() == nil,
+                   "Disabling storage removes per-profile and global totals")
     }
 
     private static func socketRecovery(_ files: MihomoFiles) async throws {
@@ -1145,7 +1199,10 @@ import Darwin
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, length) }
         }
         guard result == 0, listen(fd, 1) == 0 else { close(fd); throw AppCheckFailure("Local test socket") }
-        do { try await trafficStream(fd, path: path) } catch { close(fd); throw error }
+        do {
+            try await trafficStream(fd, path: path)
+            try await sharedTraffic(fd, files: files)
+        } catch { close(fd); throw error }
         let live: Void? = try? MihomoRuntime.clearStaleSocket(path)
         close(fd)
         try expect(live == nil && FileManager.default.fileExists(atPath: path), "Do not remove a live controller")
@@ -1358,6 +1415,32 @@ import Darwin
         try await waitForQuota()
     }
 
+    private static func largeNodePicker(_ files: MihomoFiles, store: AppStore) throws {
+        let names = (1...80).map { "Paris \($0) | AnyTLS" }
+        let nodes = names.map { ["name": $0, "type": "http", "server": "example.org", "port": 8120] as [String: Any] }
+        var item = try profile("Travel", changes: [
+            "proxies": nodes, "proxy-groups": [["name": "Routes", "type": "select", "proxies": names]],
+            "rules": ["MATCH,Routes"]
+        ])
+        item.selected = ["Routes": names[66]]
+        var lib = ProxyLibrary()
+        lib.update(item)
+        try files.save(lib)
+        let proxy = NetworkProxy(files: files, script: files.root, advisor: RouteAdvisor()) { _ in }
+        guard let group = proxy.selector(named: "Routes") else { throw AppCheckFailure("Missing 80-node selector") }
+        let list = ProxyNodeList(profile: item, group: group, measured: [])
+        try expect(list.searchable && list.matching("") == names && list.matching("  PaRIS 67 ") == [names[66]] &&
+                   list.matching("absent").isEmpty && proxy.choice(group) == names[66],
+                   "Filter a long subscription without dropping the selection or reordering the nodes")
+        for language in AppLanguage.allCases {
+            let picker = ProxyNodes(proxy: proxy, profile: item, picked: .constant(""), presented: .constant(true))
+                .environmentObject(store).environment(\.appLanguage, language)
+            let size = NSHostingView(rootView: picker).fittingSize
+            try expect(size.width == 360 && (350...415).contains(size.height),
+                       "Keep 80 nodes in a scrollable picker with a fixed header in \(language): \(size)")
+        }
+    }
+
     private static func menu(_ files: MihomoFiles) async throws {
         let sample = MihomoController.trafficRate(#"{"up":1220,"down":3524000,"upTotal":8100,"downTotal":9402000}"#)
         try expect(sample?.download == 3_524_000 && sample?.upload == 1_220 &&
@@ -1448,7 +1531,7 @@ import Darwin
         try expect(options.items.filter { $0.representedObject is String }.map(\.title) == raw,
                    "Preserve user names and punctuation in every dropdown option")
         let panel = try UsageChecks.panel(menu, popup)
-        try expect(card.rootView.presentation?.isOpen == true, "Only the presented menu can read live traffic")
+        try expect(card.rootView.presentation?.isOpen == true, "Subscribe the open menu to live traffic")
         guard let content = panel.contentView as? UsageMenuContent else { throw AppCheckFailure("Missing menu rows") }
         let rows = content.rows.map(\.frame)
         let separated = zip(rows, rows.dropFirst()).allSatisfy { $0.maxY <= $1.minY }
@@ -1470,6 +1553,7 @@ import Darwin
             .traditionalChinese: "直連", .japanese: "直接"]
         let latency: [AppLanguage: String] = [.english: "Test all nodes", .simplifiedChinese: "批量测延迟",
             .traditionalChinese: "批次測延遲", .japanese: "遅延を一括測定"]
+        try largeNodePicker(MihomoFiles(root: files.root.appendingPathComponent("long-list")), store: store)
         for language in AppLanguage.allCases {
             try expect(language.text("Test all nodes") == latency[language] &&
                        language.proxyLabel("DIRECT") == direct[language] && language.proxyLabel("Direct 01") == "Direct 01",
@@ -1478,9 +1562,15 @@ import Darwin
                 let dashboard = ProxyDashboard(proxy: proxy, status: nil, availableWidth: width)
                     .environmentObject(store).environment(\.appLanguage, language).frame(width: width)
                 let size = NSHostingView(rootView: dashboard).fittingSize
-                try expect(size.width == width && size.height > 180 && size.height < 500,
-                           "Keep the proxy controls and two nodes compact at width \(width) in \(language)")
+                let height: ClosedRange<CGFloat> = width >= DesignTokens.twoColumnBreakpoint ? 138...174 : 278...352
+                try expect(size.width == width && height.contains(size.height),
+                           "Fit both proxy cards at width \(width) in \(language): \(size)")
             }
+            let picker = ProxyNodes(proxy: proxy, profile: first, picked: .constant("Routes"), presented: .constant(true))
+                .environmentObject(store).environment(\.appLanguage, language)
+            let pickerSize = NSHostingView(rootView: picker).fittingSize
+            try expect(pickerSize.width == 360 && (120...166).contains(pickerSize.height),
+                       "Keep two nodes compact without a search row in \(language): \(pickerSize)")
             let screens: [MenuNetworkCard.Screen] = [.controls, .confirm(.system), .confirm(.tun), .confirm(.off)]
             for screen in screens {
                 let body = MenuNetworkCard(proxy: proxy, lang: language, command: { _ in }, screen: screen)

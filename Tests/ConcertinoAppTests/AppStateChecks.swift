@@ -54,7 +54,7 @@ func expect(_ condition: Bool, _ message: String) throws {
             try VPSTrafficChecks.outletOrder()
             print("Passed: stable VPS branch ordering with fresh traffic")
             try VPSTrafficChecks.proxyTrafficHistory()
-            print("Passed: one-minute controller traffic, hover, idle, resets and missing samples")
+            print("Passed: five-minute traffic, seven-day totals, storage, idle, resets and missing samples")
             try await VPSTrafficChecks.missedSamples()
             print("Passed: missing or stalled VPS samples stop motion and reset both baselines")
             try await VPSTrafficChecks.changedAlias()
@@ -106,7 +106,7 @@ final class AppStateTests: XCTestCase {
     @MainActor func testVPSPreferencesRecovery() throws { try VPSPreferencesChecks.recoverDamagedRecords() }
     @MainActor func testScopedVPSHistory() async throws { try await VPSPreferencesChecks.scopedHistory() }
     func testOutletOrder() throws { try VPSTrafficChecks.outletOrder() }
-    func testProxyTrafficHistory() throws { try VPSTrafficChecks.proxyTrafficHistory() }
+    @MainActor func testProxyTrafficHistory() throws { try VPSTrafficChecks.proxyTrafficHistory() }
     @MainActor func testMissingTrafficSamples() async throws { try await VPSTrafficChecks.missedSamples() }
     @MainActor func testChangedAlias() async throws { try await VPSTrafficChecks.changedAlias() }
     @MainActor func testIPExitFreshness() async throws { try await IPMeasurementChecks.exitFreshness() }

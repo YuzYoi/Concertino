@@ -40,6 +40,7 @@ import ConcertinoCore
     private(set) var api: MihomoController?
     private(set) var liveGroups: [MihomoController.Group] = []
     let measurements = NodeMeasurements()
+    let trafficMonitor: ProxyTrafficMonitor
     var delays: [String: MihomoController.Delay] { measurements.results }
     var pendingTests: Set<String> { measurements.pending }
     var testCount: Int { measurements.count }
@@ -105,6 +106,7 @@ import ConcertinoCore
          access: Access = Access(), changed: @escaping (Bool) -> Void) {
         self.access = access
         self.files = files
+        trafficMonitor = ProxyTrafficMonitor(files: files)
         engine = MihomoRuntime(files: files)
         self.script = script
         self.advisor = advisor
@@ -230,6 +232,7 @@ import ConcertinoCore
 
     private func publish() async {
         api = await engine.controller
+        trafficMonitor.updateController(api, profile: current?.trafficScope)
         managedPort = await engine.managedPort
         running = api != nil
         liveGroups = (try? await api?.groups()) ?? []
@@ -303,6 +306,7 @@ import ConcertinoCore
             try files.save(value)
             if changedNodes { interruptDiagnostics() }
             library = value
+            if changedFeed { trafficMonitor.updateController(api, profile: current?.trafficScope) }
         }
         // Keep measured delays when merely starting, stopping or selecting
         // a route. Never attach a previous subscription's delays to new nodes.

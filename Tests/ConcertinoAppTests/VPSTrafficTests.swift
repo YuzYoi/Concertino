@@ -5,50 +5,130 @@ import Foundation
 #endif
 
 enum VPSTrafficChecks {
-    static func proxyTrafficHistory() throws {
+    @MainActor static func proxyTrafficHistory() throws {
         var history = ProxyTrafficHistory()
-        func observe(_ time: Double, up: Any, down: Any, afterSleep: Double = 0) throws {
+        history.select("managed", profile: "first")
+        for suffix in [#""upTotal":"?", "downTotal":20"#, #""upTotal":-1, "downTotal":20"#, #""downTotal":0"#] {
+            let partial = MihomoController.trafficReading("{\"up\":4,\"down\":2," + suffix + "}")
+            try expect(partial?.rate.upload == 4 && partial?.totals == nil,
+                       "Live rates survive missing or invalid counters without inventing totals")
+        }
+        let base = Calendar.current.startOfDay(for: Date()).addingTimeInterval(3_600)
+        func observe(_ t: Double, _ up: UInt64, _ down: UInt64, sleep: Double = 0) throws {
+            let line = "{\"up\":12,\"down\":45,\"upTotal\":\(up),\"downTotal\":\(down)}"
+            guard let row = MihomoController.trafficReading(line, date: base.addingTimeInterval(t + sleep), uptime: t)
+            else { throw AppCheckFailure("Valid local speed stream") }
+            history.record(row)
+        }
+        try observe(0, 300, 5100)
+        try expect(history.live?.download == 45 && history.days.isEmpty && history.totals?.upload == 300 &&
+                   history.nearest(to: 0)?.download == 45 && history.nearest(to: 1)?.download == 45,
+                   "Fill the first measured interval without booking earlier traffic")
+        try observe(1, 320, 6100)
+        try observe(2, 350, 6200)
+        try expect(history.days.values.first?.download == 1100 && history.days.values.first?.upload == 50 &&
+                   history.days.values.first?.profiles?["first"] == 1150,
+                   "Daily bytes come from exact counter differences, not plotted rates")
+        history.select("managed", profile: "next")
+        try observe(3, 1, 1)
+        try observe(4, 2, 4)
+        try expect(history.days.values.first?.bytes == 1154 &&
+                   history.days.values.first?.profiles == ["first": 1150, "next": 4],
+                   "A switch must not transfer earlier traffic to another subscription")
+        try observe(5, 4, 8, sleep: 30)
+        try expect(history.nearest(to: 0.5) == nil && history.samples.count == 6,
+                   "A sleeping Mac leaves a gap while earlier measurements remain available")
+        history.disconnect()
+        try expect(history.live == nil && history.totals == nil && history.samples.count == 6,
+                   "Keep recorded samples but never show stale readings as live")
+        let before = history.days
+        try observe(38, 9000, 32000)
+        try expect(history.days == before, "Do not charge downtime to a reconnect")
+        for i in 39...1_000 { try observe(Double(i), UInt64(i + 9000), UInt64(i + 32000)) }
+        try expect(history.samples.count == 300 && history.bounds?.lowerBound == base.addingTimeInterval(700) &&
+                   history.nearest(to: 0.5)?.date == base.addingTimeInterval(850) && history.ceiling >= 45,
+                   "Keep five minutes, use the actual time scale and bound memory")
+        let files = MihomoFiles(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: files.root) }
+        let file = ProxyTrafficFile(files: files)
+        file.save(history.archive)
+        guard let saved = file.load() else { throw AppCheckFailure("Failed to restore saved speeds") }
+        var restored = ProxyTrafficHistory(restoring: saved, now: base.addingTimeInterval(1_001))
+        try expect(restored.samples.count == 299 && restored.days == history.days && restored.live == nil &&
+                   restored.totals == nil, "Never treat persisted bytes as a live baseline")
+        let attrs = try FileManager.default.attributesOfItem(atPath: file.url.path)
+        try expect((attrs[.posixPermissions] as? NSNumber)?.intValue == 0o600 &&
+                   (attrs[.size] as? NSNumber)?.intValue ?? Int.max < 64 * 1024, "Small private traffic archive")
+        restored.select("other")
+        try expect(restored.samples.isEmpty && restored.days == history.days,
+                   "Do not mix controller curves, preserve the Mac-wide seven-day measurement")
+        history.select("managed", profile: "first")
+        let sums = history.days.values.first?.profiles
+        try observe(1002, 800000, 900000)
+        try expect(history.days.values.first?.profiles == sums, "Ignore bytes from the prior profile even on a shared socket")
+        try observe(1003, 1, 3)
+        try observe(1004, 2, 5)
+        try expect(history.days.values.first?.profiles?["first"] == 1153, "Recover after a counter reset")
+        history.select("custom")
+        try observe(1005, 10, 10)
+        try observe(1006, 12, 15)
+        try expect(history.days.values.first?.profiles?["first"] == 1153,
+                   "A custom controller cannot add to any managed subscription")
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let start = calendar.date(from: DateComponents(year: 2026, month: 3, day: 4, hour: 10))!
+        history = ProxyTrafficHistory()
+        history.select("managed", profile: "dst")
+        for offset in 0..<10 {
+            let day = calendar.date(byAdding: .day, value: offset, to: start)!
+            for t in [0, 1] {
+                let i = 100 + offset * 2 + t
+                let row = MihomoController.trafficReading("{\"up\":0,\"down\":0,\"upTotal\":\(i),\"downTotal\":\(i)}",
+                                                          date: day.addingTimeInterval(Double(t)), uptime: Double(i))!
+                history.record(row, calendar: calendar)
+            }
+            history.disconnect()
+        }
+        let now = calendar.date(byAdding: .day, value: 9, to: start)!.addingTimeInterval(2)
+        try expect(history.days.keys.sorted() == TokenActivity.lastSevenDays(through: now, calendar: calendar) &&
+                   history.days.values.allSatisfy { $0.upload == 1 && $0.download == 1 && $0.profiles?["dst"] == 2 },
+                   "Use seven local days even across a daylight-saving transition")
+        history.prune(at: now.addingTimeInterval(301), calendar: calendar)
+        try expect(history.samples.isEmpty && history.days.count == 7, "Trace expiry is independent of daily totals")
+        history.prune(at: now.addingTimeInterval(8 * 86_400), calendar: calendar)
+        try expect(history.archive.isEmpty, "Clean up idle history without requiring new traffic")
+        let monitor = ProxyTrafficMonitor(files: files)
+        var workspace = WorkspacePreferences()
+        workspace.keepTrafficHistory = false
+        monitor.configure(workspace: workspace, managed: nil)
+        monitor.finish()
+        try expect(!FileManager.default.fileExists(atPath: file.url.path) && !monitor.saving,
+                   "Disabling storage clears the private archive, including pending writes")
+        try files.write(Data("broken".utf8), to: file.url)
+        try expect(file.load() == nil, "Malformed traffic files are ignored")
+        var legacy = ProxyTrafficHistory()
+        func snapshot(_ t: Double, up: Any, down: Any, sleep: Double = 0) throws {
             let data = try JSONSerialization.data(withJSONObject: [
                 "connections": NSNull(), "uploadTotal": up, "downloadTotal": down
             ])
-            guard let snapshot = VPSApplicationSnapshot(data: data, sockets: nil, time: time,
-                    sampledAt: Date(timeIntervalSince1970: time + afterSleep)) else {
-                throw AppCheckFailure("An invalid traffic counter broke the connection list")
-            }
-            history.record(snapshot.totals)
+            let snapshot = VPSApplicationSnapshot(data: data, sockets: nil, time: t, sampledAt: base.addingTimeInterval(t + sleep))
+            guard let snapshot else { throw AppCheckFailure("An invalid traffic counter broke the connection list") }
+            if let totals = snapshot.totals { legacy.recordSnapshot(totals) }
+            else { legacy.disconnect() }
         }
-        try observe(0, up: 300, down: 100)
-        try expect(history.totals?.upload == 300 && history.totals?.download == 100 && history.samples.isEmpty,
-                   "Show both totals immediately, even before the first rate")
-        try observe(2.5, up: 325, down: 5100)
-        try expect(history.samples.last?.rate.upload == 10 && history.samples.last?.rate.download == 2_000 &&
-                   history.nearest(to: 0.9) == nil && history.nearest(to: 1)?.rate.download == 2_000,
-                   "Use elapsed time and full totals even when every connection has already closed")
-        try observe(4.5, up: 0, down: 5300)
-        try expect(history.totals?.upload == 0 && history.totals?.download == 5300 && history.samples.isEmpty,
-                   "Respect controller resets without inventing a rate or carrying over old totals")
-        try observe(6.5, up: 0, down: 5300)
-        try expect(history.samples.last?.rate == VPSByteRate() && history.ceiling > 0, "Represent idle traffic as zero")
-        try observe(8.5, up: 200, down: 6000, afterSleep: 30)
-        try expect(history.samples.isEmpty, "A sleeping Mac must not produce a phantom transfer")
-        try observe(10.5, up: 400, down: 6500, afterSleep: 30)
-        try observe(25, up: 500, down: 7000, afterSleep: 30)
-        try expect(history.samples.isEmpty, "Do not join across a missed polling interval")
+        try snapshot(0, up: 300, down: 100)
+        try snapshot(2.5, up: 325, down: 5100)
+        try expect(legacy.live?.upload == 10 && legacy.live?.download == 2_000, "Fallback for counter-only clients")
+        try snapshot(4.5, up: 0, down: 5300)
+        try expect(legacy.live == nil && legacy.totals?.download == 5300, "A reset must not produce a rate")
+        try snapshot(6.5, up: 0, down: 5300)
+        try expect(legacy.live == VPSByteRate() && legacy.ceiling > 0, "Represent idle traffic as zero")
+        try snapshot(8.5, up: 200, down: 6000, sleep: 30)
+        try expect(legacy.live == nil, "Do not infer a rate across sleep")
         for value in [NSNull() as Any, -1, "unknown"] {
-            try observe(27, up: value, down: 7020)
-            try expect(history.totals == nil, "Missing or invalid totals should hide the graph only")
+            try snapshot(27, up: value, down: 7020)
+            try expect(legacy.totals == nil, "Missing counters hide stale totals")
         }
-        for t in stride(from: 100, through: 1_000, by: 2) {
-            try observe(Double(t), up: t * 1500, down: t * 72)
-        }
-        try expect(history.samples.count == 31 && history.nearest(to: 0)?.uptime == 940 &&
-                   history.nearest(to: 0.51)?.uptime == 970 && history.nearest(to: 1)?.uptime == 1_000 &&
-                   history.ceiling >= 1500, "Keep a bounded minute and use one scale for both directions")
-        history.record(nil)
-        try expect(history.totals == nil && history.samples.isEmpty, "Remove stale totals when the source disconnects")
-        try observe(1_002, up: 8_000_000, down: 9_000_000)
-        try expect(history.samples.isEmpty && history.totals?.upload == 8_000_000 && history.totals?.download == 9_000_000,
-                   "Use the full controller counters after reconnecting, independent of the one-minute sample window")
     }
 
     static func outletOrder() throws {

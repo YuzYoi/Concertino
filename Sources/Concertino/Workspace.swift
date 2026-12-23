@@ -89,6 +89,7 @@ struct WorkspacePreferences: Equatable, Codable {
     var disabledAgents: Set<Agent> = []
     var recordedApps: Set<PersonalApp> = []
     var vpn = VPNPreferences()
+    var keepTrafficHistory = true
 
     var enabledAgents: Set<Agent> { Set(Agent.allCases).subtracting(disabledAgents) }
 
@@ -121,6 +122,9 @@ struct WorkspacePreferences: Equatable, Codable {
         let apps = (try? fields.decode([String].self, forKey: .recordedApps)) ?? []
         recordedApps = Set(apps.compactMap(PersonalApp.init(rawValue:)))
         vpn = (try? fields.decode(VPNPreferences.self, forKey: .vpn)) ?? VPNPreferences(source: .system)
+        if fields.contains(.keepTrafficHistory) {
+            keepTrafficHistory = (try? fields.decode(Bool.self, forKey: .keepTrafficHistory)) ?? false
+        }
     }
 
     static func load(from defaults: UserDefaults) -> Self {

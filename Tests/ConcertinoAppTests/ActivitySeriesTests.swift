@@ -65,6 +65,16 @@ enum ActivitySeriesChecks {
             try expect(horizontal.minX == vertical.minY && horizontal.width == vertical.height
                        && abs(layout.pitch * CGFloat(layout.weeks) - layout.gap - width) < 0.01,
                        "Heatmap rows and columns should have identical spacing")
+            for week in [0, layout.weeks / 2, layout.weeks - 1] {
+                let notes = [0, 1, 3, 4].map { layout.noteCenter(week: week, count: $0, peak: 4) }
+                try expect(notes[0].y == layout.height - layout.staffInset &&
+                           abs(notes[3].y - layout.staffInset) < 0.001 &&
+                           zip(notes, notes.dropFirst()).allSatisfy { $0.y > $1.y } &&
+                           notes.allSatisfy { layout.index(at: $0, mode: .weekly, count: layout.weeks) == week },
+                           "Weekly noteheads must reflect the exact amount and select the same week at every width")
+                try expect(layout.noteCenter(week: week, count: 0, peak: 0) == notes[0],
+                           "An idle week stays on the bottom line without dividing by zero")
+            }
             for mode in ActivityMode.allCases {
                 let count = ActivitySeries(visible, mode: mode).samples.count
                 for i in 0..<count {

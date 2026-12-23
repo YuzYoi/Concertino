@@ -153,8 +153,8 @@ struct SessionListView: View {
     private func listHeader(_ list: AppStore.SessionList, compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: Self.headerSpacing) {
             VStack(alignment: .leading, spacing: 4) {
-                if compact {
-                    HStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    if compact {
                         OpticalIcon(
                             source: .symbol(project == nil ? "bubble.left.and.bubble.right" : "folder"),
                             symbolSize: 15.5, weight: .medium, boxSize: 20
@@ -162,12 +162,15 @@ struct SessionListView: View {
                         Text(verbatim: project?.name ?? lang.text("Standalone"))
                             .font(.system(size: 18, weight: .medium)).lineLimit(1)
                         Spacer(minLength: 0)
+                    } else {
+                        DetailPageTitle(
+                            title: project?.name ?? lang.text("Standalone"),
+                            symbol: project == nil ? "bubble.left.and.bubble.right" : "folder"
+                        ).frame(maxWidth: .infinity, alignment: .leading)
                     }
-                } else {
-                    DetailPageTitle(
-                        title: project?.name ?? lang.text("Standalone"),
-                        symbol: project == nil ? "bubble.left.and.bubble.right" : "folder"
-                    ).frame(maxWidth: .infinity, alignment: .leading)
+                    if let project, !project.path.isEmpty {
+                        GitHistoryButton(paths: [project.path], labeled: true)
+                    }
                 }
                 if let project, !project.path.isEmpty {
                     Text(displayPath(project.path))

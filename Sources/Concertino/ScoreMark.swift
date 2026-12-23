@@ -70,6 +70,29 @@ struct ScoreMark {
 
     func outline(for note: Note) -> CGPath { outlines[note.rawValue] }
 
+    /// A separate 18 pt activity mark. Rotate around each notehead so the
+    /// two front notes lean apart while a quieter third voice sits behind.
+    struct ActivityMark {
+        let foreground, background: CGPath
+        let opacity: CGFloat = 0.32
+    }
+
+    static let activity: ActivityMark = {
+        let front = CGMutablePath()
+        let back = CGMutablePath()
+        func add(_ note: Note, to path: CGMutablePath, x: CGFloat, y: CGFloat, tilt: CGFloat, size: CGFloat) {
+            let position = CGAffineTransform(translationX: x, y: y)
+                .rotated(by: tilt * .pi / 180)
+                .scaledBy(x: size / 100, y: size / 100)
+                .translatedBy(x: -noteheadCenter.x, y: -noteheadCenter.y)
+            path.addPath(shared.outline(for: note), transform: position)
+        }
+        add(.eighth, to: back, x: 8.78, y: 8.26, tilt: -4, size: 8.16)
+        add(.sixteenth, to: front, x: 3.99, y: 14.81, tilt: -11, size: 11.5)
+        add(.quarter, to: front, x: 11.78, y: 12.36, tilt: 9, size: 10.5)
+        return ActivityMark(foreground: front, background: back)
+    }()
+
     private struct Voice {
         let angle, scale, depth, opacity: CGFloat
         let path: CGPath

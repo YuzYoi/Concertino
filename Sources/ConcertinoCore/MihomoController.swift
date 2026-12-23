@@ -9,19 +9,49 @@ public struct MihomoController: RouteController, Equatable {
 
     public var isCurrent: Bool { Identity(path) == socket }
 
-    static func trafficRate(_ line: String) -> VPSByteRate? {
-        struct Sample: Decodable { let up, down: UInt64 }
+    public struct TrafficReading: Sendable {
+        public let rate: VPSByteRate
+        public let totals: VPSApplicationSnapshot.Totals?
+    }
+
+    static func trafficReading(_ line: String, date: Date = Date(),
+                               uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> TrafficReading? {
+        struct Sample: Decodable {
+            let up, down: UInt64
+            let upTotal, downTotal: UInt64?
+
+            // Some compatible controllers only implement rates. A malformed
+            // optional counter must not break the live menu or invent bytes.
+            private enum Key: CodingKey { case up, down, upTotal, downTotal }
+            init(from decoder: Decoder) throws {
+                let values = try decoder.container(keyedBy: Key.self)
+                up = try values.decode(UInt64.self, forKey: .up)
+                down = try values.decode(UInt64.self, forKey: .down)
+                upTotal = try? values.decode(UInt64.self, forKey: .upTotal)
+                downTotal = try? values.decode(UInt64.self, forKey: .downTotal)
+            }
+        }
         guard line.utf8.count <= 1024,
               let sample = try? JSONDecoder().decode(Sample.self, from: Data(line.utf8)) else { return nil }
         var rate = VPSByteRate()
         rate.download = Double(sample.down)
         rate.upload = Double(sample.up)
-        return rate
+        var totals: VPSApplicationSnapshot.Totals?
+        if let upload = sample.upTotal, let download = sample.downTotal {
+            totals = .init(upload: upload, download: download, uptime: uptime, date: date)
+        }
+        return TrafficReading(rate: rate, totals: totals)
     }
 
-    /// One read-only stream for the lifetime of the open menu. Unlike a
-    /// connections snapshot this contains no site, IP or application names.
+    static func trafficRate(_ line: String) -> VPSByteRate? { trafficReading(line)?.rate }
+
     public func observeTraffic(_ receive: @Sendable (VPSByteRate) async -> Void) async {
+        await observeTrafficReadings { await receive($0.rate) }
+    }
+
+    /// A local read-only stream. Unlike /connections this contains no site,
+    /// IP or application names and doesn't require polling the process list.
+    public func observeTrafficReadings(_ receive: @Sendable (TrafficReading) async -> Void) async {
         guard !Task.isCancelled, isCurrent else { return }
         let process = Process()
         let pipe = Pipe()
@@ -40,8 +70,8 @@ public struct MihomoController: RouteController, Equatable {
             }
             do {
                 for try await line in pipe.fileHandleForReading.bytes.lines {
-                    guard !Task.isCancelled, isCurrent, let rate = Self.trafficRate(line) else { break }
-                    await receive(rate)
+                    guard !Task.isCancelled, isCurrent, let reading = Self.trafficReading(line) else { break }
+                    await receive(reading)
                 }
             } catch { return }
         } onCancel: {

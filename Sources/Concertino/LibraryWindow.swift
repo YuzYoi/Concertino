@@ -1002,7 +1002,6 @@ struct LibraryView: View {
             }
         }
         .animation(reduceMotion ? nil : AppMotion.page, value: store.productPage != nil)
-        .onChange(of: store.workspace.vpn, initial: true) { _, value in vps.vpn = value }
         .task(id: store.libraryVisible && store.canCollaborate ? store.library.projects.map(\.path) : []) {
             guard store.libraryVisible, store.canCollaborate, !store.library.projects.isEmpty else { return }
             var first = true

@@ -1060,6 +1060,15 @@ enum UsageChecks {
     }
 
     @MainActor static func activityColors() throws {
+        for language in AppLanguage.allCases {
+            for mode in ActivityMode.allCases {
+                func label(_ active: Bool) -> NSSize {
+                    let button = ChartModeButton(title: language.text(mode.title), selected: active, action: {})
+                    return NSHostingView(rootView: button.fixedSize()).fittingSize
+                }
+                try expect(label(true) == label(false), "Switching chart modes must not nudge neighboring labels")
+            }
+        }
         var environment = EnvironmentValues()
         environment.colorScheme = .dark
         try expect(Color.black.chartTint(in: environment).resolve(in: environment).chartLuminance >= 0.299 &&

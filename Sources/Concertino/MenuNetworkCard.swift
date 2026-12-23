@@ -148,14 +148,24 @@ struct MenuProxyAccess: Equatable {
     }
 }
 
-struct MenuAccessControl: View {
-    let status: MenuProxyAccess
+/// The dashboard and status menu share the same choices, including
+/// simultaneous system proxy + TUN and the pending restore state.
+struct ProxyAccessControl: View {
+    let proxy: NetworkProxy
     let lang: AppLanguage
-    let choose: (MenuProxyAccess.Action) -> Void
+    var command: ((NetworkCommand) -> Void)?
+    let confirm: (NetworkAccess) -> Void
 
     var body: some View {
+        let status = MenuProxyAccess.current(proxy)
+        let profileID = proxy.library.currentID
         let label = status.summary
-        NetworkPullDown(trailing: true, labelInset: 8, menu: { status.menu(in: lang, choose: choose) }) {
+        NetworkPullDown(trailing: true, labelInset: 8, menu: {
+            status.menu(in: lang) { action in
+                guard !proxy.locked, status == .current(proxy), profileID == proxy.library.currentID else { return }
+                choose(action)
+            }
+        }) {
             HStack(spacing: 5) {
                 Image(systemName: label.symbol)
                     .font(.system(size: 11, weight: .medium)).frame(width: 13)
@@ -169,9 +179,43 @@ struct MenuAccessControl: View {
             }
             .frame(minHeight: 22)
         }
+        .disabled(proxy.locked)
         .accessibilityLabel(lang.text("Proxy"))
         .accessibilityValue(lang.text(label.title))
         .help(lang.text("Choose system proxy, TUN or both."))
+    }
+
+    private func choose(_ action: MenuProxyAccess.Action) {
+        // The status panel must close before showing macOS permission dialogs.
+        switch action {
+        case .enableSystem:
+            if !proxy.quickSystemSwitch { confirm(.system) }
+            else if let command { command(.access(.system)) }
+            else { proxy.system(true) }
+        case .restoreSystem:
+            if let command { command(.restore) }
+            else { proxy.system(false) }
+        case .enableTUN:
+            if TunnelService.state() == .absent { confirm(.tun) }
+            else if let command { command(.enableTUN) }
+            else { TunnelRecovery.enable(proxy, in: lang) }
+        case .disableTUN: proxy.tunnel(false)
+        case .confirmOff: confirm(.off)
+        }
+    }
+}
+
+struct ProxyModeControl: View {
+    let proxy: NetworkProxy
+    let profile: ProxyProfile
+    let lang: AppLanguage
+
+    var body: some View {
+        SettingsModePicker(selection: Binding(get: { profile.mode }, set: {
+            if $0 != profile.mode { proxy.change(mode: $0, profileID: profile.id) }
+        }), modes: ProxyMode.allCases, label: lang.text("Routing mode"), symbol: nil) { lang.text($0.title) }
+            .disabled(proxy.locked)
+            .help(lang.text("Choose how Mihomo routes the traffic it receives."))
     }
 }
 
@@ -179,18 +223,21 @@ struct MenuAccessControl: View {
 /// profile and controls don't need to be rebuilt for every sample.
 private struct MenuTrafficRow: View {
     let controller: MihomoController?
+    let monitor: ProxyTrafficMonitor
     @ViewState private var rate: VPSByteRate?
 
     var body: some View {
+        let shared = controller != nil && controller == monitor.controller
+        let value = shared ? monitor.history.live : rate
         HStack(spacing: 6) {
-            TransferSpeed(direction: .download, value: rate?.download)
+            TransferSpeed(direction: .download, value: value?.download)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            TransferSpeed(direction: .upload, value: rate?.upload)
+            TransferSpeed(direction: .upload, value: value?.upload)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .task(id: controller) {
+        .task(id: shared ? nil : controller) {
             rate = nil
-            guard let controller else { return }
+            guard !shared, let controller else { return }
             while !Task.isCancelled && controller.isCurrent {
                 await controller.observeTraffic { reading in
                     await MainActor.run {
@@ -285,14 +332,14 @@ struct MenuNetworkCard: View {
         HStack(spacing: 0) {
             title
             Spacer(minLength: 6)
-            accessControl
+            ProxyAccessControl(proxy: proxy, lang: lang, command: command) { show(.confirm($0)) }
         }.frame(height: MenuQuotaGroup.headerHeight)
 
         VStack(spacing: 0) {
             profileField(profile)
             HStack(spacing: 0) {
                 label("Mode")
-                modes(profile)
+                ProxyModeControl(proxy: proxy, profile: profile, lang: lang).controlSize(.mini)
             }.frame(height: MenuQuotaGroup.rowHeight).disabled(proxy.locked)
 
             HStack(spacing: 0) {
@@ -328,7 +375,7 @@ struct MenuNetworkCard: View {
             if let api = proxy.api {
                 HStack(spacing: 0) {
                     label("Speed")
-                    MenuTrafficRow(controller: presentation?.isOpen == true ? api : nil)
+                    MenuTrafficRow(controller: presentation?.isOpen == true ? api : nil, monitor: proxy.trafficMonitor)
                         .id(profile.id)
                 }
                 .frame(height: MenuQuotaGroup.rowHeight)
@@ -378,37 +425,9 @@ struct MenuNetworkCard: View {
         .current(proxy)
     }
 
-    private var accessControl: some View {
-        let status = access
-        let profileID = proxy.library.currentID
-        return MenuAccessControl(status: status, lang: lang) { action in
-            guard !proxy.locked, status == access, profileID == proxy.library.currentID else { return }
-            switch action {
-            case .enableSystem:
-                if proxy.quickSystemSwitch { command(.access(.system)) }
-                else { show(.confirm(.system)) }
-            case .restoreSystem: command(.restore)
-            case .enableTUN:
-                if TunnelService.state() == .absent { show(.confirm(.tun)) }
-                else { command(.enableTUN) }
-            case .disableTUN: proxy.tunnel(false)
-            case .confirmOff: show(.confirm(.off))
-            }
-        }
-        .disabled(proxy.locked)
-    }
-
     private func label(_ key: String) -> some View {
         Text(lang.text(key)).foregroundStyle(.secondary)
             .frame(width: labelWidth, alignment: .leading)
-    }
-
-    private func modes(_ profile: ProxyProfile) -> some View {
-        SettingsModePicker(selection: Binding(get: { profile.mode }, set: {
-            if $0 != profile.mode { proxy.change(mode: $0, profileID: profile.id) }
-        }), modes: ProxyMode.allCases, label: lang.text("Routing mode"), symbol: nil) { lang.text($0.title) }
-            .controlSize(.mini)
-            .help(lang.text("Choose how Mihomo routes the traffic it receives."))
     }
 
     private func icon(_ symbol: String, _ key: String, action: @escaping () -> Void) -> some View {

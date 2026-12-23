@@ -18,7 +18,6 @@ struct NetworkVPNView: View {
     @ViewState private var connectionCount: Int?
     @ViewState private var connections: [MihomoConnection]?
     @ViewState private var sampledAt = Date()
-    @ViewState private var traffic = ProxyTrafficHistory()
 
     private var showsTraffic: Bool {
         preferences.showsAppTraffic(hasProfile: proxy.current != nil, managed: store.managed)
@@ -73,15 +72,8 @@ struct NetworkVPNView: View {
                 ProxyDashboard(proxy: proxy, status: status, availableWidth: availableWidth)
                 if showsTraffic || showsSystemVPN {
                     SectionCard(padding: 13) {
-                        HStack(spacing: 8) {
-                            CardIcon(kind: .rhythm, color: AppPalette.ocean)
-                            Text(lang.text("Network diagnostics")).font(AppTypography.sectionTitle)
-                                .accessibilityAddTraits(.isHeader)
-                            Spacer(minLength: 0)
-                            if advisor.automatic {
-                                SummaryLabel(text: lang.text("Automatic"), dot: AppPalette.emerald)
-                            }
-                        }.frame(minHeight: 22).padding(.bottom, 12)
+                        ProxyTrafficPanel(monitor: proxy.trafficMonitor, showsTraffic: showsTraffic, automatic: advisor.automatic)
+                            .padding(.bottom, 10)
                         diagnostics
                     }
                 }
@@ -97,10 +89,7 @@ struct NetworkVPNView: View {
             // A frozen sample must never carry over to a different route.
             connections = nil
             paused = false
-            traffic = ProxyTrafficHistory()
         }
-        .onChange(of: preferences) { _, _ in traffic = ProxyTrafficHistory() }
-        .onChange(of: store.managed) { _, _ in traffic = ProxyTrafficHistory() }
         .task(id: Poll(visible: visible, preferences: preferences, revision: proxy.revision,
                        managed: store.managed, showsTraffic: showsTraffic, details: showingConnections,
                        paused: paused && showingConnections)) {
@@ -113,10 +102,7 @@ struct NetworkVPNView: View {
                 routes = nil
             }
             checking = true
-            guard visible else {
-                traffic = ProxyTrafficHistory()
-                return
-            }
+            guard visible else { return }
             var last: VPSApplicationSnapshot?
             var profile: VPSRouteProfileRevision?
             if preferences.source == .mihomo {
@@ -141,7 +127,7 @@ struct NetworkVPNView: View {
                                                                managed: store.managed, includeDetails: details)
                     guard !Task.isCancelled else { return }
                     connectionCount = sample?.count
-                    traffic.record(sample?.totals)
+                    proxy.trafficMonitor.supplement(sample?.totals)
                     if details {
                         sampledAt = Date()
                         connections = sample?.details
@@ -158,9 +144,6 @@ struct NetworkVPNView: View {
     @ViewBuilder private var diagnostics: some View {
         if showsTraffic {
             VStack(alignment: .leading, spacing: 10) {
-                if traffic.totals != nil {
-                    ProxyTrafficChart(history: traffic)
-                }
                 HStack {
                     Text(lang.text("App traffic")).font(AppTypography.sectionTitle)
                     Spacer(minLength: 6)

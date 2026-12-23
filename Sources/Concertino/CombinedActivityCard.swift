@@ -185,7 +185,7 @@ struct CombinedActivityCard: View {
             }
             .fixedSize()
         }
-        .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 11))
+        .buttonStyle(InlineActionStyle(appearance: .plain, inset: 11, minimumHeight: 30))
         .help(lang.text("API estimate by model") + coverage)
         .accessibilityLabel(lang.text("30-day API equivalent"))
         .accessibilityValue(CombinedUsage.approximateUSD(usage.dollars) + coverage)

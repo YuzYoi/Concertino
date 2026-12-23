@@ -130,7 +130,10 @@ enum ProjectToolsChecks {
             }
             return output.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        _ = try await command(["init", "--quiet"])
+        _ = try await command(["init", "--quiet", "-b", "trunk"])
+        let repository = ProjectGit(path: root.path)
+        let unborn = await repository.history(limit: 10)
+        try expect(repository.isRepository && unborn?.rows.isEmpty == true, "An empty repo is distinct from a missing repo")
         try Data("sample\n".utf8).write(to: root.appendingPathComponent("Sample.swift"))
         _ = try await command(["add", "Sample.swift"])
         _ = try await command(["commit", "-qm", "Example change"])
@@ -138,11 +141,45 @@ enum ProjectToolsChecks {
         let commit = await LocalCommit.read(String(hash.prefix(10)), at: root.path)
         try expect(commit?.revision == hash && commit?.title == "Example change" &&
                    commit?.changes.contains("+sample") == true, "Verify actual local commit and patch in a path with spaces")
+        guard let first = await repository.history(limit: 1)?.rows.first?.commit,
+              let added = await repository.changes(in: first)?.files.first else { throw AppCheckFailure("Missing Git root") }
+        let addition = await repository.patch(for: added, in: first)
+        try expect(first.id == hash && first.parents.isEmpty && added.change == .added &&
+                   added.path == "Sample.swift" && addition?.contains("+sample") == true, "Root compares with the empty tree")
         _ = try await command(["commit", "--allow-empty", "-qm", "Empty change"])
         let emptyID = try await command(["rev-parse", "HEAD"])
         let empty = await LocalCommit.read(emptyID, at: root.path)
         try expect(empty?.changes == "" && empty?.previewUnavailable == false,
                    "An empty patch remains a valid commit without an empty scrolling panel")
+        _ = try await command(["switch", "-qc", "side"])
+        let renamed = "示例 space [1].swift"
+        _ = try await command(["mv", "Sample.swift", renamed])
+        _ = try await command(["commit", "-qm", "Rename on the side branch"])
+        let side = try await command(["rev-parse", "HEAD"])
+        _ = try await command(["switch", "-q", "trunk"])
+        try Data("main\n".utf8).write(to: root.appendingPathComponent("Main.txt"))
+        _ = try await command(["add", "Main.txt"])
+        _ = try await command(["commit", "-qm", "Main change"])
+        let trunk = try await command(["rev-parse", "HEAD"])
+        _ = try await command(["merge", "--no-ff", "-qm", "Merge side", "side"])
+        let head = try await command(["rev-parse", "HEAD"])
+        let short = await repository.history(limit: 2)
+        guard let page = await repository.history(limit: 20), let merge = page.rows.first,
+              let changes = await repository.changes(in: merge.commit), let file = changes.files.first,
+              let base = page.rows.first(where: { $0.id == emptyID }) else { throw AppCheckFailure("Missing Git graph") }
+        try expect(short?.rows.count == 2 && short?.hasMore == true && !page.hasMore && page.rows.count == 5 &&
+                   page.columns == 2 && merge.id == head && merge.commit.parents == [trunk, side] &&
+                   merge.outgoing == [0, 1] && merge.commit.refs.contains("trunk") &&
+                   page.rows.contains { $0.id == side && $0.commit.refs.contains("side") } && base.incoming,
+                   "Page all local branches, connect both parents of a merge and rejoin at the common ancestor")
+        let renamePatch = await repository.patch(for: file, in: merge.commit)
+        let noChanges = await repository.changes(in: base.commit)
+        let status = try await command(["status", "--porcelain"])
+        try expect(changes.files.count == 1 && !changes.truncated && file.change == .renamed && file.path == renamed &&
+                   file.previous == "Sample.swift" && renamePatch?.contains("rename from Sample.swift") == true &&
+                   noChanges?.files.isEmpty == true && status.isEmpty, "Read literal Unicode paths against first parent only")
+        _ = try await command(["mv", renamed, "Sample.swift"])
+        _ = try await command(["commit", "-qm", "Restore filename"])
         let largeFile = root.appendingPathComponent("Sample.swift")
         try Data(repeating: 65, count: 2_000_000).write(to: largeFile)
         _ = try await command(["commit", "-qam", "A very long line"])
@@ -158,6 +195,8 @@ enum ProjectToolsChecks {
         let nested = root.appendingPathComponent("Nested")
         try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
         let missing = await LocalCommit.read(hash, at: nested.path)
+        let noParent = await ProjectGit(path: nested.path).history(limit: 1)
+        try expect(noParent == nil, "Never display history of an enclosing project")
         try expect(missing == nil && !LocalCommit.accepts("--all") && !LocalCommit.accepts("f00dcaf;id") &&
                    !LocalCommit.accepts("HEAD") && !LocalCommit.accepts("12"), "No parent discovery or revision expressions")
         // Stable builds share this file with the weekly review. Linking a commit must

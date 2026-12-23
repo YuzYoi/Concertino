@@ -23,6 +23,15 @@ import SystemConfiguration
                    NetworkTab.sections.allSatisfy { $0 == $0.section } &&
                    CardIcon.Kind.network.symbolName == NetworkTab.symbol,
                    "The single Network destination should open on proxy controls")
+        let marks = CardIcon.Kind.allCases.map(\.symbolName)
+        try expect(Set(marks).count == marks.count &&
+                   marks.allSatisfy { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil },
+                   "Give distinct destinations such as nodes and subagents their own native symbols")
+        let activity = ScoreMark.activity
+        let box = CGRect(x: 0, y: 0, width: 18, height: 18)
+        try expect(activity.opacity > 0 && activity.opacity < 1 &&
+                   [activity.foreground, activity.background].allSatisfy { !$0.isEmpty && box.contains($0.boundingBoxOfPath) },
+                   "Keep both layers of the Bravura activity mark inside the card heading")
         try navigation(defaults)
         try await agentSelection(home, defaults)
         try recoverPreferences(defaults)

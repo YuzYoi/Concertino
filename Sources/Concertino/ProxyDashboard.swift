@@ -56,7 +56,6 @@ struct ProxyDashboard: View {
                     routing(profile)
                 }
                 .fixedSize(horizontal: false, vertical: true)
-                ProxyNodes(proxy: proxy, profile: profile).id(profile.id)
             } else if !proxy.damaged {
                 SectionCard {
                     VStack(alignment: .leading, spacing: 8) {
@@ -76,6 +75,9 @@ struct ProxyDashboard: View {
                     }
                 }
             }
+            if proxy.current != nil, !proxy.ownsSystemProxy, status?.proxies?.isEmpty == false {
+                SummaryLabel(text: lang.text("Other proxy active"), symbol: "info.circle")
+            }
             if proxy.ownsSystemProxy && !proxy.systemMatches {
                 Button(lang.text("Restore previous proxy settings")) { proxy.system(false) }
                     .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).disabled(proxy.busy)
@@ -94,121 +96,104 @@ struct ProxyDashboard: View {
         let state = lang.text(proxy.preparingUpdate ? "Verifying update…" : proxy.running ? "Running" : "Stopped")
         let status = "Mihomo · " + state
         let description = showStatus ? profile.name : profile.name + "\n" + status
-        return SectionCard(padding: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 12) {
-                    if let quota = profile.quota, quota.fractionLeft != nil {
-                        SubscriptionRing(quota: quota, previous: profile.quotaUpdated, diameter: 46)
-                            .padding(.leading, 3)
-                    }
-                    VStack(alignment: .leading, spacing: showStatus ? 4 : 8) {
-                        Menu {
-                            Picker(lang.text("Profiles"), selection: Binding(get: { profile.id }, set: { proxy.use($0) })) {
-                                ForEach(proxy.library.profiles) { item in Text(verbatim: item.name).tag(item.id) }
-                            }.labelsHidden().pickerStyle(.inline)
-                            Divider()
-                            Button(lang.text("Manage profiles")) { app.networkTab = .profiles }
-                        } label: {
-                            HStack(spacing: 7) {
-                                if profile.quota?.fractionLeft == nil {
-                                    CardIcon(kind: .connection, color: proxy.running ? AppPalette.cobalt : .secondary)
-                                }
-                                Text(verbatim: profile.name).font(.system(size: 16, weight: .medium))
-                                    .lineLimit(1).truncationMode(.middle)
-                                Image(systemName: "chevron.down").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
-                            }
+        return SectionCard {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 8) {
+                    Menu {
+                        Picker(lang.text("Profiles"), selection: Binding(get: { profile.id }, set: { proxy.use($0) })) {
+                            ForEach(proxy.library.profiles) { item in Text(verbatim: item.name).tag(item.id) }
+                        }.labelsHidden().pickerStyle(.inline).disabled(proxy.locked)
+                        Divider()
+                        Button(lang.text("Manage profiles") + " · " + lang.number(proxy.library.profiles.count)) {
+                            app.networkTab = .profiles
                         }
-                        .menuStyle(.button).buttonStyle(TextActionStyle()).menuIndicator(.hidden)
-                        .accessibilityLabel(lang.text("Profiles")).accessibilityValue(description)
-                        .help(description).disabled(proxy.locked)
-                        if let quota = profile.quota, quota.reported {
-                            SubscriptionUsage(quota: quota, previous: profile.quotaUpdated, compact: true)
-                        }
-                        if showStatus {
-                            ViewThatFits(in: .horizontal) {
-                                SummaryLabel(text: status, dot: .secondary).fixedSize()
-                                SummaryLabel(text: state, dot: .secondary)
-                            }
+                        Button(lang.text("Rules") + " · " + lang.number(profile.ruleCount)) { app.networkTab = .rules }
+                    } label: {
+                        HStack(spacing: 7) {
+                            CardIcon(kind: .connection, color: proxy.running ? AppPalette.cobalt : .secondary)
+                            Text(verbatim: profile.name).font(AppTypography.sectionTitle)
+                                .lineLimit(1).truncationMode(.middle)
+                            Image(systemName: "chevron.down").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .menuStyle(.button).buttonStyle(TextActionStyle()).menuIndicator(.hidden)
+                    .accessibilityLabel(lang.text("Profiles")).accessibilityValue(description).help(description)
+                    Spacer(minLength: 0)
+                    if showStatus {
+                        SummaryLabel(text: state, dot: .secondary).fixedSize()
+                    }
                     if profile.subscription != nil {
                         SubscriptionUsageButton(proxy: proxy, profileID: profile.id).id(profile.id)
                     }
+                }.frame(height: 18)
+
+                HStack(alignment: .lastTextBaseline, spacing: 14) {
+                    subscriptionBalance(profile)
+                    if proxy.trafficMonitor.saving {
+                        ProfileTrafficTile(monitor: proxy.trafficMonitor, scope: profile.trafficScope)
+                            .frame(width: min(max(122, availableWidth * 0.13), 156), alignment: .leading)
+                    }
                 }
-                .frame(minHeight: wide ? 95 : 78)
-                HStack(spacing: 14) {
-                    destination(.profiles, proxy.library.profiles.count)
-                    Hairline(axis: .vertical).frame(height: 14)
-                    destination(.rules, profile.ruleCount)
-                }
-                // Center both destinations between the divider and the card edge.
-                .frame(height: wide ? 54 : 46)
-                .overlay(alignment: .top) { Hairline() }
             }
-            .padding(.horizontal, wide ? DesignTokens.cardPadding : 12)
+            .frame(maxHeight: .infinity, alignment: .top)
         }
     }
 
-    private func destination(_ tab: NetworkTab, _ count: Int) -> some View {
-        Button { app.networkTab = tab } label: {
-            HStack(spacing: 7) {
-                Text(lang.text(tab.rawValue)).font(AppTypography.sectionTitle)
-                Spacer(minLength: 0)
-                Text(lang.number(count)).font(.callout).monospacedDigit().foregroundStyle(.secondary)
-                Image(systemName: "chevron.forward").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-            }.lineLimit(1).frame(maxWidth: .infinity, minHeight: 30).contentShape(Rectangle())
-        }.buttonStyle(.plain)
+    private func subscriptionBalance(_ profile: ProxyProfile) -> some View {
+        let left = profile.quota?.fractionLeft
+        let stale = profile.quotaUpdated != nil
+        let tint: Color = stale ? .secondary : (left ?? 1) < 0.1 ? AppPalette.amber : AppPalette.cobalt
+        return VStack(spacing: 6) {
+            QuotaRing(percent: left.map { $0 * 100 }, tint: tint, diameter: 52, lineWidth: 6, muted: stale)
+            VStack(spacing: 2) {
+                if let quota = profile.quota, quota.reported {
+                    SubscriptionUsage(quota: quota, previous: profile.quotaUpdated, compact: true, valueFont: .callout)
+                } else {
+                    Text(lang.text("No usage data")).font(.callout).foregroundStyle(.secondary)
+                }
+                Group {
+                    if let date = profile.quotaUpdated {
+                        Text(lang.text("Last reported %@", lang.compactDateOrTime(date, relativeTo: Date())))
+                    } else if let date = profile.quota?.expiration {
+                        Text(lang.text(date < Date() ? "Expired %@" : "Expires %@",
+                                       date.formatted(.dateTime.month(.abbreviated).day().locale(lang.locale))))
+                    } else if let total = profile.quota?.total, total > 0 {
+                        Text(lang.text("%@ total", trafficBytes(UInt64(total), in: lang)))
+                    } else {
+                        Text(verbatim: profile.updateLabel(in: lang, now: Date()))
+                    }
+                }
+                .font(.subheadline).foregroundStyle(.secondary)
+                .lineLimit(1).minimumScaleFactor(0.75).help(profile.updateDetails(in: lang))
+            }
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private func routing(_ profile: ProxyProfile) -> some View {
-        SectionCard(padding: wide ? DesignTokens.cardPadding : 12) {
-            VStack(alignment: .leading, spacing: wide ? 11.5 : 4) {
-                HStack(spacing: 6) {
-                    Text(lang.text("Routing mode")).font(AppTypography.sectionTitle).lineLimit(1)
+        SectionCard {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 8) {
+                    CardIcon(kind: .nodes, color: AppPalette.iris)
+                    Text(lang.text("Nodes")).font(AppTypography.sectionTitle)
                     Spacer(minLength: 0)
-                    SettingsModePicker(selection: Binding(get: { profile.mode }, set: {
-                        if $0 != profile.mode { proxy.change(mode: $0, profileID: profile.id) }
-                    }), modes: ProxyMode.allCases, label: lang.text("Routing mode"), symbol: nil) { lang.text($0.title) }
-                        .frame(maxWidth: lang == .japanese ? 222 : lang == .english ? 190 : 170)
-                        .disabled(proxy.locked)
-                        .help(lang.text("Choose how Mihomo routes the traffic it receives."))
-                }.frame(height: 32)
-                access("System proxy", detail: externalProxy, enabled: proxy.systemMatches) {
-                    if !$0 { proxy.system(false) }
-                    else if proxy.quickSystemSwitch { proxy.system(true) }
-                    else { confirm = .system }
-                }.disabled(proxy.ownsSystemProxy && !proxy.systemMatches)
-                access("TUN", detail: nil, enabled: proxy.tunEnabled) {
-                    if !$0 { proxy.tunnel(false) }
-                    else if TunnelService.state() == .absent { confirm = .tun }
-                    else { TunnelRecovery.enable(proxy, in: lang) }
+                    ProxyAccessControl(proxy: proxy, lang: lang) { confirm = $0 }
+                        .padding(.trailing, -8)
+                }
+                .frame(height: 18)
+                Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 10) {
+                    GridRow {
+                        Text(lang.text("Selected route")).fixedSize()
+                        ProxyNodePicker(proxy: proxy, profile: profile).id(profile.id)
+                    }.frame(height: 34)
+                    GridRow {
+                        Text(lang.text("Routing mode")).fixedSize()
+                        ProxyModeControl(proxy: proxy, profile: profile, lang: lang).controlSize(.small)
+                    }.frame(height: 34)
                 }
             }
+            .frame(maxHeight: .infinity, alignment: .top)
         }
-    }
-
-    private var externalProxy: String? {
-        guard !proxy.ownsSystemProxy, status?.proxies?.isEmpty == false else { return nil }
-        return lang.text("Other proxy active")
-    }
-
-    private func access(_ key: String, detail: String?, enabled: Bool, action: @escaping (Bool) -> Void) -> some View {
-        HStack(spacing: 9) {
-            Text(lang.text(key)).font(.body).fixedSize()
-            Spacer(minLength: 0)
-            if let detail {
-                Text(verbatim: detail).font(.callout).foregroundStyle(.secondary)
-                    .lineLimit(1).minimumScaleFactor(0.86)
-            }
-            Toggle(lang.text(key), isOn: Binding(get: { enabled }, set: action))
-                .toggleStyle(AppSwitchStyle()).labelsHidden().controlSize(.small)
-                .accessibilityLabel(lang.text(key)).disabled(proxy.locked)
-        }
-        .frame(height: 32)
-        .help(lang.text(key == "TUN" ? "Route traffic through a virtual interface, including apps that ignore the system proxy." :
-                         "Use Mihomo for apps that follow the macOS proxy settings."))
     }
 }
 
@@ -246,83 +231,165 @@ struct ProxyNodeList {
         names = members + profile.nodes.filter(extra.contains)
     }
 
-    static let limit = 5
+    var searchable: Bool { names.count > 6 }
 
-    func preview(selected: String?) -> [String] {
-        let first = names.prefix(Self.limit)
-        guard let selected, !first.contains(selected), selectable.contains(selected)
-        else { return Array(first) }
-        return [selected] + first.dropLast()
+    func matching(_ query: String) -> [String] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard searchable, !term.isEmpty else { return names }
+        return names.filter { $0.localizedCaseInsensitiveContains(term) }
     }
 }
 
-private struct ProxyNodes: View {
+private struct NodeTestControl: View {
+    @Environment(\.appLanguage) private var lang
+    let proxy: NetworkProxy
+
+    var body: some View {
+        if proxy.testing {
+            Button { proxy.cancelTests() } label: {
+                HStack(spacing: 5) {
+                    Text(verbatim: "\(proxy.testCount - proxy.pendingTests.count)/\(proxy.testCount)")
+                        .font(.callout.monospacedDigit())
+                    Image(systemName: "xmark.circle")
+                }.foregroundStyle(.secondary)
+            }
+            .buttonStyle(InlineActionStyle()).fixedSize()
+            .help(lang.text("Cancel")).accessibilityLabel(lang.text("Cancel"))
+        } else {
+            Button { proxy.testNodes() } label: {
+                Text(lang.text("Test all nodes")).font(.callout)
+            }
+            .buttonStyle(InlineActionStyle()).fixedSize()
+            .disabled(!proxy.canTestNodes)
+            .help(lang.text("Measure all nodes without switching your proxy."))
+        }
+    }
+}
+
+private struct ProxyNodePicker: View {
     @Environment(\.appLanguage) private var lang
     let proxy: NetworkProxy
     let profile: ProxyProfile
     @ViewState private var picked = ""
-    @ViewState private var filter = ""
-    @ViewState private var expanded = false
-    @FocusState private var focused: Bool
-    private var group: ProxyGroup? { proxy.selector(named: picked) }
+    @ViewState private var presented = false
 
     var body: some View {
-        let group = self.group
+        let group = proxy.selector(named: picked.isEmpty ? proxy.automaticGroup ?? "" : picked)
+        let name = group.map(proxy.choice)
+        let value = name.map(lang.proxyLabel) ?? lang.text(profile.mode == .direct ? "Direct" : "Automatic")
+        HStack(spacing: 8) {
+            Button { presented.toggle() } label: {
+                HStack(spacing: 5) {
+                    Text(verbatim: value).font(.body).lineLimit(1).truncationMode(.middle)
+                    Image(systemName: "chevron.down").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                }.frame(minHeight: 24)
+            }
+            .buttonStyle(TextActionStyle(presented: presented))
+            .help(value).accessibilityLabel(lang.text("Nodes")).accessibilityValue(value)
+            .popover(isPresented: $presented, arrowEdge: .bottom) {
+                ProxyNodes(proxy: proxy, profile: profile, picked: $picked, presented: $presented)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let node = name.flatMap(proxy.measuredNode) {
+                let pending = proxy.pendingTests.contains(node)
+                Button { proxy.testNodes(only: node) } label: {
+                    // Reserve the same trailing slot while a new result is pending.
+                    ZStack(alignment: .trailing) {
+                        NodeLatency(result: .milliseconds(9999), lang: lang).hidden().accessibilityHidden(true)
+                        if let delay = proxy.delays[node] {
+                            NodeLatency(result: delay, lang: lang, pending: pending)
+                        } else if pending {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "waveform.path.ecg").foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(minHeight: 24).fixedSize().contentShape(Rectangle())
+                }
+                .buttonStyle(TextActionStyle()).disabled(!proxy.canTestNodes)
+                .help(lang.text(pending ? "Testing…" : "Test latency")).accessibilityLabel(lang.text("Test latency"))
+                .accessibilityValue(proxy.delays[node]?.label(lang) ?? "")
+            }
+        }
+    }
+}
+
+struct ProxyNodes: View {
+    @Environment(\.appLanguage) private var lang
+    let proxy: NetworkProxy
+    let profile: ProxyProfile
+    @Binding var picked: String
+    @Binding var presented: Bool
+    @ViewState private var filter = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let group = proxy.selector(named: picked.isEmpty ? proxy.automaticGroup ?? "" : picked)
         let list = ProxyNodeList(profile: profile, group: group,
                                  measured: Set(proxy.delays.keys).union(proxy.pendingTests))
         let selected = group.map(proxy.choice)
-        let canExpand = list.names.count > ProxyNodeList.limit + 1
-        let matching = list.names.filter { name in
-            !canExpand || filter.isEmpty || name.localizedCaseInsensitiveContains(filter)
-        }
-        let rows = canExpand && !expanded ? list.preview(selected: selected) : matching
+        let rows = list.matching(filter)
         let firstOutside = rows.first(where: list.outside.contains)
-        SectionCard {
-            VStack(alignment: .leading, spacing: 0) {
-                header(group, count: list.names.count)
-                    .padding(.bottom, 8)
-                if let group, !list.policies.isEmpty {
-                    policyMenu(group, policies: list.policies, selected: selected)
-                    Hairline().padding(.bottom, expanded && canExpand ? 10 : 0)
-                }
-                if expanded && canExpand {
-                    LibrarySearchField(label: "Filter nodes", prompt: "Filter nodes", text: $filter, focused: $focused)
-                        .padding(.bottom, 10)
-                }
-                LazyVStack(spacing: 0) {
-                    ForEach(rows, id: \.self) { name in
-                        if name == firstOutside {
-                            Text(lang.text("Outside this group")).font(.caption).foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 10)
+        let listHeight = CGFloat(max(1, list.names.count)) * 32 + (list.outside.isEmpty ? 0 : 24)
+        let maxHeight: CGFloat = 9 * 32
+        VStack(alignment: .leading, spacing: 6) {
+            header(group, count: list.names.count)
+            if let group, !list.policies.isEmpty {
+                policyMenu(group, policies: list.policies, selected: selected)
+            }
+            if list.searchable {
+                LibrarySearchField(label: "Filter nodes", prompt: "Filter nodes", text: $filter, focused: $focused)
+            }
+            Hairline()
+            ScrollViewReader { scroll in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        if rows.isEmpty {
+                            Text(lang.text("No matching results")).foregroundStyle(.secondary).padding(.vertical, 8)
                         }
-                        row(name, in: list.selectable.contains(name) ? group : nil, selected: name == selected)
-                        if name != rows.last { Hairline().padding(.leading, 26) }
+                        ForEach(rows, id: \.self) { name in
+                            VStack(alignment: .leading, spacing: 0) {
+                                if name == firstOutside {
+                                    Text(lang.text("Outside this group")).font(.caption).foregroundStyle(.secondary)
+                                        .frame(height: 24)
+                                }
+                                row(name, in: list.selectable.contains(name) ? group : nil, selected: name == selected)
+                            }
+                            .id(name)
+                        }
+                    }
+                    // macOS overlay scrollers appear on top of the trailing unit.
+                    .padding(.trailing, listHeight > maxHeight ? 10 : 0)
+                }
+                // Keep the popover still while typing, and scroll only the rows.
+                .frame(height: min(maxHeight, listHeight))
+                .scrollBounceBehavior(.basedOnSize)
+                .onChange(of: filter, initial: true) { _, query in
+                    if query.isEmpty, let selected, rows.contains(selected) {
+                        scroll.scrollTo(selected, anchor: .center)
+                    } else if let first = rows.first {
+                        scroll.scrollTo(first, anchor: .top)
                     }
                 }
-                if rows.isEmpty {
-                    Text(lang.text("No matching results")).foregroundStyle(.secondary).padding(.vertical, 12)
-                }
-                if canExpand {
-                    ExpandListButton(expanded: $expanded, hiddenCount: list.names.count - ProxyNodeList.limit)
-                        .padding(.top, 5)
-                }
+                .id(group?.name)
             }
         }
-        .onChange(of: group?.name) { _, _ in filter = ""; expanded = false }
-        .onChange(of: expanded) { _, value in if !value { filter = "" } }
+        .padding(14).frame(width: 360)
+        .onChange(of: group?.name) { _, _ in filter = "" }
     }
 
     private func policyMenu(_ group: ProxyGroup, policies: [String], selected: String?) -> some View {
         let active = selected.flatMap { policies.contains($0) ? $0 : nil }
         let policy = active.map(lang.proxyLabel) ?? lang.text("Manual selection")
         return HStack(spacing: 8) {
-            Image(systemName: "arrow.triangle.branch").frame(width: 18)
+            Image(systemName: "signpost.right").frame(width: 18)
             Text(lang.text("Routing policy"))
             Spacer(minLength: 4)
             InlineValueMenu(title: lang.text("Routing policy"), value: policy) {
                 ForEach(policies, id: \.self) { item in
                     Button {
                         if item != active { proxy.choose(item, in: group) }
+                        presented = false
                     } label: {
                         if item == active { Label(lang.proxyLabel(item), systemImage: "checkmark") }
                         else { Text(verbatim: lang.proxyLabel(item)) }
@@ -331,7 +398,7 @@ private struct ProxyNodes: View {
             }
             .disabled(proxy.locked)
         }
-        .frame(minHeight: 38)
+        .frame(minHeight: 32)
     }
 
     private func header(_ group: ProxyGroup?, count: Int) -> some View {
@@ -349,26 +416,7 @@ private struct ProxyNodes: View {
                     }.labelsHidden().pickerStyle(.inline)
                 }
             }
-            if proxy.testing {
-                ProgressView().controlSize(.small)
-                Text(verbatim: "\(proxy.testCount - proxy.pendingTests.count)/\(proxy.testCount)")
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                Button(lang.text("Cancel")) { proxy.cancelTests() }
-                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
-            } else {
-                Button {
-                    if proxy.testNodes() != nil {
-                        filter = ""
-                        expanded = profile.nodes.count > ProxyNodeList.limit + 1
-                    }
-                } label: {
-                    Text(lang.text("Test all nodes")).font(.callout)
-                }
-                .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
-                .disabled(!proxy.canTestNodes)
-                .fixedSize().help(lang.text("Measure all nodes without switching your proxy."))
-                .accessibilityLabel(lang.text("Test all nodes"))
-            }
+            NodeTestControl(proxy: proxy)
         }.frame(height: 30)
     }
 
@@ -376,6 +424,7 @@ private struct ProxyNodes: View {
         HStack(spacing: 6) {
             Button {
                 if let group, !selected { proxy.choose(name, in: group) }
+                presented = false
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: selected ? "checkmark.circle.fill" : group == nil ? "minus" : "circle")
@@ -385,7 +434,7 @@ private struct ProxyNodes: View {
                     Text(verbatim: lang.proxyLabel(name)).font(.body.weight(selected ? .medium : .regular))
                         .lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 0)
-                }.frame(minHeight: 38).contentShape(Rectangle())
+                }.frame(minHeight: 32).contentShape(Rectangle())
             }
             .buttonStyle(.plain).help(name).disabled(proxy.locked || group == nil)
             .accessibilityAddTraits(selected ? [.isSelected] : [])
@@ -421,6 +470,7 @@ struct NodeLatency: View {
     let result: MihomoController.Delay
     let lang: AppLanguage
     var compactFont: Font?
+    var pending = false
 
     var body: some View {
         Group {
@@ -431,7 +481,11 @@ struct NodeLatency: View {
                         .foregroundStyle(ms > 300 ? AppPalette.amber : Color.secondary)
                 } else {
                     HStack(spacing: 5) {
-                        Circle().fill(ms > 300 ? AppPalette.amber : AppPalette.emerald).frame(width: 6, height: 6)
+                        if pending {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Circle().fill(ms > 300 ? AppPalette.amber : AppPalette.emerald).frame(width: 6, height: 6)
+                        }
                         Text(verbatim: lang.number(ms) + " ms")
                     }
                 }

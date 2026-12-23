@@ -12,7 +12,6 @@ struct ProfileView: View {
         case sessions = "Top sessions", projects = "Top projects", recent = "Recent sessions"
     }
     @ViewState private var ranking = Ranking.sessions
-    @Namespace private var rankingSelection
     @ViewState private var hoveredHour: Int?
     @ViewState private var selectedHour: Int?
     @FocusState private var focusedHour: Int?
@@ -58,7 +57,7 @@ struct ProfileView: View {
                         )
                     }
 
-                    rankings(profile, recent: recent, tint: tint)
+                    rankings(profile, recent: recent)
 
                     bentoRow {
                         tokenBreakdownCard(profile: profile, tint: tint)
@@ -217,7 +216,7 @@ struct ProfileView: View {
 
     // MARK: - Usage rankings
 
-    private func rankings(_ profile: Profile, recent: [Session], tint: Color) -> some View {
+    private func rankings(_ profile: Profile, recent: [Session]) -> some View {
         let top = profile.topSessions.compactMap { item -> (summary: SessionUsageSummary, session: Session)? in
             guard let session = store.sessionsByID[item.sessionID] else { return nil }
             return (item, session)
@@ -230,36 +229,21 @@ struct ProfileView: View {
         case .recent: !recent.isEmpty
         }
 
-        return SectionCard {
+        return SectionCard(padding: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 18) {
+                HStack(spacing: 1) {
                     ForEach(Ranking.allCases, id: \.self) { mode in
-                        let selected = ranking == mode
-                        Button {
+                        ChartModeButton(title: lang.text(mode.rawValue), selected: ranking == mode) {
                             withAnimation(reduceMotion ? nil : AppMotion.interactive) { ranking = mode }
-                        } label: {
-                            Text(lang.text(mode.rawValue))
-                                .font(.body.weight(selected ? .medium : .regular))
-                                .foregroundStyle(selected ? .primary : .secondary)
-                                .frame(height: 28, alignment: .top)
-                                .overlay(alignment: .bottom) {
-                                    if selected {
-                                        Capsule().fill(tint).frame(height: 2)
-                                            .matchedGeometryEffect(id: "ranking", in: rankingSelection)
-                                    }
-                                }
-                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                     Spacer(minLength: 0)
                     if ranking != .recent, availableWidth >= 510 {
                         Text(lang.text("Last 7 Days")).font(.subheadline).foregroundStyle(.secondary)
-                            .frame(height: 28, alignment: .top)
                     }
                 }
                 .lineLimit(1)
+                .padding(.vertical, 5)
                 if hasRows {
                     Hairline()
                     rankingColumns(title: lang.text(ranking == .projects ? "Project" : "Session"),
@@ -300,6 +284,8 @@ struct ProfileView: View {
                     }
                 }
             }
+            .padding(.horizontal, DesignTokens.cardPadding)
+            .padding(.bottom, DesignTokens.cardPadding)
         }
     }
 

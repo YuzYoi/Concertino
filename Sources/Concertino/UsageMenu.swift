@@ -418,15 +418,14 @@ struct MenuFooter: View {
                                      @ViewBuilder icon: () -> Icon) -> some View {
         let title = store.language.text(key)
         return Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 icon().frame(width: 16, height: 18).foregroundStyle(.secondary).accessibilityHidden(true)
                 Text(title).lineLimit(1).minimumScaleFactor(0.9)
             }
-            .padding(.horizontal, 8)
-            .frame(minHeight: height)
+            .frame(maxWidth: .infinity, minHeight: height)
+            .contentShape(Rectangle())
         }
         .help(title + " (" + shortcut + ")")
-        .frame(maxWidth: .infinity)
     }
 
     var body: some View {
@@ -437,7 +436,7 @@ struct MenuFooter: View {
             Divider().frame(height: 13)
             command("Quit", shortcut: "⌘Q", action: quit) { Image(systemName: "power") }
         }
-        .buttonStyle(TextActionStyle(labelInset: 8))
+        .buttonStyle(TextActionStyle(labelInset: 9))
         .font(.system(size: 12.5))
         .padding(.horizontal, 4)
         .frame(height: height)

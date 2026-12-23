@@ -101,7 +101,14 @@ private struct ActivityCalendar: View {
     }
 
     private var heading: some View {
-        Text(lang.text(title)).font(AppTypography.sectionTitle).fixedSize()
+        HStack(spacing: 5) {
+            ZStack {
+                Path(ScoreMark.activity.background).fill(tint.opacity(ScoreMark.activity.opacity))
+                Path(ScoreMark.activity.foreground).fill(tint)
+            }
+            .frame(width: 18, height: 18).accessibilityHidden(true)
+            Text(lang.text(title)).font(AppTypography.sectionTitle).fixedSize()
+        }
     }
 
     private var total: some View {
@@ -199,6 +206,10 @@ private struct ActivityCalendar: View {
     private var plot: some View {
         let empty = Color(nsColor: .quaternaryLabelColor).opacity(contrast == .increased ? 0.8 : 0.44)
         return Canvas { context, _ in
+            if mode == .weekly {
+                staff(in: &context)
+                return
+            }
             // The grid resizes with the sidebar. Batch cells of the same shade
             // so even a full year only needs five fills per frame.
             let opacities = [0.0, 0.25, 0.47, 0.72, 1.0]
@@ -255,6 +266,44 @@ private struct ActivityCalendar: View {
             .accessibilityValue(summary)
         }
     }
+
+    private func staff(in context: inout GraphicsContext) {
+        var lines = Path(), notes = Path(), zeros = Path(), missing = Path()
+        let span = layout.height - 2 * layout.staffInset
+        for row in 0...4 {
+            let y = layout.staffInset + CGFloat(row) * span / 4
+            lines.move(to: CGPoint(x: 0, y: y))
+            lines.addLine(to: CGPoint(x: layout.width, y: y))
+        }
+        context.stroke(lines, with: .color(.primary.opacity(contrast == .increased ? 0.27 : 0.11)), lineWidth: 0.65)
+
+        let head = ScoreMark.noteheadCenter
+        let quarter = Path(ScoreMark.shared.outline(for: .quarter))
+        let half = Path(ScoreMark.shared.outline(for: .half))
+        for (week, sample) in series.samples.enumerated() {
+            let point = layout.noteCenter(week: week, count: sample.count, peak: series.peak)
+            if sample.count == 0 {
+                if sample.coverage == .complete {
+                    zeros.addEllipse(in: CGRect(x: point.x - 1.5, y: point.y - 1.5, width: 3, height: 3))
+                } else {
+                    missing.move(to: CGPoint(x: point.x - 2, y: point.y))
+                    missing.addLine(to: CGPoint(x: point.x + 2, y: point.y))
+                }
+                continue
+            }
+            let scale = layout.pitch * (point.y < layout.height / 2 ? -0.0175 : 0.0175)
+            let transform = CGAffineTransform(a: scale, b: 0, c: 0, d: scale,
+                                              tx: point.x - head.x * scale, ty: point.y - head.y * scale)
+            notes.addPath(sample.coverage == .complete ? quarter : half, transform: transform)
+        }
+        context.fill(zeros, with: .color(.secondary.opacity(contrast == .increased ? 0.76 : 0.32)))
+        context.stroke(missing, with: .color(.secondary), lineWidth: 1)
+        context.stroke(notes, with: .color(Surface.canvas), lineWidth: 1.4)
+        if borderStrength > 0 {
+            context.stroke(notes, with: .color(.black.opacity(borderStrength)), lineWidth: 1)
+        }
+        context.fill(notes, with: .color(tint))
+    }
 }
 
 private struct ActivityHoverOverlay: View {
@@ -274,6 +323,14 @@ private struct ActivityHoverOverlay: View {
         let rect = layout.frame(at: index, mode: mode)
         let levels = series.filledRows(at: index)
         return Canvas { context, _ in
+            if mode == .weekly {
+                let point = layout.noteCenter(week: 0, count: series.samples[index].count, peak: series.peak)
+                let size = layout.side
+                let halo = CGRect(x: point.x - size / 2, y: point.y - size / 2, width: size, height: size)
+                context.fill(Path(ellipseIn: halo), with: .color(tint.opacity(0.2)))
+                context.stroke(Path(ellipseIn: halo), with: .color(tint), lineWidth: 1)
+                return
+            }
             for row in 0..<(mode == .daily ? 1 : 7) {
                 let lit = mode == .daily ? series.samples[index].count > 0 : row >= 7 - levels
                 let path = Path(roundedRect: layout.cell(column: 0, row: row), cornerRadius: layout.radius)

@@ -17,10 +17,7 @@ struct LocalCommit: Equatable, Sendable {
     static func read(_ value: String, at path: String) async -> Self? {
         let prefix = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard accepts(prefix), path.hasPrefix("/"), !path.utf8.contains(0) else { return nil }
-        let args = ["-i", "PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
-                    "GIT_TERMINAL_PROMPT=0", "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_OPTIONAL_LOCKS=0",
-                    "/usr/bin/git", "--no-pager", "--no-replace-objects", "-C", path, "--git-dir=.git", "--work-tree=.",
-                    "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false"]
+        let args = ProjectGit(path: path).arguments
         guard let ids = await VPSDiagnostics.readPrefix("/usr/bin/env", args + ["rev-parse", "--disambiguate=" + prefix],
                                                         timeout: 3, bytes: 128),
               ids.status == 0, !ids.truncated, !Task.isCancelled else { return nil }

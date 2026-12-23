@@ -228,12 +228,16 @@ struct SettingsModePicker<Mode: Hashable>: View {
     let title: (Mode) -> String
     @FocusState private var focused: Mode?
     private var mini: Bool { controlSize == .mini && symbol == nil }
+    private var height: CGFloat {
+        if mini { return 21 }
+        return controlSize == .small && symbol == nil ? 26 : 32
+    }
 
     var body: some View {
         options
             .background { selectionTrack }
             .padding(mini ? 2 : 3)
-            .frame(width: symbol == nil ? nil : 106, height: mini ? 21 : 32)
+            .frame(width: symbol == nil ? nil : 106, height: height)
             .background(Color.primary.opacity(mini ? 0.06 : 0.08), in: Capsule())
             .accessibilityElement(children: .contain)
             .accessibilityLabel(label)

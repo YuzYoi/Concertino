@@ -28,6 +28,7 @@ struct SessionToolbar: View {
             HStack(spacing: 8) {
                 folder
                 Spacer(minLength: 0)
+                GitHistoryButton(paths: project.map { [$0] } ?? session.roots)
                 if let destination = session.desktopDestination(in: lang) {
                     HeaderIconButton { NSWorkspace.shared.open(destination.url) } label: {
                         Image(systemName: "arrow.up.forward.square")
@@ -85,7 +86,8 @@ struct SessionToolbar: View {
             }
             if !children.isEmpty {
                 Button { showingChildren.toggle() } label: {
-                    Label(lang.text("Subagents") + " · " + lang.number(children.count), systemImage: "point.3.connected.trianglepath.dotted")
+                    Label(lang.text("Subagents") + " · " + lang.number(children.count),
+                          systemImage: CardIcon.Kind.subagents.symbolName)
                 }
                 .popover(isPresented: $showingChildren) { childList }
             }
