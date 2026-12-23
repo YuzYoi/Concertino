@@ -145,16 +145,16 @@ private struct ActivityCalendar: View {
 
     private var controls: some View {
         HStack(spacing: 1) {
-            if lastPage > 0 || layout.style == .score {
-                HStack(spacing: 1) {
-                    pageButton(earlier: true)
-                    pageButton(earlier: false)
-                    Hairline(axis: .vertical).frame(height: 12).padding(.horizontal, 4)
-                }
-                .opacity(lastPage > 0 ? 1 : 0)
-                .accessibilityHidden(lastPage == 0)
-                .allowsHitTesting(lastPage > 0)
+            // A daily score can have pages when the heatmap fits on one.
+            // Keep the same header width when switching between them.
+            HStack(spacing: 1) {
+                pageButton(earlier: true)
+                pageButton(earlier: false)
+                Hairline(axis: .vertical).frame(height: 12).padding(.horizontal, 4)
             }
+            .opacity(lastPage > 0 ? 1 : 0)
+            .accessibilityHidden(lastPage == 0)
+            .allowsHitTesting(lastPage > 0)
             ForEach(ActivityMode.allCases, id: \.self) { option in
                 ChartModeButton(title: lang.text(option.title), selected: option == mode) {
                     select(option)
@@ -173,7 +173,8 @@ private struct ActivityCalendar: View {
                         // A daily score reports days, while the other tabs report weeks.
                         // Budget for both labels before choosing a two-line header.
                         total.fixedSize()
-                            .frame(minWidth: layout.style == .score ? 184 : nil, alignment: .leading)
+                            .frame(minWidth: lang == .simplifiedChinese || lang == .traditionalChinese ? 126 : 184,
+                                   alignment: .leading)
                     }
                     Spacer(minLength: 0)
                     controls
@@ -260,7 +261,7 @@ private struct ActivityCalendar: View {
                         let count = series.samples.indices.contains(index) ? series.samples[index].count : 0
                         shade = count > 0 ? 1 + thresholds.prefix { count >= $0 }.count : 0
                     } else {
-                        shade = series.shade(at: week, row: row)
+                        shade = series.isFilled(at: week, row: row) ? 4 : 0
                     }
                     let rect = layout.cell(column: week, row: row)
                     fills[shade].addRoundedRect(in: rect, cornerSize: radius)
@@ -405,7 +406,7 @@ private struct ActivityHoverOverlay: View {
         let rect = layout.frame(at: index, mode: mode)
         return Canvas { context, _ in
             for row in 0..<(mode == .daily ? 1 : 7) {
-                let lit = mode == .daily ? series.samples[index].count > 0 : series.shade(at: index, row: row) > 0
+                let lit = mode == .daily ? series.samples[index].count > 0 : series.isFilled(at: index, row: row)
                 let path = Path(roundedRect: layout.cell(column: 0, row: row), cornerRadius: layout.radius)
                 context.fill(path, with: .color(lit ? .black.opacity(0.22) : tint.opacity(0.2)))
             }

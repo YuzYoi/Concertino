@@ -36,25 +36,28 @@ struct ActivitySeries {
         let increment: Int
         let coverage: TokenActivity.Coverage
 
-        var hasNote: Bool { count > 0 && (increment > 0 || coverage != .complete) }
+        // A week with no new tokens still has the previous running total.
+        var hasNote: Bool { count > 0 }
     }
 
     let samples: [Sample]
     let total: Int
     let peak: Int
-    private let peakIncrement: Int
+    private let mode: ActivityMode
     private let noteThresholds: (whole: Int, half: Int, quarter: Int, eighth: Int)?
 
-    // The same week has the same ink in weekly and cumulative views.
-    // Soften the scale so a spike doesn't wash out quieter days.
+    // Only the daily view encodes usage in the color. On the longer views
+    // the position already represents the value.
     func noteIntensity(for sample: Sample) -> Double {
-        guard peakIncrement > 0, sample.increment > 0 else { return 0 }
-        return (Double(sample.increment) / Double(peakIncrement)).squareRoot()
+        guard sample.hasNote, peak > 0 else { return 0 }
+        guard mode == .daily else { return 1 }
+        return (Double(sample.count) / Double(peak)).squareRoot()
     }
 
     // Pitch is quantitative. The note shape reflects the individual day or
     // week's relative activity, even when pitch is a running total.
     func note(for sample: Sample) -> ScoreMark.Note {
+        if sample.increment == 0 { return .whole }
         guard let limits = noteThresholds else { return .quarter }
         if sample.increment <= limits.whole { return .whole }
         if sample.increment <= limits.half { return .half }
@@ -63,18 +66,19 @@ struct ActivitySeries {
         return .sixteenth
     }
 
-    // Use four tints for the top cell, so small changes between two cumulative
-    // values are still visible before an entire extra row would light up.
-    func heatLevel(at index: Int) -> Int {
+    // A positive column always has at least one cell. All lit cells share
+    // a single color, including the top one.
+    func filledRows(at index: Int) -> Int {
         guard peak > 0, samples.indices.contains(index), samples[index].count > 0 else { return 0 }
-        return max(1, Int((28 * Double(samples[index].count) / Double(peak)).rounded()))
+        return max(1, Int((7 * Double(samples[index].count) / Double(peak)).rounded()))
     }
 
-    func shade(at index: Int, row: Int) -> Int {
-        min(4, max(0, heatLevel(at: index) - (6 - row) * 4))
+    func isFilled(at index: Int, row: Int) -> Bool {
+        (0..<7).contains(row) && row >= 7 - filledRows(at: index)
     }
 
     init(_ activity: TokenActivity, mode: ActivityMode, style: ActivityChartStyle = .score) {
+        self.mode = mode
         var values: [Sample] = []
         var sum = 0, running = 0
         var start = activity.dates[0]
@@ -103,7 +107,6 @@ struct ActivitySeries {
         // Ignore silent periods and avoid a single spike turning the rest of
         // the score into identical notes. Equal readings keep the same shape.
         let active = style == .score ? values.lazy.map(\.increment).filter { $0 > 0 }.sorted() : []
-        peakIncrement = active.last ?? 0
         if active.count < 4 || active.first == active.last {
             noteThresholds = nil
         } else {

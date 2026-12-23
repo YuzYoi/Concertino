@@ -27,10 +27,11 @@ enum ActivitySeriesChecks {
                    && running.samples.map(\.count) == [18, 31] && running.samples.map(\.increment) == [18, 13],
                    "Switching chart modes must preserve the visible total")
         let shapes: [ScoreMark.Note] = [.whole, .half, .quarter, .eighth, .sixteenth]
-        let idle = ActivitySeries.Sample(start: asOf, end: asOf, count: 31, increment: 0, coverage: .complete)
+        let idle = days.samples[1]
         try expect(days.samples.filter(\.hasNote).count == rows.count && !idle.hasNote,
-                   "Hovering an idle day or a flat cumulative week must not add a note")
-        try expect(days.noteIntensity(for: idle) == 0 && days.noteIntensity(for: days.samples[6]) == 1,
+                   "An idle day before or after a busy one must stay empty")
+        try expect(days.noteIntensity(for: idle) == 0 && days.noteIntensity(for: days.samples[6]) == 1 &&
+                   days.noteIntensity(for: days.samples[0]) < days.noteIntensity(for: days.samples[7]),
                    "Daily note shading should span idle through peak usage")
         let ordered = days.samples.filter { $0.increment > 0 }.sorted { $0.increment < $1.increment }
         try expect(ordered.map { days.note(for: $0) } == Array(shapes.prefix(4)),
@@ -46,21 +47,36 @@ enum ActivitySeriesChecks {
             try expect(chart.samples.map { chart.note(for: $0) } == [.eighth, .whole, .quarter, .half],
                        "Running totals and weekly readings use the same notes for the same weekly increments")
             let ink = chart.samples.map { chart.noteIntensity(for: $0) }
-            try expect(ink[0] == 1 && ink[0] > ink[2] && ink[2] > ink[3] && ink[3] > ink[1] && ink[1] > 0,
-                       "Cumulative pitch must not make a quieter week darker than a busier week")
+            try expect(ink.allSatisfy { $0 == 1 },
+                       "All visible notes use one tint in the weekly and cumulative views")
         }
         varied.add([UsageEvent(date: fourWeeks.dates[1], tokens: 16, requestID: nil)], seen: &seen)
         let complete = ActivitySeries(varied.recentWeeks(4), mode: .daily)
         let peaks = complete.samples.filter { $0.increment > 0 }.sorted { $0.increment < $1.increment }
         try expect(peaks.map { complete.note(for: $0) } == shapes,
                    "A double flag belongs to the highest readings on one stem and one notehead")
-        try expect(weeks.heatLevel(at: 0) == 28 && weeks.heatLevel(at: 1) == 20
-                   && running.heatLevel(at: 0) == 16 && running.heatLevel(at: 1) == 28,
-                   "Daily columns and weekly or cumulative stacks must share a seven-row canvas")
+        try expect(weeks.filledRows(at: 0) == 7 && weeks.filledRows(at: 1) == 5
+                   && running.filledRows(at: 0) == 4 && running.filledRows(at: 1) == 7,
+                   "Weekly and cumulative columns should round to whole cells on the seven-row grid")
+        var sparse = TokenActivity(asOf: asOf, calendar: calendar)
+        let six = sparse.recentWeeks(6)
+        sparse.add([UsageEvent(date: six.dates[7], tokens: 1, requestID: nil),
+                    UsageEvent(date: six.dates[28], tokens: 999_999, requestID: nil)], seen: &seen)
+        sparse.remaining(through: nil)
+        let cumulative = ActivitySeries(sparse.recentWeeks(6), mode: .cumulative)
+        let sparseWeeks = ActivitySeries(sparse.recentWeeks(6), mode: .weekly)
+        try expect(cumulative.samples.map(\.count) == [0, 1, 1, 1, 1_000_000, 1_000_000] &&
+                   cumulative.samples.dropFirst().allSatisfy { $0.hasNote && cumulative.noteIntensity(for: $0) == 1 } &&
+                   cumulative.samples.filter { $0.increment == 0 && $0.hasNote }.allSatisfy { cumulative.note(for: $0) == .whole } &&
+                   cumulative.samples.indices.map { cumulative.filledRows(at: $0) } == [0, 1, 1, 1, 7, 7],
+                   "A quiet week holds the last nonzero total, even across a large increase or a partial final week")
+        try expect(sparseWeeks.samples.map(\.hasNote) == [false, true, false, false, true, false] &&
+                   sparseWeeks.samples.indices.map { sparseWeeks.filledRows(at: $0) } == [0, 1, 0, 0, 7, 0],
+                   "The weekly view must not inherit earlier totals")
         let long = ActivitySeries(activity, mode: .weekly)
-        try expect(long.heatLevel(at: 0) == 0 && long.samples.count == 52,
+        try expect(long.filledRows(at: 0) == 0 && long.samples.count == 52,
                    "Empty weeks should not light any cells")
-        try expect(long.heatLevel(at: -1) == 0 && long.heatLevel(at: 52) == 0
+        try expect(long.filledRows(at: -1) == 0 && long.filledRows(at: 52) == 0
                    && ActivityGridLayout(width: .infinity).height.isFinite,
                    "A resize or page change must tolerate a stale selection or unbounded width")
         let old = activity.recentWeeks(1, endingWeeksAgo: 1)
@@ -128,9 +144,9 @@ enum ActivitySeriesChecks {
                     try expect(point.x >= 0 && point.x <= width && notes.index(at: point, mode: mode, count: notes.columns) == i,
                                "The tooltip must report the note under the cursor")
                     if mode != .daily {
-                        let levels = (0...6).map { score.shade(at: i, row: $0) }
-                        try expect(levels.reduce(0, +) == score.heatLevel(at: i) && levels == levels.sorted(),
-                                   "Whole cells and a partial top cell should add up to the measured intensity")
+                        let lit = (0...6).filter { score.isFilled(at: i, row: $0) }
+                        try expect(lit == Array((7 - score.filledRows(at: i))..<7),
+                                   "The filled cells should form one continuous stack from the bottom")
                     }
                 }
                 let count = ActivitySeries(visible, mode: mode).samples.count
