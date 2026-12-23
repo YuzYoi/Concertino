@@ -12,12 +12,22 @@
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.2.0</string>
-    <key>ConcertinoPrerelease</key><string>alpha.5</string>
-    <key>CFBundleVersion</key><string>85</string>
+    <key>ConcertinoPrerelease</key><string>alpha.6</string>
+    <key>CFBundleVersion</key><string>86</string>
     <key>ConcertinoPublicUpdates</key><false/>
     <key>ConcertinoUpdatePublicKey</key><string>pfHbBJwmAuphn1gy7TN21GX430JnrGEYCyyCVsubGRU=</string>
     <key>ConcertinoReleaseNotes</key>
     <dict>
+        <key>0.2.0-alpha.6</key>
+        <array>
+            <string>WhatsNew.ActivityViews</string>
+            <string>WhatsNew.ReadingNotes</string>
+            <string>WhatsNew.ProjectGit</string>
+            <string>WhatsNew.TrafficWeek</string>
+            <string>WhatsNew.RouteMenu</string>
+            <string>WhatsNew.SharedSpeed</string>
+            <string>WhatsNew.StableActivityTabs</string>
+        </array>
         <key>0.2.0-alpha.5</key>
         <array>
             <string>WhatsNew.ReadingLine</string>
@@ -78,7 +88,7 @@
             <string>WhatsNew.ConfirmQuit</string>
         </array>
     </dict>
-    <key>ConcertinoReleaseDate</key><date>2026-12-22T00:00:00Z</date>
+    <key>ConcertinoReleaseDate</key><date>2026-12-23T00:00:00Z</date>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
     <key>NSHighResolutionCapable</key><true/>

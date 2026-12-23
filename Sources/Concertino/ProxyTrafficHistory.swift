@@ -89,10 +89,15 @@ struct ProxyTrafficHistory: Sendable {
         lastUptime = nil
     }
 
-    mutating func keepDailyTotals(_ enabled: Bool) {
+    mutating func setHistorySaving(_ enabled: Bool) {
+        guard enabled != keepingDays else { return }
+        // While saving is off the curve is live only. None of those samples
+        // may be copied to disk if the user opts back in a minute later.
+        archive.samples.removeAll()
+        archive.days.removeAll()
         keepingDays = enabled
-        if !enabled { archive.days.removeAll() }
         totals = nil
+        lastUptime = nil
     }
 
     mutating func prune(at now: Date, calendar: Calendar = .current) {
@@ -130,6 +135,7 @@ struct ProxyTrafficHistory: Sendable {
                          uptime: TimeInterval = ProcessInfo.processInfo.systemUptime, calendar: Calendar = .current) {
         let time = reading.totals?.date ?? now
         let tick = reading.totals?.uptime ?? uptime
+        if let next = reading.totals, let totals, next.uptime <= totals.uptime { return }
         let continuous = reading.totals.map { count($0, calendar: calendar) } ?? true
         append(reading.rate, at: time, uptime: tick, continuous: continuous, interval: 1)
     }
@@ -138,6 +144,9 @@ struct ProxyTrafficHistory: Sendable {
     /// the foreground page's existing snapshot without polling it in the background.
     mutating func recordSnapshot(_ next: VPSApplicationSnapshot.Totals, ratesOnlyStream: Bool = false) {
         let previous = totals
+        // An older foreground response must not rewind the shared counter
+        // and cause its bytes to be counted twice on the next tick.
+        if let previous, next.uptime <= previous.uptime { return }
         guard count(next, calendar: .current), let previous else {
             if !ratesOnlyStream { live = nil; lastUptime = nil }
             return
@@ -180,7 +189,7 @@ struct ProxyTrafficHistory: Sendable {
     var ceiling: Double {
         let peak = samples.reduce(0.0) { max($0, $1.download, $1.upload) }
         guard peak > 0 else { return 1_000 }
-        let step = pow(10.0, floor(log10(peak))) / 2
+        let step = pow(10.0, floor(log10(max(1, peak)))) / 2
         return ceil(peak / step) * step
     }
 

@@ -227,8 +227,8 @@ private struct MenuTrafficRow: View {
     @ViewState private var rate: VPSByteRate?
 
     var body: some View {
-        let shared = controller != nil && controller == monitor.controller
-        let value = shared ? monitor.history.live : rate
+        let shared = controller.map { monitor.suppliesMenu(for: $0) } ?? false
+        let value = shared ? monitor.history.live : (controller == nil ? nil : rate)
         HStack(spacing: 6) {
             TransferSpeed(direction: .download, value: value?.download)
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -120,6 +120,15 @@ struct SettingsView: View {
                     )
                 }
                 HStack {
+                    Text(lang.text("Activity chart"))
+                    Spacer()
+                    SettingsModePicker(
+                        selection: $store.activityChartStyle, modes: ActivityChartStyle.allCases,
+                        label: lang.text("Activity chart"), symbol: nil, title: { lang.text($0.rawValue) }
+                    )
+                    .controlSize(.small).frame(width: 182)
+                }
+                HStack {
                     Text(lang.text("Language"))
                     Spacer()
                     Menu {

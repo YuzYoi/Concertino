@@ -140,6 +140,9 @@ final class AppStore: ObservableObject {
     @Published var appearance: AppAppearance {
         didSet { defaults.set(appearance.rawValue, forKey: "interfaceAppearance") }
     }
+    @Published var activityChartStyle: ActivityChartStyle {
+        didSet { defaults.set(activityChartStyle.rawValue, forKey: "activityChartStyle") }
+    }
     @Published var sessionListWidth: CGFloat? {
         didSet {
             if let sessionListWidth { defaults.set(Double(sessionListWidth), forKey: "sessionListWidth") }
@@ -241,6 +244,7 @@ final class AppStore: ObservableObject {
         linkPreferences = SessionLinkPreferences(defaults: defaults)
         autoHandoffs = AutoHandoffs(in: defaults)
         appearance = defaults.string(forKey: "interfaceAppearance").flatMap(AppAppearance.init(rawValue:)) ?? .system
+        activityChartStyle = defaults.string(forKey: "activityChartStyle").flatMap(ActivityChartStyle.init(rawValue:)) ?? .score
         let width = defaults.double(forKey: "sessionListWidth")
         sessionListWidth = width.isFinite && width > 0 ? CGFloat(width) : nil
         language = defaults.string(forKey: "interfaceLanguage").flatMap(AppLanguage.init(rawValue:)) ?? .english

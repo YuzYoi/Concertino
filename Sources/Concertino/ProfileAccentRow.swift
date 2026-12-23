@@ -48,7 +48,7 @@ struct ProfileAccentRow: View {
                     case .agent(let agent):
                         AgentIcon(agent: agent)
                     case .combinedActivity:
-                        Image(systemName: UsageOverview.symbol).font(.system(size: 14))
+                        ActivityIcon(tint: Color(profileRGB: rgb)).scaleEffect(0.9)
                     }
                 }
                 .frame(width: 18, height: 16)

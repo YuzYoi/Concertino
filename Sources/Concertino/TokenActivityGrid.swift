@@ -2,17 +2,33 @@ import AppKit
 import SwiftUI
 import ConcertinoCore
 
+struct ActivityIcon: View {
+    let tint: Color
+
+    var body: some View {
+        ZStack {
+            Path(ScoreMark.activity.background).fill(tint.opacity(ScoreMark.activity.opacity))
+            Path(ScoreMark.activity.foreground).fill(tint)
+        }
+        .frame(width: 18, height: 18).accessibilityHidden(true)
+    }
+}
+
 struct TokenActivityGrid: View {
     @Environment(\.self) private var environment
     let activity: TokenActivity
     let tint: Color
+    let style: ActivityChartStyle
     let title: String
     @ViewState private var width: CGFloat
     @ViewState private var page = 0
+    @ViewState private var dailyPage = 0
     @ViewState private var mode: ActivityMode = .daily
     @ViewState private var voiceOverEnabled = NSWorkspace.shared.isVoiceOverEnabled
 
-    init(activity: TokenActivity, tint: Color, initialWidth: CGFloat? = nil, title: String = "Token activity") {
+    init(activity: TokenActivity, tint: Color, style: ActivityChartStyle,
+         initialWidth: CGFloat? = nil, title: String = "Token activity") {
+        self.style = style
         self.activity = activity
         self.title = title
         self.tint = tint
@@ -20,23 +36,29 @@ struct TokenActivityGrid: View {
     }
 
     var body: some View {
-        let layout = ActivityGridLayout(width: width)
+        // A day needs its own note, so the daily score has shorter pages.
+        // Browsing it should not move the annual view back by a whole year.
+        let position = style == .score && mode == .daily ? $dailyPage : $page
+        let future = position.wrappedValue == 0 ? activity.dates.suffix(6).filter { $0 > activity.today }.count : 0
+        let layout = ActivityGridLayout(width: width, style: style, mode: mode, futureDays: future)
         let oldest = activity.tokens.keys.min().flatMap { activity.dates.firstIndex(of: $0) } ?? activity.dates.count
         let maxOffset = max(0, (activity.dates.count - oldest + 6) / 7 - layout.weeks)
         let lastPage = (maxOffset + layout.weeks - 1) / layout.weeks
-        let currentPage = min(page, lastPage)
+        let currentPage = min(position.wrappedValue, lastPage)
         let offset = min(currentPage * layout.weeks, maxOffset)
         let calendar = activity.recentWeeks(layout.weeks, endingWeeksAgo: offset)
         ActivityCalendar(activity: calendar, mode: mode, select: { mode = $0 }, tint: tint, title: title,
                          environment: environment, layout: layout,
                          page: currentPage, lastPage: lastPage, voiceOverEnabled: voiceOverEnabled,
-                         navigate: { page = $0 })
+                         navigate: { position.wrappedValue = $0 })
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { newWidth in
                 // Include the final backing pixel as the sidebar settles.
                 if abs(newWidth - width) >= environment.pixelLength { width = newWidth }
             }
-            .onChange(of: lastPage) { _, maximum in page = min(page, maximum) }
+            .onChange(of: lastPage) { _, maximum in
+                if position.wrappedValue > maximum { position.wrappedValue = maximum }
+            }
             .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)) { _ in
                 voiceOverEnabled = NSWorkspace.shared.isVoiceOverEnabled
             }
@@ -66,7 +88,7 @@ private struct ActivityCalendar: View {
          page: Int, lastPage: Int, voiceOverEnabled: Bool, navigate: @escaping (Int) -> Void) {
         self.mode = mode
         self.select = select
-        series = ActivitySeries(activity, mode: mode)
+        series = ActivitySeries(activity, mode: mode, style: layout.style)
         self.activity = activity
         self.title = title
         self.page = page
@@ -78,7 +100,7 @@ private struct ActivityCalendar: View {
         let luminance = tint.resolve(in: environment).chartLuminance
         borderStrength = environment.colorScheme == .light ? max(0, Double(luminance) - 0.62) : 0
         self.layout = layout
-        let positive = mode == .daily ? activity.tokens.values.filter { $0 > 0 }.sorted() : []
+        let positive = layout.style == .grid && mode == .daily ? activity.tokens.values.filter { $0 > 0 }.sorted() : []
         thresholds = positive.isEmpty ? [] : [0.25, 0.50, 0.75].map {
             positive[Int(ceil(Double(positive.count) * $0)) - 1]
         }
@@ -88,6 +110,10 @@ private struct ActivityCalendar: View {
         if activity.isLoading { return lang.text("Reading history…") }
         if activity.isIncomplete && series.total == 0 { return lang.text("Usage unavailable") }
         let value = series.total.formatted(.number.notation(.compactName).precision(.significantDigits(1...3)).locale(lang.locale))
+        if layout.dailyNotes {
+            let format = activity.isIncomplete ? "%@ tokens recorded in %@ days" : "%@ tokens in %@ days"
+            return lang.text(format, value, lang.number(series.samples.count))
+        }
         let format = activity.isIncomplete ? "%@ tokens recorded in %@ weeks" : "%@ tokens in %@ weeks"
         return lang.text(format, value, lang.number(layout.weeks))
     }
@@ -102,11 +128,7 @@ private struct ActivityCalendar: View {
 
     private var heading: some View {
         HStack(spacing: 5) {
-            ZStack {
-                Path(ScoreMark.activity.background).fill(tint.opacity(ScoreMark.activity.opacity))
-                Path(ScoreMark.activity.foreground).fill(tint)
-            }
-            .frame(width: 18, height: 18).accessibilityHidden(true)
+            ActivityIcon(tint: tint)
             Text(lang.text(title)).font(AppTypography.sectionTitle).fixedSize()
         }
     }
@@ -119,18 +141,23 @@ private struct ActivityCalendar: View {
 
     private var controls: some View {
         HStack(spacing: 1) {
+            if lastPage > 0 || layout.style == .score {
+                HStack(spacing: 1) {
+                    pageButton(earlier: true)
+                    pageButton(earlier: false)
+                    Hairline(axis: .vertical).frame(height: 12).padding(.horizontal, 4)
+                }
+                .opacity(lastPage > 0 ? 1 : 0)
+                .accessibilityHidden(lastPage == 0)
+                .allowsHitTesting(lastPage > 0)
+            }
             ForEach(ActivityMode.allCases, id: \.self) { option in
                 ChartModeButton(title: lang.text(option.title), selected: option == mode) {
                     select(option)
                 }
                 .help(lang.text(option.description))
             }
-            if lastPage > 0 {
-                Hairline(axis: .vertical).frame(height: 12).padding(.horizontal, 4)
-                pageButton(earlier: true)
-                pageButton(earlier: false)
-            }
-        }.fixedSize()
+        }.frame(minHeight: DesignTokens.iconButtonSize).fixedSize()
     }
 
     var body: some View {
@@ -154,7 +181,9 @@ private struct ActivityCalendar: View {
                 plot
                 ZStack(alignment: .leading) {
                     ForEach(layout.months(in: activity)) { month in
-                        Text(month.id.formatted(.dateTime.month(.abbreviated).locale(lang.locale)))
+                        Text(month.id.formatted(layout.dailyNotes
+                             ? .dateTime.month(.defaultDigits).day().locale(lang.locale)
+                             : .dateTime.month(.abbreviated).locale(lang.locale)))
                             .font(.subheadline).foregroundStyle(.secondary)
                             .fixedSize().offset(x: month.x)
                     }
@@ -206,7 +235,7 @@ private struct ActivityCalendar: View {
     private var plot: some View {
         let empty = Color(nsColor: .quaternaryLabelColor).opacity(contrast == .increased ? 0.8 : 0.44)
         return Canvas { context, _ in
-            if mode == .weekly {
+            if layout.style == .score {
                 staff(in: &context)
                 return
             }
@@ -217,7 +246,6 @@ private struct ActivityCalendar: View {
             var fills = opacities.map { _ in Path() }
             var edges = fills
             for week in 0..<layout.weeks {
-                let levels = mode == .daily ? 0 : series.filledRows(at: week)
                 for row in 0..<7 {
                     let shade: Int
                     if mode == .daily {
@@ -225,7 +253,7 @@ private struct ActivityCalendar: View {
                         let count = series.samples.indices.contains(index) ? series.samples[index].count : 0
                         shade = count > 0 ? 1 + thresholds.prefix { count >= $0 }.count : 0
                     } else {
-                        shade = row >= 7 - levels ? opacities.count - 1 : 0
+                        shade = series.shade(at: week, row: row)
                     }
                     let rect = layout.cell(column: week, row: row)
                     fills[shade].addRoundedRect(in: rect, cornerSize: radius)
@@ -243,7 +271,7 @@ private struct ActivityCalendar: View {
         }
         .frame(width: layout.width, height: layout.height)
         .overlay {
-            ActivityHoverOverlay(series: series, mode: mode, layout: layout, tint: tint, empty: empty,
+            ActivityHoverOverlay(series: series, mode: mode, layout: layout, tint: tint,
                                  dateLabel: dateLabel, usageLabel: usageLabel)
         }
         .accessibilityRepresentation {
@@ -278,11 +306,11 @@ private struct ActivityCalendar: View {
         context.stroke(lines, with: .color(.primary.opacity(contrast == .increased ? 0.27 : 0.11)), lineWidth: 0.65)
 
         let head = ScoreMark.noteheadCenter
-        let quarter = Path(ScoreMark.shared.outline(for: .quarter))
-        let half = Path(ScoreMark.shared.outline(for: .half))
-        for (week, sample) in series.samples.enumerated() {
-            let point = layout.noteCenter(week: week, count: sample.count, peak: series.peak)
-            if sample.count == 0 {
+        let scale = layout.noteScale
+        let rise = scale * 0.90
+        for (index, sample) in series.samples.enumerated() {
+            let point = layout.noteCenter(column: index, count: sample.count, peak: series.peak)
+            if sample.count == 0 || (sample.increment == 0 && sample.coverage == .complete) {
                 if sample.coverage == .complete {
                     zeros.addEllipse(in: CGRect(x: point.x - 1.5, y: point.y - 1.5, width: 3, height: 3))
                 } else {
@@ -291,10 +319,10 @@ private struct ActivityCalendar: View {
                 }
                 continue
             }
-            let scale = layout.pitch * (point.y < layout.height / 2 ? -0.0175 : 0.0175)
-            let transform = CGAffineTransform(a: scale, b: 0, c: 0, d: scale,
-                                              tx: point.x - head.x * scale, ty: point.y - head.y * scale)
-            notes.addPath(sample.coverage == .complete ? quarter : half, transform: transform)
+            let transform = CGAffineTransform(a: scale, b: 0, c: 0, d: rise,
+                                              tx: point.x - head.x * scale, ty: point.y - head.y * rise)
+            let glyph = ScoreMark.shared.outline(for: series.note(for: sample), stemDown: point.y < layout.height / 2)
+            notes.addPath(Path(glyph), transform: transform)
         }
         context.fill(zeros, with: .color(.secondary.opacity(contrast == .increased ? 0.76 : 0.32)))
         context.stroke(missing, with: .color(.secondary), lineWidth: 1)
@@ -311,7 +339,6 @@ private struct ActivityHoverOverlay: View {
     let mode: ActivityMode
     let layout: ActivityGridLayout
     let tint: Color
-    let empty: Color
     let dateLabel: (ActivitySeries.Sample) -> String
     let usageLabel: (ActivitySeries.Sample) -> String
     @ViewState private var hovered: Int?
@@ -321,20 +348,18 @@ private struct ActivityHoverOverlay: View {
     // every mouse movement or change the sample selected under the pointer.
     private func highlight(_ index: Int) -> some View {
         let rect = layout.frame(at: index, mode: mode)
-        let levels = series.filledRows(at: index)
         return Canvas { context, _ in
-            if mode == .weekly {
-                let point = layout.noteCenter(week: 0, count: series.samples[index].count, peak: series.peak)
-                let size = layout.side
-                let halo = CGRect(x: point.x - size / 2, y: point.y - size / 2, width: size, height: size)
+            if layout.style == .score {
+                let point = layout.noteCenter(column: index, count: series.samples[index].count, peak: series.peak)
+                let size = layout.notePitch * 0.82
+                let halo = CGRect(x: point.x - rect.minX - size / 2, y: point.y - size / 2, width: size, height: size)
                 context.fill(Path(ellipseIn: halo), with: .color(tint.opacity(0.2)))
                 context.stroke(Path(ellipseIn: halo), with: .color(tint), lineWidth: 1)
                 return
             }
             for row in 0..<(mode == .daily ? 1 : 7) {
-                let lit = mode == .daily ? series.samples[index].count > 0 : row >= 7 - levels
+                let lit = mode == .daily ? series.samples[index].count > 0 : series.shade(at: index, row: row) > 0
                 let path = Path(roundedRect: layout.cell(column: 0, row: row), cornerRadius: layout.radius)
-                context.fill(path, with: .color(lit ? tint : empty))
                 context.fill(path, with: .color(lit ? .black.opacity(0.22) : tint.opacity(0.2)))
             }
         }
@@ -385,6 +410,7 @@ private struct ActivityHoverOverlay: View {
             .accessibilityHidden(true)
             .onChange(of: series.samples.first?.start) { _, _ in hovered = nil }
             .onChange(of: layout.width) { _, _ in hovered = nil }
+            .onChange(of: layout.style) { _, _ in hovered = nil }
             .onDisappear { hovered = nil }
     }
 }

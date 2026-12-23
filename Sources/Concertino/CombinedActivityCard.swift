@@ -151,6 +151,7 @@ struct CombinedActivityCard: View {
                 if wide { Hairline(axis: .vertical) }
                 TokenActivityGrid(activity: store.combinedActivity ?? TokenActivity(asOf: store.library.refreshed),
                                   tint: store.combinedActivityColor,
+                                  style: store.activityChartStyle,
                                   initialWidth: max(200, wide ? width - 265 : width),
                                   title: summary.entries.count == 1 ? "Token activity" : "Combined activity")
             }

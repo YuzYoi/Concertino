@@ -17,7 +17,7 @@ struct ProjectGit: Identifiable, Sendable {
     }
 
     var arguments: [String] {
-        ["-i", "PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
+        ["-i", "PATH=/usr/bin:/bin", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
          "GIT_TERMINAL_PROMPT=0", "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_OPTIONAL_LOCKS=0",
          "/usr/bin/git", "--no-pager", "--no-replace-objects", "--literal-pathspecs", "-C", path,
          "--git-dir=.git", "--work-tree=.", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
@@ -48,8 +48,11 @@ struct ProjectGit: Identifiable, Sendable {
         let rows: [Entry]
         let columns: Int
         let hasMore: Bool
+        let truncated: Bool
 
-        init(_ commits: [Commit], more: Bool) {
+        init(_ commits: [Commit], more: Bool, truncated: Bool = false) {
+            hasMore = more
+            self.truncated = truncated
             // Topological order guarantees that each parent is still ahead.
             // Retain one lane per pending parent, joining lanes at merges.
             var lanes: [String] = []
@@ -65,6 +68,13 @@ struct ProjectGit: Identifiable, Sendable {
                     lanes.insert(parent, at: insertion)
                     insertion += 1
                 }
+                // A repository with many unrelated branch tips can otherwise
+                // allocate a quadratic number of paths that overlap at this width.
+                guard max(lanes.count, at + 1) <= 12 else {
+                    rows = commits.map { Entry(commit: $0, column: 0, incoming: false, through: [], outgoing: []) }
+                    columns = 0
+                    return
+                }
                 let slots = Dictionary(uniqueKeysWithValues: lanes.enumerated().map { ($1, $0) })
                 let through = prior.enumerated().compactMap { start, id in
                     slots[id].map { Entry.Line(from: start, to: $0) }
@@ -75,7 +85,6 @@ struct ProjectGit: Identifiable, Sendable {
             }
             rows = entries
             columns = widest
-            hasMore = more
         }
     }
 
@@ -98,6 +107,13 @@ struct ProjectGit: Identifiable, Sendable {
         let path: String
         let previous: String?
         var label: String { (previous.map { $0 + " → " } ?? "") + path }
+        var name: String { (path as NSString).lastPathComponent }
+        var directory: String { (path as NSString).deletingLastPathComponent }
+        var oldName: String? {
+            guard let previous else { return nil }
+            return (previous as NSString).deletingLastPathComponent == directory
+                ? (previous as NSString).lastPathComponent : previous
+        }
     }
 
     struct Changes: Sendable {
@@ -137,7 +153,8 @@ struct ProjectGit: Identifiable, Sendable {
                                  title: title.isEmpty ? String(id.prefix(8)) : title))
         }
         guard !output.truncated || !commits.isEmpty else { return nil }
-        return Page(Array(commits.prefix(limit)), more: commits.count > limit)
+        let more = commits.count > limit
+        return Page(Array(commits.prefix(limit)), more: more, truncated: !more && output.truncated)
     }
 
     /// Use the same immutable endpoints for the list and each file's patch,
@@ -169,11 +186,65 @@ struct ProjectGit: Identifiable, Sendable {
         return Changes(files: files, truncated: result.truncated || !fields.isEmpty)
     }
 
-    func patch(for file: File, in commit: Commit) async -> String? {
+    struct Patch: Sendable {
+        struct Line: Identifiable, Sendable {
+            enum Kind: Sendable { case addition, deletion, context, header }
+            let id: Int
+            let kind: Kind
+            let text: String
+        }
+
+        let raw: String
+        let lines: [Line]
+        let truncated: Bool
+        let binary: Bool
+        let renameOnly: Bool
+
+        init(_ text: String, truncated: Bool) {
+            raw = text
+            self.truncated = truncated
+            var body: [Line] = []
+            var inHunk = false, binary = false, unchanged = false
+            var header: Line?
+            // A source line can itself begin with +++ or ---. Only interpret
+            // file metadata outside a hunk. Keep other formats available verbatim.
+            let parts = text.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
+            for (i, part) in parts.enumerated() {
+                if part.hasPrefix("diff --git ") { inHunk = false }
+                if part.hasPrefix("@@ ") {
+                    inHunk = true
+                    let location = Line(id: i, kind: .header, text: String(part))
+                    if let header {
+                        if body.first?.kind != .header { body.insert(header, at: 0) }
+                        body.append(location)
+                    } else { header = location }
+                } else if inHunk, let marker = part.first {
+                    let kind: Line.Kind
+                    switch marker {
+                    case "+": kind = .addition
+                    case "-": kind = .deletion
+                    case " ": kind = .context
+                    default: kind = .header
+                    }
+                    body.append(Line(id: i, kind: kind, text: String(kind == .header ? part : part.dropFirst())))
+                } else if part.hasPrefix("Binary files ") || part == "GIT binary patch" {
+                    binary = true
+                } else if part == "similarity index 100%" {
+                    unchanged = true
+                }
+            }
+            self.binary = binary
+            lines = body
+            renameOnly = unchanged && !binary && !truncated && body.isEmpty && text.contains("\nrename to ")
+                && !text.contains("\nold mode ")
+        }
+    }
+
+    func patch(for file: File, in commit: Commit) async -> Patch? {
         let names = [file.previous, file.path].compactMap { $0 }
         guard names.allSatisfy({ !$0.isEmpty && !$0.utf8.contains(0) && !$0.contains("\u{FFFD}") }),
               let output = await compare(commit, options: ["--patch", "--unified=3"], files: names, bytes: 32_768)
         else { return nil }
-        return output.text + (output.truncated ? "\n…" : "")
+        return Patch(output.text, truncated: output.truncated)
     }
 }

@@ -363,7 +363,10 @@ import SystemConfiguration
 
     private static func agentSelection(_ home: URL, _ defaults: UserDefaults) async throws {
         let index = LocalIndex(home: home)
+        defaults.set("invalid", forKey: "activityChartStyle")
         let store = AppStore(defaults: defaults, localIndex: index)
+        try expect(store.activityChartStyle == .score, "Unsupported chart preference must fall back to sheet music")
+        store.activityChartStyle = .grid
         try expect(!store.appActivity.observing && store.workspace.recordedApps.isEmpty, "Recording must be opt-in")
         store.applyScannedLibrary(await index.scan())
         try expect(store.detectedAgents.isEmpty, "Missing data was treated as an installed agent")
@@ -417,6 +420,7 @@ import SystemConfiguration
         try expect(store.route == .overview && store.library.profiles.isEmpty && store.detectedAgents.isEmpty &&
                    store.combinedUsage.entries.isEmpty, "An obsolete scan returned after the source was disabled")
         let reopened = AppStore(defaults: defaults, localIndex: index)
+        try expect(reopened.activityChartStyle == .grid, "The chart style selected in Settings must survive a relaunch")
         try expect(reopened.workspace.enabledAgents.isEmpty && !reopened.appActivity.observing,
                    "Disabled sources were enabled on relaunch")
         store.workspace.disabledAgents.remove(.codex)

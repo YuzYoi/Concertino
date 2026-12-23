@@ -66,6 +66,13 @@ final class ProxyTrafficFile: Sendable {
     init(files: MihomoFiles) { file = ProxyTrafficFile(files: files) }
     deinit { reader?.cancel() }
 
+    /// The menu must also use the shared sample while the stream is starting,
+    /// reconnecting or falling back to controller-wide counter differences.
+    func suppliesMenu(for api: MihomoController) -> Bool {
+        if case .managed(let managed, _) = source { return managed == api }
+        return controller == api
+    }
+
     func configure(workspace: WorkspacePreferences, managed: MihomoController?, profile: String? = nil) {
         let visible = workspace.showNetworkMenu || workspace.choice(.network, on: .sidebar) != false ||
             workspace.choice(.network, on: .overview) != false
@@ -81,7 +88,8 @@ final class ProxyTrafficFile: Sendable {
                     file.save(history.archive)
                 }
             }
-            history.keepDailyTotals(saving)
+            history.setHistorySaving(saving)
+            lastSave = .distantPast
             initialized = true
         }
         updateController(managed, profile: profile)

@@ -45,7 +45,6 @@ struct ProfileView: View {
                         }
                     }
 
-                    // Row 2: 52-Week Activity Heatmap
                     SectionCard {
                         let initialGridWidth = availableWidth > 0
                             ? max(200, min(availableWidth, DesignTokens.profileMaxWidth) - DetailLayout.pageInset * 2 - DesignTokens.cardPadding * 2)
@@ -53,6 +52,7 @@ struct ProfileView: View {
                         TokenActivityGrid(
                             activity: store.activity[agent] ?? TokenActivity(asOf: now),
                             tint: tint,
+                            style: store.activityChartStyle,
                             initialWidth: initialGridWidth
                         )
                     }

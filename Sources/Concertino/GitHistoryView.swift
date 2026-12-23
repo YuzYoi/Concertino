@@ -109,28 +109,35 @@ struct GitHistorySheet: View {
                     let item = row.commit
                     Button { selected = item.id } label: {
                         HStack(spacing: 6) {
-                            GitLanes(row: row, columns: page.columns)
+                            GitLanes(row: row, columns: page.columns, selected: item.id == current)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(verbatim: item.title).font(.body.weight(row.id == current ? .medium : .regular))
                                     .lineLimit(1)
                                 HStack(spacing: 7) {
-                                    Text(verbatim: item.shortID).monospaced().fixedSize()
                                     if !item.refs.isEmpty {
-                                        Text(verbatim: item.refs.replacingOccurrences(of: "HEAD -> ", with: "HEAD → "))
-                                            .foregroundStyle(AppPalette.cobalt)
-                                    } else { Text(verbatim: item.author) }
+                                        HStack(spacing: 3) {
+                                            Image(systemName: "arrow.triangle.branch").imageScale(.small)
+                                            Text(verbatim: item.refs.replacingOccurrences(of: "HEAD -> ", with: ""))
+                                                .truncationMode(.middle)
+                                        }
+                                        .foregroundStyle(GitColors.lane(row.column)).layoutPriority(1)
+                                    }
+                                    if !item.author.isEmpty { Text(verbatim: item.author) }
                                     Spacer(minLength: 0)
                                     Text(verbatim: item.date.formatted(.dateTime.month(.abbreviated).day().locale(lang.locale)))
                                         .fixedSize()
                                 }.font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
-                        }.frame(height: 50).padding(.horizontal, 8)
+                        }.frame(height: 47).padding(.horizontal, 7)
                     }
                     .buttonStyle(DetailRowStyle(selected: item.id == current))
                     .accessibilityAddTraits(item.id == current ? .isSelected : [])
-                    .help([item.title, item.refs, item.author].filter { !$0.isEmpty }.joined(separator: "\n"))
+                    .help([item.title, item.refs, item.author, item.shortID].filter { !$0.isEmpty }.joined(separator: "\n"))
                 }
-                if page.hasMore, limit < 1_000 {
+                if page.truncated || (page.hasMore && limit >= 1_000) {
+                    Text(lang.text("Only the first %@ commits are shown.", lang.number(page.rows.count)))
+                        .font(.caption).foregroundStyle(.secondary).padding(.top, 6)
+                } else if page.hasMore {
                     Button(lang.text("Show more")) {
                         limit += 100
                         revision += 1
@@ -141,15 +148,42 @@ struct GitHistorySheet: View {
     }
 }
 
+// Primer light and dark theme colors, scoped to the Git viewer.
+private enum GitColors {
+    static let blue = AppPalette.dynamic(light: (9, 105, 218), dark: (68, 147, 248))
+    static let purple = AppPalette.dynamic(light: (130, 80, 223), dark: (171, 125, 248))
+    static let green = AppPalette.dynamic(light: (26, 127, 55), dark: (63, 185, 80))
+    static let ochre = AppPalette.dynamic(light: (154, 103, 0), dark: (210, 153, 34))
+    static let added = AppPalette.dynamic(light: (218, 251, 225), dark: (26, 51, 37))
+    static let deleted = AppPalette.dynamic(light: (255, 235, 233), dark: (52, 31, 36))
+    private static let lanes = [blue, purple, ochre, green]
+    static func lane(_ column: Int) -> Color { lanes[column % lanes.count] }
+
+    private static let addedDot = AppPalette.dynamic(light: (74, 194, 107), dark: (86, 211, 100))
+    private static let deletedDot = AppPalette.dynamic(light: (255, 129, 130), dark: (255, 123, 114))
+    private static let modifiedDot = AppPalette.dynamic(light: (212, 167, 44), dark: (227, 179, 65))
+    private static let renamedDot = AppPalette.dynamic(light: (84, 174, 255), dark: (121, 192, 255))
+
+    static func status(_ change: ProjectGit.Change) -> Color {
+        switch change {
+        case .added: addedDot
+        case .deleted: deletedDot
+        case .modified: modifiedDot
+        case .renamed: renamedDot
+        case .type: .secondary
+        }
+    }
+}
+
 private struct GitLanes: View {
     let row: ProjectGit.Entry
     let columns: Int
+    let selected: Bool
 
     var body: some View {
         Canvas { context, size in
-            func x(_ i: Int) -> CGFloat { 5 + CGFloat(i) * (size.width - 10) / CGFloat(max(1, columns - 1)) }
-            func tint(_ column: Int) -> Color {
-                [AppPalette.cobalt, AppPalette.ocean, AppPalette.iris, AppPalette.amber][column % 4]
+            func x(_ i: Int) -> CGFloat {
+                8 + CGFloat(i) * (size.width - 16) / CGFloat(max(1, columns - 1))
             }
             let middle = size.height / 2
             func branch(_ from: Int, _ to: Int, start: CGFloat, end: CGFloat) {
@@ -159,15 +193,24 @@ private struct GitLanes: View {
                 let bend = (middle + end) / 2
                 line.addCurve(to: CGPoint(x: x(to), y: end),
                               control1: CGPoint(x: x(from), y: bend), control2: CGPoint(x: x(to), y: bend))
-                context.stroke(line, with: .color(tint(to).opacity(0.7)), lineWidth: 1.5)
+                let lane = GitColors.lane(max(from, to))
+                context.stroke(line, with: .color(lane.opacity(0.76)), lineWidth: 1.5)
             }
             for edge in row.through { branch(edge.from, edge.to, start: 0, end: size.height) }
             if row.incoming { branch(row.column, row.column, start: 0, end: middle) }
             for parent in row.outgoing { branch(row.column, parent, start: middle, end: size.height) }
-            let dot = Path(ellipseIn: CGRect(x: x(row.column) - 3.5, y: middle - 3.5, width: 7, height: 7))
-            context.fill(dot, with: .color(tint(row.column)))
+            let radius: CGFloat = selected ? 4 : 3
+            let dot = CGRect(x: x(row.column) - radius, y: middle - radius, width: radius * 2, height: radius * 2)
+            let tint = GitColors.lane(row.column)
+            if selected {
+                context.fill(Path(ellipseIn: dot), with: .color(tint))
+                context.stroke(Path(ellipseIn: dot.insetBy(dx: -2, dy: -2)), with: .color(tint.opacity(0.28)), lineWidth: 2)
+            } else {
+                context.fill(Path(ellipseIn: dot), with: .color(Surface.paper))
+                context.stroke(Path(ellipseIn: dot), with: .color(columns > 0 ? tint : .secondary), lineWidth: 1.6)
+            }
         }
-        .frame(width: min(70, 10 + CGFloat(columns - 1) * 11))
+        .frame(width: min(86, 16 + CGFloat(max(0, columns - 1)) * 13))
         .accessibilityHidden(true)
     }
 }
@@ -180,6 +223,7 @@ private struct GitCommitView: View {
     @ViewState private var changes: ProjectGit.Changes?
     @ViewState private var loading = true
     @ViewState private var file: ProjectGit.File?
+    @ViewState private var raw = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -192,20 +236,29 @@ private struct GitCommitView: View {
                 Spacer()
                 Text(verbatim: lang.timestamp(commit.date)).font(.caption).foregroundStyle(.secondary)
             }
-            Text(verbatim: commit.title).font(.headline).lineLimit(3).help(commit.title).textSelection(.enabled)
+            Text(verbatim: commit.title).font(.system(size: 15, weight: .semibold)).lineLimit(3).help(commit.title).textSelection(.enabled)
             if !commit.author.isEmpty {
                 Text(verbatim: commit.author).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
             if commit.parents.count > 1 {
-                Text(lang.text("Compared with first parent %@", String(commit.parents[0].prefix(8))))
+                Text(lang.text("Compared with %@ before the merge", String(commit.parents[0].prefix(8))))
                     .font(.caption).foregroundStyle(.secondary)
             }
             Hairline().padding(.vertical, 3)
             if let file {
-                Button { self.file = nil } label: {
-                    Label(lang.text("Changed files"), systemImage: "chevron.backward")
-                }.buttonStyle(TextActionStyle()).font(.callout)
-                GitPatchView(repository: repository, commit: commit, file: file)
+                HStack {
+                    Button { self.file = nil } label: {
+                        Label(lang.text("Changed files"), systemImage: "chevron.backward")
+                    }.buttonStyle(TextActionStyle()).font(.callout)
+                    Spacer()
+                    let title = lang.text(raw ? "Show formatted changes" : "Show raw diff")
+                    HeaderIconButton(action: { raw.toggle() }) {
+                        Image(systemName: raw ? "text.alignleft" : "chevron.left.forwardslash.chevron.right")
+                    }
+                    .help(title).accessibilityLabel(title)
+                }
+                GitPatchView(repository: repository, commit: commit, file: file, raw: raw)
+                    .id(file.id)
             } else if let changes {
                 if changes.files.isEmpty {
                     Text(lang.text("No file changes to preview.")).foregroundStyle(.secondary)
@@ -219,16 +272,7 @@ private struct GitCommitView: View {
                         LazyVStack(alignment: .leading, spacing: 1) {
                             ForEach(changes.files) { item in
                                 Button { file = item } label: {
-                                    HStack(spacing: 6) {
-                                        Text(verbatim: item.change.rawValue)
-                                            .font(.callout.monospaced().weight(.medium))
-                                            .foregroundStyle(item.change == .deleted ? AppPalette.coral :
-                                                item.change == .added ? AppPalette.ocean : AppPalette.cobalt)
-                                            .frame(width: 16)
-                                        Text(verbatim: item.label).lineLimit(1).truncationMode(.middle)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                        Image(systemName: "chevron.forward").font(.caption2).foregroundStyle(.secondary)
-                                    }.frame(height: 30).padding(.horizontal, 5)
+                                    GitFileRow(file: item)
                                 }
                                 .buttonStyle(DetailRowStyle())
                                 .accessibilityLabel(lang.text(item.change.title) + " " + item.label)
@@ -249,22 +293,71 @@ private struct GitCommitView: View {
     }
 }
 
+private struct GitFileRow: View {
+    @Environment(\.appLanguage) private var lang
+    let file: ProjectGit.File
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "doc").font(.body).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: file.name).lineLimit(1).truncationMode(.middle)
+                if let name = file.oldName {
+                    Text(lang.text("Previously %@", name))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                } else if !file.directory.isEmpty {
+                    Text(verbatim: file.directory)
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
+            }
+            Spacer(minLength: 4)
+            HStack(spacing: 5) {
+                Circle().fill(GitColors.status(file.change)).frame(width: 5, height: 5)
+                Text(lang.text(file.change.title)).font(.callout).foregroundStyle(.secondary)
+            }.fixedSize()
+            Image(systemName: "chevron.forward").font(.caption2).foregroundStyle(.secondary)
+        }
+        .frame(height: 45).padding(.horizontal, 5)
+    }
+}
+
 private struct GitPatchView: View {
     @Environment(\.appLanguage) private var lang
     let repository: ProjectGit
     let commit: ProjectGit.Commit
     let file: ProjectGit.File
-    @ViewState private var patch: String?
+    let raw: Bool
+    @ViewState private var patch: ProjectGit.Patch?
     @ViewState private var loading = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(verbatim: file.label).font(AppTypography.sectionTitle).lineLimit(1).truncationMode(.middle)
+            Text(verbatim: file.name).font(AppTypography.sectionTitle).lineLimit(1).truncationMode(.middle)
                 .help(file.label)
+            if !file.directory.isEmpty {
+                Text(verbatim: file.directory).font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle).help(file.path)
+            }
             if let patch {
-                ScrollView([.vertical, .horizontal]) {
-                    Text(verbatim: patch).font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled).fixedSize()
+                if patch.truncated {
+                    Text(lang.text("Only the beginning of this diff is shown.")).font(.caption).foregroundStyle(.secondary)
+                }
+                if raw {
+                    original(patch)
+                } else if patch.binary {
+                    Text(lang.text("Binary file. No text diff available.")).foregroundStyle(.secondary)
+                } else if patch.renameOnly {
+                    Text(verbatim: file.label).font(.callout).textSelection(.enabled).lineLimit(3).help(file.label)
+                    Text(lang.text("File contents unchanged.")).font(.callout).foregroundStyle(.secondary)
+                } else if !patch.lines.isEmpty {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(patch.lines) { GitPatchLine(line: $0) }
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                } else {
+                    original(patch)
                 }
             } else if loading { ProgressView().controlSize(.small) }
             else { Text(lang.text("Commit found. Could not load the changes.")).foregroundStyle(.secondary) }
@@ -275,5 +368,37 @@ private struct GitPatchView: View {
             patch = result
             loading = false
         }
+    }
+
+    private func original(_ patch: ProjectGit.Patch) -> some View {
+        ScrollView([.vertical, .horizontal]) {
+            Text(verbatim: patch.raw).font(.system(.caption, design: .monospaced))
+                .textSelection(.enabled).fixedSize()
+        }
+    }
+}
+
+private struct GitPatchLine: View {
+    let line: ProjectGit.Patch.Line
+
+    private var style: (marker: String, color: Color) {
+        switch line.kind {
+        case .addition: ("+", GitColors.added)
+        case .deletion: ("−", GitColors.deleted)
+        case .header: ("", Surface.innerTile)
+        case .context: ("", .clear)
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(verbatim: style.marker).fontWeight(.semibold).frame(width: 11)
+            Text(verbatim: line.text.isEmpty ? " " : line.text).textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .font(.system(size: 11.5, design: .monospaced))
+        .padding(.horizontal, 6).padding(.vertical, 5)
+        .background(style.color)
     }
 }

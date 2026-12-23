@@ -398,7 +398,7 @@ private struct RouteTrack {
                 // Keep one glyph in flight and change it while hidden at the next node.
                 let hops = Int(age / cycle) * segments.count + step
                 let first: ScoreMark.Note = forward ? .eighth : .half
-                let notes = ScoreMark.Note.allCases
+                let notes = RouteNote.sequence
                 let note = notes[(first.rawValue + hops) % notes.count]
                 return Frame(point: edge.point(at: forward ? t : 1 - t), note: note, opacity: opacity * fade)
             }
@@ -628,7 +628,8 @@ struct TransferColor: ShapeStyle {
 }
 
 private enum RouteNote {
-    // Center each Bravura notehead on the route. All five share the same scale.
+    static let sequence: [ScoreMark.Note] = [.half, .quarter, .eighth, .sixteenth, .dottedQuarter]
+    // Center each Bravura notehead on the route.
     private static let glyphs = ScoreMark.Note.allCases.map { note in
         let scale: CGFloat = 0.13
         let head = ScoreMark.noteheadCenter

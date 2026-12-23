@@ -35,7 +35,7 @@ public struct TokenActivity: Sendable {
         guard asOf == other.asOf, calendar == other.calendar, dates.last == other.dates.last else { return nil }
         var result = self
         if other.dates.count > dates.count { result.dates = other.dates }
-        result.tokens.merge(other.tokens, uniquingKeysWith: +)
+        for (day, count) in other.tokens { result.accumulate(count, on: day) }
         result.uncertain += other.uncertain
         result.pendingThrough = [pendingThrough, other.pendingThrough].compactMap { $0 }.max()
         return result
@@ -71,10 +71,22 @@ public struct TokenActivity: Sendable {
             }
             let day = previousDay?.start ?? calendar.startOfDay(for: event.date)
             guard day >= earliestVisibleDay else { continue }
-            tokens[day, default: 0] += event.tokens
+            accumulate(event.tokens, on: day)
             earliest = min(earliest, day)
         }
         extendHistory(to: earliest)
+    }
+
+    // A corrupt record must not wrap a daily total or crash a subsequent
+    // merge. Keep the known lower bound and mark just that day incomplete.
+    private mutating func accumulate(_ count: Int, on day: Date) {
+        let current = tokens[day, default: 0]
+        guard count >= 0, count <= Int.max - current else {
+            if count > 0 { tokens[day] = .max }
+            if uncertain.last != day...day { uncertain.append(day...day) }
+            return
+        }
+        tokens[day] = current + count
     }
 
     // A session's first metered request can predate the oldest timestamp in its index.

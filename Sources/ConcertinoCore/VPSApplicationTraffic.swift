@@ -206,6 +206,14 @@ public struct VPSApplicationSnapshot: Sendable {
         return (connection.upload, connection.download)
     }
 
+    /// Membership does not require retaining a previous connection snapshot or
+    /// estimating per-app rates. Direct and unidentified connections stay out.
+    public var applicationsByRoute: [String: Set<String>] {
+        connections.values.reduce(into: [:]) { paths, connection in
+            paths[connection.route, default: []].insert(connection.bundle)
+        }
+    }
+
     public func rates(since previous: Self?) -> [String: [String: VPSByteRate]] {
         var result: [String: [String: VPSByteRate]] = [:]
         let interval = previous.map { time - $0.time } ?? 0

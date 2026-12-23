@@ -277,39 +277,44 @@ private struct ProxyNodePicker: View {
         let group = proxy.selector(named: picked.isEmpty ? proxy.automaticGroup ?? "" : picked)
         let name = group.map(proxy.choice)
         let value = name.map(lang.proxyLabel) ?? lang.text(profile.mode == .direct ? "Direct" : "Automatic")
-        HStack(spacing: 8) {
-            Button { presented.toggle() } label: {
-                HStack(spacing: 5) {
-                    Text(verbatim: value).font(.body).lineLimit(1).truncationMode(.middle)
-                    Image(systemName: "chevron.down").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
-                }.frame(minHeight: 24)
-            }
-            .buttonStyle(TextActionStyle(presented: presented))
-            .help(value).accessibilityLabel(lang.text("Nodes")).accessibilityValue(value)
-            .popover(isPresented: $presented, arrowEdge: .bottom) {
-                ProxyNodes(proxy: proxy, profile: profile, picked: $picked, presented: $presented)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if let node = name.flatMap(proxy.measuredNode) {
-                let pending = proxy.pendingTests.contains(node)
-                Button { proxy.testNodes(only: node) } label: {
-                    // Reserve the same trailing slot while a new result is pending.
-                    ZStack(alignment: .trailing) {
-                        NodeLatency(result: .milliseconds(9999), lang: lang).hidden().accessibilityHidden(true)
-                        if let delay = proxy.delays[node] {
-                            NodeLatency(result: delay, lang: lang, pending: pending)
-                        } else if pending {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            Image(systemName: "waveform.path.ecg").foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(minHeight: 24).fixedSize().contentShape(Rectangle())
+        GeometryReader { space in
+            HStack(spacing: 8) {
+                Button { presented.toggle() } label: {
+                    HStack(spacing: 5) {
+                        Text(verbatim: value).font(.body).lineLimit(1).truncationMode(.middle)
+                        Image(systemName: "chevron.down").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                    }.frame(minHeight: 24)
                 }
-                .buttonStyle(TextActionStyle()).disabled(!proxy.canTestNodes)
-                .help(lang.text(pending ? "Testing…" : "Test latency")).accessibilityLabel(lang.text("Test latency"))
-                .accessibilityValue(proxy.delays[node]?.label(lang) ?? "")
-            }
+                .buttonStyle(TextActionStyle(presented: presented))
+                .help(value).accessibilityLabel(lang.text("Nodes")).accessibilityValue(value)
+                .popover(isPresented: $presented, arrowEdge: .bottom) {
+                    ProxyNodes(proxy: proxy, profile: profile, picked: $picked, presented: $presented)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let node = name.flatMap(proxy.measuredNode) {
+                    let pending = proxy.pendingTests.contains(node)
+                    Button { proxy.testNodes(only: node) } label: {
+                        // Reserve the same trailing slot while a new result is pending.
+                        ZStack {
+                            NodeLatency(result: .milliseconds(9999), lang: lang).hidden().accessibilityHidden(true)
+                            if let delay = proxy.delays[node] {
+                                NodeLatency(result: delay, lang: lang, pending: pending)
+                            } else if pending {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "waveform.path.ecg").foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(minHeight: 24).fixedSize().contentShape(Rectangle())
+                    }
+                    .buttonStyle(TextActionStyle()).disabled(!proxy.canTestNodes)
+                    // Center the whole reading over the last routing segment,
+                    // including the picker's 3 pt inset on each side.
+                    .frame(width: space.size.width / 3 + 4)
+                    .help(lang.text(pending ? "Testing…" : "Test latency")).accessibilityLabel(lang.text("Test latency"))
+                    .accessibilityValue(proxy.delays[node]?.label(lang) ?? "")
+                }
+            }.frame(height: space.size.height)
         }
     }
 }

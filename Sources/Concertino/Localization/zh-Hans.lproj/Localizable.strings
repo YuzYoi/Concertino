@@ -73,6 +73,11 @@
 "Token activity" = "Token 用量日历";
 "Earlier weeks" = "更早的几周";
 "Later weeks" = "更近的几周";
+"Activity chart" = "活动图表";
+"Sheet music" = "五线谱";
+"Heatmap" = "热力图";
+"%@ tokens in %@ days" = "%2$@ 天共 %1$@ token";
+"%@ tokens recorded in %@ days" = "%2$@ 天已记录 %1$@ token";
 "Daily token usage" = "每日 token 用量";
 "Reading history…" = "正在读取历史记录…";
 "Loading usage…" = "正在读取用量…";
@@ -435,7 +440,7 @@
 "No readings" = "暂无记录";
 "Uploads and downloads recorded on this Mac for this profile. Your provider reports the balance separately." = "此处统计这台 Mac 使用当前配置时的上传和下载量。剩余流量由服务商提供。";
 "Traffic recorded across profiles on this Mac, including today. A dash means no readings." = "汇总这台 Mac 上各配置今天和前 6 天的流量。横线表示当天没有记录。";
-"Mihomo traffic" = "Mihomo 实时流量";
+"Mihomo traffic" = "Mihomo 流量";
 "Since Mihomo started" = "启动后累计";
 "Totals reset when Mihomo restarts or its counters are cleared." = "重启 Mihomo 或清空流量统计后，下载量和上传量会重新累计。";
 "App traffic" = "应用流量";
@@ -842,7 +847,8 @@
 "Start Mihomo without changing system settings." = "启动 Mihomo，保留系统网络设置。";
 "Other proxy active" = "其他代理已启用";
 "Reject" = "拒绝";
-"Network diagnostics" = "网络诊断";
+"Network traffic" = "网络流量";
+"Live speed" = "实时速率";
 "%@ of %@ used" = "已用 %@，共 %@";
 "%@ used" = "已用 %@";
 "%@ total" = "共 %@";
@@ -1065,7 +1071,14 @@
 "Could not read this Git repository." = "无法读取这个 Git 仓库。";
 "No commits yet." = "还没有提交记录。";
 "Copy commit hash" = "复制提交哈希值";
-"Compared with first parent %@" = "与第一个父提交 %@ 对比";
+"Compared with %@ before the merge" = "与合并前的版本 %@ 比较";
+"Previously %@" = "原名 %@";
+"Show formatted changes" = "查看格式化差异";
+"Show raw diff" = "查看原始差异";
+"Only the beginning of this diff is shown." = "改动较多，仅显示开头部分。";
+"Only the first %@ commits are shown." = "仅显示前 %@ 条提交。";
+"Binary file. No text diff available." = "二进制文件无法显示文字差异。";
+"File contents unchanged." = "文件内容未变。";
 "Changed files" = "改动文件";
 "Unlink" = "解除关联";
 "Commit hash" = "提交哈希";
@@ -1116,6 +1129,20 @@
 "Concertino will download and verify the update before restarting." = "Concertino 将下载并验证新版，然后重启。";
 "Install the latest release in Applications." = "请将最新版安装到「应用程序」。";
 
+"WhatsNew.ActivityViews.title" = "五线谱和热力图";
+"WhatsNew.ActivityViews.detail" = "在「设置」的「通用」里选择五线谱或热力图，每日、每周和累计用量会一起切换。";
+"WhatsNew.ReadingNotes.title" = "怎么看音符";
+"WhatsNew.ReadingNotes.detail" = "音符越高，用量越多。在「累计」视图中，高度表示累计用量，音符的形状反映当周用量。";
+"WhatsNew.ProjectGit.title" = "Git 提交记录";
+"WhatsNew.ProjectGit.detail" = "从项目或会话打开提交图，选中一次提交就能看到改了哪些文件。点开文件，可以逐行查看增删内容。";
+"WhatsNew.TrafficWeek.title" = "最近 7 天的网络流量";
+"WhatsNew.TrafficWeek.detail" = "切换查看最近 5 分钟的网速曲线和最近 7 天的每日流量。关闭「保留 7 天流量统计」会清除这台 Mac 上保存的流量记录。";
+"WhatsNew.RouteMenu.title" = "选择节点";
+"WhatsNew.RouteMenu.detail" = "点开当前线路就能切换节点或批量测延迟。节点多时可按名称搜索，展开列表也不会把下方的图表挤走。";
+"WhatsNew.SharedSpeed.title" = "菜单栏和网络页的网速";
+"WhatsNew.SharedSpeed.detail" = "两处共用同一份实时读数。切到其他页面再回来，刚才的网速曲线还在。";
+"WhatsNew.StableActivityTabs.title" = "切换图表更平稳";
+"WhatsNew.StableActivityTabs.detail" = "切换每日、每周和累计用量时，选项文字保持原位。两张网络流量图也统一了高度，下面的内容不会跟着跳动。";
 "WhatsNew.ReadingLine.title" = "滚动长对话";
 "WhatsNew.ReadingLine.detail" = "加载更早的消息时，尽量保持当前阅读位置，减少画面闪白、文字重叠和跳动。";
 "WhatsNew.InlineMath.title" = "公式和图表";

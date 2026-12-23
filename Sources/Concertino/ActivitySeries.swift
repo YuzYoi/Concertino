@@ -1,6 +1,11 @@
 import Foundation
 import ConcertinoCore
 
+enum ActivityChartStyle: String, CaseIterable {
+    case score = "Sheet music"
+    case grid = "Heatmap"
+}
+
 enum ActivityMode: CaseIterable {
     case daily, weekly, cumulative
 
@@ -21,70 +26,113 @@ enum ActivityMode: CaseIterable {
     }
 }
 
-/// All three views use the same page. Only include elapsed days of the
-/// current week. A missing reading remains missing when it is aggregated.
+/// Only include elapsed days of the current week. A missing reading remains
+/// missing when it is aggregated.
 struct ActivitySeries {
     struct Sample {
         let start: Date
         let end: Date
         let count: Int
+        let increment: Int
         let coverage: TokenActivity.Coverage
     }
 
     let samples: [Sample]
     let total: Int
     let peak: Int
+    private let noteThresholds: (whole: Int, half: Int, quarter: Int, eighth: Int)?
 
-    // A nonzero week always has a visible mark, even beside a heavy week.
-    // A running total uses the last visible week's total as the same scale.
-    func filledRows(at index: Int) -> Int {
-        guard peak > 0, samples.indices.contains(index), samples[index].count > 0 else { return 0 }
-        return max(1, Int((7 * Double(samples[index].count) / Double(peak)).rounded()))
+    // Pitch is quantitative. The note shape reflects the individual day or
+    // week's relative activity, even when pitch is a running total.
+    func note(for sample: Sample) -> ScoreMark.Note {
+        guard let limits = noteThresholds else { return .quarter }
+        if sample.increment <= limits.whole { return .whole }
+        if sample.increment <= limits.half { return .half }
+        if sample.increment <= limits.quarter { return .quarter }
+        if sample.increment <= limits.eighth { return .eighth }
+        return .sixteenth
     }
 
-    init(_ activity: TokenActivity, mode: ActivityMode) {
+    // Use four tints for the top cell, so small changes between two cumulative
+    // values are still visible before an entire extra row would light up.
+    func heatLevel(at index: Int) -> Int {
+        guard peak > 0, samples.indices.contains(index), samples[index].count > 0 else { return 0 }
+        return max(1, Int((28 * Double(samples[index].count) / Double(peak)).rounded()))
+    }
+
+    func shade(at index: Int, row: Int) -> Int {
+        min(4, max(0, heatLevel(at: index) - (6 - row) * 4))
+    }
+
+    init(_ activity: TokenActivity, mode: ActivityMode, style: ActivityChartStyle = .score) {
         var values: [Sample] = []
         var sum = 0, running = 0
         var start = activity.dates[0]
         var coverage = TokenActivity.Coverage.complete
         for (index, date) in activity.dates.enumerated() where date <= activity.today {
             let count = activity.tokens[date, default: 0]
-            sum += count
+            sum += min(Int.max - sum, count)
             if mode == .daily || (mode == .weekly && index.isMultiple(of: 7)) {
                 running = 0
                 coverage = .complete
                 start = date
             }
-            running += count
+            running += min(Int.max - running, count)
             switch activity.coverage(on: date) {
             case .loading: coverage = .loading
             case .incomplete where coverage == .complete: coverage = .incomplete
             default: break
             }
             if mode != .daily && index % 7 != 6 && date != activity.today { continue }
-            values.append(Sample(start: start, end: date, count: running, coverage: coverage))
+            let previous = mode == .cumulative ? values.last?.count ?? 0 : 0
+            values.append(Sample(start: start, end: date, count: running, increment: running - previous, coverage: coverage))
         }
         samples = values
         total = sum
-        peak = values.map(\.count).max() ?? 0
+        peak = values.lazy.map(\.count).max() ?? 0
+        // Ignore silent periods and avoid a single spike turning the rest of
+        // the score into identical notes. Equal readings keep the same shape.
+        let active = style == .score ? values.lazy.map(\.increment).filter { $0 > 0 }.sorted() : []
+        if active.count < 4 || active.first == active.last {
+            noteThresholds = nil
+        } else {
+            // Only the busiest few periods get a double flag. Keep room for
+            // a single flag on short pages, too.
+            let last = active.count - 1
+            let high = active.count == 4 ? last : Int(Double(last) * 0.96)
+            noteThresholds = (whole: active[Int(Double(last) * 0.15)],
+                              half: active[Int(Double(last) * 0.40)],
+                              quarter: active[min(high - 1, Int(Double(last) * 0.80))],
+                              eighth: active[high])
+        }
     }
 }
 
-/// Each week uses the same pitch as each weekday. Beyond 52 columns the
-/// entire grid scales uniformly instead of widening just the horizontal gaps.
+/// Grid cells remain square. Scores use the same height as the grid but
+/// leave space for the outermost flags, even at a compact width.
 struct ActivityGridLayout {
     let weeks: Int
+    let columns: Int
     let width: CGFloat
     let pitch: CGFloat
+    let style: ActivityChartStyle
+    let dailyNotes: Bool
+    let height: CGFloat
+    let notePitch: CGFloat
     var gap: CGFloat { pitch * 0.22 }
     var side: CGFloat { pitch - gap }
-    var height: CGFloat { pitch * 7 - gap }
     var radius: CGFloat { side * 0.32 }
 
-    init(width: CGFloat) {
+    init(width: CGFloat, style: ActivityChartStyle = .grid, mode: ActivityMode = .daily, futureDays: Int = 0) {
         self.width = width.isFinite ? max(1, width) : 1
-        weeks = max(1, Int(min(CGFloat(TokenActivity.historyWeeks), self.width / 13.25)))
-        pitch = self.width / (CGFloat(weeks) - 0.22)
+        self.style = style
+        dailyNotes = style == .score && mode == .daily
+        let capacity = max(1, Int(min(CGFloat(TokenActivity.historyWeeks), self.width / 13.25)))
+        weeks = dailyNotes ? max(1, capacity / 7) : capacity
+        columns = dailyNotes ? weeks * 7 - min(6, max(0, futureDays)) : weeks
+        pitch = self.width / (CGFloat(columns) + (style == .score ? 0.4 : -0.22))
+        notePitch = self.width / (CGFloat(capacity) - 0.22)
+        height = notePitch * 6.78
     }
 
     func cell(column: Int, row: Int) -> CGRect {
@@ -92,21 +140,27 @@ struct ActivityGridLayout {
     }
 
     func frame(at index: Int, mode: ActivityMode) -> CGRect {
+        if style == .score {
+            return CGRect(x: (CGFloat(index) + 0.2) * pitch, y: 0, width: pitch, height: height)
+        }
         if mode == .daily { return cell(column: index / 7, row: index % 7) }
         return CGRect(x: CGFloat(index) * pitch, y: 0, width: side, height: height)
     }
 
     // Keep the head at the measured height. Only the stem changes direction.
-    var staffInset: CGFloat { pitch * 0.5 }
-    func noteCenter(week: Int, count: Int, peak: Int) -> CGPoint {
+    var staffInset: CGFloat { notePitch * 0.5 }
+    var noteScale: CGFloat { min(0.202, min(notePitch, pitch) * 0.0139) }
+    func noteCenter(column: Int, count: Int, peak: Int) -> CGPoint {
         let ratio = CGFloat(count) / CGFloat(max(1, peak))
-        return CGPoint(x: cell(column: week, row: 0).midX,
+        return CGPoint(x: frame(at: column, mode: .weekly).midX,
                        y: height - staffInset - (height - 2 * staffInset) * ratio)
     }
 
     func index(at point: CGPoint, mode: ActivityMode, count: Int) -> Int? {
         guard count > 0, (0...width).contains(point.x), (0...height).contains(point.y) else { return nil }
-        let column = min(weeks - 1, Int((point.x + gap / 2) / pitch))
+        let offset = style == .score ? -0.2 * pitch : gap / 2
+        let column = min(columns - 1, max(0, Int((point.x + offset) / pitch)))
+        if dailyNotes { return column < count ? column : nil }
         switch mode {
         case .daily:
             let index = column * 7 + min(6, Int((point.y + gap / 2) / pitch))
@@ -130,10 +184,14 @@ struct ActivityGridLayout {
             && !calendar.isDate(first, equalTo: last, toGranularity: .year)
         for index in days.indices.reversed() {
             let date = days[index]
-            guard index == 0 ? !repeatsMonth : calendar.component(.day, from: date) == 1 else { continue }
-            let x = pitch * CGFloat(index / 7)
-            let start = min(x, max(0, width - 32))
-            if let next = marks.last, next.x - start < 40 { continue }
+            if dailyNotes {
+                guard index.isMultiple(of: 7) else { continue }
+            } else {
+                guard index == 0 ? !repeatsMonth : calendar.component(.day, from: date) == 1 else { continue }
+            }
+            let x = pitch * CGFloat(dailyNotes ? index : index / 7)
+            let start = min(x, max(0, width - (dailyNotes ? 44 : 32)))
+            if let next = marks.last, next.x - start < (dailyNotes ? 52 : 40) { continue }
             marks.append(MonthMark(id: date, x: start))
         }
         return marks.reversed()

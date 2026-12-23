@@ -3,19 +3,19 @@ import SwiftUI
 
 struct ProxyTrafficPanel: View {
     @Environment(\.appLanguage) private var lang
+    @ScaledMetric(relativeTo: .callout) private var plotHeight: CGFloat = 122
     let monitor: ProxyTrafficMonitor
-    let showsTraffic: Bool
     let automatic: Bool
 
     var body: some View {
         let history = monitor.history
-        let hasWeek = showsTraffic && monitor.saving && !history.days.isEmpty
-        let hasTrace = showsTraffic && !history.samples.isEmpty
+        let hasWeek = monitor.saving && !history.days.isEmpty
+        let hasTrace = !history.samples.isEmpty
         let week = hasWeek && (monitor.weekly || !hasTrace)
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 CardIcon(kind: .rhythm, color: AppPalette.ocean)
-                Text(lang.text("Network diagnostics")).font(AppTypography.sectionTitle)
+                Text(lang.text("Network traffic")).font(AppTypography.sectionTitle)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 if automatic { SummaryLabel(text: lang.text("Automatic"), dot: AppPalette.emerald) }
@@ -27,10 +27,14 @@ struct ProxyTrafficPanel: View {
                         .font(.callout).controlSize(.mini).frame(width: 126)
                 }
             }.frame(minHeight: 22)
-            if week {
-                ProxyTrafficWeek(days: history.days)
-            } else if hasTrace {
-                ProxyTrafficChart(history: history)
+            if week || hasTrace {
+                // Give both tabs one footprint. On narrow windows the live
+                // plot yields room to its second line of values inside it.
+                Group {
+                    if week { ProxyTrafficWeek(days: history.days) }
+                    else { ProxyTrafficChart(history: history) }
+                }
+                .frame(height: plotHeight)
             }
         }
         .font(.callout)
@@ -39,22 +43,6 @@ struct ProxyTrafficPanel: View {
 
 func trafficBytes(_ value: UInt64, in lang: AppLanguage) -> String {
     Int64(clamping: value).formatted(.byteCount(style: .binary, spellsOutZero: false).locale(lang.locale))
-}
-
-private struct TrafficValues: View {
-    @Environment(\.appLanguage) private var lang
-    let title: String
-    let volume: ProxyTrafficHistory.Volume?
-
-    var body: some View {
-        GridRow {
-            Text(verbatim: title).foregroundStyle(.secondary).monospacedDigit()
-                .frame(maxWidth: .infinity, alignment: .leading)
-            TransferReading(direction: .download, value: volume.map { trafficBytes($0.download, in: lang) })
-            TransferReading(direction: .upload, value: volume.map { trafficBytes($0.upload, in: lang) })
-        }
-        .accessibilityElement(children: .combine)
-    }
 }
 
 private func trafficTotal(_ values: [UInt64?]) -> UInt64? {
@@ -124,8 +112,8 @@ struct ProxyTrafficWeek: View {
                 Text(verbatim: title).foregroundStyle(.secondary)
                 Text(verbatim: volume.map { trafficBytes($0.bytes, in: lang) } ?? "—").fontWeight(.medium)
                 Spacer(minLength: 0)
-                Label(volume.map { trafficBytes($0.download, in: lang) } ?? "—", systemImage: "arrow.down")
-                Label(volume.map { trafficBytes($0.upload, in: lang) } ?? "—", systemImage: "arrow.up")
+                TransferReading(direction: .download, value: volume.map { trafficBytes($0.download, in: lang) })
+                TransferReading(direction: .upload, value: volume.map { trafficBytes($0.upload, in: lang) })
             }
             .lineLimit(1).monospacedDigit().minimumScaleFactor(0.8)
             .help(lang.text("Traffic recorded across profiles on this Mac, including today. A dash means no readings."))
@@ -180,21 +168,30 @@ struct ProxyTrafficChart: View {
 
     var body: some View {
         let selected = hover.flatMap(history.nearest)
-        let rate = hover == nil ? history.live : selected?.rate
         let ceiling = history.ceiling
-        let range = history.bounds.map { clock($0.lowerBound) + " – " + clock($0.upperBound) }
-        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 7) {
-            GridRow {
-                Text(verbatim: selected.map { clock($0.date) } ?? range ?? lang.text("Live"))
-                    .foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.84)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                TransferSpeed(direction: .download, value: rate?.download)
-                TransferSpeed(direction: .upload, value: rate?.upload)
-            }
+        VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 8) {
                 GeometryReader { proxy in
                     Canvas { context, size in
                         draw(in: &context, size: size, ceiling: ceiling, selected: selected)
+                    }
+                    .overlay(alignment: .topLeading) {
+                        if let selected {
+                            HStack(spacing: 10) {
+                                Text(verbatim: clock(selected.date)).foregroundStyle(.secondary)
+                                TransferSpeed(direction: .download, value: selected.download)
+                                TransferSpeed(direction: .upload, value: selected.upload)
+                            }
+                            .font(.caption).monospacedDigit().fixedSize()
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9))
+                            .visualEffect { content, geometry in
+                                let x = 3 + max(0, proxy.size.width - 6) * history.position(of: selected.date)
+                                let width = geometry.size.width
+                                return content.offset(x: min(max(0, x - width / 2), max(0, proxy.size.width - width)), y: -5)
+                            }
+                            .allowsHitTesting(false)
+                        }
                     }
                     .contentShape(Rectangle())
                     .onContinuousHover { phase in
@@ -212,14 +209,42 @@ struct ProxyTrafficChart: View {
                 .font(.caption2).monospacedDigit().foregroundStyle(.secondary)
                 .frame(width: 65, alignment: .trailing)
                 .accessibilityHidden(true)
-            }.frame(height: 86)
-            TrafficValues(title: lang.text("Since Mihomo started"),
-                          volume: history.totals.map { .init(download: $0.download, upload: $0.upload) })
-                .help(lang.text("Totals reset when Mihomo restarts or its counters are cleared."))
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 0) {
+                    speed.fixedSize()
+                    Spacer(minLength: 20)
+                    accumulated.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 7) {
+                    speed
+                    accumulated
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
         }
         .font(.callout)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(lang.text("Mihomo traffic"))
+    }
+
+    private var speed: some View {
+        HStack(spacing: 12) {
+            Text(lang.text("Live speed")).foregroundStyle(.secondary)
+            TransferSpeed(direction: .download, value: history.live?.download)
+            TransferSpeed(direction: .upload, value: history.live?.upload)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var accumulated: some View {
+        HStack(spacing: 12) {
+            Text(lang.text("Since Mihomo started")).foregroundStyle(.secondary)
+            TransferReading(direction: .download, value: history.totals.map { trafficBytes($0.download, in: lang) })
+            TransferReading(direction: .upload, value: history.totals.map { trafficBytes($0.upload, in: lang) })
+        }
+        .accessibilityElement(children: .combine)
+        .help(lang.text("Totals reset when Mihomo restarts or its counters are cleared."))
     }
 
     private func draw(in context: inout GraphicsContext, size: CGSize, ceiling: Double,

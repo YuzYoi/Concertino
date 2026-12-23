@@ -24,15 +24,35 @@ enum ActivitySeriesChecks {
                    && weeks.samples[1].start == page.dates[7] && weeks.samples[1].end == activity.today,
                    "Week boundaries must use calendar days across daylight saving time")
         try expect(days.total == 31 && weeks.total == 31 && running.total == 31
-                   && running.samples.map(\.count) == [18, 31],
+                   && running.samples.map(\.count) == [18, 31] && running.samples.map(\.increment) == [18, 13],
                    "Switching chart modes must preserve the visible total")
-        try expect(weeks.filledRows(at: 0) == 7 && weeks.filledRows(at: 1) == 5
-                   && running.filledRows(at: 0) == 4 && running.filledRows(at: 1) == 7,
+        let shapes: [ScoreMark.Note] = [.whole, .half, .quarter, .eighth, .sixteenth]
+        let ordered = days.samples.filter { $0.increment > 0 }.sorted { $0.increment < $1.increment }
+        try expect(ordered.map { days.note(for: $0) } == Array(shapes.prefix(4)),
+                   "A short page still shows whole, half, quarter and eighth notes")
+        var varied = TokenActivity(asOf: asOf, calendar: calendar)
+        let fourWeeks = varied.recentWeeks(4)
+        varied.add([12, 3, 9, 5].enumerated().map {
+            UsageEvent(date: fourWeeks.dates[$0.offset * 7], tokens: $0.element, requestID: nil)
+        }, seen: &seen)
+        varied.remaining(through: nil)
+        for mode in [ActivityMode.weekly, .cumulative] {
+            let chart = ActivitySeries(varied.recentWeeks(4), mode: mode)
+            try expect(chart.samples.map { chart.note(for: $0) } == [.eighth, .whole, .quarter, .half],
+                       "Running totals and weekly readings use the same notes for the same weekly increments")
+        }
+        varied.add([UsageEvent(date: fourWeeks.dates[1], tokens: 16, requestID: nil)], seen: &seen)
+        let complete = ActivitySeries(varied.recentWeeks(4), mode: .daily)
+        let peaks = complete.samples.filter { $0.increment > 0 }.sorted { $0.increment < $1.increment }
+        try expect(peaks.map { complete.note(for: $0) } == shapes,
+                   "A double flag belongs to the highest readings on one stem and one notehead")
+        try expect(weeks.heatLevel(at: 0) == 28 && weeks.heatLevel(at: 1) == 20
+                   && running.heatLevel(at: 0) == 16 && running.heatLevel(at: 1) == 28,
                    "Daily columns and weekly or cumulative stacks must share a seven-row canvas")
         let long = ActivitySeries(activity, mode: .weekly)
-        try expect(long.filledRows(at: 0) == 0 && long.samples.count == 52,
+        try expect(long.heatLevel(at: 0) == 0 && long.samples.count == 52,
                    "Empty weeks should not light any cells")
-        try expect(long.filledRows(at: -1) == 0 && long.filledRows(at: 52) == 0
+        try expect(long.heatLevel(at: -1) == 0 && long.heatLevel(at: 52) == 0
                    && ActivityGridLayout(width: .infinity).height.isFinite,
                    "A resize or page change must tolerate a stale selection or unbounded width")
         let old = activity.recentWeeks(1, endingWeeksAgo: 1)
@@ -66,16 +86,45 @@ enum ActivitySeriesChecks {
                        && abs(layout.pitch * CGFloat(layout.weeks) - layout.gap - width) < 0.01,
                        "Heatmap rows and columns should have identical spacing")
             for week in [0, layout.weeks / 2, layout.weeks - 1] {
-                let notes = [0, 1, 3, 4].map { layout.noteCenter(week: week, count: $0, peak: 4) }
+                let notes = [0, 1, 3, 4].map { layout.noteCenter(column: week, count: $0, peak: 4) }
                 try expect(notes[0].y == layout.height - layout.staffInset &&
                            abs(notes[3].y - layout.staffInset) < 0.001 &&
                            zip(notes, notes.dropFirst()).allSatisfy { $0.y > $1.y } &&
                            notes.allSatisfy { layout.index(at: $0, mode: .weekly, count: layout.weeks) == week },
                            "Weekly noteheads must reflect the exact amount and select the same week at every width")
-                try expect(layout.noteCenter(week: week, count: 0, peak: 0) == notes[0],
+                try expect(layout.noteCenter(column: week, count: 0, peak: 0) == notes[0],
                            "An idle week stays on the bottom line without dividing by zero")
             }
             for mode in ActivityMode.allCases {
+                let notes = ActivityGridLayout(width: width, style: .score, mode: mode, futureDays: 4)
+                for shape in shapes {
+                    for down in [true, false] {
+                        let box = ScoreMark.shared.outline(for: shape, stemDown: down).boundingBoxOfPath
+                        let head = ScoreMark.noteheadCenter
+                        try expect(!box.isEmpty && (box.maxX - head.x) * notes.noteScale < 0.65 * notes.pitch &&
+                                   (head.x - box.minX) * notes.noteScale < 0.34 * notes.pitch,
+                                   "The widest head and single flag must not overlap the next note")
+                    }
+                }
+                let window = activity.recentWeeks(notes.weeks)
+                let score = ActivitySeries(window, mode: mode)
+                try expect(score.samples.count == notes.columns && notes.height == layout.height &&
+                           score.samples.last?.end == activity.today,
+                           "A daily score uses one column per elapsed day and keeps the other charts’ height")
+                let labels = notes.months(in: window, calendar: calendar)
+                let spacing: CGFloat = mode == .daily ? 52 : 40
+                try expect(!labels.isEmpty && zip(labels, labels.dropFirst()).allSatisfy { $1.x - $0.x >= spacing },
+                           "Daily score date labels must not overlap")
+                for (i, sample) in score.samples.enumerated() {
+                    let point = notes.noteCenter(column: i, count: sample.count, peak: score.peak)
+                    try expect(point.x >= 0 && point.x <= width && notes.index(at: point, mode: mode, count: notes.columns) == i,
+                               "The tooltip must report the note under the cursor")
+                    if mode != .daily {
+                        let levels = (0...6).map { score.shade(at: i, row: $0) }
+                        try expect(levels.reduce(0, +) == score.heatLevel(at: i) && levels == levels.sorted(),
+                                   "Whole cells and a partial top cell should add up to the measured intensity")
+                    }
+                }
                 let count = ActivitySeries(visible, mode: mode).samples.count
                 for i in 0..<count {
                     let frame = layout.frame(at: i, mode: mode)

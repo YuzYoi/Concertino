@@ -74,6 +74,21 @@ enum VPSTrafficChecks {
         try observe(1006, 12, 15)
         try expect(history.days.values.first?.profiles?["first"] == 1153,
                    "A custom controller cannot add to any managed subscription")
+        history.setHistorySaving(false)
+        try observe(1007, 22, 25)
+        try observe(1008, 32, 35)
+        try expect(history.days.isEmpty && history.samples.count == 2 && history.live?.download == 45,
+                   "Opting out keeps the live display working without recording daily totals")
+        history.setHistorySaving(true)
+        try observe(1009, 42, 45)
+        try expect(history.days.isEmpty && history.archive.samples.count == 1 &&
+                   history.archive.samples.first?.date == base.addingTimeInterval(1009),
+                   "Opting back in cannot persist samples or counter changes from the opt-out period")
+        let tiny = ProxyTrafficHistory.Sample(start: base.addingTimeInterval(-1), date: base,
+                                             download: Double.leastNonzeroMagnitude, upload: 0)
+        let recovered = ProxyTrafficHistory(restoring: .init(samples: [tiny]), now: base)
+        try expect(recovered.ceiling.isFinite && recovered.ceiling > 0,
+                   "A damaged rate must never produce invalid chart coordinates")
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
         let start = calendar.date(from: DateComponents(year: 2026, month: 3, day: 4, hour: 10))!
@@ -119,6 +134,10 @@ enum VPSTrafficChecks {
         try snapshot(0, up: 300, down: 100)
         try snapshot(2.5, up: 325, down: 5100)
         try expect(legacy.live?.upload == 10 && legacy.live?.download == 2_000, "Fallback for counter-only clients")
+        try snapshot(1, up: 310, down: 2100)
+        try snapshot(3.5, up: 335, down: 5500)
+        try expect(legacy.days.values.first?.bytes == 5_435 && legacy.live?.download == 400,
+                   "A late snapshot cannot rewind the counter or duplicate bytes")
         try snapshot(4.5, up: 0, down: 5300)
         try expect(legacy.live == nil && legacy.totals?.download == 5300, "A reset must not produce a rate")
         try snapshot(6.5, up: 0, down: 5300)
@@ -253,9 +272,8 @@ enum VPSTrafficChecks {
         let second = try VPSEndpoint(host: "AnotherBox")
         try expect(store.save(second), "Failed to add an offscreen VPS")
         store.traffic.updateHosts([server.id: "192.0.2.11", second.id: "192.0.2.12"])
-        let applications = ["A", "B", "subscription"].reduce(into: [String: [String: VPSByteRate]]()) {
-            $0[$1] = ["/Applications/ChatGPT.app": VPSByteRate()]
-        }
+        let applications: [String: Set<String>] = ["B": ["ChatGPT"], "subscription": ["Safari", "ChatGPT"],
+                                                    "A": ["Safari"], "empty": []]
         let retry = await store.resolveRoutes(store.routeLookups, using: probe)
         let resolved = [server, second].compactMap { endpoint -> String? in
             guard case .proxy(let routes, _) = store.cachedRoutes(for: endpoint, source: store.traffic.source(for: endpoint))
@@ -263,7 +281,8 @@ enum VPSTrafficChecks {
             return routes.first?.name
         }
         try expect(!retry && resolved == ["A", "B"], "Offscreen VPS panels did not resolve their own routes")
-        try expect(VPNRoute.group(applications).map(\.name) == ["A", "B", "subscription"],
-                   "VPN should list every active proxy route independently of saved servers")
+        let groups = VPNRoute.group(applications)
+        try expect(groups.map(\.name) == ["A", "B", "subscription"] && groups.last?.apps == ["ChatGPT", "Safari"],
+                   "Keep active routes and their apps in a stable order independently of saved servers")
     }
 }

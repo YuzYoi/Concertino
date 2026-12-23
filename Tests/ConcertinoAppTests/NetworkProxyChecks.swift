@@ -1155,6 +1155,7 @@ import Darwin
 
         let server = trafficServer(fd, counters: true)
         monitor.configure(workspace: workspace, managed: api, profile: scope)
+        try expect(monitor.suppliesMenu(for: api), "Opening the menu during startup must not create a second stream")
         for _ in 0..<200 where monitor.history.live == nil { try await Task.sleep(for: .milliseconds(20)) }
         try expect(monitor.controller == api && monitor.history.live?.download == 988,
                    "A background meter needs no visible network page")
@@ -1168,7 +1169,7 @@ import Darwin
         workspace.hideNetwork()
         monitor.configure(workspace: workspace, managed: api, profile: scope)
         let stopped = await server.value
-        try expect(stopped && monitor.controller == nil && monitor.history.live == nil,
+        try expect(stopped && !monitor.suppliesMenu(for: api) && monitor.controller == nil && monitor.history.live == nil,
                    "Hiding all network surfaces stops the idle meter")
         monitor.finish()
 

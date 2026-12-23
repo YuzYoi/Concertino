@@ -562,6 +562,9 @@ private enum LibraryChecks {
         for special in ["PASS", "REJECT", "REJECT-DROP"] {
             try check(MihomoConnection.kind(of: special) == .other, "a rejected route is neither direct nor a proxy")
         }
+        try check(full.applicationsByRoute == [node: ["/Applications/Browser.app"]] &&
+                  full.applicationsByRoute == summary.applicationsByRoute,
+                  "Route membership should not need a previous speed reading or detailed connection data")
         try check(full.rates(since: nil).keys.sorted() == [node] &&
                   full.rates(since: nil)[node]?.keys.sorted() == ["/Applications/Browser.app"],
                   "displaying direct and unidentified streams must not change the proxy app summary")
@@ -1299,6 +1302,17 @@ private enum LibraryChecks {
         try check(combined?.tokens[a.today] == 282_006 && combined?.coverage(on: day) == .incomplete &&
                   combined?.dates == b.dates && combined?.coverage(on: a.today) == .complete,
                   "combine daily counts, the longest history and each agent's coverage")
+        var extreme = TokenActivity(asOf: now)
+        extreme.add([UsageEvent(date: now, tokens: .max, requestID: nil)], seen: &seenA)
+        extreme.remaining(through: nil)
+        let overflow = extreme.combined(with: a)
+        try check(overflow?.tokens[a.today] == .max && overflow?.coverage(on: a.today) == .incomplete,
+                  "a damaged day cannot overflow the combined calendar")
+        extreme.add([UsageEvent(date: now, tokens: 1, requestID: nil),
+                     UsageEvent(date: older, tokens: -1, requestID: nil)], seen: &seenA)
+        try check(extreme.tokens[a.today] == .max && extreme.coverage(on: a.today) == .incomplete &&
+                  extreme.tokens[day] == nil && extreme.coverage(on: day) == .incomplete,
+                  "invalid token counts must not crash the chart or produce negative usage")
         try check(a.combined(with: TokenActivity(asOf: now.addingTimeInterval(1))) == nil,
                   "never merge calendars from different scans")
     }

@@ -145,7 +145,20 @@ enum ProjectToolsChecks {
               let added = await repository.changes(in: first)?.files.first else { throw AppCheckFailure("Missing Git root") }
         let addition = await repository.patch(for: added, in: first)
         try expect(first.id == hash && first.parents.isEmpty && added.change == .added &&
-                   added.path == "Sample.swift" && addition?.contains("+sample") == true, "Root compares with the empty tree")
+                   added.path == "Sample.swift" && addition?.raw.contains("+sample") == true &&
+                   addition?.lines.first?.kind == .addition && addition?.lines.first?.text == "sample",
+                   "Root compares with the empty tree")
+        let complex = ProjectGit.Patch("@@ -1 +1 @@\n---old\r\n+++new\r\n@@ -8 +8 @@\n-foo\n+\n same\n", truncated: false)
+        try expect(complex.lines.map(\.kind) == [.header, .deletion, .addition, .header, .deletion, .addition, .context] &&
+                   complex.lines[1].text == "--old" && complex.lines[2].text == "++new" &&
+                   complex.lines[5].text.isEmpty && Set(complex.lines.map(\.id)).count == complex.lines.count,
+                   "Do not strip source lines that resemble file headers, including CRLF or blank changes")
+        let tips = (0..<60).map { i in
+            ProjectGit.Commit(id: "tip\(i)", parents: ["base\(i)"], date: Date(), author: "", refs: "", title: "")
+        }
+        let crowded = ProjectGit.Page(tips, more: false)
+        try expect(crowded.columns == 0 && crowded.rows.map(\.id) == tips.map(\.id) &&
+                   crowded.rows.allSatisfy { $0.through.isEmpty }, "Bound graph memory without losing unrelated commits")
         _ = try await command(["commit", "--allow-empty", "-qm", "Empty change"])
         let emptyID = try await command(["rev-parse", "HEAD"])
         let empty = await LocalCommit.read(emptyID, at: root.path)
@@ -176,7 +189,8 @@ enum ProjectToolsChecks {
         let noChanges = await repository.changes(in: base.commit)
         let status = try await command(["status", "--porcelain"])
         try expect(changes.files.count == 1 && !changes.truncated && file.change == .renamed && file.path == renamed &&
-                   file.previous == "Sample.swift" && renamePatch?.contains("rename from Sample.swift") == true &&
+                   file.previous == "Sample.swift" && file.name == renamed && file.oldName == "Sample.swift" &&
+                   renamePatch?.raw.contains("rename from Sample.swift") == true && renamePatch?.renameOnly == true &&
                    noChanges?.files.isEmpty == true && status.isEmpty, "Read literal Unicode paths against first parent only")
         _ = try await command(["mv", renamed, "Sample.swift"])
         _ = try await command(["commit", "-qm", "Restore filename"])
@@ -187,6 +201,18 @@ enum ProjectToolsChecks {
         let large = await LocalCommit.read(largeID, at: root.path)
         try expect(large?.title == "A very long line" && large?.changes.hasSuffix("\n…") == true &&
                    (large?.changes.utf8.count ?? .max) <= 24_004, "Bound Git preview even without newlines")
+        guard let giant = await repository.history(limit: 1)?.rows.first?.commit,
+              let change = await repository.changes(in: giant)?.files.first,
+              let patch = await repository.patch(for: change, in: giant) else { throw AppCheckFailure("Missing large patch") }
+        try expect(patch.truncated && !patch.renameOnly && patch.raw.utf8.count <= 32_768,
+                   "A truncated line cannot be mistaken for a complete file")
+        try Data([0, 255, 1, 3]).write(to: root.appendingPathComponent("Asset.bin"))
+        _ = try await command(["add", "Asset.bin"])
+        _ = try await command(["commit", "-qm", "Binary fixture"])
+        guard let asset = await repository.history(limit: 1)?.rows.first?.commit,
+              let blob = await repository.changes(in: asset)?.files.first,
+              let binary = await repository.patch(for: blob, in: asset) else { throw AppCheckFailure("Missing binary patch") }
+        try expect(binary.binary && binary.lines.isEmpty && !binary.renameOnly, "Binary files have no textual additions")
         let exact = await VPSDiagnostics.readPrefix("/usr/bin/printf", ["123456"], timeout: 2, bytes: 6)
         let continuous = await VPSDiagnostics.readPrefix("/usr/bin/yes", ["x"], timeout: 2, bytes: 777)
         try expect(exact?.truncated == false && exact?.text == "123456" &&
