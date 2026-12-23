@@ -217,7 +217,7 @@ struct WorkspaceLayout {
     func hasEntry(for route: Route?) -> Bool {
         let item: WorkspaceItem
         switch route {
-        case .overview, nil: return true
+        case .overview, .ensemble, nil: return true
         case .profile(let agent): item = .agent(agent)
         case .insights: item = .insights
         case .project: item = .projects

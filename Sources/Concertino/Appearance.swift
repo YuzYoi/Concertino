@@ -160,6 +160,9 @@ struct SettingsView: View {
                     .accessibilityLabel(lang.text("Language"))
                     .accessibilityValue(store.language.name)
                 }
+                Toggle(lang.text("Ensemble"), isOn: $store.ensembleEnabled)
+                    .toggleStyle(AppSwitchStyle(labeled: true))
+                    .help(lang.text("Coordinate Codex and Antigravity from one Designer conversation."))
                 HStack(spacing: 12) {
                     Toggle(lang.text("Check for updates daily"), isOn: Binding(
                         get: { store.updateChecks.enabled },

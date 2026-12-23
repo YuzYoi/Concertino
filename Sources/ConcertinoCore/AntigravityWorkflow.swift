@@ -91,7 +91,8 @@ public enum AntigravityWorkflow {
     }
 
     static func fromApp(_ turn: ConversationTurn, waitSeconds: Int) throws -> AgentTurnStatus {
-        let source = try turn.isReply ? indexed(turn.source.uuid, root: turn.directory) : codexSession(turn.source.uuid)
+        let source = try (turn.isReply || turn.isProjectStart)
+            ? indexed(turn.source.uuid, root: turn.directory) : codexSession(turn.source.uuid)
         guard source.id == turn.source.id, source.roots.contains(turn.directory),
               source.projectID == turn.source.projectID,
               turn.target.map({ SessionLinks.canSendToAntigravity(from: source, to: $0.uuid) }) != false else {
@@ -153,10 +154,11 @@ public enum AntigravityWorkflow {
             }
             let ticket = Ticket(prompt: prompt, root: root, target: target, surface: mode, selection: selection,
                                 independentReview: independentReview ? true : nil, replyProject: reply ? source.projectID : nil,
-                                replyMode: replyMode)
+                                replyMode: replyMode, projectStart: reply && target == nil ? true : nil)
             let details = (selection?.fingerprint ?? "") + (independentReview ? "\0independent_review" : "")
                 + (replyMode.map { "\0mode=" + $0.rawValue } ?? "")
                 + (approval == nil ? "" : "\0propose_review")
+                + (ticket.projectStart == true ? "\0project_start" : "")
             let fingerprint = digest((target ?? "create") + "\0" + root + "\0" + prompt + details)
             if legacy {
                 guard try String(contentsOf: key, encoding: .utf8) == fingerprint else {
@@ -258,6 +260,7 @@ public enum AntigravityWorkflow {
         let independentReview: Bool?
         var replyProject: String?
         var replyMode: ReplyOptions.Mode?
+        var projectStart: Bool?
     }
 
     public static func work(owner: String, request: String, reply: Bool = false) {
@@ -270,11 +273,13 @@ public enum AntigravityWorkflow {
             let ticket = try JSONDecoder().decode(Ticket.self, from: Data(contentsOf: ticketFile))
             let source = try reply ? indexed(owner, root: ticket.root) : codexSession(owner)
             if reply {
-                guard ticket.target == owner, ticket.independentReview == nil, source.projectID == ticket.replyProject,
+                guard (ticket.projectStart == true ? ticket.target == nil && source.canLink && source.isAntigravityDesktop
+                                                   : ticket.target == owner),
+                      ticket.independentReview == nil, source.projectID == ticket.replyProject,
                       let origin = source.antigravityOrigin, origin.rawValue == ticket.surface else {
                     throw SourceError.unavailable("Could not verify the destination of this message.")
                 }
-            }
+            } else if ticket.projectStart != nil { throw SourceError.unavailable("Invalid conversation ID.") }
             guard source.roots.contains(ticket.root) else { throw SourceError.unavailable("The caller's project has changed.") }
             if ticket.surface == "desktop" {
                 if try !finishDesktop(source: source, request: request, job: job, ticket: ticket) {
@@ -317,7 +322,8 @@ public enum AntigravityWorkflow {
             } else { project = try connectedDesktopProject(for: ticket.root) }
             try Data(project.utf8).write(to: binding, options: .atomic)
         }
-        guard (try? connectedDesktopProject(for: ticket.root)) == project else {
+        guard (try? connectedDesktopProject(for: ticket.root)) == project,
+              ticket.projectStart != true || ticket.replyProject == project else {
             throw SourceError.unavailable("This request belongs to the original Antigravity project. Restore that binding to retry it." + recovery)
         }
         return project
@@ -565,7 +571,7 @@ public enum AntigravityWorkflow {
                     else if let input { reply = delta.suffix(from: delta.index(after: input)).prefix(while: { !$0.isUser }).last }
                     else { reply = nil }
                     let ended = input.map { transcript.endedInputs.contains(delta[$0].id) } == true
-                    if ticket.target == nil, confirmed == nil, reply != nil || ended {
+                    if ticket.target == nil, ticket.projectStart != true, confirmed == nil, reply != nil || ended {
                         try prepareInitialLink(in: job)
                         try linkCreatedChat(agent, to: source, job: job)
                     }

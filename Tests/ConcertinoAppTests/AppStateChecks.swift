@@ -16,6 +16,8 @@ func expect(_ condition: Bool, _ message: String) throws {
             try await checkUpdates()
             print("Passed: public release versions, same-tag builds, anonymous requests and invalid responses")
             try await WorkspaceChecks.run()
+            try await EnsembleChecks.run()
+            print("Passed: opt-in ensemble, quota calibration, designer approval, two-session relay and cancellation")
             print("Passed: adaptive layout, source isolation, VPN and opt-in foreground time, switches and active days")
             try await NetworkProxyChecks.run()
             print("Passed: private profiles, refresh, proxy restore, relay isolation and inline menu controls")
@@ -82,6 +84,7 @@ import XCTest
 
 final class AppStateTests: XCTestCase {
     @MainActor func testInsights() throws { try InsightChecks.run() }
+    @MainActor func testEnsemble() async throws { try await EnsembleChecks.run() }
     @MainActor func testRouteAdvisor() async throws { try await RouteChecks.run() }
     @MainActor func testSiteTiming() async throws { try await IPMeasurementChecks.timing() }
     @MainActor func testUpdates() async throws { try await checkUpdates() }

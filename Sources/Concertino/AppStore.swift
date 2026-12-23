@@ -3,7 +3,7 @@ import SwiftUI
 import ConcertinoCore
 
 enum Route: Hashable {
-    case overview, insights
+    case overview, insights, ensemble
     case profile(Agent)
     case project(String)
     case chats
@@ -13,6 +13,7 @@ enum Route: Hashable {
         switch self {
         case .overview: "Overview"
         case .insights: "Insights"
+        case .ensemble: "Ensemble"
         case .profile: "Usage"
         case .project: "Projects"
         case .chats: "Standalone"
@@ -54,6 +55,20 @@ final class AppStore: ObservableObject {
     private(set) var sessionsByID: [String: Session] = [:]
     private(set) var childrenBySession: [String: [Session]] = [:]
     let conversationOutbox = ConversationOutbox()
+    let ensemble: EnsembleStore
+    private var calibration = EnsembleCalibration()
+    private var cachedEnsembleProject: EnsembleProject?
+    @Published var ensembleEnabled: Bool {
+        didSet {
+            guard oldValue != ensembleEnabled else { return }
+            defaults.set(ensembleEnabled, forKey: "ensemble.enabled")
+            if ensembleEnabled {
+                recordCapacity()
+            } else {
+                clearEnsemble()
+            }
+        }
+    }
     private(set) var projectsByPath: [String: Project] = [:]
     private(set) var projectsByAgent: [Agent: [Project]] = [:]
     private(set) var recentSessionsByAgent: [Agent: [Session]] = [:]
@@ -237,6 +252,8 @@ final class AppStore: ObservableObject {
     init(defaults: UserDefaults = SessionLinks.preferences, localIndex: LocalIndex? = nil,
          appInstallations: [PersonalApp: URL] = [:], fetchCodexQuota: (@Sendable () -> CodexQuotaReport?)? = nil) {
         self.defaults = defaults
+        ensemble = EnsembleStore(defaults: defaults)
+        ensembleEnabled = defaults.bool(forKey: "ensemble.enabled")
         updateChecks = DailyUpdateCheck(defaults: defaults)
         networkJournal = NetworkJournal(defaults: defaults)
         workspace = WorkspacePreferences.load(from: defaults)
@@ -408,6 +425,7 @@ final class AppStore: ObservableObject {
     private func changeSources() {
         sourceGeneration += 1
         conversationOutbox.reset()
+        clearEnsemble()
         insightProject = nil
         insightFilter = .all
         insightDay = nil
@@ -451,6 +469,8 @@ final class AppStore: ObservableObject {
     private func rebuildLibraryCaches() {
         // A rescan can replace transcripts without changing session IDs or timestamps.
         libraryRevision &+= 1
+        cachedEnsembleProject = nil
+        recordCapacity()
         recentInsights = nil
         lists.removeAll(keepingCapacity: true)
         lastSearch = nil
@@ -503,6 +523,77 @@ final class AppStore: ObservableObject {
 
     func isProjectConnected(_ path: String) -> Bool {
         projectLinks[path] == .connected && desktopConnections[path]?.isConnected == true && pendingConnections[path] == nil
+    }
+
+    private func clearEnsemble() {
+        ensemble.reset()
+        cachedEnsembleProject = nil
+        calibration = EnsembleCalibration()
+        routeHistory.removeAll { $0 == .ensemble }
+        if route == .ensemble { setRoute(.overview) }
+    }
+
+    // Eligibility involves validating desktop IDs and working directories.
+    // Keep only this project and discard it on every library replacement.
+    func ensembleProject(at path: String) -> EnsembleProject? {
+        guard ensembleEnabled else { return nil }
+        if let cachedEnsembleProject, cachedEnsembleProject.path == path { return cachedEnsembleProject }
+        cachedEnsembleProject = projectsByPath[path].map(EnsembleProject.init)
+        return cachedEnsembleProject
+    }
+
+    private func recordCapacity() {
+        guard ensembleEnabled else { return }
+        let now = Date()
+        for agent in workspace.enabledAgents where !usesCachedQuota(for: agent) {
+            calibration.record(readings(for: agent, at: now), for: agent, in: library, at: now)
+        }
+    }
+
+    func ensembleBudgets(at now: Date = Date()) -> EnsembleStore.Budgets {
+        guard ensembleEnabled else { return [:] }
+        return Dictionary(uniqueKeysWithValues: workspace.enabledAgents.map { agent in
+            (agent, calibration.budget(readings(for: agent, at: now), for: agent,
+                                       cached: usesCachedQuota(for: agent), at: now))
+        })
+    }
+
+    func ensembleAccess() -> EnsembleStore.Access {
+        let generation = sourceGeneration
+        return EnsembleStore.Access(refresh: { [weak self] in
+            guard let self, ensembleEnabled, generation == sourceGeneration else { throw CancellationError() }
+            // The periodic read may supersede a send-time check. Never use
+            // the previous connection snapshot to authorize a new wave.
+            for _ in 0..<2 {
+                try Task.checkCancellation()
+                if await refreshDesktopConnections(recheckHooks: true) { return }
+            }
+            throw EnsembleIssue("Connect both desktop clients before handing off.")
+        }, validate: { [weak self] project, session in
+            guard let self, ensembleEnabled, generation == sourceGeneration,
+                  canCollaborate, isProjectConnected(project.path),
+                  let indexed = projectsByPath[project.path],
+                  case .connected(let id) = desktopConnections[project.path],
+                  project.reference(for: .antigravity)?.projectID == id else {
+                throw EnsembleIssue("Connect both desktop clients before handing off.")
+            }
+            for agent in Agent.allCases {
+                guard let original = project.reference(for: agent),
+                      let source = indexed.sessions.first(where: { $0.id == original.id }),
+                      source.hasSameDesktopSource(as: original, in: project.path) else {
+                    throw EnsembleIssue("The calling project or session link has changed.")
+                }
+            }
+            if let session, let latest = sessionsByID[session.id],
+               !latest.hasSameDesktopSource(as: session, in: project.path) {
+                throw EnsembleIssue("The calling project or session link has changed.")
+            }
+            if let session, conversationOutbox.busy(session.id) ||
+                conversationOutbox.deliveries[session.id]?.phase.retryable == true || agentLoops.contains(where: {
+                $0.phase.isActive && $0.targetURI == session.link.absoluteString
+            }) { throw EnsembleIssue("Check the previous delivery first.") }
+            return ensembleBudgets()
+        }, received: { [weak self] in self?.refreshLocalRecords() })
     }
 
     var connectedProjectCount: Int {
@@ -735,6 +826,7 @@ final class AppStore: ObservableObject {
               let readings = report.readings(over: library.profiles[.codex]) else { return }
         codexReport = report
         quotaTrends.record(readings, for: .codex)
+        recordCapacity()
     }
 
     private func refreshGeminiQuota(manual: Bool = false, fromMenu: Bool = false) {
@@ -766,6 +858,7 @@ final class AppStore: ObservableObject {
             claudeMenuQuotas = report.claude
             geminiReport = report.gemini
             quotaTrends.record(report.gemini, for: .antigravity)
+            recordCapacity()
             lastQuotaSuccess = .now
             if let data = try? JSONEncoder().encode(report.gemini) { defaults.set(data, forKey: Self.geminiReportKey) }
         }
@@ -827,6 +920,7 @@ final class AppStore: ObservableObject {
     }
 
     private func setRoute(_ new: Route?, recordHistory: Bool = false) {
+        guard new != .ensemble || ensembleEnabled else { return }
         pendingInsightReply = nil
         pendingMessage = nil
         pendingID = nil
@@ -850,13 +944,14 @@ final class AppStore: ObservableObject {
         if agentLoops != snapshot { agentLoops = snapshot }
     }
 
-    func refreshDesktopConnections(recheckHooks: Bool = false) async {
+    @discardableResult
+    func refreshDesktopConnections(recheckHooks: Bool = false) async -> Bool {
         connectionRead += 1
         let generation = connectionRead, paths = library.projects.map(\.path), revision = Self.helperRevision
         let snapshot = await Task.detached(priority: .utility) {
             DesktopProjectConnection.statuses(paths: paths, revision: revision)
         }.value
-        guard !Task.isCancelled, generation == connectionRead else { return }
+        guard !Task.isCancelled, generation == connectionRead else { return false }
         var registeredClients: [Agent: MCPConnection.Activity] = [:]
         if snapshot.values.contains(where: { $0.isConnected }) {
             for agent in Agent.allCases {
@@ -864,18 +959,19 @@ final class AppStore: ObservableObject {
                 if case .success(.ready) = status.registration { registeredClients[agent] = status.activity }
             }
         }
-        guard !Task.isCancelled, generation == connectionRead else { return }
+        guard !Task.isCancelled, generation == connectionRead else { return false }
         let enabled = snapshot.compactMap { $0.value.isConnected ? $0.key : nil }
         let hooks = await CodexHookReader.shared.statuses(for: enabled, recheck: recheckHooks)
         let antigravityHook = enabled.isEmpty ? .unavailable : await MCPSettingsReader.shared.antigravityHook(recheck: recheckHooks)
         let links = hooks.mapValues {
             ProjectLinkStatus(hook: $0, registeredClients: registeredClients, antigravityHook: antigravityHook)
         }
-        guard !Task.isCancelled, generation == connectionRead else { return }
+        guard !Task.isCancelled, generation == connectionRead else { return false }
         let errors = connectionErrors.filter { path, _ in snapshot[path] != nil && snapshot[path] == desktopConnections[path] }
         if projectLinks != links { projectLinks = links }
         if desktopConnections != snapshot { desktopConnections = snapshot }
         if errors != connectionErrors { connectionErrors = errors }
+        return true
     }
 
     func setAutoHandoffs(_ enabled: Bool, path: String, project: String) {

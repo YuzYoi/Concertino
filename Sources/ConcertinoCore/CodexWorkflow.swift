@@ -18,6 +18,7 @@ public enum CodexWorkflow {
         var replyCLI: Bool?
         var replyMode: ReplyOptions.Mode?
         var replySpeed: ReplyOptions.Speed?
+        var projectStart: Bool?
     }
     private struct FinalFailure: LocalizedError {
         let message: String
@@ -75,7 +76,7 @@ public enum CodexWorkflow {
     static func fromApp(_ turn: ConversationTurn, waitSeconds: Int) throws -> AgentTurnStatus {
         let original = turn.source
         let chat: Session
-        if turn.isReply {
+        if turn.isReply || turn.isProjectStart {
             chat = try replySource(original.uuid, root: turn.directory, project: original.codexProjectID, cli: original.isCodexCLI)
         } else {
             guard let id = UUID(uuidString: original.uuid) else { throw SourceError.unavailable("Invalid conversation ID.") }
@@ -126,7 +127,8 @@ public enum CodexWorkflow {
         let ticket = Ticket(prompt: prompt, root: root, target: target, model: model, effort: effort,
                             independentReview: independentReview ? true : nil,
                             replyProject: reply ? chat.codexProjectID : nil, replyCLI: reply ? chat.isCodexCLI : nil,
-                            replyMode: replyMode, replySpeed: replySpeed)
+                            replyMode: replyMode, replySpeed: replySpeed,
+                            projectStart: reply && target == nil ? true : nil)
         let job = storage.appendingPathComponent(reply ? "Replies" : "Requests").appendingPathComponent("\(chat.uuid)/\(key)")
         let receipt = job.appendingPathComponent("receipt.json")
         // The first request also waits for the user's decision. Follow-up polls
@@ -198,11 +200,18 @@ public enum CodexWorkflow {
             try SessionLinks.withLock(at: lock, wait: !reply, busyError: SourceError.unavailable("The Codex chat already has a running turn.")) {
                 let chat: Session
                 if reply {
-                    guard ticket.target == owner, ticket.independentReview == nil else {
+                    guard (ticket.projectStart == true ? ticket.target == nil && ticket.replyCLI == false : ticket.target == owner),
+                          ticket.independentReview == nil else {
                         throw SourceError.unavailable("Could not verify the destination of this message.")
                     }
                     chat = try replySource(owner, root: ticket.root, project: ticket.replyProject, cli: ticket.replyCLI)
+                    if ticket.projectStart == true {
+                        guard chat.canLink, chat.roots.contains(ticket.root), ticket.replyMode == nil, ticket.replySpeed == nil else {
+                            throw SourceError.unavailable("The calling project or session link has changed.")
+                        }
+                    }
                 } else {
+                    guard ticket.projectStart == nil else { throw SourceError.unavailable("Invalid conversation ID.") }
                     let origin = try source(id, projectPath: ticket.root)
                     guard origin.root == ticket.root else { throw SourceError.unavailable("The calling project or session link has changed.") }
                     chat = origin.chat
@@ -223,16 +232,23 @@ public enum CodexWorkflow {
                 let syncDeadline = ProcessInfo.processInfo.systemUptime + 2.0
                 var ready: (native: Session, reply: Message, offset: Int)?
                 while true {
-                    let candidate = CodexSource.session(uuid: target, at: codexHome)
-                    let native: Session?
-                    if let candidate, reply ? (candidate.id == chat.id && candidate.replyDirectory() == ticket.root)
-                        : (candidate.canLink && candidate.roots.contains(ticket.root)) {
-                        native = candidate
-                    } else if !reply {
+                    var native = CodexSource.session(uuid: target, at: codexHome).flatMap { candidate -> Session? in
+                        if ticket.projectStart == true {
+                            guard candidate.id != chat.id, !candidate.isCodexCLI, candidate.canLink,
+                                  candidate.roots.contains(ticket.root), candidate.replyDirectory() == ticket.root,
+                                  candidate.codexProjectID == nil || candidate.codexProjectID == progress.project else { return nil }
+                        } else if reply {
+                            guard candidate.id == chat.id, candidate.replyDirectory() == ticket.root else { return nil }
+                        } else {
+                            guard candidate.canLink, candidate.roots.contains(ticket.root) else { return nil }
+                        }
+                        return candidate
+                    }
+                    if native == nil && !reply {
                         native = CodexSource.index(at: codexHome).sessions.first(where: {
                             $0.uuid == target && $0.canLink && $0.roots.contains(ticket.root)
                         })
-                    } else { native = nil }
+                    }
                     if let native,
                        let transcript = try? CodexSource.transcript(in: native, turn: turn, answer: answer),
                        let reply = transcript.reply,
@@ -247,7 +263,7 @@ public enum CodexWorkflow {
                     try Data().write(to: job.appendingPathComponent("syncing"), options: .atomic)
                     return
                 }
-                if ticket.target == nil {
+                if !reply && ticket.target == nil {
                     // The user may have unlinked the new chat while Codex was answering.
                     SessionLinks.updateTitles(sessions: [chat, ready.native], in: SessionLinks.preferences)
                 }
@@ -265,7 +281,7 @@ public enum CodexWorkflow {
     }
 
     private static func matchingProject(_ rpc: CodexAppServer, root: String) throws -> String {
-        var params: Object = [:], matches = Set<String>()
+        var params: Object = [:], matches = Set<String>(), cursors = Set<String>()
         repeat {
             let page = try rpc.request("project/list", params)
             guard let projects = page["data"] as? [Object] else { throw SourceError.unavailable("Codex did not provide its desktop projects.") }
@@ -273,7 +289,12 @@ public enum CodexWorkflow {
                 let roots = project["roots"] as? [Object] ?? []
                 if roots.contains(where: { ($0["path"] as? String).flatMap(canonicalRoot) == root }), let id = project["id"] as? String { matches.insert(id) }
             }
-            params["cursor"] = page["nextCursor"] as? String
+            if let next = page["nextCursor"] as? String, !next.isEmpty {
+                guard cursors.insert(next).inserted, cursors.count <= 100 else {
+                    throw SourceError.unavailable("Codex did not provide its desktop projects.")
+                }
+                params["cursor"] = next
+            } else { params["cursor"] = nil }
         } while params["cursor"] != nil
         guard matches.count == 1, let id = matches.first else { throw SourceError.unavailable("Open this folder in exactly one local Codex Desktop project.") }
         return id
@@ -363,8 +384,12 @@ public enum CodexWorkflow {
                 throw error
             }
         }
-        let reply = chat.agent == .codex
+        let fresh = ticket.projectStart == true
+        let reply = chat.agent == .codex && !fresh
         let project = try reply ? chat.codexProjectID : matchingProject(rpc, root: ticket.root)
+        if fresh, let prior = chat.codexProjectID, prior != project {
+            throw SourceError.unavailable("The Codex project assignment changed.")
+        }
         guard progress.project == nil || progress.project == project else { throw SourceError.unavailable("The Codex project assignment changed.") }
         progress.project = project
         var selectedModel = ticket.model
@@ -380,7 +405,9 @@ public enum CodexWorkflow {
         var params: Object = ["cwd": ticket.root]
         params["model"] = ticket.model
         if let target = progress.thread ?? ticket.target {
-            guard !reply || target == chat.uuid else { throw SourceError.unavailable("Codex resumed a different chat.") }
+            guard (!reply || target == chat.uuid), (!fresh || target != chat.uuid) else {
+                throw SourceError.unavailable("Codex resumed a different chat.")
+            }
             let info = try rpc.request("thread/read", ["threadId": target, "includeTurns": false])["thread"] as? Object
             guard info?["id"] as? String == target, info?["projectId"] as? String == project,
                   (info?["cwd"] as? String).flatMap(canonicalRoot) == ticket.root else {
@@ -453,8 +480,10 @@ public enum CodexWorkflow {
             }
             // Pair both chats as soon as the new Codex thread is confirmed so Concertino and
             // Codex session hooks immediately see the link while the first turn is still running.
-            try SessionLinks.set(true, pair: SessionPair(chat.id, "codex/" + id.uuidString.lowercased()),
-                                 sessions: [chat], in: SessionLinks.preferences)
+            if !fresh {
+                try SessionLinks.set(true, pair: SessionPair(chat.id, "codex/" + id.uuidString.lowercased()),
+                                     sessions: [chat], in: SessionLinks.preferences)
+            }
         }
         guard let target = progress.thread else { throw SourceError.unavailable("Missing Codex thread ID.") }
         if let selectedModel, selectedModel != progress.model { throw SourceError.unavailable("Codex did not select the requested model.") }
@@ -477,7 +506,11 @@ public enum CodexWorkflow {
             turnParams["model"] = ticket.model
             turnParams["effort"] = ticket.effort
         }
-        guard linked(target, source: chat) else {
+        if fresh {
+            guard ticket.target == nil, target != chat.uuid, progress.creating else {
+                throw SourceError.unavailable("Could not verify the destination of this message.")
+            }
+        } else if !linked(target, source: chat) {
             throw SourceError.unavailable("Pair this Codex chat with the calling Antigravity chat before retrying this request.")
         }
         let result = try start("turn/start", turnParams, marking: \.submitting)

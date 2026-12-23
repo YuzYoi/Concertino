@@ -309,11 +309,11 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                     openLibrary()
                     return
                 }
-                await finishTerminating(sender, cleanup: vps.advisor.shutdown())
+                await finishTerminating(sender, cleanup: beginShutdown())
             }
             return .terminateLater
         }
-        let cleanup = vps.advisor.shutdown()
+        let cleanup = beginShutdown()
         guard cleanup != nil || vps.network.needsShutdown else {
             lifecycle.terminate()
             return .terminateNow
@@ -322,11 +322,21 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         return .terminateLater
     }
 
+    private func beginShutdown() -> Task<Void, Never>? {
+        // Only after any settings save succeeds. Network cleanup can take long
+        // enough for another wave to start if we wait for willTerminate.
+        store.ensemble.suspendForQuit()
+        return vps.advisor.shutdown()
+    }
+
     private func finishTerminating(_ sender: NSApplication, cleanup: Task<Void, Never>?) async {
         await cleanup?.value
         let ready = await vps.network.shutdown()
         if ready { lifecycle.terminate() }
-        else { vps.advisor.resumeAfterCancelledQuit() }
+        else {
+            store.ensemble.resumeAfterCancelledQuit()
+            vps.advisor.resumeAfterCancelledQuit()
+        }
         sender.reply(toApplicationShouldTerminate: ready)
         if !ready {
             store.networkTab = .proxy

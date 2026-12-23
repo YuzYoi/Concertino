@@ -69,6 +69,8 @@ import SwiftUI
 
     @discardableResult
     func send(_ turn: ConversationTurn, store: AppStore) -> Bool {
+        guard !store.ensemble.owns(turn.source.id),
+              turn.target.map({ !store.ensemble.owns($0.id) }) != false else { return false }
         let source = turn.source.id
         guard !busy(source), turn.target.map({ !busy($0.id) }) != false,
               store.workspace.enabledAgents.isSuperset(of: [turn.source.agent, turn.agent]),
@@ -127,10 +129,35 @@ import SwiftUI
     }
 }
 
+/// The arrow and disc share one coordinate space so SF Symbols metrics and
+/// the selected font weight cannot change the optical inset.
+struct SendGlyph: View {
+    @Environment(\.isEnabled) private var enabled
+    @EnvironmentObject private var store: AppStore
+    let agent: Agent
+
+    var body: some View {
+        Circle().fill(enabled ? store.profileColor(for: agent) : Color.secondary.opacity(0.52))
+            .frame(width: 28, height: 28)
+            .overlay {
+                Path { path in
+                    path.move(to: CGPoint(x: 14, y: 19.3))
+                    path.addLine(to: CGPoint(x: 14, y: 8.9))
+                    path.move(to: CGPoint(x: 9.4, y: 13))
+                    path.addLine(to: CGPoint(x: 14, y: 8.4))
+                    path.addLine(to: CGPoint(x: 18.6, y: 13))
+                }
+                .stroke(.white, style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .miter))
+            }
+            .contentShape(Circle())
+    }
+}
+
 struct SessionComposer: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
     @ObservedObject var outbox: ConversationOutbox
+    @ObservedObject var ensemble: EnsembleStore
     let session: Session
     let recorded: RecordedReplySettings?
     let project: String?
@@ -146,7 +173,7 @@ struct SessionComposer: View {
         return .status(for: session, connection: store.desktopConnections[path])
     }
     private var busy: Bool {
-        outbox.busy(session.id) || store.agentLoops.contains {
+        ensemble.owns(session.id) || outbox.busy(session.id) || store.agentLoops.contains {
             $0.phase.isActive && $0.targetURI == session.link.absoluteString
         }
     }
@@ -178,8 +205,7 @@ struct SessionComposer: View {
                         .id(session.id)
                         .disabled(busy || delivery?.phase.retryable == true)
                         Button(action: submit) {
-                            Image(systemName: "arrow.up.circle.fill").font(.system(size: 24))
-                                .frame(width: 28, height: 28).contentShape(Circle())
+                            SendGlyph(agent: session.agent)
                         }
                         .buttonStyle(.plain)
                         .keyboardShortcut(.return, modifiers: .command)

@@ -14,11 +14,14 @@ struct ScoreMark {
     static let noteheadCenter = CGPoint(x: 17, y: 86)
 
     enum Placement {
-        case sidebar, menuBar, appIcon
+        case sidebar, menuBar, ensemble, appIcon
 
         var viewport: CGRect {
             switch self {
             case .sidebar, .menuBar: CGRect(x: 16, y: 3, width: 64, height: 74)
+            // Ensemble rotates the resting pair as one unit. Center the visible
+            // notes, including the lighter half note, on the rotation axis.
+            case .ensemble: CGRect(x: 9, y: 3, width: 64, height: 74)
             // The static pair has a different optical center than the full orbit.
             case .appIcon: CGRect(x: -2, y: -4, width: 88, height: 88)
             }
@@ -165,7 +168,7 @@ struct ScoreMark {
     func draw(in rect: CGRect, context: CGContext, ink: CGColor, placement: Placement = .sidebar, time: TimeInterval = 0) {
         context.saveGState()
         defer { context.restoreGState() }
-        let compact = placement == .menuBar
+        let compact = placement == .menuBar || placement == .ensemble
         var canvas = rect
         if placement == .appIcon {
             let side = min(rect.width, rect.height)
@@ -265,6 +268,7 @@ struct ScoreMark {
     }
 
     @MainActor static let sidebarImage = shared.image(size: NSSize(width: 26, height: 26), placement: .sidebar)
+    @MainActor static let ensembleImage = shared.image(size: NSSize(width: 30, height: 30), placement: .ensemble)
 
     private func image(size: NSSize, placement: Placement) -> NSImage {
         let image = NSImage(size: size, flipped: false) { rect in

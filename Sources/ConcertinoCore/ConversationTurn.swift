@@ -1,6 +1,12 @@
 import Foundation
 
 extension Session {
+    public func hasSameDesktopSource(as previous: Session, in path: String) -> Bool {
+        id == previous.id && projectID == previous.projectID && codexProjectID == previous.codexProjectID &&
+            canLink && !isCodexCLI && (agent == .codex || isAntigravityDesktop) &&
+            roots.contains(path) && replyDirectory(in: path) == path
+    }
+
     /// Replies use the original process directory, which can be a subdirectory
     /// of the project shown in the sidebar. Never infer a destination by title.
     public func replyDirectory(in project: String? = nil) -> String? {
@@ -21,6 +27,9 @@ public struct ConversationTurn: Sendable, Identifiable {
         case original
         case linked(Session)
         case newConversation(review: Bool)
+        /// Use only the selected desktop project's identity. Neither resume
+        /// the reference session nor pair it with the newly created chat.
+        case newInProject
     }
 
     public let id = UUID()
@@ -32,6 +41,7 @@ public struct ConversationTurn: Sendable, Identifiable {
     public let review: Bool
     public let options: ReplyOptions
     public var isReply: Bool { source.id == target?.id }
+    var isProjectStart: Bool { target == nil && source.agent == agent }
     public var preview: String { get throws { try review ? IndependentReview.prompt(for: prompt) : prompt } }
 
     public init(source: Session, project: String?, destination: Destination, prompt: String,
@@ -45,6 +55,17 @@ public struct ConversationTurn: Sendable, Identifiable {
         self.prompt = text
         self.options = options
         switch destination {
+        case .newInProject:
+            try options.validate(for: source)
+            guard source.canLink, !source.isCodexCLI, source.agent == .codex || source.isAntigravityDesktop,
+                  let project, source.roots.contains(project), source.replyDirectory(in: project) == project,
+                  options.mode == nil, options.speed == nil else {
+                throw SourceError.unavailable("The calling project or session link has changed.")
+            }
+            directory = project
+            agent = source.agent
+            target = nil
+            review = false
         case .original:
             try options.validate(for: source)
             guard let cwd = source.replyDirectory(in: project) else {
@@ -94,11 +115,39 @@ public struct ConversationTurn: Sendable, Identifiable {
               status.projectPath == directory,
               status.uri.map({ uri in
                   guard let url = URL(string: uri), let key = Session.id(from: url) else { return false }
-                  return target.map { $0.id == key } ?? key.hasPrefix(agent.rawValue + "/")
+                  return target.map { $0.id == key } ?? (key != source.id && key.hasPrefix(agent.rawValue + "/"))
               }) ?? (status.status == "running" || status.status == "syncing") else {
             throw SourceError.unavailable("Could not verify the destination of this message.")
         }
         return status
+    }
+
+    /// A newer message in the same session is not necessarily this turn's
+    /// answer. Resolve only the receipt's exact reply in the chosen directory.
+    public func confirmedReply(_ receipt: AgentTurnStatus) throws -> (session: Session, text: String) {
+        let home = LocalIndex.codexDirectory()
+        guard receipt.requestID == id.uuidString.lowercased(), receipt.projectPath == directory,
+              receipt.callerURI == source.link.absoluteString, receipt.status == "completed",
+              receipt.surface == "desktop", let uri = receipt.uri, let url = URL(string: uri),
+              let key = Session.id(from: url), let reference = receipt.replyRef,
+              target.map({ $0.id == key }) ?? (key != source.id) else {
+            throw SourceError.unavailable("Could not verify the destination of this message.")
+        }
+        let session = try SessionLinkReader.session(key, codexHome: home)
+        guard session.agent == agent, session.link == url, session.canLink, session.roots.contains(directory),
+              session.replyDirectory(in: directory) == directory,
+              agent == .codex
+                ? (!session.isCodexCLI && (session.codexProjectID == nil || session.codexProjectID == receipt.projectID))
+                : (session.isAntigravityDesktop && session.projectID == receipt.projectID &&
+                   (source.agent != .antigravity || source.projectID == session.projectID)) else {
+            throw SourceError.unavailable("The calling project or session link has changed.")
+        }
+        let page = try SessionLinkReader.read(uri, limit: 16_000, replyRef: reference, codexHome: home)
+        guard let answer = page.messages.first, answer.role == "assistant", !answer.text.isEmpty,
+              page.nextOffset == nil else {
+            throw SourceError.unavailable("Open the original conversation to check the full reply.")
+        }
+        return (session, answer.text)
     }
 
     /// A worker can only claim a ticket already written by a workflow.

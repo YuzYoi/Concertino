@@ -62,7 +62,7 @@ struct DetailPageTitle: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
+        DetailTitleLabel(title: title) {
             OpticalIcon(
                 source: icon,
                 symbolSize: DesignTokens.pageTitleSymbolSize,
@@ -71,6 +71,17 @@ struct DetailPageTitle: View {
                 boxSize: 24
             )
             .foregroundStyle(iconStyle)
+        }
+    }
+}
+
+struct DetailTitleLabel<Icon: View>: View {
+    let title: String
+    @ViewBuilder let icon: () -> Icon
+
+    var body: some View {
+        HStack(spacing: 10) {
+            icon().frame(width: 24, height: 24)
             Text(verbatim: title)
                 .font(AppTypography.pageTitle)
                 .lineLimit(1)
@@ -563,7 +574,7 @@ struct LibraryView: View {
 
         var quotaAgents: Set<Agent> {
             switch self {
-            case .root(.overview): Set(Agent.allCases)
+            case .root(.overview), .root(.ensemble): Set(Agent.allCases)
             case .root(.profile(let agent)): [agent]
             default: []
             }
@@ -962,6 +973,9 @@ struct LibraryView: View {
             }
             Text(lang.text(crumb)).font(.body).foregroundStyle(.secondary)
             Spacer()
+            if store.ensembleEnabled && page != .root(.ensemble) {
+                EnsembleShortcut(coordinator: store.ensemble)
+            }
             if page == .root(.network), store.networkTab != .ip {
                 switch store.networkTab {
                 case .profiles: AddProfileMenu(proxy: vps.network)
@@ -1156,6 +1170,8 @@ struct LibraryView: View {
     @ViewBuilder private func rootPage(_ route: Route?, sizes: LibraryColumns) -> some View {
         let layoutWidth = sizes.detailWidth
         switch route {
+        case .ensemble:
+            if store.ensembleEnabled { EnsembleView(coordinator: store.ensemble, width: layoutWidth) }
         case .chats: SessionListView(project: nil, panes: sizes.sessionPanes)
         case .project(let path):
             if let project = store.projectsByPath[path] {
