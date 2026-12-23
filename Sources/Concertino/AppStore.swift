@@ -1321,7 +1321,7 @@ func displayPath(_ path: String) -> String { (path as NSString).abbreviatingWith
 
 struct AgentIcon: View {
     enum Size: CGFloat, CaseIterable {
-        case inline = 14, standard = 16, title = 22
+        case inline = 14, standard = 16, rail = 18, title = 22
     }
 
     let agent: Agent

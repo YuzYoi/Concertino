@@ -136,6 +136,14 @@ import SwiftUI
     }
 
     private static func checkColumns() throws {
+        let iconBox = CGRect(x: 0, y: 0, width: 18, height: 18)
+        for step in 0...10 {
+            let folder = ProjectFolderOutline(opening: CGFloat(step) / 10)
+            let bounds = folder.path(in: iconBox).cgPath.boundingBoxOfPath
+            try expect(abs(bounds.midX - iconBox.midX) < 0.01 && abs(bounds.midY - iconBox.midY) < 0.01 &&
+                       iconBox.insetBy(dx: 0.65, dy: 0.65).contains(bounds),
+                       "Opening the folder shifted its optical center or clipped its stroke")
+        }
         for selected in [false, true] {
             let project = NSHostingView(rootView: RailIconButton(icon: .symbol("folder"), label: "Projects",
                                                                 selected: selected) {})

@@ -166,7 +166,7 @@ struct LibrarySearchField: View {
 
     private var magnifier: some View {
         Image(systemName: "magnifyingglass")
-            .font(.system(size: 12.5, weight: .medium))
+            .font(.system(size: showsGlobalShortcut ? DesignTokens.headerIconSize : 12.5, weight: .medium))
     }
 
     @ViewBuilder private var searchIcon: some View {
@@ -212,6 +212,74 @@ struct LibrarySearchField: View {
     }
 }
 
+/// The tab and lower edge stay put as the front of the folder opens.
+struct ProjectFolderOutline: Shape {
+    var opening: CGFloat
+    var animatableData: CGFloat {
+        get { opening }
+        set { opening = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let t = min(1, max(0, opening))
+        let inset = t * 1.8
+        let edge = 7 + t * 0.5
+        var path = Path()
+        path.move(to: CGPoint(x: 1.5, y: 13))
+        path.addLine(to: CGPoint(x: 1.5, y: 5))
+        path.addQuadCurve(to: CGPoint(x: 3.5, y: 3), control: CGPoint(x: 1.5, y: 3))
+        path.addLine(to: CGPoint(x: 6, y: 3))
+        path.addCurve(to: CGPoint(x: 9.5, y: 4.75), control1: CGPoint(x: 7.8, y: 3),
+                      control2: CGPoint(x: 7.7, y: 4.75))
+        path.addLine(to: CGPoint(x: 14.5 - inset, y: 4.75))
+        path.addQuadCurve(to: CGPoint(x: 16.5 - inset, y: edge), control: CGPoint(x: 16.5 - inset, y: 4.75))
+        path.move(to: CGPoint(x: 1.5, y: 13))
+        path.addQuadCurve(to: CGPoint(x: 3.5, y: 15), control: CGPoint(x: 1.5, y: 15))
+        path.addLine(to: CGPoint(x: 14.5 - inset, y: 15))
+        path.addQuadCurve(to: CGPoint(x: 16.5 - inset, y: 13.2), control: CGPoint(x: 16 - inset, y: 15))
+        path.addLine(to: CGPoint(x: 16.5, y: edge + t * 1.5))
+        path.addQuadCurve(to: CGPoint(x: 16.5 - t * 1.3, y: edge), control: CGPoint(x: 16.5, y: edge))
+        path.addLine(to: CGPoint(x: 1.5 + inset + t * 1.4, y: edge))
+        path.addQuadCurve(to: CGPoint(x: 1.5 + inset, y: edge + t * 1.4), control: CGPoint(x: 1.5 + inset, y: edge))
+        path.closeSubpath()
+        let scale = min(rect.width, rect.height) / 18
+        return path.applying(CGAffineTransform(translationX: rect.midX - 9 * scale, y: rect.midY - 9 * scale)
+            .scaledBy(x: scale, y: scale))
+    }
+}
+
+/// The two sidebar layouts share optical sizes. In particular, the paired
+/// bubbles are much wider than a square symbol at the same SF font size.
+private struct RailGlyph: View {
+    let icon: AppIconSource
+    var open = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var symbolSize: CGFloat {
+        switch icon {
+        case .symbol("bubble.left.and.bubble.right"): 12.5
+        case .symbol("magnifyingglass"), .symbol("gearshape"): DesignTokens.headerIconSize
+        case .symbol(UsageOverview.symbol): 15
+        default: DesignTokens.railSymbolSize
+        }
+    }
+
+    var body: some View {
+        if case .symbol("folder") = icon {
+            ProjectFolderOutline(opening: open ? 1 : 0)
+                .stroke(style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))
+                .frame(width: 18, height: 18)
+                .animation(reduceMotion ? nil : AppMotion.hover, value: open)
+                .accessibilityHidden(true)
+        } else {
+            // The Antigravity artwork has more internal whitespace than the Codex mark.
+            let padded = if case .agent(.antigravity) = icon { true } else { false }
+            OpticalIcon(source: icon, symbolSize: symbolSize, agentSize: padded ? .rail : .standard,
+                        weight: .medium, boxSize: 18)
+        }
+    }
+}
+
 struct RailIconButton: View {
     let icon: AppIconSource
     let label: String
@@ -223,28 +291,23 @@ struct RailIconButton: View {
 
     var body: some View {
         Button(action: action) {
-            OpticalIcon(
-                source: icon,
-                symbolSize: DesignTokens.railSymbolSize,
-                weight: .medium,
-                boxSize: 18
-            )
-            .foregroundStyle(selected ? Color.primary : .secondary)
-            .frame(width: 36, height: 32)
-            .overlay(alignment: .topTrailing) {
-                if let badgeColor {
-                    Circle().fill(badgeColor).frame(width: 6, height: 6)
-                        .offset(x: -5, y: 5)
+            RailGlyph(icon: icon, open: selected || hovered)
+                .foregroundStyle(selected ? Color.primary : .secondary)
+                .frame(width: 36, height: 32)
+                .overlay(alignment: .topTrailing) {
+                    if let badgeColor {
+                        Circle().fill(badgeColor).frame(width: 6, height: 6)
+                            .offset(x: -5, y: 5)
+                    }
                 }
-            }
-            .background {
-                RoundedRectangle(cornerRadius: DesignTokens.controlRadius, style: .continuous)
-                    .fill(selected ? Surface.selection : hovered ? Color.primary.opacity(0.05) : .clear)
-                    .frame(width: 32, height: 32)
-                    .animation(reduceMotion ? nil : AppMotion.hover, value: selected)
-                    .animation(reduceMotion ? nil : AppMotion.hover, value: hovered)
-            }
-            .contentShape(Rectangle())
+                .background {
+                    RoundedRectangle(cornerRadius: DesignTokens.controlRadius, style: .continuous)
+                        .fill(selected ? Surface.selection : hovered ? Color.primary.opacity(0.05) : .clear)
+                        .frame(width: 32, height: 32)
+                        .animation(reduceMotion ? nil : AppMotion.hover, value: selected)
+                        .animation(reduceMotion ? nil : AppMotion.hover, value: hovered)
+                }
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
@@ -266,20 +329,15 @@ private struct RailButton<Content: View>: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                OpticalIcon(
-                    source: icon,
-                    symbolSize: DesignTokens.railSymbolSize,
-                    weight: .medium,
-                    boxSize: 18
-                )
-                .foregroundStyle(selected ? Color.primary : .secondary)
-                .overlay(alignment: .bottomTrailing) {
-                    if connected {
-                        Circle().fill(.green).frame(width: 6, height: 6)
-                            .background(Circle().stroke(Surface.canvas, lineWidth: 2))
-                            .offset(x: 1, y: 1)
+                RailGlyph(icon: icon, open: selected || hovered)
+                    .foregroundStyle(selected ? Color.primary : .secondary)
+                    .overlay(alignment: .bottomTrailing) {
+                        if connected {
+                            Circle().fill(.green).frame(width: 6, height: 6)
+                                .background(Circle().stroke(Surface.canvas, lineWidth: 2))
+                                .offset(x: 1, y: 1)
+                        }
                     }
-                }
                 content()
                 if fillsRow { Spacer(minLength: 0) }
             }
@@ -670,12 +728,14 @@ struct LibraryView: View {
             } else if SessionCommand.messages.available(in: layout) {
                 // There is no title list to filter, but enabled sources are still searchable.
                 Button(action: searchMessages) {
-                    Label(lang.text(SessionCommand.messages.rawValue), systemImage: "magnifyingglass")
-                        .lineLimit(1).font(.system(size: 12.5))
-                        .padding(.horizontal, 10)
-                        .frame(maxWidth: .infinity, minHeight: DesignTokens.iconButtonSize, alignment: .leading)
-                        .background { FieldSurface() }
-                        .contentShape(Capsule())
+                    HStack(spacing: 7) {
+                        RailGlyph(icon: .symbol("magnifyingglass"))
+                        Text(lang.text(SessionCommand.messages.rawValue)).lineLimit(1).font(.system(size: 12.5))
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity, minHeight: DesignTokens.iconButtonSize, alignment: .leading)
+                    .background { FieldSurface() }
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain).foregroundStyle(.secondary)
                 .padding(.horizontal, 11).padding(.bottom, 10)
@@ -776,6 +836,11 @@ struct LibraryView: View {
         return VStack(spacing: 4) {
             ScrollView(.vertical) {
                 VStack(spacing: 4) {
+                    if SessionCommand.messages.available(in: layout) {
+                        RailIconButton(icon: .symbol("magnifyingglass"), label: lang.text(SessionCommand.messages.rawValue),
+                                       action: searchMessages)
+                        Hairline().frame(width: 20).padding(.vertical, 1)
+                    }
                     RailIconButton(icon: .symbol(UsageOverview.symbol),
                                    label: lang.text("Overview"),
                                    badgeColor: showActiveHandoff ? .green : nil,
@@ -796,11 +861,6 @@ struct LibraryView: View {
                                        selected: store.route == .profile(agent) && store.trail.isEmpty) {
                             store.select(.profile(agent))
                         }
-                    }
-                    if SessionCommand.messages.available(in: layout) {
-                        Hairline().frame(width: 20).padding(.vertical, 4)
-                        RailIconButton(icon: .symbol("magnifyingglass"), label: lang.text(SessionCommand.messages.rawValue),
-                                       action: searchMessages)
                     }
                     if layout.shows(.projects, on: .sidebar) {
                         RailIconButton(icon: .symbol("folder"),
