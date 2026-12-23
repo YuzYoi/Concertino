@@ -36,6 +36,7 @@ import SystemConfiguration
         try await agentSelection(home, defaults)
         try recoverPreferences(defaults)
         try foreground(defaults)
+        try allAppTime(home)
         try installedSources(home, defaults)
         try await vpn(home)
     }
@@ -629,6 +630,102 @@ import SystemConfiguration
         monitor.clear()
         try expect(AppActivityMonitor(defaults: defaults).history.isEmpty && defaults.data(forKey: "personalAppMinutes.v1") == nil,
                    "Cleared app totals survived relaunch")
+    }
+
+    private static func allAppTime(_ home: URL) throws {
+        let suite = "io.github.idealstarry.concertino.apps." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let id = "org.example.Reader"
+        let reader = PersonalApp.mac(id)
+        let all = ForegroundSelection(allApps: true)
+        let selected = ForegroundSelection(selected: [reader])
+        try expect(!WorkspacePreferences().recordAllApps && !ForegroundSelection().active &&
+                   selected.app(id, regular: true) == reader && selected.app("org.example.Other", regular: true) == nil &&
+                   all.app(id, regular: true) == reader && all.app(id, regular: false) == nil &&
+                   all.app("com.openai.chat", regular: true) == .chatGPT &&
+                   all.app("com.openai.codex", regular: true) == .chatGPT,
+                   "App selection must respect opt-in, activation policy and the shared ChatGPT host")
+        for invalid in [nil, "", "../window", "com.App\nTitle", String(repeating: "a", count: 256)] as [String?] {
+            try expect(all.app(invalid, regular: true) == nil, "Invalid app identity reached local history")
+        }
+        let legacy = try JSONDecoder().decode(WorkspacePreferences.self, from:
+            Data(#"{"recordedApps":["com.meta.endo","org.example.Reader"],"recordAllApps":"yes"}"#.utf8))
+        try expect(legacy.recordedApps == [.muse] && !legacy.recordAllApps,
+                   "Unknown legacy sources or invalid switches must not broaden consent")
+        var prefs = WorkspacePreferences()
+        prefs.recordAllApps = true
+        prefs.disabledAgents = Set(Agent.allCases)
+        let layout = WorkspaceLayout(preferences: prefs, agents: [], hasProjects: false, hasServers: false)
+        try expect(layout.items.contains(.insights) && layout.shows(.insights, on: .overview),
+                   "All-app time must not depend on an installed assistant")
+        prefs.recordedApps = [reader, .muse]
+        prefs.save(in: defaults)
+        let restored = WorkspacePreferences.load(from: defaults)
+        try expect(restored.recordAllApps && restored.recordedApps == prefs.recordedApps,
+                   "Changing scope lost the user's individual app choices")
+
+        // Replay foreground changes without reading the tester's real foreground application.
+        let now = Date(), start = now.addingTimeInterval(-30)
+        let day = AppActivityDay.key(start, calendar: .current)
+        let old = "[\"com.meta.endo\",{\"\(day)\":{\"seconds\":9,\"switches\":1}}]"
+        defaults.set(Data(old.utf8), forKey: "personalAppActivity.v1")
+        var foreground: (String?, Bool) = (nil, false)
+        let monitor = AppActivityMonitor(defaults: defaults, frontmost: { foreground })
+        monitor.configure([], allApps: true)
+        foreground = (id, true)
+        monitor.checkpoint(at: start)
+        foreground = ("org.example.Helper", false)
+        monitor.checkpoint(at: start.addingTimeInterval(12))
+        foreground = ("com.openai.chat", true)
+        monitor.checkpoint(at: start.addingTimeInterval(18))
+        foreground = ("com.openai.codex", true)
+        monitor.checkpoint(at: start.addingTimeInterval(22))
+        foreground = (nil, false)
+        monitor.checkpoint(at: start.addingTimeInterval(26))
+        monitor.configure([.muse])
+        foreground = (id, true)
+        monitor.checkpoint()
+        monitor.configure([])
+        let reloaded = AppActivityMonitor(defaults: defaults)
+        let period = AppActivityPeriod(reloaded.history, enabled: Set(reloaded.history.keys), range: .month, now: now)
+        try expect(!monitor.observing && !reloaded.observing && reloaded.recent == monitor.recent &&
+                   period.total() == .init(seconds: 29, switches: 1) && period.total(reader).seconds == 12 &&
+                   period.rankedApps == [reader, .muse, .chatGPT],
+                   "Switching tracking scope, a non-regular window or a restart changed recorded durations")
+        var many = reloaded.history
+        for index in 1...100 { many[.mac("org.example.App\(index)")] = [day: .init(seconds: Double(index))] }
+        let crowded = AppActivityPeriod(many, enabled: Set(many.keys), range: .month, now: now)
+        let segments = crowded.segments(on: Calendar.current.startOfDay(for: start))
+        let slots = Set(segments.compactMap { $0.id.flatMap(crowded.slot) })
+        try expect(segments.count == 7 && slots.count == 6 && segments.first?.id == nil &&
+                   crowded.rankedApps.count == many.count &&
+                   segments.reduce(0) { $0 + $1.seconds } == crowded.total(on: Calendar.current.startOfDay(for: start)).seconds,
+                   "A busy day must keep distinct leaders, every app in the list and every second in the chart")
+        let data = defaults.data(forKey: "personalAppActivity.v1")!
+        try expect(!String(decoding: data, as: UTF8.self).contains(id), "An extra app broke legacy history")
+        reloaded.clear()
+        for key in ["personalAppActivity.v1", "personalAppMinutes.v1"] {
+            try expect(defaults.data(forKey: key) == nil && defaults.data(forKey: key + ".mac") == nil,
+                       "Clear activity left saved app data")
+        }
+
+        let url = home.appendingPathComponent("Example Reader.app")
+        let info = url.appendingPathComponent("Contents/Info.plist")
+        try FileManager.default.createDirectory(at: info.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try PropertyListEncoder().encode(["CFBundleIdentifier": id, "CFBundlePackageType": "APPL"]).write(to: info)
+        prefs.recordAllApps = false
+        prefs.recordedApps = []
+        prefs.save(in: defaults)
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home))
+        try expect(!store.addTimeSources([home]) && !store.recordsAppTime, "A folder enabled app tracking")
+        try expect(store.addTimeSources([url]) && store.recordingApps == [reader] && !store.workspace.recordAllApps,
+                   "Selecting a single local app did not scope recording to that app")
+        store.route = .insights
+        store.insightTab = .statistics
+        store.workspace.recordedApps = []
+        try expect(!store.appActivity.observing && store.route == .overview && !store.insightTabs.contains(.statistics),
+                   "Disabling the last time source left observers or an unavailable page open")
     }
 
     private static func installedSources(_ home: URL, _ defaults: UserDefaults) throws {

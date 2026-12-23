@@ -52,7 +52,7 @@ enum WorkspaceItem: Hashable {
         switch self {
         case .network: WorkspaceSurface.allCases
         case .chats: [.sidebar]
-        case .insights: preferences.recordedApps.isEmpty ? [.sidebar] : [.sidebar, .overview]
+        case .insights: preferences.hasTimeSources ? [.sidebar, .overview] : [.sidebar]
         case .handoffs, .activity, .linked: [.overview]
         case .agent, .projects: [.sidebar, .overview]
         }
@@ -88,6 +88,8 @@ struct WorkspacePreferences: Equatable, Codable {
     private var visibility: [String: Bool] = [:]
     var disabledAgents: Set<Agent> = []
     var recordedApps: Set<PersonalApp> = []
+    var recordAllApps = false
+    var hasTimeSources: Bool { recordAllApps || !recordedApps.isEmpty }
     var vpn = VPNPreferences()
     var keepTrafficHistory = true
 
@@ -121,6 +123,7 @@ struct WorkspacePreferences: Equatable, Codable {
         }
         let apps = (try? fields.decode([String].self, forKey: .recordedApps)) ?? []
         recordedApps = Set(apps.compactMap(PersonalApp.init(rawValue:)))
+        recordAllApps = (try? fields.decode(Bool.self, forKey: .recordAllApps)) ?? false
         vpn = (try? fields.decode(VPNPreferences.self, forKey: .vpn)) ?? VPNPreferences(source: .system)
         if fields.contains(.keepTrafficHistory) {
             keepTrafficHistory = (try? fields.decode(Bool.self, forKey: .keepTrafficHistory)) ?? false
@@ -187,7 +190,7 @@ struct WorkspaceLayout {
 
     var items: [WorkspaceItem] {
         var result = agents.map(WorkspaceItem.agent)
-        if !agents.isEmpty || !preferences.recordedApps.isEmpty { result.append(.insights) }
+        if !agents.isEmpty || preferences.hasTimeSources { result.append(.insights) }
         result.append(.network)
         if !agents.isEmpty { result += [.projects, .chats, .activity] }
         if agents.count > 1 { result += [.handoffs, .linked] }
@@ -198,7 +201,7 @@ struct WorkspaceLayout {
         guard item.surfaces(in: preferences).contains(surface) else { return false }
         switch item {
         case .agent(let agent): guard agents.contains(agent) else { return false }
-        case .insights: guard !agents.isEmpty || !preferences.recordedApps.isEmpty else { return false }
+        case .insights: guard !agents.isEmpty || preferences.hasTimeSources else { return false }
         case .projects, .chats, .activity: guard !agents.isEmpty else { return false }
         case .handoffs, .linked: guard agents.count > 1 else { return false }
         case .network: break

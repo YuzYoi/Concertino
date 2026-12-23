@@ -460,6 +460,13 @@
 
 "Clear activity…" = "Clear activity…";
 "Clear activity" = "Clear activity";
+"All apps on this Mac" = "All apps on this Mac";
+"Foreground time and app switches stay on this Mac for 30 days." = "Foreground time and app switches stay on this Mac for 30 days.";
+"Turn this off to resume tracking only the apps you selected." = "Turn this off to resume tracking only the apps you selected.";
+"Add apps…" = "Add apps…";
+"Some apps couldn’t be added. Choose apps that run in the foreground." = "Some apps couldn’t be added. Choose apps that run in the foreground.";
+"Show all %@ apps" = "Show all %@ apps";
+"No app activity in this period." = "No app activity in this period.";
 "Recording" = "Recording";
 "Foreground time" = "Foreground time";
 "Switches" = "Switches";

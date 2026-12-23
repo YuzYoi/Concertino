@@ -58,7 +58,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        store.updateAppInstallations(PersonalApp.installations())
+        store.refreshAppInstallations()
         store.makeProxySettings = { [network = vps.network] in ProxySettingsDraft(proxy: network) }
         vps.network.confirmCoreDownload = { [weak store] in
             guard let store else { return false }
@@ -114,8 +114,8 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 guard let store = self?.store else { return }
                 store.checkForUpdatesIfDue()
                 self?.vps.network.trafficMonitor.prune()
-                if store.libraryVisible || !store.workspace.recordedApps.isEmpty {
-                    store.updateAppInstallations(PersonalApp.installations())
+                if store.libraryVisible || store.workspace.hasTimeSources {
+                    store.refreshAppInstallations()
                 }
                 store.refreshInBackground(ifOlderThan: 45)
             }
@@ -344,7 +344,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
     }
     func applicationDidBecomeActive(_ notification: Notification) {
-        store.updateAppInstallations(PersonalApp.installations())
+        store.refreshAppInstallations()
         if store.libraryVisible { store.refreshLocalRecords(ifOlderThan: 45) }
     }
     @objc private func requestQuit(_ sender: NSMenuItem) {

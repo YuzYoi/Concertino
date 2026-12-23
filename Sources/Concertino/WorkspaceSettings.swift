@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import ConcertinoCore
 
 struct LayoutSettings: View {
@@ -105,6 +106,8 @@ struct SourceSettings: View {
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var monitor: AppActivityMonitor
     @ViewState private var clearing = false
+    @ViewState private var addingApps = false
+    @ViewState private var skippedApps = false
     let metrics: SettingsMetrics
 
     var body: some View {
@@ -116,27 +119,50 @@ struct SourceSettings: View {
                     AgentIcon(agent: agent)
                 }
             }
-            let apps = PersonalApp.allCases.filter { store.appInstallations[$0] != nil }
-            if !apps.isEmpty || !monitor.history.isEmpty {
-                metrics.divider
-                SettingsHeading(lang.text("Time")) {
-                    if !monitor.history.isEmpty {
-                        Button(lang.text("Clear activity…")) { clearing = true }
-                            .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: 26))
-                            .confirmationDialog(lang.text("Clear all recorded app time?"), isPresented: $clearing,
-                                                titleVisibility: .visible) {
-                                Button(lang.text("Clear activity"), role: .destructive) { monitor.clear() }
-                                Button(lang.text("Cancel"), role: .cancel) {}
-                            }
-                    }
+            metrics.divider
+            SettingsHeading(lang.text("Time")) {
+                if !monitor.history.isEmpty || !monitor.recent.isEmpty {
+                    Button(lang.text("Clear activity…")) { clearing = true }
+                        .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: 26))
+                        .confirmationDialog(lang.text("Clear all recorded app time?"), isPresented: $clearing,
+                                            titleVisibility: .visible) {
+                            Button(lang.text("Clear activity"), role: .destructive) { monitor.clear() }
+                            Button(lang.text("Cancel"), role: .cancel) {}
+                        }
                 }
+            }
+            Toggle(lang.text("All apps on this Mac"), isOn: $store.workspace.recordAllApps)
+                .toggleStyle(AppSwitchStyle(labeled: true))
+                .frame(minHeight: metrics.rowHeight)
+            Text(lang.text("Foreground time and app switches stay on this Mac for 30 days."))
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 5)
+            if store.workspace.recordAllApps {
+                Text(lang.text("Turn this off to resume tracking only the apps you selected."))
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                let apps = PersonalApp.ordered(Set(store.appInstallations.keys))
                 ForEach(apps, id: \.self) { app in
                     let enabled = Binding(get: { store.workspace.recordedApps.contains(app) }, set: { active in
                         if active { store.workspace.recordedApps.insert(app) } else { store.workspace.recordedApps.remove(app) }
                     })
-                    row(app.name, status: lang.text("Recording"), enabled: enabled) {
+                    row(store.timeSource(app).name, status: lang.text("Recording"), enabled: enabled) {
                         PersonalAppIcon(app: app)
                     }
+                }
+                Button { addingApps = true } label: {
+                    Label(lang.text("Add apps…"), systemImage: "plus")
+                }
+                .buttonStyle(TextActionStyle(color: .secondary))
+                .frame(minHeight: metrics.rowHeight)
+                .fileImporter(isPresented: $addingApps, allowedContentTypes: [.applicationBundle],
+                              allowsMultipleSelection: true) { result in
+                    if case .success(let urls) = result { skippedApps = !store.addTimeSources(urls) }
+                }
+                .fileDialogDefaultDirectory(URL(fileURLWithPath: "/Applications", isDirectory: true))
+                if skippedApps {
+                    Text(lang.text("Some apps couldn’t be added. Choose apps that run in the foreground."))
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
             metrics.divider
@@ -171,7 +197,7 @@ struct SourceSettings: View {
     private func row(_ name: String, status: String?, enabled: Binding<Bool>, @ViewBuilder icon: () -> some View) -> some View {
         HStack(spacing: 9) {
             icon().frame(width: 18)
-            Text(verbatim: name)
+            Text(verbatim: name).lineLimit(1).help(name)
             Spacer(minLength: 4)
             Text(verbatim: enabled.wrappedValue ? status ?? lang.text("Not detected") : lang.text("Disabled"))
                 .foregroundStyle(.secondary).font(.callout)

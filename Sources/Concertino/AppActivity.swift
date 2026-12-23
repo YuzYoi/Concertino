@@ -1,13 +1,61 @@
 import AppKit
 import Combine
 
-/// Foreground samples use the host app's bundle ID, independently of token and session access.
-enum PersonalApp: String, CaseIterable, Codable, Sendable {
-    // ChatGPT also hosts Codex. A foreground interval belongs to exactly one Mac application.
-    case chatGPT = "com.openai.codex"
-    case antigravity = "com.google.antigravity"
-    case muse = "com.meta.endo"
-    case gemini = "com.google.GeminiMacOS"
+/// Keep the four original identifiers intact. Additional applications have a
+/// separate namespace so an unknown legacy setting never becomes an opt-in.
+enum PersonalApp: Hashable, Codable, Sendable {
+    case chatGPT, antigravity, muse, gemini
+    case mac(String)
+
+    static let suggested: [Self] = [.chatGPT, .antigravity, .muse, .gemini]
+    private static let standaloneChatGPT = "com.openai.chat"
+
+    var bundleID: String {
+        switch self {
+        case .chatGPT: "com.openai.codex"
+        case .antigravity: "com.google.antigravity"
+        case .muse: "com.meta.endo"
+        case .gemini: "com.google.GeminiMacOS"
+        case .mac(let identifier): identifier
+        }
+    }
+
+    // Keep the storage prefix out of Hashable. A single monthly view performs
+    // thousands of lookups that should not allocate a new string for each app.
+    var rawValue: String {
+        if case .mac(let id) = self { return "mac:" + id }
+        return bundleID
+    }
+
+    init?(rawValue: String) {
+        if let app = Self.suggested.first(where: { $0.bundleID == rawValue }) {
+            self = app
+        } else if rawValue.hasPrefix("mac:"),
+                  let app = Self.foreground(String(rawValue.dropFirst(4)), regular: true),
+                  case .mac = app {
+            self = app
+        } else {
+            return nil
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        guard let app = Self(rawValue: try value.decode(String.self)) else {
+            throw DecodingError.dataCorruptedError(in: value, debugDescription: "Invalid app identifier")
+        }
+        self = app
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var value = encoder.singleValueContainer()
+        try value.encode(rawValue)
+    }
+
+    var additional: Bool {
+        if case .mac = self { return true }
+        return false
+    }
 
     var name: String {
         switch self {
@@ -15,23 +63,36 @@ enum PersonalApp: String, CaseIterable, Codable, Sendable {
         case .antigravity: "Antigravity"
         case .muse: "Muse"
         case .gemini: "Gemini"
+        case .mac(let identifier): identifier.components(separatedBy: ".").last ?? identifier
         }
     }
 
-    private static let standaloneChatGPT = "com.openai.chat"
-
+    // The two ChatGPT hosts share a row. A Codex turn is not a second app interval.
     static func host(_ identifier: String) -> Self? {
-        identifier == standaloneChatGPT ? .chatGPT : Self(rawValue: identifier)
+        if identifier == standaloneChatGPT { return .chatGPT }
+        return suggested.first { $0.bundleID == identifier }
+    }
+
+    static func foreground(_ identifier: String?, regular: Bool) -> Self? {
+        guard regular, let id = identifier, !id.isEmpty, id.utf8.count <= 255,
+              id.first != ".", id.last != ".",
+              id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || ".-_".contains($0)) }) else { return nil }
+        return host(id) ?? .mac(id)
+    }
+
+    static func ordered(_ apps: Set<Self>) -> [Self] {
+        suggested.filter(apps.contains) + apps.subtracting(suggested).sorted { $0.bundleID < $1.bundleID }
     }
 
     // Launch Services can retain a stale URL or list a copy in the Trash.
     // Keep looking for another installation, including the other ChatGPT host.
     @MainActor static func installations(
+        including selected: Set<PersonalApp> = [],
         lookup: (String) -> [URL] = { NSWorkspace.shared.urlsForApplications(withBundleIdentifier: $0) }
     ) -> [Self: URL] {
         var found: [Self: URL] = [:]
-        for app in allCases {
-            let identifiers = app == .chatGPT ? [app.rawValue, standaloneChatGPT] : [app.rawValue]
+        for app in Set(suggested).union(selected) {
+            let identifiers = app == .chatGPT ? [app.bundleID, standaloneChatGPT] : [app.bundleID]
             for id in identifiers {
                 if let url = lookup(id).first(where: { url in
                     url.isFileURL && !url.pathComponents.contains { $0 == ".Trash" || $0 == ".Trashes" }
@@ -43,6 +104,18 @@ enum PersonalApp: String, CaseIterable, Codable, Sendable {
             }
         }
         return found
+    }
+}
+
+struct ForegroundSelection: Equatable {
+    var selected: Set<PersonalApp> = []
+    var allApps = false
+    var active: Bool { allApps || !selected.isEmpty }
+
+    func app(_ identifier: String?, regular: Bool) -> PersonalApp? {
+        guard active, let app = PersonalApp.foreground(identifier, regular: regular),
+              allApps || selected.contains(app) else { return nil }
+        return app
     }
 }
 
@@ -88,10 +161,17 @@ enum AppTimeRange: CaseIterable {
 /// Minute totals cover only the recent window. Longer periods use local dates,
 /// so a 23- or 25-hour day is still a single bar.
 struct AppActivityPeriod {
+    static let visibleAppCount = 6
+    struct Segment: Identifiable {
+        let id: PersonalApp?
+        let seconds: TimeInterval
+    }
     let range: AppTimeRange
     let dates: [Date]
     let end: Date
     let apps: [PersonalApp]
+    private(set) var rankedApps: [PersonalApp] = []
+    private var chartSlots: [PersonalApp: Int] = [:]
     private var entries: [PersonalApp: [Date: AppActivityDay]] = [:]
     private var byDate: [Date: AppActivityDay] = [:]
     private var byApp: [PersonalApp: AppActivityDay] = [:]
@@ -100,7 +180,7 @@ struct AppActivityPeriod {
     init(_ history: ForegroundCounter.History, enabled: Set<PersonalApp>, range: AppTimeRange,
          now: Date, calendar: Calendar = .current) {
         self.range = range
-        apps = PersonalApp.allCases.filter(enabled.contains)
+        apps = PersonalApp.ordered(enabled)
         let firstMinute = ForegroundCounter.minute(now) - AppTimeRange.recentMinutes
         if range == .hours {
             // Use complete minutes only. The current partial minute appears at the next tick.
@@ -116,6 +196,8 @@ struct AppActivityPeriod {
                 calendar.startOfDay(for: calendar.date(byAdding: .day, value: $0, to: noon) ?? now)
             }
         }
+        // Share calendar conversions across all foreground apps, even on a busy month.
+        let days = range == .hours ? [] : dates.map { AppActivityDay.key($0, calendar: calendar) }
         for app in apps {
             guard let values = history[app] else { continue }
             if range == .hours {
@@ -125,13 +207,47 @@ struct AppActivityPeriod {
                     add(value, for: app, on: dates[offset / AppTimeRange.binMinutes])
                 }
             } else {
-                for date in dates {
-                    if let value = values[AppActivityDay.key(date, calendar: calendar)] {
+                for (date, key) in zip(dates, days) {
+                    if let value = values[key] {
                         add(value, for: app, on: date)
                     }
                 }
             }
         }
+        rankedApps = ranked(on: nil)
+        // Reserve the familiar colors of the four original apps when present.
+        let leaders = rankedApps.prefix(Self.visibleAppCount)
+        for (index, app) in PersonalApp.suggested.enumerated() where leaders.contains(app) {
+            chartSlots[app] = index
+        }
+        let free = (0..<Self.visibleAppCount).filter { !chartSlots.values.contains($0) }
+        for (app, slot) in zip(leaders.filter(\.additional), free) { chartSlots[app] = slot }
+    }
+
+    func ranked(on date: Date?) -> [PersonalApp] {
+        let active = date.map { day in byApp.keys.filter { entries[$0]?[day] != nil } } ?? Array(byApp.keys)
+        return active.sorted { a, b in
+            let left = total(a, on: date), right = total(b, on: date)
+            if left.seconds != right.seconds { return left.seconds > right.seconds }
+            if left.switches != right.switches { return left.switches > right.switches }
+            return a.bundleID < b.bundleID
+        }
+    }
+
+    func slot(for app: PersonalApp) -> Int? { chartSlots[app] }
+
+    // One neutral segment accounts for the rest without creating hundreds of tiny views.
+    func segments(on date: Date) -> [Segment] {
+        var segments: [Segment] = []
+        var remaining = total(on: date).seconds
+        for app in rankedApps.prefix(Self.visibleAppCount) {
+            let seconds = total(app, on: date).seconds
+            guard seconds > 0 else { continue }
+            segments.append(Segment(id: app, seconds: seconds))
+            remaining -= seconds
+        }
+        if remaining > 0.000001 { segments.append(Segment(id: nil, seconds: remaining)) }
+        return segments.reversed()
     }
 
     private mutating func add(_ value: AppActivityDay, for app: PersonalApp, on date: Date) {
@@ -265,11 +381,15 @@ struct ForegroundCounter {
 @MainActor
 final class AppActivityMonitor: ObservableObject {
     private let defaults: UserDefaults
+    private let frontmost: () -> (identifier: String?, regular: Bool)
     private static let key = "personalAppActivity.v1"
     private static let minutesKey = "personalAppMinutes.v1"
     private var observers: [AnyCancellable] = []
-    private var enabled: Set<PersonalApp> = []
+    private var selection = ForegroundSelection()
+    // Live display metadata is never stored in the usage history.
+    private var labels: [PersonalApp: (name: String, url: URL?)] = [:]
     private var counter = ForegroundCounter()
+    private var lastTrim: Int?
     private enum Pause { case display, computer, user }
     private var pauses = Set<Pause>()
     @Published private(set) var history = ForegroundCounter.History()
@@ -279,8 +399,12 @@ final class AppActivityMonitor: ObservableObject {
     private(set) var recent = ForegroundCounter.History()
     var observing: Bool { !observers.isEmpty }
 
-    init(defaults: UserDefaults) {
+    init(defaults: UserDefaults, frontmost: @escaping () -> (String?, Bool) = {
+        let app = NSWorkspace.shared.frontmostApplication
+        return (app?.bundleIdentifier, app?.activationPolicy == .regular)
+    }) {
         self.defaults = defaults
+        self.frontmost = frontmost
         func load(_ key: String, maxSeconds: TimeInterval) -> ForegroundCounter.History {
             guard let data = defaults.data(forKey: key),
                   let saved = try? JSONDecoder().decode(ForegroundCounter.History.self, from: data) else { return [:] }
@@ -293,19 +417,41 @@ final class AppActivityMonitor: ObservableObject {
             }
         }
         // Allow for long local days and changes of time zone.
-        history = load(Self.key, maxSeconds: 48 * 3600)
-        recent = load(Self.minutesKey, maxSeconds: 60.001)
+        func combined(_ key: String, maxSeconds: TimeInterval) -> ForegroundCounter.History {
+            var result = load(key, maxSeconds: maxSeconds)
+            for (app, data) in load(key + ".mac", maxSeconds: maxSeconds) where app.additional {
+                result[app] = data
+            }
+            return result
+        }
+        history = combined(Self.key, maxSeconds: 48 * 3600)
+        recent = combined(Self.minutesKey, maxSeconds: 60.001)
         counter.history = history
         counter.recent = recent
         publish(at: Date())
     }
 
-    func configure(_ apps: Set<PersonalApp>) {
-        guard enabled != apps else { return }
-        if observing { update(nil, activation: false) }
+    func label(for app: PersonalApp, installedAt installed: URL?) -> (name: String, url: URL?) {
+        guard app.additional else { return (app.name, installed) }
+        if let label = labels[app], installed == nil || installed == label.url { return label }
+        let url = installed ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID)
+        let name = url.map { FileManager.default.displayName(atPath: $0.path) } ?? app.name
+        let info = (name.hasSuffix(".app") ? String(name.dropLast(4)) : name, url)
+        labels[app] = info
+        return info
+    }
+
+    func configure(_ apps: Set<PersonalApp>, allApps: Bool = false) {
+        let next = ForegroundSelection(selected: apps, allApps: allApps)
+        guard selection != next else { return }
+        if selection.allApps && next.allApps {
+            selection = next
+            return
+        }
+        if observing { record(nil, activation: false) }
         observers.removeAll()
-        enabled = apps
-        guard !apps.isEmpty else { pauses.removeAll(); return }
+        selection = next
+        guard next.active else { pauses.removeAll(); return }
         let center = NSWorkspace.shared.notificationCenter
         func observe(_ name: Notification.Name, _ body: @escaping @MainActor (Notification) -> Void) {
             center.publisher(for: name).receive(on: RunLoop.main).sink { notification in
@@ -313,13 +459,18 @@ final class AppActivityMonitor: ObservableObject {
             }.store(in: &observers)
         }
         observe(NSWorkspace.didActivateApplicationNotification) { [weak self] note in
-            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            self?.update(app?.bundleIdentifier, activation: true)
+            guard let self else { return }
+            let running = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let app = selection.app(running?.bundleIdentifier, regular: running?.activationPolicy == .regular)
+            if pauses.isEmpty, let app, app.additional, let running {
+                labels[app] = (running.localizedName ?? app.name, running.bundleURL)
+            }
+            record(app, activation: true)
         }
         func suspend(_ reason: Pause, _ start: Notification.Name, _ end: Notification.Name) {
             observe(start) { [weak self] _ in
                 self?.pauses.insert(reason)
-                self?.update(nil, activation: false)
+                self?.record(nil, activation: false)
             }
             observe(end) { [weak self] _ in
                 self?.pauses.remove(reason)
@@ -338,20 +489,23 @@ final class AppActivityMonitor: ObservableObject {
         counter = ForegroundCounter()
         history = [:]
         recent = [:]
-        defaults.removeObject(forKey: Self.key)
-        defaults.removeObject(forKey: Self.minutesKey)
+        labels.removeAll()
+        for key in [Self.key, Self.minutesKey] {
+            defaults.removeObject(forKey: key)
+            defaults.removeObject(forKey: key + ".mac")
+        }
         checkpoint()
     }
 
     func checkpoint(at now: Date = Date()) {
         guard observing else { publish(at: now); return }
-        update(pauses.isEmpty ? NSWorkspace.shared.frontmostApplication?.bundleIdentifier : nil, activation: false, at: now)
+        guard pauses.isEmpty else { record(nil, activation: false, at: now); return }
+        let current = frontmost()
+        record(selection.app(current.identifier, regular: current.regular), activation: false, at: now)
     }
 
-    private func update(_ identifier: String?, activation: Bool, at now: Date = Date()) {
-        let app = identifier.flatMap(PersonalApp.host)
-        counter.move(to: app.flatMap { enabled.contains($0) && pauses.isEmpty ? $0 : nil },
-                     at: now, activation: activation)
+    private func record(_ app: PersonalApp?, activation: Bool, at now: Date = Date()) {
+        counter.move(to: pauses.isEmpty ? app : nil, at: now, activation: activation)
         publish(at: now)
     }
 
@@ -360,16 +514,26 @@ final class AppActivityMonitor: ObservableObject {
             if values.isEmpty { defaults.removeObject(forKey: key) }
             else if let data = try? JSONEncoder().encode(values) { defaults.set(data, forKey: key) }
         }
+        // Keep the original four-app keys readable by earlier builds.
+        func persist(_ values: ForegroundCounter.History, replacing previous: ForegroundCounter.History, key: String) {
+            let known = values.filter { !$0.key.additional }
+            if known != previous.filter({ !$0.key.additional }) { save(known, key: key) }
+            let extra = values.filter { $0.key.additional }
+            if extra != previous.filter({ $0.key.additional }) { save(extra, key: key + ".mac") }
+        }
         let stamp = ForegroundCounter.minute(now)
-        counter.trim(at: now)
+        if stamp != lastTrim {
+            counter.trim(at: now)
+            lastTrim = stamp
+        }
         if recent != counter.recent {
+            persist(counter.recent, replacing: recent, key: Self.minutesKey)
             recent = counter.recent
-            save(recent, key: Self.minutesKey)
         }
         if minute != stamp { minute = stamp }
         if history != counter.history {
+            persist(counter.history, replacing: history, key: Self.key)
             history = counter.history
-            save(history, key: Self.key)
         }
     }
 }

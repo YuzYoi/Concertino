@@ -228,7 +228,7 @@ extension AppStore {
     }
 
     func openAppTime() {
-        guard !recordingApps.isEmpty else {
+        guard recordsAppTime else {
             openSettings(.sources)
             return
         }

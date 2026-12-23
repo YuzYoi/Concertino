@@ -460,6 +460,13 @@
 
 "Clear activity…" = "記録を消去…";
 "Clear activity" = "記録を消去";
+"All apps on this Mac" = "このMacのすべてのアプリ";
+"Foreground time and app switches stay on this Mac for 30 days." = "アプリの使用時間と切り替え回数は、このMacにのみ30日間保存されます。";
+"Turn this off to resume tracking only the apps you selected." = "オフにすると、以前選択したアプリのみを記録します。";
+"Add apps…" = "アプリを追加…";
+"Some apps couldn’t be added. Choose apps that run in the foreground." = "追加できないアプリがあります。前面で使えるアプリを選んでください。";
+"Show all %@ apps" = "すべてのアプリを表示（%@件）";
+"No app activity in this period." = "この期間の使用記録はありません。";
 "Recording" = "記録中";
 "Foreground time" = "前面表示時間";
 "Switches" = "切り替え回数";

@@ -82,7 +82,7 @@ final class AppStore: ObservableObject {
     @Published private var selectedInsightTab: InsightTab?
     var insightTabs: [InsightTab] {
         var tabs: [InsightTab] = []
-        if !recordingApps.isEmpty { tabs.append(.statistics) }
+        if recordsAppTime { tabs.append(.statistics) }
         tabs.append(.timeline)
         if !detectedAgents.isEmpty { tabs.append(.weekly) }
         return tabs
@@ -90,7 +90,7 @@ final class AppStore: ObservableObject {
     var insightTab: InsightTab {
         get {
             if let selectedInsightTab, insightTabs.contains(selectedInsightTab) { return selectedInsightTab }
-            return recordingApps.isEmpty ? .timeline : .statistics
+            return recordsAppTime ? .statistics : .timeline
         }
         set { selectedInsightTab = newValue }
     }
@@ -170,11 +170,12 @@ final class AppStore: ObservableObject {
     let appActivity: AppActivityMonitor
     @Published private(set) var appInstallations: [PersonalApp: URL]
     var recordingApps: Set<PersonalApp> { workspace.recordedApps.intersection(appInstallations.keys) }
+    var recordsAppTime: Bool { workspace.recordAllApps || !recordingApps.isEmpty }
     @Published var workspace: WorkspacePreferences {
         didSet {
             guard workspace != oldValue else { return }
             workspace.save(in: defaults)
-            if workspace.recordedApps != oldValue.recordedApps {
+            if workspace.recordedApps != oldValue.recordedApps || workspace.recordAllApps != oldValue.recordAllApps {
                 updateRecording()
             }
             if workspace.disabledAgents != oldValue.disabledAgents { changeSources() }
@@ -354,20 +355,47 @@ final class AppStore: ObservableObject {
 
     var canCollaborate: Bool { detectedAgents.count == Agent.allCases.count }
 
+    func refreshAppInstallations() {
+        updateAppInstallations(PersonalApp.installations(including: workspace.recordedApps))
+    }
+
+    func addTimeSources(_ urls: [URL]) -> Bool {
+        var apps = appInstallations
+        var enabled = workspace.recordedApps
+        var skipped = false
+        for url in urls {
+            guard url.isFileURL, url.pathExtension.lowercased() == "app",
+                  let bundle = Bundle(url: url),
+                  bundle.object(forInfoDictionaryKey: "LSBackgroundOnly") as? Bool != true,
+                  bundle.object(forInfoDictionaryKey: "LSUIElement") as? Bool != true,
+                  let app = PersonalApp.foreground(bundle.bundleIdentifier, regular: true) else {
+                skipped = true
+                continue
+            }
+            apps[app] = url
+            enabled.insert(app)
+        }
+        updateAppInstallations(apps)
+        if enabled != workspace.recordedApps { workspace.recordedApps = enabled }
+        return !skipped
+    }
+
+    func timeSource(_ app: PersonalApp) -> (name: String, url: URL?) {
+        appActivity.label(for: app, installedAt: appInstallations[app])
+    }
+
     // Installation is transient. Never rewrite opt-ins or erase history on removal.
     func updateAppInstallations(_ apps: [PersonalApp: URL]) {
-        guard apps != appInstallations else { return }
+        guard apps != appInstallations || appActivity.observing != recordsAppTime else { return }
         appInstallations = apps
         updateRecording()
-        if route == .insights, trail.isEmpty, recordingApps.isEmpty, detectedAgents.isEmpty {
-            setRoute(.overview)
-        }
     }
 
     private func updateRecording() {
-        let apps = recordingApps
-        appActivity.configure(apps)
-        if apps.isEmpty, selectedInsightTab == .statistics { selectedInsightTab = nil }
+        appActivity.configure(recordingApps, allApps: workspace.recordAllApps)
+        guard !recordsAppTime else { return }
+        if selectedInsightTab == .statistics { selectedInsightTab = nil }
+        if route == .insights, trail.isEmpty, detectedAgents.isEmpty { setRoute(.overview) }
     }
 
     func layout(hasServers: Bool) -> WorkspaceLayout {

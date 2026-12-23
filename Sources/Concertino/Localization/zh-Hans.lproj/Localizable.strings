@@ -460,6 +460,13 @@
 
 "Clear activity…" = "清除记录…";
 "Clear activity" = "清除记录";
+"All apps on this Mac" = "这台 Mac 上的所有应用";
+"Foreground time and app switches stay on this Mac for 30 days." = "前台使用时长和切换次数只保存在这台 Mac 上，保留 30 天。";
+"Turn this off to resume tracking only the apps you selected." = "关闭后，只统计之前选中的应用。";
+"Add apps…" = "添加应用…";
+"Some apps couldn’t be added. Choose apps that run in the foreground." = "部分应用无法添加。请选择可在前台使用的应用。";
+"Show all %@ apps" = "查看全部 %@ 个应用";
+"No app activity in this period." = "这段时间没有应用使用记录。";
 "Recording" = "记录中";
 "Foreground time" = "前台时长";
 "Switches" = "切入次数";
