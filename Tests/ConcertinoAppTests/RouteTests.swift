@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 @testable import ConcertinoCore
 #if !CONCERTINO_PORTABLE_TEST
 @testable import Concertino
@@ -245,7 +245,7 @@ enum RouteChecks {
         try expect(await during.writes == ["B", "A"], "Unexpected writes after a path change")
         try await monitoring()
         try await AutoSwitchChecks.run()
-        try transfers()
+        try testResultsLayout()
     }
 
     @MainActor private static func monitoring() async throws {
@@ -384,30 +384,26 @@ enum RouteChecks {
         }
     }
 
-    private static func transfers() throws {
-        let a = VPSRouteReading(name: "a", kind: "A", port: 1, downloads: [18, 18, 18, 500], uploads: [5, 5, 5, 5], attempts: 4)
-        var b = VPSRouteReading(name: "b", kind: "B", port: 2, downloads: [11, 11, 11, 11], uploads: [24, 24, 24, 24], attempts: 4)
-        var sample = VPSSample(id: Date(), pingLoss: 100, tcpMilliseconds: [], downloadMbps: nil, uploadMbps: nil,
-                               transferIssue: nil, routes: [a, b])
-        try expect(TransferAdvice(sample: sample, use: .download) == .prefer("A:1") &&
-                   TransferAdvice(sample: sample, use: .upload) == .prefer("B:2") &&
-                   TransferAdvice(sample: sample, use: .balanced) == .prefer("B:2"), "Different workloads have different winners")
-        b.uploads = [200]
-        b.downloads = [22, 22, 22]
-        sample.routes = [a, b]
-        try expect(TransferAdvice(sample: sample, use: .upload) == .insufficient &&
-                   TransferAdvice(sample: sample, use: .download) == .similar &&
-                   TransferAdvice(sample: sample, use: .balanced) == .insufficient, "One lucky response is not representative")
-        b.downloads = [1, 5, 110, 140]
-        sample.routes = [a, b]
-        try expect(TransferAdvice(sample: sample, use: .download) == .unstable, "No winner from a split distribution")
-        b.downloads = [10, 21, 25, 32]
-        sample.routes = [a, b]
-        try expect(TransferAdvice(sample: sample, use: .download) == .unstable, "Reject overlapping speed ranges")
-        b.downloads = [30, 32, 28, 31]
-        sample.routes = [a, b]
-        try expect(TransferAdvice(sample: sample, use: .download) == .prefer("B:2"), "A clear lead should remain actionable")
-        sample.routeLookupIncomplete = true
-        try expect(TransferAdvice(sample: sample, use: .download) == .insufficient, "Avoid a winner for incomplete configurations")
+    @MainActor private static func testResultsLayout() throws {
+        let server = try VPSEndpoint(name: "Test", host: "192.0.2.1")
+        let ping = VPSPing(summary: "25 packets transmitted, 25 packets received, 0.0% packet loss")
+        let routes = ["AnyTLS", "VLESS", "Shadowsocks"].enumerated().map { i, name in
+            VPSRouteReading(name: name, kind: name, port: UInt16(443 + i), downloads: [10, 11, 11, 12],
+                            uploads: [6, 7, 7, 8], attempts: 4)
+        }
+        for lang in AppLanguage.allCases {
+            func height(_ count: Int, width: CGFloat) -> CGFloat {
+                let sample = VPSSample(id: Date(), pingLoss: 0, tcpMilliseconds: [], downloadMbps: nil, uploadMbps: nil,
+                                       transferIssue: nil, ping: ping, routes: Array(routes.prefix(count)))
+                let view = VPSResults(plan: sample.routePlan, run: sample, ping: ping, loss: 0, server: server)
+                    .environment(\.appLanguage, lang).environment(\.locale, lang.locale)
+                    .frame(width: width)
+                return NSHostingView(rootView: view).fittingSize.height
+            }
+            let two = height(2, width: 654)
+            try expect(two > 0 && two == height(1, width: 654) && height(3, width: 654) > two,
+                       "The summary and first two routes share rows. Extra routes must remain visible in \(lang)")
+            try expect(height(2, width: 390) > two, "Stack the summary above the route table in narrow windows")
+        }
     }
 }

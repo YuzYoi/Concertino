@@ -208,7 +208,7 @@ struct IPAddressBlock: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top, spacing: 10) {
                     metric("Location", location?.name, location?.detail).frame(width: equalColumns ? nil : locationWidth)
-                    metric("Provider", current?.organization)
+                    metric("Provider", current?.organization, reserveLine: !equalColumns || evidenceIsInline)
                     metric("ASN", routedASNs ?? current?.asn).frame(width: equalColumns ? nil : asnWidth)
                 }
                 HStack(alignment: .top, spacing: 10) {
@@ -220,10 +220,8 @@ struct IPAddressBlock: View {
                         .frame(width: equalColumns ? nil : asnWidth)
                 }
             }.padding(.vertical, 9)
-            if let lastAddressCheck {
-                Text(lastAddressCheck).font(.subheadline).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Text(lastAddressCheck ?? lang.text("Checking…")).font(.subheadline).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }.font(.subheadline).foregroundStyle(.secondary)
     }
 
@@ -241,11 +239,11 @@ struct IPAddressBlock: View {
             + "\n" + lang.text("SANS ISC (30 days): %@", isc)
     }
 
-    private func metric(_ label: String, _ value: String?, _ detail: String? = nil) -> some View {
+    private func metric(_ label: String, _ value: String?, _ detail: String? = nil, reserveLine: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(lang.text(label)).lineLimit(1)
             Text(verbatim: value ?? "–").font(.callout).foregroundStyle(.primary)
-                .lineLimit(2).truncationMode(.tail)
+                .lineLimit(2, reservesSpace: reserveLine).truncationMode(.tail)
                 .fixedSize(horizontal: false, vertical: true)
         }.frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
             .help(detail ?? value ?? lang.text("Insufficient data"))
@@ -601,12 +599,17 @@ struct NetworkIPView: View {
                                 IPEvidenceView(ip: selectedEntry.ip, quality: selectedQuality, server: selectedServer, inline: true)
                                     .frame(maxHeight: .infinity, alignment: .top)
                             }
-                        } else if selectedEntry != nil, !measurements.addressCheckFailed {
+                        } else {
                             SectionCard {
                                 HStack(spacing: 8) {
-                                    ProgressView().controlSize(.mini)
-                                    Text(lang.text("IP evidence")).font(.callout).foregroundStyle(.secondary)
+                                    Text(lang.text("IP evidence")).font(AppTypography.sectionTitle)
+                                    if measurements.addressCheckFailed {
+                                        Text(lang.text("Insufficient data")).font(.callout).foregroundStyle(.secondary)
+                                    } else {
+                                        ProgressView().controlSize(.mini)
+                                    }
                                 }
+                                .frame(maxHeight: .infinity, alignment: .top)
                             }
                         }
                     }
@@ -614,7 +617,7 @@ struct NetworkIPView: View {
 
                     SectionCard {
                         ResponseBoard(sites: measurements.sites, checkedAt: measurements.sitesCheckedAt,
-                                      twoColumns: false, trend: measurements.trend, balanceRows: selectedQuality != nil)
+                                      twoColumns: false, trend: measurements.trend)
                     }
                     .frame(width: min(max(340, availableWidth * 0.44), 560), alignment: .top)
                 }

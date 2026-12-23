@@ -711,7 +711,18 @@ enum UsageChecks {
     @MainActor static func timeDurationLayout() throws {
         // The old 88 pt column clipped the last unit in “37小时54分钟”.
         let samples: [TimeInterval] = [0, 59, 3599, 37 * 3600 + 54 * 60, 719 * 3600 + 59 * 60]
+        let now = Date()
+        let today = AppActivityDay(seconds: 7 * 3600 + 20 * 60)
+        var days = ForegroundCounter.History()
+        for offset in 0..<30 {
+            let day = Calendar.current.date(byAdding: .day, value: -offset, to: now)!
+            days[.chatGPT, default: [:]][AppActivityDay.key(day, calendar: .current)] = today
+        }
+        let suite = "io.github.idealstarry.concertino.check." + UUID().uuidString
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let store = AppStore(defaults: UserDefaults(suiteName: suite)!)
         for lang in AppLanguage.allCases {
+            store.language = lang
             var widths = Set<CGFloat>()
             for seconds in samples {
                 let value = lang.duration(seconds, compact: true)
@@ -725,6 +736,16 @@ enum UsageChecks {
                 widths.insert(width)
             }
             try expect(widths.count == 1, "Switching between a day and the month shifted the bars in \(lang)")
+            // Exercise the two-line header breakpoint as well as the wide plot.
+            for width: CGFloat in [350, 430, 476, 795] {
+                let heights = AppTimeRange.allCases.map { range in
+                    let period = AppActivityPeriod(range == .hours ? [:] : days, enabled: [.chatGPT], range: range, now: now)
+                    let view = VStack { TimeDetails(period: period, today: today, range: .constant(range)) }
+                        .frame(width: width).modifier(AppEnvironment(store: store))
+                    return NSHostingView(rootView: view).fittingSize.height
+                }
+                try expect(Set(heights).count == 1, "Time range moved the next card at \(width) in \(lang): \(heights)")
+            }
         }
     }
 

@@ -12,7 +12,7 @@ struct ResponsivenessCard: View {
         let transfer = lang.text("Compare latency to Cloudflare on your current connection while idle, downloading and uploading. Each transfer uses 8 MiB. ipify checks IPv4 and IPv6.")
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                CardIcon(kind: .rhythm, color: AppPalette.cobalt)
+                CardIcon(kind: .latency, color: AppPalette.cobalt)
                 Text(lang.text("Latency under load")).font(AppTypography.sectionTitle)
                 Spacer(minLength: 0)
                 if let report, !running {

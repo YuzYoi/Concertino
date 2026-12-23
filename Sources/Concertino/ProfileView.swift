@@ -10,6 +10,9 @@ struct ProfileView: View {
     @EnvironmentObject private var store: AppStore
     private enum Ranking: String, CaseIterable {
         case sessions = "Top sessions", projects = "Top projects", recent = "Recent sessions"
+
+        static let headerHeight: CGFloat = 33
+        static let rowHeight: CGFloat = 27
     }
     @ViewState private var ranking = Ranking.sessions
     @ViewState private var hoveredHour: Int?
@@ -223,6 +226,7 @@ struct ProfileView: View {
         }
         let projects = profile.projectTokens.filter { $0.value > 0 }.sorted { $0.value > $1.value }.prefix(5)
         let total = profile.recordedWeekTokens
+        let rowCount = max(top.count, projects.count, recent.count)
         let hasRows = switch ranking {
         case .sessions: !top.isEmpty
         case .projects: !projects.isEmpty
@@ -244,14 +248,13 @@ struct ProfileView: View {
                 }
                 .lineLimit(1)
                 .padding(.vertical, 5)
-                if hasRows {
-                    Hairline()
-                    rankingColumns(title: lang.text(ranking == .projects ? "Project" : "Session"),
-                                   project: lang.text("Project"), amount: lang.text("Tokens"),
-                                   share: lang.text("Share"), timestamp: lang.text("Updated"), header: true)
-                        .padding(.top, 7).padding(.bottom, 3)
-                }
+                if rowCount > 0 { Hairline() }
                 VStack(alignment: .leading, spacing: 0) {
+                    if hasRows {
+                        rankingColumns(title: lang.text(ranking == .projects ? "Project" : "Session"),
+                                       project: lang.text("Project"), amount: lang.text("Tokens"),
+                                       share: lang.text("Share"), timestamp: lang.text("Updated"), header: true)
+                    }
                     switch ranking {
                     case .sessions:
                         if top.isEmpty { emptyWeeklyUsage(profile) }
@@ -283,6 +286,9 @@ struct ProfileView: View {
                         }
                     }
                 }
+                // Reserve only the longest populated tab. Empty libraries stay compact.
+                .frame(minHeight: rowCount > 0 ? Ranking.headerHeight + CGFloat(rowCount) * Ranking.rowHeight : nil,
+                       alignment: hasRows ? .topLeading : .leading)
             }
             .padding(.horizontal, DesignTokens.cardPadding)
             .padding(.bottom, DesignTokens.cardPadding)
@@ -341,7 +347,8 @@ struct ProfileView: View {
         .lineLimit(1)
         .font(header ? .subheadline : .callout)
         .foregroundStyle(header ? .secondary : .primary)
-        .frame(height: header ? 23 : 27)
+        .padding(.top, header ? 4 : 0)
+        .frame(height: header ? Ranking.headerHeight : Ranking.rowHeight)
         .padding(.horizontal, 3)
     }
 

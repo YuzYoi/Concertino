@@ -486,6 +486,25 @@ import SystemConfiguration
         try expect(TimeSuggestion.suggestion(for: week, recent: [:], now: end) == nil &&
                    TimeSuggestion.suggestion(for: month, recent: [:], now: end) == .planBreaks(days: 3),
                    "Daily totals should only suggest a routine for the selected dates")
+        let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: end)!
+        for lang in AppLanguage.allCases {
+            for tip in [TimeSuggestion.move(minutes: 55), .lookAway(minutes: 22), .planBreaks(days: 5)] {
+                let unit: Calendar.Component = tip == .planBreaks(days: 5) ? .day : .hour
+                var actions = Set<String>()
+                for offset in 0..<3 {
+                    let date = Calendar.current.date(byAdding: unit, value: offset, to: noon)!
+                    let value = tip.message(for: .month, at: date, in: lang)
+                    let next = tip.message(for: .week, at: date.addingTimeInterval(60), in: lang)
+                    try expect(value.action == next.action && !value.observation.contains("%@"),
+                               "The break suggestion should stay readable and steady across refreshes")
+                    if case .move = tip {
+                        try expect(value.action.contains("5-10"), "Use a simple hyphen for break durations")
+                    }
+                    actions.insert(value.action)
+                }
+                try expect(actions.count == 3, "Rotate different ways to take a break in each language")
+            }
+        }
     }
 
     private static func foreground(_ defaults: UserDefaults) throws {

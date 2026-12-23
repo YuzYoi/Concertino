@@ -368,14 +368,19 @@ struct VPSResults: View {
                 ViewThatFits(in: .horizontal) {
                     if !historical, let run {
                         HStack(alignment: .top, spacing: 20) {
-                            VStack(alignment: .leading, spacing: 7) {
+                            VStack(alignment: .leading, spacing: 10) {
                                 HStack {
                                     Text(lang.text("Last test")).font(.callout)
                                     Spacer(minLength: 8)
                                     historyAction
                                 }
-                                Text(lang.timestamp(run.id)).font(.subheadline).foregroundStyle(.secondary)
-                                pingResult(stacked: true)
+                                .frame(minHeight: 24)
+                                Hairline()
+                                Text(lang.timestamp(run.id)).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                                ViewThatFits(in: .horizontal) {
+                                    pingResult().fixedSize()
+                                    pingResult(stacked: true)
+                                }
                             }
                             .frame(minWidth: 178, maxWidth: 204, alignment: .leading)
                             Hairline(axis: .vertical).padding(.vertical, 2)
@@ -383,13 +388,10 @@ struct VPSResults: View {
                         }
                         .fixedSize(horizontal: false, vertical: true)
                     }
-                    VStack(alignment: .leading, spacing: historical ? 10 : 14) {
+                    VStack(alignment: .leading, spacing: 10) {
                         header
                         transferTable(summary)
                     }
-                }
-                if !historical, let run, case .proxy(let routes, false) = run.routePlan, routes.count > 1 {
-                    TransferAdviceRow(sample: run)
                 }
                 if case .proxy(_, true) = plan {
                     Text(lang.text("Some routes could not be identified.")).font(.caption).foregroundStyle(.secondary)
@@ -487,7 +489,7 @@ struct VPSResults: View {
                 Text(lang.text("Route")).frame(minWidth: 88, minHeight: historical ? nil : 24, alignment: .leading)
                 column(.download, summary: summary)
                 column(.upload, summary: summary)
-            }.font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            }.font(historical ? .subheadline : .callout).foregroundStyle(.secondary).lineLimit(1)
             Hairline().gridCellUnsizedAxes(.horizontal)
             if case .proxy(let paths, _) = plan {
                 ForEach(paths) { route in

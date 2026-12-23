@@ -64,7 +64,7 @@ func expect(_ condition: Bool, _ message: String) throws {
             print("Passed: message provenance, local Git evidence, quota freshness and handoff decisions")
             print("Passed: session timeline, path grouping, DST, source isolation, partial weeks and drill-down")
             try await RouteChecks.run()
-            print("Passed: read-only comparisons, opt-in switching, verification, rollback and transfer advice")
+            print("Passed: read-only comparisons, opt-in switching, verification, rollback and VPS result layout")
             try await IPMeasurementChecks.timing()
             print("Passed: first response, jitter, classified failures and cancelled load tests")
             try await IPMeasurementChecks.exitFreshness()

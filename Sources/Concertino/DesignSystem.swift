@@ -236,7 +236,7 @@ struct SectionCard<Content: View>: View {
 struct CardIcon: View {
     enum Kind: CaseIterable {
         case projects, links, handoffs, network, vpn, connection, profiles, nodes, subagents
-        case windows, recent, breakdown, rhythm
+        case windows, recent, breakdown, rhythm, traffic, latency
 
         var symbolName: String {
             switch self {
@@ -252,7 +252,9 @@ struct CardIcon: View {
             case .windows: "gauge.with.needle"
             case .recent: "clock"
             case .breakdown: "chart.pie"
-            case .rhythm: "waveform"
+            case .rhythm: "chart.bar.xaxis"
+            case .traffic: "waveform"
+            case .latency: "stopwatch"
             }
         }
     }

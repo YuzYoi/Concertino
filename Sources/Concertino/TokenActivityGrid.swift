@@ -170,7 +170,10 @@ private struct ActivityCalendar: View {
                 HStack(spacing: 10) {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         heading
+                        // A daily score reports days, while the other tabs report weeks.
+                        // Budget for both labels before choosing a two-line header.
                         total.fixedSize()
+                            .frame(minWidth: layout.style == .score ? 184 : nil, alignment: .leading)
                     }
                     Spacer(minLength: 0)
                     controls

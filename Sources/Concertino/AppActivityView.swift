@@ -50,7 +50,7 @@ struct AppActivityView: View {
                 : days
             TimeDetails(period: period, today: days.total(on: monitor.today), range: $range)
             if let tip = TimeSuggestion.suggestion(for: period, recent: monitor.recent, now: monitor.now) {
-                TimeSuggestionView(tip: tip, range: range)
+                TimeSuggestionView(tip: tip, range: range, now: monitor.now)
             }
         }
     }
@@ -78,28 +78,47 @@ struct AppActivityView: View {
     }
 }
 
+extension TimeSuggestion {
+    func message(for range: AppTimeRange, at now: Date, in lang: AppLanguage) -> (symbol: String, observation: String, action: String) {
+        // Keep the tip steady across redraws, app switches and changes to the displayed range.
+        let calendar = Calendar.current
+        let day = calendar.ordinality(of: .day, in: .era, for: now) ?? 0
+        let hour = day + calendar.component(.hour, from: now)
+        switch self {
+        case .move(let minutes):
+            let action = switch hour % 3 {
+            case 0: lang.text("Step away from the screen for 5-10 minutes and stretch.")
+            case 1: lang.text("Take 5-10 minutes to get some water and walk around.")
+            default: lang.text("If you’ve been sitting, try walking for 5-10 minutes.")
+            }
+            return ("figure.walk", lang.text("%@ min in selected apps over the last hour.", lang.number(minutes)), action)
+        case .lookAway(let minutes):
+            let action = switch hour % 3 {
+            case 0: lang.text("Look 6 metres away for 20 seconds.")
+            case 1: lang.text("Look up from the screen and blink slowly a few times.")
+            default: lang.text("Rest your eyes on something in the distance for 20 seconds.")
+            }
+            return ("eye", lang.text("%@ min in selected apps over the last 25 minutes.", lang.number(minutes)), action)
+        case .planBreaks(let days):
+            let action = switch day % 3 {
+            case 0: lang.text("On busy days, pause for a few minutes each hour.")
+            case 1: lang.text("Between tasks, stand up and stretch your shoulders.")
+            default: lang.text("While waiting for a reply, look away from the screen for a moment.")
+            }
+            return ("clock", lang.text("At least an hour of app time on %@ of the last %@ days.",
+                                       lang.number(days), lang.number(range == .week ? 7 : 30)), action)
+        }
+    }
+}
+
 private struct TimeSuggestionView: View {
     @Environment(\.appLanguage) private var lang
     let tip: TimeSuggestion
     let range: AppTimeRange
-
-    private var message: (symbol: String, observation: String, action: String) {
-        switch tip {
-        case .move(let minutes):
-            ("figure.walk", lang.text("%@ min of foreground time in the past hour.", lang.number(minutes)),
-             lang.text("Take 5–10 minutes away from the screen to walk or stretch."))
-        case .lookAway(let minutes):
-            ("eye", lang.text("%@ min of foreground time in the past 25 minutes.", lang.number(minutes)),
-             lang.text("Look 6 metres away for 20 seconds."))
-        case .planBreaks(let days):
-            ("clock", lang.text("At least an hour of app time on %@ of the last %@ days.",
-                                lang.number(days), lang.number(range == .week ? 7 : 30)),
-             lang.text("On busy days, pause for a few minutes each hour."))
-        }
-    }
+    let now: Date
 
     var body: some View {
-        let value = message
+        let value = tip.message(for: range, at: now, in: lang)
         HStack(alignment: .firstTextBaseline, spacing: 9) {
             Image(systemName: value.symbol).foregroundStyle(.secondary).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
@@ -126,7 +145,7 @@ struct AppTimeDuration: View {
     }
 }
 
-private struct TimeDetails: View {
+struct TimeDetails: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
     let period: AppActivityPeriod
@@ -189,7 +208,12 @@ private struct TimeDetails: View {
         HStack(spacing: 18) {
             metric("Today", today.seconds)
             Hairline(axis: .vertical).frame(height: 42)
-            metric(range.title, period.total().seconds)
+            // Choose the same header layout even when the month has a three-digit hour count.
+            ZStack(alignment: .leading) {
+                metric(AppTimeRange.month.title, TimeInterval(AppTimeRange.retentionDays * 86_400 - 60))
+                    .hidden().accessibilityHidden(true)
+                metric(range.title, period.total().seconds)
+            }
         }
     }
 
@@ -199,6 +223,7 @@ private struct TimeDetails: View {
             Text(lang.compactDuration(seconds))
                 .font(AppTypography.total(24))
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.78)
+                .frame(minHeight: 30, alignment: .leading)
                 .accessibilityLabel(lang.duration(seconds))
         }
     }
@@ -304,7 +329,9 @@ private struct TimePlot: View {
     let period: AppActivityPeriod
     @Binding var selected: Int?
     @Binding var hovered: Int?
-    private var height: CGFloat { isWeek ? 117 : 128 }
+    // The weekly labels sit above the bars, inside the same plot area as the scale labels.
+    private var labelInset: CGFloat { isWeek ? 21 : 7 }
+    private var height: CGFloat { 135 - labelInset }
     private var isWeek: Bool { period.range == .week }
 
     private var scale: TimeInterval {
@@ -347,7 +374,7 @@ private struct TimePlot: View {
             }
             .font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit()
         }
-        .frame(height: height + 26).padding(.top, isWeek ? 21 : 7)
+        .frame(height: height + 26).padding(.top, labelInset)
     }
 
     private var axis: some View {

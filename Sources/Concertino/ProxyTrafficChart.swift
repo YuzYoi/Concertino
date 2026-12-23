@@ -14,7 +14,7 @@ struct ProxyTrafficPanel: View {
         let week = hasWeek && (monitor.weekly || !hasTrace)
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                CardIcon(kind: .rhythm, color: AppPalette.ocean)
+                CardIcon(kind: .traffic, color: AppPalette.ocean)
                 Text(lang.text("Network traffic")).font(AppTypography.sectionTitle)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)

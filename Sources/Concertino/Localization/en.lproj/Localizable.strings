@@ -511,13 +511,18 @@
 "You’re up to date!" = "You’re up to date!";
 "Couldn’t check for updates" = "Couldn’t check for updates";
 "Try again in a moment." = "Try again in a moment.";
-"%@ min of foreground time in the past hour." = "%@ min of foreground time in the past hour.";
-"Take 5–10 minutes away from the screen to walk or stretch." = "Take 5–10 minutes away from the screen to walk or stretch.";
-"%@ min of foreground time in the past 25 minutes." = "%@ min of foreground time in the past 25 minutes.";
+"%@ min in selected apps over the last hour." = "%@ min in selected apps over the last hour.";
+"Step away from the screen for 5-10 minutes and stretch." = "Step away from the screen for 5-10 minutes and stretch.";
+"Take 5-10 minutes to get some water and walk around." = "Take 5-10 minutes to get some water and walk around.";
+"If you’ve been sitting, try walking for 5-10 minutes." = "If you’ve been sitting, try walking for 5-10 minutes.";
+"%@ min in selected apps over the last 25 minutes." = "%@ min in selected apps over the last 25 minutes.";
+"Look up from the screen and blink slowly a few times." = "Look up from the screen and blink slowly a few times.";
+"Rest your eyes on something in the distance for 20 seconds." = "Rest your eyes on something in the distance for 20 seconds.";
+"Between tasks, stand up and stretch your shoulders." = "Between tasks, stand up and stretch your shoulders.";
+"While waiting for a reply, look away from the screen for a moment." = "While waiting for a reply, look away from the screen for a moment.";
 "At least an hour of app time on %@ of the last %@ days." = "At least an hour of app time on %@ of the last %@ days.";
 "%@ vs previous 7 days" = "%@ vs previous 7 days";
 "%@/%@ fast" = "%@/%@ fast";
-"Balanced" = "Balanced";
 "Both directions" = "Both directions";
 "Both transfers slowed responses. Try limiting background transfers." = "Both transfers slowed responses. Try limiting background transfers.";
 "Checking IPv4 and IPv6 and measuring latency to Cloudflare…" = "Checking IPv4 and IPv6 and measuring latency to Cloudflare…";
@@ -557,7 +562,6 @@
 "Median" = "Median";
 "Median %@ ms" = "Median %@ ms";
 "Missing samples. Retest before switching." = "Missing samples. Retest before switching.";
-"Need two routes with at least 3 of 4 successful tests." = "Need two routes with at least 3 of 4 successful tests.";
 "Next 3 · median" = "Next 3 · median";
 "No activity recorded for this day." = "No activity recorded for this day.";
 "No recorded token usage for this period." = "No recorded token usage for this period.";
@@ -565,7 +569,6 @@
 "Original route restored." = "Original route restored.";
 "Policy group" = "Policy group";
 "Priority" = "Priority";
-"Ranks median speed by success rate. Balanced accounts for both directions." = "Ranks median speed by success rate. Balanced accounts for both directions.";
 "Reload" = "Reload";
 "Response times varied." = "Response times varied.";
 "Response variation" = "Response variation";
@@ -581,7 +584,6 @@
 "Show more" = "Show more";
 "Show timing" = "Show timing";
 "Showing up to %@ handoffs." = "Showing up to %@ handoffs.";
-"Similar results in this test." = "Similar results in this test.";
 "Site" = "Site";
 "Slow first requests · %@" = "Slow first requests · %@";
 "Slower under load" = "Slower under load";
@@ -639,8 +641,6 @@
 "Couldn’t verify the rollback. Check the route in your proxy app." = "Couldn’t verify the rollback. Check the route in your proxy app.";
 "Not enough samples to compare both transfers." = "Not enough samples to compare both transfers.";
 "Response times varied. Retest on a quiet connection." = "Response times varied. Retest on a quiet connection.";
-"Speeds varied too much to pick a route." = "Speeds varied too much to pick a route.";
-"Faster route · %@" = "Faster route · %@";
 "Measure VPS packet loss and route speeds. Each route downloads and uploads 4 MiB four times." = "Measure VPS packet loss and route speeds. Each route downloads and uploads 4 MiB four times.";
 "Enter a hostname, IP address or SSH alias." = "Enter a hostname, IP address or SSH alias.";
 "Share the title and link with the other agent." = "Share the session title and link with the other agent.";

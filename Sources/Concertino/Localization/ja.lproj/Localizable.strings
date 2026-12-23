@@ -511,13 +511,18 @@
 "You’re up to date!" = "最新バージョンです";
 "Couldn’t check for updates" = "アップデートを確認できません";
 "Try again in a moment." = "しばらくしてからもう一度お試しください。";
-"%@ min of foreground time in the past hour." = "過去1時間のうち、選択したアプリの使用時間は%@分です。";
-"Take 5–10 minutes away from the screen to walk or stretch." = "画面から離れて、5〜10分ほど歩いたり体を伸ばしたりしましょう。";
-"%@ min of foreground time in the past 25 minutes." = "過去25分のうち、選択したアプリの使用時間は%@分です。";
+"%@ min in selected apps over the last hour." = "過去1時間のうち、選択したアプリの使用時間は%@分です。";
+"Step away from the screen for 5-10 minutes and stretch." = "画面から離れ、5-10分ほど休んで体を伸ばしましょう。";
+"Take 5-10 minutes to get some water and walk around." = "5-10分ほど休憩して、水を飲んだり歩いたりしましょう。";
+"If you’ve been sitting, try walking for 5-10 minutes." = "座りっぱなしなら、立ち上がって5-10分ほど歩いてみましょう。";
+"%@ min in selected apps over the last 25 minutes." = "過去25分のうち、選択したアプリの使用時間は%@分です。";
+"Look up from the screen and blink slowly a few times." = "画面から目を離し、ゆっくり何度かまばたきしましょう。";
+"Rest your eyes on something in the distance for 20 seconds." = "遠くのものを20秒ほど眺めて、目を休めましょう。";
+"Between tasks, stand up and stretch your shoulders." = "作業の合間に立ち上がって、肩を伸ばしましょう。";
+"While waiting for a reply, look away from the screen for a moment." = "返信を待つ間は、画面から目を離して遠くを眺めましょう。";
 "At least an hour of app time on %@ of the last %@ days." = "この%2$@日間で、選択したアプリを1時間以上使った日は%1$@日です。";
 "%@ vs previous 7 days" = "前の7日間比 %@";
 "%@/%@ fast" = "高速 %@/%@";
-"Balanced" = "バランス";
 "Both directions" = "上り・下り";
 "Both transfers slowed responses. Try limiting background transfers." = "送受信中に応答が遅くなりました。バックグラウンド転送を制限して再測定してください。";
 "Checking IPv4 and IPv6 and measuring latency to Cloudflare…" = "IPv4 と IPv6 を確認し、Cloudflare への遅延を測定中…";
@@ -557,7 +562,6 @@
 "Median" = "中央値";
 "Median %@ ms" = "中央値 %@ ms";
 "Missing samples. Retest before switching." = "測定数が足りません。再度比較してください。";
-"Need two routes with at least 3 of 4 successful tests." = "4回中3回以上成功した経路が2つ以上必要です。";
 "Next 3 · median" = "続く3回の中央値";
 "No activity recorded for this day." = "この日の記録はありません。";
 "No recorded token usage for this period." = "この期間のトークン使用記録はありません。";
@@ -565,7 +569,6 @@
 "Original route restored." = "元の経路に戻しました。";
 "Policy group" = "ポリシーグループ";
 "Priority" = "優先項目";
-"Ranks median speed by success rate. Balanced accounts for both directions." = "速度の中央値を成功率で補正します。バランスでは上りと下りの両方を考慮します。";
 "Reload" = "再読み込み";
 "Response times varied." = "応答時間にばらつきがあります。";
 "Response variation" = "応答のばらつき";
@@ -581,7 +584,6 @@
 "Show more" = "さらに表示";
 "Show timing" = "内訳を表示";
 "Showing up to %@ handoffs." = "引き継ぎ履歴を最大 %@ 件まで表示します。";
-"Similar results in this test." = "今回の測定では同程度です。";
 "Site" = "サイト";
 "Slow first requests · %@" = "初回応答の遅延 · %@";
 "Slower under load" = "負荷時に遅延";
@@ -639,8 +641,6 @@
 "Couldn’t verify the rollback. Check the route in your proxy app." = "復元を確認できません。プロキシアプリで経路を確認してください。";
 "Not enough samples to compare both transfers." = "比較に必要な応答数が不足しています。";
 "Response times varied. Retest on a quiet connection." = "応答時間が不安定です。通信量が少ないときに再テストしてください。";
-"Speeds varied too much to pick a route." = "速度が不安定なため経路を選べません。";
-"Faster route · %@" = "速い経路 · %@";
 "Measure VPS packet loss and route speeds. Each route downloads and uploads 4 MiB four times." = "この VPS へのパケット損失率と経路別の通信速度を測定します。経路ごとに 4 MiB のダウンロードとアップロードを各 4 回行います。";
 "Enter a hostname, IP address or SSH alias." = "ホスト名、IP アドレス、SSH エイリアスのいずれかを入力します。";
 "Share the title and link with the other agent." = "セッションのタイトルとリンクを別のエージェントと共有します。";
@@ -706,9 +706,9 @@
 "Check the system clock and proxy settings." = "システム時刻とプロキシ設定を確認してください。";
 "Check the certificate in a browser." = "ブラウザで証明書を確認してください。";
 "Check the connection and proxy, then retry." = "接続とプロキシを確認して再テストしてください。";
-"Check latency under load below to see if transfers slow responses." = "下のテストで、ダウンロードやアップロードが応答時間に与える影響を確認できます。";
+"Check latency under load below to see if transfers slow responses." = "下のテストで通信中の遅延を確認できます。";
 "Repeat the check before changing routes." = "再テストで遅延が続くか確認してください。";
-"Subsequent requests were faster. Check the first request for details." = "2 回目以降は応答が速くなりました。サイトを選択すると初回の応答時間を確認できます。";
+"Subsequent requests were faster. Check the first request for details." = "2 回目以降は高速です。サイトを選ぶと初回の内訳を確認できます。";
 "Too many requests. Wait before retrying." = "リクエストが多すぎます。しばらくしてからお試しください。";
 "Check the service status and retry later." = "サービスの状態を確認し、後でお試しください。";
 "The server responded. Check access in a browser." = "応答がありました。ブラウザでアクセス権を確認してください。";

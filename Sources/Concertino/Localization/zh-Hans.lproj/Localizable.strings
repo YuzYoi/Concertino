@@ -511,13 +511,18 @@
 "You’re up to date!" = "已是最新版本";
 "Couldn’t check for updates" = "无法检查更新";
 "Try again in a moment." = "请稍后再试。";
-"%@ min of foreground time in the past hour." = "过去 1 小时，所选应用的前台时长为 %@ 分钟。";
-"Take 5–10 minutes away from the screen to walk or stretch." = "不妨离开屏幕，走动或伸展 5–10 分钟。";
-"%@ min of foreground time in the past 25 minutes." = "过去 25 分钟，所选应用的前台时长为 %@ 分钟。";
+"%@ min in selected apps over the last hour." = "过去 1 小时内，你使用所选应用共 %@ 分钟。";
+"Step away from the screen for 5-10 minutes and stretch." = "离开屏幕休息 5-10 分钟，伸展一下身体。";
+"Take 5-10 minutes to get some water and walk around." = "花 5-10 分钟走动一下，顺便接杯水。";
+"If you’ve been sitting, try walking for 5-10 minutes." = "如果坐了很久，可以起来走动 5-10 分钟。";
+"%@ min in selected apps over the last 25 minutes." = "过去 25 分钟内，你使用所选应用共 %@ 分钟。";
+"Look up from the screen and blink slowly a few times." = "把目光从屏幕移开，慢慢眨几次眼。";
+"Rest your eyes on something in the distance for 20 seconds." = "找个远处的物体，看 20 秒，让眼睛放松一下。";
+"Between tasks, stand up and stretch your shoulders." = "做完一件事后，起身活动一下肩膀。";
+"While waiting for a reply, look away from the screen for a moment." = "等回复时，可以把目光从屏幕移开，看看远处。";
 "At least an hour of app time on %@ of the last %@ days." = "近 %2$@ 天里，有 %1$@ 天所选应用的前台时长达到 1 小时。";
 "%@ vs previous 7 days" = "比前 7 天 %@";
 "%@/%@ fast" = "%@/%@ 响应快";
-"Balanced" = "均衡";
 "Both directions" = "上传与下载";
 "Both transfers slowed responses. Try limiting background transfers." = "上传和下载时响应都变慢了。可以限制后台传输速度后复测。";
 "Checking IPv4 and IPv6 and measuring latency to Cloudflare…" = "正在检查 IPv4 和 IPv6，并测量到 Cloudflare 的延迟…";
@@ -557,7 +562,6 @@
 "Median" = "中位数";
 "Median %@ ms" = "中位数 %@ ms";
 "Missing samples. Retest before switching." = "样本不足，请重新比较。";
-"Need two routes with at least 3 of 4 successful tests." = "至少两条线路各测通 3 次，才能比较。";
 "Next 3 · median" = "后 3 次中位数";
 "No activity recorded for this day." = "当天没有活动记录。";
 "No recorded token usage for this period." = "这段时间没有 token 用量记录。";
@@ -565,7 +569,6 @@
 "Original route restored." = "已恢复原线路。";
 "Policy group" = "策略组";
 "Priority" = "优先方向";
-"Ranks median speed by success rate. Balanced accounts for both directions." = "按成功率调整速度中位数，均衡模式同时考虑上传和下载。";
 "Reload" = "重新载入";
 "Response times varied." = "后续响应时间波动较大。";
 "Response variation" = "响应波动";
@@ -581,7 +584,6 @@
 "Show more" = "显示更多";
 "Show timing" = "查看耗时详情";
 "Showing up to %@ handoffs." = "最多显示 %@ 条交接记录。";
-"Similar results in this test." = "本次测试表现接近。";
 "Site" = "站点";
 "Slow first requests · %@" = "首次响应慢 · %@";
 "Slower under load" = "负载下响应变慢";
@@ -639,8 +641,6 @@
 "Couldn’t verify the rollback. Check the route in your proxy app." = "未能确认原线路已恢复，请在代理客户端查看。";
 "Not enough samples to compare both transfers." = "样本不足，暂时无法比较。";
 "Response times varied. Retest on a quiet connection." = "延迟波动较大，网络空闲时再测一次。";
-"Speeds varied too much to pick a route." = "网速波动较大，暂不推荐线路。";
-"Faster route · %@" = "较快线路 · %@";
 "Measure VPS packet loss and route speeds. Each route downloads and uploads 4 MiB four times." = "测量到这台 VPS 的丢包率和各条线路的上下行速度。每条线路下载、上传各 4 次，每次 4 MiB。";
 "Enter a hostname, IP address or SSH alias." = "输入主机名、IP 地址或 SSH 别名。";
 "Share the title and link with the other agent." = "将会话标题和链接分享给另一个智能体。";

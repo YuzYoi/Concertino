@@ -511,13 +511,18 @@
 "You’re up to date!" = "已是最新版本";
 "Couldn’t check for updates" = "無法檢查更新";
 "Try again in a moment." = "請稍後再試。";
-"%@ min of foreground time in the past hour." = "過去 1 小時，所選應用程式的前景使用時間為 %@ 分鐘。";
-"Take 5–10 minutes away from the screen to walk or stretch." = "不妨離開螢幕，走動或伸展 5–10 分鐘。";
-"%@ min of foreground time in the past 25 minutes." = "過去 25 分鐘，所選應用程式的前景使用時間為 %@ 分鐘。";
+"%@ min in selected apps over the last hour." = "過去 1 小時內，你使用所選 App 共 %@ 分鐘。";
+"Step away from the screen for 5-10 minutes and stretch." = "離開螢幕休息 5-10 分鐘，伸展一下身體。";
+"Take 5-10 minutes to get some water and walk around." = "花 5-10 分鐘走一走，順便倒杯水。";
+"If you’ve been sitting, try walking for 5-10 minutes." = "如果坐了很久，可以起身走動 5-10 分鐘。";
+"%@ min in selected apps over the last 25 minutes." = "過去 25 分鐘內，你使用所選 App 共 %@ 分鐘。";
+"Look up from the screen and blink slowly a few times." = "把視線移開螢幕，慢慢眨幾次眼。";
+"Rest your eyes on something in the distance for 20 seconds." = "看著遠處的物體 20 秒，讓眼睛放鬆一下。";
+"Between tasks, stand up and stretch your shoulders." = "完成一項工作後，起身活動一下肩膀。";
+"While waiting for a reply, look away from the screen for a moment." = "等回覆時，可以把視線移開螢幕，看看遠處。";
 "At least an hour of app time on %@ of the last %@ days." = "近 %2$@ 天裡，有 %1$@ 天所選應用程式的前景使用時間達到 1 小時。";
 "%@ vs previous 7 days" = "較前 7 天 %@";
 "%@/%@ fast" = "%@/%@ 回應快速";
-"Balanced" = "平衡";
 "Both directions" = "上傳與下載";
 "Both transfers slowed responses. Try limiting background transfers." = "上傳和下載時回應都變慢了。可限制背景傳輸速度後重測。";
 "Checking IPv4 and IPv6 and measuring latency to Cloudflare…" = "正在檢查 IPv4 和 IPv6，並測量連到 Cloudflare 的延遲…";
@@ -557,7 +562,6 @@
 "Median" = "中位數";
 "Median %@ ms" = "中位數 %@ ms";
 "Missing samples. Retest before switching." = "樣本不足，請重新比較。";
-"Need two routes with at least 3 of 4 successful tests." = "至少兩條線路各測通 3 次，才能比較。";
 "Next 3 · median" = "後 3 次中位數";
 "No activity recorded for this day." = "當天沒有活動紀錄。";
 "No recorded token usage for this period." = "此期間沒有 token 用量紀錄。";
@@ -565,7 +569,6 @@
 "Original route restored." = "已復原原線路。";
 "Policy group" = "策略群組";
 "Priority" = "優先方向";
-"Ranks median speed by success rate. Balanced accounts for both directions." = "依成功率調整速度中位數，平衡模式同時考慮上傳和下載。";
 "Reload" = "重新載入";
 "Response times varied." = "後續回應時間波動較大。";
 "Response variation" = "回應波動";
@@ -581,7 +584,6 @@
 "Show more" = "顯示更多";
 "Show timing" = "查看耗時詳情";
 "Showing up to %@ handoffs." = "最多顯示 %@ 筆交接記錄。";
-"Similar results in this test." = "本次測試表現接近。";
 "Site" = "網站";
 "Slow first requests · %@" = "首次回應慢 · %@";
 "Slower under load" = "負載下回應變慢";
@@ -639,8 +641,6 @@
 "Couldn’t verify the rollback. Check the route in your proxy app." = "無法確認原線路已恢復，請在代理用戶端查看。";
 "Not enough samples to compare both transfers." = "樣本不足，暫時無法比較。";
 "Response times varied. Retest on a quiet connection." = "延遲波動較大，網路閒置時再測一次。";
-"Speeds varied too much to pick a route." = "網速波動較大，暫不推薦線路。";
-"Faster route · %@" = "較快線路 · %@";
 "Measure VPS packet loss and route speeds. Each route downloads and uploads 4 MiB four times." = "測量連到這台 VPS 的封包遺失率及各條線路的上下行速度。每條線路下載、上傳各 4 次，每次 4 MiB。";
 "Enter a hostname, IP address or SSH alias." = "輸入主機名稱、IP 位址或 SSH 別名。";
 "Share the title and link with the other agent." = "將對話標題和連結分享給另一個代理程式。";

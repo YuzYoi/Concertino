@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import os
 @testable import ConcertinoCore
 #if !CONCERTINO_PORTABLE_TEST
@@ -302,6 +303,29 @@ enum IPMeasurementChecks {
                        focus.label(in: lang).contains("1/4") &&
                        Set([403, 429, 503].map { focus.guidance(in: lang, status: $0) }).count == 3,
                        "Avoid treating access controls, rate limiting and service errors as a broken network")
+        }
+
+        let healthy = Dictionary(uniqueKeysWithValues: NetworkDiagnostics.sites.map { ($0.id, report(65)) })
+        let earlier = healthy.mapValues { _ in report(600) }
+        let checkedAt = Date()
+        let trend = SiteTrend(from: earlier, at: checkedAt.addingTimeInterval(-300), to: healthy, at: checkedAt)
+        for lang in AppLanguage.allCases {
+            for (width, columns) in [(CGFloat(322), false), (CGFloat(625), true)] {
+                func height(_ reports: [String: SiteReport], trend: SiteTrend? = nil) -> CGFloat {
+                    let board = ResponseBoard(sites: reports, checkedAt: reports.isEmpty ? nil : checkedAt,
+                                              twoColumns: columns, trend: trend)
+                        .environment(\.appLanguage, lang).environment(\.locale, lang.locale).frame(width: width)
+                    return NSHostingView(rootView: board).fittingSize.height
+                }
+                let normal = height(healthy)
+                try expect(normal > 0 && normal == height([:]) && normal == height(healthy, trend: trend),
+                           "Refreshing site checks or adding a trend moved the next card in \(lang)")
+                for failure in [SiteReport(samples: [], failure: .timeout), cold, denied, dns] {
+                    var issues = healthy
+                    issues["cloudflare"] = failure
+                    try expect(height(issues) == normal, "A site warning resized the board at \(width) in \(lang)")
+                }
+            }
         }
 
         func reports(_ items: [SiteReport]) -> [String: SiteReport] {

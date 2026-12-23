@@ -21,6 +21,7 @@ enum SiteIcons {
 }
 
 struct WebsiteResponseRow: View {
+    static let minimumHeight: CGFloat = 27
     @Environment(\.appLanguage) private var lang
     let site: NetworkSite
     let report: SiteReport?
@@ -86,7 +87,7 @@ struct WebsiteResponseRow: View {
                 }.frame(minWidth: inline ? 71 : 0, alignment: .trailing)
             }
             .lineLimit(1).monospacedDigit()
-            .frame(minHeight: 27).padding(.horizontal, 6).contentShape(Rectangle())
+            .frame(minHeight: Self.minimumHeight).padding(.horizontal, 6).contentShape(Rectangle())
         }
         .buttonStyle(DetailRowStyle(selected: expanded))
         .padding(.horizontal, -6)
@@ -260,7 +261,10 @@ struct ResponseBoard: View {
     let checkedAt: Date?
     let twoColumns: Bool
     var trend: SiteTrend?
-    var balanceRows = false
+    @ScaledMetric(relativeTo: .callout) private var messageHeight: CGFloat = 50
+    @Environment(\.pixelLength) private var pixel
+    private let rowSpacing: CGFloat = 2
+    private let sectionSpacing: CGFloat = 10
     @ViewState private var onlyIssues = false
 
     var body: some View {
@@ -270,7 +274,9 @@ struct ResponseBoard: View {
         let filtered = canFilter && onlyIssues
         let items = filtered ? all.filter { check.attention.contains($0.id) } : all
         let splitColumns = twoColumns && items.count >= 4
-        VStack(alignment: .leading, spacing: 10) {
+        let rows = twoColumns ? (all.count + 1) / 2 : all.count
+        let listHeight = CGFloat(rows) * (WebsiteResponseRow.minimumHeight + rowSpacing) - rowSpacing
+        VStack(alignment: .leading, spacing: sectionSpacing) {
             HStack(alignment: .firstTextBaseline) {
                 Text(lang.text("HTTPS response time")).font(AppTypography.sectionTitle)
                     .help(lang.text("First request and median of the next three. Select a site for timing details."))
@@ -287,35 +293,56 @@ struct ResponseBoard: View {
                     filterButton(filtered, count: check.attention.count)
                 }
             }.frame(minHeight: DetailLayout.networkControlSize)
-            if let focus = check.focus {
-                HStack(alignment: .top, spacing: 10) {
-                    diagnosis(focus, check: check)
-                    if canFilter {
-                        filterButton(filtered, count: check.attention.count)
+            VStack(alignment: .leading, spacing: sectionSpacing) {
+                if let focus = check.focus {
+                    HStack(alignment: .top, spacing: 10) {
+                        diagnosis(focus, check: check)
+                        if canFilter {
+                            filterButton(filtered, count: check.attention.count)
+                        }
                     }
+                    .frame(minHeight: messageHeight, alignment: .topLeading)
+                    Hairline()
                 }
-                Hairline()
-            }
-            if splitColumns {
-                let split = (items.count + 1) / 2
-                HStack(alignment: .top, spacing: 22) {
-                    column(Array(items.prefix(split)))
-                    column(Array(items.dropFirst(split)))
+                if splitColumns {
+                    let split = (items.count + 1) / 2
+                    HStack(alignment: .top, spacing: 22) {
+                        column(Array(items.prefix(split)), fill: !filtered)
+                        column(Array(items.dropFirst(split)), fill: !filtered)
+                    }
+                } else {
+                    column(items, inline: true, fill: !filtered)
                 }
-            } else {
-                column(items, inline: true, fill: balanceRows && !filtered)
             }
+            // Let healthy rows share the room reserved for a two-line recommendation.
+            // When filtering, keep the remaining sites together at the top.
+            .frame(minHeight: listHeight + messageHeight + 2 * sectionSpacing + pixel,
+                   maxHeight: .infinity, alignment: .topLeading)
+            footer(filtered: filtered)
+        }.onChange(of: checkedAt) { _, _ in onlyIssues = false }
+    }
+
+    private func footer(filtered: Bool) -> some View {
+        HStack(spacing: 8) {
             if let checkedAt {
+                let stamp = lang.text("Last checked %@", lang.timestamp(checkedAt))
+                ViewThatFits(in: .horizontal) {
+                    Text(stamp).fixedSize()
+                    Text(lang.text("Last checked %@", lang.timeTick(checkedAt)))
+                        .fixedSize().help(stamp).accessibilityLabel(stamp)
+                    Text(verbatim: lang.timeTick(checkedAt)).help(stamp).accessibilityLabel(stamp)
+                }.foregroundStyle(.secondary)
                 if let trend, !filtered {
+                    Spacer(minLength: 0)
                     let key = trend.delta > 0 ? "%@/%@ sites slower · +%@ ms" : "%@/%@ sites faster · −%@ ms"
                     Text(lang.text(key, String(trend.agreeing), String(trend.compared), String(abs(trend.delta))))
-                        .font(.callout).monospacedDigit()
+                        .monospacedDigit().fixedSize()
                         .help(lang.text("Median change since %@ across sites in both checks.", lang.timestamp(trend.since)))
-                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Text(lang.text("Last checked %@", lang.timestamp(checkedAt))).font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                Text(lang.text("Checking…")).foregroundStyle(.secondary)
             }
-        }.onChange(of: checkedAt) { _, _ in onlyIssues = false }
+        }.font(.subheadline)
     }
 
     private func filterButton(_ filtered: Bool, count: Int) -> some View {
@@ -342,8 +369,8 @@ struct ResponseBoard: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func column(_ items: [NetworkSite], inline: Bool = false, fill: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+    private func column(_ items: [NetworkSite], inline: Bool = false, fill: Bool) -> some View {
+        VStack(alignment: .leading, spacing: rowSpacing) {
             ForEach(items) { site in
                 WebsiteResponseRow(site: site, report: sites[site.id], inline: inline)
                     .frame(maxHeight: fill ? .infinity : nil)
