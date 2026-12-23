@@ -1082,6 +1082,18 @@ enum UsageChecks {
 
     @MainActor static func activityColors() throws {
         for language in AppLanguage.allCases {
+            let appearance = SettingsModePicker(selection: .constant(AppAppearance.system),
+                modes: AppAppearance.allCases, label: language.text("Appearance"),
+                symbol: { .system($0.symbol) }, title: { language.text($0.rawValue) })
+            let expectedSize = NSHostingView(rootView: appearance).fittingSize
+            for style in ActivityChartStyle.allCases {
+                let chart = SettingsModePicker(selection: .constant(style), modes: ActivityChartStyle.allCases,
+                    label: language.text("Activity chart"), symbol: { .activity($0) },
+                    title: { language.text($0.rawValue) })
+                try expect(NSHostingView(rootView: chart).fittingSize == expectedSize &&
+                           expectedSize.height == SettingsMetrics.controlHeight,
+                           "Chart and appearance controls must stay aligned in every language")
+            }
             for mode in ActivityMode.allCases {
                 func label(_ active: Bool) -> NSSize {
                     let button = ChartModeButton(title: language.text(mode.title), selected: active, action: {})

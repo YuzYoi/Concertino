@@ -382,10 +382,13 @@ struct ProxySettingsView: View {
 
     private var tunnelService: some View {
         HStack(spacing: 8) {
-            Text(lang.text("TUN service"))
-            if draft.tunnelVerified {
-                Text(lang.text("Ready")).foregroundStyle(.secondary).font(.callout)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(lang.text("TUN service"))
+                if draft.tunnelVerified {
+                    Text(lang.text("Ready")).foregroundStyle(.secondary)
+                }
             }
+            .font(.body)
             Spacer(minLength: 0)
             if draft.tunnelStatus == .absent || draft.tunnelStatus == .update {
                 Button(lang.text(draft.tunnelStatus == .absent ? "Install" : "Repair")) { draft.changeTunnel(true) }

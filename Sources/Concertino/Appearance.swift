@@ -47,9 +47,24 @@ extension NSWindow {
 // Apply the same vertical rhythm across tabs. These are minimums so wrapping
 // messages and the expanded color editor can still grow in the scroll view.
 struct SettingsMetrics {
-    let compact: Bool
-    var rowHeight: CGFloat { compact ? 34 : 38 }
-    var divider: some View { Hairline().padding(.vertical, compact ? 8 : 10) }
+    static let controlHeight: CGFloat = 32
+    let controlSpacing: CGFloat
+    let rowHeight: CGFloat
+    var divider: some View { Hairline().padding(.vertical, controlSpacing) }
+
+    init(tab: SettingsTab, availableHeight: CGFloat) {
+        if tab == .general {
+            // With both agents, the compact form needs 422 pt. Each additional
+            // step expands three control gaps, four divider insets and five rows.
+            let step = min(2, max(0, floor((availableHeight - 422) / 12)))
+            controlSpacing = 8 + step
+            rowHeight = 34 + step
+        } else {
+            let compact = availableHeight < 434
+            controlSpacing = compact ? 8 : 10
+            rowHeight = compact ? 34 : 38
+        }
+    }
 }
 
 struct SettingsHeading<Accessory: View>: View {
@@ -85,7 +100,7 @@ struct SettingsView: View {
             )
             GeometryReader { space in
                 DetailScrollView {
-                    form(SettingsMetrics(compact: space.size.height < 434))
+                    form(SettingsMetrics(tab: store.settingsTab, availableHeight: space.size.height))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.trailing, 14).padding(.vertical, 3)
                 }
@@ -109,13 +124,13 @@ struct SettingsView: View {
 
     private func general(_ metrics: SettingsMetrics) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Group {
+            VStack(spacing: metrics.controlSpacing) {
                 HStack {
                     Text(lang.text("Appearance"))
                     Spacer()
                     SettingsModePicker(
                         selection: $store.appearance, modes: AppAppearance.allCases,
-                        label: lang.text("Appearance"), symbol: { $0.symbol },
+                        label: lang.text("Appearance"), symbol: { .system($0.symbol) },
                         title: { lang.text($0.rawValue) }
                     )
                 }
@@ -124,9 +139,9 @@ struct SettingsView: View {
                     Spacer()
                     SettingsModePicker(
                         selection: $store.activityChartStyle, modes: ActivityChartStyle.allCases,
-                        label: lang.text("Activity chart"), symbol: nil, title: { lang.text($0.rawValue) }
+                        label: lang.text("Activity chart"), symbol: { .activity($0) },
+                        title: { lang.text($0.rawValue) }
                     )
-                    .controlSize(.small).frame(width: 182)
                 }
                 HStack {
                     Text(lang.text("Language"))
@@ -138,7 +153,8 @@ struct SettingsView: View {
                             }
                         }.labelsHidden().pickerStyle(.inline)
                     } label: {
-                        SettingsMenuLabel(title: store.language.name, width: SettingsMenuLabel.languageWidth, height: 30)
+                        SettingsMenuLabel(title: store.language.name, width: SettingsMenuLabel.languageWidth,
+                                          height: SettingsMetrics.controlHeight)
                     }
                     .menuStyle(.button).buttonStyle(InlineActionStyle(appearance: .tinted, inset: 0)).menuIndicator(.hidden)
                     .accessibilityLabel(lang.text("Language"))
@@ -153,11 +169,10 @@ struct SettingsView: View {
                     Button { store.openProductPage(.updates) } label: {
                         Text(lang.text("Check Now")).frame(width: SettingsMenuLabel.languageWidth)
                     }
-                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 0))
+                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 0, minimumHeight: SettingsMetrics.controlHeight))
                     .accessibilityLabel(lang.text("Check for Updates"))
                 }
             }
-            .frame(minHeight: metrics.rowHeight)
             if !store.detectedAgents.isEmpty {
                 metrics.divider
                 SettingsHeading(lang.text("Colors"))
@@ -224,6 +239,37 @@ struct DetailPageTabs<Mode: Hashable>: View {
     }
 }
 
+enum SettingsPickerIcon: View {
+    case system(String)
+    case activity(ActivityChartStyle)
+
+    var body: some View {
+        switch self {
+        case .system(let name):
+            Image(systemName: name).font(.system(size: 14))
+        case .activity(.score):
+            let note = ScoreMark.shared.outline(for: .eighth)
+            let bounds = note.boundingBoxOfPath
+            let scale = 16 / bounds.height
+            Path(note).applying(CGAffineTransform(translationX: 8, y: 8)
+                .scaledBy(x: scale, y: scale)
+                .translatedBy(x: -bounds.midX, y: -bounds.midY))
+                .fill().frame(width: 16, height: 16)
+        case .activity(.grid):
+            // Solid cells distinguish the heatmap from the outlined Overview icon.
+            Path { path in
+                for y: CGFloat in [0, 8] {
+                    for x: CGFloat in [0, 8] {
+                        path.addRoundedRect(in: CGRect(x: x, y: y, width: 6, height: 6),
+                                            cornerSize: CGSize(width: 1.6, height: 1.6), style: .continuous)
+                    }
+                }
+            }
+            .fill().frame(width: 14, height: 14)
+        }
+    }
+}
+
 struct SettingsModePicker<Mode: Hashable>: View {
     @Environment(\.font) private var inheritedFont
     @Environment(\.controlSize) private var controlSize
@@ -233,13 +279,13 @@ struct SettingsModePicker<Mode: Hashable>: View {
     @Binding var selection: Mode
     let modes: [Mode]
     let label: String
-    let symbol: ((Mode) -> String)?
+    let symbol: ((Mode) -> SettingsPickerIcon)?
     let title: (Mode) -> String
     @FocusState private var focused: Mode?
     private var mini: Bool { controlSize == .mini && symbol == nil }
     private var height: CGFloat {
         if mini { return 21 }
-        return controlSize == .small && symbol == nil ? 26 : 32
+        return controlSize == .small && symbol == nil ? 26 : SettingsMetrics.controlHeight
     }
 
     var body: some View {
@@ -262,7 +308,7 @@ struct SettingsModePicker<Mode: Hashable>: View {
                 } label: {
                     Group {
                         if let symbol {
-                            Image(systemName: symbol(mode)).font(.system(size: 14))
+                            symbol(mode).accessibilityHidden(true)
                         } else {
                             Text(name)
                                 .font(mini ? inheritedFont : .body.weight(selection == mode ? .medium : .regular))
