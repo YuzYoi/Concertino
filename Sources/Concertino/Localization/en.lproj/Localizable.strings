@@ -1136,6 +1136,21 @@
 "Concertino will download and verify the update before restarting." = "Concertino will download and verify the update before restarting.";
 "Install the latest release in Applications." = "Install the latest release in Applications.";
 
+"WhatsNew.Ensemble.title" = "Start an Ensemble";
+"WhatsNew.Ensemble.detail" = "Turn on Ensemble in Settings under General. Start a Designer conversation or pick an existing one. You can review the tasks before Codex and Antigravity begin.";
+"WhatsNew.RoleAssignments.title" = "Choose who does what";
+"WhatsNew.RoleAssignments.detail" = "Assign roles or let Ensemble estimate how much work each client can take on. If one runs out of quota, the other can take over unsent tasks.";
+"WhatsNew.LocalAppTime.title" = "Time spent in Mac apps";
+"WhatsNew.LocalAppTime.detail" = "Track foreground time for selected apps or all apps on this Mac. Recording starts when you turn it on and stays on this Mac.";
+"WhatsNew.CumulativeWeeks.title" = "Cumulative token usage";
+"WhatsNew.CumulativeWeeks.detail" = "Weeks with no activity now carry the previous total forward. Weekly and cumulative charts use a single color so you can compare heights directly.";
+"WhatsNew.SteadyInsights.title" = "Switch time ranges in Insights";
+"WhatsNew.SteadyInsights.detail" = "The chart stays the same height when you switch between 5 hours, 7 days and 30 days. The app list below stays in place.";
+"WhatsNew.CompactReading.title" = "Reading in a narrow window";
+"WhatsNew.CompactReading.detail" = "Collapse the sidebar to open projects from one folder button. As you resize the window, the conversation keeps your place.";
+"WhatsNew.NetworkControls.title" = "Network settings and site checks";
+"WhatsNew.NetworkControls.detail" = "Manage the TUN service alongside Mihomo. Longer status messages no longer push the list of sites down as checks finish.";
+
 "WhatsNew.ActivityViews.title" = "Sheet music or heatmap";
 "WhatsNew.ActivityViews.detail" = "Choose a chart in Settings under General. The same style applies to daily, weekly and cumulative token usage.";
 "WhatsNew.ReadingNotes.title" = "Reading the score";

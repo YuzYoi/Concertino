@@ -12,12 +12,22 @@
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.2.0</string>
-    <key>ConcertinoPrerelease</key><string>alpha.6</string>
-    <key>CFBundleVersion</key><string>86</string>
+    <key>ConcertinoPrerelease</key><string>alpha.7</string>
+    <key>CFBundleVersion</key><string>87</string>
     <key>ConcertinoPublicUpdates</key><false/>
     <key>ConcertinoUpdatePublicKey</key><string>pfHbBJwmAuphn1gy7TN21GX430JnrGEYCyyCVsubGRU=</string>
     <key>ConcertinoReleaseNotes</key>
     <dict>
+        <key>0.2.0-alpha.7</key>
+        <array>
+            <string>WhatsNew.Ensemble</string>
+            <string>WhatsNew.RoleAssignments</string>
+            <string>WhatsNew.LocalAppTime</string>
+            <string>WhatsNew.CumulativeWeeks</string>
+            <string>WhatsNew.SteadyInsights</string>
+            <string>WhatsNew.CompactReading</string>
+            <string>WhatsNew.NetworkControls</string>
+        </array>
         <key>0.2.0-alpha.6</key>
         <array>
             <string>WhatsNew.ActivityViews</string>

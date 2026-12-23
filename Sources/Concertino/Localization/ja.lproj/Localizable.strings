@@ -1136,6 +1136,21 @@
 "Concertino will download and verify the update before restarting." = "アップデートをダウンロードして検証したあと、Concertino を再起動します。";
 "Install the latest release in Applications." = "最新版を「アプリケーション」にインストールしてください。";
 
+"WhatsNew.Ensemble.title" = "アンサンブル";
+"WhatsNew.Ensemble.detail" = "「設定」の「一般」で有効にできます。新規または既存の会話で設計担当に依頼し、分担を確認してから Codex と Antigravity に作業を任せられます。";
+"WhatsNew.RoleAssignments.title" = "役割と利用枠";
+"WhatsNew.RoleAssignments.detail" = "実装や確認、推敲の担当を指定するか、推定の残り利用枠に応じて割り当てられます。一方の枠を使い切ると、余裕のある側が未送信の作業を引き継げます。";
+"WhatsNew.LocalAppTime.title" = "Mac アプリの使用時間";
+"WhatsNew.LocalAppTime.detail" = "選択したアプリだけ、またはこの Mac の全アプリについて、最前面で使った時間を集計できます。記録は有効にした時点から始まり、この Mac にだけ保存されます。";
+"WhatsNew.CumulativeWeeks.title" = "累計使用量の表示";
+"WhatsNew.CumulativeWeeks.detail" = "利用がない週も前週の累計値を引き継ぎます。週別と累計のグラフはそれぞれ単色になり、高さで使用量を比べられます。";
+"WhatsNew.SteadyInsights.title" = "期間を切り替えても同じ高さに";
+"WhatsNew.SteadyInsights.detail" = "「インサイト」で 5 時間、7 日間、30 日間を切り替えても、グラフの高さと下のアプリ一覧の位置が変わりません。";
+"WhatsNew.CompactReading.title" = "小さなウインドウでの閲覧";
+"WhatsNew.CompactReading.detail" = "サイドバーを折りたたむと、フォルダボタンからプロジェクトを選べます。ウインドウの幅を変えても、会話を同じ位置から読み続けられます。";
+"WhatsNew.NetworkControls.title" = "ネットワーク設定と応答時間";
+"WhatsNew.NetworkControls.detail" = "TUN サービスと Mihomo の設定をまとめました。サイトの応答がタイムアウトしても、説明文で一覧が下にずれなくなりました。";
+
 "WhatsNew.ActivityViews.title" = "五線譜とヒートマップ";
 "WhatsNew.ActivityViews.detail" = "「設定」の「一般」でグラフの表示方法を選べます。「日別」「週間」「累計」のすべてに反映されます。";
 "WhatsNew.ReadingNotes.title" = "音符の読み方";

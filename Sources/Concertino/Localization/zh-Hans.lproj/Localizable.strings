@@ -1136,6 +1136,21 @@
 "Concertino will download and verify the update before restarting." = "Concertino 将下载并验证新版，然后重启。";
 "Install the latest release in Applications." = "请将最新版安装到「应用程序」。";
 
+"WhatsNew.Ensemble.title" = "开启协奏";
+"WhatsNew.Ensemble.detail" = "在「设置」的「通用」里开启协奏。新建或沿用一条会话，由 Designer 拆分任务。你可以先确认分工，再交给 Codex 和 Antigravity 执行。";
+"WhatsNew.RoleAssignments.title" = "按职责或额度分工";
+"WhatsNew.RoleAssignments.detail" = "可以指定谁来执行、复核或润色，也可以按预计剩余额度分配。一方额度用完，另一方还有余量时，可以接手尚未发送的任务。";
+"WhatsNew.LocalAppTime.title" = "统计 Mac 应用使用时间";
+"WhatsNew.LocalAppTime.detail" = "可以只统计选中的应用，也可以统计这台 Mac 上所有应用的前台使用时间。开启后才开始记录，数据只保存在本机。";
+"WhatsNew.CumulativeWeeks.title" = "累计用量不再中断";
+"WhatsNew.CumulativeWeeks.detail" = "没有新用量的那一周会沿用上周的累计值。每周和累计图表统一用单色显示，看高度就能比较用量。";
+"WhatsNew.SteadyInsights.title" = "切换统计范围更平稳";
+"WhatsNew.SteadyInsights.detail" = "在「洞察」里切换 5 小时、7 天和 30 天时，图表高度保持一致，下方的应用列表也不会跟着跳动。";
+"WhatsNew.CompactReading.title" = "小窗口里读会话";
+"WhatsNew.CompactReading.detail" = "收起侧栏后，点文件夹就能切换项目。调整窗口宽度时，会话会保留你正在读的位置。";
+"WhatsNew.NetworkControls.title" = "网络设置和网站测速";
+"WhatsNew.NetworkControls.detail" = "TUN 服务和 Mihomo 放在一起管理。网站测速时，即使某个网站超时，提示文字也不会把下方的列表挤下去。";
+
 "WhatsNew.ActivityViews.title" = "五线谱和热力图";
 "WhatsNew.ActivityViews.detail" = "在「设置」的「通用」里选择五线谱或热力图，每日、每周和累计用量会一起切换。";
 "WhatsNew.ReadingNotes.title" = "怎么看音符";
