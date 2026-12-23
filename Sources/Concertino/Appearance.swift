@@ -153,7 +153,7 @@ struct SettingsView: View {
                             }
                         }.labelsHidden().pickerStyle(.inline)
                     } label: {
-                        SettingsMenuLabel(title: store.language.name, width: SettingsMenuLabel.languageWidth,
+                        SettingsMenuLabel(title: store.language.name, width: SettingsMenuLabel.columnWidth,
                                           height: SettingsMetrics.controlHeight)
                     }
                     .menuStyle(.button).buttonStyle(InlineActionStyle(appearance: .tinted, inset: 0)).menuIndicator(.hidden)
@@ -167,7 +167,7 @@ struct SettingsView: View {
                     ))
                     .toggleStyle(AppSwitchStyle(labeled: true))
                     Button { store.openProductPage(.updates) } label: {
-                        Text(lang.text("Check Now")).frame(width: SettingsMenuLabel.languageWidth)
+                        Text(lang.text("Check Now")).frame(width: SettingsMenuLabel.columnWidth)
                     }
                     .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 0, minimumHeight: SettingsMetrics.controlHeight))
                     .accessibilityLabel(lang.text("Check for Updates"))
@@ -199,8 +199,10 @@ struct SettingsMenuLabel: View {
     let title: String
     let width: CGFloat?
     let height: CGFloat
-    static let languageWidth = max(106, controlWidth(fitting: AppLanguage.allCases.map(\.name),
-                                                     font: .preferredFont(forTextStyle: .body)))
+    static let columnWidth = max(106, controlWidth(
+        fitting: AppLanguage.allCases.map(\.name) + RouteTarget.allCases.map(\.rawValue),
+        font: .preferredFont(forTextStyle: .body)
+    ))
 
     private static let chevronWidth: CGFloat = 11
     private static let edgeInset: CGFloat = 9
@@ -324,7 +326,7 @@ struct SettingsModePicker<Mode: Hashable>: View {
         options
             .background { selectionTrack }
             .padding(mini ? 2 : 3)
-            .frame(width: symbol == nil ? nil : 106, height: height)
+            .frame(width: symbol == nil ? nil : SettingsMenuLabel.columnWidth, height: height)
             .background(Color.primary.opacity(mini ? 0.06 : 0.08), in: Capsule())
             .accessibilityElement(children: .contain)
             .accessibilityLabel(label)

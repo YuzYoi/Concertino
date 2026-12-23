@@ -1083,6 +1083,14 @@ enum UsageChecks {
     @MainActor static func activityColors() throws {
         try expect(ScoreMark.shared.trebleClef?.boundingBoxOfPath.isEmpty == false,
                    "The packaged Bravura font must supply the staff selector's treble clef")
+        for size in [ControlSize.mini, .small, .regular] {
+            let target = size == .mini ? NSSize(width: 28, height: 28) : NSSize(width: 40, height: 26)
+            for on in [false, true] {
+                let toggle = Toggle("", isOn: .constant(on)).toggleStyle(AppSwitchStyle()).controlSize(size)
+                try expect(NSHostingView(rootView: toggle).fittingSize == target,
+                           "The round thumb must preserve the switch hit area in both states")
+            }
+        }
         for language in AppLanguage.allCases {
             let appearance = SettingsModePicker(selection: .constant(AppAppearance.system),
                 modes: AppAppearance.allCases, label: language.text("Appearance"),
@@ -1093,6 +1101,7 @@ enum UsageChecks {
                     label: language.text("Activity chart"), symbol: { .activity($0) },
                     title: { language.text($0.rawValue) })
                 try expect(NSHostingView(rootView: chart).fittingSize == expectedSize &&
+                           expectedSize.width == SettingsMenuLabel.columnWidth &&
                            expectedSize.height == SettingsMetrics.controlHeight,
                            "Chart and appearance controls must stay aligned in every language")
             }

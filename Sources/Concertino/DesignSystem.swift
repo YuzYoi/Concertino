@@ -349,6 +349,9 @@ struct AppSwitchStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         let mini = size == .mini
         let on = configuration.isOn
+        let height: CGFloat = mini ? 16 : 20
+        let inset: CGFloat = mini ? 1.5 : 2
+        let diameter = height - 2 * inset
         return Button { configuration.isOn.toggle() } label: {
             HStack(spacing: mini ? 4 : 12) {
                 if labeled {
@@ -357,14 +360,16 @@ struct AppSwitchStyle: ToggleStyle {
                 }
                 Capsule()
                     .fill(on ? Color(nsColor: .systemBlue) : Color.primary.opacity(contrast == .increased ? 0.38 : 0.16))
-                    .frame(width: mini ? 28 : 40, height: mini ? 16 : 20)
+                    .frame(width: mini ? 26 : 34, height: height)
                     .overlay(alignment: on ? .trailing : .leading) {
-                        Capsule().fill(.white)
-                            .frame(width: mini ? 14 : 21)
+                        Circle().fill(.white)
+                            .frame(width: diameter, height: diameter)
                             .shadow(color: .black.opacity(0.18), radius: 1, y: 0.5)
-                            .padding(mini ? 1.5 : 2)
+                            .padding(inset)
                     }
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: on)
+                    // Keep the original hit target and align labeled switches with the row's trailing edge.
+                    .frame(width: mini ? 28 : 40, alignment: labeled ? .trailing : .center)
             }
             .frame(minHeight: mini ? 28 : (labeled ? 30 : 26))
             .contentShape(Rectangle())
@@ -451,6 +456,7 @@ struct InlineActionStyle: ButtonStyle {
     var appearance: Appearance = .plain
     var inset: CGFloat = 6
     var minimumHeight: CGFloat?
+    var minimumWidth: CGFloat = 28
     var presented = false
 
     func makeBody(configuration: Configuration) -> some View {
@@ -461,7 +467,7 @@ struct InlineActionStyle: ButtonStyle {
         return configuration.label
             .foregroundStyle(prominent ? Color.white : Color.primary)
             .padding(.horizontal, inset)
-            .frame(minWidth: 28, minHeight: minimumHeight ?? (appearance == .plain ? 26 : 30))
+            .frame(minWidth: minimumWidth, minHeight: minimumHeight ?? (appearance == .plain ? 26 : 30))
             .contentShape(Capsule())
             .background {
                 Capsule()

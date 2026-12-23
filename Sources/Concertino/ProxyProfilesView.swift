@@ -280,7 +280,7 @@ private struct ProfileEditor: View {
                             }.labelsHidden().pickerStyle(.inline)
                         } label: {
                             SettingsMenuLabel(title: interval == 0 ? lang.text("Manually") : lang.duration(Double(interval) * 60),
-                                              width: SettingsMenuLabel.languageWidth, height: 30)
+                                              width: SettingsMenuLabel.columnWidth, height: 30)
                         }
                         .menuStyle(.button).buttonStyle(InlineActionStyle(appearance: .tinted, inset: 0)).menuIndicator(.hidden)
                         .accessibilityLabel(lang.text("Update while running"))
