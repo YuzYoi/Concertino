@@ -49,10 +49,12 @@ struct EnsembleView: View {
                                 }
                                 .buttonStyle(InlineActionStyle(appearance: .tinted))
                             }
-                        } else if let selected, store.canCollaborate, selected.ready, store.isProjectConnected(selected.path) {
-                            composer(selected, budgets: budgets)
                         } else if !coordinator.phase.locked {
-                            connection(selected)
+                            if let selected, store.canCollaborate, selected.ready, store.isProjectConnected(selected.path) {
+                                composer(selected, budgets: budgets)
+                            } else {
+                                connection(selected)
+                            }
                         }
                         if coordinator.path == path, let run = coordinator.run {
                             EnsembleProgress(coordinator: coordinator, run: run)

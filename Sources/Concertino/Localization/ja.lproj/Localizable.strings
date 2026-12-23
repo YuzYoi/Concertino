@@ -1446,3 +1446,4 @@
 "WhatsNew.EnsembleModels.detail" = "役割の設定から Codex と Antigravity のモデルと推論の強さを個別に選べます。残りの使用量を推定できる時期も確認できます。";
 "WhatsNew.HourlyUsage.title" = "今日の使用量を時間別に確認";
 "WhatsNew.HourlyUsage.detail" = "Mac の現地時刻の午前 0 時から集計します。棒にポインタを合わせると、その時間帯のトークン数と今日の使用量に占める割合がわかります。";
+"Original request" = "元の依頼";

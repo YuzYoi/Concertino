@@ -1446,3 +1446,4 @@
 "WhatsNew.EnsembleModels.detail" = "In Role preferences, choose a model and reasoning effort for each client. You can also see when to expect the first estimate of your remaining tokens.";
 "WhatsNew.HourlyUsage.title" = "See today’s usage by hour";
 "WhatsNew.HourlyUsage.detail" = "The chart starts at midnight in your Mac’s time zone. Hover over a bar to see how many tokens you used that hour and its share of today’s total.";
+"Original request" = "Original request";

@@ -32,7 +32,16 @@ struct EnsembleProgress: View {
                         }.buttonStyle(InlineActionStyle(appearance: .tinted))
                     }
                 }
-                Text(verbatim: run.request.goal).foregroundStyle(.secondary).lineLimit(3)
+                if coordinator.phase == .confirming {
+                    DisclosureGroup(lang.text("Original request")) {
+                        Text(verbatim: run.request.goal).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 4)
+                    }
+                    .foregroundStyle(.secondary)
+                } else {
+                    Text(verbatim: run.request.goal).foregroundStyle(.secondary).lineLimit(3)
+                }
                 if let plan = run.plan, !plan.steps.isEmpty {
                     if !plan.summary.isEmpty { Text(verbatim: plan.summary).textSelection(.enabled) }
                     ForEach(plan.steps) { step in

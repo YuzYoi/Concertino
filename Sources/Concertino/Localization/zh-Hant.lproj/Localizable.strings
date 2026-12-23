@@ -1446,3 +1446,4 @@
 "WhatsNew.EnsembleModels.detail" = "在分工偏好中為 Codex 和 Antigravity 分別選擇模型與推理強度。依額度分配時，也能查看何時可估算剩餘用量。";
 "WhatsNew.HourlyUsage.title" = "按小時查看今天的用量";
 "WhatsNew.HourlyUsage.detail" = "分時圖從 Mac 所在時區的午夜開始統計。將游標移到長條上，即可查看這一小時的 token 用量及其佔今日用量的比例。";
+"Original request" = "原始需求";
