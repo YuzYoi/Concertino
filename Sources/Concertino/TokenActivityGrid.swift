@@ -361,6 +361,7 @@ private struct ActivityScore {
 
     var zeros = Path(), missing = Path(), outlines = Path()
     var notes: [Note] = []
+    var anchors: [CGRect] = []
     let selectedColor: Color
 
     init(series: ActivitySeries, layout: ActivityGridLayout, tint: Color, environment: EnvironmentValues) {
@@ -372,6 +373,7 @@ private struct ActivityScore {
         for (index, sample) in series.samples.enumerated() {
             let point = layout.noteCenter(column: index, count: sample.count, peak: series.peak)
             if !sample.hasNote {
+                anchors.append(CGRect(x: point.x - 2, y: point.y - 2, width: 4, height: 4))
                 if sample.coverage == .complete {
                     zeros.addEllipse(in: CGRect(x: point.x - 1.5, y: point.y - 1.5, width: 3, height: 3))
                 } else {
@@ -384,6 +386,7 @@ private struct ActivityScore {
                                               tx: point.x - head.x * scale, ty: point.y - head.y * rise)
             let glyph = ScoreMark.shared.outline(for: series.note(for: sample), stemDown: point.y < layout.height / 2)
             let path = Path(glyph).applying(transform)
+            anchors.append(path.boundingRect)
             outlines.addPath(path)
             notes.append(Note(index: index, path: path, color: palette.color(intensity: series.noteIntensity(for: sample))))
         }
@@ -442,9 +445,10 @@ private struct ActivityHoverOverlay: View {
             .onGeometryChange(for: Bool.self, of: { $0.frame(in: .scrollView).minY >= 52 }) { spaceAbove = $0 }
             .overlay(alignment: .topLeading) {
                 if let hovered, series.samples.indices.contains(hovered) {
-                    let rect = layout.frame(at: hovered, mode: mode)
+                    let rect = score?.anchors[hovered] ?? layout.frame(at: hovered, mode: mode)
                     let sample = series.samples[hovered]
                     let canPlaceAbove = spaceAbove
+                    let followsNote = score != nil
                     ZStack(alignment: .topLeading) {
                         if score == nil { heatmapHighlight(hovered) }
                         VStack(alignment: .leading, spacing: 2) {
@@ -461,6 +465,10 @@ private struct ActivityHoverOverlay: View {
                         }
                         .visualEffect { content, geometry in
                             let x = min(max(0, rect.midX - geometry.size.width / 2), max(0, layout.width - geometry.size.width))
+                            if followsNote {
+                                let origin = layout.noteTip(for: rect, size: geometry.size)
+                                return content.offset(x: origin.x, y: origin.y)
+                            }
                             let above = rect.minY - geometry.size.height - 4
                             return content.offset(x: x, y: canPlaceAbove || above >= 0 ? above : rect.maxY + 4)
                         }

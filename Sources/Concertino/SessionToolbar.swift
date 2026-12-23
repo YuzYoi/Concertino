@@ -16,8 +16,8 @@ struct SessionToolbar: View {
     private var children: [Session] { store.childrenBySession[session.id] ?? [] }
     private var parent: Session? { session.parentSessionID.flatMap { store.sessionsByID[$0] } }
     private var pairs: [IndexedSessionPair] { store.linked(to: session) }
-    private var canLink: Bool { store.canCollaborate && session.canLink }
-    private var canHandOff: Bool { canLink && project != nil }
+    private var canLink: Bool { store.canCollaborate && session.canPairForReading }
+    private var canHandOff: Bool { canLink && session.canLink && project != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -28,6 +28,10 @@ struct SessionToolbar: View {
             HStack(spacing: 8) {
                 folder
                 Spacer(minLength: 0)
+                HeaderIconButton { store.libraryEditor = .move(session.id) } label: {
+                    Image(systemName: "arrow.forward.folder")
+                }
+                .accessibilityLabel(lang.text("Move session…")).help(lang.text("Move session…"))
                 GitHistoryButton(paths: project.map { [$0] } ?? session.roots)
                 if let destination = session.desktopDestination(in: lang) {
                     HeaderIconButton { NSWorkspace.shared.open(destination.url) } label: {

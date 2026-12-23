@@ -50,6 +50,13 @@ import Foundation
     @Published private(set) var phase = Phase.idle
     @Published private(set) var run: Run?
     @Published private(set) var quitting = false
+    private struct ProjectDraft {
+        let text: String
+        let designer: Agent?
+        let session: String?
+        let confirm: Bool
+    }
+    private var drafts: [String: ProjectDraft] = [:]
     @Published var draft = ""
     @Published var path: String?
     @Published var chosenDesigner: Agent?
@@ -66,10 +73,16 @@ import Foundation
 
     func chooseProject(_ path: String?) {
         guard !phase.locked, path != self.path else { return }
+        if let current = self.path {
+            drafts[current] = ProjectDraft(text: draft, designer: chosenDesigner,
+                                           session: selectedSession, confirm: confirm)
+        }
+        let saved = path.flatMap { drafts.removeValue(forKey: $0) }
         self.path = path
-        chosenDesigner = nil
-        selectedSession = nil
-        draft = ""
+        chosenDesigner = saved?.designer
+        selectedSession = saved?.session
+        draft = saved?.text ?? ""
+        confirm = saved?.confirm ?? true
         run = nil
         phase = .idle
     }
@@ -86,6 +99,7 @@ import Foundation
 
     func reset() {
         stop()
+        drafts.removeAll()
         run = nil
         path = nil
         draft = ""

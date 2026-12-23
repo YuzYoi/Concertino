@@ -170,6 +170,14 @@ struct ActivityGridLayout {
                        y: height - staffInset - (height - 2 * staffInset) * ratio)
     }
 
+    // Anchor to the rendered glyph, independently of its tall hit target.
+    func noteTip(for rect: CGRect, size: CGSize) -> CGPoint {
+        let x = min(max(0, rect.midX - size.width / 2), max(0, width - size.width))
+        // Moving a note up by a point moves the bubble up by the same point.
+        // The plot's top edge is not a boundary for this overlay.
+        return CGPoint(x: x, y: rect.minY - size.height - 4)
+    }
+
     func index(at point: CGPoint, mode: ActivityMode, count: Int) -> Int? {
         guard count > 0, (0...width).contains(point.x), (0...height).contains(point.y) else { return nil }
         let offset = style == .score ? -0.2 * pitch : gap / 2

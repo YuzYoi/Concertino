@@ -280,7 +280,7 @@ struct UsageOverview: View {
     // MARK: - Projects Tile Grid
 
     private var projectsTileGrid: some View {
-        let sortedProjects = store.library.projects.sorted { lhs, rhs in
+        let sortedProjects = store.tree.projects.sorted { lhs, rhs in
             let lc = store.isProjectConnected(lhs.path)
             let rc = store.isProjectConnected(rhs.path)
             if lc != rc { return lc }
@@ -296,7 +296,7 @@ struct UsageOverview: View {
                     CardIcon(kind: .projects, color: AppPalette.emerald)
                     Text(lang.text("Projects")).font(AppTypography.sectionTitle).lineLimit(1)
                     Spacer()
-                    Text(lang.number(store.library.projects.count))
+                    Text(lang.number(store.tree.projects.count))
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     if sortedProjects.count > previewLimit {
                         OverviewDisclosure(expanded: $projectsExpanded, title: lang.text("Projects"))
@@ -313,8 +313,8 @@ struct UsageOverview: View {
                         ForEach(shown) { project in
                             ProjectBentoTile(
                                 project: project,
-                                title: store.projectLabel(for: project.path),
-                                connected: store.isProjectConnected(project.path),
+                                title: store.treeLabel(project.path),
+                                connected: false,
                                 sessionSummary: store.sessionList(for: .project(project.path), overview: true).summary(in: lang)
                             ) {
                                 store.select(.project(project.path), recordHistory: true)

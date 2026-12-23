@@ -1,4 +1,5 @@
 import ConcertinoCore
+import CryptoKit
 import Foundation
 
 enum EnsembleRole: String, CaseIterable, Codable, Identifiable, Sendable {
@@ -25,6 +26,52 @@ struct EnsembleRules: Codable, Equatable, Sendable {
 
     enum Effort: String, Codable, CaseIterable, Sendable {
         case inherited, high, maximum
+    }
+
+    /// A selection belongs to a client. Never carry a model ID over to its
+    /// peer on a quota handoff. Optional to preserve saved alpha.7 rules.
+    struct ModelSetting: Codable, Equatable, Sendable {
+        let id: String
+        let title: String
+        var effort: String?
+
+        init(_ model: ReplyCatalog.Model, preferred: String? = nil) {
+            id = model.id
+            title = model.title
+            effort = preferred.flatMap { model.efforts.contains($0) ? $0 : nil } ?? model.requiredEffort
+        }
+
+        func options(in catalog: ReplyCatalog) throws -> ReplyOptions {
+            guard let current = catalog.models.first(where: { $0.id == id }),
+                  effort.map(current.efforts.contains) ?? (current.requiredEffort == nil) else {
+                throw EnsembleIssue("The selected model or effort is no longer available. Check Models & effort.")
+            }
+            return ReplyOptions(model: current.id, effort: effort)
+        }
+    }
+
+    private(set) var models: [Agent: ModelSetting]?
+
+    mutating func select(_ setting: ModelSetting?, for agent: Agent) {
+        var choices = models ?? [:]
+        choices[agent] = setting
+        models = choices.isEmpty ? nil : choices
+    }
+
+    var usesClaude: Bool {
+        models?[.antigravity]?.id.lowercased().hasPrefix("claude") == true
+    }
+
+    private var effortByAgent: [Agent: Effort]?
+
+    func defaultEffort(for agent: Agent) -> Effort {
+        effortByAgent?[agent] ?? effort
+    }
+
+    mutating func setEffort(_ level: Effort, for agent: Agent) {
+        var values = effortByAgent ?? [:]
+        values[agent] = level
+        effortByAgent = values
     }
 
     var useCapacity = true
@@ -80,11 +127,31 @@ struct EnsembleRules: Codable, Equatable, Sendable {
 struct EnsembleBudget: Equatable, Sendable {
     var percent: Double?
     var tokens: Int?
+    static let minimumSamples = 3
     var samples = 0
+    var windowMinutes: Int?
+    var minutesToEstimate: Int?
+    var stillNeeded: Int { max(0, Self.minimumSamples - samples) }
     var depleted: Bool { percent == 0 || tokens == 0 }
 }
 
 struct EnsembleCalibration {
+    static let historyKey = "ensemble.calibration.v1"
+    private static let lifetime: TimeInterval = 7 * 86_400
+
+    // Keep only observed rates and times. Never restore a quota, account,
+    // project, token log or message from this cache.
+    private struct Sample: Codable, Equatable {
+        let end: Date
+        let rate: Double
+        let seconds: TimeInterval
+
+        func valid(at now: Date) -> Bool {
+            (0...EnsembleCalibration.lifetime).contains(now.timeIntervalSince(end)) &&
+                rate > 0 && rate.isFinite && seconds > 0 && seconds <= 3600
+        }
+    }
+
     private struct Key: Hashable {
         let agent: Agent
         let minutes: Int
@@ -93,14 +160,19 @@ struct EnsembleCalibration {
         init(_ agent: Agent, _ q: Quota) {
             self.agent = agent
             minutes = q.minutes
-            group = q.group.lowercased()
+            group = q.displayGroup.lowercased()
+        }
+
+        func historyID(for q: Quota) -> String {
+            let parts = [agent.rawValue, String(minutes), group, q.source, q.planName ?? ""]
+            return Data(SHA256.hash(data: Data(parts.joined(separator: "\u{1f}").utf8))).base64EncodedString()
         }
     }
 
     private struct Window {
         var baseline: Quota
         var latest: Quota
-        var samples: [(end: Date, rate: Double)] = []
+        var samples: [Sample] = []
 
         // The same window can be reported with a few seconds of clock drift.
         private func sameReset(_ q: Quota) -> Bool {
@@ -110,12 +182,28 @@ struct EnsembleCalibration {
 
         func estimate(for q: Quota, at now: Date) -> EnsembleBudget {
             let pct = q.remainingPercent
-            let rates = samples.filter { now.timeIntervalSince($0.end) <= 7 * 86400 }.map(\.rate).sorted()
-            let n = rates.count
-            var budget = EnsembleBudget(percent: pct, tokens: nil, samples: n)
-            guard n >= 3, q.source == latest.source, q.planName == latest.planName,
+            var budget = EnsembleBudget(percent: pct, windowMinutes: q.minutes)
+            guard q.source == latest.source, q.planName == latest.planName,
                   q.observed >= latest.observed, q.usedPercent >= latest.usedPercent,
                   sameReset(q) else { return budget }
+            let valid = samples.filter { $0.valid(at: now) }
+            let n = valid.count
+            budget.samples = n
+            guard n >= EnsembleBudget.minimumSamples else {
+                // Estimate time at the recent pace only while actively consuming
+                // quota. A pause or an imminent reset invalidates that projection.
+                guard let last = valid.last, let reset = q.resets,
+                      last.end >= reset.addingTimeInterval(-Double(q.minutes) * 60),
+                      now.timeIntervalSince(last.end) <= max(300, 2 * last.seconds) else { return budget }
+                let partial = min(1, max(0, (q.usedPercent - baseline.usedPercent) / 2))
+                let needed = Double(budget.stillNeeded) - partial
+                let seconds = valid.map(\.seconds).reduce(0, +) / Double(n) * needed
+                if needed > 0, pct >= needed * 2, reset.timeIntervalSince(now) > seconds {
+                    budget.minutesToEstimate = max(1, Int(ceil(seconds / 60)))
+                }
+                return budget
+            }
+            let rates = valid.map(\.rate).sorted()
             let median = (rates[n / 2] + rates[(n - 1) / 2]) / 2
             guard rates.filter({ (median / 2...median * 2).contains($0) }).count * 4 >= 3 * n,
                   let tokens = Int(exactly: (median * pct).rounded()) else { return budget }
@@ -159,23 +247,65 @@ struct EnsembleCalibration {
                 guard event.tokens >= 0 else { return }
                 if agent == .antigravity {
                     guard let model = event.model, !model.isEmpty else { return }
-                    if !model.lowercased().contains("gemini") { continue }
+                    let name = model.lowercased()
+                    if Quota.isGeminiGroup(q.group) {
+                        if !name.contains("gemini") { continue }
+                    } else if !name.contains("claude") && !(q.group == "Claude + GPT" && name.contains("gpt")) {
+                        continue
+                    }
                 }
                 tokens += Double(event.tokens)
             }
             guard tokens > 0, tokens.isFinite else { return }
-            samples.append((q.observed, tokens / points))
+            samples.append(Sample(end: q.observed, rate: tokens / points, seconds: elapsed))
             if samples.count > 24 { samples.removeFirst(samples.count - 24) }
         }
     }
 
+    private let defaults: UserDefaults?
+    private var history: [String: [Sample]] = [:]
     private var windows: [Key: Window] = [:]
     private var pending: [Key: Quota] = [:]
+
+    init(defaults: UserDefaults? = nil, now: Date = Date()) {
+        self.defaults = defaults
+        guard let data = defaults?.data(forKey: Self.historyKey) else { return }
+        guard data.count < 128 * 1024,
+              let stored = try? JSONDecoder().decode([String: [Sample]].self, from: data) else {
+            defaults?.removeObject(forKey: Self.historyKey)
+            return
+        }
+        history = stored
+        prune(at: now)
+        if history != stored { persist() }
+    }
+
+    private mutating func prune(at now: Date) {
+        history = history.compactMapValues { entries in
+            let recent = entries.filter { $0.valid(at: now) }.sorted { $0.end < $1.end }
+            return recent.isEmpty ? nil : Array(recent.suffix(24))
+        }
+        if history.count > 16 {
+            let recent = history.sorted { ($0.value.last?.end ?? .distantPast) > ($1.value.last?.end ?? .distantPast) }
+            history = Dictionary(uniqueKeysWithValues: recent.prefix(16).map { ($0.key, $0.value) })
+        }
+    }
+
+    private func persist() {
+        guard let defaults else { return }
+        if history.isEmpty {
+            defaults.removeObject(forKey: Self.historyKey)
+        } else if let data = try? JSONEncoder().encode(history) {
+            defaults.set(data, forKey: Self.historyKey)
+        }
+    }
 
     /// Quota requests and library scans complete independently. Defer sampling
     /// until the token index covers the entire observed interval.
     mutating func record(_ readings: [Quota], for agent: Agent, in library: Library, at now: Date) {
-        windows = windows.filter { now.timeIntervalSince($0.value.latest.observed) <= 7 * 86400 }
+        let previous = history
+        prune(at: now)
+        windows = windows.filter { (0...Self.lifetime).contains(now.timeIntervalSince($0.value.latest.observed)) }
         pending = pending.filter { valid($0.value, for: $0.key.agent, at: now) }
         for q in readings where valid(q, for: agent, at: now) && q.resets != nil {
             let key = Key(agent, q)
@@ -185,27 +315,48 @@ struct EnsembleCalibration {
         for (key, q) in pending where key.agent == agent && q.observed <= library.refreshed {
             pending[key] = nil
             guard let profile = library.profiles[agent], profile.available else { continue }
-            windows[key, default: Window(baseline: q, latest: q)].record(q, for: agent, profile: profile)
+            let id = key.historyID(for: q)
+            var window = windows[key] ?? Window(baseline: q, latest: q, samples: history[id] ?? [])
+            guard q.observed >= window.latest.observed else { continue }
+            let oldID = key.historyID(for: window.latest)
+            if oldID != id {
+                history[oldID] = nil
+                window = Window(baseline: q, latest: q)
+            }
+            window.samples.removeAll { !$0.valid(at: now) }
+            window.record(q, for: agent, profile: profile)
+            windows[key] = window
+            history[id] = window.samples.isEmpty ? nil : window.samples
         }
+        if history != previous { persist() }
     }
 
     func budget(_ readings: [Quota], for agent: Agent, cached: Bool, at now: Date) -> EnsembleBudget {
         let relevant = readings.filter { eligible($0, for: agent) && !$0.hasEnded(at: now) }
         guard !cached, !relevant.isEmpty else { return .init() }
         let fresh = relevant.filter { valid($0, for: agent, at: now) }
-        if fresh.contains(where: { $0.remainingPercent == 0 }) { return .init(percent: 0, tokens: 0) }
+        if let empty = fresh.first(where: { $0.remainingPercent == 0 }) {
+            return .init(percent: 0, tokens: 0, windowMinutes: empty.minutes)
+        }
         guard fresh.count == relevant.count, Set(fresh.map(\.displayGroup)).count == 1 else { return .init() }
         let estimates = fresh.map { q in
-            windows[Key(agent, q)]?.estimate(for: q, at: now) ?? .init(percent: q.remainingPercent)
+            windows[Key(agent, q)]?.estimate(for: q, at: now) ?? .init(percent: q.remainingPercent, windowMinutes: q.minutes)
         }
-        if estimates.contains(where: { $0.tokens == nil }) {
-            return .init(percent: fresh.map(\.remainingPercent).min())
+        let pending = estimates.filter { $0.tokens == nil }
+        if let limiting = fresh.min(by: { $0.remainingPercent < $1.remainingPercent }), !pending.isEmpty {
+            // A first estimate needs every active window, even if the
+            // smallest known percentage happens to belong to a different one.
+            let times = pending.compactMap(\.minutesToEstimate)
+            let eta = times.count == pending.count ? times.max() : nil
+            return .init(percent: limiting.remainingPercent, samples: pending.map(\.samples).min() ?? 0,
+                         windowMinutes: limiting.minutes, minutesToEstimate: eta)
         }
         return estimates.min { ($0.tokens ?? .max) < ($1.tokens ?? .max) } ?? .init()
     }
 
     private func eligible(_ q: Quota, for agent: Agent) -> Bool {
-        [300, 10_080].contains(q.minutes) && (agent == .codex || Quota.isGeminiGroup(q.group))
+        [300, 10_080].contains(q.minutes) &&
+            (agent == .codex || Quota.isGeminiGroup(q.group) || ["Claude", "Claude + GPT"].contains(q.group))
     }
 
     private func valid(_ q: Quota, for agent: Agent, at now: Date) -> Bool {

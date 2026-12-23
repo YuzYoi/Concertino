@@ -96,6 +96,8 @@ private func readJSONLines(_ read: (UnsafeMutableRawPointer, Int) -> Int, _ visi
 struct SourceIndex {
     var sessions: [Session] = []
     var registered: Set<String> = []
+    var projectNames: [String: Set<String>] = [:]
+    var projectIDs: [String: Set<String>] = [:]
     var issues: [String] = []
     var available = false
     var usageIndexIncomplete = false
@@ -261,6 +263,11 @@ enum CodexSource {
                 projectPaths[id] = legacyPaths[id]
             }
             index.registered = Set(projectPaths.values.joined())
+            for (id, paths) in projectPaths {
+                if let name = legacyProjects?[id]?["name"] as? String, !name.isEmpty {
+                    for path in paths { index.projectNames[path, default: []].insert(name) }
+                }
+            }
         } else {
             index.registered = Set((desktopState["electron-saved-workspace-roots"] as? [String] ?? []).compactMap(IndexedPath.root))
         }
@@ -308,9 +315,13 @@ enum CodexSource {
                 if rootColumns.isSuperset(of: ["project_id", "path"]), try db.columns("projects").contains("id") {
                     var paths: [String: [String]] = [:]
                     let order = rootColumns.contains("position") ? " ORDER BY r.position" : ""
-                    try db.rows("SELECT r.project_id, r.path FROM project_roots AS r JOIN projects AS p ON p.id = r.project_id" + order) { row in
+                    let name = try db.columns("projects").contains("name") ? "p.name" : "''"
+                    index.projectNames.removeAll()
+                    try db.rows("SELECT r.project_id, r.path, \(name) FROM project_roots AS r JOIN projects AS p ON p.id = r.project_id" + order) { row in
                         if let path = IndexedPath.root(row.string(1)) {
                             paths[row.string(0), default: []].append(path)
+                            index.projectIDs[path, default: []].insert(row.string(0))
+                            if !row.string(2).isEmpty { index.projectNames[path, default: []].insert(row.string(2)) }
                         }
                     }
                     hasProjectRegistry = true

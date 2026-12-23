@@ -126,7 +126,7 @@ struct MessageSearchPanel: View {
 
     private var projectName: String {
         guard let project else { return lang.text("All projects") }
-        return project.isEmpty ? lang.text("Standalone") : store.projectLabel(for: project)
+        return project.isEmpty ? lang.text("Standalone") : store.treeLabel(project)
     }
 
     private var filters: some View {
@@ -135,8 +135,8 @@ struct MessageSearchPanel: View {
                 Button(lang.text("All projects")) { project = nil }
                 Button(lang.text("Standalone")) { project = "" }
                 Divider()
-                ForEach(store.library.projects.filter { !$0.path.isEmpty }) { item in
-                    Button(store.projectLabel(for: item.path)) { project = item.path }
+                ForEach(store.tree.projects.filter { !$0.path.isEmpty }) { item in
+                    Button(store.treeLabel(item.path)) { project = item.path }
                 }
             }
             Spacer(minLength: 0)
@@ -243,6 +243,7 @@ struct MessageSearchPanel: View {
             let since = input.days > 0 ? calendar.date(byAdding: .day, value: 1 - input.days, to: calendar.startOfDay(for: .now)) : nil
             let query = MessageQuery(input.text, since: since, authorIsUser: input.role)
             let index = store.messageIndex
+            let tree = store.tree
             let sessions = store.library
             let enabled = store.workspace.enabledAgents
             let progress: @Sendable (MessageResults) async -> Void = { @MainActor partial in
@@ -251,7 +252,12 @@ struct MessageSearchPanel: View {
                 }
             }
             let worker = Task.detached(priority: .userInitiated) {
-                let selected = try sessions.messageSessions(project: input.path, agent: input.agent, enabled: enabled)
+                let selected: [Session]
+                if let path = input.path {
+                    selected = tree.list(path).filter { enabled.contains($0.agent) && (input.agent == nil || input.agent == $0.agent) }
+                } else {
+                    selected = try sessions.messageSessions(project: nil, agent: input.agent, enabled: enabled)
+                }
                 return try await index.search(query, sessions: selected, limit: current.limit, progress: progress)
             }
             let final = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }

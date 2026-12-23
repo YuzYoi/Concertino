@@ -15,6 +15,12 @@ struct EnsembleDelivery: Sendable {
         let text: String
     }
 
+    var catalog: @Sendable (Session, String) async throws -> ReplyCatalog = { source, path in
+        try await Task.detached(priority: .userInitiated) {
+            try ReplyCatalog.read(for: source, project: path)
+        }.value
+    }
+
     var options: @Sendable (Session, String, EnsembleRules.Effort) async throws -> ReplyOptions = { source, path, effort in
         guard effort != .inherited else { return ReplyOptions() }
         if source.agent == .codex && effort == .high { return ReplyOptions(effort: "high") }
@@ -75,7 +81,8 @@ struct EnsembleRequest: Sendable {
     let designer: Session?
     let assignments: [EnsembleRole: Agent]
     let relayed: Set<EnsembleRole>
-    let effort: EnsembleRules.Effort
+    let efforts: [Agent: EnsembleRules.Effort]
+    let models: [Agent: EnsembleRules.ModelSetting]
     let goal: String
     let confirm: Bool
 
@@ -94,7 +101,8 @@ struct EnsembleRequest: Sendable {
         let actual = rules.assignments(budgets, designer: designer?.agent)
         assignments = actual
         relayed = Set(EnsembleRole.allCases.filter { preferred[$0] != actual[$0] })
-        effort = rules.effort
+        efforts = Dictionary(uniqueKeysWithValues: Agent.allCases.map { ($0, rules.defaultEffort(for: $0)) })
+        models = rules.models ?? [:]
         self.goal = prompt
         self.confirm = confirm
     }
@@ -105,11 +113,17 @@ struct EnsembleRequest: Sendable {
               source.canLink, source.roots.contains(project.path), source.replyDirectory(in: project.path) == project.path else {
             throw EnsembleIssue("The calling project or session link has changed.")
         }
-        // Keep the chosen desktop variant on follow-ups. Never silently
-        // override a resumed session with another client's default model.
-        let preserveModel = resume?.isAntigravityDesktop == true
-        let options = try await delivery.options(source, project.path,
-                                                 role.usesDesignEffort && !preserveModel ? effort : .inherited)
+        let options: ReplyOptions
+        if let model = models[agent] {
+            // Recheck the actual client, even if the picker was opened earlier.
+            let catalog = try await delivery.catalog(source, project.path)
+            options = try model.options(in: catalog)
+        } else {
+            // Without an explicit override, retain a resumed Desktop variant.
+            let preserveModel = resume?.isAntigravityDesktop == true
+            options = try await delivery.options(source, project.path,
+                                                role.usesDesignEffort && !preserveModel ? (efforts[agent] ?? .inherited) : .inherited)
+        }
         return try ConversationTurn(source: source, project: project.path,
                                     destination: resume == nil ? .newInProject : .original,
                                     prompt: prompt, options: options)

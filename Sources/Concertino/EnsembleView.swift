@@ -1,31 +1,7 @@
 import ConcertinoCore
 import SwiftUI
 
-struct EnsembleShortcut: View {
-    @EnvironmentObject private var store: AppStore
-    @Environment(\.appLanguage) private var lang
-    let coordinator: EnsembleStore
-
-    var body: some View {
-        Button {
-            if case .project(let path) = store.route, coordinator.run == nil, coordinator.draft.isEmpty {
-                coordinator.chooseProject(path)
-            }
-            store.select(.ensemble, recordHistory: true)
-        } label: {
-            HStack(spacing: 5) {
-                EnsembleMark(coordinator: coordinator, size: 19)
-                Text(lang.text("Ensemble")).lineLimit(1)
-            }
-            .padding(.horizontal, 5)
-        }
-        .buttonStyle(InlineActionStyle(inset: 4, minimumHeight: 27))
-        .accessibilityLabel(lang.text("Ensemble"))
-        .help(lang.text("Ensemble"))
-    }
-}
-
-private struct EnsembleMark: View {
+struct EnsembleMark: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var coordinator: EnsembleStore
@@ -50,14 +26,10 @@ struct EnsembleView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
     @ObservedObject var coordinator: EnsembleStore
+    let path: String
     let width: CGFloat
 
-    private var project: EnsembleProject? {
-        if let path = coordinator.path { return store.ensembleProject(at: path) }
-        guard let candidate = store.library.projects.first(where: { store.isProjectConnected($0.path) }) ??
-                store.library.projects.first else { return nil }
-        return store.ensembleProject(at: candidate.path)
-    }
+    private var project: EnsembleProject? { store.ensembleProject(at: path) }
 
     var body: some View {
         DetailScrollView {
@@ -70,15 +42,22 @@ struct EnsembleView: View {
                 TimelineView(.everyMinute) { _ in
                     let budgets = store.ensembleBudgets()
                     VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
-                        if let selected, store.canCollaborate, selected.ready, store.isProjectConnected(selected.path) {
+                        if coordinator.path != path, let active = coordinator.path {
+                            SectionCard {
+                                Button(lang.text("Return to Ensemble in %@", store.treeLabel(active))) {
+                                    store.select(.ensemble(active))
+                                }
+                                .buttonStyle(InlineActionStyle(appearance: .tinted))
+                            }
+                        } else if let selected, store.canCollaborate, selected.ready, store.isProjectConnected(selected.path) {
                             composer(selected, budgets: budgets)
                         } else if !coordinator.phase.locked {
                             connection(selected)
                         }
-                        if let run = coordinator.run {
+                        if coordinator.path == path, let run = coordinator.run {
                             EnsembleProgress(coordinator: coordinator, run: run)
                         }
-                        EnsemblePreferences(coordinator: coordinator, budgets: budgets, width: width)
+                        EnsemblePreferences(coordinator: coordinator, budgets: budgets, project: selected, width: width)
                     }
                 }
             }
@@ -89,46 +68,57 @@ struct EnsembleView: View {
             .frame(maxWidth: .infinity)
         }
         .frame(width: width)
+        .onChange(of: coordinator.phase.locked) { _, locked in
+            if !locked, store.route == .ensemble(path) { coordinator.chooseProject(path) }
+        }
         .onAppear {
-            if coordinator.path == nil, let first = project { coordinator.chooseProject(first.path) }
+            coordinator.chooseProject(path)
             if store.contentVisible { store.refreshMenuIfNeeded() }
         }
     }
 
-    private func projectMenu(_ selected: EnsembleProject?) -> some View {
-        let title = selected.map { ($0.path as NSString).abbreviatingWithTildeInPath } ?? lang.text("Choose project")
-        let name = selected.map { ($0.path as NSString).lastPathComponent } ?? title
-        return Menu {
-            ForEach(store.library.projects) { project in
-                Button { coordinator.chooseProject(project.path) } label: {
-                    Text(verbatim: (project.path as NSString).abbreviatingWithTildeInPath)
+    @ViewBuilder private func projectMenu(_ selected: EnsembleProject?) -> some View {
+        let title = displayPath(path)
+        let group = store.tree.group[path] ?? path
+        let paths = store.tree.sources[group] ?? [path]
+        if paths.count > 1 {
+            Menu {
+                ForEach(paths, id: \.self) { folder in
+                    Button(displayPath(folder)) { store.select(.ensemble(folder)) }
                 }
-            }
-        } label: {
-            ViewThatFits(in: .horizontal) {
-                EnsembleMenuLabel(title: title, symbol: "folder").fixedSize()
-                EnsembleMenuLabel(title: name, symbol: "folder")
-            }
+            } label: { EnsembleMenuLabel(title: title, symbol: "folder") }
+            .ensembleMenu(lang.text("Projects"), value: title)
+            .disabled(coordinator.phase.locked)
+            .help(title)
+        } else {
+            Label(title, systemImage: "folder").lineLimit(1).truncationMode(.middle)
+                .font(.callout).foregroundStyle(.secondary).help(title)
         }
-        .ensembleMenu(lang.text("Projects"), value: title)
-        .disabled(coordinator.phase.locked || store.library.projects.isEmpty)
-        .help(title)
     }
 
     private func connection(_ project: EnsembleProject?) -> some View {
-        let key = !store.canCollaborate ? "Enable Codex and Antigravity in Settings."
-            : project?.ready != true ? "Open a desktop conversation in this folder in each client."
-            : "Connect both desktop clients before handing off."
+        let agent = Agent.allCases.first { project?.reference(for: $0) == nil }
+        let message = !store.canCollaborate ? lang.text("Enable Codex and Antigravity in Settings.")
+            : agent.map { lang.text("Open a conversation in this folder in %@ first.", $0.name) }
+            ?? lang.text("Allow both apps to work in this folder before sending.")
         return SectionCard {
-            projectMenu(project).padding(.bottom, 8)
-            HStack(spacing: 12) {
-                Text(lang.text(key)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            projectMenu(project).padding(.bottom, 6)
+            HStack(spacing: 8) {
+                Text(message).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                if let project {
-                    Button(lang.text("Open project")) { store.select(.project(project.path), recordHistory: true) }
-                        .buttonStyle(InlineActionStyle(appearance: .tinted))
+                if !store.canCollaborate || agent == nil {
+                    Button {
+                        if !store.canCollaborate { store.openSettings(.sources) }
+                        else { store.libraryEditor = .access(store.tree.group[path] ?? path) }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(lang.text(store.canCollaborate ? "Review access" : "Settings"))
+                            Image(systemName: "chevron.forward").font(.system(size: 9, weight: .medium))
+                        }.font(.callout).fixedSize()
+                    }
+                    .buttonStyle(InlineActionStyle(inset: 4, minimumHeight: 26))
                 }
-            }
+            }.frame(minHeight: 26)
         }
     }
 
@@ -157,38 +147,21 @@ struct EnsembleView: View {
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     TextField("", text: $coordinator.draft,
-                              prompt: Text(lang.text("What should the Designer coordinate?")), axis: .vertical)
+                              prompt: Text(lang.text("What would you like %@ to coordinate?", agent.name)), axis: .vertical)
                         .textFieldStyle(.plain).lineLimit(2...6)
                         .accessibilityLabel(lang.text("Request for Designer"))
                         .padding(.horizontal, 4).padding(.top, 3)
                     HStack(spacing: 6) {
-                        if width >= 530 {
-                            Text(verbatim: "Designer").foregroundStyle(.secondary).padding(.leading, 4)
+                        if width >= 535 {
+                            Text(lang.text("Lead")).foregroundStyle(.secondary).padding(.leading, 4)
                         }
-                        Menu {
-                            Button(lang.text("Automatic")) { coordinator.chooseDesigner(nil) }
-                            ForEach(Agent.allCases, id: \.self) { agent in
-                                Button(agent.name) { coordinator.chooseDesigner(agent) }
-                            }
-                        } label: {
-                            EnsembleMenuLabel(title: agent.name, agent: agent)
+                        DesignerPicker(coordinator: coordinator, agent: agent, automatic: coordinator.rules.assignments(budgets)[.designer] ?? .antigravity)
+                            .fixedSize()
+                        if width >= 535 {
+                            Text(lang.text("Session")).foregroundStyle(.secondary).padding(.leading, 8)
                         }
-                        .ensembleMenu("Designer", value: agent.name)
-                        .fixedSize()
-                        Divider().frame(height: 13)
-                        Menu {
-                            Button(lang.text("New conversation")) { coordinator.chooseDesigner(agent) }
-                            Divider()
-                            ForEach(sessions) { session in
-                                Button { coordinator.chooseDesigner(agent, session: session) } label: {
-                                    Text(verbatim: session.displayTitle(in: lang))
-                                }
-                            }
-                        } label: {
-                            EnsembleMenuLabel(title: title, symbol: selected == nil ? "plus" : nil)
-                        }
-                        .ensembleMenu(lang.text("Sessions"), value: title)
-                        .help(title)
+                        DesignerConversationPicker(coordinator: coordinator, agent: agent, title: title,
+                                                   sessions: sessions)
                         Spacer(minLength: 2)
                         Button { submit(project, preferred: preferred, agent: agent, selected: selected) } label: { SendGlyph(agent: agent) }
                             .buttonStyle(.plain).keyboardShortcut(.return, modifiers: .command)

@@ -69,7 +69,9 @@ import SwiftUI
 
     @discardableResult
     func send(_ turn: ConversationTurn, store: AppStore) -> Bool {
-        guard !store.ensemble.owns(turn.source.id),
+        guard store.movingCodexID != turn.source.id,
+              turn.target.map({ store.movingCodexID != $0.id }) != false,
+              !store.ensemble.owns(turn.source.id),
               turn.target.map({ !store.ensemble.owns($0.id) }) != false else { return false }
         let source = turn.source.id
         guard !busy(source), turn.target.map({ !busy($0.id) }) != false,

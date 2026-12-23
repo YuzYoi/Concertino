@@ -4,12 +4,13 @@ import ConcertinoCore
 /// Explain a specific pair using the existing local snapshots. This never
 /// calls a tool, authorizes a client or dispatches a conversation.
 enum SessionContinuation: Equatable {
-    case desktop, cli, checking, busy, syncing
+    case desktop, cli, checking, busy, syncing, readingOnly
     case retry(String), sourceUnknown, differentProject
     case project(String, String), client(String, ProjectLinkStatus)
 
     init(pair: IndexedSessionPair, connections: [String: DesktopProjectConnection],
          links: [String: ProjectLinkStatus], turns: [AgentLoopRecord]) {
+        guard !pair.readingOnly else { self = .readingOnly; return }
         guard let codex = pair.codex, let other = pair.antigravity else { self = .sourceUnknown; return }
         let shared = codex.roots.filter(other.roots.contains)
         guard !shared.isEmpty else { self = .differentProject; return }
@@ -66,6 +67,7 @@ enum SessionContinuation: Equatable {
 
     var title: String {
         switch self {
+        case .readingOnly: "Navigation only"
         case .desktop: "Two-way handoff configured"
         case .cli: "Codex to CLI only"
         case .busy: "Turn in progress"

@@ -383,38 +383,52 @@ struct ProfileView: View {
                 }
 
                 if breakdown.total > 0 {
-                    let t = Double(breakdown.total)
-                    GeometryReader { geo in
-                        let w = max(0, geo.size.width - 4)
-                        HStack(spacing: 2) {
-                            if breakdown.cached > 0 {
-                                Capsule().fill(AppPalette.emerald)
-                                    .frame(width: max(4, w * CGFloat(Double(breakdown.cached) / t)))
+                    let items = [
+                        ("Cached", breakdown.cached, AppPalette.emerald),
+                        ("Input", breakdown.input, AppPalette.cobalt),
+                        ("Output", breakdown.output, AppPalette.amber)
+                    ]
+                    Canvas { context, size in
+                        let widths = Self.segmentWidths(counts: items.map(\.1), width: size.width)
+                        var origin = CGFloat.zero
+                        for (index, length) in widths.enumerated() where length > 0 {
+                            let rect = CGRect(x: origin, y: 0, width: length, height: size.height)
+                            context.fill(Path(roundedRect: rect, cornerRadius: min(length, size.height) / 2),
+                                         with: .color(items[index].2))
+                            origin += length + 2
+                        }
+                    }
+                    .frame(height: 8).accessibilityHidden(true)
+
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 14) {
+                            ForEach(items.indices, id: \.self) { index in
+                                let item = items[index]
+                                if index > 0 { Divider().frame(height: 13) }
+                                breakdownLegend(item.0, count: item.1, color: item.2).fixedSize()
                             }
-                            if breakdown.input > 0 {
-                                Capsule().fill(AppPalette.cobalt)
-                                    .frame(width: max(4, w * CGFloat(Double(breakdown.input) / t)))
-                            }
-                            if breakdown.output > 0 {
-                                Capsule().fill(AppPalette.iris)
-                                    .frame(width: max(4, w * CGFloat(Double(breakdown.output) / t)))
+                        }
+                        .fixedSize()
+                        HStack(alignment: .top, spacing: 8) {
+                            ForEach(items.indices, id: \.self) { index in
+                                let item = items[index]
+                                breakdownLegend(item.0, count: item.1, color: item.2, stacked: true)
+                                    .frame(maxWidth: .infinity, alignment: .center)
                             }
                         }
                     }
-                    .frame(height: 8)
-
-                    HStack(spacing: 14) {
-                        breakdownLegend("Cached", count: breakdown.cached, color: AppPalette.emerald)
-                        breakdownLegend("Input", count: breakdown.input, color: AppPalette.cobalt)
-                        breakdownLegend("Output", count: breakdown.output, color: AppPalette.iris)
-                    }
+                    .frame(maxWidth: .infinity, alignment: .center)
                 } else {
                     emptyWeeklyUsage(profile, breakdown: true)
                 }
 
                 if !models.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(lang.text("Models")).font(.caption).foregroundStyle(.secondary)
+                        HStack {
+                            Text(lang.text("Models"))
+                            Spacer()
+                            Text(lang.text("Last 7 Days"))
+                        }.font(.caption).foregroundStyle(.secondary)
                         ForEach(Array(models.prefix(4)), id: \.key) { model, tokens in
                             HStack(spacing: 8) {
                                 Text(verbatim: model).font(.callout).lineLimit(1).truncationMode(.middle)
@@ -430,7 +444,7 @@ struct ProfileView: View {
     }
 
     private func hourlyRhythmCard(profile: Profile, tint: Color) -> some View {
-        let hours = profile.hourlyTokens.count == 24 ? profile.hourlyTokens : Array(repeating: 0, count: 24)
+        let hours = profile.todayHourlyTokens.count == 24 ? profile.todayHourlyTokens : Array(repeating: 0, count: 24)
         let total = max(1, hours.reduce(0, +))
         let peakVal = hours.max() ?? 0
         let peakHour = peakVal > 0 ? hours.firstIndex(of: peakVal) : nil
@@ -440,7 +454,13 @@ struct ProfileView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     CardIcon(kind: .rhythm, color: AppPalette.ocean)
-                    Text(lang.text("Hourly rhythm")).font(AppTypography.sectionTitle).lineLimit(1)
+                    ViewThatFits(in: .horizontal) {
+                        Text(lang.text("Today’s hourly usage")).fixedSize()
+                        Text(lang.text("Today")).fixedSize()
+                    }
+                    .font(AppTypography.sectionTitle)
+                    .help(TimeZone.current.identifier)
+                    .accessibilityLabel(lang.text("Today’s hourly usage"))
                     Spacer(minLength: 6)
                     if let hour = activeHour, hours.indices.contains(hour) {
                         let count = hours[hour]
@@ -455,6 +475,7 @@ struct ProfileView: View {
                             }
                         }
                         .font(.caption2).monospacedDigit().lineLimit(1)
+                        .layoutPriority(1)
                     } else if let peakHour {
                         Text(lang.text("Peak %@", String(format: "%02d:00", peakHour)))
                             .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
@@ -462,7 +483,10 @@ struct ProfileView: View {
                 }
 
                 if peakVal == 0 {
-                    emptyWeeklyUsage(profile)
+                    let end = store.library.refreshed
+                    let incomplete = profile.hasIncompleteUsage(since: Calendar.current.startOfDay(for: end),
+                                                                through: end, includingStart: true)
+                    emptyHint(incomplete ? "Usage unavailable" : "No tokens recorded today")
                 } else {
                     GeometryReader { geometry in
                         HStack(alignment: .bottom, spacing: 3) {
@@ -497,7 +521,8 @@ struct ProfileView: View {
                                 .buttonStyle(.plain)
                                 .focused($focusedHour, equals: hour)
                                 .accessibilityLabel(hourRange(hour))
-                                .accessibilityValue(lang.tokens(count))
+                                .accessibilityValue(hourlyValue(count, total: total))
+                                .help(hourlyValue(count, total: total))
                                 .accessibilityAddTraits(selectedHour == hour ? .isSelected : [])
                                 .onHover { hovering in
                                     if hovering { hoveredHour = hour }
@@ -533,15 +558,35 @@ struct ProfileView: View {
 
     // MARK: - Helpers
 
-    private func breakdownLegend(_ label: String, count: Int, color: Color) -> some View {
-        HStack(spacing: 5) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(lang.text(label)).font(.subheadline).foregroundStyle(.secondary)
-                Text(verbatim: compactNumber(count)).font(.caption).foregroundStyle(.primary).monospacedDigit()
-            }
+    /// Give small non-zero segments enough ink without exceeding the track.
+    nonisolated static func segmentWidths(counts: [Int], width: CGFloat) -> [CGFloat] {
+        let visible = counts.filter { $0 > 0 }.count
+        var lengths = Array(repeating: CGFloat.zero, count: counts.count)
+        guard visible > 0 else { return lengths }
+        var remaining = max(0, width - 2 * CGFloat(visible - 1))
+        let minimum = min(4, remaining / CGFloat(visible))
+        var total = counts.reduce(CGFloat.zero) { $0 + CGFloat(max(0, $1)) }
+        for i in counts.indices.sorted(by: { counts[$0] < counts[$1] }) where counts[i] > 0 {
+            lengths[i] = max(minimum, remaining * CGFloat(counts[i]) / total)
+            remaining -= lengths[i]
+            total -= CGFloat(counts[i])
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        return lengths
+    }
+
+    private func breakdownLegend(_ label: String, count: Int, color: Color, stacked: Bool = false) -> some View {
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .center, spacing: 3))
+                             : AnyLayout(HStackLayout(spacing: 5))
+        return layout {
+            HStack(spacing: 5) {
+                Circle().fill(color).frame(width: 6, height: 6)
+                Text(lang.text(label)).foregroundStyle(.secondary)
+            }
+            Text(verbatim: compactNumber(count)).fontWeight(.medium).monospacedDigit()
+        }
+        .font(.callout).lineLimit(1)
+        .accessibilityElement(children: .combine)
+        .help(lang.tokens(count))
     }
 
     private func emptyHint(_ key: String) -> some View {
@@ -563,8 +608,14 @@ struct ProfileView: View {
         return "No usage in the last 7 days"
     }
 
+    private func hourlyValue(_ count: Int, total: Int) -> String {
+        let tokens = lang.tokens(count)
+        guard count > 0 else { return tokens }
+        return tokens + " · " + lang.text("%@ of today’s tokens", lang.usageShare(count, total: total))
+    }
+
     private func hourRange(_ hour: Int) -> String {
-        String(format: "%02d:00–%02d:59", hour, hour)
+        String(format: "%02d:00-%02d:59", hour, hour)
     }
 
     private func compactNumber(_ value: Int) -> String {

@@ -168,7 +168,8 @@ struct ScoreMark {
     func draw(in rect: CGRect, context: CGContext, ink: CGColor, placement: Placement = .sidebar, time: TimeInterval = 0) {
         context.saveGState()
         defer { context.restoreGState() }
-        let compact = placement == .menuBar || placement == .ensemble
+        // Only the tiny menu bar template needs a stroke. The page title uses the original outlines.
+        let compact = placement == .menuBar
         var canvas = rect
         if placement == .appIcon {
             let side = min(rect.width, rect.height)

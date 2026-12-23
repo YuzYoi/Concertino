@@ -84,228 +84,32 @@ struct SessionRow: View {
     }
 }
 
-struct SessionListView: View {
-    @Environment(\.appLanguage) private var lang
-    private static let headerSpacing: CGFloat = 10
-    let project: Project?
-    let panes: SessionPaneLayout?
+/// The sidebar owns every session row at every window width.
+struct LibraryReader: View {
     @EnvironmentObject private var store: AppStore
-    @FocusState private var searchFocused: Bool
-    private var route: Route { project.map { .project($0.path) } ?? .chats }
-    private var agents: [Agent] { store.detectedAgents.filter { project?.agents.contains($0) ?? true } }
-    private var search: Binding<String> {
-        Binding(get: { store.sessionSearches[route] ?? "" }, set: { store.sessionSearches[route] = $0 })
-    }
-    private var filter: Binding<SessionFilter> {
-        Binding(get: { store.sessionFilter(for: route) }, set: { store.sessionFilters[route] = $0 })
-    }
-    private func choice<Value: Equatable>(_ title: String, _ value: Value, in selection: Binding<Value>) -> some View {
-        Toggle(title, isOn: Binding(get: { selection.wrappedValue == value },
-                                    set: { _ in selection.wrappedValue = value }))
-    }
-
-    private func filterMenu(_ list: AppStore.SessionList) -> some View {
-        HeaderIconMenu {
-            Section(lang.text("Agent")) {
-                choice(lang.text("All agents"), nil, in: filter.agent)
-                ForEach(agents, id: \.self) { agent in
-                    choice(agent.name, Optional(agent), in: filter.agent)
-                }
-            }
-            Section(lang.text("Status")) {
-                ForEach(SessionFilter.Status.allCases, id: \.self) { status in
-                    choice(lang.text(status.rawValue), status, in: filter.status)
-                }
-            }
-            Toggle(lang.text("Include subagents"), isOn: filter.includesSubagents)
-            if agents.contains(.antigravity) {
-                Toggle(lang.text("Include Antigravity CLI"), isOn: filter.includesAntigravityCLI)
-            }
-            if filter.wrappedValue != SessionFilter() {
-                Divider()
-                Button(lang.text("Reset filters")) { store.resetSessionFilter(for: route) }
-            }
-        } label: {
-            Image(systemName: "line.3.horizontal.decrease")
-                .font(.system(size: DesignTokens.headerIconSize, weight: .medium))
-                .foregroundStyle(filter.wrappedValue == SessionFilter() ? Color.secondary : Color.accentColor)
-        }
-        .frame(width: DesignTokens.iconButtonSize, height: DesignTokens.iconButtonSize)
-        .background { FieldSurface() }
-        .help(list.filterHint(in: lang))
-        .accessibilityLabel(lang.text("Filter"))
-        .accessibilityValue([filter.wrappedValue.agent?.name ?? lang.text("All agents"), lang.text(filter.wrappedValue.status.rawValue),
-                             lang.text(filter.wrappedValue.includesSubagents ? "Including subagents" : "Main sessions"),
-                             filter.wrappedValue.includesAntigravityCLI ? lang.text("Include Antigravity CLI") : nil,
-                             list.total > list.rows.count ? list.filterHint(in: lang) : nil]
-            .compactMap { $0 }.joined(separator: ", "))
-    }
+    @Environment(\.appLanguage) private var lang
+    let route: Route
 
     var body: some View {
         let list = store.sessionList(for: route)
-        if let panes {
-            splitBody(list, panes: panes)
+        if let selected = store.splitSelection(for: route, in: list.rows) {
+            SessionDetail(session: selected, splitRoute: route).id(selected.id)
         } else {
-            singleColumnBody(list)
-        }
-    }
-
-    private func listHeader(_ list: AppStore.SessionList, compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: Self.headerSpacing) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    if compact {
-                        OpticalIcon(
-                            source: .symbol(project == nil ? "bubble.left.and.bubble.right" : "folder"),
-                            symbolSize: 15.5, weight: .medium, boxSize: 20
-                        ).foregroundStyle(.secondary)
-                        Text(verbatim: project?.name ?? lang.text("Standalone"))
-                            .font(.system(size: 18, weight: .medium)).lineLimit(1)
-                        Spacer(minLength: 0)
-                    } else {
-                        DetailPageTitle(
-                            title: project?.name ?? lang.text("Standalone"),
-                            symbol: project == nil ? "bubble.left.and.bubble.right" : "folder"
-                        ).frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    if store.canCollaborate, let project, !project.path.isEmpty {
-                        DesktopConnectionButton(path: project.path, agents: agents)
-                            .fixedSize().layoutPriority(1).id(project.path)
-                    }
-                }
-                .frame(minHeight: DesignTokens.sessionMetadataHeight)
-                if let project, !project.path.isEmpty {
-                    Text(displayPath(project.path))
-                        .font(compact ? .caption : .callout).foregroundStyle(.secondary)
-                        .lineLimit(1).truncationMode(.middle)
-                        .help(displayPath(project.path))
-                } else if project == nil {
-                    Text(verbatim: lang.sessionCount(list.rows.count))
-                        .font(compact ? .caption : .callout).foregroundStyle(.secondary).lineLimit(1)
+            VStack(spacing: 10) {
+                switch list.emptyReason {
+                case .filtered:
+                    Text(lang.text("Sessions hidden by filters"))
+                    Button(lang.text("Show all sessions")) { store.showAllSessions(for: route) }
+                case .noMatches:
+                    Text(lang.text("No matching sessions"))
+                    Button(lang.text("Clear search")) { store.sessionSearches[route] = nil }
+                case .empty: Text(lang.text("No sessions yet"))
                 }
             }
-            HStack(spacing: 6) {
-                SessionAgentBadges(agents: agents)
-                if let project, !project.path.isEmpty {
-                    Spacer(minLength: 0)
-                    GitHistoryButton(paths: [project.path], labeled: true)
-                }
-            }
-            HStack(spacing: 8) {
-                LibrarySearchField(
-                    label: project == nil ? "Search standalone sessions by title or ID" : "Search this project by session title or ID",
-                    prompt: "Search this list", text: search, focused: $searchFocused,
-                    searchConversations: searchMessages
-                )
-                .onSubmit(searchMessages)
-                filterMenu(list)
-            }
+            .font(.callout).foregroundStyle(.secondary)
+            .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-    }
-
-    private func searchMessages() {
-        store.openListSearch(for: route)
-    }
-
-    @ViewBuilder
-    private func sessionMenu(_ session: Session) -> some View {
-        Button(lang.text("Copy session link")) {
-            store.copy(session.link.absoluteString, feedback: "Session link copied")
-        }
-        if let destination = session.desktopDestination(in: lang) {
-            Button(destination.title) { NSWorkspace.shared.open(destination.url) }
-        }
-    }
-
-    private func emptyList(_ reason: AppStore.SessionList.EmptyReason) -> some View {
-        VStack(spacing: 10) {
-            switch reason {
-            case .filtered:
-                Text(lang.text("Sessions hidden by filters"))
-                Button(lang.text("Show all sessions")) { store.showAllSessions(for: route) }
-            case .noMatches:
-                Text(lang.text("No matching sessions"))
-                Button(lang.text(SessionCommand.messages.rawValue), action: searchMessages)
-                Button(lang.text("Clear search")) { search.wrappedValue = "" }
-            case .empty:
-                Text(lang.text("No sessions yet"))
-            }
-        }
-        .font(.callout)
-        .foregroundStyle(.secondary)
-        .multilineTextAlignment(.center)
-        .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func splitBody(_ list: AppStore.SessionList, panes: SessionPaneLayout) -> some View {
-        let rows = list.rows
-        let selected = store.splitSelection(for: route, in: rows)
-        return ResizableSessionPanes(layout: panes, preferred: $store.sessionListWidth) {
-            VStack(alignment: .leading, spacing: Self.headerSpacing) {
-                listHeader(list, compact: true)
-                if !rows.isEmpty {
-                    DetailScrollView {
-                        LazyVStack(alignment: .leading, spacing: 3) {
-                            ForEach(rows) { session in
-                                let isSelected = selected?.id == session.id
-                                Button { store.selectedSessions[route] = session.id } label: {
-                                    SessionRow(session: session, compact: true, selected: isSelected)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityAddTraits(isSelected ? .isSelected : [])
-                                .contextMenu { sessionMenu(session) }
-                            }
-                        }.padding(.bottom, 12)
-                    }
-                }
-            }
-            .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 8)
-            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .clipped()
-        } conversation: {
-            Group {
-                if let selected {
-                    SessionDetail(session: selected, splitRoute: route).id(selected.id)
-                } else {
-                    emptyList(list.emptyReason)
-                }
-            }
-            .frame(maxHeight: .infinity)
-        }
-    }
-
-    private func singleColumnBody(_ list: AppStore.SessionList) -> some View {
-        let rows = list.rows
-        return VStack(alignment: .leading, spacing: Self.headerSpacing) {
-            listHeader(list, compact: false)
-            if rows.isEmpty {
-                emptyList(list.emptyReason)
-            } else {
-                DetailScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(rows) { session in
-                            Button {
-                                store.selectedSessions[route] = session.id
-                                store.show(session)
-                            } label: { SessionRow(session: session) }
-                                .buttonStyle(.plain)
-                                .contextMenu { sessionMenu(session) }
-                                // A separate, much shorter lazy row skews scroll
-                                // estimates when the available width changes.
-                                .overlay(alignment: .bottom) {
-                                    if session.id != rows.last?.id { Hairline() }
-                                }
-                        }
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, DetailLayout.pageInset)
-        .padding(.top, DetailLayout.pageTopInset).padding(.bottom, 18)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
 
@@ -887,7 +691,7 @@ private struct ReadingAlignment: NSViewRepresentable {
     }
 }
 
-private struct PairPicker: View {
+struct PairPicker: View {
     @Environment(\.appLanguage) private var lang
     let session: Session
     @EnvironmentObject private var store: AppStore
@@ -897,9 +701,11 @@ private struct PairPicker: View {
     var body: some View {
         let searchLabel = "Search the other agent’s sessions"
         let query = SessionQuery(search.trimmingCharacters(in: .whitespacesAndNewlines), in: lang)
-        let options = store.library.linkCandidates(for: session.id).filter(query.matches)
+        let options = store.readingCandidates(for: session).filter(query.matches)
         VStack(alignment: .leading, spacing: 12) {
-            Text(lang.text("Link sessions in this project")).font(AppTypography.dialogTitle)
+            Text(lang.text("Link sessions")).font(AppTypography.dialogTitle)
+            Text(lang.text("Linking keeps both conversations in place. Links across folders are for navigation only."))
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             LibrarySearchField(label: searchLabel, prompt: searchLabel,
                                text: $search, focused: $searchFocused)
             if options.isEmpty {
@@ -907,11 +713,14 @@ private struct PairPicker: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(options) { other in
-                    let linked = store.pairs.contains(SessionPair(session.id, other.id))
+                    let linked = store.isLinked(session, other)
                     Button { store.setLinked(!linked, between: session, and: other) } label: {
                         HStack {
                             AgentIcon(agent: other.agent)
-                            Text(other.displayTitle(in: lang)).lineLimit(2)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(other.displayTitle(in: lang)).lineLimit(1)
+                                Text(store.searchResultContext(for: other, in: lang)).lineLimit(1).font(.caption).foregroundStyle(.secondary)
+                            }
                             if other.isAntigravityCLI { Text("CLI").font(.caption).foregroundStyle(.secondary) }
                             Spacer()
                             Image(systemName: linked ? "checkmark.circle.fill" : "circle")

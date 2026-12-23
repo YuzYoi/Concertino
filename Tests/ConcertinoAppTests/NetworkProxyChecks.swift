@@ -16,6 +16,7 @@ import Darwin
         defer { try? FileManager.default.removeItem(at: folder) }
         try profiles()
         try await ruleSearch()
+        try editedRules(files: MihomoFiles(root: folder.appendingPathComponent("edit-rules")))
         try await connections()
         try usage()
         try await refreshUsage(MihomoFiles(root: folder.appendingPathComponent("usage", isDirectory: true)))
@@ -119,6 +120,38 @@ import Darwin
             ] as [String: Any]
         }
         return try ProxyProfile(imported: JSONSerialization.data(withJSONObject: value), name: name)
+    }
+
+    private static func editedRules(files: MihomoFiles) throws {
+        let repeated = "DOMAIN,same.test,Routes", domain = "DOMAIN,news.test,REJECT"
+        let extra = "DOMAIN,local.test,Routes", first = "DOMAIN,first.test,DIRECT"
+        var item = try profile("Rules", changes: ["rules": [repeated, domain, repeated, "MATCH,DIRECT"]])
+        item.keepRules = false
+        try item.editRules(.add(extra, priority: false))
+        try item.editRules(.add(first, priority: true))
+        try item.editRules(.remove(4))
+        try item.editRules(.remove(3))
+        try expect(item.effectiveRules == [first, extra, repeated, "MATCH,DIRECT"],
+                   "Remove just the chosen occurrence, preserving priority and local rules")
+        try files.prepare()
+        try files.save(ProxyLibrary(profiles: [item], currentID: item.id))
+        var loaded = try files.load().current!
+        let fresh = try profile("Fresh", changes: ["rules": ["DOMAIN,other.test,DIRECT", repeated, repeated, domain, "MATCH,DIRECT"]])
+        try loaded.refresh(from: fresh)
+        let rendered = try loaded.render(port: 17897, socket: "/tmp/rules-check.sock")
+        let object = try JSONSerialization.jsonObject(with: rendered) as? [String: Any]
+        try expect(object?["rules"] as? [String] == [first, extra, "DOMAIN,other.test,DIRECT", repeated, "MATCH,DIRECT"],
+                   "Refresh must apply exact exclusions to the rendered core configuration")
+        for rule in loaded.removedRules ?? [] { try loaded.editRules(.restore(rule)) }
+        try loaded.editRules(.remove(1))
+        try loaded.editRules(.remove(0))
+        try expect(loaded.effectiveRules == fresh.rules && loaded.removedRules == nil,
+                   "Restoring and removing custom entries must recover original subscription order")
+        var single = try profile("Only")
+        do {
+            try single.editRules(.remove(0))
+            try expect(false, "Removing the last effective rule must fail")
+        } catch ProxyFailure.invalid {}
     }
 
     private static func ruleSearch() async throws {

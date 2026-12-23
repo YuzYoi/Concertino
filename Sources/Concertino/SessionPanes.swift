@@ -1,61 +1,52 @@
 import SwiftUI
 
-/// The hairline has already been deducted from the available width.
-struct SessionPaneLayout {
-    let available: CGFloat
-    let automatic: CGFloat
+/// A single divider separates the folder tree from every detail page.
+/// Temporary constraints in a small window never replace the saved width.
+struct SidebarSizing {
+    let window: CGFloat
     let pixel: CGFloat
 
-    func listWidth(_ preferred: CGFloat?) -> CGFloat {
-        let width = preferred.flatMap { $0.isFinite ? $0 : nil } ?? automatic
-        let maximum = ((available - DesignTokens.minimumConversationWidth) / pixel).rounded(.down) * pixel
-        return min(maximum, max(DesignTokens.minimumSessionListWidth, (width / pixel).rounded() * pixel))
+    func width(_ preferred: CGFloat?) -> CGFloat {
+        let minimum = DesignTokens.railExpandedWidth
+        let maximum = min(340, ((window - DesignTokens.minimumConversationWidth - pixel) / pixel).rounded(.down) * pixel)
+        guard let preferred, preferred.isFinite else { return minimum }
+        return max(minimum, min(maximum, (preferred / pixel).rounded() * pixel))
     }
 }
 
-struct ResizableSessionPanes<List: View, Conversation: View>: View {
+struct SidebarDivider: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.colorSchemeContrast) private var contrast
-    let layout: SessionPaneLayout
+    let sizing: SidebarSizing
+    let width: CGFloat
     @Binding var preferred: CGFloat?
-    @ViewBuilder let list: () -> List
-    @ViewBuilder let conversation: () -> Conversation
-    @ViewState private var dragging: CGFloat?
+    @Binding var dragging: CGFloat?
     @ViewState private var hovered = false
 
     var body: some View {
-        let width = layout.listWidth(dragging ?? preferred)
-        HStack(spacing: 0) {
-            list().frame(width: width)
-            Hairline(axis: .vertical)
-                .overlay {
-                    if hovered || dragging != nil {
-                        Rectangle().fill(Color.primary.opacity(contrast == .increased ? 0.24 : 0.10))
-                            .frame(width: 1).allowsHitTesting(false)
-                    }
-                    SessionDivider(width: width) { value in
-                        let next = layout.listWidth(value)
-                        if dragging != next { dragging = next }
-                    } finish: { value in
-                        // Save only the requested width. A small window can
-                        // temporarily clamp it without changing the preference.
-                        preferred = value.map { layout.listWidth($0) }
-                        dragging = nil
-                    }
-                    .frame(width: 10)
-                    .onHover { hovered = $0 }
-                    .help(lang.text("Drag to resize. Double-click to reset."))
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(lang.text("Session list width"))
-                    .accessibilityValue(lang.number(Int(width.rounded())))
-                    .accessibilityAdjustableAction { direction in
-                        preferred = layout.listWidth(width + (direction == .increment ? 16 : -16))
-                    }
-                    .accessibilityAction(named: Text(lang.text("Reset width"))) { preferred = nil }
-                }
-                .zIndex(1)
-            conversation().frame(width: layout.available - width)
+        SessionDivider(width: width) { value in
+            let next = sizing.width(value)
+            if dragging != next { dragging = next }
+        } finish: { value in
+            preferred = value.map(sizing.width)
+            dragging = nil
         }
+        .frame(width: 10)
+        .overlay {
+            if hovered || dragging != nil {
+                Rectangle().fill(Color.primary.opacity(contrast == .increased ? 0.24 : 0.10))
+                    .frame(width: 1).allowsHitTesting(false)
+            }
+        }
+        .onHover { hovered = $0 }
+        .help(lang.text("Drag to resize. Double-click to reset."))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(lang.text("Sidebar width"))
+        .accessibilityValue(lang.number(Int(width.rounded())))
+        .accessibilityAdjustableAction { direction in
+            preferred = sizing.width(width + (direction == .increment ? 16 : -16))
+        }
+        .accessibilityAction(named: Text(lang.text("Reset width"))) { preferred = nil }
     }
 }
 

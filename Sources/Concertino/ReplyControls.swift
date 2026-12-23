@@ -383,8 +383,8 @@ struct ReplySettingsPanel: View {
     }
 }
 
-private extension AppLanguage {
-    func replyMode(_ mode: ReplyOptions.Mode) -> String {
+extension AppLanguage {
+    fileprivate func replyMode(_ mode: ReplyOptions.Mode) -> String {
         text(mode == .plan ? "Plan" : "Default")
     }
 

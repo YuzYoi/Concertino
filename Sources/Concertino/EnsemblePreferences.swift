@@ -31,11 +31,13 @@ struct EnsemblePreferences: View {
     @Environment(\.appLanguage) private var lang
     @ObservedObject var coordinator: EnsembleStore
     let budgets: EnsembleStore.Budgets
+    let project: EnsembleProject?
+    @ViewState private var showingModels = false
     let width: CGFloat
     @ViewState private var showEstimates = false
 
     private var rules: EnsembleRules { coordinator.rules }
-    private var assignments: [EnsembleRole: Agent] { rules.assignments(budgets) }
+    private var assignments: [EnsembleRole: Agent] { rules.assignments(budgets, designer: coordinator.chosenDesigner) }
     private var paired: Bool { width >= (lang == .english ? 673 : 622) }
 
     var body: some View {
@@ -51,12 +53,11 @@ struct EnsemblePreferences: View {
                         .frame(width: lang == .english ? 202 : 184)
                         .disabled(coordinator.phase.locked)
                 }
-                if rules.useCapacity {
-                    HStack(spacing: 12) {
-                        ForEach(Agent.allCases, id: \.self) { agent in budget(agent) }
-                    }
-                    .popover(isPresented: $showEstimates) { explanation }
+                let accounts = width >= 515 ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 2))
+                accounts {
+                    ForEach(Agent.allCases, id: \.self) { agent in budget(agent) }
                 }
+                .popover(isPresented: $showEstimates) { explanation }
                 Divider()
                 let columns = paired
                     ? AnyLayout(HStackLayout(alignment: .top, spacing: 14))
@@ -80,12 +81,23 @@ struct EnsemblePreferences: View {
         }
     }
 
+    private func estimateLabel(_ value: EnsembleBudget) -> String {
+        if let tokens = value.tokens {
+            return tokens == 0 ? lang.text("Quota exhausted") : lang.text("About %@", lang.tokens(tokens, compact: true))
+        }
+        guard value.percent != nil else { return lang.text("Waiting for a quota update") }
+        if let minutes = value.minutesToEstimate {
+            return lang.text("Estimate in about %@ min", lang.number(minutes))
+        }
+        if value.stillNeeded == 0 { return lang.text("Checking the next usage change") }
+        if value.stillNeeded == 1 { return lang.text("1 more reading to estimate") }
+        return lang.text("%@ more readings to estimate", lang.number(value.stillNeeded))
+    }
+
     private func budget(_ agent: Agent) -> some View {
         let value = budgets[agent] ?? .init()
-        let label = value.tokens.map {
-            $0 == 0 ? lang.text("Quota exhausted") : lang.text("About %@", lang.tokens($0, compact: true))
-        } ?? lang.text(value.percent == nil ? "No current reading" : "Not enough samples")
-        let percent = value.percent.map(lang.percent) ?? "–"
+        let label = estimateLabel(value)
+        let percent = value.percent.map(lang.quotaPercent) ?? "–"
         return Button { showEstimates = true } label: {
             HStack(spacing: 9) {
                 ZStack {
@@ -101,7 +113,13 @@ struct EnsemblePreferences: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 4) {
                         AgentIcon(agent: agent, size: .inline)
-                        Text(verbatim: agent.name)
+                        Text(verbatim: agent.name).fixedSize()
+                        if agent == .antigravity && rules.usesClaude {
+                            Text(verbatim: "Claude").font(.caption).foregroundStyle(.secondary)
+                        }
+                        if let minutes = value.windowMinutes {
+                            Text(lang.quotaWindow(minutes)).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     ViewThatFits(in: .horizontal) {
                         Text(label).fixedSize()
@@ -128,7 +146,8 @@ struct EnsemblePreferences: View {
         VStack(alignment: .leading, spacing: 9) {
             Text(lang.text("How capacity is estimated")).font(AppTypography.sectionTitle)
             Text(lang.text("Concertino estimates tokens per percentage point from recent local usage. The tightest limit applies."))
-            Text(lang.text("With too few samples, roles decide. If a client runs out, the other can take over unsent steps."))
+            Text(lang.text("Each reading needs a drop of at least 2 percentage points and matching local token usage. Three consistent readings within 7 days give the first estimate."))
+            Text(lang.text("Times assume your recent pace continues. Until both estimates are ready, roles decide. If quota runs out, the other client can take over unsent steps."))
             Text(lang.text("Worker and QC favor more capacity. Designer and Planner use the selected reasoning effort."))
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -175,31 +194,25 @@ struct EnsemblePreferences: View {
         .lineLimit(1).frame(height: 33)
     }
 
-    private func level(_ value: EnsembleRules.Effort) -> String {
-        switch value {
-        case .inherited: lang.text("Client default")
-        case .high: lang.text("High")
-        case .maximum: lang.text("Max")
-        }
-    }
-
     private var effort: some View {
-        let label = lang.text("Design and planning")
-        return HStack(spacing: 6) {
-            EnsembleGlyph(role: nil)
-            Text(label)
-            if lang != .english { Text(lang.text("Reasoning effort")).font(.callout).foregroundStyle(.secondary) }
-            Spacer(minLength: 0)
-            Menu {
-                Picker(label, selection: $coordinator.rules.effort) {
-                    ForEach(EnsembleRules.Effort.allCases, id: \.self) { item in Text(level(item)).tag(item) }
-                }.labelsHidden().pickerStyle(.inline)
-            } label: {
-                EnsembleMenuLabel(title: level(rules.effort))
+        let label = lang.text("Models & effort")
+        let level = rules.defaultEffort(for: .codex)
+        let value = rules.models != nil || level != rules.defaultEffort(for: .antigravity)
+            ? lang.text("Custom")
+            : lang.text(level == .inherited ? "Client default" : level == .high ? "High" : "Max")
+        return Button { showingModels.toggle() } label: {
+            HStack(spacing: 6) {
+                EnsembleGlyph(role: nil)
+                Text(label)
+                Spacer(minLength: 0)
+                EnsembleMenuLabel(title: value).padding(.horizontal, 4)
             }
-            .ensembleMenu(lang.text("Reasoning effort"), value: level(rules.effort))
-            .help(lang.text("Existing Antigravity conversations keep their desktop model and effort."))
+            .lineLimit(1).frame(height: 33).contentShape(Rectangle())
         }
-        .lineLimit(1).frame(height: 33)
+        .buttonStyle(DetailRowStyle())
+        .popover(isPresented: $showingModels, arrowEdge: .bottom) {
+            EnsembleModels(coordinator: coordinator, project: project)
+        }
+        .onChange(of: project?.path) { showingModels = false }
     }
 }

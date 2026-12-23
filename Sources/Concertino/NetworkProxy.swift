@@ -781,14 +781,27 @@ import ConcertinoCore
     }
 
     @discardableResult
-    func change(mode: ProxyMode? = nil, overrides: [String]? = nil, profileID: UUID) -> Task<Void, Never>? {
+    func change(mode: ProxyMode, profileID: UUID) -> Task<Void, Never>? {
         perform {
             var next = self.library
             guard var current = next.current, current.id == profileID else { throw ProxyFailure.changed }
-            if let mode { current.mode = mode }
-            if let overrides { current.overrides = overrides }
+            current.mode = mode
             next.update(current)
             try await self.commit(next, validate: current, interactive: true)
+        }
+    }
+
+    /// Reject stale selections when the subscription has refreshed under an open sheet.
+    @discardableResult
+    func editRules(_ edit: ProxyProfile.RuleEdit, in snapshot: ProxyProfile) -> Task<Void, Never>? {
+        perform {
+            var next = self.library
+            guard var profile = next.current, profile.id == snapshot.id,
+                  profile.ruleList == snapshot.ruleList, profile.removedRules == snapshot.removedRules
+            else { throw ProxyFailure.changed }
+            try profile.editRules(edit)
+            next.update(profile)
+            try await self.commit(next, validate: profile, interactive: true)
         }
     }
 

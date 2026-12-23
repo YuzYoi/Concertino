@@ -649,7 +649,7 @@ struct MenuQuotaCard: View {
             }
             .frame(height: 5)
             Text(verbatim: row.percentage)
-                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .font(.system(size: 12, weight: .regular))
                 .foregroundStyle(row.lastKnown ? Color.secondary : low ? .red : .primary)
                 .frame(width: 44, alignment: .trailing)
             Image(systemName: "clock").font(.system(size: 10)).foregroundStyle(.secondary)

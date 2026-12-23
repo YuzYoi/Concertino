@@ -108,6 +108,7 @@ enum AntigravitySource {
             let resources: [Resource]?
         }
         let id: String
+        let name: String?
         struct Sidecar: Decodable { let sidecarId: String? }
         let sidecar: Sidecar?
         struct Grants: Decodable {
@@ -163,10 +164,15 @@ enum AntigravitySource {
 
     static func index(at root: URL, conversation: UUID? = nil, reusing previous: [String: MirrorChoice]?)
         -> (SourceIndex, [String: MirrorChoice]) {
-        let projectPaths = projectPaths(at: root)
+        let configs = folderProjects(at: root).filter { $0.automationCopyOwner == nil }
+        let projectPaths = Dictionary(configs.map { ($0.id, $0.folders) }, uniquingKeysWith: { first, _ in first })
         let cli = root.deletingLastPathComponent().appendingPathComponent("antigravity-cli")
         var index = SourceIndex()
         index.registered = Set(projectPaths.values.joined())
+        for project in configs {
+            guard let name = project.name, !name.isEmpty else { continue }
+            for path in project.folders { index.projectNames[path, default: []].insert(name) }
+        }
         var sessions: [String: Session] = [:]
         for directory in [root, cli] {
             let source = summaries(at: directory, conversation: conversation, projectPaths: projectPaths)

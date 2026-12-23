@@ -32,7 +32,10 @@ import AppKit
                   resets: end ?? reset, observed: t.addingTimeInterval(Double(step * 60)),
                   group: agent == .codex ? "" : "Gemini", source: agent.name)
         }
-        var calibration = EnsembleCalibration(), readings: [Agent: EnsembleBudget] = [:]
+        let suite = "EnsembleCalibration." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var calibration = EnsembleCalibration(defaults: defaults, now: now), readings: [Agent: EnsembleBudget] = [:]
         for agent in Agent.allCases {
             var library = Library(refreshed: now), profile = Profile()
             profile.available = true
@@ -49,10 +52,21 @@ import AppKit
                 let before = calibration.budget([q], for: agent, cached: false, at: now)
                 try expect(before.tokens == nil, "Wait for the index to cover the whole interval")
                 calibration.record([q, q], for: agent, in: library, at: now)
+                let progress = calibration.budget([q], for: agent, cached: false, at: now)
+                try expect(progress.stillNeeded == 3 - i && progress.windowMinutes == 300,
+                           "Show how many complete readings remain for this quota window")
+                try expect(progress.minutesToEstimate == ((1...2).contains(i) ? 3 - i : nil),
+                           "Only an active, measurable pace can supply an estimate time")
             }
             let latest = quota(agent, 3)
             var value = calibration.budget([latest], for: agent, cached: false, at: now)
             try expect(value.samples == 3, "Repeated reports must not create samples")
+            var reopened = EnsembleCalibration(defaults: defaults, now: now)
+            try expect(reopened.budget([latest], for: agent, cached: false, at: now).tokens == nil,
+                       "A saved local rate must never act as a current quota reading")
+            reopened.record([latest], for: agent, in: library, at: now)
+            try expect(reopened.budget([latest], for: agent, cached: false, at: now) == value,
+                       "Reopen calibration with a matching fresh reading and covered profile")
             let drift = quota(agent, 4, change: latest.usedPercent, end: reset.addingTimeInterval(2))
             let drifted = calibration.budget([drift], for: agent, cached: false, at: now)
             try expect(drifted.tokens == value.tokens && value.tokens != nil, "Ignore clock jitter in the same quota window")
@@ -76,6 +90,30 @@ import AppKit
         let partial = [quota(.codex, 3), quota(.codex, 3, minutes: 10_080)]
         try expect(calibration.budget(partial, for: .codex, cached: false, at: now).tokens == nil,
                    "An uncalibrated weekly window prevents a confident cross-provider comparison")
+        let encoded = defaults.data(forKey: EnsembleCalibration.historyKey)!
+        let payload = String(decoding: encoded, as: UTF8.self)
+        try expect(!payload.contains("Gemini") && !payload.contains("Codex") && !payload.contains("usedPercent"),
+                   "Calibration history stores rates without provider details or account percentages")
+        _ = EnsembleCalibration(defaults: defaults, now: now.addingTimeInterval(8 * 86_400))
+        try expect(defaults.data(forKey: EnsembleCalibration.historyKey) == nil,
+                   "Expired readings should be removed from disk when reopened")
+        var ag = Profile()
+        ag.available = true
+        for i in 1...3 {
+            let stamp = t.addingTimeInterval(Double(i * 60))
+            ag.events.append(UsageEvent(date: stamp, tokens: 9000, requestID: nil, model: "gemini-4"))
+            ag.events.append(UsageEvent(date: stamp, tokens: 2000, requestID: nil, model: "claude-opus"))
+        }
+        var snapshot = Library(refreshed: now)
+        snapshot.profiles[.antigravity] = ag
+        var claude = EnsembleCalibration()
+        let reports = (0...3).map { step in
+            Quota(minutes: 300, usedPercent: Double(step * 2), resets: reset,
+                  observed: t.addingTimeInterval(Double(step * 60)), group: "Claude", source: "Antigravity.app")
+        }
+        for q in reports { claude.record([q], for: .antigravity, in: snapshot, at: now) }
+        let remaining = claude.budget([reports.last!], for: .antigravity, cached: false, at: now)
+        try expect(remaining.tokens == 94_000, "A Claude model must not spend Gemini's token budget")
         var rules = EnsembleRules()
         var assigned = rules.assignments(readings)
         try expect(assigned[.worker] == .codex && assigned[.qc] == .codex &&
@@ -156,17 +194,35 @@ import AppKit
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = AppStore(defaults: defaults)
-        try expect(!store.ensembleEnabled, "Ensemble must be opt-in")
-        store.select(.ensemble)
-        try expect(store.route != .ensemble, "Do not show a disabled entry through navigation history")
-        store.ensembleEnabled = true
+        defaults.set(false, forKey: "ensemble.enabled")
+        store.select(.ensemble(path))
+        try expect(store.route == .ensemble(path) && store.ensemble.run == nil, "Opening Ensemble never dispatches a task")
         store.ensemble.rules[.composer] = .codex
         try expect(EnsembleStore(defaults: defaults).rules[.composer] == .codex, "Restore preferences")
-        store.ensembleEnabled = false
         let sessions = Agent.allCases.map(session)
         let project = EnsembleProject(Project(path: path, agents: Set(Agent.allCases), sessions: sessions))
         var rules = EnsembleRules()
         rules.effort = .inherited
+        let model = ReplyCatalog.Model(id: "example", title: "Example", efforts: ["high", "low"], requiredEffort: "high")
+        let catalog = ReplyCatalog(models: [model], modes: [], currentModel: nil, currentEffort: nil)
+        var models = EnsembleDelivery()
+        models.catalog = { _, _ in catalog }
+        store.ensemble.rules.select(.init(model, preferred: "low"), for: .codex)
+        let restored = EnsembleStore(defaults: defaults).rules
+        let pinned = try EnsembleRequest(project: project, designer: nil, rules: restored, budgets: [:],
+                                         goal: "Explicit choices", confirm: true)
+        store.ensemble.rules.select(nil, for: .codex)
+        for resume in [nil, project.reference(for: .codex)] {
+            let turn = try await pinned.turn(.designer, agent: .codex, prompt: "Check", resume: resume, via: models)
+            try expect(turn.options.model == "example" && turn.options.effort == "low",
+                       "The saved client model and effort reach both new and resumed turns")
+        }
+        try expect(pinned.models[.antigravity] == nil, "A handoff must use the destination client's own model")
+        models.catalog = { _, _ in ReplyCatalog(models: [], modes: [], currentModel: nil, currentEffort: nil) }
+        do {
+            _ = try await pinned.turn(.worker, agent: .codex, prompt: "Check", via: models)
+            try expect(false, "A removed model must stop before delivery")
+        } catch is EnsembleIssue {}
         let request = try EnsembleRequest(project: project, designer: nil, rules: rules, budgets: [:],
                                           goal: "Only for this run", confirm: true)
         let stub = Stub()
@@ -282,7 +338,6 @@ import AppKit
         let sessions = Agent.allCases.map(session)
         let indexed = Project(path: path, agents: Set(Agent.allCases), sessions: sessions)
         let store = AppStore(defaults: defaults)
-        store.ensembleEnabled = true
         var snapshot = Library()
         snapshot.sessions = sessions
         snapshot.projects = [indexed]
@@ -291,11 +346,9 @@ import AppKit
         snapshot.projects = [Project(path: path, agents: [.codex], sessions: [sessions[0]])]
         store.library = snapshot
         try expect(store.ensembleProject(at: path)?.ready == false, "Never keep eligibility from an older index")
-        store.select(.ensemble)
-        store.ensemble.draft = "Private draft"
-        store.ensembleEnabled = false
-        try expect(store.ensemble.draft.isEmpty && store.route == .overview && store.ensembleProject(at: path) == nil,
-                   "Disabling Ensemble clears its draft and session selection")
+        store.select(.ensemble(path))
+        try expect(store.ensemble.run == nil && store.ensemble.draft.isEmpty,
+                   "Opening Ensemble with no common directory must leave both clients idle")
         let project = EnsembleProject(indexed)
         var rules = EnsembleRules()
         rules.effort = .inherited

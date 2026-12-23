@@ -312,21 +312,17 @@ private struct ProfileEditor: View {
 struct ProxyRuleQuery: Equatable, Sendable {
     let filter: String
     private let profileID: UUID
-    private let priority: [String]
-    private let rules: [String]
+    private let list: ProxyRuleList
 
     init(_ profile: ProxyProfile, filter: String) {
         self.filter = filter
         profileID = profile.id
-        priority = profile.overrides
-        rules = profile.rules
+        list = profile.ruleList
     }
 
-    var count: Int { priority.count + rules.count }
-
-    subscript(index: Int) -> String {
-        index < priority.count ? priority[index] : rules[index - priority.count]
-    }
+    var count: Int { list.count }
+    var localCount: Int { list.localCount }
+    subscript(index: Int) -> String { list[index] }
 
     // An unfiltered page needs only its visible range, even with 100,000 rules.
     func filteredIndices() async -> [Int]? {
@@ -348,6 +344,9 @@ struct ProxyRulesView: View {
     let proxy: NetworkProxy
     @ViewState private var filter = ""
     @ViewState private var editing: ProxyProfile?
+    @ViewState private var adding: ProxyProfile?
+    @ViewState private var selected: Int?
+    @ViewState private var deleting: PendingRemoval?
     @ViewState private var count = 60
     @ViewState private var result: (query: ProxyRuleQuery, indices: [Int])?
     @FocusState private var focused: Bool
@@ -368,8 +367,7 @@ struct ProxyRulesView: View {
                             ProgressView().controlSize(.small)
                         }
                         Spacer(minLength: 4)
-                        Button(lang.text("Edit priority rules")) { editing = profile }
-                            .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).disabled(proxy.locked)
+                        ruleActions(profile, query: query)
                     }
                     LibrarySearchField(label: "Filter rules by domain, type or policy",
                                        prompt: "Filter rules by domain, type or policy", text: $filter, focused: $focused)
@@ -384,12 +382,25 @@ struct ProxyRulesView: View {
                                     .foregroundStyle(index < profile.overrides.count ? Color.accentColor : .secondary)
                                 if index < profile.overrides.count {
                                     Text(lang.text("Priority")).font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
+                                } else if index < query.localCount {
+                                    Text(lang.text("Local")).font(.caption.weight(.medium)).foregroundStyle(.secondary)
                                 }
                                 Text(verbatim: query[index]).textSelection(.enabled)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             .font(.system(.callout, design: .monospaced)).padding(.vertical, 7)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 4)
+                            .contentShape(Rectangle())
+                            .background(RoundedRectangle(cornerRadius: 7).fill(selected == index ? Surface.selection : .clear))
+                            .onTapGesture { selected = selected == index ? nil : index }
+                            .accessibilityAddTraits(selected == index ? .isSelected : [])
+                            .accessibilityAction { selected = index }
+                            .contextMenu {
+                                Button(lang.text("Remove rule"), role: .destructive) {
+                                    deleting = PendingRemoval(profile: profile, index: index)
+                                }.disabled(query.count < 2 || proxy.locked)
+                            }
                             .overlay(alignment: .bottom) { if index != visible.last { Hairline() } }
                         }
                     }
@@ -398,7 +409,7 @@ struct ProxyRulesView: View {
                     }
                 }
             }
-            .onChange(of: query) { _, _ in count = 60 }
+            .onChange(of: query) { _, _ in count = 60; selected = nil }
             .task(id: query) {
                 guard result?.query != query else { return }
                 result = nil
@@ -406,9 +417,58 @@ struct ProxyRulesView: View {
                 result = (query, indices)
             }
             .sheet(item: $editing) { RuleEditor(proxy: proxy, profile: $0) }
+            .sheet(item: $adding) { AddProxyRule(proxy: proxy, profile: $0) }
+            .confirmationDialog(lang.text("Remove rule"), isPresented: Binding(
+                get: { deleting != nil }, set: { if !$0 { deleting = nil } }
+            ), presenting: deleting) { item in
+                Button(lang.text("Remove rule"), role: .destructive) {
+                    proxy.editRules(.remove(item.index), in: item.profile)
+                }
+                Button(lang.text("Cancel"), role: .cancel) {}
+            } message: { item in
+                let list = item.profile.ruleList
+                let note = item.index < list.localCount ? "Remove this local rule?" :
+                    "Remove this rule locally? You can restore it after a subscription update."
+                Text(lang.text(note) + "\n" + list[item.index])
+            }
         } else if !proxy.damaged {
             SectionCard { Text(lang.text("Choose a profile first.")).foregroundStyle(.secondary) }
         }
+    }
+
+    private struct PendingRemoval {
+        let profile: ProxyProfile
+        let index: Int
+    }
+
+    private func ruleActions(_ profile: ProxyProfile, query: ProxyRuleQuery) -> some View {
+        HStack(spacing: 1) {
+            HeaderIconButton { adding = profile } label: { Image(systemName: "plus") }
+                .accessibilityLabel(lang.text("Add rule")).help(lang.text("Add rule"))
+            HeaderIconButton {
+                if let selected, (0..<query.count).contains(selected) {
+                    deleting = PendingRemoval(profile: profile, index: selected)
+                }
+            } label: { Image(systemName: "minus") }
+            .disabled(selected == nil || query.count < 2)
+            .accessibilityLabel(lang.text("Remove rule"))
+            .help(lang.text(selected == nil ? "Select a rule to remove it." : "Remove rule"))
+            Hairline(axis: .vertical).frame(height: 13).padding(.horizontal, 3)
+            HeaderIconMenu(style: DetailIconStyle()) {
+                Button(lang.text("Edit priority rules")) { editing = profile }
+                if let removed = profile.removedRules, !removed.isEmpty {
+                    Menu(lang.text("Restore rules")) {
+                        ForEach(removed, id: \.self) { item in
+                            Button(item.text) { proxy.editRules(.restore(item), in: profile) }
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 14, weight: .medium))
+            }
+            .accessibilityLabel(lang.text("More options")).help(lang.text("More options"))
+        }
+        .padding(.horizontal, 3).background(Surface.rule, in: Capsule()).disabled(proxy.locked)
     }
 
     private struct RuleEditor: View {
@@ -440,15 +500,111 @@ struct ProxyRulesView: View {
                     Button(lang.text("Save")) {
                         let rules = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
                             .filter { !$0.isEmpty }
-                        guard let work = proxy.change(overrides: rules, profileID: profile.id) else { return }
+                        guard let work = proxy.editRules(.priority(rules), in: profile) else { return }
                         Task {
                             await work.value
-                            failed = proxy.failure != nil
+                            failed = proxy.failure != nil || proxy.current?.overrides != rules
                             if !failed { dismiss() }
                         }
                     }.keyboardShortcut(.defaultAction)
                 }.disabled(proxy.locked)
             }.padding(22).frame(width: 510)
         }
+    }
+}
+
+private struct AddProxyRule: View {
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.dismiss) private var dismiss
+    let proxy: NetworkProxy
+    let profile: ProxyProfile
+    @ViewState private var type = "DOMAIN-SUFFIX"
+    @ViewState private var value = ""
+    @ViewState private var policy = "DIRECT"
+    @ViewState private var priority = false
+    @ViewState private var failed = false
+    @FocusState private var focused: Bool
+    private let options = ["DOMAIN-SUFFIX", "DOMAIN", "DOMAIN-KEYWORD", "IP-CIDR", "IP-CIDR6", "PROCESS-NAME", "PROCESS-PATH", "GEOIP", "GEOSITE"]
+
+    private var policies: [String] {
+        var seen = Set<String>()
+        return (["DIRECT", "REJECT"] + profile.groups.map(\.name) + profile.nodes)
+            .filter { !$0.contains(",") && seen.insert($0).inserted }
+    }
+
+    private var rule: String? {
+        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !text.contains(","), !text.contains(where: \.isNewline),
+              !(type.hasPrefix("DOMAIN") && (text.contains("://") || text.contains(where: \.isWhitespace))) else { return nil }
+        return [type, text, policy].joined(separator: ",")
+    }
+
+    private var hint: String {
+        switch type {
+        case "IP-CIDR": "192.0.2.0/24"
+        case "IP-CIDR6": "2001:db8::/32"
+        case "PROCESS-NAME": "Safari"
+        case "PROCESS-PATH": "/Applications/Safari.app/Contents/MacOS/Safari"
+        case "GEOIP": "JP"
+        case "GEOSITE": "github"
+        case "DOMAIN-KEYWORD": "example"
+        default: "example.org"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(lang.text("Add rule")).font(AppTypography.dialogTitle)
+            Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 10) {
+                GridRow {
+                    Text(lang.text("Rule type"))
+                    Picker("", selection: $type) {
+                        ForEach(options, id: \.self) { Text(verbatim: $0).tag($0) }
+                    }.labelsHidden().accessibilityLabel(lang.text("Rule type"))
+                }
+                GridRow {
+                    Text(lang.text("Match value"))
+                    TextField(hint, text: $value).textFieldStyle(.plain)
+                        .accessibilityLabel(lang.text("Match value")).focused($focused)
+                        .padding(.horizontal, 10).frame(height: 28)
+                        .background(Surface.rule, in: RoundedRectangle(cornerRadius: 7))
+                }
+                GridRow {
+                    Text(lang.text("Policy"))
+                    Picker("", selection: $policy) {
+                        ForEach(policies, id: \.self) { Text(verbatim: $0).tag($0) }
+                    }.labelsHidden().accessibilityLabel(lang.text("Policy")).lineLimit(1)
+                }
+                GridRow {
+                    Text(lang.text("Position"))
+                    Picker("", selection: $priority) {
+                        Text(lang.text("Before profile rules")).tag(false)
+                        Text(lang.text("Priority")).tag(true)
+                    }.labelsHidden().accessibilityLabel(lang.text("Position"))
+                }
+            }
+            Text(verbatim: rule ?? [type, hint, policy].joined(separator: ","))
+                .font(.system(.callout, design: .monospaced)).foregroundStyle(.secondary)
+                .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+            if failed {
+                Text(lang.text(proxy.failure?.message ?? "Check the profile, group names and rules."))
+                    .foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Spacer()
+                Button(lang.text("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(lang.text("Add rule")) {
+                    guard let rule, let work = proxy.editRules(.add(rule, priority: priority), in: profile) else { return }
+                    Task {
+                        await work.value
+                        failed = proxy.failure != nil || proxy.current?.ruleCount != profile.ruleCount + 1
+                        if !failed { dismiss() }
+                    }
+                }.keyboardShortcut(.defaultAction).disabled(rule == nil)
+            }
+        }
+        .disabled(proxy.locked)
+        .padding(22).frame(width: 458)
+        .onAppear { focused = true }
     }
 }

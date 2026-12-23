@@ -268,7 +268,7 @@ struct ProjectFolderOutline: Shape {
 
 /// The two sidebar layouts share optical sizes. In particular, the paired
 /// bubbles are much wider than a square symbol at the same SF font size.
-private struct RailGlyph: View {
+struct RailGlyph: View {
     let icon: AppIconSource
     var open = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -472,22 +472,16 @@ extension SidebarFooter {
 
 struct LibraryColumns {
     private let pixel: CGFloat
+    let expanded: CGFloat
     let railWidth: CGFloat
     let detailWidth: CGFloat
-    let chatWidth: CGFloat?
-
-    var sessionPanes: SessionPaneLayout? {
-        guard let chatWidth else { return nil }
-        let available = detailWidth - pixel
-        return SessionPaneLayout(available: available, automatic: available - chatWidth, pixel: pixel)
-    }
 
     // Change navigation content only after the other layout has faded away.
     // The mark stays outside both layouts, including when a toggle reverses.
-    private var labelThreshold: CGFloat { DesignTokens.railExpandedWidth * 0.8 }
+    private var labelThreshold: CGFloat { expanded * 0.8 }
     var showsLabels: Bool { railWidth >= labelThreshold }
     var navigationOpacity: Double {
-        let end = showsLabels ? DesignTokens.railExpandedWidth : DesignTokens.railCompactWidth
+        let end = showsLabels ? expanded : DesignTokens.railCompactWidth
         return (railWidth - labelThreshold) / (end - labelThreshold)
     }
 
@@ -504,17 +498,12 @@ struct LibraryColumns {
         return max(edge, toggleEnd + (back ? 8 : 12) - railWidth - pixel)
     }
 
-    init(windowWidth: CGFloat, rail: CGFloat, pixel: CGFloat) {
+    init(windowWidth: CGFloat, rail: CGFloat, pixel: CGFloat, expanded: CGFloat = DesignTokens.railExpandedWidth) {
+        self.expanded = expanded
         func aligned(_ width: CGFloat) -> CGFloat { (width / pixel).rounded() * pixel }
         self.pixel = pixel
-        railWidth = min(DesignTokens.railExpandedWidth, max(DesignTokens.railCompactWidth, aligned(rail)))
+        railWidth = min(expanded, max(DesignTokens.railCompactWidth, aligned(rail)))
         detailWidth = max(0, windowWidth - railWidth - pixel)
-
-        // Toggling the sidebar must not push/pop the active session. Use the
-        // same split threshold in both states but give the extra room to the reader.
-        let supportsSplit = windowWidth - DesignTokens.railExpandedWidth - pixel >= DesignTokens.splitDetailBreakpoint
-        let list = aligned(min(340, max(DesignTokens.masterListWidth, detailWidth * 0.27)))
-        chatWidth = supportsSplit ? detailWidth - list - pixel : nil
     }
 }
 
@@ -550,11 +539,12 @@ struct LibraryPanes<Sidebar: View, Header: View, Detail: View>: View {
 private struct LibrarySplit<Content: View>: View, Animatable {
     var animatableData: CGFloat
     let windowWidth: CGFloat
+    let expanded: CGFloat
     @ViewBuilder let content: (LibraryColumns) -> Content
     @Environment(\.pixelLength) private var pixel
 
     var body: some View {
-        content(LibraryColumns(windowWidth: windowWidth, rail: animatableData, pixel: pixel))
+        content(LibraryColumns(windowWidth: windowWidth, rail: animatableData, pixel: pixel, expanded: expanded))
             .animation(nil, value: animatableData)
     }
 }
@@ -594,6 +584,7 @@ struct LibraryView: View {
         sidebarChoice ?? (!compactWindow || searchFocus || !searching.isEmpty)
     }
     @ViewState private var showProjectsPopover = false
+    @ViewState private var showChatsPopover = false
     @ViewState private var refreshSpinStart = -TimeInterval.infinity
     private var layout: WorkspaceLayout { store.layout(hasServers: !vps.servers.isEmpty) }
     private var showActiveHandoff: Bool { layout.shows(.handoffs, on: .overview) && store.hasActiveAgentLoop }
@@ -604,7 +595,8 @@ struct LibraryView: View {
     @ViewState private var ipMeasurements = IPMeasurements()
     @ObservedObject var vps: VPSStore
     @FocusState private var searchFocus: Bool
-    private let railWidth = DesignTokens.railExpandedWidth
+    @Environment(\.pixelLength) private var railPixel
+    @ViewState private var draggingWidth: CGFloat?
     private let compactRailWidth = DesignTokens.railCompactWidth
     private let toggleWidth = DesignTokens.iconButtonSize
     private var headerHeight: CGFloat {
@@ -615,7 +607,14 @@ struct LibraryView: View {
     private var searchQuery: String { canSearch ? searching.trimmingCharacters(in: .whitespacesAndNewlines) : "" }
     private var projects: [Project] {
         let query = searchQuery
-        return store.library.projects.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.path.localizedCaseInsensitiveContains(query) }
+        return store.tree.projects.filter { project in
+            if query.isEmpty || store.tree.label(project.path).localizedCaseInsensitiveContains(query) { return true }
+            return (store.tree.sources[project.path] ?? []).contains { path in
+                path.localizedCaseInsensitiveContains(query) || Agent.allCases.contains { agent in
+                    store.library.originalNames[agent]?[path]?.contains(where: { $0.localizedCaseInsensitiveContains(query) }) == true
+                }
+            }
+        }
     }
     private func focusSearch() {
         setSidebar(true)
@@ -793,23 +792,13 @@ struct LibraryView: View {
                             }
                         }
                     }
-                    if !matchingProjects.isEmpty || showsChats { section("Projects") }
-                    ForEach(matchingProjects) { project in
-                        RailButton(icon: .symbol("folder"), selected: store.route == .project(project.path),
-                                   action: { store.select(.project(project.path)) }) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(project.name).lineLimit(1)
-                                if store.duplicateProjectNames.contains(project.name) {
-                                    Text(displayPath(project.path)).font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
-                                }
-                            }
-                        }.help(displayPath(project.path))
-                    }
-                    if showsChats {
-                        RailButton(icon: .symbol("bubble.left.and.bubble.right"), selected: store.route == .chats && store.trail.isEmpty,
-                                   action: { store.select(.chats) }) {
-                            Text(lang.text("Standalone"))
-                        }
+                    if !matchingProjects.isEmpty || showsChats {
+                        HStack {
+                            Text(lang.text("Projects")).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                            Spacer()
+                            TreeFilterMenu()
+                        }.padding(.leading, 10).padding(.trailing, 2).padding(.top, 9)
+                        ProjectTree(paths: matchingProjects.map(\.path) + (showsChats ? [""] : []))
                     }
                     if !search.rows.isEmpty {
                         section("Sessions")
@@ -835,23 +824,13 @@ struct LibraryView: View {
     }
 
     private func searchResultRow(_ session: Session) -> some View {
-        let title = session.displayTitle(in: lang)
-        let context = store.searchResultContext(for: session, in: lang)
-        let tooltip = "\(title)\n\(session.clientName) · \(context)\n\(lang.timestamp(session.updated))"
-        return RailButton(icon: .agent(session.agent), action: { store.openSearchResult(session) }) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: title).lineLimit(1)
-                Text(verbatim: context).font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(1).truncationMode(.middle)
-            }
-            .padding(.vertical, 4)
-        }
-        .help(tooltip)
+        TreeSessionRow(session: session, route: nil, selected: store.activeReaderID == session.id) {}
     }
 
     private var compactRail: some View {
         let projectSelected: Bool = {
             if case .project = store.route { return true }
+            if store.route?.ensemblePath != nil { return true }
             return false
         }()
         return VStack(spacing: 4) {
@@ -890,14 +869,17 @@ struct LibraryView: View {
                             showProjectsPopover.toggle()
                         }
                         .popover(isPresented: $showProjectsPopover, arrowEdge: .trailing) {
-                            projectsPopover
+                            projectsPopover(standalone: false)
                         }
                     }
                     if layout.shows(.chats, on: .sidebar) {
                         RailIconButton(icon: .symbol("bubble.left.and.bubble.right"),
                                        label: lang.text("Standalone"),
                                        selected: store.route == .chats && store.trail.isEmpty) {
-                            store.select(.chats)
+                            showChatsPopover.toggle()
+                        }
+                        .popover(isPresented: $showChatsPopover, arrowEdge: .trailing) {
+                            projectsPopover(standalone: true)
                         }
                     }
                 }
@@ -909,37 +891,32 @@ struct LibraryView: View {
         .frame(width: compactRailWidth)
     }
 
-    private var projectsPopover: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(lang.text("Projects")).font(AppTypography.sectionTitle).padding(.horizontal, 8).padding(.top, 4)
-            if store.library.projects.isEmpty {
-                Text(lang.text("No projects yet"))
-                    .font(.callout).foregroundStyle(.secondary)
-                    .padding(.horizontal, 8).padding(.vertical, 6)
+    private func projectsPopover(standalone: Bool) -> some View {
+        let paths = standalone ? [""] : store.tree.projects.map(\.path)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(lang.text(standalone ? "Standalone" : "Projects")).font(AppTypography.sectionTitle)
+                Spacer()
+                TreeFilterMenu()
+            }.padding(.horizontal, 8).padding(.top, 4)
+            if paths.isEmpty {
+                Text(lang.text("No projects yet")).font(.callout).foregroundStyle(.secondary).padding(8)
             } else {
                 DetailScrollView {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(store.library.projects) { project in
-                            RailButton(icon: .symbol("folder"),
-                                       selected: store.route == .project(project.path)) {
-                                showProjectsPopover = false
-                                store.select(.project(project.path))
-                            } content: {
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(project.name).lineLimit(1)
-                                    Text(displayPath(project.path))
-                                        .font(.caption2).foregroundStyle(.secondary)
-                                        .lineLimit(1).truncationMode(.head)
-                                }
-                            }
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ProjectTree(paths: paths) {
+                            showProjectsPopover = false
+                            showChatsPopover = false
                         }
                     }
-                }
-                .frame(maxHeight: 320)
+                }.frame(height: 310)
             }
         }
-        .padding(10)
-        .frame(width: 260)
+        .padding(10).frame(width: 268)
+        .onAppear {
+            if standalone { store.revealFolder("") }
+            else if let path = store.route?.folderPath, !path.isEmpty { store.revealFolder(path) }
+        }
     }
 
     private func section(_ title: String) -> some View {
@@ -971,11 +948,13 @@ struct LibraryView: View {
                     .padding(.horizontal, 6)
                     .accessibilityHidden(true)
             }
-            Text(lang.text(crumb)).font(.body).foregroundStyle(.secondary)
-            Spacer()
-            if store.ensembleEnabled && page != .root(.ensemble) {
-                EnsembleShortcut(coordinator: store.ensemble)
+            if let folder = store.route?.folderPath ?? store.route?.ensemblePath, !folder.isEmpty,
+               let path = store.tree.group[folder] {
+                ProjectTitleMenu(path: path)
+            } else {
+                Text(lang.text(crumb)).font(.body).foregroundStyle(.secondary)
             }
+            Spacer()
             if page == .root(.network), store.networkTab != .ip {
                 switch store.networkTab {
                 case .profiles: AddProfileMenu(proxy: vps.network)
@@ -1000,7 +979,7 @@ struct LibraryView: View {
             VStack(alignment: .leading, spacing: 0) {
                 sidebarBrand(sizes)
                 Group {
-                    if sizes.showsLabels { rail.frame(width: railWidth) } else { compactRail }
+                    if sizes.showsLabels { rail.frame(width: sizes.expanded) } else { compactRail }
                 }
                 .frame(width: sizes.railWidth, alignment: .leading)
                 .frame(maxHeight: .infinity, alignment: .topLeading)
@@ -1018,8 +997,20 @@ struct LibraryView: View {
 
     var body: some View {
         GeometryReader { window in
-            LibrarySplit(animatableData: sidebar ? railWidth : compactRailWidth, windowWidth: window.size.width) { sizes in
+            let sizing = SidebarSizing(window: window.size.width, pixel: railPixel)
+            let expanded = sizing.width(draggingWidth ?? store.sessionListWidth)
+            LibrarySplit(animatableData: sidebar ? expanded : compactRailWidth,
+                         windowWidth: window.size.width, expanded: expanded) { sizes in
                 columns(sizes)
+            }
+            .overlay(alignment: .leading) {
+                if sidebar {
+                    SidebarDivider(sizing: sizing, width: expanded,
+                                   preferred: $store.sessionListWidth, dragging: $draggingWidth)
+                        .padding(.top, headerHeight + railPixel)
+                        .offset(x: expanded - 5)
+                        .transition(.identity)
+                }
             }
             .onChange(of: window.size.width < DesignTokens.expandedWindowWidth, initial: true) { _, compact in
                 compactWindow = compact
@@ -1056,7 +1047,7 @@ struct LibraryView: View {
         }
         .ignoresSafeArea(.container, edges: .top)
         .onChange(of: store.libraryVisible) { _, visible in
-            if !visible { showProjectsPopover = false }
+            if !visible { showProjectsPopover = false; showChatsPopover = false }
         }
         .onChange(of: store.productPage) { previous, current in
             if current != nil {
@@ -1074,6 +1065,10 @@ struct LibraryView: View {
             case .messages: searchMessages()
             case .link: enteredLink = ""; enteringLink = true
             }
+        }
+        .sheet(item: $store.libraryEditor) { editor in
+            LibraryEditorView(editor: editor).environmentObject(store).environment(\.appLanguage, lang)
+                .background(Surface.canvas)
         }
         .sheet(item: $store.messageSearch) { request in
             MessageSearchPanel(request).environmentObject(store).environment(\.appLanguage, lang)
@@ -1146,9 +1141,7 @@ struct LibraryView: View {
             }
         }
         .animation(reduceMotion ? nil : AppMotion.page, value: page)
-        .onChange(of: sizes.chatWidth != nil, initial: true) { _, isSplit in
-            store.syncSplitSelection(isSplit: isSplit)
-        }
+        .onAppear { store.syncSplitSelection(isSplit: true) }
     }
 
     @ViewBuilder private func detail(for layer: Page, sizes: LibraryColumns) -> some View {
@@ -1170,15 +1163,11 @@ struct LibraryView: View {
     @ViewBuilder private func rootPage(_ route: Route?, sizes: LibraryColumns) -> some View {
         let layoutWidth = sizes.detailWidth
         switch route {
-        case .ensemble:
-            if store.ensembleEnabled { EnsembleView(coordinator: store.ensemble, width: layoutWidth) }
-        case .chats: SessionListView(project: nil, panes: sizes.sessionPanes)
+        case .ensemble(let path):
+            EnsembleView(coordinator: store.ensemble, path: path, width: layoutWidth)
+        case .chats: LibraryReader(route: .chats).frame(width: sizes.detailWidth)
         case .project(let path):
-            if let project = store.projectsByPath[path] {
-                SessionListView(project: project, panes: sizes.sessionPanes)
-            } else {
-                ContentUnavailableView(lang.text("Select an agent or project"), systemImage: "sidebar.left")
-            }
+            LibraryReader(route: .project(path)).frame(width: sizes.detailWidth)
         case .network:
             let loading = store.networkTab == .ip ? ipMeasurements.checking :
                 store.networkTab.section == .proxy && vps.network.busy

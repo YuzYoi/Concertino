@@ -188,36 +188,25 @@ import SwiftUI
         }
         let wide = DesignTokens.railExpandedWidth, narrow = DesignTokens.railCompactWidth
         for pixel: CGFloat in [0.5, 1] {
-            let threshold = wide + pixel + DesignTokens.splitDetailBreakpoint
+            let threshold = 340 + pixel + DesignTokens.minimumConversationWidth
             for width in [DesignTokens.minimumWindowSize.width, threshold - pixel, threshold, 963, 1080, 1377, 1920] {
                 let open = LibraryColumns(windowWidth: width, rail: wide, pixel: pixel)
                 let closed = LibraryColumns(windowWidth: width, rail: narrow, pixel: pixel)
                 try expect(open.showsLabels && !closed.showsLabels &&
                            open.navigationOpacity == 1 && closed.navigationOpacity == 1,
                            "Both navigation layouts should finish fully visible")
-                try expect((open.chatWidth != nil) == (width >= threshold) &&
-                           closed.detailWidth == open.detailWidth + wide - narrow, "Split and page widths must match the usable window")
-                for columns in [open, closed] {
-                    guard let panes = columns.sessionPanes else {
-                        try expect(width < threshold, "Compact navigation must have no divider")
-                        continue
-                    }
-                    let automatic = panes.listWidth(nil)
-                    try expect(panes.available - automatic == columns.chatWidth && panes.listWidth(.nan) == automatic,
-                               "Resetting the divider should restore the automatic split")
-                    let minimum = panes.listWidth(-500), maximum = panes.listWidth(5000)
-                    try expect(minimum == DesignTokens.minimumSessionListWidth && maximum > minimum &&
-                               panes.available - maximum == DesignTokens.minimumConversationWidth,
-                               "The divider must stop at both limits with either sidebar layout")
-                    for desired: CGFloat in [0, 253.83, 291.12, 750, 3000] {
-                        let result = panes.listWidth(desired)
-                        try expect(result >= minimum && result <= maximum && result.truncatingRemainder(dividingBy: pixel) == 0,
-                                   "Dragging must stay pixel aligned across screen scales")
-                    }
-                }
-                if let chat = open.chatWidth, let expandedChat = closed.chatWidth {
-                    try expect(expandedChat - chat >= wide - narrow - (340 - DesignTokens.masterListWidth),
-                               "Closing the sidebar should widen the conversation, not inflate the session list")
+                try expect(closed.detailWidth == open.detailWidth + wide - narrow,
+                           "All available width should go to the reader")
+                let sizing = SidebarSizing(window: width, pixel: pixel)
+                try expect(sizing.width(.nan) == wide && sizing.width(-500) == wide &&
+                           sizing.width(5000) == min(340, width - pixel - DesignTokens.minimumConversationWidth),
+                           "The tree divider must stop at both limits")
+                for desired: CGFloat in [0, 253.83, 291.12, 750, 3000] {
+                    let result = sizing.width(desired)
+                    let columns = LibraryColumns(windowWidth: width, rail: result, pixel: pixel, expanded: result)
+                    try expect(result >= wide && result <= 340 && result.truncatingRemainder(dividingBy: pixel) == 0 &&
+                               columns.detailWidth >= DesignTokens.minimumConversationWidth && columns.navigationOpacity == 1,
+                               "Dragging must stay pixel aligned across screen scales")
                 }
                 // Include fractional widths, reversals and out-of-bounds inputs.
                 for rail in [wide + 1, wide - 0.2, 184.91, 166.23, 81.19, narrow - 0.3, 96.8, 208.12, wide] {
@@ -226,15 +215,8 @@ import SwiftUI
                                frame.railWidth.truncatingRemainder(dividingBy: pixel) == 0 &&
                                frame.railWidth + pixel + frame.detailWidth == width,
                                "The session list must meet the divider at a physical pixel on every frame")
-                    try expect((frame.chatWidth == nil) == (open.chatWidth == nil) &&
-                               frame.detailWidth == open.detailWidth + (wide - frame.railWidth),
-                               "A sidebar animation must not switch between a single session and a split view")
-                    if let panes = frame.sessionPanes {
-                        try expect((DesignTokens.masterListWidth...340).contains(panes.automatic) &&
-                                   panes.automatic.truncatingRemainder(dividingBy: pixel) == 0 &&
-                                   panes.listWidth(275) == 275,
-                                   "Keep the default list within bounds and respect the user's divider position")
-                    }
+                    try expect(frame.detailWidth == open.detailWidth + (wide - frame.railWidth),
+                               "A sidebar animation must use the entire reader width")
                     try expect((0...1).contains(frame.navigationOpacity), "Invalid sidebar fade during a reversal")
                 }
             }
@@ -251,7 +233,7 @@ import SwiftUI
         for language in AppLanguage.allCases {
             for compact in [false, true] {
                 let row = SessionRow(session: session, compact: compact).environment(\.appLanguage, language)
-                let base = compact ? DesignTokens.minimumSessionListWidth - 32 : 510
+                let base = compact ? DesignTokens.railExpandedWidth - 32 : 510
                 let closed = base + DesignTokens.railExpandedWidth - DesignTokens.railCompactWidth
                 let before = NSHostingView(rootView: row.frame(width: base)).fittingSize
                 let after = NSHostingView(rootView: row.frame(width: closed)).fittingSize
@@ -493,6 +475,7 @@ import SwiftUI
     }
 
     static func run() throws {
+        try ProjectOrganizationChecks.run()
         try checkQuitConfirmation()
         try checkInitialWindowSize()
         try checkColumns()
