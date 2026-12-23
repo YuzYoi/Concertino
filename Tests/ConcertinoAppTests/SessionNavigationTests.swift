@@ -136,6 +136,12 @@ import SwiftUI
     }
 
     private static func checkColumns() throws {
+        for selected in [false, true] {
+            let project = NSHostingView(rootView: RailIconButton(icon: .symbol("folder"), label: "Projects",
+                                                                selected: selected) {})
+            try expect(project.fittingSize == CGSize(width: 36, height: 32),
+                       "The square project highlight must keep the full rail hit target")
+        }
         let wide = DesignTokens.railExpandedWidth, narrow = DesignTokens.railCompactWidth
         for pixel: CGFloat in [0.5, 1] {
             let threshold = wide + pixel + DesignTokens.splitDetailBreakpoint

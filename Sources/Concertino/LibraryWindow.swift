@@ -212,7 +212,7 @@ struct LibrarySearchField: View {
     }
 }
 
-private struct RailIconButton: View {
+struct RailIconButton: View {
     let icon: AppIconSource
     let label: String
     var badgeColor: Color? = nil
@@ -240,6 +240,7 @@ private struct RailIconButton: View {
             .background {
                 RoundedRectangle(cornerRadius: DesignTokens.controlRadius, style: .continuous)
                     .fill(selected ? Surface.selection : hovered ? Color.primary.opacity(0.05) : .clear)
+                    .frame(width: 32, height: 32)
                     .animation(reduceMotion ? nil : AppMotion.hover, value: selected)
                     .animation(reduceMotion ? nil : AppMotion.hover, value: hovered)
             }
@@ -249,49 +250,6 @@ private struct RailIconButton: View {
         .onHover { hovered = $0 }
         .help(label)
         .accessibilityLabel(label)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-private struct CompactProjectBadge: View {
-    let project: Project
-    let selected: Bool
-    let action: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ViewState private var hovered = false
-
-    private var monogram: String {
-        let trimmed = project.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let first = trimmed.first else { return "P" }
-        return String(first).uppercased()
-    }
-
-    var body: some View {
-        Button(action: action) {
-            Text(verbatim: monogram)
-                .font(.system(size: 12, weight: .medium, design: .rounded))
-                .foregroundStyle(selected ? Color.primary : .secondary)
-                .frame(width: 26, height: 26)
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(selected ? Surface.selection : Color.primary.opacity(hovered ? 0.09 : 0.05))
-                )
-                .overlay {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(selected ? Color.primary.opacity(0.22) : Color.primary.opacity(0.08), lineWidth: 1)
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    Circle().fill(.green).frame(width: 6, height: 6)
-                        .offset(x: 1, y: 1)
-                }
-                .frame(width: 36, height: 32)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: selected)
-        .help("\(project.name)\n\(displayPath(project.path))")
-        .accessibilityLabel(project.name)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -756,8 +714,7 @@ struct LibraryView: View {
                     }
                     if !matchingProjects.isEmpty || showsChats { section("Projects") }
                     ForEach(matchingProjects) { project in
-                        let connected = store.isProjectConnected(project.path)
-                        RailButton(icon: .symbol("folder"), connected: connected, selected: store.route == .project(project.path),
+                        RailButton(icon: .symbol("folder"), selected: store.route == .project(project.path),
                                    action: { store.select(.project(project.path)) }) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(project.name).lineLimit(1)
@@ -766,7 +723,6 @@ struct LibraryView: View {
                                 }
                             }
                         }.help(displayPath(project.path))
-                            .accessibilityValue(connected ? lang.text("Connected") : "")
                     }
                     if showsChats {
                         RailButton(icon: .symbol("bubble.left.and.bubble.right"), selected: store.route == .chats && store.trail.isEmpty,
@@ -813,9 +769,6 @@ struct LibraryView: View {
     }
 
     private var compactRail: some View {
-        let connectedProjects = store.library.projects
-            .filter { store.isProjectConnected($0.path) }
-            .prefix(5)
         let projectSelected: Bool = {
             if case .project = store.route { return true }
             return false
@@ -852,16 +805,11 @@ struct LibraryView: View {
                     if layout.shows(.projects, on: .sidebar) {
                         RailIconButton(icon: .symbol("folder"),
                                        label: lang.text("All projects"),
-                                       selected: projectSelected && !connectedProjects.contains(where: { store.route == .project($0.path) })) {
+                                       selected: projectSelected || showProjectsPopover) {
                             showProjectsPopover.toggle()
                         }
                         .popover(isPresented: $showProjectsPopover, arrowEdge: .trailing) {
                             projectsPopover
-                        }
-                        ForEach(Array(connectedProjects)) { project in
-                            CompactProjectBadge(project: project, selected: store.route == .project(project.path)) {
-                                store.select(.project(project.path))
-                            }
                         }
                     }
                     if layout.shows(.chats, on: .sidebar) {
@@ -891,8 +839,7 @@ struct LibraryView: View {
                 DetailScrollView {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(store.library.projects) { project in
-                            let connected = store.isProjectConnected(project.path)
-                            RailButton(icon: .symbol("folder"), connected: connected,
+                            RailButton(icon: .symbol("folder"),
                                        selected: store.route == .project(project.path)) {
                                 showProjectsPopover = false
                                 store.select(.project(project.path))
