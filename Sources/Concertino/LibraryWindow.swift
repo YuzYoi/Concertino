@@ -214,6 +214,7 @@ struct LibrarySearchField: View {
 
 /// The tab and lower edge stay put as the front of the folder opens.
 struct ProjectFolderOutline: Shape {
+    static let stroke = StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round)
     var opening: CGFloat
     var animatableData: CGFloat {
         get { opening }
@@ -223,20 +224,27 @@ struct ProjectFolderOutline: Shape {
     func path(in rect: CGRect) -> Path {
         let t = min(1, max(0, opening))
         let inset = t * 1.8
-        let edge = 7 + t * 0.5
+        // Leave three points of clear space beneath the shoulder at sidebar size.
+        let edge = 8.25 + t * 0.25
         var path = Path()
-        path.move(to: CGPoint(x: 1.5, y: 13))
-        path.addLine(to: CGPoint(x: 1.5, y: 5))
-        path.addQuadCurve(to: CGPoint(x: 3.5, y: 3), control: CGPoint(x: 1.5, y: 3))
-        path.addLine(to: CGPoint(x: 6, y: 3))
-        path.addCurve(to: CGPoint(x: 9.5, y: 4.75), control1: CGPoint(x: 7.8, y: 3),
-                      control2: CGPoint(x: 7.7, y: 4.75))
-        path.addLine(to: CGPoint(x: 14.5 - inset, y: 4.75))
-        path.addQuadCurve(to: CGPoint(x: 16.5 - inset, y: edge), control: CGPoint(x: 16.5 - inset, y: 4.75))
-        path.move(to: CGPoint(x: 1.5, y: 13))
-        path.addQuadCurve(to: CGPoint(x: 3.5, y: 15), control: CGPoint(x: 1.5, y: 15))
-        path.addLine(to: CGPoint(x: 14.5 - inset, y: 15))
-        path.addQuadCurve(to: CGPoint(x: 16.5 - inset, y: 13.2), control: CGPoint(x: 16 - inset, y: 15))
+        let hinge = CGPoint(x: 1.5, y: 13.1)
+        path.move(to: hinge)
+        path.addLine(to: CGPoint(x: 1.5, y: 4.9))
+        path.addCurve(to: CGPoint(x: 3.9, y: 2.5), control1: CGPoint(x: 1.5, y: 3.35),
+                      control2: CGPoint(x: 2.35, y: 2.5))
+        path.addLine(to: CGPoint(x: 6.2, y: 2.5))
+        path.addCurve(to: CGPoint(x: 9.6, y: 4), control1: CGPoint(x: 7.95, y: 2.5),
+                      control2: CGPoint(x: 7.85, y: 4))
+        path.addLine(to: CGPoint(x: 14.1 - inset, y: 4))
+        path.addCurve(to: CGPoint(x: 16.5 - inset, y: 6.4), control1: CGPoint(x: 15.65 - inset, y: 4),
+                      control2: CGPoint(x: 16.5 - inset, y: 4.85))
+        path.addLine(to: CGPoint(x: 16.5 - inset, y: edge))
+        path.move(to: hinge)
+        path.addCurve(to: CGPoint(x: 3.9, y: 15.5), control1: CGPoint(x: 1.5, y: 14.65),
+                      control2: CGPoint(x: 2.35, y: 15.5))
+        path.addLine(to: CGPoint(x: 14.1 - inset, y: 15.5))
+        path.addCurve(to: CGPoint(x: 16.5 - inset, y: 13.1), control1: CGPoint(x: 15.65 - inset, y: 15.5),
+                      control2: CGPoint(x: 16.5 - inset - t * 0.45, y: 14.65))
         path.addLine(to: CGPoint(x: 16.5, y: edge + t * 1.5))
         path.addQuadCurve(to: CGPoint(x: 16.5 - t * 1.3, y: edge), control: CGPoint(x: 16.5, y: edge))
         path.addLine(to: CGPoint(x: 1.5 + inset + t * 1.4, y: edge))
@@ -267,7 +275,7 @@ private struct RailGlyph: View {
     var body: some View {
         if case .symbol("folder") = icon {
             ProjectFolderOutline(opening: open ? 1 : 0)
-                .stroke(style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))
+                .stroke(style: ProjectFolderOutline.stroke)
                 .frame(width: 18, height: 18)
                 .animation(reduceMotion ? nil : AppMotion.hover, value: open)
                 .accessibilityHidden(true)
