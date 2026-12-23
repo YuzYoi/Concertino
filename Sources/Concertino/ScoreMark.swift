@@ -31,6 +31,7 @@ struct ScoreMark {
     ]
     private let outlines: [CGPath]
     private let downward: [CGPath]
+    let trebleClef: CGPath?
 
     static func fontURL(in bundle: Bundle) -> URL? {
         bundle.url(forResource: "Bravura", withExtension: "otf", subdirectory: "Marks/Bravura")
@@ -79,6 +80,7 @@ struct ScoreMark {
         guard let up = notes(stemDown: false), let down = notes(stemDown: true) else { return nil }
         outlines = up
         downward = down
+        trebleClef = outline(0xe050, x: 0, y: 0)
     }
 
     func outline(for note: Note, stemDown: Bool = false) -> CGPath {

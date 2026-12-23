@@ -1081,6 +1081,8 @@ enum UsageChecks {
     }
 
     @MainActor static func activityColors() throws {
+        try expect(ScoreMark.shared.trebleClef?.boundingBoxOfPath.isEmpty == false,
+                   "The packaged Bravura font must supply the staff selector's treble clef")
         for language in AppLanguage.allCases {
             let appearance = SettingsModePicker(selection: .constant(AppAppearance.system),
                 modes: AppAppearance.allCases, label: language.text("Appearance"),

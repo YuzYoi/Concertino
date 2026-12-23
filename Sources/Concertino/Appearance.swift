@@ -248,24 +248,56 @@ enum SettingsPickerIcon: View {
         case .system(let name):
             Image(systemName: name).font(.system(size: 14))
         case .activity(.score):
-            let note = ScoreMark.shared.outline(for: .eighth)
-            let bounds = note.boundingBoxOfPath
-            let scale = 16 / bounds.height
-            Path(note).applying(CGAffineTransform(translationX: 8, y: 8)
-                .scaledBy(x: scale, y: scale)
-                .translatedBy(x: -bounds.midX, y: -bounds.midY))
-                .fill().frame(width: 16, height: 16)
+            StaffPickerIcon()
         case .activity(.grid):
             // Solid cells distinguish the heatmap from the outlined Overview icon.
             Path { path in
-                for y: CGFloat in [0, 8] {
-                    for x: CGFloat in [0, 8] {
+                for y: CGFloat in [0, 7] {
+                    for x: CGFloat in [0, 7] {
                         path.addRoundedRect(in: CGRect(x: x, y: y, width: 6, height: 6),
-                                            cornerSize: CGSize(width: 1.6, height: 1.6), style: .continuous)
+                                            cornerSize: CGSize(width: 1.3, height: 1.3), style: .continuous)
                     }
                 }
             }
-            .fill().frame(width: 14, height: 14)
+            .fill().frame(width: 13, height: 13)
+        }
+    }
+}
+
+private struct StaffPickerIcon: View {
+    private let spacing: CGFloat = 2.6
+    // End the five lines just outside the clef, including its open counters.
+    private static let gaps: [(CGFloat, CGFloat)] = [
+        (8.3, 13.55), (6.7, 13.15), (5.4, 14.25), (4.8, 14.95), (5.3, 13.95)
+    ]
+
+    var body: some View {
+        if let glyph = ScoreMark.shared.trebleClef, glyph.boundingBoxOfPath.height > 0 {
+            // Tilt the vector paths before rasterization at the original mark's angle.
+            let tilt = CGAffineTransform(translationX: 10, y: 10)
+                .rotated(by: -.pi / 15).translatedBy(x: -10, y: -10)
+            let bounds = glyph.boundingBoxOfPath
+            let scale = 7.024 * spacing / bounds.height
+            let placement = tilt.translatedBy(x: 10 - bounds.midX * scale, y: 10 + 0.94 * spacing)
+                .scaledBy(x: scale, y: scale)
+            ZStack {
+                Path { path in
+                    for (index, gap) in Self.gaps.enumerated() {
+                        let y = 10 + CGFloat(index - 2) * spacing
+                        path.move(to: CGPoint(x: 0.6, y: y))
+                        path.addLine(to: CGPoint(x: gap.0, y: y))
+                        path.move(to: CGPoint(x: gap.1, y: y))
+                        path.addLine(to: CGPoint(x: 19.4, y: y))
+                    }
+                }
+                .applying(tilt)
+                .stroke(style: StrokeStyle(lineWidth: 0.85, lineCap: .round))
+                .opacity(0.79)
+                Path(glyph).applying(placement).fill()
+            }
+            .frame(width: 20, height: 20)
+        } else {
+            Image(systemName: "music.note").font(.system(size: 14))
         }
     }
 }
