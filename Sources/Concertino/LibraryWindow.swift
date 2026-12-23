@@ -224,31 +224,30 @@ struct ProjectFolderOutline: Shape {
     func path(in rect: CGRect) -> Path {
         let t = min(1, max(0, opening))
         let inset = t * 1.8
-        // Leave three points of clear space beneath the shoulder at sidebar size.
-        let edge = 8.25 + t * 0.25
+        let edge = 8.75 - t * 1.25
+        let hinge = CGPoint(x: 1.5, y: 13)
         var path = Path()
-        let hinge = CGPoint(x: 1.5, y: 13.1)
         path.move(to: hinge)
-        path.addLine(to: CGPoint(x: 1.5, y: 4.9))
-        path.addCurve(to: CGPoint(x: 3.9, y: 2.5), control1: CGPoint(x: 1.5, y: 3.35),
-                      control2: CGPoint(x: 2.35, y: 2.5))
-        path.addLine(to: CGPoint(x: 6.2, y: 2.5))
-        path.addCurve(to: CGPoint(x: 9.6, y: 4), control1: CGPoint(x: 7.95, y: 2.5),
-                      control2: CGPoint(x: 7.85, y: 4))
-        path.addLine(to: CGPoint(x: 14.1 - inset, y: 4))
-        path.addCurve(to: CGPoint(x: 16.5 - inset, y: 6.4), control1: CGPoint(x: 15.65 - inset, y: 4),
-                      control2: CGPoint(x: 16.5 - inset, y: 4.85))
+        path.addLine(to: CGPoint(x: 1.5, y: 5))
+        path.addQuadCurve(to: CGPoint(x: 3.5, y: 3), control: CGPoint(x: 1.5, y: 3))
+        path.addLine(to: CGPoint(x: 6, y: 3))
+        path.addCurve(to: CGPoint(x: 9.5, y: 4.75), control1: CGPoint(x: 7.8, y: 3),
+                      control2: CGPoint(x: 7.7, y: 4.75))
+        path.addLine(to: CGPoint(x: 14.5 - inset, y: 4.75))
+        path.addQuadCurve(to: CGPoint(x: 16.5 - inset, y: 7), control: CGPoint(x: 16.5 - inset, y: 4.75))
         path.addLine(to: CGPoint(x: 16.5 - inset, y: edge))
         path.move(to: hinge)
-        path.addCurve(to: CGPoint(x: 3.9, y: 15.5), control1: CGPoint(x: 1.5, y: 14.65),
-                      control2: CGPoint(x: 2.35, y: 15.5))
-        path.addLine(to: CGPoint(x: 14.1 - inset, y: 15.5))
-        path.addCurve(to: CGPoint(x: 16.5 - inset, y: 13.1), control1: CGPoint(x: 15.65 - inset, y: 15.5),
-                      control2: CGPoint(x: 16.5 - inset - t * 0.45, y: 14.65))
+        path.addQuadCurve(to: CGPoint(x: 3.5, y: 15), control: CGPoint(x: 1.5, y: 15))
+        path.addLine(to: CGPoint(x: 14.5 - inset, y: 15))
+        path.addQuadCurve(to: CGPoint(x: 16.5 - inset, y: 13.2), control: CGPoint(x: 16.5 - 0.5 * t - inset, y: 15))
         path.addLine(to: CGPoint(x: 16.5, y: edge + t * 1.5))
         path.addQuadCurve(to: CGPoint(x: 16.5 - t * 1.3, y: edge), control: CGPoint(x: 16.5, y: edge))
-        path.addLine(to: CGPoint(x: 1.5 + inset + t * 1.4, y: edge))
-        path.addQuadCurve(to: CGPoint(x: 1.5 + inset, y: edge + t * 1.4), control: CGPoint(x: 1.5 + inset, y: edge))
+        // Keep the curve tangent to the sloping left edge at every opening angle.
+        let corner = CGPoint(x: hinge.x + 2.35 * t, y: edge)
+        let join = CGPoint(x: corner.x + (hinge.x - corner.x) * 0.24 * t,
+                           y: edge + (hinge.y - edge) * 0.24 * t)
+        path.addLine(to: CGPoint(x: corner.x + t * 1.35, y: edge))
+        path.addQuadCurve(to: join, control: corner)
         path.closeSubpath()
         let scale = min(rect.width, rect.height) / 18
         return path.applying(CGAffineTransform(translationX: rect.midX - 9 * scale, y: rect.midY - 9 * scale)

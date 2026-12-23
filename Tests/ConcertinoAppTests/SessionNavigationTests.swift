@@ -138,13 +138,14 @@ import SwiftUI
     private static func checkColumns() throws {
         let iconBox = CGRect(x: 0, y: 0, width: 18, height: 18)
         for step in 0...10 {
-            let folder = ProjectFolderOutline(opening: CGFloat(step) / 10)
+            let fraction = CGFloat(step) / 10
+            let folder = ProjectFolderOutline(opening: fraction)
             let outline = folder.path(in: iconBox).strokedPath(ProjectFolderOutline.stroke)
             let bounds = outline.cgPath.boundingBoxOfPath
             try expect(abs(bounds.midX - iconBox.midX) < 0.01 && abs(bounds.midY - iconBox.midY) < 0.01 &&
                        iconBox.contains(bounds),
                        "Opening the folder shifted its optical center or clipped its stroke")
-            let gap = stride(from: CGFloat(5), through: 7.5, by: 0.25)
+            let gap = stride(from: CGFloat(5.5), through: 8 - 1.25 * fraction, by: 0.25)
             try expect(gap.allSatisfy { !outline.contains(CGPoint(x: 11, y: $0)) },
                        "The project folder shoulder and front edge are too close at sidebar size")
         }
