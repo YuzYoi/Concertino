@@ -108,16 +108,17 @@ struct InsightsView: View {
 
     private func header(loading: Bool) -> some View {
         let tabs = store.insightTabs
-        return HStack {
-            DetailPageTitle(title: lang.text("Insights"), symbol: Self.symbol)
-            if loading, store.insightTab == .timeline { DetailLoadingIndicator() }
-            Spacer(minLength: 4)
+        return DetailPageHeader {
+            HStack(spacing: 8) {
+                DetailPageTitle(title: lang.text("Insights"), symbol: Self.symbol)
+                DetailLoadingIndicator(active: loading && store.insightTab == .timeline)
+            }
             if tabs.count > 1 {
                 DetailPageTabs(selection: $store.insightTab, modes: tabs, label: lang.text("Insights")) {
                     lang.text($0.rawValue)
                 }
             }
-        }.frame(height: DetailLayout.pageTitleHeight)
+        }
     }
 }
 

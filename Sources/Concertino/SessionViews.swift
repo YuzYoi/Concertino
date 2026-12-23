@@ -721,6 +721,8 @@ struct SessionDetail: View {
                 }
                 .buttonStyle(.plain).help(lang.text("Jump to latest")).accessibilityLabel(lang.text("Jump to latest"))
                 .padding(.trailing, 16).padding(.bottom, 8)
+                .frame(maxWidth: DesignTokens.maximumTranscriptWidth + 2 * DetailLayout.pageInset, alignment: .trailing)
+                .frame(maxWidth: .infinity)
             }
         }
     }
@@ -728,9 +730,9 @@ struct SessionDetail: View {
     var body: some View {
         VStack(spacing: 0) {
             heading
-                .frame(maxWidth: 840, alignment: .leading)
+                .frame(maxWidth: DesignTokens.maximumTranscriptWidth, alignment: .leading)
                 .padding(.horizontal, DetailLayout.pageInset).padding(.top, 15).padding(.bottom, 4)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity)
             // A loading indicator must not consume the initial scroll anchor.
             // A new reading marker must not destroy the scroll view and its
             // live WebKit content while the window is changing width.
@@ -740,9 +742,9 @@ struct SessionDetail: View {
                                 recorded: transcript.entry?.snapshot?.replySettings, project: projectPath,
                                 readable: transcript.entry != nil && transcript.readError == nil,
                                 followLatest: latest)
-                    .frame(maxWidth: 840).padding(.horizontal, DetailLayout.pageInset)
+                    .frame(maxWidth: DesignTokens.maximumTranscriptWidth).padding(.horizontal, DetailLayout.pageInset)
                     .padding(.top, 7).padding(.bottom, 14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity)
             }
         }
         .sheet(isPresented: $choosing) { PairPicker(session: session) }

@@ -15,12 +15,13 @@ struct TranscriptViewport<Content: View>: View {
 
     var body: some View {
         GeometryReader { frame in
-            let width = min(840, max(1, frame.size.width - 2 * DetailLayout.pageInset))
+            let inset = max(DetailLayout.pageInset, (frame.size.width - DesignTokens.maximumTranscriptWidth) / 2)
+            let width = min(DesignTokens.maximumTranscriptWidth, max(1, frame.size.width - 2 * DetailLayout.pageInset))
             DetailScrollView {
                 content()
                     .environment(\.transcriptLandmarks, position)
                     .frame(width: settledWidth ?? width, alignment: .leading)
-                    .padding(.horizontal, DetailLayout.pageInset).padding(.vertical, 14)
+                    .padding(.horizontal, inset).padding(.vertical, 14)
                     .frame(width: max(1, frame.size.width), alignment: .topLeading)
                     .frame(minHeight: frame.size.height, alignment: .topLeading)
                     .background {

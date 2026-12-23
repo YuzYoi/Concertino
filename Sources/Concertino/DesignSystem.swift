@@ -3,7 +3,9 @@ import ConcertinoCore
 
 enum DesignTokens {
     static let defaultWindowSize = NSSize(width: 963, height: 799)
-    static let minimumWindowSize = NSSize(width: 780, height: 560)
+    static let minimumWindowSize = NSSize(width: 640, height: 480)
+    // Keep an ordinary first launch roomy even when the user can tile much smaller.
+    static let expandedWindowWidth: CGFloat = 780
 
     // Only the first window uses this aspect ratio. AppKit owns subsequent
     // resizing and restores the user's saved frame without an aspect lock.
@@ -16,9 +18,10 @@ enum DesignTokens {
         let margin: CGFloat = 75
         let scale = min(available.width / (reference.width + 2 * margin),
                         available.height / (reference.height + 2 * margin))
-        let targetHeight = max(reference.height * scale, minimumWindowSize.width / aspect)
+        let firstWidth = min(expandedWindowWidth, available.width)
+        let targetHeight = max(reference.height * scale, firstWidth / aspect)
         let height = max(minimumWindowSize.height, min(available.height, targetHeight.rounded()))
-        let width = max(minimumWindowSize.width, min(available.width, (height * aspect).rounded()))
+        let width = max(minimumWindowSize.width, firstWidth, min(available.width, (height * aspect).rounded()))
         return NSSize(width: width, height: height)
     }
 
@@ -27,6 +30,7 @@ enum DesignTokens {
     static let masterListWidth: CGFloat = 290
     static let minimumSessionListWidth: CGFloat = 248
     static let minimumConversationWidth: CGFloat = 384
+    static let maximumTranscriptWidth: CGFloat = 840
     static let splitDetailBreakpoint: CGFloat = 680
     static let twoColumnBreakpoint: CGFloat = 700
     static let profileTwoColumnBreakpoint: CGFloat = 720

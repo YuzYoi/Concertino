@@ -463,7 +463,6 @@ struct LibraryColumns {
     private let pixel: CGFloat
     let railWidth: CGFloat
     let detailWidth: CGFloat
-    let readingWidth: CGFloat
     let chatWidth: CGFloat?
 
     var sessionPanes: SessionPaneLayout? {
@@ -500,11 +499,11 @@ struct LibraryColumns {
         railWidth = min(DesignTokens.railExpandedWidth, max(DesignTokens.railCompactWidth, aligned(rail)))
         detailWidth = max(0, windowWidth - railWidth - pixel)
 
-        // Keep the transcript and split navigation independent of sidebar animation.
-        // Only the middle list absorbs the space freed on the left.
-        readingWidth = max(0, windowWidth - DesignTokens.railExpandedWidth - pixel)
-        let list = aligned(min(340, max(DesignTokens.masterListWidth, readingWidth * 0.27)))
-        chatWidth = readingWidth >= DesignTokens.splitDetailBreakpoint ? readingWidth - list - pixel : nil
+        // Toggling the sidebar must not push/pop the active session. Use the
+        // same split threshold in both states but give the extra room to the reader.
+        let supportsSplit = windowWidth - DesignTokens.railExpandedWidth - pixel >= DesignTokens.splitDetailBreakpoint
+        let list = aligned(min(340, max(DesignTokens.masterListWidth, detailWidth * 0.27)))
+        chatWidth = supportsSplit ? detailWidth - list - pixel : nil
     }
 }
 
@@ -578,7 +577,11 @@ struct LibraryView: View {
     @ViewState private var searching = ""
     @ViewState private var enteringLink = false
     @ViewState private var enteredLink = ""
-    @ViewState private var sidebar = true
+    @ViewState private var sidebarChoice: Bool?
+    @ViewState private var compactWindow = false
+    private var sidebar: Bool {
+        sidebarChoice ?? (!compactWindow || searchFocus || !searching.isEmpty)
+    }
     @ViewState private var showProjectsPopover = false
     @ViewState private var refreshSpinStart = -TimeInterval.infinity
     private var layout: WorkspaceLayout { store.layout(hasServers: !vps.servers.isEmpty) }
@@ -619,7 +622,7 @@ struct LibraryView: View {
             showProjectsPopover = false
         }
         withAnimation(reduceMotion ? nil : AppMotion.sidebar) {
-            sidebar = visible
+            sidebarChoice = visible
         }
     }
     private var page: Page {
@@ -1004,6 +1007,10 @@ struct LibraryView: View {
             LibrarySplit(animatableData: sidebar ? railWidth : compactRailWidth, windowWidth: window.size.width) { sizes in
                 columns(sizes)
             }
+            .onChange(of: window.size.width < DesignTokens.expandedWindowWidth, initial: true) { _, compact in
+                compactWindow = compact
+                if !compact && sidebarChoice == nil { showProjectsPopover = false }
+            }
         }
         .disabled(store.productPage != nil)
         .allowsHitTesting(store.productPage == nil)
@@ -1139,7 +1146,7 @@ struct LibraryView: View {
             switch layer {
             case .session(let id, _):
                 if let session = store.sessionsByID[id] {
-                    SingleSessionPage(session: session).frame(width: sizes.readingWidth)
+                    SingleSessionPage(session: session).frame(width: sizes.detailWidth)
                 } else { rootPage(store.route, sizes: sizes) }
             case .root(let route): rootPage(route, sizes: sizes)
             }
@@ -1147,9 +1154,7 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private func rootPage(_ route: Route?, sizes: LibraryColumns) -> some View {
-        // Reconsider column counts when the window resizes, not on each
-        // animation frame. The cards still fill the entire moving pane.
-        let layoutWidth = sizes.readingWidth
+        let layoutWidth = sizes.detailWidth
         switch route {
         case .chats: SessionListView(project: nil, panes: sizes.sessionPanes)
         case .project(let path):

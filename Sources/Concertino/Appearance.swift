@@ -227,6 +227,37 @@ struct SettingsMenuLabel: View {
     }
 }
 
+/// Keep one live picker, including its keyboard focus, as it moves below
+/// the title. Its ideal width already accounts for the current translation.
+struct DetailPageHeader: Layout {
+    private let gap: CGFloat = 8
+    private let row = DetailLayout.pageTitleHeight
+
+    private func inlineWidth(_ views: Subviews) -> CGFloat {
+        views.reduce(CGFloat.zero) { $0 + $1.sizeThatFits(.unspecified).width }
+            + (views.count > 1 ? gap : 0)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let single = inlineWidth(subviews)
+        let width = proposal.width ?? single
+        let stacked = subviews.count > 1 && width < single
+        return CGSize(width: width, height: stacked ? 2 * row + gap : row)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let title = subviews.first else { return }
+        title.place(at: CGPoint(x: bounds.minX, y: bounds.minY + row / 2), anchor: .leading,
+                    proposal: ProposedViewSize(width: bounds.width, height: row))
+        guard subviews.count == 2 else { return }
+        let tabs = subviews[1]
+        let stacked = bounds.height > row
+        let width = stacked ? bounds.width : tabs.sizeThatFits(.unspecified).width
+        tabs.place(at: CGPoint(x: bounds.maxX, y: bounds.maxY - row / 2), anchor: .trailing,
+                   proposal: ProposedViewSize(width: width, height: row))
+    }
+}
+
 struct DetailPageTabs<Mode: Hashable>: View {
     @Environment(\.appLanguage) private var lang
     @Binding var selection: Mode
@@ -236,8 +267,9 @@ struct DetailPageTabs<Mode: Hashable>: View {
 
     var body: some View {
         let segment: CGFloat = lang == .english ? 105 : lang == .japanese ? 97 : 76
+        let width = segment * CGFloat(modes.count) + 6
         SettingsModePicker(selection: $selection, modes: modes, label: label, symbol: nil, title: title)
-            .frame(width: segment * CGFloat(modes.count) + 6)
+            .frame(idealWidth: width)
     }
 }
 

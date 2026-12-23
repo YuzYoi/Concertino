@@ -131,8 +131,39 @@ import SwiftUI
         try expect(large.width > reference.width && large.height > reference.height,
                    "The reference dimensions must not cap larger windows")
         let short = DesignTokens.initialWindowSize(in: NSSize(width: 1024, height: 600))
-        try expect(short.width == minimum.width && short.height == 600,
-                   "On short screens prioritize the minimum width and keep the bottom edge reachable")
+        try expect(short.width == DesignTokens.expandedWindowWidth && short.height == 600,
+                   "Use a roomy first window on short screens without hiding its bottom edge")
+        try expect(minimum == NSSize(width: 640, height: 480) &&
+                   DesignTokens.initialWindowSize(in: minimum) == minimum &&
+                   DesignTokens.initialWindowSize(in: NSSize(width: 704, height: 800)).width == 704,
+                   "A half-screen window should fit without forcing the normal launch width")
+        try checkPageHeader()
+    }
+
+    private static func checkPageHeader() throws {
+        let inset = DetailLayout.pageInset * 2
+        let minimum = DesignTokens.minimumWindowSize.width - DesignTokens.railExpandedWidth - 1 - inset
+        for language in AppLanguage.allCases {
+            for loading in [false, true] {
+                func header(_ width: CGFloat) -> CGFloat {
+                    let tabs: [InsightTab] = [.statistics, .timeline, .weekly]
+                    let sample = DetailPageHeader {
+                        HStack(spacing: 8) {
+                            DetailPageTitle(title: language.text("Insights"), symbol: InsightsView.symbol)
+                            DetailLoadingIndicator(active: loading)
+                        }
+                        DetailPageTabs(selection: .constant(.statistics), modes: tabs, label: language.text("Insights")) {
+                            language.text($0.rawValue)
+                        }
+                    }.frame(width: width).environment(\.appLanguage, language)
+                    return NSHostingView(rootView: sample).fittingSize.height
+                }
+                let compact = header(minimum)
+                try expect(header(700) == DetailLayout.pageTitleHeight &&
+                           (language != .english || compact >= 2 * DetailLayout.pageTitleHeight),
+                           "A long tab picker should wrap without clipping the title or reserving another row on wide screens")
+            }
+        }
     }
 
     private static func checkColumns() throws {
@@ -164,7 +195,7 @@ import SwiftUI
                 try expect(open.showsLabels && !closed.showsLabels &&
                            open.navigationOpacity == 1 && closed.navigationOpacity == 1,
                            "Both navigation layouts should finish fully visible")
-                try expect((open.chatWidth != nil) == (width >= threshold) && open.readingWidth == open.detailWidth &&
+                try expect((open.chatWidth != nil) == (width >= threshold) &&
                            closed.detailWidth == open.detailWidth + wide - narrow, "Split and page widths must match the usable window")
                 for columns in [open, closed] {
                     guard let panes = columns.sessionPanes else {
@@ -184,11 +215,9 @@ import SwiftUI
                                    "Dragging must stay pixel aligned across screen scales")
                     }
                 }
-                if let chat = open.chatWidth {
-                    let list = open.detailWidth - pixel - chat
-                    try expect((DesignTokens.masterListWidth...340).contains(list) &&
-                               list.truncatingRemainder(dividingBy: pixel) == 0 && closed.detailWidth - pixel - chat == list + wide - narrow,
-                               "Only the session list should absorb the change in sidebar width")
+                if let chat = open.chatWidth, let expandedChat = closed.chatWidth {
+                    try expect(expandedChat - chat >= wide - narrow - (340 - DesignTokens.masterListWidth),
+                               "Closing the sidebar should widen the conversation, not inflate the session list")
                 }
                 // Include fractional widths, reversals and out-of-bounds inputs.
                 for rail in [wide + 1, wide - 0.2, 184.91, 166.23, 81.19, narrow - 0.3, 96.8, 208.12, wide] {
@@ -197,9 +226,15 @@ import SwiftUI
                                frame.railWidth.truncatingRemainder(dividingBy: pixel) == 0 &&
                                frame.railWidth + pixel + frame.detailWidth == width,
                                "The session list must meet the divider at a physical pixel on every frame")
-                    try expect(frame.chatWidth == open.chatWidth && frame.readingWidth == open.readingWidth &&
+                    try expect((frame.chatWidth == nil) == (open.chatWidth == nil) &&
                                frame.detailWidth == open.detailWidth + (wide - frame.railWidth),
-                               "Keep transcript line lengths fixed while the dashboard tracks the divider")
+                               "A sidebar animation must not switch between a single session and a split view")
+                    if let panes = frame.sessionPanes {
+                        try expect((DesignTokens.masterListWidth...340).contains(panes.automatic) &&
+                                   panes.automatic.truncatingRemainder(dividingBy: pixel) == 0 &&
+                                   panes.listWidth(275) == 275,
+                                   "Keep the default list within bounds and respect the user's divider position")
+                    }
                     try expect((0...1).contains(frame.navigationOpacity), "Invalid sidebar fade during a reversal")
                 }
             }

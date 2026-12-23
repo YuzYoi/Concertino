@@ -36,24 +36,24 @@ struct NetworkPage<Content: View>: View {
         let tab = store.networkTab
         let selection = Binding<NetworkTab>(get: { store.networkTab.section }, set: { store.networkTab = $0 })
         VStack(spacing: 0) {
-            HStack {
-                if tab != tab.section {
-                    HeaderIconButton { store.networkTab = .proxy } label: { Image(systemName: "chevron.backward") }
-                        .help(lang.text("Back")).accessibilityLabel(lang.text("Back"))
-                    Text(lang.text(tab.rawValue)).font(AppTypography.pageTitle)
-                        .lineLimit(1).accessibilityAddTraits(.isHeader)
-                } else {
-                    DetailPageTitle(title: lang.text("Network"), symbol: NetworkTab.symbol)
+            DetailPageHeader {
+                HStack(spacing: 8) {
+                    if tab != tab.section {
+                        HeaderIconButton { store.networkTab = .proxy } label: { Image(systemName: "chevron.backward") }
+                            .help(lang.text("Back")).accessibilityLabel(lang.text("Back"))
+                        Text(lang.text(tab.rawValue)).font(AppTypography.pageTitle)
+                            .lineLimit(1).accessibilityAddTraits(.isHeader)
+                    } else {
+                        DetailPageTitle(title: lang.text("Network"), symbol: NetworkTab.symbol)
+                    }
+                    DetailLoadingIndicator(active: loading).accessibilityLabel(lang.text("Checking network"))
                 }
-                if loading { DetailLoadingIndicator().accessibilityLabel(lang.text("Checking network")) }
-                Spacer(minLength: 4)
                 if tab == tab.section {
                     DetailPageTabs(selection: selection, modes: NetworkTab.sections, label: lang.text("Network")) {
                         lang.text($0.rawValue)
                     }
                 }
             }
-            .frame(height: DetailLayout.pageTitleHeight)
             .frame(maxWidth: DesignTokens.contentMaxWidth)
             .padding(.horizontal, DetailLayout.pageInset)
             .padding(.top, DetailLayout.pageTopInset)
