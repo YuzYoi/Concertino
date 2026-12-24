@@ -15,13 +15,13 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="assets/concertino.png">
   <script src="appearance.js?v=020"></script>
-  <link rel="stylesheet" href="style.css?v=020">
+  <link rel="stylesheet" href="style.css?v=020.1">
   <link rel="stylesheet" href="desktop.css?v=020">
   <link rel="stylesheet" href="dialogs.css?v=020">
   <link rel="stylesheet" href="overview.css?v=020">
   <link rel="stylesheet" href="projects.css?v=020">
   <link rel="stylesheet" href="panels.css?v=020">
-  <script src="tour.js?v=020" defer></script>
+  <script src="tour.js?v=020.1" defer></script>
   <script src="releases.js?v=020" defer></script>
   <script src="activity.js?v=020" defer></script>
   <script src="project-samples.js?v=020" defer></script>
@@ -169,56 +169,116 @@
 
     <section id="features" class="wrap features" aria-label="Features" data-zh-label="功能" data-ja-label="機能">
       <article>
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/ensemble-dark.png">
-          <img loading="lazy" decoding="async" width="1376" height="860" src="assets/features/en/ensemble.png"
-            alt="The Designer follows four steps of a map update" data-zh-alt="Designer 跟进地图更新的四项任务" data-ja-alt="Designer が地図更新の 4 つの作業を確認する画面">
-        </picture>
+        <div class="feature-art">
+          <template>
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/ensemble-dark.png">
+              <img loading="lazy" decoding="async" width="1376" height="860" src="assets/features/en/ensemble.png"
+                alt="The Designer follows four steps of a map update" data-zh-alt="Designer 跟进地图更新的四项任务" data-ja-alt="Designer が地図更新の 4 つの作業を確認する画面">
+            </picture>
+          </template>
+          <noscript>
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/ensemble-dark.png">
+              <img loading="lazy" decoding="async" width="1376" height="860" src="assets/features/en/ensemble.png" alt="The Designer follows four steps of a map update">
+            </picture>
+          </noscript>
+        </div>
         <h2 data-zh="协奏" data-ja="アンサンブル">Ensemble</h2>
         <p data-zh="展开项目，或在 Codex 用 @concertino 选择技能。在 Antigravity 里用 /concertino。从会话发起时，当前会话就是 Designer。" data-ja="プロジェクトを開くか、Codex で @concertino からスキルを選択します。Antigravity では /concertino を使います。会話から始めると、その会話が Designer になります。">Open a project or choose the Concertino skill with @concertino in Codex. In Antigravity, use /concertino. Your conversation stays in charge of planning.</p>
       </article>
       <article>
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/session-dark.png">
-          <img loading="lazy" decoding="async" width="1408" height="880" src="assets/features/en/session.png"
-            alt="A Codex session about offline maps" data-zh-alt="在 Codex 会话里讨论离线地图" data-ja-alt="オフライン地図についての Codex セッション">
-        </picture>
+        <div class="feature-art">
+          <template>
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/session-dark.png">
+              <img loading="lazy" decoding="async" width="1408" height="880" src="assets/features/en/session.png"
+                alt="A Codex session about offline maps" data-zh-alt="在 Codex 会话里讨论离线地图" data-ja-alt="オフライン地図についての Codex セッション">
+            </picture>
+          </template>
+          <noscript>
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/session-dark.png">
+              <img loading="lazy" decoding="async" width="1408" height="880" src="assets/features/en/session.png" alt="A Codex session about offline maps">
+            </picture>
+          </noscript>
+        </div>
         <h2 data-zh="接着聊" data-ja="会話を続ける">Continue the conversation</h2>
         <p data-zh="从项目树打开会话，关联两端的相关工作，查看 Git 改动。直接回复就能继续原来的对话。" data-ja="プロジェクトからセッションを選び、両方の履歴を関連付けて Git の差分を確認できます。返信は元の会話に届きます。">Browse sessions in the project tree. Link related work across clients, inspect Git changes and reply in the original conversation.</p>
       </article>
       <article>
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/search-dark.png">
-          <img loading="lazy" decoding="async" width="800" height="500" src="assets/features/en/search.png"
-            alt="Search results for offline maps" data-zh-alt="聚焦搜索中与离线地图相关的消息" data-ja-alt="オフライン地図の検索結果">
-        </picture>
+        <div class="feature-art">
+          <template>
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/search-dark.png">
+              <img loading="lazy" decoding="async" width="800" height="500" src="assets/features/en/search.png"
+                alt="Search results for offline maps" data-zh-alt="聚焦搜索中与离线地图相关的消息" data-ja-alt="オフライン地図の検索結果">
+            </picture>
+          </template>
+          <noscript>
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/search-dark.png">
+              <img loading="lazy" decoding="async" width="800" height="500" src="assets/features/en/search.png" alt="Search results for offline maps">
+            </picture>
+          </noscript>
+        </div>
         <h2 data-zh="聚焦搜索" data-ja="会話を検索">Search conversations</h2>
         <p data-zh="用标题找项目，或在所有会话中搜索一句话、一个文件路径。点开结果，直接回到原文。" data-ja="タイトルでプロジェクトを探したり、言葉やファイルパスで会話を検索したりして、該当する発言を開けます。">Search across projects by title, a line of text or a file path. Open a match at the exact message in the conversation.</p>
       </article>
       <article>
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/usage-dark.png">
-          <img loading="lazy" decoding="async" width="688" height="430" src="assets/features/en/usage.png"
-            alt="Weekly Codex quota and seven days of token usage" data-zh-alt="Codex 的剩余额度和七天用量" data-ja-alt="Codex の利用枠と過去7日間の使用量">
-        </picture>
+        <div class="feature-art">
+          <template>
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/usage-dark.png">
+              <img loading="lazy" decoding="async" width="688" height="430" src="assets/features/en/usage.png"
+                alt="Weekly Codex quota and seven days of token usage" data-zh-alt="Codex 的剩余额度和七天用量" data-ja-alt="Codex の利用枠と過去7日間の使用量">
+            </picture>
+          </template>
+          <noscript>
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/usage-dark.png">
+              <img loading="lazy" decoding="async" width="688" height="430" src="assets/features/en/usage.png" alt="Weekly Codex quota and seven days of token usage">
+            </picture>
+          </noscript>
+        </div>
         <h2 data-zh="用量与额度" data-ja="使用量と利用枠">Usage and limits</h2>
         <p data-zh="从菜单栏查看剩余额度和重置时间。按项目或模型比较 token 用量与估算的 API 费用。" data-ja="メニューバーで残りの利用枠とリセット時刻を確認。プロジェクトやモデル別にトークン数や API 換算額を比較できます。">Check remaining limits and reset times in the menu bar. Compare token usage and estimated API costs by project or model.</p>
       </article>
       <article>
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/weekly-dark.png">
-          <img loading="lazy" decoding="async" width="1264" height="790" src="assets/features/en/weekly.png"
-            alt="Weekly results grouped by project" data-zh-alt="按项目归纳的本周成果" data-ja-alt="プロジェクトごとの今週の成果">
-        </picture>
+        <div class="feature-art">
+          <template>
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/weekly-dark.png">
+              <img loading="lazy" decoding="async" width="1264" height="790" src="assets/features/en/weekly.png"
+                alt="Weekly results grouped by project" data-zh-alt="按项目归纳的本周成果" data-ja-alt="プロジェクトごとの今週の成果">
+            </picture>
+          </template>
+          <noscript>
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/weekly-dark.png">
+              <img loading="lazy" decoding="async" width="1264" height="790" src="assets/features/en/weekly.png" alt="Weekly results grouped by project">
+            </picture>
+          </noscript>
+        </div>
         <h2 data-zh="每周回顾" data-ja="週報">Weekly review</h2>
         <p data-zh="按项目回顾一周的成果。从周报里的任一条目，查看当时的提问、回复、复核和关联的 Git 提交。" data-ja="一週間の成果をプロジェクトごとに確認。週報の項目から元のやり取り、レビュー、関連付けた Git コミットを開けます。">Review the week by project. Follow an outcome back to the original question, a review or a Git commit you linked.</p>
       </article>
       <article>
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/network-dark.png">
-          <img loading="lazy" decoding="async" width="832" height="520" src="assets/features/en/network.png"
-            alt="Latency while idle, downloading and uploading" data-zh-alt="空闲、下载和上传时的延迟对比" data-ja-alt="アイドル時と送受信中の応答時間の比較">
-        </picture>
+        <div class="feature-art">
+          <template>
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/network-dark.png">
+              <img loading="lazy" decoding="async" width="832" height="520" src="assets/features/en/network.png"
+                alt="Latency while idle, downloading and uploading" data-zh-alt="空闲、下载和上传时的延迟对比" data-ja-alt="アイドル時と送受信中の応答時間の比較">
+            </picture>
+          </template>
+          <noscript>
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/network-dark.png">
+              <img loading="lazy" decoding="async" width="832" height="520" src="assets/features/en/network.png" alt="Latency while idle, downloading and uploading">
+            </picture>
+          </noscript>
+        </div>
         <h2 data-zh="网络诊断" data-ja="ネットワーク診断">Network diagnostics</h2>
         <p data-zh="查看应用连接走的线路，比较空闲、下载和上传时的延迟。需要代理时再单独安装 Mihomo。" data-ja="アプリごとの通信経路を確認し、ダウンロード中やアップロード中の遅延を比較。プロキシが必要な場合だけ Mihomo を追加できます。">See which apps use each route and compare latency during downloads and uploads. Install Mihomo separately if you need a proxy.</p>
       </article>
