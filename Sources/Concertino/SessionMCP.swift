@@ -217,8 +217,17 @@ enum SessionMCP {
             }
             result = ["contents": [value]]
         case "tools/list":
-            let turns = client == .antigravity ? [codexTool(resume: false), codexTool(resume: true)] : [turnTool(resume: false), turnTool(resume: true)]
-            result = ["tools": [readTool, linksTool] + (client == nil ? [] : [summaryTool] + EnsembleMCP.tools + LocalConsole.tools) + turns + (offersForms ? [proposalTool] : [])]
+            var tools: [Object] = [readTool, linksTool]
+            if client != nil {
+                tools.append(summaryTool)
+                tools.append(contentsOf: EnsembleMCP.tools)
+                tools.append(contentsOf: LocalConsole.tools)
+            }
+            let turn = client == .antigravity ? codexTool(resume:) : turnTool(resume:)
+            tools.append(turn(false))
+            tools.append(turn(true))
+            if offersForms { tools.append(proposalTool) }
+            result = ["tools": tools]
         case "tools/call":
             guard let name = params["name"] as? String, let arguments = params["arguments"] as? Object else { return rpcError(id, -32602, "Expected tool arguments") }
             do {
