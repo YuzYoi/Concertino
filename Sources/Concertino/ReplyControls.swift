@@ -130,26 +130,6 @@ extension ReplyCatalog.DesktopIssue {
     }
 }
 
-/// Keep the saved color intact whenever it can be read on the editor surface.
-/// Only the effort label needs a contrast floor. Outgoing messages use the
-/// original color mixed with the conversation background.
-struct EffortTint: ShapeStyle {
-    let color: Color
-
-    func resolve(in environment: EnvironmentValues) -> Color {
-        let rgb = color.resolve(in: environment)
-        let light = environment.colorScheme == .light
-        let highContrast = environment.colorSchemeContrast == .increased
-        let limit: Float = light ? (highContrast ? 0.08 : 0.24) : (highContrast ? 0.57 : 0.24)
-        let luminance = rgb.chartLuminance
-        guard light ? luminance > limit : luminance < limit else { return color }
-        let endpoint: Float = light ? 0 : 1
-        let mix = (limit - luminance) / (endpoint - luminance)
-        func adjust(_ value: Float) -> Double { Double(value + (endpoint - value) * mix) }
-        return Color(.sRGBLinear, red: adjust(rgb.linearRed), green: adjust(rgb.linearGreen), blue: adjust(rgb.linearBlue))
-    }
-}
-
 /// Keep the model on the editor's own surface. Only the disclosure arrow
 /// changes on hover and while the picker is open.
 struct ModelChoiceLabel<Content: View>: View {

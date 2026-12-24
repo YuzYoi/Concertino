@@ -76,14 +76,21 @@ enum EnsembleMCP {
 
     static func result(_ ticket: EnsembleBridge.Ticket?, handle: EnsembleBridge.Handle,
                        update: EnsembleBridge.Update? = nil, readOnly: Bool = false,
-                       replyInChat: Bool = false) throws -> Object {
+                       replyInChat: Bool = false, preferences: UserDefaults = SessionLinks.preferences) throws -> Object {
         let flow = ticket?.flow ?? EnsembleFlow(stage: .unavailable)
         let raw = try JSONSerialization.jsonObject(with: JSONEncoder().encode(flow))
-        let colors = Dictionary(uniqueKeysWithValues: Agent.allCases.map {
-            ($0.rawValue, ProfileAccent.hex(ProfileAccent.load(for: $0, from: SessionLinks.preferences).rgb))
+        let accents = Dictionary(uniqueKeysWithValues: Agent.allCases.map {
+            ($0.rawValue, ProfileAccent.load(for: $0, from: preferences).rgb)
         })
         var value: Object = ["handle": handle.value, "flow": raw, "terminal": flow.stage.terminal,
-                             "cards": ticket?.cards ?? [:], "colors": colors]
+                             "cards": ticket?.cards ?? [:], "colors": accents.mapValues(ProfileAccent.hex)]
+        // A host can change theme without requesting another progress update.
+        for dark in [false, true] {
+            let adjusted = accents.mapValues { ProfileAccent.markRGB($0, dark: dark) }
+            if adjusted != accents {
+                value[dark ? "darkColors" : "lightColors"] = adjusted.mapValues(ProfileAccent.hex)
+            }
+        }
         if let summary = ticket?.summary { value["summary"] = summary }
         var lines = ["Concertino Ensemble · " + flow.title]
         if flow.stage == .confirming, !readOnly {
@@ -161,7 +168,7 @@ enum EnsembleMCP {
         try requireClients(prefs)
         let handle = (arguments["handle"] as? String).flatMap(EnsembleBridge.Handle.init)
         if name == "ensemble_progress", arguments.count == 1, let handle {
-            return try result(try? bridge.progress(handle), handle: handle, readOnly: true)
+            return try result(try? bridge.progress(handle), handle: handle, readOnly: true, preferences: prefs)
         }
         guard let context = arguments["caller_context"] as? String, context.utf8.count == 73 else {
             throw EnsembleIssue("Invalid Ensemble caller.")
@@ -174,7 +181,7 @@ enum EnsembleMCP {
             } ?? EnsembleRules()
             let value = try bridge.start(command, plan: plan, rules: rules, balances: EnsembleBalance.read(rules, defaults: prefs))
             return try result(value, handle: value.handle,
-                              replyInChat: !offersForms || command.identity.requiresChatConfirmation())
+                              replyInChat: !offersForms || command.identity.requiresChatConfirmation(), preferences: prefs)
         }
         guard name == "advance_ensemble", let handle else { throw EnsembleIssue("Invalid Ensemble arguments.") }
         let action = try action(arguments)
@@ -208,6 +215,6 @@ enum EnsembleMCP {
         let update = try bridge.advance(handle, action: action, access: access)
         let replyInChat = update.ticket.flow.stage == .confirming &&
             (!offersForms || update.awaitingReply || (try? access.identity().requiresChatConfirmation()) == true)
-        return try result(update.ticket, handle: handle, update: update, replyInChat: replyInChat)
+        return try result(update.ticket, handle: handle, update: update, replyInChat: replyInChat, preferences: prefs)
     }
 }

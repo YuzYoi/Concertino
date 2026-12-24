@@ -347,18 +347,6 @@ struct SessionMetadata: View {
     }
 }
 
-struct MessageBubbleTint: ShapeStyle {
-    let color: Color
-
-    func resolve(in environment: EnvironmentValues) -> Color {
-        let light = environment.colorScheme == .light
-        let level = color.resolve(in: environment).chartLuminance
-        // White on paper and black on dark surfaces still need a visible bubble.
-        if light ? level > 0.93 : level < 0.012 { return Color.primary.opacity(light ? 0.06 : 0.09) }
-        return color.opacity(light ? 0.095 : 0.16)
-    }
-}
-
 struct SessionDetail: View {
     @Environment(\.appLanguage) private var lang
     let session: Session
@@ -720,6 +708,7 @@ struct PairPicker: View {
     let session: Session
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
     @ViewState private var search = ""
     @FocusState private var searchFocused: Bool
     var body: some View {
@@ -748,7 +737,7 @@ struct PairPicker: View {
                             if other.isAntigravityCLI { Text("CLI").font(.caption).foregroundStyle(.secondary) }
                             Spacer()
                             Image(systemName: linked ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(store.profileColor(for: other.agent))
+                                .foregroundStyle(store.profileMark(for: .agent(other.agent), in: scheme))
                                 .accessibilityHidden(true)
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)

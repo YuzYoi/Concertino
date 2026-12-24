@@ -4,7 +4,7 @@ import ConcertinoCore
 struct UsageOverview: View {
     @Environment(\.detailLayout) private var pageLayout
     static let symbol = "square.grid.2x2"
-    @Environment(\.self) private var environment
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
     var availableWidth: CGFloat = 0
@@ -95,7 +95,7 @@ struct UsageOverview: View {
         let quotas = store.readings(for: agent, at: now)
         let windows = agent.usageWindowMinutes(for: quotas)
         let cached = store.usesCachedQuota(for: agent)
-        let tint = store.profileColor(for: agent).chartTint(in: environment)
+        let tint = store.profileMark(for: .agent(agent), in: scheme)
         let entry = (store.startupUsage ?? store.combinedUsage).entries.first { $0.id == agent }
         let today = entry?.today ?? WindowUsage(combining: [])
         let week = entry?.week ?? WindowUsage(combining: [])
@@ -194,7 +194,7 @@ struct UsageOverview: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     ProjectFolderGlyph(open: projectsExpanded && projects.count > previewLimit)
-                        .foregroundStyle(AppPalette.emerald)
+                        .foregroundStyle(.primary)
                     Text(lang.text("Projects")).font(AppTypography.sectionTitle).lineLimit(1)
                     Spacer()
                     Text(lang.number(store.tree.projects.count))
@@ -254,7 +254,7 @@ struct UsageOverview: View {
                     store.openNetwork(.proxy)
                 } label: {
                     HStack(spacing: 8) {
-                        CardIcon(kind: .network, color: AppPalette.cobalt)
+                        CardIcon(kind: .network, color: .primary)
                         Text(lang.text("Network")).font(AppTypography.sectionTitle).fixedSize()
                         if lookup && overviewIP.checking { ProgressView().controlSize(.mini) }
                         Spacer(minLength: 8)

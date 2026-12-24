@@ -559,6 +559,7 @@ struct MenuQuotaGroup: Equatable {
 }
 
 private struct LiveMenuGroup: View {
+    @Environment(\.colorScheme) private var scheme
     @ObservedObject var store: AppStore
     let agent: Agent
     let modelColumn: Bool
@@ -574,7 +575,8 @@ private struct LiveMenuGroup: View {
     var body: some View {
         TimelineView(.everyMinute) { _ in
             let data = snapshot(at: Date())
-            MenuQuotaCard(data: data, tint: store.profileColor(for: agent), modelColumn: modelColumn, action: action)
+            MenuQuotaCard(data: data, tint: store.profileMark(for: .agent(agent), in: scheme),
+                          modelColumn: modelColumn, action: action)
                 .onChange(of: data, initial: true) { _, value in update(value) }
         }
     }
@@ -585,7 +587,6 @@ struct MenuQuotaCard: View {
     let tint: Color
     var modelColumn = true
     let action: () -> Void
-    @Environment(\.self) private var environment
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var hovering = false
 
@@ -629,7 +630,7 @@ struct MenuQuotaCard: View {
 
     private func quotaRow(_ row: MenuQuotaGroup.Row, showModel: Bool) -> some View {
         let low = row.fraction <= 0.1
-        let ink = row.lastKnown ? Color.secondary : low ? .red : tint.chartTint(in: environment)
+        let ink = row.lastKnown ? Color.secondary : low ? .red : tint
         return HStack(spacing: 0) {
             if modelColumn {
                 Text(verbatim: showModel ? row.id.model : "")

@@ -11,8 +11,8 @@
     --soft:light-dark(#64646a,#b2b3b9);
     --line:light-dark(#e5e5e8,#414247);
     --wash:light-dark(#f4f4f6,#303136);
-    --codex:#a25bff;
-    --antigravity:#76d6ff;
+    --codex:var(--ink);
+    --antigravity:var(--ink);
     --warn:light-dark(#aa5d15,#ffc980);
   }
   * {box-sizing:border-box}
@@ -76,7 +76,7 @@
   #summary b {display:block;font-size:12px;font-weight:600}
   footer {border-top:1px solid var(--line);padding-top:8px;min-height:34px;font-variant-numeric:tabular-nums}
   button {font:inherit;color:inherit;cursor:pointer;background:none;border:none;padding:0}
-  button:focus-visible {outline:2px solid var(--antigravity);outline-offset:1px}
+  button:focus-visible {outline:2px solid var(--ink);outline-offset:1px}
   #refresh {display:inline-flex;align-items:center;justify-content:center;gap:5px;border-radius:13px;
     height:26px;padding:0 10px;color:var(--soft);font-weight:500;background:var(--wash);white-space:nowrap}
   #refresh .icon {width:14px;height:14px;stroke-width:1.85}
@@ -301,9 +301,10 @@
     if (!current) return;
     const {flow,terminal} = current, stage = flow.stage, steps = flow.steps;
     for (const name of Object.keys(clients)) {
-      const color=current.colors?.[name];
-      if (typeof color==="string" && /^#[0-9a-f]{6}$/i.test(color))
-        document.documentElement.style.setProperty("--"+name,color);
+      const hex = value => typeof value==="string" && /^#[0-9a-f]{6}$/i.test(value) ? value : null;
+      const base = hex(current.colors?.[name]) || "var(--ink)";
+      const light = hex(current.lightColors?.[name]) || base, dark = hex(current.darkColors?.[name]) || base;
+      document.documentElement.style.setProperty("--"+name, light===dark ? light : "light-dark("+light+","+dark+")");
     }
     const active = steps.find(s=>s.state==="running")?.client || flow.designer;
     byId("stage").style.setProperty("--active",active ? "var(--"+active+")" : "var(--soft)");

@@ -1047,6 +1047,72 @@ enum UsageChecks {
         }
     }
 
+    // Compare actual 2x pixels. A valid saved value and a readable palette
+    // alone did not catch the score applying a second luminance transform.
+    @MainActor private static func checkRenderedAccents(_ environment: EnvironmentValues) throws {
+        let scheme = environment.colorScheme
+        let tint = Color(profileRGB: 0x76D6FF)
+        var activity = TokenActivity(asOf: Date())
+        var seen = Set<String>()
+        activity.add([UsageEvent(date: activity.today, tokens: 1200, requestID: nil)], seen: &seen)
+        activity.remaining(through: nil)
+        for style in ActivityChartStyle.allCases {
+            for mode in ActivityMode.allCases {
+                let width: CGFloat = 700
+                let days = activity.dates.suffix(6).filter { $0 > activity.today }.count
+                let layout = ActivityGridLayout(width: width, style: style, mode: mode, futureDays: days)
+                let chart = ActivityCalendar(activity: activity.recentWeeks(layout.weeks), mode: mode, select: { _ in },
+                    tint: tint, title: "Token activity", environment: environment, layout: layout,
+                    page: 0, lastPage: 0, voiceOverEnabled: false, navigate: { _ in })
+                let sample = VStack(spacing: 0) {
+                    tint.frame(height: 4)
+                    chart
+                }.frame(width: width).environment(\.colorScheme, scheme).environment(\.displayScale, 2)
+                let renderer = ImageRenderer(content: sample)
+                renderer.scale = 2
+                guard let image = renderer.cgImage else { throw AppCheckFailure("Missing chart image") }
+                let pixels = NSBitmapImageRep(cgImage: image)
+                func read(_ x: Int, _ y: Int) throws -> NSColor {
+                    guard let pixel = pixels.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else {
+                        throw AppCheckFailure("Missing chart pixel")
+                    }
+                    return pixel
+                }
+                let reference = try read(10, 2)
+                var matched = 0
+                var minimumBlue: CGFloat = 1
+                // Only today's column is populated. Ignore the antialiased edges of the glyph.
+                for x in (image.width - 40)..<image.width {
+                    for y in 78..<(image.height - 30) {
+                        let p = try read(x, y)
+                        if scheme == .light, style == .score, p.blueComponent - p.redComponent > 0.07 {
+                            // Composite over white. This swatch has full blue, so only the
+                            // 11% staff line may lower blue along an antialiased edge.
+                            minimumBlue = min(minimumBlue, 1 - (1 - p.blueComponent) * p.alphaComponent)
+                        }
+                        if p.alphaComponent > 0.98 && abs(p.redComponent - reference.redComponent) < 0.01 &&
+                            abs(p.greenComponent - reference.greenComponent) < 0.01 &&
+                            abs(p.blueComponent - reference.blueComponent) < 0.01 { matched += 1 }
+                    }
+                }
+                try expect(matched >= 6, "Missing swatch fill in \(style) \(mode) \(scheme) (\(matched) pixels)")
+                try expect(minimumBlue > 0.86, "A second stroke left a dark rim on a sky-blue note")
+                var ink = 0
+                for x in 0..<36 {
+                    for y in 8..<69 {
+                        let p = try read(x, y)
+                        guard p.alphaComponent > 0.5 else { continue }
+                        let channels = [p.redComponent, p.greenComponent, p.blueComponent]
+                        try expect(channels.allSatisfy { scheme == .dark ? $0 > 0.8 : $0 < 0.2 },
+                                   "The activity icon must stay monochrome in both appearances")
+                        ink += 1
+                    }
+                }
+                try expect(ink > 12, "The activity icon must remain visible")
+            }
+        }
+    }
+
     @MainActor static func activityColors() throws {
         try expect(ScoreMark.shared.trebleClef?.boundingBoxOfPath.isEmpty == false,
                    "The packaged Bravura font must supply the staff selector's treble clef")
@@ -1083,17 +1149,28 @@ enum UsageChecks {
         var environment = EnvironmentValues()
         for scheme in [ColorScheme.light, .dark] {
             environment.colorScheme = scheme
-            for swatch in [Color.black, .white, .yellow, .purple, AppPalette.cobalt, Color(profileRGB: 0x76D6FF)] {
-                let palette = ActivityNotePalette(tint: swatch.chartTint(in: environment), environment: environment)
-                let tones = [0.0, 0.5, 1.0].map { palette.color(intensity: $0) } + [palette.selected]
+            for rgb in ProfileAccent.Preset.allCases.compactMap(\.rgb) + [0xFFFFFF, 0x76D6FF, 0x0B1022, 0xFCFAEB] {
+                let swatch = Color(profileRGB: rgb)
+                let mark = swatch.chartTint(in: environment)
+                if [0x76D6FF, 0xA25BFF, 0x03BB9F].contains(rgb) {
+                    try expect(mark == swatch, "Keep visible client colors intact in both appearances")
+                }
+                let palette = ActivityNotePalette(tint: mark, environment: environment)
+                let tones = [0.0, 0.5, 1.0].map { palette.color(intensity: $0) }
                 let lightness = tones.map { $0.resolve(in: environment).chartLuminance }
-                try expect(zip(lightness, lightness.dropFirst()).allSatisfy { $0 > $1 },
-                           "Busier notes should be darker, with a distinct darkest tone for hover")
-                try expect(scheme == .light || lightness.last! > 0.15,
-                           "Selected notes should remain visible against the dark canvas")
-                try expect(scheme == .dark || 1.05 / (lightness[0] + 0.05) >= 3,
-                           "Thin note stems need contrast against white even with a pale accent")
+                let hover = palette.selected.resolve(in: environment).chartLuminance
+                let peak = lightness[2]
+                try expect(tones[2] == mark && lightness[0] != lightness[1] && lightness[1] != peak,
+                           "Daily intensity must reach the same swatch as weekly, cumulative and heatmap marks")
+                try expect((peak == 0 ? hover == 0 : hover < peak) && hover >= 0.60 * peak,
+                           "Hover may gently darken the mark, never crush a bright swatch into a dark one")
+                try expect(scheme == .dark ? hover > 0.09 : peak < 0.8 && lightness[0] < 0.86,
+                           "Keep the lighter end of the scale distinct from the background")
             }
+            try checkRenderedAccents(environment)
+            let neutral = Color(profileRGB: scheme == .dark ? 0x010000 : 0xFFFFFE)
+                .chartTint(in: environment).resolve(in: environment)
+            try expect(abs(neutral.red - neutral.blue) < 0.012, "Contrast adjustment must keep near-grays neutral")
         }
         environment.colorScheme = .dark
         try expect(Color.black.chartTint(in: environment).resolve(in: environment).chartLuminance >= 0.299 &&
@@ -1111,9 +1188,9 @@ enum UsageChecks {
         codex.save(for: .codex, in: defaults)
         antigravity.save(for: .antigravity, in: defaults)
         let store = AppStore(defaults: defaults)
-        try expect(store.combinedActivityColor == AppPalette.iris &&
+        try expect(store.combinedActivityColor == Color(profileRGB: 0x6266CE) &&
                    store.profileAccent(for: .combinedActivity).preset == .indigo,
-                   "Preserve the adaptive combined grid color on upgrade")
+                   "Preserve the saved indigo swatch across the combined grid and settings")
         var combined = store.profileAccent(for: .combinedActivity)
         combined.setCustom(0x018673)
         store.setProfileAccent(combined, for: .combinedActivity)
@@ -1160,6 +1237,27 @@ enum UsageChecks {
         var restored = reopened.profileAccent(for: .combinedActivity)
         restored.select(.custom)
         try expect(restored.rgb == 0x018673, "The combined grid remembers its previous custom choice")
+        for (left, right) in [(0xA25BFF, 0x76D6FF), (0x76D6FF, 0x03BB9F), (0x000000, 0xFFFFFF)] {
+            codex.setCustom(left)
+            antigravity.setCustom(right)
+            reopened.setProfileAccent(codex, for: .agent(.codex))
+            reopened.setProfileAccent(antigravity, for: .agent(.antigravity))
+            let result = try EnsembleMCP.result(nil, handle: .init(request: UUID()), preferences: defaults)
+            let payload = result["structuredContent"] as? EnsembleMCP.Object
+            let saved = payload?["colors"] as? [String: String]
+            try expect(saved == ["codex": ProfileAccent.hex(left), "antigravity": ProfileAccent.hex(right)],
+                       "The embedded view must receive both current client colors, independent of combined activity")
+            for scheme in [ColorScheme.light, .dark] {
+                environment.colorScheme = scheme
+                let marks = (payload?[scheme == .dark ? "darkColors" : "lightColors"] as? [String: String]) ?? saved
+                for agent in Agent.allCases {
+                    let native = reopened.profileMark(for: .agent(agent), in: scheme)
+                    let rgb = native.resolve(in: environment).profileRGB
+                    try expect(marks?[agent.rawValue] == ProfileAccent.hex(rgb),
+                               "Embedded and native data marks must agree after each edit and theme change")
+                }
+            }
+        }
         defaults.set(Data("invalid".utf8), forKey: "profileAccent.combinedActivity")
         try expect(ProfileAccent.load(for: .combinedActivity, from: defaults).preset == .indigo,
                    "Invalid combined color data must fall back to indigo")

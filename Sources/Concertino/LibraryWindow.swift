@@ -449,8 +449,7 @@ struct SidebarFooter: View {
 
         func colors(in environment: EnvironmentValues) -> (fill: Color, ink: Color) {
             let fill = tint.chartTint(in: environment)
-            let brightness = fill.resolve(in: environment).chartLuminance
-            return (fill, brightness > 0.25 ? .black : .white)
+            return (fill, fill.glyphInk(in: environment))
         }
     }
 

@@ -42,6 +42,7 @@ struct EnsembleDiagram: View {
     }
 
     @EnvironmentObject private var store: AppStore
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduced
     let record: EnsembleRecord
@@ -105,7 +106,7 @@ struct EnsembleDiagram: View {
             let layout = Geometry(width: frame.size.width, count: flow.steps.count)
             let lanes = flow.steps.indices.map { layout.edges($0) }
             let motion = !reduced && store.contentVisible && (flow.stage == .summarizing || flow.steps.contains { $0.state == .running })
-            let colors = flow.steps.map { store.profileColor(for: $0.client) }
+            let colors = flow.steps.map { store.profileMark(for: .agent($0.client), in: scheme) }
             ZStack(alignment: .topLeading) {
                 TimelineView(.animation(minimumInterval: 1.0 / 24, paused: !motion)) { tick in
                     Canvas { context, _ in
@@ -176,7 +177,8 @@ struct EnsembleDiagram: View {
         let value = step.state == .done ? record.results[step.role] : nil
         let content = Self.excerpt(value ?? record.steps[step.role] ?? status, result: value != nil)
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        let border = active ? store.profileColor(for: agent).opacity(0.68) : Color.primary.opacity(picked ? 0.4 : 0.13)
+        let tint = store.profileMark(for: .agent(agent), in: scheme)
+        let border = active ? tint.opacity(0.68) : Color.primary.opacity(picked ? 0.4 : 0.13)
         return Button { select(.role(step.role)) } label: {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
@@ -191,7 +193,7 @@ struct EnsembleDiagram: View {
                         } else if step.state == .stopped {
                             Image(systemName: "stop.fill").font(.system(size: 8)).foregroundStyle(.secondary)
                         } else {
-                            Circle().fill(active ? store.profileColor(for: agent) : Color.secondary.opacity(0.34)).frame(width: 6, height: 6)
+                            Circle().fill(active ? tint : Color.secondary.opacity(0.34)).frame(width: 6, height: 6)
                         }
                     }
                     .frame(width: 11)

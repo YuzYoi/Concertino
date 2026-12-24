@@ -3,13 +3,12 @@ import SwiftUI
 import ConcertinoCore
 
 struct ActivityIcon: View {
-    let tint: Color
-
     var body: some View {
         ZStack {
-            Path(ScoreMark.activity.background).fill(tint.opacity(ScoreMark.activity.opacity))
-            Path(ScoreMark.activity.foreground).fill(tint)
+            Path(ScoreMark.activity.background).fill(.foreground).opacity(ScoreMark.activity.opacity)
+            Path(ScoreMark.activity.foreground).fill(.foreground)
         }
+        .foregroundStyle(Color.primary)
         .frame(width: 18, height: 18).accessibilityHidden(true)
     }
 }
@@ -65,7 +64,7 @@ struct TokenActivityGrid: View {
     }
 }
 
-private struct ActivityCalendar: View {
+struct ActivityCalendar: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -96,7 +95,7 @@ private struct ActivityCalendar: View {
         self.lastPage = lastPage
         self.voiceOverEnabled = voiceOverEnabled
         self.navigate = navigate
-        self.tint = tint.chartTint(in: environment)
+        self.tint = tint
         // A graduated edge keeps very pale accents visible on white without changing their fill.
         let luminance = tint.resolve(in: environment).chartLuminance
         borderStrength = environment.colorScheme == .light ? max(0, Double(luminance) - 0.62) : 0
@@ -132,7 +131,7 @@ private struct ActivityCalendar: View {
 
     private var heading: some View {
         HStack(spacing: 5) {
-            ActivityIcon(tint: tint)
+            ActivityIcon()
             Text(lang.text(title)).font(AppTypography.sectionTitle).fixedSize()
         }
     }
@@ -314,52 +313,36 @@ private struct ActivityCalendar: View {
 
         context.fill(score.zeros, with: .color(.secondary.opacity(contrast == .increased ? 0.76 : 0.32)))
         context.stroke(score.missing, with: .color(.secondary), lineWidth: 1)
-        context.stroke(score.outlines, with: .color(Surface.canvas), lineWidth: 1.4)
     }
 }
 
-// Resolve the configured accent once. Reserve a darker tone for the pointer
-// even at peak usage, and keep pale or dark custom swatches legible.
+// The peak, weekly and cumulative notes share the heatmap's actual fill.
+// Keep pale daily notes close to the swatch. The font supplies the complete
+// silhouette, including the hollow noteheads, in a single fill.
 struct ActivityNotePalette {
+    private let tint: Color
     private let rgb: Color.Resolved
-    private let peak: Double
-    private let faint: Double
-    private let focus: Double
-    var selected: Color { tone(focus) }
+    private let fadeTarget: Float
+    private let fade: Float
+    let selected: Color
 
     init(tint: Color, environment: EnvironmentValues) {
-        let dark = environment.colorScheme == .dark
-        let highContrast = environment.colorSchemeContrast == .increased
+        self.tint = tint
         let rgb = tint.resolve(in: environment)
-        let luma = Double(rgb.chartLuminance)
         self.rgb = rgb
-        // Thin stems need contrast even for a pale custom accent. The lightest
-        // note has at least 3:1 against white. Reserve a separate hover tone.
-        if dark {
-            peak = min(0.56, max(highContrast ? 0.40 : 0.30, luma))
-            faint = peak + 0.21
-            focus = peak * 0.65
-        } else {
-            peak = min(highContrast ? 0.10 : 0.14, max(0.032, luma))
-            faint = peak + (highContrast ? 0.11 : 0.15)
-            focus = peak * 0.38
-        }
+        let highContrast = environment.colorSchemeContrast == .increased
+        let light = environment.colorScheme == .light
+        let luminance = rgb.chartLuminance
+        // Pure white on dark backgrounds has no headroom for a lighter tone.
+        let brightOnDark = !light && luminance > 0.8
+        fadeTarget = brightOnDark ? 0 : 1
+        fade = brightOnDark ? 0.12 : highContrast ? 0.15 : (light ? 0.54 - 0.5 * luminance : 0.35)
+        selected = rgb.mixed(toward: 0, amount: highContrast ? 0.23 : 0.14)
     }
 
     func color(intensity: Double) -> Color {
-        tone(faint + (peak - faint) * min(1, max(0, intensity)))
-    }
-
-    // Scale linear components together to preserve the hue. Only mix in
-    // white after one channel reaches its maximum (including neutral ink).
-    private func tone(_ target: Double) -> Color {
-        let brightest = max(rgb.linearRed, rgb.linearGreen, rgb.linearBlue)
-        let luma = Double(rgb.chartLuminance)
-        let scale = min(1 / max(0.001, Double(brightest)), target / max(0.001, luma))
-        let white = max(0, (target - luma * scale) / (1 - luma * scale))
-        func channel(_ value: Float) -> Double { Double(value) * scale * (1 - white) + white }
-        return Color(.sRGBLinear, red: channel(rgb.linearRed), green: channel(rgb.linearGreen),
-                     blue: channel(rgb.linearBlue))
+        guard intensity < 1 else { return tint }
+        return rgb.mixed(toward: fadeTarget, amount: fade * Float(1 - max(0, intensity)))
     }
 }
 
@@ -370,7 +353,7 @@ private struct ActivityScore {
         let color: Color
     }
 
-    var zeros = Path(), missing = Path(), outlines = Path()
+    var zeros = Path(), missing = Path()
     var notes: [Note] = []
     var anchors: [CGRect] = []
     let selectedColor: Color
@@ -398,7 +381,6 @@ private struct ActivityScore {
             let glyph = ScoreMark.shared.outline(for: series.note(for: sample), stemDown: point.y < layout.height / 2)
             let path = Path(glyph).applying(transform)
             anchors.append(path.boundingRect)
-            outlines.addPath(path)
             notes.append(Note(index: index, path: path, color: palette.color(intensity: series.noteIntensity(for: sample))))
         }
     }

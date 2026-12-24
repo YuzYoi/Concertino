@@ -3,7 +3,7 @@ import ConcertinoCore
 
 struct ProfileView: View {
     @Environment(\.detailLayout) private var pageLayout
-    @Environment(\.self) private var environment
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let agent: Agent
@@ -31,7 +31,7 @@ struct ProfileView: View {
         DetailScrollView {
             if let profile = store.library.profiles[agent] {
                 let now = store.library.refreshed
-                let tint = store.profileColor(for: agent).chartTint(in: environment)
+                let tint = store.profileMark(for: .agent(agent), in: scheme)
                 let projects = store.projectsByAgent[agent] ?? []
                 let recent = store.recentSessionsByAgent[agent] ?? []
 
@@ -75,7 +75,7 @@ struct ProfileView: View {
                         if threeColumns {
                             rankings(profile, recent: recent).frame(width: rankingWidth)
                         }
-                        tokenBreakdownCard(profile: profile, tint: tint)
+                        tokenBreakdownCard(profile: profile)
                         if !threeColumns { hourlyRhythmCard(profile: profile, tint: tint) }
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -167,7 +167,7 @@ struct ProfileView: View {
         return SectionCard {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
-                    CardIcon(kind: .windows, color: tint)
+                    CardIcon(kind: .windows, color: .primary)
                     Text(lang.text("Remaining quota")).font(AppTypography.sectionTitle).lineLimit(1)
                     if refreshing { ProgressView().controlSize(.mini) }
                     Spacer(minLength: 6)
@@ -360,14 +360,14 @@ struct ProfileView: View {
 
     // MARK: - Token breakdown, models and hourly activity
 
-    private func tokenBreakdownCard(profile: Profile, tint: Color) -> some View {
+    private func tokenBreakdownCard(profile: Profile) -> some View {
         let breakdown = profile.breakdown
         let models = profile.modelTokens.filter { $0.value > 0 }.sorted { $0.value > $1.value }
 
         return SectionCard {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    CardIcon(kind: .breakdown, color: AppPalette.iris)
+                    CardIcon(kind: .breakdown, color: .primary)
                     Text(lang.text("Token breakdown")).font(AppTypography.sectionTitle).lineLimit(1)
                     Spacer(minLength: 6)
                     if let hitRate = breakdown.cacheHitRate {
@@ -449,7 +449,7 @@ struct ProfileView: View {
         return SectionCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    CardIcon(kind: .rhythm, color: AppPalette.ocean)
+                    CardIcon(kind: .rhythm, color: .primary)
                     ViewThatFits(in: .horizontal) {
                         Text(lang.text("Today’s hourly usage")).fixedSize()
                         Text(lang.text("Today")).fixedSize()

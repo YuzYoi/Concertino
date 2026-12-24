@@ -67,7 +67,7 @@ struct AppActivityView: View {
         return Button(action: store.openAppTime) {
             SectionCard {
                 HStack(spacing: 10) {
-                    CardIcon(kind: .recent, color: AppPalette.iris)
+                    CardIcon(kind: .recent, color: .primary)
                     Text(lang.text("Time")).font(AppTypography.sectionTitle)
                     ForEach(icons.prefix(4), id: \.self) { app in
                         PersonalAppIcon(app: app).frame(width: 18, height: 18)

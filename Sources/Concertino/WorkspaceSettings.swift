@@ -93,7 +93,7 @@ struct LayoutSettings: View {
         case .network: RailGlyph(icon: .symbol(NetworkTab.symbol))
         case .projects: ProjectFolderGlyph()
         case .chats: RailGlyph(icon: .symbol("bubble.left.and.bubble.right"))
-        case .activity: ActivityIcon(tint: .secondary).scaleEffect(0.9)
+        case .activity: ActivityIcon().scaleEffect(0.9)
         }
     }
 }

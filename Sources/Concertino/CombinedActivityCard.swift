@@ -114,6 +114,7 @@ struct CombinedUsage: Codable, Sendable {
 }
 
 struct CombinedActivityCard: View {
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
     @Environment(\.pixelLength) private var pixel
     @EnvironmentObject private var store: AppStore
@@ -154,7 +155,7 @@ struct CombinedActivityCard: View {
                 }
                 if wide { Hairline(axis: .vertical) }
                 TokenActivityGrid(activity: store.combinedActivity ?? TokenActivity(asOf: store.library.refreshed),
-                                  tint: store.combinedActivityColor,
+                                  tint: store.profileMark(for: .combinedActivity, in: scheme),
                                   style: store.activityChartStyle,
                                   initialWidth: max(200, wide ? remaining : width),
                                   title: summary.entries.count == 1 ? "Token activity" : "Combined activity")
@@ -173,7 +174,7 @@ struct CombinedActivityCard: View {
     private func metric(_ title: String, _ usage: WindowUsage) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(lang.text(title)).font(.subheadline).foregroundStyle(.secondary)
-            Text(verbatim: usage.compact(in: lang, includeUnit: true)).font(.body.weight(.medium)).monospacedDigit()
+            Text(verbatim: usage.compact(in: lang, includeUnit: true)).font(.body).monospacedDigit()
         }
         .help(usage.description(in: lang))
         .accessibilityElement(children: .ignore)

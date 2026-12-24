@@ -206,23 +206,6 @@ enum AppPalette {
     static let coral   = dynamic(light: (210, 74, 82),  dark: (242, 116, 122))
 }
 
-extension Color.Resolved {
-    var chartLuminance: Float { 0.2126 * linearRed + 0.7152 * linearGreen + 0.0722 * linearBlue }
-}
-
-extension Color {
-    // Keep the user's swatch intact, including black. Lift only the rendered marks.
-    func chartTint(in environment: EnvironmentValues) -> Color {
-        guard environment.colorScheme == .dark else { return self }
-        let rgb = resolve(in: environment)
-        let luminance = rgb.chartLuminance
-        guard luminance < 0.30 else { return self }
-        let mix = (0.30 - luminance) / (1 - luminance)
-        func lift(_ value: Float) -> Double { Double(value + (1 - value) * mix) }
-        return Color(.sRGBLinear, red: lift(rgb.linearRed), green: lift(rgb.linearGreen), blue: lift(rgb.linearBlue))
-    }
-}
-
 /// One physical pixel on both Retina and standard displays.
 struct Hairline: View {
     static let thickness: CGFloat = 0.5
@@ -723,15 +706,7 @@ struct QuotaRing: View {
             if percent != nil {
                 Circle()
                     .trim(from: 0, to: fraction)
-                    .stroke(
-                        AngularGradient(
-                            colors: [tint.opacity(0.75), tint],
-                            center: .center,
-                            startAngle: .degrees(0),
-                            endAngle: .degrees(360 * max(0.05, fraction))
-                        ),
-                        style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
-                    )
+                    .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .animation(reduceMotion ? nil : AppMotion.gauge, value: fraction)
             }

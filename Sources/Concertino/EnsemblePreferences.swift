@@ -184,6 +184,7 @@ struct EnsemblePreferences: View {
 }
 
 struct EnsembleCapacity: View {
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.detailLayout) private var pageLayout
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
@@ -239,7 +240,8 @@ struct EnsembleCapacity: View {
                     Circle().stroke(Color.primary.opacity(0.08), lineWidth: 3)
                     if let remaining = value.percent, remaining > 0 {
                         Circle().trim(from: 0, to: remaining / 100)
-                            .stroke(store.profileColor(for: agent), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                            .stroke(store.profileMark(for: .agent(agent), in: scheme),
+                                    style: StrokeStyle(lineWidth: 3, lineCap: .round))
                             .rotationEffect(.degrees(-90))
                     }
                     Text(verbatim: percent).font(.system(size: 10, weight: .medium)).monospacedDigit()

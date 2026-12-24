@@ -153,11 +153,13 @@ import SwiftUI
 /// the selected font weight cannot change the optical inset.
 struct SendGlyph: View {
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.self) private var environment
     @EnvironmentObject private var store: AppStore
     let agent: Agent
 
     var body: some View {
-        Circle().fill(enabled ? store.profileColor(for: agent) : Color.secondary.opacity(0.52))
+        let fill = store.profileMark(for: .agent(agent), in: environment.colorScheme)
+        Circle().fill(enabled ? fill : Color.secondary.opacity(0.52))
             .frame(width: 28, height: 28)
             .overlay {
                 Path { path in
@@ -167,7 +169,8 @@ struct SendGlyph: View {
                     path.addLine(to: CGPoint(x: 14, y: 8.4))
                     path.addLine(to: CGPoint(x: 18.6, y: 13))
                 }
-                .stroke(.white, style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .miter))
+                .stroke(enabled ? fill.glyphInk(in: environment) : .white,
+                        style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .miter))
             }
             .contentShape(Circle())
     }

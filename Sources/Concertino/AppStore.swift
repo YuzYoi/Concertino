@@ -664,10 +664,11 @@ final class AppStore: ObservableObject {
     func profileColor(for agent: Agent) -> Color {
         Color(profileRGB: profileAccent(for: .agent(agent)).rgb)
     }
+    func profileMark(for target: ProfileAccent.Target, in scheme: ColorScheme) -> Color {
+        Color(profileRGB: ProfileAccent.markRGB(profileAccent(for: target).rgb, dark: scheme == .dark))
+    }
     var combinedActivityColor: Color {
-        let accent = profileAccent(for: .combinedActivity)
-        // Preserve the original light and dark variants of the combined grid.
-        return accent.preset == .indigo ? AppPalette.iris : Color(profileRGB: accent.rgb)
+        Color(profileRGB: profileAccent(for: .combinedActivity).rgb)
     }
     func setProfileAccent(_ accent: ProfileAccent, for target: ProfileAccent.Target) {
         guard profileAccents[target] != accent else { return }
