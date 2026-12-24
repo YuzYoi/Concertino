@@ -12,15 +12,22 @@ document.title = tr('Concertino â€” Codex and Antigravity on Mac', 'Concertino â
 if (locale !== 'en') {
   all('[data-' + locale + ']').forEach(el => { el.textContent = el.dataset[locale] })
   all('[data-' + locale + '-label]').forEach(el => el.setAttribute('aria-label', el.dataset[locale + 'Label']))
-  for (const shot of all('.features picture')) {
-    const image = shot.querySelector('img')
-    const dark = shot.querySelector('source')
+  $('meta[name=description]').content = $('.intro p').textContent
+  $('.guide').href = 'https://github.com/YuzYoi/Concertino/blob/main/README.' + tr('en', 'zh-CN', 'ja') + '.md'
+}
+// Choose the language and appearance while the picture is still inert.
+// The browser should never fetch an English image just to replace it.
+for (const template of all('.feature-art template')) {
+  const picture = template.content.querySelector('picture')
+  const image = picture.querySelector('img')
+  const dark = picture.querySelector('source')
+  dark.media = document.documentElement.dataset.theme === 'dark' ? 'all' : 'not all'
+  if (locale !== 'en') {
     image.alt = image.dataset[locale + 'Alt']
     dark.srcset = dark.srcset.replace('/en/', '/' + locale + '/')
     image.src = image.getAttribute('src').replace('/en/', '/' + locale + '/')
   }
-  $('meta[name=description]').content = $('.intro p').textContent
-  $('.guide').href = 'https://github.com/YuzYoi/Concertino/blob/main/README.' + tr('en', 'zh-CN', 'ja') + '.md'
+  template.replaceWith(picture)
 }
 $('.brand').href = '?lang=' + locale
 for (const link of all('.language a')) {
