@@ -2,21 +2,9 @@ import ConcertinoCore
 import SwiftUI
 
 struct EnsembleMark: View {
-    @EnvironmentObject private var store: AppStore
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ObservedObject var coordinator: EnsembleStore
     let size: CGFloat
 
     var body: some View {
-        if coordinator.phase.running && !reduceMotion && store.contentVisible {
-            TimelineView(.animation(minimumInterval: 1.0 / 24)) { tick in
-                let fraction = tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: ScoreMark.period)
-                mark.rotationEffect(.degrees(360 * fraction / ScoreMark.period))
-            }
-        } else { mark }
-    }
-
-    private var mark: some View {
         Image(nsImage: ScoreMark.ensembleImage).renderingMode(.template).resizable()
             .frame(width: size, height: size).foregroundStyle(.primary).accessibilityHidden(true)
     }
@@ -50,7 +38,7 @@ struct EnsembleView: View {
             let layout = EnsembleLayout(width: width, gap: pageLayout.gap)
             VStack(alignment: .leading, spacing: pageLayout.gap) {
                 DetailTitleLabel(title: lang.text("Ensemble")) {
-                    EnsembleMark(coordinator: coordinator, size: 30)
+                    EnsembleMark(size: 30)
                 }
                 .frame(height: DetailLayout.pageTitleHeight)
                 TimelineView(.everyMinute) { _ in
@@ -204,8 +192,11 @@ struct EnsembleView: View {
                     HStack(spacing: 6) {
                         Text(verbatim: EnsembleRole.designer.rawValue)
                             .font(.callout).foregroundStyle(.secondary).padding(.leading, 4).fixedSize()
-                        DesignerPicker(coordinator: coordinator, agent: agent, automatic: coordinator.rules.assignments(budgets)[.designer] ?? .antigravity)
-                            .fixedSize()
+                        EnsembleClientPicker(title: EnsembleRole.designer.rawValue, agent: agent, path: path) { choice in
+                            if choice != agent { coordinator.chooseDesigner(choice) }
+                        }
+                        .help(lang.text("The Designer receives your request and coordinates the work."))
+                        .fixedSize()
                         Hairline(axis: .vertical).frame(height: 12)
                         DesignerConversationPicker(coordinator: coordinator, agent: agent, title: title,
                                                    sessions: sessions)

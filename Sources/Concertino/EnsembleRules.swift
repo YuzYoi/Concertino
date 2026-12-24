@@ -86,10 +86,25 @@ struct EnsembleRules: Codable, Equatable, Sendable {
         set { if role.choices.contains(newValue) { overrides[role] = newValue } }
     }
 
+    /// The explanation in Preferences and the two dispatch paths must use
+    /// the same decision. Percentages alone aren't comparable across clients.
+    enum Allocation: Equatable {
+        case roles, awaitingEstimates, equal, moreTokens(Agent)
+    }
+
+    func allocation(in budgets: [Agent: EnsembleBudget]) -> Allocation {
+        guard useCapacity else { return .roles }
+        guard let a = budgets[.codex]?.tokens, a > 0,
+              let b = budgets[.antigravity]?.tokens, b > 0 else { return .awaitingEstimates }
+        guard a != b else { return .equal }
+        return .moreTokens(a > b ? .codex : .antigravity)
+    }
+
     /// Keep preferences separate from the assignment for a specific run. A
     /// confirmed outage may move pending work but never an in-flight message.
     func assignments(_ budgets: [Agent: EnsembleBudget], designer: Agent? = nil,
                      transferIfEmpty: Bool = true) -> [EnsembleRole: Agent] {
+        let allocation = allocation(in: budgets)
         var result: [EnsembleRole: Agent] = [:]
         for role in [EnsembleRole.designer, .worker, .planner, .qc, .composer] {
             if role == .designer, let designer {
@@ -102,9 +117,8 @@ struct EnsembleRules: Codable, Equatable, Sendable {
             case .followDesigner: result[role] = result[.designer]
             case .crossCheck: result[role] = result[.worker] == .codex ? .antigravity : .codex
             case .automatic:
-                let a = budgets[.codex]?.tokens, b = budgets[.antigravity]?.tokens
-                if useCapacity, let a, let b, a > 0, b > 0, a != b {
-                    result[role] = (role.usesDesignEffort ? a < b : a > b) ? .codex : .antigravity
+                if case .moreTokens(let larger) = allocation {
+                    result[role] = role.usesDesignEffort ? (larger == .codex ? .antigravity : .codex) : larger
                 } else {
                     result[role] = role.fallback
                 }

@@ -1324,9 +1324,15 @@
 "QC" = "検証";
 "Planner" = "計画";
 "Composer" = "推敲";
-"Assign to %@" = "%@ に割り当てる";
-"Other client" = "別の担当で検証";
-"Same as Designer" = "設計と同じ";
+"Choose a client for %@" = "%@ を担当するアプリを選ぶ";
+"%@ is out of quota. %@ takes over." = "%@ の利用枠を使い切ったため、%@ が引き継ぎます。";
+"All roles are assigned manually." = "すべての役割にアプリを指定済みです。";
+"Roles stay assigned unless quota runs out." = "利用枠が残っている間は、下の分担で進めます。";
+"Using roles until both estimates are ready." = "両方の残量を推定できるまでは役割別に分担します。";
+"Equal token estimates. Using roles." = "推定残量が同じため、役割別に分担します。";
+"%@ has more tokens. Fixed roles stay assigned." = "%@ の推定残量が多めです。指定した役割は維持します。";
+"Use automatic assignment and start a new conversation" = "自動分担に戻し、次は新しい会話で開始";
+"Restore automatic assignment for %@" = "%@ を自動分担に戻す";
 "Design and planning" = "設計と計画";
 "Client default" = "既定値";
 "Existing Antigravity conversations keep their desktop model and effort." = "既存の Antigravity の会話では、元のモデルと推論の強度を維持します。";
@@ -1531,3 +1537,5 @@
 "WhatsNew.EnsembleCommand.detail" = "対応アプリで使える Concertino スキルを追加できます。接続やフックが不足している場合は、協奏に確認すべき設定が表示されます。";
 "WhatsNew.TaskAlignment.title" = "タスク図と切り替え表示を調整";
 "WhatsNew.TaskAlignment.detail" = "タスクの接続線をアイコンの中心に揃えました。分担方法と通信量の期間は、トークン使用量と同じ操作で切り替えられます。";
+"WhatsNew.EnsembleResults.title" = "分担と結果を見やすく";
+"WhatsNew.EnsembleResults.detail" = "役割ごとに Codex か Antigravity を選べます。残量の推定が分担に反映されるタイミングを表示し、会話名には依頼内容を、まとめには表を表示します。";

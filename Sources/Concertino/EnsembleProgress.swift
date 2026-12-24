@@ -93,7 +93,7 @@ private struct EnsembleRecordBody: View {
             }
             if !record.final.isEmpty && (selection == nil || selection == .result || record.flow.steps.isEmpty) {
                 if !record.flow.steps.isEmpty { Divider() }
-                Text(verbatim: record.final).textSelection(.enabled)
+                EnsembleOutput(text: record.final)
             }
             if record.flow.writerBusy == true {
                 Text(lang.text("Codex has this conversation open. The blocked message was not sent. Check completed tasks before continuing in Codex."))
@@ -111,6 +111,21 @@ private struct EnsembleRecordBody: View {
         }
     }
 
+}
+
+/// Reuse the reader's native tables, text selection and inline formatting.
+/// The original request and the tasks being approved stay verbatim.
+private struct EnsembleOutput: View {
+    @Environment(\.detailLayout) private var layout
+    @ViewState private var documents = MessageDocuments()
+    let text: String
+
+    var body: some View {
+        MessageBody(text: text, terms: [], documents: documents, typography: layout.readerTypography,
+                    assistantSession: nil, canPreviewHTML: false)
+            .equatable()
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
 }
 
 struct EnsembleTaskDetail: View {
@@ -138,7 +153,7 @@ struct EnsembleTaskDetail: View {
             if let text = record.steps[step.role] { Text(verbatim: text).textSelection(.enabled) }
             if let output = record.results[step.role] {
                 Text(lang.text("Result")).fontWeight(.medium)
-                Text(verbatim: output).textSelection(.enabled)
+                EnsembleOutput(text: output)
             }
         }
         .padding(.vertical, 2)

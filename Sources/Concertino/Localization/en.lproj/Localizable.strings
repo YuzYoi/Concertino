@@ -1324,9 +1324,15 @@
 "QC" = "QC";
 "Planner" = "Planner";
 "Composer" = "Composer";
-"Assign to %@" = "Assign to %@";
-"Other client" = "Other client";
-"Same as Designer" = "Same as Designer";
+"Choose a client for %@" = "Choose a client for %@";
+"%@ is out of quota. %@ takes over." = "%@ is out of quota. %@ takes over.";
+"All roles are assigned manually." = "All roles are assigned manually.";
+"Roles stay assigned unless quota runs out." = "Roles stay assigned unless quota runs out.";
+"Using roles until both estimates are ready." = "Using roles until both estimates are ready.";
+"Equal token estimates. Using roles." = "Equal token estimates. Using roles.";
+"%@ has more tokens. Fixed roles stay assigned." = "%@ has more tokens. Fixed roles stay assigned.";
+"Use automatic assignment and start a new conversation" = "Use automatic assignment and start a new conversation";
+"Restore automatic assignment for %@" = "Restore automatic assignment for %@";
 "Design and planning" = "Design and planning";
 "Client default" = "Client default";
 "Existing Antigravity conversations keep their desktop model and effort." = "Existing Antigravity conversations keep their desktop model and effort.";
@@ -1531,3 +1537,5 @@
 "WhatsNew.EnsembleCommand.detail" = "Install the optional Concertino skill for supported clients. If a project is missing a connection or hook, Ensemble points you to the relevant setting.";
 "WhatsNew.TaskAlignment.title" = "Clearer task flow";
 "WhatsNew.TaskAlignment.detail" = "Task connections align with their icons. Role preferences and network time ranges now use the same controls as token activity.";
+"WhatsNew.EnsembleResults.title" = "Clearer assignments and results";
+"WhatsNew.EnsembleResults.detail" = "Choose Codex or Antigravity for each role and see when token estimates guide assignments. Session titles show the request and summaries display formatted tables.";

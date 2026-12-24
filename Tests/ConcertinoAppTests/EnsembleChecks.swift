@@ -18,6 +18,8 @@ import AppKit
 
     static func run() async throws {
         try capacity()
+        try allocationModes()
+        try display()
         try planning()
         try await command()
         try chatConfirmation()
@@ -134,6 +136,68 @@ import AppKit
         try expect(rules.assignments(readings)[.composer] == .codex, "Depletion overrides a preferred client")
         readings[.codex] = .init()
         try expect(rules.assignments(readings)[.composer] == .antigravity, "Unknown is not confirmed spare capacity")
+    }
+
+    private static func allocationModes() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let bridge = EnsembleBridge(root: home)
+        let project = EnsembleProject(Project(path: path, agents: Set(Agent.allCases), sessions: Agent.allCases.map(session)))
+        let budgets: [Agent: EnsembleBudget] = [.codex: .init(percent: 90, tokens: 120_000),
+                                               .antigravity: .init(percent: 20, tokens: 600_000)]
+        var rules = EnsembleRules()
+        for useCapacity in [false, true] {
+            rules.useCapacity = useCapacity
+            let worker: Agent = useCapacity ? .antigravity : .codex
+            let planner: Agent = useCapacity ? .codex : .antigravity
+            let request = try EnsembleRequest(project: project, designer: nil, rules: rules, budgets: budgets,
+                                              goal: "Check assignment", confirm: true)
+            try expect(request.assignments == [.designer: planner, .planner: planner, .worker: worker,
+                                               .qc: worker, .composer: .antigravity],
+                       "Native dispatch must use the selected mode and token estimates, never raw percentages")
+            for agent in Agent.allCases {
+                let caller = EnsembleCommand.Identity(client: agent, sessionID: session(agent).id, path: path, project: pid)
+                let command = EnsembleCommand(identity: caller, goal: "Check assignment", request: UUID(),
+                                              verified: true, created: Date())
+                let ticket = try bridge.start(command, plan: steps, rules: rules, balances: budgets)
+                try expect(ticket.flow.designer == agent &&
+                           ticket.flow.steps.map(\.client) == [planner, worker, worker, .antigravity],
+                           "Chat dispatch keeps the calling Designer and uses the same rules for every step")
+            }
+        }
+        rules[.worker] = .codex
+        try expect(rules.assignments(budgets)[.worker] == .codex, "Capacity must respect a manual client selection")
+        rules[.worker] = .automatic
+        try expect(rules.assignments(budgets)[.worker] == .antigravity, "A reset should resume quota routing")
+        var partial = budgets
+        partial[.codex]?.tokens = nil
+        try expect(rules.allocation(in: partial) == .awaitingEstimates && rules.assignments(partial)[.worker] == .codex,
+                   "Report why the role preset is still in effect")
+        partial[.codex]?.tokens = 600_000
+        try expect(rules.allocation(in: partial) == .equal && rules.assignments(partial)[.worker] == .codex,
+                   "Equal capacity should not shuffle assignments")
+    }
+
+    private static func display() throws {
+        let goal = "把「图片压缩操作已完成」改成简短的成功提示"
+        let prompt = EnsemblePlan.request(goal + "。再润色。")
+        try expect(prompt.hasSuffix("\n\nUser request\n" + goal + "。再润色。") &&
+                   EnsemblePrompt.sessionTitle(prompt) == goal, "Use the request in generated Designer titles")
+        let title = "You are the Worker in Concertino. My own session"
+        try expect(EnsemblePrompt.sessionTitle(title) == title &&
+                   EnsemblePrompt.sessionTitle(String(prompt.prefix(128))) == "Concertino",
+                   "Keep user titles intact and hide incomplete generated prompts")
+        let plan = try EnsemblePlan(reply: steps)
+        for step in plan.steps {
+            let task = try plan.request(step, results: [.planner: "Private context", .worker: "Draft", .qc: "Check"])
+            try expect(task.contains("\n\nTask\n" + step.task + "\n\nPrevious results\n") &&
+                       EnsemblePrompt.sessionTitle(task) == step.task, "Exclude instructions and prior output from the title")
+        }
+        let answer = "| 阶段 | 文案 |\n|---|---|\n| 原句 | 图片压缩操作已完成 |\n| 初稿 | 图片压缩成功 |\n| 成稿 | **图片压缩成功** |\n\n全部完成。"
+        let blocks = MessageDocuments().document(answer, assistant: false).blocks
+        guard case .table(let table) = blocks.first else { throw AppCheckFailure("Missing summary table") }
+        try expect(blocks.count == 2 && table.columns.count == 2 && table.rows.count == 4 &&
+                   String(table.rows[3][1].characters) == "图片压缩成功", "Result cards should render tables and emphasis")
     }
 
     private static let steps = """

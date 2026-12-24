@@ -6,10 +6,12 @@ struct MessageBody: View, Equatable {
     let documents: MessageDocuments
     let typography: TranscriptTypography
     let assistantSession: String?
+    var canPreviewHTML = true
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.documents === rhs.documents && lhs.typography == rhs.typography &&
-            lhs.text == rhs.text && lhs.terms == rhs.terms && lhs.assistantSession == rhs.assistantSession
+            lhs.text == rhs.text && lhs.terms == rhs.terms && lhs.assistantSession == rhs.assistantSession &&
+            lhs.canPreviewHTML == rhs.canPreviewHTML
     }
 
     var body: some View {
@@ -40,7 +42,7 @@ struct MessageBody: View, Equatable {
                             .font(typography.body).frame(maxWidth: paragraphLimit, alignment: .leading)
                     }
                 case .code(let language, let source, let preview):
-                    MessageCode(language: language, source: source, preview: preview, typography: typography,
+                    MessageCode(language: language, source: source, preview: preview && canPreviewHTML, typography: typography,
                                 initiallyVisible: firstPreview == index && assistantSession != nil, terms: terms)
                         .id(source)
                 }

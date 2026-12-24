@@ -1324,9 +1324,15 @@
 "QC" = "品管";
 "Planner" = "規劃";
 "Composer" = "潤飾";
-"Assign to %@" = "指定 %@";
-"Other client" = "交叉複核";
-"Same as Designer" = "與設計相同";
+"Choose a client for %@" = "選擇負責「%@」的用戶端";
+"%@ is out of quota. %@ takes over." = "%@ 額度已用完，由 %@ 接手。";
+"All roles are assigned manually." = "所有角色均已指定用戶端。";
+"Roles stay assigned unless quota runs out." = "依下方分工執行，額度用完時可由另一端接手。";
+"Using roles until both estimates are ready." = "等待兩端的剩餘 token 估算，暫按職責分工。";
+"Equal token estimates. Using roles." = "兩端預估剩餘 token 相同，按職責分工。";
+"%@ has more tokens. Fixed roles stay assigned." = "%@ 預估餘量較多，手動指定的角色維持不變。";
+"Use automatic assignment and start a new conversation" = "恢復自動分配，下次從新對話開始";
+"Restore automatic assignment for %@" = "恢復「%@」的自動分配";
 "Design and planning" = "設計與規劃";
 "Client default" = "沿用用戶端";
 "Existing Antigravity conversations keep their desktop model and effort." = "沿用 Antigravity 對話時，保留原本的模型和推理強度。";
@@ -1531,3 +1537,5 @@
 "WhatsNew.EnsembleCommand.detail" = "可安裝 Concertino 技能，在支援的用戶端中呼叫協奏。專案缺少連線或掛鉤時，協奏頁會提示你檢查相關設定。";
 "WhatsNew.TaskAlignment.title" = "分工圖與選項對齊";
 "WhatsNew.TaskAlignment.detail" = "任務連線與圖示中心對齊。分工方式和網路時間範圍沿用用量圖的文字切換方式。";
+"WhatsNew.EnsembleResults.title" = "分工與結果一目了然";
+"WhatsNew.EnsembleResults.detail" = "每個角色可直接選擇 Codex 或 Antigravity，也能查看何時按額度分工。協奏對話以需求命名，彙整結果中的表格會分欄顯示。";

@@ -1324,9 +1324,15 @@
 "QC" = "质检";
 "Planner" = "规划";
 "Composer" = "润色";
-"Assign to %@" = "指定 %@";
-"Other client" = "交叉复核";
-"Same as Designer" = "跟随设计";
+"Choose a client for %@" = "选择负责「%@」的客户端";
+"%@ is out of quota. %@ takes over." = "%@ 额度已用完，由 %@ 接力。";
+"All roles are assigned manually." = "所有角色均已指定客户端。";
+"Roles stay assigned unless quota runs out." = "按下方分工执行，额度耗尽时可由另一端接力。";
+"Using roles until both estimates are ready." = "等待两端的剩余 token 估算，暂按职责分工。";
+"Equal token estimates. Using roles." = "两端预估剩余 token 相同，按职责分工。";
+"%@ has more tokens. Fixed roles stay assigned." = "%@ 预估余量更多，手动指定的角色保持不变。";
+"Use automatic assignment and start a new conversation" = "恢复自动分配，下次从新会话开始";
+"Restore automatic assignment for %@" = "恢复「%@」的自动分配";
 "Design and planning" = "设计与规划";
 "Client default" = "沿用客户端";
 "Existing Antigravity conversations keep their desktop model and effort." = "沿用 Antigravity 会话时，保留原模型和推理强度。";
@@ -1531,3 +1537,5 @@
 "WhatsNew.EnsembleCommand.detail" = "可安装 Concertino 技能，在支持的客户端中调用协奏。项目缺少连接或钩子时，协奏页会提示检查相应设置。";
 "WhatsNew.TaskAlignment.title" = "分工图与选项对齐";
 "WhatsNew.TaskAlignment.detail" = "任务连线与图标中心对齐。分工方式和网络时间范围沿用用量图的文字切换方式。";
+"WhatsNew.EnsembleResults.title" = "分工与结果一目了然";
+"WhatsNew.EnsembleResults.detail" = "每个角色可直接选择 Codex 或 Antigravity，并能看到何时按额度分工。协奏会话用需求命名，汇总中的表格按列显示。";

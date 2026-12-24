@@ -417,7 +417,9 @@ enum CodexSource {
     }
 
     private static func date(_ seconds: Int64) -> Date { Date(timeIntervalSince1970: TimeInterval(seconds)) }
-    private static func titleOrFallback(_ title: String) -> String { title.isEmpty ? "Untitled session" : title }
+    private static func titleOrFallback(_ title: String) -> String {
+        title.isEmpty ? Session.untitledTitle : EnsemblePrompt.sessionTitle(title)
+    }
 
     private static func readTitles(_ url: URL) -> [String: String] {
         var titles: [String: String] = [:]

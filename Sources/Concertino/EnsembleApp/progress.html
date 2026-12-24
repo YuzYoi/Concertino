@@ -65,11 +65,15 @@
   .detail {padding:9px 12px;margin:0 0 9px;border-radius:11px;line-height:1.5;background:var(--wash);
     max-height:126px;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap}
   .detail b {font-weight:520;color:var(--ink)}
-  .detail p {margin:5px 0 0}
+  .detail p,.response {margin:5px 0 0}
+  .response strong {font-size:inherit}
+  .response table {border-collapse:collapse;margin:4px 0;white-space:normal}
+  .response th,.response td {padding:3px 14px 3px 0;vertical-align:top;text-align:start}
+  .response th {border-bottom:1px solid var(--line);font-weight:600}
+  .response :is(th,td):last-child {padding-right:0}
   #approval {margin:0 0 10px;font-size:12px;line-height:1.5;color:var(--soft);overflow-wrap:anywhere}
   #summary {color:var(--ink);max-height:180px}
   #summary b {display:block;font-size:12px;font-weight:600}
-  #summary p {white-space:pre-wrap}
   footer {border-top:1px solid var(--line);padding-top:8px;min-height:34px;font-variant-numeric:tabular-nums}
   button {font:inherit;color:inherit;cursor:pointer;background:none;border:none;padding:0}
   button:focus-visible {outline:2px solid var(--antigravity);outline-offset:1px}
@@ -126,7 +130,7 @@
   </div>
   <div class="detail" id="detail" hidden></div>
   <p id="approval" hidden></p>
-  <section class="detail" id="summary" hidden><b></b><p></p></section>
+  <section class="detail" id="summary" hidden><b></b><div class="response"></div></section>
   <footer hidden><span id="count"></span><button type="button" id="refresh"><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M20.1 9.2a8.5 8.5 0 1 0 .1 5.3M20.1 3.8v5.4h-5.4"/></svg><span id="refresh-label"></span></button></footer>
 </main>
 <script>
@@ -214,6 +218,59 @@
     return [t(step.role),clients[step.client],t(step.state),step.relayed?t("relayed"):"",
       step.after.length?t("after")+step.after.map(t).join(" / "):""].filter(Boolean).join(" · ");
   }
+  // Results are untrusted text. Build only emphasis and simple pipe tables
+  // from text nodes. Keep assignments, code and ambiguous markup verbatim.
+  function resultText(parent, value) {
+    const inline = (el, text) => {
+      text.split(/\*\*([^*\n]+)\*\*/g).forEach((part,index)=>{
+        if (index%2) {
+          const bold = document.createElement("strong");
+          bold.textContent = part;
+          el.append(bold);
+        } else if (part) el.append(part);
+      });
+    };
+    parent.replaceChildren();
+    if (value.length>32000 || value.includes("`") || value.includes("~~~")) {
+      parent.textContent=value;
+      return;
+    }
+    const cells = line => {
+      const s=line?.trim();
+      if (!s?.startsWith("|") || !s.endsWith("|") || s.includes("\\|")) return [];
+      return s.slice(1,-1).split("|").map(c=>c.trim());
+    };
+    const lines=value.split(/\r?\n/);
+    let start=0;
+    for (let i=0;i+2<lines.length;i++) {
+      const labels=cells(lines[i]), rule=cells(lines[i+1]);
+      if (labels.length<2 || labels.length>12 || labels.length!==rule.length ||
+          !rule.every(c=>/^:?-{3,}:?$/.test(c))) continue;
+      let end=i+2;
+      const rows=[labels];
+      while (end<lines.length) {
+        const row=cells(lines[end]);
+        if (row.length!==labels.length) break;
+        rows.push(row);
+        end++;
+      }
+      if (rows.length===1) continue;
+      inline(parent,lines.slice(start,i).join("\n"));
+      const table=document.createElement("table");
+      for (const row of rows) {
+        const tr=table.insertRow();
+        for (const value of row) {
+          const cell=document.createElement(row===labels?"th":"td");
+          inline(cell,value);
+          tr.append(cell);
+        }
+      }
+      parent.append(table);
+      start=end;
+      i=end-1;
+    }
+    inline(parent,lines.slice(start).join("\n"));
+  }
   function details() {
     const step = current.flow.steps.find(s => s.role === selected);
     byId("detail").hidden = !step;
@@ -227,8 +284,12 @@
       for (const [field,label] of [["task","task"],["result","output"]]) {
         const value=current.cards?.[step.role]?.[field];
         if (typeof value!=="string" || !value) continue;
-        const line=document.createElement("p");
-        line.textContent=t(label)+" · "+value;
+        const line=document.createElement(field==="result"?"div":"p");
+        if (field==="result") {
+          line.className="response";
+          resultText(line,value);
+          line.prepend(t(label)+" · ");
+        } else line.textContent=t(label)+" · "+value;
         detail.append(line);
       }
     }
@@ -276,8 +337,8 @@
     const summary=byId("summary");
     const hasSummary=flow.stage==="done" && typeof current.summary==="string" && !!current.summary;
     summary.hidden=!hasSummary;
-    if (hasSummary && summary.lastElementChild.textContent!==current.summary)
-      summary.lastElementChild.textContent=current.summary;
+    if (hasSummary) resultText(summary.lastElementChild,current.summary);
+    else summary.lastElementChild.replaceChildren();
     if (hasSummary) summary.firstElementChild.textContent="Designer · "+t("result");
     byId("map").hidden = !steps.length;
     byId("designer").textContent = clients[flow.designer] || "";
@@ -316,10 +377,11 @@
       if (typeof text==="string" && text) {
         const task=document.createElement("span");
         task.className="task";
-        task.textContent=text;
+        const preview=step.state==="done" ? text.replace(/\*\*([^*\n]+)\*\*/g,"$1") : text;
+        task.textContent=preview;
         button.append(task);
-        button.setAttribute("aria-label",describe(step)+" · "+text);
-        button.title=text;
+        button.setAttribute("aria-label",describe(step)+" · "+preview);
+        button.title=preview;
       }
       button.onclick = () => {selected = selected===step.role ? null : step.role; byId("detail").scrollTop=0; details()};
       byId("lanes").append(button);

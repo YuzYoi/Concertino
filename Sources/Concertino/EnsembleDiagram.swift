@@ -174,7 +174,7 @@ struct EnsembleDiagram: View {
         let status = lang.text(step.state.title)
         let agent = step.client
         let value = step.state == .done ? record.results[step.role] : nil
-        let content = value ?? record.steps[step.role] ?? status
+        let content = Self.excerpt(value ?? record.steps[step.role] ?? status, result: value != nil)
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         let border = active ? store.profileColor(for: agent).opacity(0.68) : Color.primary.opacity(picked ? 0.4 : 0.13)
         return Button { select(.role(step.role)) } label: {
@@ -196,7 +196,7 @@ struct EnsembleDiagram: View {
                     }
                     .frame(width: 11)
                 }
-                Text(verbatim: Self.excerpt(content))
+                Text(verbatim: content)
                     .font(.callout)
                     .foregroundStyle(active ? Color.primary : Color.secondary)
                     .lineLimit(1)
@@ -211,15 +211,19 @@ struct EnsembleDiagram: View {
         .buttonStyle(.plain)
         .help([lang.text(step.role.rawValue), agent.name, status].joined(separator: " · "))
         .accessibilityLabel(lang.text(step.role.rawValue) + " · " + agent.name)
-        .accessibilityValue(status + " · " + Self.excerpt(content))
+        .accessibilityValue(status + " · " + content)
         .accessibilityAddTraits(picked ? .isSelected : [])
     }
 
     /// Keep layout independent of response length. The inspector always
     /// shows the full original assignment and the full result.
-    static func excerpt(_ text: String) -> String {
+    static func excerpt(_ text: String, result: Bool = false) -> String {
         let prefix = text.prefix(240)
-        return prefix.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        var line = prefix.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if result && prefix.contains("**") {
+            line = line.replacingOccurrences(of: #"\*\*([^*]+)\*\*"#, with: "$1", options: .regularExpression)
+        }
+        return line
     }
 
     private func select(_ item: Selection) { selection = selection == item ? nil : item }

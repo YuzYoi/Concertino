@@ -3,7 +3,6 @@ import SwiftUI
 
 private struct ChoiceRow<Icon: View>: View {
     let title: String
-    var detail: String?
     var wraps = false
     var checked = false
     let action: () -> Void
@@ -16,7 +15,6 @@ private struct ChoiceRow<Icon: View>: View {
                 Text(verbatim: title).lineLimit(wraps ? 2 : 1).multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 2)
-                if let detail { Text(verbatim: detail).font(.callout).foregroundStyle(.secondary).fixedSize() }
                 Image(systemName: "checkmark").font(.callout).opacity(checked ? 1 : 0)
                     .accessibilityHidden(true)
             }
@@ -27,11 +25,13 @@ private struct ChoiceRow<Icon: View>: View {
     }
 }
 
-struct DesignerPicker: View {
-    @Environment(\.appLanguage) private var lang
-    @ObservedObject var coordinator: EnsembleStore
+/// Both the request editor and the role rows present the two actual clients.
+/// Policy, persistence and session selection belong to their respective callers.
+struct EnsembleClientPicker: View {
+    let title: String
     let agent: Agent
-    let automatic: Agent
+    let path: String?
+    let choose: (Agent) -> Void
     @ViewState private var showing = false
 
     var body: some View {
@@ -39,40 +39,19 @@ struct DesignerPicker: View {
             EnsembleMenuLabel(title: agent.name, agent: agent)
         }
         .buttonStyle(InlineActionStyle(inset: 4, minimumHeight: 26, presented: showing))
-        .accessibilityLabel(EnsembleRole.designer.rawValue).accessibilityValue(agent.name)
-        .help(lang.text("The Designer receives your request and coordinates the work."))
+        .accessibilityLabel(title).accessibilityValue(agent.name)
         .popover(isPresented: $showing, arrowEdge: .bottom) {
-            DesignerChoices(coordinator: coordinator, automatic: automatic) { showing = false }
-        }
-        .onChange(of: coordinator.path) { showing = false }
-    }
-}
-
-struct DesignerChoices: View {
-    @Environment(\.appLanguage) private var lang
-    @ObservedObject var coordinator: EnsembleStore
-    let automatic: Agent
-    let dismiss: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(verbatim: EnsembleRole.designer.rawValue).font(.caption).foregroundStyle(.secondary)
-                .padding(.horizontal, 9).padding(.top, 4)
-            ChoiceRow(title: lang.text("Automatic"), detail: automatic.name, checked: coordinator.chosenDesigner == nil) {
-                dismiss()
-                if coordinator.chosenDesigner != nil { coordinator.chooseDesigner(nil) }
-            } icon: { Image(systemName: "wand.and.stars").foregroundStyle(.secondary) }
-            Divider()
             VStack(spacing: 0) {
                 ForEach(Agent.allCases, id: \.self) { option in
-                    ChoiceRow(title: option.name, checked: coordinator.chosenDesigner == option) {
-                        dismiss()
-                        if option != coordinator.chosenDesigner { coordinator.chooseDesigner(option) }
+                    ChoiceRow(title: option.name, checked: agent == option) {
+                        showing = false
+                        choose(option)
                     } icon: { AgentIcon(agent: option, size: .inline) }
                 }
             }
+            .frame(width: 170).padding(6)
         }
-        .frame(width: 236).padding(6)
+        .onChange(of: path) { showing = false }
     }
 }
 

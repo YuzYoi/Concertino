@@ -70,7 +70,12 @@ struct EnsemblePreferences: View {
 
     private var roles: some View {
         VStack(alignment: .leading, spacing: paired ? 6 : gap) {
-            header.disabled(coordinator.phase.locked)
+            VStack(alignment: .leading, spacing: 4) {
+                header.disabled(coordinator.phase.locked)
+                Text(allocationNote)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             VStack(spacing: 0) {
                 preference(.designer)
                 preference(.planner)
@@ -113,21 +118,30 @@ struct EnsemblePreferences: View {
         .disabled(coordinator.phase.locked)
     }
 
-    private func option(_ choice: EnsembleRules.Choice, role: EnsembleRole) -> String {
-        switch choice {
-        case .automatic: rules.useCapacity ? lang.text("Automatic") : lang.text("Default") + " · " + role.fallback.name
-        case .codex: lang.text("Assign to %@", Agent.codex.name)
-        case .antigravity: lang.text("Assign to %@", Agent.antigravity.name)
-        case .crossCheck: lang.text("Other client")
-        case .followDesigner: lang.text("Same as Designer")
+    private func manuallyAssigned(_ role: EnsembleRole) -> Bool {
+        role != .composer && (rules[role] != .automatic || (role == .designer && coordinator.chosenDesigner != nil))
+    }
+
+    private var allocationNote: String {
+        if let empty = Agent.allCases.first(where: { budgets[$0]?.depleted == true }) {
+            let next = EnsembleRules.available(empty, in: budgets)
+            return next == empty ? lang.text("No confirmed quota is available. Check both clients before continuing.")
+                : lang.text("%@ is out of quota. %@ takes over.", empty.name, next.name)
+        }
+        if rules.useCapacity && EnsembleRole.allCases.allSatisfy({ $0 == .composer || manuallyAssigned($0) }) {
+            return lang.text("All roles are assigned manually.")
+        }
+        switch rules.allocation(in: budgets) {
+        case .roles: return lang.text("Roles stay assigned unless quota runs out.")
+        case .awaitingEstimates: return lang.text("Using roles until both estimates are ready.")
+        case .equal: return lang.text("Equal token estimates. Using roles.")
+        case .moreTokens(let agent): return lang.text("%@ has more tokens. Fixed roles stay assigned.", agent.name)
         }
     }
 
     private func preference(_ role: EnsembleRole) -> some View {
-        let choice = coordinator.rules[role]
         let title = lang.text(role.rawValue)
-        let name = assignments[role] ?? role.fallback
-        let label = choice == .crossCheck || choice == .followDesigner ? option(choice, role: role) : name.name
+        let agent = assignments[role] ?? role.fallback
         return HStack(spacing: 6) {
             EnsembleGlyph(role: role)
             Text(title)
@@ -135,19 +149,21 @@ struct EnsemblePreferences: View {
                 Text(verbatim: role.rawValue).font(.callout).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-            Menu {
-                Picker(title, selection: Binding(get: { coordinator.rules[role] }, set: {
-                    coordinator.prefer($0, for: role)
-                })) {
-                    ForEach(role.choices, id: \.self) { choice in
-                        Text(option(choice, role: role)).tag(choice)
-                    }
-                }.labelsHidden().pickerStyle(.inline)
-            } label: {
-                EnsembleMenuLabel(title: label, agent: label == name.name ? name : nil)
+            if rules.useCapacity && manuallyAssigned(role) {
+                let help = role == .designer && coordinator.selectedSession != nil
+                    ? lang.text("Use automatic assignment and start a new conversation")
+                    : lang.text("Restore automatic assignment for %@", title)
+                Button { coordinator.prefer(.automatic, for: role) } label: {
+                    Image(systemName: "arrow.uturn.backward").font(.callout).foregroundStyle(.secondary)
+                }
+                .buttonStyle(InlineActionStyle(inset: 4, minimumHeight: 26))
+                .help(help).accessibilityLabel(help)
             }
-            .ensembleMenu(title, value: option(choice, role: role))
-            .help(option(choice, role: role))
+            EnsembleClientPicker(title: title, agent: agent, path: coordinator.path) { choice in
+                coordinator.prefer(choice == .codex ? .codex : .antigravity, for: role)
+            }
+            .help(lang.text("Choose a client for %@", title))
+            .fixedSize()
         }
         .lineLimit(1).frame(minHeight: rowHeight, maxHeight: paired || layout.sideBySide ? 46 : rowHeight)
     }
