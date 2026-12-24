@@ -100,13 +100,13 @@ public struct ConversationTurn: Sendable, Identifiable {
 
     /// Same immutable destination, ID and payload for initial delivery and
     /// recovery. No automatic fallback to a new thread or another surface.
-    public func poll(waitSeconds: Int = 3) throws -> AgentTurnStatus {
+    public func poll(waitSeconds: Int = 3, codexSession: EnsembleCodexSession? = nil) throws -> AgentTurnStatus {
         guard (0...60).contains(waitSeconds), canonicalRoot(directory) == directory else {
             throw SourceError.unavailable("The calling project or session link has changed.")
         }
         let status: AgentTurnStatus
         switch agent {
-        case .codex: status = try CodexWorkflow.fromApp(self, waitSeconds: waitSeconds)
+        case .codex: status = try CodexWorkflow.fromApp(self, waitSeconds: waitSeconds, session: codexSession)
         case .antigravity: status = try AntigravityWorkflow.fromApp(self, waitSeconds: waitSeconds)
         }
         let cli = target?.isCodexCLI == true || target?.isAntigravityCLI == true

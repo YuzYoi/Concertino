@@ -66,6 +66,7 @@
     max-height:126px;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap}
   .detail b {font-weight:520;color:var(--ink)}
   .detail p {margin:5px 0 0}
+  #approval {margin:0 0 10px;font-size:12px;line-height:1.5;color:var(--soft);overflow-wrap:anywhere}
   #summary {color:var(--ink);max-height:180px}
   #summary b {display:block;font-size:12px;font-weight:600}
   #summary p {white-space:pre-wrap}
@@ -124,6 +125,7 @@
     <div class="end" id="to"><svg viewBox="0 0 20 20" class="icon" aria-hidden="true"><rect x="3.25" y="2.75" width="13.5" height="14.5" rx="2.7"/><path d="M10 7.8h3.6M10 12.6h3.6M6.4 7.2l.8.8L8.6 6.4M6.4 12l.8.8 1.4-1.6"/></svg><span id="result"></span></div>
   </div>
   <div class="detail" id="detail" hidden></div>
+  <p id="approval" hidden></p>
   <section class="detail" id="summary" hidden><b></b><p></p></section>
   <footer hidden><span id="count"></span><button type="button" id="refresh"><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M20.1 9.2a8.5 8.5 0 1 0 .1 5.3M20.1 3.8v5.4h-5.4"/></svg><span id="refresh-label"></span></button></footer>
 </main>
@@ -138,6 +140,9 @@
     title:["Ensemble","协奏","協奏","アンサンブル"],
     designing:["Planning","制定分工","規劃分工","計画中"],
     confirming:["Review here","等待确认分工","等待確認分工","この会話で分担を確認"],
+    planHelp:["Review the plan in this chat. Allowing tool access does not send tasks.","在当前会话确认分工。允许使用工具后，任务仍需你确认才会发出。","在目前的對話確認分工。允許使用工具後，仍需你確認才會送出任務。","この会話で分担を確認してください。ツールの使用を許可しただけではタスクは送信されません。"],
+    replyHelp:["Reply in this chat with the confirmation line from the Designer. No change to global permissions is needed.","请在这里回复 Designer 给出的整行确认文字，无需更改全局权限。","請在這裡回覆 Designer 提供的整行確認文字，無需更改全域權限。","Designer が示す確認文をこの会話にそのまま返信してください。全体の権限設定を変える必要はありません。"],
+    noPlanHelp:["No pending tasks were sent. For prompts in future Codex chats, check that the chat uses On request.","待确认的任务未发出。若希望新对话弹出确认框，请检查 Codex 会话的审批策略是否为 On request。","待確認的任務未送出。若希望新對話顯示確認視窗，請檢查 Codex 對話的核准原則是否為 On request。","確認待ちのタスクは送信されていません。新しい Codex の会話で確認画面を使うには、承認ポリシーが On request か確認してください。"],
     working:["In progress","执行中","執行中","実行中"],
     summarizing:["Summarizing","汇总中","彙整中","集約中"],
     done:["Completed","已完成","已完成","完了"],
@@ -245,6 +250,11 @@
     const issue = stage==="stopped" && ["unconfirmed","approvalExpired","formUnavailable","callerChanged"].includes(flow.confirmationIssue);
     const label = error ? "offline" : issue ? flow.confirmationIssue : stage;
     if (byId("stage").textContent !== t(label)) byId("stage").textContent = t(label);
+    const help = stage==="confirming" ? (current.confirmation==="reply" ? "replyHelp" : "planHelp")
+      : issue && label==="formUnavailable" && flow.designer==="codex" ? "noPlanHelp" : "";
+    const hint = byId("approval");
+    hint.hidden = !help;
+    if (help && hint.textContent!==t(help)) hint.textContent=t(help);
     byId("stage").className = "badge " + (["failed","unavailable","notSent","offline"].includes(label) ? "warn" :
       ["working","summarizing","designing"].includes(label) ? "live" : "");
     // JSON object key order may change between calls. Never restart a note,
@@ -360,6 +370,8 @@
   }
   function receive(value) {
     if (closed || !valid(value) || (current && (current.handle!==value.handle || current.terminal))) return false;
+    if (value.flow.stage==="confirming" && !value.confirmation && current?.confirmation)
+      value={...value,confirmation:current.confirmation};
     current=value; error=false; failures=0; draw(); schedule(); return true;
   }
   function complete(id,value) {

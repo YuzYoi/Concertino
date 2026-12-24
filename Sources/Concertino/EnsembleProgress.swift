@@ -31,7 +31,7 @@ struct EnsembleProgress: View {
                 EnsembleRecordBody(record: record).id(run.id)
                 if case .notSent(let reason) = coordinator.phase {
                     Text(lang.text(reason.rawValue)).textSelection(.enabled)
-                } else if case .failed(let message) = coordinator.phase {
+                } else if case .failed(let message) = coordinator.phase, record.flow.writerBusy != true {
                     Text(lang.diagnostic(message)).textSelection(.enabled)
                 } else if coordinator.phase == .stopped {
                     Text(lang.text("Sent tasks may still finish in the original clients.")).foregroundStyle(.secondary)
@@ -39,7 +39,7 @@ struct EnsembleProgress: View {
                 if coordinator.phase == .confirming {
                     Divider()
                     HStack(spacing: 12) {
-                        Text(lang.text("Each client uses one conversation. Steps and results are shared as needed."))
+                        Text(lang.text("Confirm to share the listed tasks and required results. Assigned clients use quota."))
                             .font(.callout).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
@@ -94,6 +94,11 @@ private struct EnsembleRecordBody: View {
             if !record.final.isEmpty && (selection == nil || selection == .result || record.flow.steps.isEmpty) {
                 if !record.flow.steps.isEmpty { Divider() }
                 Text(verbatim: record.final).textSelection(.enabled)
+            }
+            if record.flow.writerBusy == true {
+                Text(lang.text("Codex has this conversation open. The blocked message was not sent. Check completed tasks before continuing in Codex."))
+                    .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

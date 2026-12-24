@@ -75,7 +75,8 @@ enum EnsembleMCP {
     }
 
     static func result(_ ticket: EnsembleBridge.Ticket?, handle: EnsembleBridge.Handle,
-                       update: EnsembleBridge.Update? = nil, readOnly: Bool = false) throws -> Object {
+                       update: EnsembleBridge.Update? = nil, readOnly: Bool = false,
+                       replyInChat: Bool = false) throws -> Object {
         let flow = ticket?.flow ?? EnsembleFlow(stage: .unavailable)
         let raw = try JSONSerialization.jsonObject(with: JSONEncoder().encode(flow))
         let colors = Dictionary(uniqueKeysWithValues: Agent.allCases.map {
@@ -85,6 +86,11 @@ enum EnsembleMCP {
                              "cards": ticket?.cards ?? [:], "colors": colors]
         if let summary = ticket?.summary { value["summary"] = summary }
         var lines = ["Concertino Ensemble · " + flow.title]
+        if flow.stage == .confirming, !readOnly {
+            // The read-only widget must never receive the confirmation code.
+            value["confirmation"] = (replyInChat || update?.awaitingReply == true) ? "reply" : "review"
+            lines.append("Show the plan and quota use first. Permission to use a tool is separate from user confirmation of this plan.")
+        }
         if flow.confirmationIssue != nil {
             lines.append("Stopped before dispatching the pending tasks. Do not retry or use a different tool.")
         }
@@ -101,10 +107,10 @@ enum EnsembleMCP {
         if let message = update?.message, !message.isEmpty { lines.append(message) }
         // start_ensemble asks for the first next action. If next itself
         // returned a chat challenge, issuing it again would only poll a human.
-        let waitingForReply = flow.stage == .confirming && update != nil
+        let waitingForReply = flow.stage == .confirming && update?.awaitingReply == true
         if !readOnly, !flow.stage.terminal, !waitingForReply {
             lines.append("Use advance_ensemble with the same handle " + handle.value + " and caller_context.")
-            if update?.message.isEmpty != false {
+            if update?.message.isEmpty != false || flow.stage == .confirming {
                 if let next = ticket?.next {
                     lines.append("Next action: next, role " + next.rawValue + ".")
                 } else if flow.stage == .summarizing {
@@ -149,7 +155,8 @@ enum EnsembleMCP {
     }
 
     static func call(_ name: String, client: Agent, arguments: Object, bridge: EnsembleBridge = .live,
-                     question: ReviewElicitation.Question? = nil, write: @escaping (Object) -> Void = { _ in }) throws -> Object {
+                     offersForms: Bool = false, question: ReviewElicitation.Question? = nil,
+                     write: @escaping (Object) -> Void = { _ in }) throws -> Object {
         let prefs = SessionLinks.preferences
         try requireClients(prefs)
         let handle = (arguments["handle"] as? String).flatMap(EnsembleBridge.Handle.init)
@@ -166,7 +173,8 @@ enum EnsembleMCP {
                 try? JSONDecoder().decode(EnsembleRules.self, from: $0)
             } ?? EnsembleRules()
             let value = try bridge.start(command, plan: plan, rules: rules, balances: EnsembleBalance.read(rules, defaults: prefs))
-            return try result(value, handle: value.handle)
+            return try result(value, handle: value.handle,
+                              replyInChat: !offersForms || command.identity.requiresChatConfirmation())
         }
         guard name == "advance_ensemble", let handle else { throw EnsembleIssue("Invalid Ensemble arguments.") }
         let action = try action(arguments)
@@ -181,6 +189,7 @@ enum EnsembleMCP {
                     lines.append("\(step.role.rawValue) · \(step.client.name)" + (after.isEmpty ? "" : " ← " + after) + "\n" + task)
                 }
                 lines.append(lang.text("Only the listed tasks and their required results are shared."))
+                lines.append(lang.text("Confirming uses the assigned clients’ quotas."))
                 try form.ask(message: lines.joined(separator: "\n\n"), title: title,
                              reject: lang.text("Cancel"), approve: lang.text("Confirm and run"), write: write, timeout: 90)
                 return true
@@ -197,6 +206,8 @@ enum EnsembleMCP {
             return .init(uri: result.uri, output: result.text)
         })
         let update = try bridge.advance(handle, action: action, access: access)
-        return try result(update.ticket, handle: handle, update: update)
+        let replyInChat = update.ticket.flow.stage == .confirming &&
+            (!offersForms || update.awaitingReply || (try? access.identity().requiresChatConfirmation()) == true)
+        return try result(update.ticket, handle: handle, update: update, replyInChat: replyInChat)
     }
 }

@@ -636,11 +636,13 @@ def check(bundle, home):
                                                  text=True, cwd=project, env=shared, timeout=12)
                 return json.loads(output)["hookSpecificOutput"]["additionalContext"]
             assert ctx in prompt(task)
-            pending = call("start_ensemble", **dict(start, request_id=str(uuid.uuid4())))["structuredContent"]
-            assert pending["flow"]["stage"] == "confirming"
+            pending = call("start_ensemble", forms=True, **dict(start, request_id=str(uuid.uuid4())))["structuredContent"]
+            assert pending["flow"]["stage"] == "confirming" and pending["confirmation"] == "reply"
+            assert "confirmation" not in call("ensemble_progress", handle=pending["handle"])["structuredContent"]
             args = dict(caller_context=ctx, handle=pending["handle"])
             challenge = call("advance_ensemble", forms=True, action="next", role=local_role, **args)
             assert challenge["structuredContent"]["flow"] == pending["flow"]
+            assert challenge["structuredContent"]["confirmation"] == "reply"
             text = challenge["content"][0]["text"]
             reply = next(line for line in text.splitlines() if line.startswith("Confirm and run "))
             assert reply not in json.dumps(challenge["structuredContent"]) and "Next action:" not in text

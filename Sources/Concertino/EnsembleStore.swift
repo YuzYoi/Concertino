@@ -16,6 +16,7 @@ import Foundation
         let id = UUID()
         let started = Date()
         let request: EnsembleRequest
+        let codexSession = EnsembleCodexSession()
         var assignments: [EnsembleRole: Agent]
         var sessions: [Agent: Session] = [:]
         var planningAgent: Agent?
@@ -54,7 +55,10 @@ import Foundation
     @Published private(set) var historyRevision = 0
     @Published private(set) var historyIssue = false
     @Published private(set) var phase = Phase.idle {
-        didSet { if phase != oldValue { saveRecord() } }
+        didSet {
+            if oldValue.locked && !phase.locked { run?.codexSession.finish() }
+            if phase != oldValue { saveRecord() }
+        }
     }
     @Published private(set) var run: Run?
     @Published private(set) var quitting = false
@@ -271,7 +275,7 @@ import Foundation
         let turn = try await current.request.turn(.designer, agent: agent, prompt: prompt,
                                                   resume: current.sessions[agent], via: delivery)
         try authorize(turn, id: id, access: access)
-        let reply = try await delivery.deliver(turn)
+        let reply = try await delivery.deliver(turn, current.codexSession)
         try receive(reply, turn: turn, id: id)
         if current.plan == nil { run?.planningAgent = agent }
         chosenDesigner = agent
@@ -315,9 +319,9 @@ import Foundation
             run?.active = Set(batch.map(\.role))
             try await withThrowingTaskGroup(of: (EnsembleRole, ConversationTurn, EnsembleDelivery.Reply).self) { group in
                 for (role, turn) in messages {
-                    group.addTask { [delivery] in
+                    group.addTask { [delivery, session = current.codexSession] in
                         try Task.checkCancellation()
-                        return (role, turn, try await delivery.deliver(turn))
+                        return (role, turn, try await delivery.deliver(turn, session))
                     }
                 }
                 for try await (role, turn, reply) in group {

@@ -48,12 +48,12 @@ struct EnsembleDelivery: Sendable {
         throw EnsembleIssue("This model doesn’t support that effort. Choose the client default.")
     }
 
-    var deliver: @Sendable (ConversationTurn) async throws -> Reply = { turn in
+    var deliver: @Sendable (ConversationTurn, EnsembleCodexSession) async throws -> Reply = { turn, session in
         let start = ContinuousClock.now
         while start.duration(to: .now) < .seconds(1800) {
             try Task.checkCancellation()
             let receipt = try await Task.detached(priority: .userInitiated) {
-                try turn.poll(waitSeconds: 3)
+                try turn.poll(waitSeconds: 3, codexSession: session)
             }.value
             try Task.checkCancellation()
             switch receipt.status {

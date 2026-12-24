@@ -1518,3 +1518,16 @@
 
 "Reconnect for new tools" = "Reconnect for new tools";
 "Projects are connected. Reconnect %@ to use Ensemble and local commands in a chat." = "Projects are connected. Reconnect %@ to use Ensemble and local commands in a chat.";
+
+"Confirming uses the assigned clients’ quotas." = "Confirming uses the assigned clients’ quotas.";
+"Confirm to share the listed tasks and required results. Assigned clients use quota." = "Confirm to share the listed tasks and required results. Assigned clients use quota.";
+"Codex conversation in use" = "Codex conversation in use";
+"Codex has this conversation open. The blocked message was not sent. Check completed tasks before continuing in Codex." = "Codex has this conversation open. The blocked message was not sent. Check completed tasks before continuing in Codex.";
+"WhatsNew.EnsembleContinuity.title" = "Keep Ensemble in one Codex chat";
+"WhatsNew.EnsembleContinuity.detail" = "Concertino keeps its Codex connection open while you review the plan and the other client works. If the conversation is busy, you can see what was sent.";
+"WhatsNew.EnsembleConsent.title" = "Know where to confirm";
+"WhatsNew.EnsembleConsent.detail" = "In a chat, granting access to a tool and confirming a plan are separate steps. If the chat cannot show a prompt, reply with the confirmation line in that same chat.";
+"WhatsNew.EnsembleCommand.title" = "Find Concertino in your client";
+"WhatsNew.EnsembleCommand.detail" = "Install the optional Concertino skill for supported clients. If a project is missing a connection or hook, Ensemble points you to the relevant setting.";
+"WhatsNew.TaskAlignment.title" = "Clearer task flow";
+"WhatsNew.TaskAlignment.detail" = "Task connections align with their icons. Role preferences and network time ranges now use the same controls as token activity.";

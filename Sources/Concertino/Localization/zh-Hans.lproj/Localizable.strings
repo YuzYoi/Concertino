@@ -1518,3 +1518,16 @@
 
 "Reconnect for new tools" = "重新连接以使用新工具";
 "Projects are connected. Reconnect %@ to use Ensemble and local commands in a chat." = "项目已连接。重新连接 %@ 后，即可在会话中使用协奏和本机命令。";
+
+"Confirming uses the assigned clients’ quotas." = "确认后会使用参与分工的客户端额度。";
+"Confirm to share the listed tasks and required results. Assigned clients use quota." = "确认后仅共享列出的任务和必要的结果，并使用相应客户端的额度。";
+"Codex conversation in use" = "Codex 会话占用中";
+"Codex has this conversation open. The blocked message was not sent. Check completed tasks before continuing in Codex." = "Codex 正在使用这个会话，受阻的消息未发出。请先核对已完成的任务，再到 Codex 继续。";
+"WhatsNew.EnsembleContinuity.title" = "协奏沿用同一条 Codex 会话";
+"WhatsNew.EnsembleContinuity.detail" = "等待你确认分工或另一端返回结果时，Concertino 会保持与 Codex 的连接。会话被占用时，可以查看哪些任务已完成。";
+"WhatsNew.EnsembleConsent.title" = "明确分工确认方式";
+"WhatsNew.EnsembleConsent.detail" = "在会话中，允许使用工具和确认分工是两个步骤。无法显示确认框时，可在原会话回复指定的确认文字。";
+"WhatsNew.EnsembleCommand.title" = "在客户端查找协奏";
+"WhatsNew.EnsembleCommand.detail" = "可安装 Concertino 技能，在支持的客户端中调用协奏。项目缺少连接或钩子时，协奏页会提示检查相应设置。";
+"WhatsNew.TaskAlignment.title" = "分工图与选项对齐";
+"WhatsNew.TaskAlignment.detail" = "任务连线与图标中心对齐。分工方式和网络时间范围沿用用量图的文字切换方式。";

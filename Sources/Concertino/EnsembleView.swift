@@ -132,21 +132,28 @@ struct EnsembleView: View {
 
     private func connection(_ project: EnsembleProject?) -> some View {
         let agent = Agent.allCases.first { project?.reference(for: $0) == nil }
+        let enabled = store.desktopConnections[path]?.isConnected == true
+        let link = store.projectLinks[path]
+        let clientIssue = enabled && link != nil && link != .connected
+        let checking = store.pendingConnections[path] != nil || (enabled && link == nil)
         let message = !store.canCollaborate ? lang.text("Enable Codex and Antigravity in Settings.")
             : agent.map { lang.text("Open a conversation in this folder in %@ first.", $0.name) }
-            ?? lang.text("Allow both apps to work in this folder before sending.")
+            ?? (checking ? lang.text("Checking MCP configuration")
+                : clientIssue ? link?.guidance(in: lang) : nil)
+            ?? lang.text(store.desktopConnections[path]?.unavailableReason ?? "Allow both apps to work in this folder before sending.")
         return SectionCard {
             workingFolder.padding(.bottom, 6)
             HStack(spacing: 8) {
                 Text(message).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                if !store.canCollaborate || agent == nil {
+                if !store.canCollaborate || (agent == nil && !checking) {
                     Button {
                         if !store.canCollaborate { store.openSettings(.sources) }
+                        else if clientIssue { store.openSettings(.general) }
                         else { store.libraryEditor = .access(path) }
                     } label: {
                         HStack(spacing: 4) {
-                            Text(lang.text(store.canCollaborate ? "Review access" : "Settings"))
+                            Text(lang.text(store.canCollaborate && !clientIssue ? "Review access" : "Settings"))
                             Image(systemName: "chevron.forward").font(.system(size: 9, weight: .medium))
                         }.font(.callout).fixedSize()
                     }

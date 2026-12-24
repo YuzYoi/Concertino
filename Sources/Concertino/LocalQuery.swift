@@ -208,6 +208,7 @@ extension LocalCommand {
         var item: Object = ["started": timestamp(value.started), "stage": value.flow.stage.rawValue, "tasks": steps,
                             "designer": value.flow.designer?.rawValue ?? "", "result": String(value.final.prefix(512))]
         if let issue = value.flow.confirmationIssue { item["confirmation_issue"] = issue.rawValue }
+        if value.flow.writerBusy == true { item["delivery_issue"] = "codex_writer_busy" }
         return item
     }
 }

@@ -28,6 +28,45 @@ enum ConversationTurnChecks {
             throw SourceError.unavailable("Refusing to test on a real conversation.")
         }
         if ConversationTurn.handleWorker(args) { return true }
+        if args.count == 2, args[0] == "--test-ensemble-writer" {
+            let session = try SessionLinkReader.session(args[1])
+            let project = home.appendingPathComponent("project").path
+            let owner = EnsembleCodexSession()
+            defer { owner.finish() }
+            let other = home.appendingPathComponent("active-writer")
+            defer { try? FileManager.default.removeItem(at: other) }
+            for phase in ["Plan", "Worker", "Summary"] {
+                let turn = try ConversationTurn(source: session, project: project, destination: .original, prompt: phase)
+                let status = try turn.poll(waitSeconds: 5, codexSession: owner)
+                let answer = try turn.confirmedReply(status)
+                let again = try turn.poll(waitSeconds: 0, codexSession: owner)
+                guard status.status == "completed", answer.session.id == session.id, status.replyRef == again.replyRef else {
+                    throw SourceError.unavailable("Ensemble lost its writer or its receipt.")
+                }
+                // A different client would reject a new thread/resume from here.
+                if phase == "Plan" { try Data().write(to: other) }
+            }
+            owner.finish()
+            let final = try ConversationTurn(source: session, project: project, destination: .original, prompt: "Too late")
+            do {
+                _ = try final.poll(waitSeconds: 5, codexSession: owner)
+                throw SourceError.unavailable("A completed run still accepted a message.")
+            } catch SourceError.unavailable(let detail) where detail.contains("link has changed") {}
+            try FileManager.default.removeItem(at: other)
+            let expiring = EnsembleCodexSession(idleTimeout: 0.01)
+            defer { expiring.finish() }
+            let draft = try ConversationTurn(source: session, project: project, destination: .original, prompt: "Waiting")
+            let receipt = try draft.poll(waitSeconds: 5, codexSession: expiring)
+            guard receipt.status == "completed" else { throw SourceError.unavailable("Plan was not delivered.") }
+            try Data().write(to: other)
+            Thread.sleep(forTimeInterval: 0.25)
+            let late = try ConversationTurn(source: session, project: project, destination: .original, prompt: "Blocked")
+            do {
+                _ = try late.poll(waitSeconds: 5, codexSession: expiring)
+                throw SourceError.unavailable("A different writer acquired this chat while idle.")
+            } catch CodexWorkflow.ReplyBlock.activeWriter {}
+            return true
+        }
         if args.count == 2, args[0] == "--test-catalog" {
             let catalog = try ReplyCatalog.read(for: SessionLinkReader.session(args[1]))
             var values: [String: Any] = [

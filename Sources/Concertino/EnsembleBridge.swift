@@ -84,6 +84,7 @@ struct EnsembleBridge: Sendable {
         let ticket: Ticket
         var message: String = ""
         var output: String?
+        var awaitingReply = false
     }
 
     private func folder(_ id: UUID) -> URL { directory.appendingPathComponent(id.uuidString, isDirectory: true) }
@@ -199,7 +200,7 @@ struct EnsembleBridge: Sendable {
                         Show the full plan, recipients and quota use. Ask the user to reply here within 10 minutes with exactly:
                         \(reply)
                         Wait for the next user prompt. Only the original prompt hook can confirm. Never approve it yourself.
-                        """)
+                        """, awaitingReply: true)
                     }
                     let approved: Bool
                     do { approved = try confirm(ticket, caller) }

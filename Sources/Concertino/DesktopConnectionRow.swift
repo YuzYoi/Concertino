@@ -76,14 +76,7 @@ struct DesktopConnectionButton: View {
         if let reason = state?.unavailableReason { return lang.text(reason) }
         if case .recoverable = state { return lang.text("Connect will restore this folder’s Antigravity project and set up its Concertino automation.") }
         if state?.isConnected == true {
-            switch store.projectLinks[path] {
-            case .hookIssue(let hook): return lang.text(hook.issue?.detail ?? "Checking MCP configuration")
-            case .antigravityHookIssue(let hook): return lang.text(hook.issue?.detail ?? "Checking MCP configuration")
-            case .otherBuild(let agent): return lang.text("%@ is connected to a different build of Concertino MCP.", agent.name)
-            case .waitingForClients: return lang.text("This project is enabled. Check the connection for each client in Settings → Concertino MCP.")
-            case .connected: return lang.text("Concertino tools are allowed in this project.")
-            case nil: return lang.text("Checking MCP configuration")
-            }
+            return store.projectLinks[path]?.guidance(in: lang) ?? lang.text("Checking MCP configuration")
         }
         return lang.text(purpose)
     }
@@ -126,6 +119,18 @@ struct DesktopConnectionButton: View {
         .font(.subheadline)
         .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 9, minimumHeight: DesignTokens.sessionMetadataHeight))
         .onChange(of: enabled) { _, isEnabled in if !isEnabled { showStatus = false } }
+    }
+}
+
+extension ProjectLinkStatus {
+    func guidance(in lang: AppLanguage) -> String {
+        switch self {
+        case .hookIssue(let hook): lang.text(hook.issue?.detail ?? "Checking MCP configuration")
+        case .antigravityHookIssue(let hook): lang.text(hook.issue?.detail ?? "Checking MCP configuration")
+        case .otherBuild(let agent): lang.text("%@ is connected to a different build of Concertino MCP.", agent.name)
+        case .waitingForClients: lang.text("This project is enabled. Check the connection for each client in Settings → Concertino MCP.")
+        case .connected: lang.text("Concertino tools are allowed in this project.")
+        }
     }
 }
 

@@ -56,7 +56,8 @@ struct EnsembleFlow: Equatable, Codable, Sendable {
     }
     var stage: Stage
     var confirmationIssue: ConfirmationIssue?
-    var title: String { confirmationIssue?.title ?? stage.title }
+    var writerBusy: Bool?
+    var title: String { writerBusy == true ? "Codex conversation in use" : confirmationIssue?.title ?? stage.title }
     var designer: Agent?
     var steps: [Step] = []
 
@@ -78,6 +79,9 @@ struct EnsembleFlow: Equatable, Codable, Sendable {
         case .failed: .failed
         }
         self.stage = stage
+        if case .failed(let message) = phase, message == CodexWorkflow.ReplyBlock.activeWriter.rawValue {
+            writerBusy = true
+        }
         designer = run.assignments[.designer]
         steps = (run.plan?.steps ?? []).map {
             let role = $0.role

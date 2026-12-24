@@ -173,6 +173,7 @@ public enum SessionLinkHook {
             } else if let command {
                 identity? += """
                 \nThis conversation is the Designer for /concertino. Do not open an app or create another Designer.
+                Before starting, briefly tell the user in their language that the client may ask for tool access first. Only the user can grant it. Tool access never approves the plan. Never change global approval settings.
                 If there is no task, ask for one here. Otherwise call start_ensemble once with this caller_context, request_id \(command.requestID), the exact text after the command as goal, and your plan. Use only necessary roles, one line each, e.g. "- [Worker] …" and "- [QC after Worker] …". Keep private context out.
                 Follow advance_ensemble next for each role. Do local steps in this chat and report them. Poll peer steps with the same handle and role. Never authorize yourself or send a separate turn. Stop on refusal or failure. Use finish for your synthesis and give the result here.
                 """

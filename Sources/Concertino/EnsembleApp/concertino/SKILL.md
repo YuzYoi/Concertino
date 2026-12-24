@@ -7,7 +7,8 @@ description: Coordinate Concertino Ensemble in the current Codex or Antigravity 
 
 Use this chat as the Designer. Keep the project, model, user interaction and synthesis in this conversation. Never open the application, write to this conversation through another engine, spawn another Designer, or use a separate sender.
 
-1. Read the current Concertino hook's caller_context. If it or the Ensemble tools are missing, explain which client connection needs attention. If the user hasn't supplied a task, ask for it here.
+1. Read the current Concertino hook's caller_context. If it or the Ensemble tools are missing, identify which client needs attention. In Codex, check the Concertino UserPromptSubmit hook and trust status. In Antigravity, check PreInvocation. Check the client under Concertino Settings → Concertino MCP. If the user hasn't supplied a task, ask for it here.
+   When a task is supplied, briefly explain that the client may ask to use Ensemble tools before showing the plan. Allowing a tool never confirms the plan. If approval prompts are unavailable, follow the tool's in-chat instructions. For interactive prompts, the user can select On request in Codex and check the new conversation's actual permissions. Never change global settings or approve on the user's behalf. If blocked before start_ensemble returns, report the tool access issue without claiming tasks have started.
 2. For a new request, call start_ensemble once with caller_context, the exact goal after the command, the hook's request_id and your own plan. Only when the host removed the skill mention before the hook, use a single fresh UUID for the request. Reuse it on retries. Include only the necessary roles in prerequisite order. Write one bounded, self-contained task per role, for example
 
        - [Planner] Define the required behavior.

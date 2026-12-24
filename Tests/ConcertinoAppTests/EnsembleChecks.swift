@@ -325,6 +325,10 @@ import AppKit
             try expect(moved.ticket.flow.stage == .confirming && moved.ticket.flow.steps[0].client == peer &&
                        moved.ticket.work?.confirmation != relay.work?.confirmation && deliveries.count == 3,
                        "Exhaustion needs a new approval tied to the changed destination")
+            let redirected = try EnsembleMCP.result(moved.ticket, handle: relay.handle, update: moved)
+            let instruction = (redirected["content"] as? [[String: String]])?.first?["text"] ?? ""
+            try expect((redirected["structuredContent"] as? [String: Any])?["confirmation"] as? String == "review" &&
+                       instruction.contains("Next action: next"), "A new recipient still needs a consent request")
             let cancelled = try bridge.advance(relay.handle, action: .stop, access: access(true))
             try expect(cancelled.ticket.flow.confirmationIssue == nil && cancelled.ticket.flow.title == "Stopped",
                        "A manual stop must stay distinct from an unconfirmed plan")
@@ -398,6 +402,8 @@ import AppKit
             let challenge = try advance()
             try expect(challenge.message.contains(reply), "A non-interactive client must ask in the user's language")
             let packet = try EnsembleMCP.result(challenge.ticket, handle: plan.handle, update: challenge)
+            try expect((packet["structuredContent"] as? [String: Any])?["confirmation"] as? String == "reply",
+                       "Show where the user confirms even if the host advertises forms")
             let instructions = (packet["content"] as? [[String: String]])?.first?["text"] ?? ""
             try expect(instructions.contains(reply) && !instructions.contains("Use advance_ensemble") &&
                        !instructions.contains("Next action:"), "Wait for the user's prompt instead of polling for approval")
@@ -496,7 +502,7 @@ import AppKit
                                           goal: "Only for this run", confirm: true)
         let stub = Stub()
         var delivery = EnsembleDelivery()
-        delivery.deliver = { try await stub.send($0) }
+        delivery.deliver = { turn, _ in try await stub.send(turn) }
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: home) }
         let desk = EnsembleStore(defaults: defaults, delivery: delivery, historyRoot: home)
@@ -511,6 +517,13 @@ import AppKit
         let before = await stub.turns
         try expect(desk.phase == .confirming && before.count == 1 && before[0].target == nil,
                    "Double click starts only one new Designer. Wait for consent")
+        if let run = desk.run {
+            let blocked = EnsembleFlow(run, phase: .failed(CodexWorkflow.ReplyBlock.activeWriter.rawValue))
+            let saved = try JSONDecoder().decode(EnsembleFlow.self, from: JSONEncoder().encode(blocked))
+            try expect(saved.title == "Codex conversation in use" && saved.confirmationIssue == nil &&
+                       EnsembleFlow(run, phase: .failed("Other")).writerBusy == nil,
+                       "A busy writer and a declined plan require different instructions after reopening")
+        }
         desk.approve()
         desk.approve()
         try await wait()
@@ -530,7 +543,7 @@ import AppKit
                    "Native runs keep tasks and results in the same archive as inline runs")
 
         let relayStub = Stub()
-        delivery.deliver = { try await relayStub.send($0) }
+        delivery.deliver = { turn, _ in try await relayStub.send(turn) }
         let relay = EnsembleStore(defaults: defaults, delivery: delivery)
         let reuse = try EnsembleRequest(project: project, designer: sessions[1], rules: rules, budgets: [:],
                                          goal: "Use the original", confirm: true)
@@ -564,7 +577,7 @@ import AppKit
         try expect(cancelled == sent.count && desk.phase == .stopped, "Cancelling a queued launch cannot submit it")
 
         let quittingStub = Stub()
-        delivery.deliver = { try await quittingStub.send($0) }
+        delivery.deliver = { turn, _ in try await quittingStub.send(turn) }
         let quitting = EnsembleStore(defaults: defaults, delivery: delivery)
         quitting.start(request, access: allow)
         for _ in 0..<250 where quitting.phase.running { try await Task.sleep(for: .milliseconds(8)) }
@@ -637,7 +650,7 @@ import AppKit
 
         let probe = ParallelProbe()
         var delivery = EnsembleDelivery()
-        delivery.deliver = { try await probe.send($0) }
+        delivery.deliver = { turn, _ in try await probe.send(turn) }
         let parallel = EnsembleStore(defaults: defaults, delivery: delivery)
         parallel.start(request, access: allow)
         try expect(parallel.owns(sessions[1].id), "Protect the lead while a request is active")
@@ -667,7 +680,7 @@ import AppKit
                                            budgets: [:], goal: "Keep this draft", confirm: true)
         for reason in [CodexWorkflow.ReplyBlock.activeWriter, .runningTurn] {
             let log = Stub()
-            delivery.deliver = { turn in
+            delivery.deliver = { turn, _ in
                 _ = try await log.send(turn)
                 throw reason
             }
@@ -685,7 +698,7 @@ import AppKit
                        "A refused Designer must preserve the draft, without retrying or changing clients")
         }
         let later = Stub()
-        delivery.deliver = { turn in
+        delivery.deliver = { turn, _ in
             let result = try await later.send(turn)
             if await later.turns.count > 1 { throw CodexWorkflow.ReplyBlock.runningTurn }
             return result
@@ -697,7 +710,7 @@ import AppKit
         try await wait(partial)
         try expect(partial.phase == .failed(CodexWorkflow.ReplyBlock.runningTurn.rawValue),
                    "A refusal after planning cannot mark the whole run unsent")
-        delivery.deliver = { turn in
+        delivery.deliver = { turn, _ in
             _ = try await rejected.send(turn)
             throw EnsembleIssue("Delivery unconfirmed")
         }

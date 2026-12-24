@@ -150,13 +150,15 @@ enum SessionMCP {
                     if connection == nil, let pending { connection = MCPConnection(pending) }
                     pending = nil
                     let activeHost = host
+                    let supportsForms = offersForms
                     let tool = (request["params"] as? Object)?["name"] as? String
                     let question = offersForms && (tool == "propose_review" || tool == "advance_ensemble") ? forms.register(parent: id) : nil
                     inFlight.enter()
                     toolQueue.async {
                         defer { forms.remove(question); inFlight.leave() }
                         autoreleasepool {
-                            if let reply = respond(request, client: activeHost, writer: writer, question: question) {
+                            if let reply = respond(request, client: activeHost, writer: writer, offersForms: supportsForms,
+                                                   question: question) {
                                 writer.write(reply)
                             }
                         }
@@ -230,7 +232,7 @@ enum SessionMCP {
                     return ["jsonrpc": "2.0", "id": id, "result": result]
                 case "start_ensemble", "advance_ensemble", "ensemble_progress":
                     guard let client else { return rpcError(id, -32602, "A desktop MCP client is required.") }
-                    result = try EnsembleMCP.call(name, client: client, arguments: arguments,
+                    result = try EnsembleMCP.call(name, client: client, arguments: arguments, offersForms: offersForms,
                                                   question: question, write: writer.write)
                     return ["jsonrpc": "2.0", "id": id, "result": result]
                 case "record_work_summary":

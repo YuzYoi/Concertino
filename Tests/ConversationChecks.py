@@ -190,6 +190,21 @@ def check(binary, home):
         process.terminate()
         process.wait(timeout=10)
 
+    # While the confirmation sheet is open, Desktop can try to take the
+    # conversation. The native run must use its existing writer for all roles.
+    saved = json.loads(state.read_text())
+    state.write_text(json.dumps(dict(saved, status={"type": "idle"})))
+    resumes = home / "resume-options"
+    before = len(resumes.read_text().splitlines())
+    result = subprocess.run([exe, "--test-ensemble-writer", source], env=env, cwd=project,
+                            text=True, capture_output=True, timeout=25)
+    assert result.returncode == 0, result
+    # One resume for the complete run, one for the plan with an expired lease.
+    assert len(resumes.read_text().splitlines()) == before + 2
+    assert len(json.loads(state.read_text())["turns"]) == len(saved["turns"]) + 4
+    assert not (home / "thread-start-attempted").exists() and not list(home.rglob("ticket.json"))
+    print("Ensemble retained its Codex writer until completion and respected a new writer after idle expiry.")
+
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:

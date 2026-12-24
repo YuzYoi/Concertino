@@ -172,10 +172,11 @@ public enum AntigravityWorkflow {
             if stored != mode { try Data(mode.utf8).write(to: surfaceFile, options: .atomic) }
             let prior = try? JSONDecoder().decode(AntigravityTurn.self, from: Data(contentsOf: unconfirmed))
             try AgentTurnWorker.start(ticket: ticket, job: job, owner: source.uuid, request: request,
-                                      command: reply ? "--antigravity-reply-worker" : "--antigravity-turn-worker", review: independentReview) {
+                                      command: reply ? "--antigravity-reply-worker" : "--antigravity-turn-worker",
+                                      review: independentReview, preflight: {
                 if mode == "desktop" { _ = try desktopProject(for: ticket, job: job, owner: source.uuid, request: request) }
                 if fm.fileExists(atPath: unconfirmed.path) { try fm.removeItem(at: unconfirmed) }
-            }
+            })
             return (mode, prior)
         }
         func unconfirmedStatus(_ turn: AntigravityTurn) -> AntigravityTurnStatus {

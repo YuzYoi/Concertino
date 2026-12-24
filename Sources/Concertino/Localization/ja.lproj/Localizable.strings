@@ -1518,3 +1518,16 @@
 
 "Reconnect for new tools" = "新しいツールを使うには再接続";
 "Projects are connected. Reconnect %@ to use Ensemble and local commands in a chat." = "プロジェクトは接続済みです。%@ を再接続すると、会話内でアンサンブルとローカルコマンドを使えます。";
+
+"Confirming uses the assigned clients’ quotas." = "確認すると、割り当てたアプリの利用枠を消費します。";
+"Confirm to share the listed tasks and required results. Assigned clients use quota." = "確認すると、表示中のタスクと必要な結果だけを共有し、担当アプリの利用枠を消費します。";
+"Codex conversation in use" = "Codex の会話は使用中です";
+"Codex has this conversation open. The blocked message was not sent. Check completed tasks before continuing in Codex." = "Codex がこの会話を使用中のため、該当のメッセージは未送信です。完了済みのタスクを確認してから Codex で続けてください。";
+"WhatsNew.EnsembleContinuity.title" = "協奏で同じ Codex の会話を使用";
+"WhatsNew.EnsembleContinuity.detail" = "分担の確認中やもう一方のアプリの作業中も Codex との接続を保ちます。会話が使用中の場合は完了済みのタスクを確認できます。";
+"WhatsNew.EnsembleConsent.title" = "分担の確認方法がわかりやすく";
+"WhatsNew.EnsembleConsent.detail" = "ツールの使用許可と分担の確認は別の操作です。確認画面を表示できない場合は、元の会話に指定の確認文を返信できます。";
+"WhatsNew.EnsembleCommand.title" = "アプリ内で協奏を探す";
+"WhatsNew.EnsembleCommand.detail" = "対応アプリで使える Concertino スキルを追加できます。接続やフックが不足している場合は、協奏に確認すべき設定が表示されます。";
+"WhatsNew.TaskAlignment.title" = "タスク図と切り替え表示を調整";
+"WhatsNew.TaskAlignment.detail" = "タスクの接続線をアイコンの中心に揃えました。分担方法と通信量の期間は、トークン使用量と同じ操作で切り替えられます。";

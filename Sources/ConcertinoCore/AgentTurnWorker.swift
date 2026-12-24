@@ -50,13 +50,15 @@ public struct AgentTurnStatus: Codable, Sendable {
 
 enum AgentTurnWorker {
     static func start<T: Encodable>(ticket: T, job: URL, owner: String, request: String, command: String,
-                                    review: Bool, preflight: () throws -> Void = {}) throws {
+                                    review: Bool, local: ((FileHandle) -> Void)? = nil,
+                                    preflight: () throws -> Void = {}) throws {
         // Pass the locked file description as stdin. The worker owns it even if the MCP
         // host exits immediately. Another host polling this request cannot launch it twice.
         let fd = open(job.appendingPathComponent("worker.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw SourceError.unavailable("Could not open the turn lock.") }
         let lock = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        defer { try? lock.close() }
+        var transferred = false
+        defer { if !transferred { try? lock.close() } }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
             if errno == EWOULDBLOCK { return }
             throw SourceError.unavailable("Could not lock the agent turn.")
@@ -73,6 +75,13 @@ enum AgentTurnWorker {
         try JSONEncoder().encode(ticket).write(to: job.appendingPathComponent("ticket.json"), options: .atomic)
         let syncing = job.appendingPathComponent("syncing")
         if fm.fileExists(atPath: syncing.path) { try fm.removeItem(at: syncing) }
+        // A native Ensemble keeps one Codex client alive for successive roles.
+        // Its serial queue takes the same exclusive ticket lock as a child process.
+        if let local {
+            transferred = true
+            local(lock)
+            return
+        }
         let worker = Process()
         worker.executableURL = Bundle.main.executableURL
         worker.arguments = [command, owner, request]

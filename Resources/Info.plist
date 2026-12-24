@@ -12,12 +12,19 @@
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.2.0</string>
-    <key>ConcertinoPrerelease</key><string>alpha.9</string>
-    <key>CFBundleVersion</key><string>90</string>
+    <key>ConcertinoPrerelease</key><string>alpha.10</string>
+    <key>CFBundleVersion</key><string>91</string>
     <key>ConcertinoPublicUpdates</key><false/>
     <key>ConcertinoUpdatePublicKey</key><string>pfHbBJwmAuphn1gy7TN21GX430JnrGEYCyyCVsubGRU=</string>
     <key>ConcertinoReleaseNotes</key>
     <dict>
+        <key>0.2.0-alpha.10</key>
+        <array>
+            <string>WhatsNew.EnsembleContinuity</string>
+            <string>WhatsNew.EnsembleConsent</string>
+            <string>WhatsNew.EnsembleCommand</string>
+            <string>WhatsNew.TaskAlignment</string>
+        </array>
         <key>0.2.0-alpha.9</key>
         <array>
             <string>WhatsNew.ChatDesigner</string>
