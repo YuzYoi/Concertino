@@ -63,8 +63,10 @@ struct AppActivityView: View {
         return Button(action: store.openAppTime) {
             SectionCard {
                 HStack(spacing: 10) {
-                    CardIcon(kind: .recent, color: .primary)
-                    Text(lang.text("Time")).font(AppTypography.sectionTitle)
+                    HStack(spacing: DesignTokens.cardTitleSpacing) {
+                        TimeGlyph()
+                        Text(lang.text("Time")).font(AppTypography.sectionTitle)
+                    }
                     ForEach(icons.prefix(4), id: \.self) { app in
                         PersonalAppIcon(app: app).frame(width: 18, height: 18)
                             .help(store.timeSource(app).name + " · " + lang.duration(period.total(app, on: monitor.today).seconds))
@@ -82,7 +84,7 @@ struct AppActivityView: View {
 }
 
 extension TimeSuggestion {
-    func message(for range: AppTimeRange, at now: Date, in lang: AppLanguage) -> (symbol: String, observation: String, action: String) {
+    func message(for range: AppTimeRange, at now: Date, in lang: AppLanguage) -> (observation: String, action: String) {
         // Keep the tip steady across redraws, app switches and changes to the displayed range.
         let calendar = Calendar.current
         let day = calendar.ordinality(of: .day, in: .era, for: now) ?? 0
@@ -94,22 +96,22 @@ extension TimeSuggestion {
             case 1: lang.text("Take 5-10 minutes to get some water and walk around.")
             default: lang.text("If you’ve been sitting, try walking for 5-10 minutes.")
             }
-            return ("figure.walk", lang.text("%@ min in selected apps over the last hour.", lang.number(minutes)), action)
+            return (lang.text("%@ min in selected apps over the last hour.", lang.number(minutes)), action)
         case .lookAway(let minutes):
             let action = switch hour % 3 {
             case 0: lang.text("Look 6 metres away for 20 seconds.")
             case 1: lang.text("Look up from the screen and blink slowly a few times.")
             default: lang.text("Rest your eyes on something in the distance for 20 seconds.")
             }
-            return ("eye", lang.text("%@ min in selected apps over the last 25 minutes.", lang.number(minutes)), action)
+            return (lang.text("%@ min in selected apps over the last 25 minutes.", lang.number(minutes)), action)
         case .planBreaks(let days):
             let action = switch day % 3 {
             case 0: lang.text("On busy days, pause for a few minutes each hour.")
             case 1: lang.text("Between tasks, stand up and stretch your shoulders.")
             default: lang.text("While waiting for a reply, look away from the screen for a moment.")
             }
-            return ("clock", lang.text("At least an hour of app time on %@ of the last %@ days.",
-                                       lang.number(days), lang.number(range == .week ? 7 : 30)), action)
+            return (lang.text("At least an hour of app time on %@ of the last %@ days.",
+                              lang.number(days), lang.number(range == .week ? 7 : 30)), action)
         }
     }
 }
@@ -123,7 +125,11 @@ private struct TimeSuggestionView: View {
     var body: some View {
         let value = tip.message(for: range, at: now, in: lang)
         HStack(alignment: .firstTextBaseline, spacing: 9) {
-            Image(systemName: value.symbol).foregroundStyle(.secondary).accessibilityHidden(true)
+            switch tip {
+            case .move: Image(systemName: "figure.walk").foregroundStyle(.secondary).accessibilityHidden(true)
+            case .lookAway: Image(systemName: "eye").foregroundStyle(.secondary).accessibilityHidden(true)
+            case .planBreaks: TimeGlyph(side: 14)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: value.action).font(.body)
                 Text(verbatim: value.observation).font(.callout).foregroundStyle(.secondary)
@@ -313,15 +319,7 @@ struct TimeDetails: View {
             .frame(width: lang == .english ? 186 : 158, alignment: .leading)
             AppTimeDuration(seconds: sample.seconds)
                 .foregroundStyle(idle ? .secondary : .primary)
-            GeometryReader { bounds in
-                Capsule().fill(.primary.opacity(0.065))
-                    .overlay(alignment: .leading) {
-                        if fraction > 0 {
-                            Capsule().fill(period.tint(app)).frame(width: max(3, bounds.size.width * fraction))
-                        }
-                    }
-            }
-            .frame(height: 5)
+            UsageTrack(fraction: fraction, tint: period.tint(app), trackOpacity: 0.065)
             Text(verbatim: idle ? "—" : ratio)
                 .foregroundStyle(.secondary)
                 .frame(width: 40, alignment: .trailing)

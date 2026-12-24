@@ -1559,3 +1559,7 @@
 "WhatsNew.TaskAlignment.detail" = "任務連線與圖示中心對齊。分工方式和網路時間範圍沿用用量圖的文字切換方式。";
 "WhatsNew.EnsembleResults.title" = "分工與結果一目了然";
 "WhatsNew.EnsembleResults.detail" = "每個角色可直接選擇 Codex 或 Antigravity，也能查看何時按額度分工。協奏對話以需求命名，彙整結果中的表格會分欄顯示。";
+"WhatsNew.ShortUsageBars.title" = "短進度條也有圓角";
+"WhatsNew.ShortUsageBars.detail" = "剩餘額度很少或 App 使用時間很短時，進度條兩端仍保持圓弧。數值為零時只顯示底槽。";
+"WhatsNew.TimeGlyph.title" = "統一時鐘圖示";
+"WhatsNew.TimeGlyph.detail" = "鐘面和指針改用相同顏色。總覽中，使用時間和專案的圖示與標題分別對齊。";

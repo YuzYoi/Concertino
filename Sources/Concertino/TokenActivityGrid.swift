@@ -130,7 +130,7 @@ struct ActivityCalendar: View {
     }
 
     private var heading: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: DesignTokens.cardTitleSpacing) {
             ActivityIcon()
             Text(lang.text(title)).font(AppTypography.sectionTitle).fixedSize()
         }

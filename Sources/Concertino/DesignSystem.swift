@@ -57,6 +57,7 @@ enum DesignTokens {
 
     static let cardRadius: CGFloat = 14
     static let cardPadding: CGFloat = 15
+    static let cardTitleSpacing: CGFloat = 8
     static let controlRadius: CGFloat = 8
 
     static let iconButtonSize: CGFloat = 30
@@ -253,12 +254,31 @@ struct SectionCard<Content: View>: View {
     }
 }
 
-/// Optically hinted SF Symbols card header icon using uniform 13.5pt medium weight
-/// and hierarchical rendering so every card header shares crisp native macOS refinement.
+/// The dial and hands use the same ink. The 16 pt dial sits beside the
+/// 16.25 pt folder in an 18 pt column, with a lighter stroke at small sizes.
+struct TimeGlyph: View {
+    var side: CGFloat = RailGlyph.side
+
+    var body: some View {
+        let scale = side / RailGlyph.side
+        let line = max(1, 1.25 * scale)
+        let inset = scale + line / 2
+        Path { path in
+            path.addEllipse(in: CGRect(x: 0, y: 0, width: side, height: side).insetBy(dx: inset, dy: inset))
+            path.move(to: CGPoint(x: side / 2, y: 4.5 * scale))
+            path.addLine(to: CGPoint(x: side / 2, y: side / 2))
+            path.addLine(to: CGPoint(x: 12.25 * scale, y: 11 * scale))
+        }
+        .stroke(.primary, style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round))
+        .frame(width: side, height: side)
+        .accessibilityHidden(true)
+    }
+}
+
 struct CardIcon: View {
     enum Kind: CaseIterable {
         case network, vpn, connection, profiles, nodes, subagents
-        case windows, recent, breakdown, rhythm, traffic, latency
+        case windows, breakdown, rhythm, traffic, latency
 
         var symbolName: String {
             switch self {
@@ -269,7 +289,6 @@ struct CardIcon: View {
             case .profiles: "square.stack"
             case .vpn: "airplane.departure"
             case .windows: "gauge.with.needle"
-            case .recent: "clock"
             case .breakdown: "chart.pie"
             case .rhythm: "chart.bar.xaxis"
             case .traffic: "waveform"
@@ -283,10 +302,11 @@ struct CardIcon: View {
 
     var body: some View {
         Image(systemName: kind.symbolName)
-            .symbolRenderingMode(.hierarchical)
-            .font(.system(size: 13.5, weight: .medium))
+            .symbolRenderingMode(kind == .network ? .monochrome : .hierarchical)
+            .font(.system(size: kind == .network ? DesignTokens.railSymbolSize : DesignTokens.headerIconSize,
+                          weight: .medium))
             .foregroundStyle(color)
-            .frame(width: 18, height: 18)
+            .frame(width: RailGlyph.side, height: RailGlyph.side)
             .accessibilityHidden(true)
     }
 }
@@ -689,6 +709,32 @@ struct ProjectBentoTile: View {
     }
 }
 
+/// A horizontal fill shorter than its diameter would turn into a vertical
+/// capsule. Keep the cap round during interpolation, down to the last dot.
+struct UsageTrack: View {
+    let fraction: Double
+    let tint: Color
+    var trackOpacity: Double = 0.08
+
+    private struct Fill: Shape {
+        var animatableData: Double
+
+        func path(in rect: CGRect) -> Path {
+            guard animatableData.isFinite, animatableData > 0, !rect.isEmpty else { return Path() }
+            let width = min(rect.width, max(rect.height, rect.width * animatableData))
+            let fill = CGRect(x: rect.minX, y: rect.minY, width: width, height: rect.height)
+            return Capsule().path(in: fill)
+        }
+    }
+
+    var body: some View {
+        Fill(animatableData: fraction).fill(tint)
+            .background { Capsule().fill(Color.primary.opacity(trackOpacity)) }
+            .frame(height: 5)
+            .accessibilityHidden(true)
+    }
+}
+
 /// A fixed-size allowance indicator shared by Overview, Usage and Network.
 struct QuotaRing: View {
     @Environment(\.appLanguage) private var lang
@@ -756,7 +802,7 @@ struct QuotaRingTile: View {
 
             VStack(spacing: 2) {
                 HStack(spacing: 3) {
-                    if lastKnown { Image(systemName: "clock").foregroundStyle(.secondary) }
+                    if lastKnown { TimeGlyph(side: 14) }
                     Text(verbatim: label)
                 }
                 .font(.callout).lineLimit(1)

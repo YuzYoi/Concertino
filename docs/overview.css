@@ -113,8 +113,8 @@
     color-mix(in srgb, var(--ov-tint) 62%, transparent));
 }
 .ov-mini .spark .ov-zero, .ov-bars .ov-zero .ov-bar { background: var(--ov-empty) }
-.ov-time { gap: 10px; min-height: 48px; white-space: nowrap }
-.ov-time > svg:first-child, .ov-breakdown > .ov-line > svg { color: var(--ov-violet) }
+.ov-time { min-height: 48px; white-space: nowrap }
+.ov-breakdown > .ov-line > svg { color: var(--ov-violet) }
 .ov-today, .ov-switches, .ov-profile, .ov-mode { font-size: 12px; color: var(--ui-dim) }
 .ov-apps { gap: 10px }
 .ov-app { display: grid; place-items: center; width: 18px; height: 18px }

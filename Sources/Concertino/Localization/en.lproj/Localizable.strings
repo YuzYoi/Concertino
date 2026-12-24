@@ -1559,3 +1559,7 @@
 "WhatsNew.TaskAlignment.detail" = "Task connections align with their icons. Role preferences and network time ranges now use the same controls as token activity.";
 "WhatsNew.EnsembleResults.title" = "Clearer assignments and results";
 "WhatsNew.EnsembleResults.detail" = "Choose Codex or Antigravity for each role and see when token estimates guide assignments. Session titles show the request and summaries display formatted tables.";
+"WhatsNew.ShortUsageBars.title" = "Clearer usage bars";
+"WhatsNew.ShortUsageBars.detail" = "Even a small remaining quota or a short time in an app has a rounded marker. At zero, the track stays empty.";
+"WhatsNew.TimeGlyph.title" = "A consistent clock";
+"WhatsNew.TimeGlyph.detail" = "The clock now uses one color throughout the app. In Overview, the Time and Projects headings line up.";

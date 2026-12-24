@@ -1559,3 +1559,7 @@
 "WhatsNew.TaskAlignment.detail" = "タスクの接続線をアイコンの中心に揃えました。分担方法と通信量の期間は、トークン使用量と同じ操作で切り替えられます。";
 "WhatsNew.EnsembleResults.title" = "分担と結果を見やすく";
 "WhatsNew.EnsembleResults.detail" = "役割ごとに Codex か Antigravity を選べます。残量の推定が分担に反映されるタイミングを表示し、会話名には依頼内容を、まとめには表を表示します。";
+"WhatsNew.ShortUsageBars.title" = "短い使用量バーを見やすく";
+"WhatsNew.ShortUsageBars.detail" = "残りの利用枠がわずかなときや、アプリの使用時間が短いときも、バーの両端を丸く表示します。ゼロのときは背景だけを表示します。";
+"WhatsNew.TimeGlyph.title" = "時計アイコンを統一";
+"WhatsNew.TimeGlyph.detail" = "時計の文字盤と針を同じ色にしました。概要では、使用時間とプロジェクトの見出しが縦に揃います。";

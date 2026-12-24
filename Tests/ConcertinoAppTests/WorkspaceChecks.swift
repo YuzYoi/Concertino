@@ -17,6 +17,7 @@ import SystemConfiguration
             try? FileManager.default.removeItem(at: home)
         }
         try clientRows(home, defaults)
+        try timeGlyph()
         try layout(defaults)
         try windowSurfaces()
         try expect(NetworkTab.sections == [.proxy, .ip, .vps] &&
@@ -85,6 +86,40 @@ import SystemConfiguration
         try expect(rings.prefix(36).contains(true) && rings.suffix(36).contains(true) &&
                    !rings[(middle - 16)..<(middle + 16)].contains(true),
                    "Use the available height for two distinct quota rows in the paired Ensemble layout")
+    }
+
+    private static func timeGlyph() throws {
+        for scheme in [ColorScheme.light, .dark] {
+            let icons = HStack(spacing: 0) {
+                TimeGlyph()
+                ProjectFolderGlyph()
+            }.environment(\.colorScheme, scheme).environment(\.displayScale, 2)
+            let renderer = ImageRenderer(content: icons)
+            renderer.scale = 2
+            guard let image = renderer.cgImage else { throw AppCheckFailure("Missing overview icons") }
+            let side = Int(RailGlyph.side * 2)
+            try expect(image.width == side * 2 && image.height == side, "Share the same header column")
+            let pixels = NSBitmapImageRep(cgImage: image)
+            func columns(_ offset: Int) -> [Int] {
+                (0..<side).filter { x in
+                    (0..<side).contains { y in
+                        (pixels.colorAt(x: x + offset, y: y)?.alphaComponent ?? 0) > 0.5
+                    }
+                }
+            }
+            let clock = columns(0), folder = columns(side)
+            try expect(clock.count >= 30 && abs(clock.count - folder.count) <= 1 &&
+                       clock.first == (side - clock.count) / 2,
+                       "Align visible clock and folder outlines, including the artwork's own padding")
+            // Sample the middle of each stroke to avoid antialiased edges.
+            let hand = pixels.colorAt(x: side / 2, y: 12)?.usingColorSpace(.sRGB)
+            let rim = pixels.colorAt(x: 3, y: side / 2)?.usingColorSpace(.sRGB)
+            let edge = pixels.colorAt(x: side + 3, y: 13)?.usingColorSpace(.sRGB)
+            try expect([hand, rim, edge].allSatisfy { color in
+                guard let color, color.alphaComponent > 0.8 else { return false }
+                return scheme == .light ? color.brightnessComponent < 0.2 : color.brightnessComponent > 0.8
+            }, "Keep the dial, hands and project outline monochrome in both appearances")
+        }
     }
 
     // The collapsed divider used to cross the native traffic lights at x = 54 pt.
