@@ -60,8 +60,6 @@ enum DesignTokens {
     static let controlRadius: CGFloat = 8
 
     static let iconButtonSize: CGFloat = 30
-    static let refreshSymbol = "arrow.clockwise"
-    static let menuCommandSize: CGFloat = 12.5
     static let sessionMetadataHeight: CGFloat = 24
     static let headerIconSize: CGFloat = 13.5
     static let railSymbolSize: CGFloat = 14.5
@@ -574,7 +572,7 @@ struct RefreshGlyph: View {
 
     var body: some View {
         let lift: CGFloat = placement == .toolbar ? 1.5 : 1
-        Image(systemName: DesignTokens.refreshSymbol)
+        Image(systemName: MenuRefreshSymbol.name)
             .offset(y: -(lift / pixel).rounded() * pixel)
             .frame(width: placement == .menu ? nil : 18, height: 18)
     }

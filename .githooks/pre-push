@@ -20,7 +20,7 @@ while read -r local_ref commit remote_ref remote_commit; do
             ':(exclude,glob)docs/**' ':(exclude)README.md' \
             ':(exclude)README.zh-CN.md' ':(exclude)README.ja.md'; then
         echo "Pages/README only at ${commit:0:12} — checking download links, skipping macOS CI" >&2
-        extract_snapshot 'README*.md' docs/index.html Resources/Info.plist \
+        extract_snapshot 'README*.md' docs/index.html docs/releases.js Resources/Info.plist \
             Sources/Concertino/Probe/AppUpdates.py Tests/ProbeTests/test_app_updates.py
         (cd "$snapshot/Tests/ProbeTests" && python3 -B -m unittest \
             test_app_updates.AppUpdatesTests.test_download_links_match_the_release_image) </dev/null

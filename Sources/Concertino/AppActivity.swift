@@ -283,13 +283,14 @@ enum TimeSuggestion: Equatable {
         guard !period.apps.isEmpty else { return nil }
         // Exclude this partial minute. A single foreground minute can span several app switches.
         let end = ForegroundCounter.minute(now)
+        let active = period.apps.compactMap { recent[$0] }
         var hour = 0.0, last25 = 0.0
         var gap = 0, longestGap = 0
         var concentratedHour = false, concentrated25 = false
         for age in 1...60 {
             var seconds = 0.0
-            for app in period.apps {
-                let value = recent[app]?[end - age]?.seconds ?? 0
+            for samples in active {
+                let value = samples[end - age]?.seconds ?? 0
                 if value.isFinite { seconds += max(0, value) }
             }
             seconds = min(seconds, 60)
@@ -399,6 +400,44 @@ final class AppActivityMonitor: ObservableObject {
     private(set) var recent = ForegroundCounter.History()
     var observing: Bool { !observers.isEmpty }
 
+    // One immutable snapshot per time range. Redrawing a window or hovering
+    // a bar should not sort and aggregate a month of app switches again.
+    final class Summary {
+        fileprivate let enabled: Set<PersonalApp>
+        fileprivate let calendar: Calendar
+        let period: AppActivityPeriod
+        let today: AppActivityDay
+        let tip: TimeSuggestion?
+
+        fileprivate init(range: AppTimeRange, enabled: Set<PersonalApp>, calendar: Calendar, now: Date,
+                         history: ForegroundCounter.History, recent: ForegroundCounter.History) {
+            self.enabled = enabled
+            self.calendar = calendar
+            period = AppActivityPeriod(range == .hours ? recent : history, enabled: enabled,
+                                       range: range, now: now, calendar: calendar)
+            if range == .hours {
+                // The five-hour chart crosses midnight and excludes the partial
+                // minute. Its Today counter must still use the full local day.
+                let key = AppActivityDay.key(now, calendar: calendar)
+                today = period.apps.reduce(into: AppActivityDay()) { total, app in
+                    if let day = history[app]?[key] { total.add(day) }
+                }
+            } else {
+                today = period.total(on: period.end)
+            }
+            tip = TimeSuggestion.suggestion(for: period, recent: recent, now: now)
+        }
+    }
+    private var summaries: [AppTimeRange: Summary] = [:]
+
+    func summary(for range: AppTimeRange, enabled: Set<PersonalApp>, calendar: Calendar = .current) -> Summary {
+        if let cached = summaries[range], cached.enabled == enabled, cached.calendar == calendar { return cached }
+        let value = Summary(range: range, enabled: enabled, calendar: calendar, now: now,
+                            history: history, recent: recent)
+        summaries[range] = value
+        return value
+    }
+
     init(defaults: UserDefaults, frontmost: @escaping () -> (String?, Bool) = {
         let app = NSWorkspace.shared.frontmostApplication
         return (app?.bundleIdentifier, app?.activationPolicy == .regular)
@@ -491,6 +530,7 @@ final class AppActivityMonitor: ObservableObject {
     }
 
     func clear() {
+        summaries.removeAll()
         counter = ForegroundCounter()
         history = [:]
         recent = [:]
@@ -531,12 +571,15 @@ final class AppActivityMonitor: ObservableObject {
             counter.trim(at: now)
             lastTrim = stamp
         }
-        if recent != counter.recent {
+        let minutesChanged = recent != counter.recent
+        let daysChanged = history != counter.history
+        if minutesChanged || daysChanged || minute != stamp { summaries.removeAll() }
+        if minutesChanged {
             persist(counter.recent, replacing: recent, key: Self.minutesKey)
             recent = counter.recent
         }
         if minute != stamp { minute = stamp }
-        if history != counter.history {
+        if daysChanged {
             persist(counter.history, replacing: history, key: Self.key)
             history = counter.history
         }

@@ -45,16 +45,12 @@ struct AppActivityView: View {
     var body: some View {
         let enabled = store.workspace.recordAllApps
             ? Set(monitor.history.keys).union(monitor.recent.keys) : store.recordingApps
-        let days = AppActivityPeriod(monitor.history, enabled: enabled, range: range == .month && !compact ? .month : .week,
-                                     now: monitor.now)
+        let summary = monitor.summary(for: compact ? .week : range, enabled: enabled)
         if compact {
-            overview(days)
+            overview(summary.period)
         } else {
-            let period = range == .hours
-                ? AppActivityPeriod(monitor.recent, enabled: enabled, range: .hours, now: monitor.now)
-                : days
-            TimeDetails(period: period, today: days.total(on: monitor.today), range: $range)
-            if let tip = TimeSuggestion.suggestion(for: period, recent: monitor.recent, now: monitor.now) {
+            TimeDetails(period: summary.period, today: summary.today, range: $range)
+            if let tip = summary.tip {
                 TimeSuggestionView(tip: tip, range: range, now: monitor.now)
             }
         }

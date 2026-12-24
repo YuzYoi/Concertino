@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import ConcertinoCore
 
 /// The embedded view has read access to one run. Only a tool call from its
@@ -61,30 +61,9 @@ enum EnsembleMCP {
         return [start, advance, progress]
     }
 
-    // Resolve the menu's SF Symbol on this Mac once. A high-resolution alpha
-    // mask keeps the host's current text color, including during hover.
-    private static let refreshMask: String = {
-        let side = 14, pixels = side * 4
-        let config = NSImage.SymbolConfiguration(pointSize: DesignTokens.menuCommandSize, weight: .regular)
-        guard let image = NSImage(systemSymbolName: DesignTokens.refreshSymbol, accessibilityDescription: nil)?
-                .withSymbolConfiguration(config),
-              let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels,
-                  bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                  colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return "" }
-        bitmap.size = NSSize(width: side, height: side)
-        guard let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return "" }
-        NSGraphicsContext.saveGraphicsState()
-        defer { NSGraphicsContext.restoreGraphicsState() }
-        NSGraphicsContext.current = context
-        // Leave half a point above the alignment box for the arrowhead.
-        let center = bitmap.size.width / 2
-        let origin = NSPoint(x: center - image.alignmentRect.midX, y: center - image.alignmentRect.midY - 0.5)
-        image.draw(in: NSRect(origin: origin, size: image.size))
-        guard let png = bitmap.representation(using: .png, properties: [:]) else { return "" }
-        return "stroke:none;background:currentColor;mask:url(data:image/png;base64,\(png.base64EncodedString())) center/contain no-repeat"
-    }()
-
-    static func content() throws -> Object {
+    // Only the immutable template is shared. Task text, progress and
+    // preferences are always read separately for the requesting Designer.
+    private static let template = Result<String, Error> {
         let bundle = AppResources.bundle
         guard let url = bundle.url(forResource: "progress", withExtension: "html", subdirectory: "EnsembleApp"),
               let mark = bundle.url(forResource: "Concertino", withExtension: "svg", subdirectory: "Marks") else {
@@ -93,8 +72,15 @@ enum EnsembleMCP {
         let html = try String(contentsOf: url, encoding: .utf8)
         let svg = try String(contentsOf: mark, encoding: .utf8)
         guard html.contains("<!-- Concertino.svg -->"), svg.hasPrefix("<svg ") else { throw CocoaError(.fileReadCorruptFile) }
-        let page = html.replacingOccurrences(of: "<!-- Concertino.svg -->", with: svg)
-            .replacingOccurrences(of: "/* RefreshGlyph */", with: refreshMask)
+        let maskURL = bundle.url(forResource: MenuRefreshSymbol.fileName, withExtension: nil)
+        let png = maskURL.flatMap { try? Data(contentsOf: $0) } ?? MenuRefreshSymbol.templatePNG()
+        let mask = png.map { "stroke:none;background:currentColor;mask:url(data:image/png;base64,\($0.base64EncodedString())) center/contain no-repeat" } ?? ""
+        return html.replacingOccurrences(of: "<!-- Concertino.svg -->", with: svg)
+            .replacingOccurrences(of: "/* RefreshGlyph */", with: mask)
+    }
+
+    static func content() throws -> Object {
+        let page = try template.get()
         return ["uri": uri, "mimeType": mime, "text": page,
                 "_meta": ["ui": ["prefersBorder": true, "csp": ["connectDomains": [String](), "resourceDomains": [String]()]] as Object]]
     }

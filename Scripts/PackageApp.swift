@@ -148,6 +148,8 @@ import Security
             throw CocoaError(.fileReadCorruptFile)
         }
         try icon(at: resources.appendingPathComponent("AppIcon.icns"), mark: mark)
+        guard let refresh = MenuRefreshSymbol.templatePNG() else { throw CocoaError(.fileWriteUnknown) }
+        try refresh.write(to: resources.appendingPathComponent(MenuRefreshSymbol.fileName))
         // Repeated development builds can use the same existing Apple signing
         // identity. Never create a credential or change keychain trust here.
         let identity = ProcessInfo.processInfo.environment["CONCERTINO_SIGN_IDENTITY"] ?? "-"

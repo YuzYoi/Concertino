@@ -1527,6 +1527,14 @@
 "Confirm to share the listed tasks and required results. Assigned clients use quota." = "确认后仅共享列出的任务和必要的结果，并使用相应客户端的额度。";
 "Codex conversation in use" = "Codex 会话占用中";
 "Codex has this conversation open. The blocked message was not sent. Check completed tasks before continuing in Codex." = "Codex 正在使用这个会话，受阻的消息未发出。请先核对已完成的任务，再到 Codex 继续。";
+"WhatsNew.ChatEntry.title" = "从当前会话发起协奏";
+"WhatsNew.ChatEntry.detail" = "在 Codex 输入 @concertino 并选择 Concertino 技能。在 Antigravity 里使用 /concertino。";
+"WhatsNew.FasterAppTime.title" = "更快切换使用时间图表";
+"WhatsNew.FasterAppTime.detail" = "在 5 小时、7 天和 30 天之间切换时，已统计的时长可以直接显示。有新记录时，图表会自动更新。";
+"WhatsNew.ProgressRefresh.title" = "协奏进度卡加载更快";
+"WhatsNew.ProgressRefresh.detail" = "进度卡沿用菜单栏的刷新箭头，打开时无需重新绘制图标。";
+"WhatsNew.EstimateButton.title" = "调整 30 天换算金额的高亮";
+"WhatsNew.EstimateButton.detail" = "鼠标悬停时，总览里的单行金额显示胶囊形底色，宽屏双行金额和用量页整行保留圆角矩形。";
 "WhatsNew.ClientPalette.title" = "统一客户端配色";
 "WhatsNew.ClientPalette.detail" = "用量图表、协奏和你的消息气泡都沿用你为 Codex 和 Antigravity 选择的颜色。";
 "WhatsNew.ActivityNotes.title" = "更清晰的用量图表";

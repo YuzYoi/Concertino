@@ -1527,6 +1527,14 @@
 "Confirm to share the listed tasks and required results. Assigned clients use quota." = "Confirm to share the listed tasks and required results. Assigned clients use quota.";
 "Codex conversation in use" = "Codex conversation in use";
 "Codex has this conversation open. The blocked message was not sent. Check completed tasks before continuing in Codex." = "Codex has this conversation open. The blocked message was not sent. Check completed tasks before continuing in Codex.";
+"WhatsNew.ChatEntry.title" = "Start Ensemble in your chat";
+"WhatsNew.ChatEntry.detail" = "In Codex, type @concertino and select the Concertino skill. In Antigravity, use /concertino.";
+"WhatsNew.FasterAppTime.title" = "Faster app time charts";
+"WhatsNew.FasterAppTime.detail" = "Switch between 5 hours, 7 days and 30 days without recalculating unchanged totals. New activity updates the charts.";
+"WhatsNew.ProgressRefresh.title" = "Faster Ensemble cards";
+"WhatsNew.ProgressRefresh.detail" = "Progress cards load faster and use the same refresh arrow as the menu bar app.";
+"WhatsNew.EstimateButton.title" = "Clearer cost estimates";
+"WhatsNew.EstimateButton.detail" = "Hover over a single-line 30-day estimate in Overview to see a pill-shaped highlight. Two-line estimates and full-width rows keep their rounded corners.";
 "WhatsNew.ClientPalette.title" = "Consistent client colors";
 "WhatsNew.ClientPalette.detail" = "Charts, Ensemble and chat bubbles now use the colors you choose for Codex and Antigravity.";
 "WhatsNew.ActivityNotes.title" = "Cleaner activity charts";

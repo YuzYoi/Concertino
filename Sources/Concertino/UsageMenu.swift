@@ -438,7 +438,7 @@ struct MenuFooter: View {
             command("Quit", shortcut: "⌘Q", action: quit) { Image(systemName: "power") }
         }
         .buttonStyle(TextActionStyle(labelInset: 9))
-        .font(.system(size: DesignTokens.menuCommandSize))
+        .font(.system(size: MenuRefreshSymbol.pointSize))
         .padding(.horizontal, 4)
         .frame(height: height)
     }

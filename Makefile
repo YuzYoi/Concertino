@@ -23,7 +23,7 @@ $(TUN_HELPER): Scripts/ConcertinoTUN.swift Sources/Concertino/TunnelContract.swi
 
 app:
 	swift build $(SWIFT_FLAGS) -c release --product Concertino
-	swiftc -parse-as-library -module-cache-path "$(CLANG_MODULE_CACHE_PATH)" Scripts/PackageApp.swift Sources/Concertino/ScoreMark.swift -o .build/PackageApp
+	swiftc -parse-as-library -module-cache-path "$(CLANG_MODULE_CACHE_PATH)" Scripts/PackageApp.swift Sources/Concertino/ScoreMark.swift Sources/Concertino/MenuRefreshSymbol.swift -o .build/PackageApp
 	.build/PackageApp "$$(swift build $(SWIFT_FLAGS) -c release --show-bin-path)/Concertino" Resources/Info.plist "$(APP)" "$(TUN_HELPER)"
 
 dmg: app

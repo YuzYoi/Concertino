@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise disconnect/retry against a packaged MCP server and an isolated stand-in CLI."""
+import base64
 import json
 import fcntl
 import select
@@ -239,7 +240,10 @@ def check_mcp_connections(exe, env, directory):
         assert html["_meta"]["ui"]["csp"] == {"resourceDomains": [], "connectDomains": []}
         page = html["text"]
         assert "ScoreMark.swift" in page and "<!-- Concertino.svg -->" not in page
-        assert "/* RefreshGlyph */" not in page and "mask:url(data:image/png;base64,iVBORw0KGgo" in page
+        glyph = (exe.parent.parent / "Resources/MenuRefresh.png").read_bytes()
+        mask = base64.b64encode(glyph).decode("ascii")
+        assert "/* RefreshGlyph */" not in page and f"mask:url(data:image/png;base64,{mask})" in page
+        assert send(child, "resources/read", 13, {"uri": uri})["contents"] == [html]
         assert "current.cards" in page and "textContent" in page and "advance_ensemble" not in page
         assert all(k in page for k in ['id="refresh-label"', 't("refreshLabel")', "prefers-reduced-motion",
                                        'byId("refresh").hidden = terminal', "visibilitychange"])
@@ -348,6 +352,7 @@ def check(bundle, home):
     exe = contents / "MacOS/Concertino"
     shutil.copy2(bundle / "Contents/MacOS/Concertino", exe)
     shutil.copytree(bundle / "Contents/Resources/EnsembleApp", contents / "Resources/EnsembleApp")
+    shutil.copy2(bundle / "Contents/Resources/MenuRefresh.png", contents / "Resources/MenuRefresh.png")
     shutil.copytree(bundle / "Contents/Resources/Marks", contents / "Resources/Marks")
     domain = "io.github.idealstarry.concertino.check." + uuid.uuid4().hex
     (contents / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": domain, "CFBundleExecutable": "Concertino"}))

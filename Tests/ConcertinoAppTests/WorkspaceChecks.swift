@@ -679,8 +679,13 @@ import SystemConfiguration
         monitor.configure([], allApps: true)
         foreground = (id, true)
         monitor.checkpoint(at: start)
+        let before = monitor.summary(for: .month, enabled: [reader])
         foreground = ("org.example.Helper", false)
         monitor.checkpoint(at: start.addingTimeInterval(12))
+        let recorded = monitor.summary(for: .month, enabled: [reader])
+        try expect(before.period.total().seconds == 0 && recorded.period.total().seconds == 12 &&
+                   recorded === monitor.summary(for: .month, enabled: [reader]),
+                   "A new foreground interval must replace the snapshot, and redraws must reuse it")
         foreground = ("com.openai.chat", true)
         monitor.checkpoint(at: start.addingTimeInterval(18))
         foreground = ("com.openai.codex", true)
@@ -697,6 +702,31 @@ import SystemConfiguration
                    period.total() == .init(seconds: 29, switches: 1) && period.total(reader).seconds == 12 &&
                    period.rankedApps == [reader, .muse, .chatGPT],
                    "Switching tracking scope, a non-regular window or a restart changed recorded durations")
+        let enabled = Set(reloaded.history.keys)
+        let month = reloaded.summary(for: .month, enabled: enabled)
+        let hours = reloaded.summary(for: .hours, enabled: enabled)
+        let week = reloaded.summary(for: .week, enabled: enabled)
+        try expect(month === reloaded.summary(for: .month, enabled: enabled) &&
+                   hours.today == period.total(on: reloaded.today) && week.today == hours.today &&
+                   month.period.total() == period.total() && hours.period.dates.count == 30 &&
+                   week.period.dates.count == 7 && month.period.dates.count == 30,
+                   "Switching time ranges must reuse the correct chart and retain the full local day")
+        let restricted = reloaded.summary(for: .month, enabled: [.muse])
+        try expect(restricted.period.total().seconds == 9 && restricted.period.rankedApps == [.muse],
+                   "Hidden apps must leave the chart immediately when the tracking scope changes")
+        var otherZone = Calendar.current
+        otherZone.timeZone = TimeZone(secondsFromGMT: otherZone.timeZone.secondsFromGMT() > 0 ? -36000 : 36000)!
+        let shifted = reloaded.summary(for: .week, enabled: enabled, calendar: otherZone)
+        try expect(shifted !== week && shifted.period.end == otherZone.startOfDay(for: reloaded.now),
+                   "The same clock minute in another time zone needs new day boundaries")
+        reloaded.checkpoint(at: reloaded.now.addingTimeInterval(60))
+        let next = reloaded.summary(for: .hours, enabled: enabled)
+        try expect(next.period.end == hours.period.end.addingTimeInterval(60),
+                   "Advance rolling bars even if no new foreground app was recorded")
+        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: reloaded.today)!
+        reloaded.checkpoint(at: tomorrow)
+        try expect(reloaded.summary(for: .month, enabled: enabled).today == AppActivityDay(),
+                   "Yesterday's total must not survive midnight")
         var many = reloaded.history
         for index in 1...100 { many[.mac("org.example.App\(index)")] = [day: .init(seconds: Double(index))] }
         let crowded = AppActivityPeriod(many, enabled: Set(many.keys), range: .month, now: now)
@@ -709,6 +739,9 @@ import SystemConfiguration
         let data = defaults.data(forKey: "personalAppActivity.v1")!
         try expect(!String(decoding: data, as: UTF8.self).contains(id), "An extra app broke legacy history")
         reloaded.clear()
+        try expect(AppTimeRange.allCases.allSatisfy {
+            reloaded.summary(for: $0, enabled: enabled).period.rankedApps.isEmpty
+        }, "Clearing time must also discard every cached range")
         for key in ["personalAppActivity.v1", "personalAppMinutes.v1"] {
             try expect(defaults.data(forKey: key) == nil && defaults.data(forKey: key + ".mac") == nil,
                        "Clear activity left saved app data")

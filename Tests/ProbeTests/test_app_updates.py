@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import subprocess
 import tempfile
 import unittest
@@ -28,17 +29,26 @@ class AppUpdatesTests(unittest.TestCase):
     def test_download_links_match_the_release_image(self):
         root = Path(__file__).resolve().parents[2]
         info = plistlib.loads((root / "Resources/Info.plist").read_bytes())
-        # In development the site and READMEs still distribute the stable release.
-        version = RELEASE["tag_name"] if "ConcertinoPrerelease" in info else info["CFBundleShortVersionString"]
+        # During alpha development the site still distributes the newest public
+        # release. The mocked GitHub response in the updater tests can be older.
+        history = (root / "docs/releases.js").read_text(encoding="utf-8")
+        versions = re.findall(r"""^\s*version:\s*['"](\d+\.\d+\.\d+)['"]""", history, re.M)
+        self.assertTrue(versions, "Missing public release in the website's release history")
+        self.assertEqual(versions, sorted(set(versions), key=lambda v: tuple(map(int, v.split("."))), reverse=True))
+        version = versions[0]
+        if "ConcertinoPrerelease" not in info:
+            self.assertEqual(version, info["CFBundleShortVersionString"])
         asset = f"https://github.com/{updates.REPO}/releases/download/{version}/Concertino-{version}-arm64.dmg"
         # Both Mac buttons and the manual download in the FAQ.
         site = (root / "docs/index.html").read_text(encoding="utf-8")
         self.assertEqual(site.count(f'href="{asset}"'), 3, f"Check site downloads for {asset}")
+        self.assertEqual(site.count("/releases/download/"), 3)
         for page in ("README.md", "README.zh-CN.md", "README.ja.md"):
             with self.subTest(page=page):
                 readme = (root / page).read_text(encoding="utf-8")
                 self.assertIn(f'href="{asset}"', readme)  # Header
                 self.assertIn(f']({asset})', readme)  # Quick start
+                self.assertEqual(readme.count("/releases/download/"), 2)
 
     def test_development_bundle_is_never_a_published_target(self):
         info = plistlib.loads(package(base="0.2.0"))
