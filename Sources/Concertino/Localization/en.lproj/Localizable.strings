@@ -1527,6 +1527,14 @@
 "Confirm to share the listed tasks and required results. Assigned clients use quota." = "Confirm to share the listed tasks and required results. Assigned clients use quota.";
 "Codex conversation in use" = "Codex conversation in use";
 "Codex has this conversation open. The blocked message was not sent. Check completed tasks before continuing in Codex." = "Codex has this conversation open. The blocked message was not sent. Check completed tasks before continuing in Codex.";
+"WhatsNew.ProjectDuet.title" = "Plan work with Codex and Antigravity";
+"WhatsNew.ProjectDuet.detail" = "Open a project and describe a task to the Designer. Review the proposed work, then follow each step and read the result in Ensemble.";
+"WhatsNew.ContinueSession.title" = "Pick up a conversation";
+"WhatsNew.ContinueSession.detail" = "Open a session in the sidebar to read the latest replies. In supported sessions, choose a model and reasoning effort and reply through the original client.";
+"WhatsNew.UsageTimeline.title" = "See when you use tokens";
+"WhatsNew.UsageTimeline.detail" = "Switch between sheet music and a heatmap for daily, weekly and cumulative totals. The hourly chart shows each hour’s share of today’s usage in local time.";
+"WhatsNew.TrafficRules.title" = "Track traffic and manage rules";
+"WhatsNew.TrafficRules.detail" = "Check speeds over five minutes or traffic over seven days. In Rules, add a rule, remove one or restore a rule from your subscription.";
 "WhatsNew.ChatEntry.title" = "Start Ensemble in your chat";
 "WhatsNew.ChatEntry.detail" = "In Codex, type @concertino and select the Concertino skill. In Antigravity, use /concertino.";
 "WhatsNew.FasterAppTime.title" = "Faster app time charts";

@@ -35,9 +35,17 @@ class AppUpdatesTests(unittest.TestCase):
         versions = re.findall(r"""^\s*version:\s*['"](\d+\.\d+\.\d+)['"]""", history, re.M)
         self.assertTrue(versions, "Missing public release in the website's release history")
         self.assertEqual(versions, sorted(set(versions), key=lambda v: tuple(map(int, v.split("."))), reverse=True))
-        version = versions[0]
+        # Merging the app precedes publishing its DMG. Only the first entry
+        # may be pending, and it must match the stable source being shipped.
+        dated = re.findall(r"""^\s*version:\s*['"](\d+\.\d+\.\d+)['"],\s*date:\s*(null|['"]\d{4}-\d{2}-\d{2}['"])""",
+                           history, re.M)
+        self.assertEqual([v for v, _ in dated], versions)
+        self.assertTrue(all(date != "null" for _, date in dated[1:]))
         if "ConcertinoPrerelease" not in info:
-            self.assertEqual(version, info["CFBundleShortVersionString"])
+            self.assertEqual(versions[0], info["CFBundleShortVersionString"])
+        published = [v for v, date in dated if date != "null"]
+        self.assertTrue(published, "Keep an available public download until its replacement is live")
+        version = published[0]
         asset = f"https://github.com/{updates.REPO}/releases/download/{version}/Concertino-{version}-arm64.dmg"
         # Both Mac buttons and the manual download in the FAQ.
         site = (root / "docs/index.html").read_text(encoding="utf-8")

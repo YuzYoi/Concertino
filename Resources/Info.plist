@@ -12,12 +12,24 @@
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.2.0</string>
-    <key>ConcertinoPrerelease</key><string>alpha.12</string>
-    <key>CFBundleVersion</key><string>94</string>
-    <key>ConcertinoPublicUpdates</key><false/>
+    <key>CFBundleVersion</key><string>95</string>
+    <key>ConcertinoPublicUpdates</key><true/>
     <key>ConcertinoUpdatePublicKey</key><string>pfHbBJwmAuphn1gy7TN21GX430JnrGEYCyyCVsubGRU=</string>
     <key>ConcertinoReleaseNotes</key>
     <dict>
+        <key>0.2.0</key>
+        <array>
+            <string>WhatsNew.ProjectDuet</string>
+            <string>WhatsNew.RoleAssignments</string>
+            <string>WhatsNew.ChatEntry</string>
+            <string>WhatsNew.ContinueSession</string>
+            <string>WhatsNew.ProjectOrganizing</string>
+            <string>WhatsNew.RichMessages</string>
+            <string>WhatsNew.ProjectGit</string>
+            <string>WhatsNew.UsageTimeline</string>
+            <string>WhatsNew.LocalAppTime</string>
+            <string>WhatsNew.TrafficRules</string>
+        </array>
         <key>0.2.0-alpha.12</key>
         <array>
             <string>WhatsNew.ChatEntry</string>

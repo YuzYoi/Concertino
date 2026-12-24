@@ -19,7 +19,7 @@ class PrePushTests(unittest.TestCase):
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", TMPDIR=temp.name)
         self.git("init", "-q")
-        for path in ("README.md", "README.zh-CN.md", "README.ja.md", "docs/index.html",
+        for path in ("README.md", "README.zh-CN.md", "README.ja.md", "docs/index.html", "docs/releases.js",
                      "Sources/Concertino/Probe/AppUpdates.py", "Resources/Info.plist",
                      "Tests/ProbeTests/test_app_updates.py"):
             (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
@@ -57,6 +57,13 @@ class PrePushTests(unittest.TestCase):
         broken = self.commit()
         self.git("restore", "--source", self.base, "docs/index.html")
         self.assertNotEqual(self.push(broken).returncode, 0)
+
+    def test_switching_one_localized_download_ahead_of_publication_blocks_push(self):
+        readme = self.repo / "README.ja.md"
+        readme.write_text(readme.read_text().replace("/releases/download/", "/releases/download/next/", 1))
+        result = self.push(self.commit())
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("README.ja.md", result.stderr)
 
     def test_earlier_code_change_and_move_into_docs_still_run_full_ci(self):
         source = self.repo / "Sources/Concertino/Feature.swift"

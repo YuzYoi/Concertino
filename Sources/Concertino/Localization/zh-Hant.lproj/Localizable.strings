@@ -1527,6 +1527,14 @@
 "Confirm to share the listed tasks and required results. Assigned clients use quota." = "確認後僅分享列出的任務及必要的結果，並使用對應用戶端的額度。";
 "Codex conversation in use" = "Codex 對話使用中";
 "Codex has this conversation open. The blocked message was not sent. Check completed tasks before continuing in Codex." = "Codex 正在使用這段對話，受阻的訊息未送出。請先核對已完成的任務，再到 Codex 繼續。";
+"WhatsNew.ProjectDuet.title" = "讓 Codex 和 Antigravity 一起工作";
+"WhatsNew.ProjectDuet.detail" = "展開專案，在「協奏」中告訴 Designer 你的需求。確認分工後，即可在同一頁追蹤各項任務並查看彙整結果。";
+"WhatsNew.ContinueSession.title" = "接續原本的對話";
+"WhatsNew.ContinueSession.detail" = "從側邊欄開啟對話，即可查看最新回覆。在支援的對話中，還能選擇模型和推理強度，透過原本的用戶端傳送訊息。";
+"WhatsNew.UsageTimeline.title" = "查看用量變化";
+"WhatsNew.UsageTimeline.detail" = "用五線譜或熱度圖查看每日、每週和累計用量。今日分時圖依本地時區統計，顯示每小時消耗的 token 占當日總量的比例。";
+"WhatsNew.TrafficRules.title" = "查看流量與管理規則";
+"WhatsNew.TrafficRules.detail" = "查看最近 5 分鐘的網速或 7 天的流量。在「規則」中可逐條新增或移除規則，也能還原訂閱中的規則。";
 "WhatsNew.ChatEntry.title" = "在目前的對話中啟動協奏";
 "WhatsNew.ChatEntry.detail" = "在 Codex 輸入 @concertino 並選取 Concertino 技能。在 Antigravity 中使用 /concertino。";
 "WhatsNew.FasterAppTime.title" = "更快切換使用時間圖表";

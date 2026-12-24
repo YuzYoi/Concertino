@@ -1,9 +1,45 @@
 'use strict'
 
-// Keep the published copy for each GitHub release here, newest first.
-// Dates are the day of first publication, even when a DMG is refreshed.
+// Keep releases newest first. A null date reserves the next release until
+// the signed download is public. A refresh keeps the original date.
 ;(() => {
   const releases = [
+    {
+      version: '0.2.0',
+      date: null,
+      changes: [
+        [
+          tr('Ensemble', '协奏', '協奏'),
+          tr('Open a project, describe the work to the Designer and review the proposed tasks. Choose who plans, implements, checks or edits. Follow the work and read the final answer on the same page.',
+             '展开项目，把需求告诉 Designer，查看分工建议。你可以指定谁来规划、执行、质检和润色，在同一页跟进进度、查看结果。',
+             'プロジェクトを開き、Designer に依頼すると、分担案を確認できます。計画、実装、検証、推敲の担当を選び、進捗から最終結果まで同じ画面で確認できます。')
+        ],
+        [
+          tr('Start from your chat', '从当前会话发起', '今の会話から開始'),
+          tr('Once the integration is set up, choose the Concertino skill with @concertino in Codex or type /concertino in Antigravity. The current conversation acts as Designer.',
+             '配置好集成后，在 Codex 输入 @concertino 并选择 Concertino 技能，或在 Antigravity 输入 /concertino。当前会话就能担任 Designer。',
+             '連携を設定したら、Codex では @concertino で Concertino スキルを選び、Antigravity では /concertino を入力します。今の会話が Designer になります。')
+        ],
+        [
+          tr('Sessions and Git', '会话与 Git', '会話と Git'),
+          tr('Browse sessions under a project, link related conversations and reply through the original client when supported. Open a Git commit to compare individual files.',
+             '在项目下浏览会话、关联相关对话，在支持的会话中通过原客户端回复。打开 Git 提交即可逐文件对比改动。',
+             'プロジェクト内の会話を一覧から開き、関連する会話を紐付けられます。対応する会話には元のクライアントから返信できます。Git のコミットを開くと、ファイルごとの差分を確認できます。')
+        ],
+        [
+          tr('Token activity and app time', '用量与应用时长', 'トークンとアプリの利用時間'),
+          tr('See token totals on a musical staff or a heatmap. Check today’s hourly breakdown in local time. Optionally track time spent in foreground apps on this Mac.',
+             '用五线谱或热力图查看 token 用量，按本地时区查看今天各时段的消耗。也可以开启本机前台应用时长统计。',
+             '五線譜やヒートマップでトークンの使用量を見たり、現地時刻で今日の時間別の内訳を確認したりできます。Mac で使用中のアプリの時間も任意で記録できます。')
+        ],
+        [
+          tr('Network history and rules', '流量历史与规则', '通信履歴とルール'),
+          tr('Compare the last five minutes of transfer speeds with seven days of data usage. Add or remove individual rules and restore rules from the subscription.',
+             '在最近 5 分钟的实时网速与 7 天流量之间切换。支持逐条增删规则，也能恢复订阅中的规则。',
+             '直近 5 分間の通信速度と 7 日間の通信量を切り替えられます。ルールを個別に追加、削除したり、購読元のルールを復元したりできます。')
+        ]
+      ]
+    },
     {
       version: '0.1.0',
       date: '2026-12-12',
@@ -57,7 +93,7 @@
   const list = $('.release-list')
   const template = list.querySelector('template')
   const format = new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: 'long', timeZone: 'UTC' })
-  const entries = releases.filter(({ version }) => /^\d+\.\d+\.\d+$/.test(version)).map(release => {
+  const entries = releases.filter(({ version, date }) => date && /^\d+\.\d+\.\d+$/.test(version)).map(release => {
     const entry = template.content.firstElementChild.cloneNode(true)
     entry.id = 'v' + release.version
     entry.querySelector('span').textContent = entry.id

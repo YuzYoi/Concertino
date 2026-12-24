@@ -19,7 +19,7 @@ Check what would become visible before changing repository visibility.
 - Keep the app and library together on the default branch `main`. Use the
   root Swift package for both products. All original project materials
   use GPL-3.0-only. Preserve third-party licenses and notices.
-- Keep the base version and existing tag `0.1.0` until the owner requests a new version. For each
+- Keep the current base version until the owner requests a new version. For each
   new binary, increment `CFBundleVersion` and set `ConcertinoReleaseDate`
   to that day at midnight UTC. About and What’s New use the localized
   `Version %@` label with the release version in every package, including
@@ -34,13 +34,17 @@ Check what would become visible before changing repository visibility.
   and check connectivity after the handoff. Verify the running app's build
   and bundled date before pushing. Leave the stable tag, release and DMG
   untouched during development.
-- For a requested release, build the DMG from merged `main` and refresh
-  the existing release with the `0.1.0` tag on that same
-  `main` commit. Upload only the DMG. Verify its digest, bundled licenses and
+- For a requested release, build the DMG from merged `main`. Use the exact
+  numeric version as the annotated tag on that commit. Preserve older releases.
+  Upload only the DMG. Verify its digest, bundled licenses and
   GitHub's generated source archives against the exact source used to build it.
-- Keep the GitHub release title `v0.1.0`. Describe the current features only.
+- Use the GitHub release title `v<version>`. Describe the current features only.
   Omit changelogs and build numbers. Keep the DMG and source in sync with
   `main`. Track development builds locally and in the Git history.
+- While a new version awaits publication, leave its date null in
+  `docs/releases.js` and keep every download link on the published version.
+  After verifying the anonymous download, set the release date and switch
+  the site and all three READMEs together.
 - Always keep What’s New and Check for Updates in the application menu.
   Use bundled notes. Check the latest published GitHub release anonymously
   once per day by default. Keep manual checks available when disabled.
