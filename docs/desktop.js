@@ -563,7 +563,7 @@
     list.scrollTop = position
   }
   desktop.addEventListener('keydown', e => {
-    if (e.isComposing || e.defaultPrevented || !overlay.hidden) return
+    if (e.isComposing || e.defaultPrevented || !overlay.hidden || $('.feature-viewer[open]')) return
     if (e.key === 'Escape') {
       if (menu) {
         closeMenu(true)
@@ -580,6 +580,93 @@
       } else showPopup('search')
     }
   })
+  // The screenshots and the interactive tour use the same example projects.
+  function tryFeature(key) {
+    stack.length = 0
+    searchQuery = ''
+    if (key === 'session') openChat(chats[0])
+    else if (key === 'weekly') load('insights', null, 2)
+    else if (key === 'network') {
+      load('network', null, 1)
+      main.scrollTop = main.scrollHeight
+    } else if (key === 'search') {
+      go('overview')
+      showPopup('search', tr('offline', '离线', 'オフライン'))
+    } else go(key === 'ensemble' ? 'Atlas' : 'overview')
+    if (enlarged) {
+      preview.scrollLeft = overlay.hidden ? main.offsetLeft : (preview.scrollWidth - preview.clientWidth) / 2
+      preview.scrollTop = key === 'network' ? preview.scrollHeight : 0
+    }
+    if (overlay.hidden) main.focus({preventScroll: true})
+    preview.scrollIntoView({block: 'center', behavior: reducedMotion.matches ? 'instant' : 'smooth'})
+  }
+
+  function mountFeatures() {
+    const items = all('#features [data-feature]')
+    const viewer = node('dialog', '', 'feature-viewer')
+    const title = node('strong')
+    title.id = 'feature-title'
+    title.setAttribute('aria-live', 'polite')
+    viewer.setAttribute('aria-labelledby', title.id)
+    const frame = button('feature-frame', () => {
+      const zoomed = frame.classList.toggle('zoomed')
+      frame.setAttribute('aria-pressed', String(zoomed))
+      frame.scrollLeft = frame.scrollTop = 0
+    })
+    const picture = node('img')
+    frame.setAttribute('aria-label', tr('Zoom image', '放大图片', '画像を拡大'))
+    frame.append(picture)
+    let index = 0
+    function display(i) {
+      index = (i + items.length) % items.length
+      const item = items[index]
+      const image = item.querySelector('img')
+      title.textContent = item.querySelector('h2').textContent
+      picture.src = document.documentElement.dataset.theme === 'dark' ? item.querySelector('source').srcset : image.src
+      picture.alt = image.alt
+      frame.setAttribute('aria-description', image.alt)
+      frame.classList.remove('zoomed')
+      frame.setAttribute('aria-pressed', 'false')
+      viewer.scrollTop = frame.scrollTop = frame.scrollLeft = 0
+    }
+    const back = named(button('', () => display(index - 1), icon('prev')), tr('Previous image','上一张','前の画像'))
+    const next = named(button('', () => display(index + 1), icon('next')), tr('Next image','下一张','次の画像'))
+    const close = named(button('', () => viewer.close(), icon('cross')), names.close)
+    viewer.append(box('feature-tools', title, back, next, close), frame)
+    viewer.addEventListener('close', () => { if (!viewer.open) viewer.remove() })
+    viewer.addEventListener('keydown', e => {
+      if (frame.classList.contains('zoomed') || e.altKey || e.metaKey || e.ctrlKey) return
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault()
+        display(index + (e.key === 'ArrowLeft' ? -1 : 1))
+      }
+    })
+    viewer.addEventListener('click', e => {
+      if (e.target === viewer) viewer.close()
+    })
+    items.forEach((item, i) => {
+      const art = item.querySelector('.feature-art')
+      const heading = item.querySelector('h2')
+      const label = heading.textContent
+      const action = tr('Try it','试一试','試してみる')
+      const launch = button('feature-try', () => tryFeature(item.dataset.feature), action, icon('arrow'))
+      launch.setAttribute('aria-label', action + ' · ' + label)
+      const row = box('feature-heading', heading, launch)
+      art.after(row)
+      const expand = button('feature-art', () => {
+        display(i)
+        document.body.append(viewer)
+        viewer.showModal()
+        close.focus({preventScroll:true})
+      }, art.querySelector('picture'))
+      expand.setAttribute('aria-label', tr('Enlarge','查看大图','拡大表示') + ' · ' + label)
+      expand.setAttribute('aria-haspopup', 'dialog')
+      expand.setAttribute('aria-description', expand.querySelector('img').alt)
+      art.replaceWith(expand)
+    })
+  }
+  mountFeatures()
+
   function openHash() {
     const id = location.hash.slice(1)
     if (id === 'demo' || id === 'ensemble') go('Atlas')
